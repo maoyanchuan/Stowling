@@ -74,7 +74,7 @@
                 badge?.remove();
             } else if (!badge) {
                 node.lastElementChild.before(svgElement("use", {href: "#checker",
-                    class: "support-badge", transform: "translate(13 0) scale(.5)",
+                    class: "support-badge", transform: "translate(15 0) scale(.4)",
                     "pointer-events": "none", "aria-hidden": "true"}));
             }
         }
@@ -101,6 +101,8 @@
         for (let x = 6; x <= 8; x++) add("glass", x, 7);
         add("quartz", 3, 4);
         add("quartz", 11, 4);
+        add("checker", 4, 2);
+        add("checker", 10, 2);
 
         /** @param {object} piece @param {number} x @param {number} y @returns {string} */
         function coordinates(piece, x, y) {
@@ -565,10 +567,11 @@
             const hiddenCount = Array.from(pieces.values()).filter(piece => !piece.visible).length;
             const attached = new Set(Array.from(pieces.values())
                 .filter(piece => piece.kind === "checker")
-                .map(piece => `${piece.x},${piece.y + 1}`));
+                .map(piece => `${piece.x},${piece.y}`));
             for (const piece of pieces.values()) {
-                showSupportBadge(piece.node, piece.kind === "quartz"
-                    && attached.has(`${piece.x},${piece.y}`));
+                const marked = piece.kind === "direct" && Object.values(directions).some(
+                    ([dx, dy]) => attached.has(`${piece.x + dx},${piece.y + dy}`));
+                showSupportBadge(piece.node, marked);
             }
             if (hiddenCount && !locked) {
                 feedback.textContent = `画布外保留了 ${hiddenCount} 个构件，扩大画布可查看。`;

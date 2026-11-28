@@ -45,9 +45,15 @@ def test_pre_scanned_location_opens_with_a_complete_offline_snapshot(scan_page: 
     assert page.locator("#category-scan-preview").is_hidden()
     figure = page.locator(".classic-board svg")
     assert figure.is_visible()
-    assert figure.locator("[data-piece]").count() == 27
+    assert figure.locator("[data-piece]").count() == 29
     assert figure.locator('[data-kind="direct"]').count() == 2
-    assert figure.locator('[data-kind="quartz"] .support-badge').count() == 2
+    assert figure.locator('[data-kind="direct"] .support-badge').count() == 2
+    assert figure.locator('[data-kind="quartz"] .support-badge').count() == 0
+    log = figure.locator('[data-kind="direct"]').first
+    log.press("ArrowLeft")
+    assert log.locator(".support-badge").count() == 0
+    page.locator(".classic-undo").click()
+    assert log.locator(".support-badge").count() == 1
     assert page.get_by_role("button", name="展开坐标草稿").count() == 0
     chest = figure.locator('[data-piece^="chest"]').first
     chest.click()
@@ -356,6 +362,7 @@ def test_palette_places_selected_block_at_candidate_cell(
     page.mouse.click(bounds["x"] + 2.5 * cell, bounds["y"] + 3.5 * cell)
     placed = page.locator(f'[data-kind="{kind}"][transform="translate(52 78)"]')
     assert placed.count() == 1
+    assert placed.locator(".support-badge").count() == int(kind == "direct")
     placed.click()
     assert blocks.count() == initial + 1
     page.locator(".classic-undo").click()

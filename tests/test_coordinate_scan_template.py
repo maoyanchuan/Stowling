@@ -336,7 +336,7 @@ def test_split_builtin_double_survives_apply_save_and_reload_selection(scan_page
 @pytest.mark.parametrize(
     ("label", "kind"),
     [("木桶", "barrel"), ("半砖", "slab"), ("楼梯", "stairs"),
-     ("玻璃", "glass"), ("直接展示", "direct"), ("依附展示", "checker"), ("石英块", "quartz")],
+     ("玻璃", "glass"), ("展示方块", "direct"), ("附着方块", "checker"), ("石英块", "quartz")],
 )
 def test_palette_places_selected_block_at_candidate_cell(
     scan_page: Any, label: str, kind: str,

@@ -3,7 +3,7 @@
 
     const unit = 26;
     const names = {chest: "双箱", single: "小箱子",
-        barrel: "木桶", slab: "半砖", stairs: "楼梯", checker: "依附展示", direct: "直接展示",
+        barrel: "木桶", slab: "半砖", stairs: "楼梯", checker: "附着方块", direct: "展示方块",
         glass: "玻璃", quartz: "石英块"};
     const directions = {ArrowLeft: [-1, 0], ArrowRight: [1, 0],
         ArrowUp: [0, -1], ArrowDown: [0, 1]};

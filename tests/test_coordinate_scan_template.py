@@ -611,3 +611,26 @@ def test_ring_group_selection_and_overlay_visibility(scan_page: Any) -> None:
     assert page.locator(".area-layer [data-corner]").count() == 4
     page.get_by_role("button", name="站位", exact=True).click()
     assert page.locator(".area-layer [data-area]").count() == 0
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_scrolling_groups_keeps_edit_controls_below_list(scan_page: Any, width: int) -> None:
+    page = scan_page
+    page.set_viewport_size({"width": width, "height": 1100})
+    page.locator('[data-coordinate-id="scanned-zone-demo"]').click()
+    page.get_by_role("button", name="绑定区域", exact=True).click()
+    sidebar = page.locator(".area-sidebar")
+    choices = sidebar.locator(".area-list")
+    actions = sidebar.locator(".area-group-actions")
+    sidebar.scroll_into_view_if_needed()
+    before = actions.bounding_box()
+    viewport = choices.bounding_box()
+    assert before is not None and viewport is not None
+    assert before["y"] > viewport["y"] + viewport["height"]
+    choices.evaluate("list => { list.scrollTop = list.scrollHeight; }")
+    assert choices.evaluate("list => list.scrollTop") > 0
+    assert actions.bounding_box() == before
+    choices.get_by_role("button", name="扫描组 14", exact=True).click()
+    assert actions.get_by_label("当前绑定组名称").input_value() == "扫描组 14"
+    assert actions.get_by_role("button", name="＋ 绑定组").is_visible()
+    assert actions.get_by_role("button", name="删除此组").is_visible()

@@ -224,6 +224,23 @@
 }
 .area-list:empty { display: none; }
 .area-list button { min-height: 32px; padding: 4px 8px; text-align: left; }
+
+[data-canvas-mode="areas"] .area-sidebar { gap: 12px; }
+[data-canvas-mode="areas"] .area-list {
+    flex: 1 1 0px;
+    contain: size;
+    min-height: 140px;
+    max-height: none;
+    scrollbar-gutter: stable;
+    padding-inline-end: 4px;
+}
+.area-group-actions {
+    display: grid;
+    flex: none;
+    gap: 8px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+}
 .station-links label { min-height: 32px; }
 .station-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .station-position { color: var(--text); font-variant-numeric: tabular-nums; }
@@ -305,4 +322,10 @@
 @media (max-width: 640px) {
     .classic-slice:is([data-canvas-mode="areas"], [data-canvas-mode="stations"]) .classic-workspace { grid-template-columns: 1fr; }
     .area-sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
+    [data-canvas-mode="areas"] .area-list {
+        flex: none;
+        contain: none;
+        min-height: 0;
+        max-height: 176px;
+    }
 }

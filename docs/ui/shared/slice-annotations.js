@@ -220,6 +220,8 @@
             const heading = html("strong", `绑定组（${groups.length}）`);
             const list = html("div");
             list.className = "area-list";
+            const actions = html("div");
+            actions.className = "area-group-actions";
             const add = button("＋ 绑定组", () => {
                 const list = read();
                 groupId = crypto.randomUUID();
@@ -230,7 +232,7 @@
                 const name = side.querySelector(".area-group-name");
                 name?.select();
             });
-            side.append(heading, list);
+            side.append(heading, list, actions);
             for (const item of groups) {
                 const entry = button(item.name || "未命名绑定组", () => {
                     groupId = item.id;
@@ -240,7 +242,7 @@
                 entry.dataset.groupChoice = item.id;
                 list.append(entry);
             }
-            side.append(add);
+            actions.append(add);
             const display = html("label");
             const all = html("input");
             all.type = "checkbox";
@@ -265,7 +267,7 @@
                 name.addEventListener("keydown", e => {
                     if (e.key === "Enter") { e.preventDefault(); name.blur(); }
                 });
-                side.append(name);
+                actions.append(name);
                 const tools = html("div");
                 tools.className = "area-tools";
                 for (const kind of ["marker", "storage"]) {
@@ -284,7 +286,7 @@
                 remove.disabled = locked || groups.length < 2
                     || Array.from(points.values()).some(s => s.ids.has(groupId));
                 if (remove.disabled) remove.title = "保留至少一组，并先解除站位关联。";
-                side.append(remove);
+                actions.append(remove);
             }
         }
 

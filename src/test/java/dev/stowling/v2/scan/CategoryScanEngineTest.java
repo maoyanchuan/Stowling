@@ -112,6 +112,31 @@ public class CategoryScanEngineTest {
     }
 
     @Test
+    void potsOnStorageUseTheirPhysicalSlotDuringPreviewAndConfirmation() {
+        var blocks = new ArrayList<CategoryScanBlock>();
+        var markers = new ArrayList<CategoryMarker>();
+        var links = new java.util.HashMap<BlockPosition, BlockPosition>();
+        for (int x = 0; x < 4; x++) {
+            var chest = new BlockPosition(x, 64, 1);
+            var slot = chest.offset(0, 1, 0);
+            blocks.add(new CategoryScanBlock(chest, "minecraft:chest", "chest", "east",
+                    chest.offset(0, 0, 1), 0, false));
+            markers.add(new CategoryMarker(slot, "minecraft:fern",
+                    CategoryMarkerSource.FLOWER_POT, -1));
+            links.put(slot, chest);
+        }
+        var area = new AreaBounds(0, 64, 1, 3, 65, 2);
+        var world = new CategoryScanSnapshot(area, "minecraft:overworld", blocks, markers, links);
+        var preview = CategoryScanEngine.preview(world, OPTIONS);
+        var scan = preview.scan();
+        var group = scan.templates().getFirst();
+        assertEquals(List.of(markers.getFirst().position()), scan.markerAnchors().get(group.id()));
+        assertEquals(4, preview.bindings().size());
+        var confirmed = CategoryScanEngine.evaluate(world, scan, OPTIONS);
+        assertEquals(preview.bindings(), confirmed.bindings());
+    }
+
+    @Test
     void differentDisplayFormsShareOneSlotWithoutCopyingTheMotherItemOrSupport() {
         var world = pressurePlateWorld();
         var result = CategoryScanEngine.preview(world, OPTIONS);

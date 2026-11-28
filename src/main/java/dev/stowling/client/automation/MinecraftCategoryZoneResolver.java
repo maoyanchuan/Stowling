@@ -39,10 +39,16 @@ import net.minecraft.world.level.block.AmethystClusterBlock;
 import net.minecraft.world.level.block.BaseCoralWallFanBlock;
 import net.minecraft.world.level.block.BasePressurePlateBlock;
 import net.minecraft.world.level.block.ButtonBlock;
+import net.minecraft.world.level.block.CactusFlowerBlock;
+import net.minecraft.world.level.block.CarpetBlock;
 import net.minecraft.world.level.block.DaylightDetectorBlock;
 import net.minecraft.world.level.block.DiodeBlock;
+import net.minecraft.world.level.block.FireflyBushBlock;
+import net.minecraft.world.level.block.FlowerBedBlock;
 import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.level.block.LeafLitterBlock;
+import net.minecraft.world.level.block.MossyCarpetBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.MultifaceBlock;
 import net.minecraft.world.level.block.RedStoneWireBlock;
@@ -426,7 +432,11 @@ public final class MinecraftCategoryZoneResolver
 
     static Direction supportDirection(BlockState state) {
         var block = state.getBlock();
-        if (block instanceof FlowerPotBlock || block instanceof BasePressurePlateBlock
+        if (block instanceof CarpetBlock || block instanceof FireflyBushBlock
+                || block instanceof LeafLitterBlock || block instanceof FlowerBedBlock
+                || block instanceof CactusFlowerBlock
+                || block instanceof MossyCarpetBlock && state.getValue(MossyCarpetBlock.BASE)
+                || block instanceof FlowerPotBlock || block instanceof BasePressurePlateBlock
                 || block instanceof RedStoneWireBlock || block instanceof DiodeBlock
                 || block instanceof DaylightDetectorBlock || block instanceof SnowLayerBlock) {
             return Direction.DOWN;

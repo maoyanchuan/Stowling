@@ -52,6 +52,22 @@ class MinecraftCategoryZoneResolverTest {
     }
 
     @Test
+    void groundDisplaysUseTheBlockBelowWithoutChangingIndependentSolids() {
+        var carpet = Blocks.CARPET.red();
+        for (var block : List.of(carpet, Blocks.MOSS_CARPET, Blocks.PALE_MOSS_CARPET,
+                Blocks.FIREFLY_BUSH, Blocks.LEAF_LITTER, Blocks.PINK_PETALS, Blocks.WILDFLOWERS,
+                Blocks.CACTUS_FLOWER)) {
+            assertEquals(net.minecraft.core.Direction.DOWN,
+                    MinecraftCategoryZoneResolver.supportDirection(block.defaultBlockState()));
+        }
+        org.junit.jupiter.api.Assertions.assertNull(MinecraftCategoryZoneResolver.supportDirection(
+                Blocks.PALE_MOSS_CARPET.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.MossyCarpetBlock.BASE, false)));
+        org.junit.jupiter.api.Assertions.assertNull(MinecraftCategoryZoneResolver.supportDirection(
+                Blocks.GRASS_BLOCK.defaultBlockState()));
+    }
+
+    @Test
     void scanArtUsesActualBlockStateForFloorWallAndCeilingDisplays() {
         var down = net.minecraft.core.Direction.DOWN;
         var up = net.minecraft.core.Direction.UP;

@@ -254,7 +254,9 @@ public final class CategoryScanEngine {
                 int index = (axisValue - minimum) / candidate.step();
                 int delta = (candidate.mother() - index) * candidate.step();
                 var actual = shift(marker.position(), candidate.axis(), delta);
-                if (!shift(observed, candidate.axis(), delta).equals(anchor)) {
+                var projected = shift(observed, candidate.axis(), delta);
+                var slot = box.contains(projected) ? actual : projected;
+                if (!slot.equals(anchor)) {
                     // Keep a real independent marker above the slot in conflict detection.
                     if (marker.position().equals(observed) && actual.x() == anchor.x()
                             && actual.z() == anchor.z() && actual.y() == (long) anchor.y() + 1
@@ -699,7 +701,9 @@ public final class CategoryScanEngine {
         if (!shift(template.markerArea(), scan.axis(), delta).contains(marker.position())) return false;
         var selected = scan.markerAnchors().get(template.id());
         if (selected == null) return true;
-        if (selected.stream().anyMatch(p -> shift(p, scan.axis(), delta).equals(anchor))) return true;
+        var slot = shift(template.storageArea(), scan.axis(), delta).contains(anchor)
+                ? marker.position() : anchor;
+        if (selected.stream().anyMatch(p -> shift(p, scan.axis(), delta).equals(slot))) return true;
         if (!marker.position().equals(anchor)) return false;
         // Preserve conflicts between two independent blocks in one declared region, while keeping
         // markers assigned to an adjacent group's logical slot out of this group's alternatives.

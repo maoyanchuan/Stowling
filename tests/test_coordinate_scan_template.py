@@ -46,6 +46,7 @@ def test_pre_scanned_location_opens_with_a_complete_offline_snapshot(scan_page: 
     figure = page.locator(".classic-board svg")
     assert figure.is_visible()
     assert figure.locator("[data-piece]").count() == 35
+    assert figure.locator(".classic-display-slots, use[href='#candidate-slot']").count() == 0
     expected_left = {
         "chest": [(5, 1), (2, 2), (1, 4), (1, 6), (2, 8)],
         "direct": [(4, 1), (3, 3), (2, 5), (1, 7), (4, 8)],
@@ -355,7 +356,7 @@ def test_split_builtin_double_survives_apply_save_and_reload_selection(scan_page
     [("木桶", "barrel"), ("半砖", "slab"), ("楼梯", "stairs"),
      ("玻璃", "glass"), ("展示方块", "direct"), ("附着方块", "checker"), ("石英块", "quartz")],
 )
-def test_palette_places_selected_block_at_candidate_cell(
+def test_palette_places_selected_block_at_empty_cell(
     scan_page: Any, label: str, kind: str,
 ) -> None:
     page = scan_page
@@ -368,8 +369,6 @@ def test_palette_places_selected_block_at_candidate_cell(
     bounds = grid.bounding_box()
     assert bounds is not None
     cell = bounds["width"] / 15
-    candidate = page.locator('.classic-board use[href="#candidate-slot"][x="52"][y="78"]')
-    assert candidate.is_visible()
     page.mouse.click(bounds["x"] + 2.5 * cell, bounds["y"] + 3.5 * cell)
     placed = page.locator(f'[data-kind="{kind}"][transform="translate(52 78)"]')
     assert placed.count() == 1

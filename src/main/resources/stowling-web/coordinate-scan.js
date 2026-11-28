@@ -217,19 +217,9 @@
                     === mother()?.second[draft.axis.toLowerCase()];
             layer.disabled = pending || !valid;
             const positions = {};
-            const cells = new Map();
             const displayPoints = new Set();
             visible = new Set();
             if (viewed) {
-                /** @param {object} point @returns {void} */
-                function mark(point) {
-                    const p = viewPoint(point);
-                    const key = pointKey(point);
-                    displayPoints.add(key);
-                    if (p.x === plane) cells.set(key, {
-                        x: p.z - viewed.first.z, y: viewed.second.y - p.y
-                    });
-                }
                 for (const group of groups) {
                     const points = draft.markerAnchors?.[group.id];
                     if (!points) continue;
@@ -237,23 +227,11 @@
                     if (regionKey(group.markerRegion) !== regionKey(region(prior.markerArea))) {
                         continue;
                     }
-                    points.forEach(mark);
-                    const {first, second} = group.markerRegion;
-                    const span = Math.abs(first.x - second.x) + Math.abs(first.y - second.y)
-                        + Math.abs(first.z - second.z);
-                    if (points.length === 1 && span === 1) {
-                        mark(first);
-                        mark(second);
-                    }
+                    for (const point of points) displayPoints.add(pointKey(point));
                 }
                 const supports = new Set();
                 for (const block of blocks.values()) {
-                    if (!block.displaySupport) continue;
-                    const source = pointKey(block.position);
-                    const support = pointKey(block.displaySupport);
-                    if (displayPoints.has(source) || displayPoints.has(support)) {
-                        supports.add(support);
-                    }
+                    if (block.displaySupport) supports.add(pointKey(block.displaySupport));
                 }
                 for (const [id, block] of blocks) {
                     let p = viewPoint(block.position);
@@ -266,15 +244,15 @@
                     const other = !fromPartner && partner?.x === plane && pointKey(block.partner);
                     const inSlot = displayPoints.has(key) || displayPoints.has(other);
                     const support = block.displaySupport && pointKey(block.displaySupport);
-                    const attached = support && (inSlot || displayPoints.has(support));
+                    const attached = support && key !== support && other !== support;
                     let displayArt = null;
                     let displayLabel = null;
                     const isSupport = (supports.has(key) || supports.has(other))
-                        && (!attached || key === support || other === support);
+                        && !attached;
                     if (isSupport) {
                         displayArt = "direct";
                         displayLabel = "展示方块 · 支撑方块";
-                    } else if (attached || inSlot && block.kind === "checker") {
+                    } else if (attached || block.kind === "checker") {
                         displayArt = "checker";
                         displayLabel = "附着方块";
                     } else if (inSlot) {
@@ -288,8 +266,7 @@
                     displayArt, displayLabel, isSupport};
                 }
             }
-            canvas.render(scanning ? viewed : null, positions, pending || !valid, !applied, size,
-                cells.values());
+            canvas.render(scanning ? viewed : null, positions, pending || !valid, !applied, size);
             annotations.render(scanning ? viewed : null, pending || !valid);
             results.replaceChildren();
             for (const slice of draft?.slices || []) {

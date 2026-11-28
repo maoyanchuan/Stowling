@@ -213,7 +213,7 @@ def test_discard_restores_manual_draft_and_hidden_details_do_not_trap_native_val
     assert page.locator("#category-scan-panel").is_hidden()
 
 
-def test_display_frame_distinguishes_candidates_and_keeps_physical_block(editor_page: Any) -> None:
+def test_legacy_two_cell_range_leaves_empty_cell_blank_and_keeps_physical_block(editor_page: Any) -> None:
     page = editor_page
     install_scan_service(page)
     page.evaluate("""() => {
@@ -227,12 +227,9 @@ def test_display_frame_distinguishes_candidates_and_keeps_physical_block(editor_
     page.locator("#category-scan-start").click()
     marker = page.locator('.classic-board [aria-label*="minecraft:iron_ore"]')
     assert marker.locator("use").get_attribute("href") == "#direct"
-    cells = page.locator(".classic-display-slots use")
-    assert cells.count() == 2
-    assert all(cell.get_attribute("href") == "#candidate-slot" for cell in cells.all())
+    assert page.locator(".classic-display-slots, use[href='#candidate-slot']").count() == 0
     assert page.get_by_role("button", name="展示方块", exact=True).is_visible()
     assert page.get_by_role("button", name="附着方块", exact=True).is_visible()
-    assert {cell.get_attribute("y") for cell in cells.all()} == {"26", "52"}
     assert page.locator(".classic-board [data-piece]").count() == 2
     page.locator("#category-scan-apply").click()
     assert page.evaluate("window.__scanRequests.at(-1).scan.blocks.length") == 2
@@ -248,7 +245,7 @@ def test_attached_display_keeps_its_support_separate(editor_page: Any, item: str
         const scan = window.__scanResult.scan;
         const support = {x: 1, y: 64, z: 3};
         const position = item === "stone_button" ? {x: 1, y: 64, z: 4} : {...support, y: 65};
-        scan.markerAnchors = {[scan.templates[0].id]: [support]};
+        scan.markerAnchors = {};
         scan.blocks.push(
             {position: support, kind: "quartz", blockId: "minecraft:stone", facing: "north"},
             {position, kind: item === "item_frame" ? "checker" : "quartz", displaySupport: support,
@@ -263,6 +260,8 @@ def test_attached_display_keeps_its_support_separate(editor_page: Any, item: str
     assert base.locator(".support-badge").is_visible()
     marker = board.get_by_role("button", name=f"附着方块 · minecraft:{item} ·", exact=False)
     assert marker.locator("use").first.get_attribute("href") == "#checker"
+    expected = "translate(104 52)" if item == "stone_button" else "translate(78 26)"
+    assert marker.get_attribute("transform") == expected
     page.locator("#category-scan-apply").click()
     blocks = page.evaluate("window.__scanRequests.at(-1).scan.blocks")
     assert blocks[2]["displaySupport"] == blocks[1]["position"]

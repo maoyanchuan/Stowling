@@ -332,13 +332,13 @@ public final class MinecraftCategoryZoneResolver
             Set<BlockPosition> excluded
     ) {
         return markers(level, area, ignoredBlockIds, markerContainerContents, markerSources,
-                excluded, null);
+                excluded, null, null);
     }
 
     private static List<CategoryMarker> markers(ClientLevel level, AreaBounds area,
             Set<String> ignoredBlockIds, Map<BlockPosition, Set<String>> markerContainerContents,
             Set<CategoryMarkerSource> markerSources, Set<BlockPosition> excluded,
-            Map<BlockPosition, BlockPosition> anchors) {
+            Map<BlockPosition, BlockPosition> anchors, List<ItemFrame> frames) {
         List<CategoryMarker> result = new ArrayList<>();
         for (long x = area.minX(); x <= area.maxX(); x++) {
             for (long y = area.minY(); y <= area.maxY(); y++) {
@@ -363,7 +363,8 @@ public final class MinecraftCategoryZoneResolver
             }
         }
         if (markerSources.contains(CategoryMarkerSource.ITEM_FRAME)) {
-            appendItemFrameMarkers(level, area, result, false, excluded, anchors);
+            var observed = frames == null ? itemFrames(level, area, anchors != null) : frames;
+            appendItemFrameMarkers(observed, area, result, false, excluded, anchors);
         }
         result.sort(Comparator.<CategoryMarker>comparingLong(marker ->
                         Math.abs((long) marker.position().x() - area.firstX()))
@@ -381,9 +382,14 @@ public final class MinecraftCategoryZoneResolver
     }
 
     static dev.stowling.v2.scan.CategoryScanMarkers scanDisplays(ClientLevel level, AreaBounds area) {
+        return scanDisplays(level, area, itemFrames(level, area, true));
+    }
+
+    static dev.stowling.v2.scan.CategoryScanMarkers scanDisplays(
+            ClientLevel level, AreaBounds area, List<ItemFrame> frames) {
         Map<BlockPosition, BlockPosition> anchors = new java.util.LinkedHashMap<>();
         List<CategoryMarker> result = new ArrayList<>(markers(level, area, Set.of(), Map.of(),
-                SMART_MARKER_SOURCES, Set.of(), anchors));
+                SMART_MARKER_SOURCES, Set.of(), anchors, frames));
         removeDisplaySupports(level, result, anchors);
         return new dev.stowling.v2.scan.CategoryScanMarkers(result, anchors);
     }
@@ -569,12 +575,11 @@ public final class MinecraftCategoryZoneResolver
             boolean attachedOnly,
             Set<BlockPosition> excluded
     ) {
-        appendItemFrameMarkers(level, area, result, attachedOnly, excluded, null);
+        appendItemFrameMarkers(itemFrames(level, area, false), area, result, attachedOnly,
+                excluded, null);
     }
 
-    private static void appendItemFrameMarkers(ClientLevel level, AreaBounds area,
-            List<CategoryMarker> result, boolean attachedOnly, Set<BlockPosition> excluded,
-            Map<BlockPosition, BlockPosition> anchors) {
+    static List<ItemFrame> itemFrames(ClientLevel level, AreaBounds area, boolean includeEmpty) {
         AABB searchArea = new AABB(
                 area.minX(),
                 area.minY(),
@@ -583,13 +588,18 @@ public final class MinecraftCategoryZoneResolver
                 area.maxY() + 1.0,
                 area.maxZ() + 1.0
         );
-        List<ItemFrame> frames = level.getEntities(
+        return level.getEntities(
                 EntityTypeTest.forClass(ItemFrame.class),
                 searchArea.inflate(1.0),
                 frame -> frame.isAlive()
                         && !frame.isRemoved()
-                        && (anchors != null || !frame.getItem().isEmpty())
+                        && (includeEmpty || !frame.getItem().isEmpty())
         );
+    }
+
+    private static void appendItemFrameMarkers(List<ItemFrame> frames, AreaBounds area,
+            List<CategoryMarker> result, boolean attachedOnly, Set<BlockPosition> excluded,
+            Map<BlockPosition, BlockPosition> anchors) {
         for (ItemFrame frame : frames) {
             BlockPos framePos = frame.getPos();
             BlockPos support = itemFrameSupport(framePos, frame.getDirection());

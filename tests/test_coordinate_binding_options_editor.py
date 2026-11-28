@@ -78,8 +78,8 @@ def editor_page() -> Iterator[Any]:
             route.fulfill(body=file.read_bytes(),
                           content_type=content_type.get(file.suffix, "application/octet-stream"))
 
-        page.route("http://stowling.test/**", serve)
-        page.goto("http://stowling.test/coordinates.html")
+        page.route("https://stowling.test/**", serve)
+        page.goto("https://stowling.test/coordinates.html")
         page.wait_for_function("window.__editorConnected === true")
         page.locator("#add-coordinate").click()
         page.locator("#coordinate-kind-trigger").click()

@@ -35,7 +35,6 @@
 
 .classic-slice {
     --glass-edge: #8995a2;
-    --candidate-edge: #718b77;
     margin: 0;
     overflow: hidden;
     border: 1px solid var(--line);
@@ -48,7 +47,6 @@
 
 :root[data-theme="gray"] .classic-slice {
     --glass-edge: #b8c2cd;
-    --candidate-edge: #95b49a;
 }
 
 .classic-slice figcaption {

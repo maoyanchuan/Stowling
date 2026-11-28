@@ -404,7 +404,7 @@ public class CategoryScanEngineTest {
     }
 
     @Test
-    void emptyFrameExtendsOwnSlotAndMirrorsOnlyIntoAnEmptyPeerCell() {
+    void otherSlicesDoNotAddAnEmptyFrameOrItsMirrorToTheMother() {
         for (boolean rotate : List.of(false, true)) {
             for (boolean obstructed : List.of(false, true)) {
                 var blocks = new ArrayList<CategoryScanBlock>();
@@ -425,7 +425,11 @@ public class CategoryScanEngineTest {
                     if (depth == 13) {
                         var base = new BlockPosition(0, 1, depth);
                         var frame = base.offset(0, -1, 0);
-                        links.put(rotate ? swap(frame) : frame, rotate ? swap(base) : base);
+                        var physical = rotate ? swap(frame) : frame;
+                        var support = rotate ? swap(base) : base;
+                        links.put(physical, support);
+                        blocks.add(new CategoryScanBlock(physical, "minecraft:item_frame",
+                                "checker", "down", null, 0, false, support));
                         if (obstructed) {
                             var p = new BlockPosition(8, 0, depth);
                             blocks.add(new CategoryScanBlock(rotate ? swap(p) : p,
@@ -439,11 +443,16 @@ public class CategoryScanEngineTest {
                         markers, links);
                 var result = CategoryScanEngine.preview(world, OPTIONS);
                 assertEquals(32, result.bindings().size());
+                assertFalse(result.scan().blocks().stream()
+                        .anyMatch(b -> b.kind().equals("checker")));
+                var frameLayer = CategoryScanDefinition.slab(area, result.scan().axis(), 1, 13);
+                var frame = CategoryScanEngine.motherBlocks(world, frameLayer).stream()
+                        .filter(b -> b.kind().equals("checker")).findFirst().orElseThrow();
+                var position = new BlockPosition(0, 0, 13);
+                assertEquals(rotate ? swap(position) : position, frame.position());
                 for (var group : result.scan().templates()) {
                     var anchor = result.scan().markerAnchors().get(group.id()).getFirst();
-                    boolean own = (rotate ? anchor.z() : anchor.x()) == 0;
-                    assertEquals(own || !obstructed, group.markerArea()
-                            .contains(anchor.offset(0, -1, 0)));
+                    assertFalse(group.markerArea().contains(anchor.offset(0, -1, 0)));
                 }
                 assertEquals(result.bindings(), CategoryScanEngine.savedBindings(result.scan()));
             }

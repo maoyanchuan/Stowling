@@ -64,16 +64,17 @@ public final class MinecraftCategoryScan {
                 }
             }
         }
-        var consumed = new HashSet<BlockPosition>();
+        var occupied = new HashSet<BlockPosition>();
         var blocks = new ArrayList<CategoryScanBlock>();
         for (long x = area.minX(); x <= area.maxX(); x++) {
             for (long y = area.minY(); y <= area.maxY(); y++) {
                 for (long z = area.minZ(); z <= area.maxZ(); z++) {
                     var pos = new BlockPos((int) x, (int) y, (int) z);
                     var p = position(pos);
-                    if (consumed.contains(p)) continue;
+                    if (occupied.contains(p)) continue;
                     var state = level.getBlockState(pos);
                     if (state.isAir()) continue;
+                    occupied.add(p);
                     String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
                     String facing = state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)
                             ? state.getValue(BlockStateProperties.HORIZONTAL_FACING).getName()
@@ -95,7 +96,7 @@ public final class MinecraftCategoryScan {
                             throw new IllegalArgumentException("双箱状态尚未同步：" + p);
                         }
                         partner = position(other);
-                        consumed.add(partner);
+                        occupied.add(partner);
                         kind = "chest";
                     }
                     boolean upper = state.hasProperty(BlockStateProperties.SLAB_TYPE)
@@ -114,20 +115,23 @@ public final class MinecraftCategoryScan {
                 }
             }
         }
+        var frames = MinecraftCategoryZoneResolver.itemFrames(level, area, true);
+        for (var frame : frames) {
+            var p = position(frame.getPos());
+            if (!area.contains(p) || !occupied.add(p)) continue;
+            var facing = frame.getDirection();
+            var support = position(MinecraftCategoryZoneResolver.itemFrameSupport(
+                    frame.getPos(), facing));
+            var id = BuiltInRegistries.ENTITY_TYPE.getKey(frame.getType()).toString();
+            blocks.add(new CategoryScanBlock(p, id, "checker", facing.getName(), null,
+                    0, false, support));
+        }
         blocks.sort(Comparator.comparingInt((CategoryScanBlock block) -> block.position().x())
                 .thenComparingInt(block -> block.position().y())
                 .thenComparingInt(block -> block.position().z()));
-        var displays = MinecraftCategoryZoneResolver.scanDisplays(level, area);
-        var markers = displays.markers();
-        for (var marker : markers) {
-            if (marker.source() == dev.stowling.v2.category.CategoryMarkerSource.ITEM_FRAME
-                    && blocks.stream().noneMatch(block -> block.bounds().contains(marker.position()))) {
-                blocks.add(new CategoryScanBlock(marker.position(), "minecraft:item_frame",
-                        "checker", "north", null, 0, false));
-            }
-        }
+        var displays = MinecraftCategoryZoneResolver.scanDisplays(level, area, frames);
         return new CategoryScanSnapshot(area, level.dimension().identifier().toString(), blocks,
-                markers, displays.anchors());
+                displays.markers(), displays.anchors());
     }
 
     private static BlockPosition position(BlockPos p) {

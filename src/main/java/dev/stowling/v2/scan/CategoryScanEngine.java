@@ -148,17 +148,12 @@ public final class CategoryScanEngine {
             for (var option : selected) area = enclosing(area, option.area());
             markerAreas.add(area);
         }
-        var extensions = CategoryScanDisplayGeometry.extensions(world, mother, best.axis(),
-                best.step(), best.layout(), markerAreas, alternatives, assignment.ambiguous());
         Map<UUID, List<BlockPosition>> anchors = new LinkedHashMap<>();
         List<CategoryBindingDefinition> templates = new ArrayList<>();
         for (int index = 0; index < best.layout().size(); index++) {
             var container = best.layout().get(index);
             UUID id = UUID.randomUUID();
             var markers = markerAreas.get(index);
-            for (var extra : extensions.getOrDefault(index, Set.of())) {
-                markers = enclosing(markers, point(extra));
-            }
             var selected = alternatives.get(index);
             boolean ambiguous = assignment.ambiguous().contains(index);
             if (!ambiguous) {
@@ -167,8 +162,7 @@ public final class CategoryScanEngine {
             }
             trace.accept("MARKER_CANDIDATES", Map.of("group", index + 1,
                     "storageArea", container.bounds(), "choices", choices.get(index),
-                    "selected", selected, "ambiguous", ambiguous,
-                    "additionalCells", extensions.getOrDefault(index, Set.of())));
+                    "selected", selected, "ambiguous", ambiguous));
             templates.add(new CategoryBindingDefinition(id, markers,
                     container.bounds(), "DIRECT_BLOCK_ID", List.of(), List.of(), null, null,
                     false, "扫描组 " + (templates.size() + 1), false, null));
@@ -259,8 +253,17 @@ public final class CategoryScanEngine {
                 int minimum = repeatedX ? world.area().minX() : world.area().minZ();
                 int index = (axisValue - minimum) / candidate.step();
                 int delta = (candidate.mother() - index) * candidate.step();
-                if (!shift(observed, candidate.axis(), delta).equals(anchor)) continue;
                 var actual = shift(marker.position(), candidate.axis(), delta);
+                if (!shift(observed, candidate.axis(), delta).equals(anchor)) {
+                    // Keep a real independent marker above the slot in conflict detection.
+                    if (marker.position().equals(observed) && actual.x() == anchor.x()
+                            && actual.z() == anchor.z() && actual.y() == (long) anchor.y() + 1
+                            && mother.contains(actual)
+                            && storage.stream().noneMatch(bounds -> bounds.contains(actual))) {
+                        physical.add(actual);
+                    }
+                    continue;
+                }
                 if (!mother.contains(actual)
                         || storage.stream().anyMatch(bounds -> bounds.contains(actual))) continue;
                 covered.add(index);
@@ -268,12 +271,6 @@ public final class CategoryScanEngine {
                 physical.add(actual);
             }
             AreaBounds area = point(anchor);
-            if ((long) anchor.y() + 1 <= mother.maxY()) {
-                var above = point(anchor.offset(0, 1, 0));
-                if (storage.stream().noneMatch(bounds -> overlaps(bounds, above))) {
-                    area = enclosing(area, above);
-                }
-            }
             for (var actual : physical) area = enclosing(area, point(actual));
             // Diversity breaks coverage ties between display slots and repeated architecture.
             long score = covered.size() * 1000000L

@@ -213,7 +213,7 @@ def test_discard_restores_manual_draft_and_hidden_details_do_not_trap_native_val
     assert page.locator("#category-scan-panel").is_hidden()
 
 
-def test_display_anchor_uses_checker_art_and_keeps_physical_block(editor_page: Any) -> None:
+def test_display_frame_distinguishes_candidates_and_keeps_physical_block(editor_page: Any) -> None:
     page = editor_page
     install_scan_service(page)
     page.evaluate("""() => {
@@ -229,6 +229,8 @@ def test_display_anchor_uses_checker_art_and_keeps_physical_block(editor_page: A
     assert marker.locator("use").get_attribute("href") == "#checker"
     cells = page.locator(".classic-display-slots use")
     assert cells.count() == 2
+    assert all(cell.get_attribute("href") == "#candidate-slot" for cell in cells.all())
+    assert page.get_by_role("button", name="分类展示框", exact=True).is_visible()
     assert {cell.get_attribute("y") for cell in cells.all()} == {"26", "52"}
     assert page.locator(".classic-board [data-piece]").count() == 2
     page.locator("#category-scan-apply").click()

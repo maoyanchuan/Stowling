@@ -3,7 +3,7 @@
 
     const unit = 26;
     const names = {chest: "双箱", single: "小箱子",
-        barrel: "木桶", slab: "半砖", stairs: "楼梯", checker: "黑紫块",
+        barrel: "木桶", slab: "半砖", stairs: "楼梯", checker: "分类展示框",
         glass: "玻璃", quartz: "石英块"};
     const directions = {ArrowLeft: [-1, 0], ArrowRight: [1, 0],
         ArrowUp: [0, -1], ArrowDown: [0, 1]};
@@ -83,7 +83,7 @@
         function coordinates(piece, x, y) {
             const z = origin.z + x;
             const range = piece.width > 1 ? `${z}…${z + piece.width - 1}` : String(z);
-            const label = piece.displaySlot ? `展示位 · ${piece.source.blockId}`
+            const label = piece.displaySlot ? `${names.checker} · ${piece.source.blockId}`
                 : piece.kind === "slab"
                 ? (piece.upper ? "上半砖" : "下半砖") : names[piece.kind];
             return root.dataset.scanAxis === "Z"
@@ -500,7 +500,7 @@
             slots.replaceChildren();
             for (const cell of displayCells) {
                 if (cell.x < 0 || cell.y < 0 || cell.x >= columns || cell.y >= rows) continue;
-                slots.append(svgElement("use", {href: "#checker", x: cell.x * unit,
+                slots.append(svgElement("use", {href: "#candidate-slot", x: cell.x * unit,
                     y: cell.y * unit, "aria-label": "候选展示格"}));
             }
             positions = saved || {};

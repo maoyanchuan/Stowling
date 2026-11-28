@@ -334,9 +334,9 @@ def test_split_builtin_double_survives_apply_save_and_reload_selection(scan_page
 @pytest.mark.parametrize(
     ("label", "kind"),
     [("木桶", "barrel"), ("半砖", "slab"), ("楼梯", "stairs"),
-     ("玻璃", "glass"), ("黑紫块", "checker"), ("石英块", "quartz")],
+     ("玻璃", "glass"), ("分类展示框", "checker"), ("石英块", "quartz")],
 )
-def test_palette_places_selected_block_at_clicked_cell(
+def test_palette_places_selected_block_at_candidate_cell(
     scan_page: Any, label: str, kind: str,
 ) -> None:
     page = scan_page
@@ -349,8 +349,10 @@ def test_palette_places_selected_block_at_clicked_cell(
     bounds = grid.bounding_box()
     assert bounds is not None
     cell = bounds["width"] / 15
-    page.mouse.click(bounds["x"] + 6.5 * cell, bounds["y"] + 4.5 * cell)
-    placed = page.locator(f'[data-kind="{kind}"][transform="translate(156 104)"]')
+    candidate = page.locator('.classic-board use[href="#candidate-slot"][x="52"][y="78"]')
+    assert candidate.is_visible()
+    page.mouse.click(bounds["x"] + 2.5 * cell, bounds["y"] + 3.5 * cell)
+    placed = page.locator(f'[data-kind="{kind}"][transform="translate(52 78)"]')
     assert placed.count() == 1
     placed.click()
     assert blocks.count() == initial + 1

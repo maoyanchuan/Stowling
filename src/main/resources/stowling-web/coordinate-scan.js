@@ -272,13 +272,14 @@
                     const isSupport = (supports.has(key) || supports.has(other))
                         && (!attached || key === support || other === support);
                     if (isSupport) {
-                        displayLabel = "依附展示 · 支撑方块";
+                        displayArt = "direct";
+                        displayLabel = "展示方块 · 支撑方块";
                     } else if (attached || inSlot && block.kind === "checker") {
                         displayArt = "checker";
-                        displayLabel = "依附展示";
+                        displayLabel = "附着方块";
                     } else if (inSlot) {
                         displayArt = "direct";
-                        displayLabel = "直接展示";
+                        displayLabel = "展示方块";
                     }
                     positions[id] = {kind: block.kind === "chest" && partner?.x !== p.x
                         ? "single" : block.kind,

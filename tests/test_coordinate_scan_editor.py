@@ -230,8 +230,8 @@ def test_display_frame_distinguishes_candidates_and_keeps_physical_block(editor_
     cells = page.locator(".classic-display-slots use")
     assert cells.count() == 2
     assert all(cell.get_attribute("href") == "#candidate-slot" for cell in cells.all())
-    assert page.get_by_role("button", name="直接展示", exact=True).is_visible()
-    assert page.get_by_role("button", name="依附展示", exact=True).is_visible()
+    assert page.get_by_role("button", name="展示方块", exact=True).is_visible()
+    assert page.get_by_role("button", name="附着方块", exact=True).is_visible()
     assert {cell.get_attribute("y") for cell in cells.all()} == {"26", "52"}
     assert page.locator(".classic-board [data-piece]").count() == 2
     page.locator("#category-scan-apply").click()
@@ -258,12 +258,34 @@ def test_attached_display_keeps_its_support_separate(editor_page: Any, item: str
     scan_mode(page)
     page.locator("#category-scan-start").click()
     board = page.locator(".classic-board")
-    base = board.get_by_role("button", name="依附展示 · 支撑方块 · minecraft:stone ·", exact=False)
-    assert base.locator("use").first.get_attribute("href") == "#quartz"
+    base = board.get_by_role("button", name="展示方块 · 支撑方块 · minecraft:stone ·", exact=False)
+    assert base.locator("use").first.get_attribute("href") == "#direct"
     assert base.locator(".support-badge").is_visible()
-    marker = board.get_by_role("button", name=f"依附展示 · minecraft:{item} ·", exact=False)
+    marker = board.get_by_role("button", name=f"附着方块 · minecraft:{item} ·", exact=False)
     assert marker.locator("use").first.get_attribute("href") == "#checker"
     page.locator("#category-scan-apply").click()
     blocks = page.evaluate("window.__scanRequests.at(-1).scan.blocks")
     assert blocks[2]["displaySupport"] == blocks[1]["position"]
     assert blocks[2]["blockId"] == "minecraft:" + item
+
+
+def test_palette_attachment_badge_follows_shared_edge(editor_page: Any) -> None:
+    page = editor_page
+    install_scan_service(page)
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    grid = page.locator(".classic-grid")
+    page.get_by_role("button", name="展示方块", exact=True).click()
+    grid.press("Enter")
+    badge = page.locator('.classic-board [data-kind="direct"] .support-badge')
+    assert badge.count() == 0
+    page.get_by_role("button", name="附着方块", exact=True).click()
+    grid.press("ArrowRight")
+    grid.press("Enter")
+    assert badge.is_visible()
+    frame = page.locator('.classic-board [data-kind="checker"]')
+    frame.press("ArrowDown")
+    assert badge.count() == 0
+    page.locator(".classic-undo").click()
+    assert badge.is_visible()
+    assert page.get_by_role("button", name="方块", exact=True).is_visible()

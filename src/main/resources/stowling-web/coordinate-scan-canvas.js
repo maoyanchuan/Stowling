@@ -3,8 +3,8 @@
 
     const unit = 26;
     const names = {chest: "双箱", single: "小箱子",
-        barrel: "木桶", slab: "半砖", stairs: "楼梯", checker: "依附展示", direct: "直接展示",
-        glass: "玻璃", quartz: "石英块"};
+        barrel: "木桶", slab: "半砖", stairs: "楼梯", checker: "附着方块", direct: "展示方块",
+        glass: "玻璃", quartz: "方块"};
     const directions = {ArrowLeft: [-1, 0], ArrowRight: [1, 0],
         ArrowUp: [0, -1], ArrowDown: [0, 1]};
     const hint = "从侧栏拖到空格放置，点选方块可删除。右键可旋转楼梯、切换半砖上下位置或拆分双箱。";
@@ -534,6 +534,10 @@
                     pieces.delete(id);
                 }
             }
+            const attachments = new Set(Object.values(positions)
+                .filter(value => value && (value.displayArt || value.kind) === "checker"
+                    && !value.source?.displaySupport)
+                .map(value => `${value.x},${value.y}`));
             for (const id of ids) {
                 if (positions[id] === null) continue;
                 const value = {...defaults.get(id), ...positions[id]};
@@ -547,13 +551,16 @@
                 piece.width = piece.kind === "chest" ? 2 : 1;
                 const {x, y, width, kind, node} = piece;
                 const art = node.firstElementChild;
-                showSupportBadge(node, value.isSupport);
+                const icon = piece.displayArt || kind;
+                const adjacent = icon === "direct" && Object.values(directions).some(
+                    ([dx, dy]) => attachments.has(`${x + dx},${y + dy}`));
+                showSupportBadge(node, value.isSupport || adjacent);
                 if (kind === "stairs" && !piece.displayArt) {
                     art.setAttribute("transform", `rotate(${piece.turns * 90} 13 13)`);
                 } else {
                     art.removeAttribute("transform");
                 }
-                art.setAttribute("href", "#" + (piece.displayArt || kind));
+                art.setAttribute("href", "#" + icon);
                 art.setAttribute("x", kind === "chest" ? 2 : 0);
                 art.setAttribute("y", !piece.displayArt && kind === "slab" && piece.upper
                     ? -unit / 2 : 0);

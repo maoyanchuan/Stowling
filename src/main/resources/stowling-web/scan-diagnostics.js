@@ -62,8 +62,9 @@
             lines.push("", "母版展示位");
             scan.templates.forEach((group, index) => {
                 const anchors = scan.markerAnchors?.[group.id];
-                const display = anchors?.map(position).join("、") || bounds(group.markerArea);
-                lines.push(`第 ${index + 1} 组  储存 ${bounds(group.storageArea)}  展示 ${display}`);
+                const base = anchors?.map(position).join("、");
+                lines.push(`第 ${index + 1} 组  储存 ${bounds(group.storageArea)}  `
+                    + `展示范围 ${bounds(group.markerArea)}` + (base ? `  展示锚点 ${base}` : ""));
             });
         }
         const numbers = new Map(scan?.templates.map((group, index) => [group.id, index + 1]));

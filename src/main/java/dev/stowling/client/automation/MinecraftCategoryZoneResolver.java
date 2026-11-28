@@ -588,13 +588,21 @@ public final class MinecraftCategoryZoneResolver
                 searchArea.inflate(1.0),
                 frame -> frame.isAlive()
                         && !frame.isRemoved()
-                        && !frame.getItem().isEmpty()
+                        && (anchors != null || !frame.getItem().isEmpty())
         );
         for (ItemFrame frame : frames) {
             BlockPos framePos = frame.getPos();
             BlockPos support = itemFrameSupport(framePos, frame.getDirection());
             BlockPos position = attachedOnly || !contains(area, framePos) ? support : framePos;
             if (!contains(area, position) || excluded.contains(blockPosition(position))) {
+                continue;
+            }
+            if (frame.getItem().isEmpty()) {
+                if (anchors != null && contains(area, framePos) && contains(area, support)
+                        && result.stream().noneMatch(m -> m.position().equals(
+                                blockPosition(framePos)))) {
+                    anchors.putIfAbsent(blockPosition(framePos), blockPosition(support));
+                }
                 continue;
             }
             if (!attachedOnly) {

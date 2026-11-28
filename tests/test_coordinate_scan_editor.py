@@ -227,6 +227,11 @@ def test_display_anchor_uses_checker_art_and_keeps_physical_block(editor_page: A
     page.locator("#category-scan-start").click()
     marker = page.locator('.classic-board [aria-label*="minecraft:iron_ore"]')
     assert marker.locator("use").get_attribute("href") == "#checker"
+    cells = page.locator(".classic-display-slots use")
+    assert cells.count() == 2
+    assert {cell.get_attribute("y") for cell in cells.all()} == {"26", "52"}
+    assert page.locator(".classic-board [data-piece]").count() == 2
     page.locator("#category-scan-apply").click()
+    assert page.evaluate("window.__scanRequests.at(-1).scan.blocks.length") == 2
     block = page.evaluate("window.__scanRequests.at(-1).scan.blocks[1]")
     assert (block["blockId"], block["kind"]) == ("minecraft:iron_ore", "quartz")

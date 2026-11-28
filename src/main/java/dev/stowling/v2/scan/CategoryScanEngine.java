@@ -139,26 +139,36 @@ public final class CategoryScanEngine {
                 candidateChoices(world, evidence, container, best, mother, storage)).toList();
         var assignment = CategoryScanAssignment.assign(choices);
         var alternatives = alternatives(choices, assignment);
+        var markerAreas = new ArrayList<AreaBounds>();
+        for (int i = 0; i < best.layout().size(); i++) {
+            var area = assignment.choices().get(i).area();
+            var selected = assignment.ambiguous().contains(i)
+                    ? choices.get(i).stream().filter(c -> c.score() > 0).toList()
+                    : alternatives.get(i);
+            for (var option : selected) area = enclosing(area, option.area());
+            markerAreas.add(area);
+        }
+        var extensions = CategoryScanDisplayGeometry.extensions(world, mother, best.axis(),
+                best.step(), best.layout(), markerAreas, alternatives, assignment.ambiguous());
         Map<UUID, List<BlockPosition>> anchors = new LinkedHashMap<>();
         List<CategoryBindingDefinition> templates = new ArrayList<>();
         for (int index = 0; index < best.layout().size(); index++) {
             var container = best.layout().get(index);
-            var choice = assignment.choices().get(index);
+            UUID id = UUID.randomUUID();
+            var markers = markerAreas.get(index);
+            for (var extra : extensions.getOrDefault(index, Set.of())) {
+                markers = enclosing(markers, point(extra));
+            }
+            var selected = alternatives.get(index);
+            boolean ambiguous = assignment.ambiguous().contains(index);
+            if (!ambiguous) {
+                anchors.put(id, selected.stream().map(CategoryScanAssignment.Choice::anchor)
+                        .toList());
+            }
             trace.accept("MARKER_CANDIDATES", Map.of("group", index + 1,
                     "storageArea", container.bounds(), "choices", choices.get(index),
-                    "selected", alternatives.get(index),
-                    "ambiguous", assignment.ambiguous().contains(index)));
-            UUID id = UUID.randomUUID();
-            var markers = choice.area();
-            if (assignment.ambiguous().contains(index)) {
-                for (var alternative : choices.get(index)) {
-                    if (alternative.score() > 0) markers = enclosing(markers, alternative.area());
-                }
-            } else {
-                var selected = alternatives.get(index);
-                anchors.put(id, selected.stream().map(CategoryScanAssignment.Choice::anchor).toList());
-                for (var alternative : selected) markers = enclosing(markers, alternative.area());
-            }
+                    "selected", selected, "ambiguous", ambiguous,
+                    "additionalCells", extensions.getOrDefault(index, Set.of())));
             templates.add(new CategoryBindingDefinition(id, markers,
                     container.bounds(), "DIRECT_BLOCK_ID", List.of(), List.of(), null, null,
                     false, "扫描组 " + (templates.size() + 1), false, null));

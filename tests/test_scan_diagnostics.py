@@ -79,6 +79,22 @@ def test_report_leads_with_failures_and_preserves_raw_evidence() -> None:
     assert "alpha.343" in report["filename"]
     assert report["filename"].endswith(".txt")
 
+    point = {"x": 227, "y": -18, "z": -15}
+    area = {"firstX": 227, "firstY": -19, "firstZ": -15,
+            "secondX": 227, "secondY": -18, "secondZ": -15}
+    scan = {"axis": "Z", "step": 1, "templateIndex": 5, "sliceCount": 40,
+            "templates": [{"id": "g", "storageArea": area, "markerArea": area}],
+            "markerAnchors": {"g": [point]}}
+    entry = {**ENTRY, "result": {"scan": scan}}
+    completed = subprocess.run(
+        [str(NODE), "-e", script, str(WEB / "scan-diagnostics.js"), json.dumps(entry)],
+        check=True, capture_output=True, encoding="utf-8",
+    )
+    text = json.loads(completed.stdout)["text"]
+    assert "展示范围 (227, -19, -15) → (227, -18, -15)" in text
+    assert "展示锚点 (227, -18, -15)" in text
+
+
 
 def install_history(page: Any, expired: bool = False) -> None:
     page.evaluate("""({entry, expired}) => {

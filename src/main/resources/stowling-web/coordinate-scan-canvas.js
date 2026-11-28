@@ -24,6 +24,8 @@
         const svg = document.querySelector("#classic-slice-art").content.firstElementChild
             .cloneNode(true);
         const grid = svg.querySelector(".classic-grid");
+        const slots = svgElement("g", {class: "classic-display-slots", "pointer-events": "none"});
+        grid.after(slots);
         const cursor = svgElement("rect", {class: "placement-cursor", width: unit, height: unit,
             "pointer-events": "none", fill: "none", stroke: "var(--accent)", "stroke-width": 2});
         svg.append(cursor);
@@ -485,8 +487,9 @@
         });
 
         /** @param {object|null} region @param {object} saved @param {boolean} stale
-         * @param {boolean} preview @param {object|null} savedSize @returns {void} */
-        function render(region, saved, stale, preview, savedSize) {
+         * @param {boolean} preview @param {object|null} savedSize
+         * @param {Iterable<object>} displayCells @returns {void} */
+        function render(region, saved, stale, preview, savedSize, displayCells) {
             cancel();
             cancelPaletteDrag();
             figure.hidden = !region;
@@ -494,11 +497,18 @@
             if (!region) return;
             size = savedSize || null;
             setBounds(region);
+            slots.replaceChildren();
+            for (const cell of displayCells) {
+                if (cell.x < 0 || cell.y < 0 || cell.x >= columns || cell.y >= rows) continue;
+                slots.append(svgElement("use", {href: "#checker", x: cell.x * unit,
+                    y: cell.y * unit, "aria-label": "候选展示格"}));
+            }
             positions = saved || {};
             figure.dataset.stage = stale ? "stale" : preview ? "pending" : "applied";
             const stage = stale ? "选区已变更" : preview ? "待应用" : "已应用";
             figure.querySelector(".classic-stage").textContent =
-                `${stage} · ${root.dataset.scanAxis || "X"} = ${origin.x}`;
+                `${stage} · ${root.dataset.scanAxis || "X"} = ${origin.x} · `
+                + `向右为 +${root.dataset.scanAxis === "Z" ? "X" : "Z"}`;
             feedback.textContent = stale ? "选区已变更，重新预览后可移动构件。" : hint;
             undo.disabled = locked || !history.length;
             updatePalette();

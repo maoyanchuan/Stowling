@@ -380,6 +380,53 @@ public class CategoryScanEngineTest {
         }
     }
 
+    @Test
+    void emptyFrameExtendsOwnSlotAndMirrorsOnlyIntoAnEmptyPeerCell() {
+        for (boolean rotate : List.of(false, true)) {
+            for (boolean obstructed : List.of(false, true)) {
+                var blocks = new ArrayList<CategoryScanBlock>();
+                var markers = new ArrayList<CategoryMarker>();
+                var links = new java.util.HashMap<BlockPosition, BlockPosition>();
+                for (int depth = 0; depth < 16; depth++) {
+                    for (int x : List.of(1, 6)) {
+                        var p = new BlockPosition(x, 1, depth);
+                        var q = p.offset(1, 0, 0);
+                        blocks.add(new CategoryScanBlock(rotate ? swap(p) : p, "minecraft:chest",
+                                "chest", rotate ? "east" : "north", rotate ? swap(q) : q,
+                                0, false));
+                    }
+                    for (int x : List.of(0, 8)) {
+                        var p = new BlockPosition(x, 1, depth);
+                        markers.add(new CategoryMarker(rotate ? swap(p) : p, "minecraft:stone"));
+                    }
+                    if (depth == 13) {
+                        var base = new BlockPosition(0, 1, depth);
+                        var frame = base.offset(0, -1, 0);
+                        links.put(rotate ? swap(frame) : frame, rotate ? swap(base) : base);
+                        if (obstructed) {
+                            var p = new BlockPosition(8, 0, depth);
+                            blocks.add(new CategoryScanBlock(rotate ? swap(p) : p,
+                                    "minecraft:glass", "glass", "north", null, 0, false));
+                        }
+                    }
+                }
+                var area = rotate ? new AreaBounds(0, 0, 0, 15, 1, 8)
+                        : new AreaBounds(0, 0, 0, 8, 1, 15);
+                var world = new CategoryScanSnapshot(area, "minecraft:overworld", blocks,
+                        markers, links);
+                var result = CategoryScanEngine.preview(world, OPTIONS);
+                assertEquals(32, result.bindings().size());
+                for (var group : result.scan().templates()) {
+                    var anchor = result.scan().markerAnchors().get(group.id()).getFirst();
+                    boolean own = (rotate ? anchor.z() : anchor.x()) == 0;
+                    assertEquals(own || !obstructed, group.markerArea()
+                            .contains(anchor.offset(0, -1, 0)));
+                }
+                assertEquals(result.bindings(), CategoryScanEngine.savedBindings(result.scan()));
+            }
+        }
+    }
+
     public static final AreaBounds AREA = new AreaBounds(0, 64, 0, 9, 66, 5);
     public static final CategoryZoneOptions OPTIONS = new CategoryZoneOptions(
             "single", "marker", "bulk", "inside-box", "", false, "", 27);

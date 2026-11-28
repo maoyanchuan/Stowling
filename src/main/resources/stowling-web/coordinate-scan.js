@@ -212,9 +212,16 @@
                     === mother()?.second[draft.axis.toLowerCase()];
             layer.disabled = pending || !valid;
             const positions = {};
+            const cells = new Map();
             visible = new Set();
             if (viewed) {
-                const anchors = new Set();
+                /** @param {object} point @returns {void} */
+                function mark(point) {
+                    const p = viewPoint(point);
+                    if (p.x === plane) cells.set(`${point.x},${point.y},${point.z}`, {
+                        x: p.z - viewed.first.z, y: viewed.second.y - p.y
+                    });
+                }
                 for (const group of groups) {
                     const points = draft.markerAnchors?.[group.id];
                     if (!points) continue;
@@ -222,7 +229,14 @@
                     if (regionKey(group.markerRegion) !== regionKey(region(prior.markerArea))) {
                         continue;
                     }
-                    for (const p of points) anchors.add(`${p.x},${p.y},${p.z}`);
+                    points.forEach(mark);
+                    const {first, second} = group.markerRegion;
+                    const span = Math.abs(first.x - second.x) + Math.abs(first.y - second.y)
+                        + Math.abs(first.z - second.z);
+                    if (points.length === 1 && span === 1) {
+                        mark(first);
+                        mark(second);
+                    }
                 }
                 for (const [id, block] of blocks) {
                     let p = viewPoint(block.position);
@@ -235,11 +249,12 @@
                         ? "single" : block.kind,
                     x: p.z - viewed.first.z, y: viewed.second.y - p.y, turns: block.turns,
                     upper: block.upper, source: copy(block), fromPartner,
-                    displaySlot: anchors.has(
+                    displaySlot: cells.has(
                         `${block.position.x},${block.position.y},${block.position.z}`)};
                 }
             }
-            canvas.render(scanning ? viewed : null, positions, pending || !valid, !applied, size);
+            canvas.render(scanning ? viewed : null, positions, pending || !valid, !applied, size,
+                cells.values());
             annotations.render(scanning ? viewed : null, pending || !valid);
             results.replaceChildren();
             for (const slice of draft?.slices || []) {

@@ -47,10 +47,11 @@ public final class CategoryScanJson {
         for (String key : Set.of("axis", "dimension")) text(scan, key);
         for (var entry : array(scan, "blocks", 4096)) {
             var block = CategoryOptionsJson.object(entry, Set.of("position", "blockId", "kind",
-                    "facing", "partner", "turns", "upper"));
+                    "facing", "partner", "turns", "upper", "displaySupport"));
             CategoryOptionsJson.position(block.get("position"), false);
             if (!block.has("position")) fail();
             CategoryOptionsJson.position(block.get("partner"), false);
+            CategoryOptionsJson.position(block.get("displaySupport"), false);
             for (String key : Set.of("blockId", "kind", "facing")) text(block, key);
             CategoryOptionsJson.integer(block.get("turns"));
             CategoryOptionsJson.primitive(block.get("upper"), "boolean");

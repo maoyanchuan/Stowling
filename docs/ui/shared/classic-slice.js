@@ -3,7 +3,7 @@
 
     const unit = 26;
     const names = {chest: "双箱", single: "小箱子",
-        barrel: "木桶", slab: "半砖", stairs: "楼梯", checker: "分类展示框",
+        barrel: "木桶", slab: "半砖", stairs: "楼梯", checker: "依附展示", direct: "直接展示",
         glass: "玻璃", quartz: "石英块"};
     const directions = {ArrowLeft: [-1, 0], ArrowRight: [1, 0],
         ArrowUp: [0, -1], ArrowDown: [0, 1]};
@@ -67,6 +67,18 @@
             defaults.set(kind + "-" + defaults.size, {kind, x, y, turns});
         }
 
+        /** @param {SVGGElement} node @param {boolean} shown @returns {void} */
+        function showSupportBadge(node, shown) {
+            const badge = node.querySelector(".support-badge");
+            if (!shown) {
+                badge?.remove();
+            } else if (!badge) {
+                node.lastElementChild.before(svgElement("use", {href: "#checker",
+                    class: "support-badge", transform: "translate(13 0) scale(.5)",
+                    "pointer-events": "none", "aria-hidden": "true"}));
+            }
+        }
+
         /** @param {string} id @returns {object} */
         function makePiece(id) {
             const node = svgElement("g", {"data-piece": id, tabindex: 0, role: "button"});
@@ -77,7 +89,7 @@
             bindPiece(piece);
             return piece;
         }
-        const side = [["checker", 3, 0], ["chest", 4, 0], ["chest", 1, 1],
+        const side = [["direct", 3, 0], ["chest", 4, 0], ["chest", 1, 1],
             ["checker", 2, 2], ["chest", 0, 3], ["checker", 1, 4], ["chest", 0, 5],
             ["checker", 0, 6], ["chest", 1, 7], ["checker", 3, 7]];
         for (const [kind, x, y] of side) {
@@ -87,6 +99,8 @@
         add("stairs", 5, 7);
         add("stairs", 9, 7, 1);
         for (let x = 6; x <= 8; x++) add("glass", x, 7);
+        add("quartz", 3, 4);
+        add("quartz", 11, 4);
 
         /** @param {object} piece @param {number} x @param {number} y @returns {string} */
         function coordinates(piece, x, y) {
@@ -227,11 +241,14 @@
             cursor.setAttribute("y", cellY * unit);
         }
 
-        for (const kind of ["single", "barrel", "slab", "stairs", "glass", "checker", "quartz"]) {
+        for (const kind of ["single", "barrel", "slab", "stairs", "glass", "direct",
+            "checker", "quartz"]) {
             const label = kind === "single" ? "箱子" : names[kind];
             const button = document.createElement("button");
             button.type = "button";
             button.dataset.block = kind;
+            if (kind === "checker") button.title = "依附于支撑方块，例如展示框、火把、压力板或按钮";
+            if (kind === "direct") button.title = "直接摆放方块本身作为分类物";
             const icon = svgElement("svg", {viewBox: "0 0 26 26", "aria-hidden": "true"});
             icon.append(svgElement("use", {href: "#" + kind}));
             button.append(icon, document.createTextNode(label));
@@ -546,6 +563,13 @@
                 node.setAttribute("aria-label", coordinates(piece, x, y));
             }
             const hiddenCount = Array.from(pieces.values()).filter(piece => !piece.visible).length;
+            const attached = new Set(Array.from(pieces.values())
+                .filter(piece => piece.kind === "checker")
+                .map(piece => `${piece.x},${piece.y + 1}`));
+            for (const piece of pieces.values()) {
+                showSupportBadge(piece.node, piece.kind === "quartz"
+                    && attached.has(`${piece.x},${piece.y}`));
+            }
             if (hiddenCount && !locked) {
                 feedback.textContent = `画布外保留了 ${hiddenCount} 个构件，扩大画布可查看。`;
             }

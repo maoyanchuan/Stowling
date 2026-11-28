@@ -7,14 +7,21 @@ import java.util.Set;
 
 /** A physical block (or a display entity) in the editable mother slice. */
 public record CategoryScanBlock(BlockPosition position, String blockId, String kind,
-        String facing, BlockPosition partner, int turns, boolean upper) {
+        String facing, BlockPosition partner, int turns, boolean upper,
+        BlockPosition displaySupport) {
+    public CategoryScanBlock(BlockPosition position, String blockId, String kind,
+            String facing, BlockPosition partner, int turns, boolean upper) {
+        this(position, blockId, kind, facing, partner, turns, upper, null);
+    }
+
     public CategoryScanBlock {
         Objects.requireNonNull(position, "position");
         Objects.requireNonNull(blockId, "blockId");
         if (!blockId.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) {
             throw new IllegalArgumentException("扫描方块 ID 无效");
         }
-        if (!Set.of("chest", "single", "barrel", "slab", "stairs", "checker", "glass", "quartz")
+        if (!Set.of("chest", "single", "barrel", "slab", "stairs", "checker", "direct",
+                "glass", "quartz")
                 .contains(kind)) throw new IllegalArgumentException("扫描方块类型无效");
         facing = facing == null ? "north" : facing;
         if (!Set.of("north", "south", "east", "west", "up", "down").contains(facing)) {
@@ -26,6 +33,11 @@ public record CategoryScanBlock(BlockPosition position, String blockId, String k
             throw new IllegalArgumentException("双箱的两半必须相邻");
         }
         turns = Math.floorMod(turns, 4);
+        if (displaySupport != null && Math.abs((long) position.x() - displaySupport.x())
+                + Math.abs((long) position.y() - displaySupport.y())
+                + Math.abs((long) position.z() - displaySupport.z()) > 1) {
+            throw new IllegalArgumentException("展示物的支撑位置必须在本格或相邻格");
+        }
     }
 
     public boolean container() {
@@ -41,7 +53,8 @@ public record CategoryScanBlock(BlockPosition position, String blockId, String k
 
     public CategoryScanBlock shift(String axis, int delta) {
         return new CategoryScanBlock(shift(position, axis, delta), blockId, kind, facing,
-                partner == null ? null : shift(partner, axis, delta), turns, upper);
+                partner == null ? null : shift(partner, axis, delta), turns, upper,
+                displaySupport == null ? null : shift(displaySupport, axis, delta));
     }
 
     private static BlockPosition shift(BlockPosition p, String axis, int delta) {

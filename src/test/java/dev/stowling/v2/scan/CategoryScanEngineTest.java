@@ -93,10 +93,33 @@ public class CategoryScanEngineTest {
     }
 
     @Test
+    void frameInNeighboringSliceLeavesItsVisibleSupportIdentified() {
+        var base = new BlockPosition(0, 64, 0);
+        var frame = base.offset(1, 0, 0);
+        var stone = new CategoryScanBlock(base, "minecraft:stone", "quartz",
+                "north", null, 0, false);
+        var display = new CategoryScanBlock(frame, "minecraft:item_frame", "checker",
+                "north", null, 0, false);
+        var world = new CategoryScanSnapshot(new AreaBounds(0, 64, 0, 1, 64, 0),
+                "minecraft:overworld", List.of(stone, display), List.of(),
+                java.util.Map.of(frame, base));
+        var supportSlice = new AreaBounds(0, 64, 0, 0, 64, 0);
+        var frameSlice = new AreaBounds(1, 64, 0, 1, 64, 0);
+        assertEquals(base, CategoryScanEngine.motherBlocks(world, supportSlice)
+                .getFirst().displaySupport());
+        assertEquals(base, CategoryScanEngine.motherBlocks(world, frameSlice)
+                .getFirst().displaySupport());
+    }
+
+    @Test
     void differentDisplayFormsShareOneSlotWithoutCopyingTheMotherItemOrSupport() {
         var world = pressurePlateWorld();
         var result = CategoryScanEngine.preview(world, OPTIONS);
         assertEquals(10, result.bindings().size());
+        var plate = result.scan().blocks().stream()
+                .filter(block -> block.blockId().equals("minecraft:oak_pressure_plate"))
+                .findFirst().orElseThrow();
+        assertEquals(plate.position().offset(0, -1, 0), plate.displaySupport());
         var template = result.scan().templates().getFirst();
         assertEquals(List.of(new BlockPosition(222, -24, -74)),
                 result.scan().markerAnchors().get(template.id()));

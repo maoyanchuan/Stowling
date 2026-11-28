@@ -45,7 +45,9 @@ def test_pre_scanned_location_opens_with_a_complete_offline_snapshot(scan_page: 
     assert page.locator("#category-scan-preview").is_hidden()
     figure = page.locator(".classic-board svg")
     assert figure.is_visible()
-    assert figure.locator("[data-piece]").count() == 25
+    assert figure.locator("[data-piece]").count() == 27
+    assert figure.locator('[data-kind="direct"]').count() == 2
+    assert figure.locator('[data-kind="quartz"] .support-badge').count() == 2
     assert page.get_by_role("button", name="展开坐标草稿").count() == 0
     chest = figure.locator('[data-piece^="chest"]').first
     chest.click()
@@ -334,7 +336,7 @@ def test_split_builtin_double_survives_apply_save_and_reload_selection(scan_page
 @pytest.mark.parametrize(
     ("label", "kind"),
     [("木桶", "barrel"), ("半砖", "slab"), ("楼梯", "stairs"),
-     ("玻璃", "glass"), ("分类展示框", "checker"), ("石英块", "quartz")],
+     ("玻璃", "glass"), ("直接展示", "direct"), ("依附展示", "checker"), ("石英块", "quartz")],
 )
 def test_palette_places_selected_block_at_candidate_cell(
     scan_page: Any, label: str, kind: str,

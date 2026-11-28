@@ -226,14 +226,44 @@ def test_display_frame_distinguishes_candidates_and_keeps_physical_block(editor_
     scan_mode(page)
     page.locator("#category-scan-start").click()
     marker = page.locator('.classic-board [aria-label*="minecraft:iron_ore"]')
-    assert marker.locator("use").get_attribute("href") == "#checker"
+    assert marker.locator("use").get_attribute("href") == "#direct"
     cells = page.locator(".classic-display-slots use")
     assert cells.count() == 2
     assert all(cell.get_attribute("href") == "#candidate-slot" for cell in cells.all())
-    assert page.get_by_role("button", name="分类展示框", exact=True).is_visible()
+    assert page.get_by_role("button", name="直接展示", exact=True).is_visible()
+    assert page.get_by_role("button", name="依附展示", exact=True).is_visible()
     assert {cell.get_attribute("y") for cell in cells.all()} == {"26", "52"}
     assert page.locator(".classic-board [data-piece]").count() == 2
     page.locator("#category-scan-apply").click()
     assert page.evaluate("window.__scanRequests.at(-1).scan.blocks.length") == 2
     block = page.evaluate("window.__scanRequests.at(-1).scan.blocks[1]")
     assert (block["blockId"], block["kind"]) == ("minecraft:iron_ore", "quartz")
+
+
+@pytest.mark.parametrize("item", ["torch", "stone_button", "oak_pressure_plate", "item_frame"])
+def test_attached_display_keeps_its_support_separate(editor_page: Any, item: str) -> None:
+    page = editor_page
+    install_scan_service(page)
+    page.evaluate("""item => {
+        const scan = window.__scanResult.scan;
+        const support = {x: 1, y: 64, z: 3};
+        const position = item === "stone_button" ? {x: 1, y: 64, z: 4} : {...support, y: 65};
+        scan.markerAnchors = {[scan.templates[0].id]: [support]};
+        scan.blocks.push(
+            {position: support, kind: "quartz", blockId: "minecraft:stone", facing: "north"},
+            {position, kind: item === "item_frame" ? "checker" : "quartz", displaySupport: support,
+                blockId: "minecraft:" + item, facing: "north"}
+        );
+    }""", item)
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    board = page.locator(".classic-board")
+    base = board.get_by_role("button", name="依附展示 · 支撑方块 · minecraft:stone ·", exact=False)
+    assert base.locator("use").first.get_attribute("href") == "#quartz"
+    assert base.locator(".support-badge").is_visible()
+    marker = board.get_by_role("button", name=f"依附展示 · minecraft:{item} ·", exact=False)
+    assert marker.locator("use").first.get_attribute("href") == "#checker"
+    page.locator("#category-scan-apply").click()
+    blocks = page.evaluate("window.__scanRequests.at(-1).scan.blocks")
+    assert blocks[2]["displaySupport"] == blocks[1]["position"]
+    assert blocks[2]["blockId"] == "minecraft:" + item

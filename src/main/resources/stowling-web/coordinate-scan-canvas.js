@@ -3,7 +3,7 @@
 
     const unit = 26;
     const names = {chest: "双箱", single: "小箱子",
-        barrel: "木桶", slab: "半砖", stairs: "楼梯", checker: "分类展示框",
+        barrel: "木桶", slab: "半砖", stairs: "楼梯", checker: "依附展示", direct: "直接展示",
         glass: "玻璃", quartz: "石英块"};
     const directions = {ArrowLeft: [-1, 0], ArrowRight: [1, 0],
         ArrowUp: [0, -1], ArrowDown: [0, 1]};
@@ -69,6 +69,18 @@
             defaults.set(kind + "-" + defaults.size, {kind, x, y, turns});
         }
 
+        /** @param {SVGGElement} node @param {boolean} shown @returns {void} */
+        function showSupportBadge(node, shown) {
+            const badge = node.querySelector(".support-badge");
+            if (!shown) {
+                badge?.remove();
+            } else if (!badge) {
+                node.lastElementChild.before(svgElement("use", {href: "#checker",
+                    class: "support-badge", transform: "translate(13 0) scale(.5)",
+                    "pointer-events": "none", "aria-hidden": "true"}));
+            }
+        }
+
         /** @param {string} id @returns {object} */
         function makePiece(id) {
             const node = svgElement("g", {"data-piece": id, tabindex: 0, role: "button"});
@@ -83,7 +95,7 @@
         function coordinates(piece, x, y) {
             const z = origin.z + x;
             const range = piece.width > 1 ? `${z}…${z + piece.width - 1}` : String(z);
-            const label = piece.displaySlot ? `${names.checker} · ${piece.source.blockId}`
+            const label = piece.displayLabel ? `${piece.displayLabel} · ${piece.source.blockId}`
                 : piece.kind === "slab"
                 ? (piece.upper ? "上半砖" : "下半砖") : names[piece.kind];
             return root.dataset.scanAxis === "Z"
@@ -221,11 +233,14 @@
             cursor.setAttribute("y", cellY * unit);
         }
 
-        for (const kind of ["single", "barrel", "slab", "stairs", "glass", "checker", "quartz"]) {
+        for (const kind of ["single", "barrel", "slab", "stairs", "glass", "direct",
+            "checker", "quartz"]) {
             const label = kind === "single" ? "箱子" : names[kind];
             const button = document.createElement("button");
             button.type = "button";
             button.dataset.block = kind;
+            if (kind === "checker") button.title = "依附于支撑方块，例如展示框、火把、压力板或按钮";
+            if (kind === "direct") button.title = "直接摆放方块本身作为分类物";
             const icon = svgElement("svg", {viewBox: "0 0 26 26", "aria-hidden": "true"});
             icon.append(svgElement("use", {href: "#" + kind}));
             button.append(icon, document.createTextNode(label));
@@ -525,20 +540,23 @@
                 const piece = pieces.get(id) || makePiece(id);
                 pieces.set(id, piece);
                 Object.assign(piece, value);
-                piece.displaySlot = Boolean(value.displaySlot);
+                piece.displayArt = value.displayArt;
+                piece.displayLabel = value.displayLabel;
                 piece.turns = value.turns || 0;
                 piece.upper = Boolean(value.upper);
                 piece.width = piece.kind === "chest" ? 2 : 1;
                 const {x, y, width, kind, node} = piece;
                 const art = node.firstElementChild;
-                if (kind === "stairs" && !piece.displaySlot) {
+                showSupportBadge(node, value.isSupport);
+                if (kind === "stairs" && !piece.displayArt) {
                     art.setAttribute("transform", `rotate(${piece.turns * 90} 13 13)`);
                 } else {
                     art.removeAttribute("transform");
                 }
-                art.setAttribute("href", piece.displaySlot ? "#checker" : "#" + kind);
+                art.setAttribute("href", "#" + (piece.displayArt || kind));
                 art.setAttribute("x", kind === "chest" ? 2 : 0);
-                art.setAttribute("y", !piece.displaySlot && kind === "slab" && piece.upper ? -unit / 2 : 0);
+                art.setAttribute("y", !piece.displayArt && kind === "slab" && piece.upper
+                    ? -unit / 2 : 0);
                 node.lastElementChild.setAttribute("width", width * unit);
                 node.dataset.kind = kind;
                 piece.visible = x >= 0 && y >= 0 && x + width <= columns && y < rows;

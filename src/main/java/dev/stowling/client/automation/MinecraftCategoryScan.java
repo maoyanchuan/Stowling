@@ -12,8 +12,12 @@ import java.util.HashSet;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.RedstoneTorchBlock;
+import net.minecraft.world.level.block.TorchBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.ChestType;
 
@@ -103,7 +107,10 @@ public final class MinecraftCategoryScan {
                         case "west" -> 3;
                         default -> 0;
                     };
-                    blocks.add(new CategoryScanBlock(p, id, kind, facing, partner, turns, upper));
+                    var direction = displaySupportDirection(state);
+                    var support = direction == null ? null : position(pos.relative(direction));
+                    blocks.add(new CategoryScanBlock(p, id, kind, facing, partner, turns, upper,
+                            support));
                 }
             }
         }
@@ -125,6 +132,16 @@ public final class MinecraftCategoryScan {
 
     private static BlockPosition position(BlockPos p) {
         return new BlockPosition(p.getX(), p.getY(), p.getZ());
+    }
+
+    static Direction displaySupportDirection(BlockState state) {
+        var direction = MinecraftCategoryZoneResolver.supportDirection(state);
+        if (direction != null) return direction;
+        if (state.getBlock() instanceof TorchBlock
+                || state.getBlock() instanceof RedstoneTorchBlock) {
+            return Direction.DOWN;
+        }
+        return null;
     }
 
     private static String kind(String id) {

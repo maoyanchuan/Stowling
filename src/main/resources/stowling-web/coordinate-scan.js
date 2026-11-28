@@ -4,6 +4,11 @@
     const Model = window.StowlingCoordinateEditorModel;
     const copy = Model.copy;
 
+    /** @param {object} point @returns {string} */
+    function pointKey(point) {
+        return `${point.x},${point.y},${point.z}`;
+    }
+
     /** @param {object|null} region @returns {string} */
     function regionKey(region) {
         if (!region) return "";
@@ -213,12 +218,15 @@
             layer.disabled = pending || !valid;
             const positions = {};
             const cells = new Map();
+            const displayPoints = new Set();
             visible = new Set();
             if (viewed) {
                 /** @param {object} point @returns {void} */
                 function mark(point) {
                     const p = viewPoint(point);
-                    if (p.x === plane) cells.set(`${point.x},${point.y},${point.z}`, {
+                    const key = pointKey(point);
+                    displayPoints.add(key);
+                    if (p.x === plane) cells.set(key, {
                         x: p.z - viewed.first.z, y: viewed.second.y - p.y
                     });
                 }
@@ -238,6 +246,15 @@
                         mark(second);
                     }
                 }
+                const supports = new Set();
+                for (const block of blocks.values()) {
+                    if (!block.displaySupport) continue;
+                    const source = pointKey(block.position);
+                    const support = pointKey(block.displaySupport);
+                    if (displayPoints.has(source) || displayPoints.has(support)) {
+                        supports.add(support);
+                    }
+                }
                 for (const [id, block] of blocks) {
                     let p = viewPoint(block.position);
                     const partner = block.partner ? viewPoint(block.partner) : null;
@@ -245,12 +262,29 @@
                     if (fromPartner) p = partner;
                     if (p.x !== plane) continue;
                     visible.add(id);
+                    const key = pointKey(fromPartner ? block.partner : block.position);
+                    const other = !fromPartner && partner?.x === plane && pointKey(block.partner);
+                    const inSlot = displayPoints.has(key) || displayPoints.has(other);
+                    const support = block.displaySupport && pointKey(block.displaySupport);
+                    const attached = support && (inSlot || displayPoints.has(support));
+                    let displayArt = null;
+                    let displayLabel = null;
+                    const isSupport = (supports.has(key) || supports.has(other))
+                        && (!attached || key === support || other === support);
+                    if (isSupport) {
+                        displayLabel = "依附展示 · 支撑方块";
+                    } else if (attached || inSlot && block.kind === "checker") {
+                        displayArt = "checker";
+                        displayLabel = "依附展示";
+                    } else if (inSlot) {
+                        displayArt = "direct";
+                        displayLabel = "直接展示";
+                    }
                     positions[id] = {kind: block.kind === "chest" && partner?.x !== p.x
                         ? "single" : block.kind,
                     x: p.z - viewed.first.z, y: viewed.second.y - p.y, turns: block.turns,
                     upper: block.upper, source: copy(block), fromPartner,
-                    displaySlot: cells.has(
-                        `${block.position.x},${block.position.y},${block.position.z}`)};
+                    displayArt, displayLabel, isSupport};
                 }
             }
             canvas.render(scanning ? viewed : null, positions, pending || !valid, !applied, size,
@@ -312,8 +346,13 @@
                 }
                 const ids = {single: "chest", chest: "chest", barrel: "barrel",
                     slab: "quartz_slab", stairs: "quartz_stairs", glass: "glass",
-                    checker: "black_concrete", quartz: "quartz_block"};
-                next.set(id, {position: p, partner,
+                    direct: "cyan_terracotta", checker: "item_frame", quartz: "quartz_block"};
+                let displaySupport = old?.displaySupport;
+                if (displaySupport) {
+                    displaySupport = Object.fromEntries(["x", "y", "z"].map(axis =>
+                        [axis, displaySupport[axis] + p[axis] - old.position[axis]]));
+                }
+                next.set(id, {position: p, partner, displaySupport,
                     blockId: old?.blockId || "minecraft:" + ids[piece.kind],
                     kind: depthPair ? "chest" : piece.kind,
                     facing: piece.kind === "stairs"

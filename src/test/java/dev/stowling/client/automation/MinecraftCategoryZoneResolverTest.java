@@ -52,6 +52,29 @@ class MinecraftCategoryZoneResolverTest {
     }
 
     @Test
+    void scanArtUsesActualBlockStateForFloorWallAndCeilingDisplays() {
+        var down = net.minecraft.core.Direction.DOWN;
+        var up = net.minecraft.core.Direction.UP;
+        var south = net.minecraft.core.Direction.SOUTH;
+        var properties = Blocks.STONE_BUTTON.defaultBlockState();
+        var face = net.minecraft.world.level.block.state.properties.BlockStateProperties.ATTACH_FACE;
+        var ceiling = net.minecraft.world.level.block.state.properties.AttachFace.CEILING;
+        var wall = net.minecraft.world.level.block.state.properties.AttachFace.WALL;
+        var facing = net.minecraft.world.level.block.state.properties.BlockStateProperties
+                .HORIZONTAL_FACING;
+        for (var block : List.of(Blocks.TORCH, Blocks.REDSTONE_TORCH, Blocks.OAK_PRESSURE_PLATE)) {
+            assertEquals(down, MinecraftCategoryScan.displaySupportDirection(
+                    block.defaultBlockState()));
+        }
+        assertEquals(up, MinecraftCategoryScan.displaySupportDirection(
+                properties.setValue(face, ceiling)));
+        assertEquals(south.getOpposite(), MinecraftCategoryScan.displaySupportDirection(
+                properties.setValue(face, wall).setValue(facing, south)));
+        org.junit.jupiter.api.Assertions.assertNull(MinecraftCategoryScan.displaySupportDirection(
+                Blocks.QUARTZ_BLOCK.defaultBlockState()));
+    }
+
+    @Test
     void wallDisplaysUseTheirFacingAndOrdinaryStairsHaveNoAttachment() {
         var east = net.minecraft.core.Direction.EAST;
         var facing = net.minecraft.world.level.block.state.properties.BlockStateProperties

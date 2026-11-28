@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -130,8 +131,7 @@ public final class CategoryScanEngine {
         }
         AreaBounds mother = CategoryScanDefinition.slab(world.area(), best.axis(), best.step(),
                 best.mother());
-        List<CategoryScanBlock> blocks = world.blocks().stream()
-                .filter(block -> mother.contains(block.bounds())).toList();
+        List<CategoryScanBlock> blocks = motherBlocks(world, mother);
         var storage = best.layout().stream()
                 .map(CategoryScanBlock::bounds).toList();
         var evidence = candidateEvidence(world.markers(), options);
@@ -176,6 +176,35 @@ public final class CategoryScanEngine {
         var scan = new CategoryScanDefinition(world.area(), world.dimension(), best.axis(),
                 best.step(), best.mother(), best.count(), templates, blocks, List.of(), null, anchors);
         return evaluate(world, scan, options, trace);
+    }
+
+    static List<CategoryScanBlock> motherBlocks(CategoryScanSnapshot world, AreaBounds mother) {
+        var links = new HashMap<>(world.markerAnchors());
+        var blocks = world.blocks().stream().filter(b -> mother.contains(b.bounds())).toList();
+        var visible = new HashSet<BlockPosition>();
+        for (var block : blocks) {
+            visible.add(block.position());
+            if (block.partner() != null) visible.add(block.partner());
+        }
+        for (var block : world.blocks()) {
+            if (block.displaySupport() != null) {
+                links.putIfAbsent(block.position(), block.displaySupport());
+            }
+        }
+        // The frame may be empty or across the slice boundary. Keep its visible support role.
+        var loneSupports = new HashSet<BlockPosition>();
+        links.forEach((physical, support) -> {
+            if (!visible.contains(physical)) loneSupports.add(support);
+        });
+        return blocks.stream().map(block -> {
+            var support = links.get(block.position());
+            if (support == null && loneSupports.contains(block.position())) {
+                support = block.position();
+            }
+            if (support == null || support.equals(block.displaySupport())) return block;
+            return new CategoryScanBlock(block.position(), block.blockId(), block.kind(),
+                    block.facing(), block.partner(), block.turns(), block.upper(), support);
+        }).toList();
     }
 
     private static List<CategoryMarker> candidateEvidence(List<CategoryMarker> markers,

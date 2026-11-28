@@ -52,6 +52,20 @@ class MinecraftCategoryZoneResolverTest {
     }
 
     @Test
+    void wallDisplaysUseTheirFacingAndOrdinaryStairsHaveNoAttachment() {
+        var east = net.minecraft.core.Direction.EAST;
+        var facing = net.minecraft.world.level.block.state.properties.BlockStateProperties
+                .HORIZONTAL_FACING;
+        for (var block : List.of(Blocks.WALL_TORCH, Blocks.LADDER, Blocks.BRAIN_CORAL_WALL_FAN,
+                Blocks.ZOMBIE_WALL_HEAD)) {
+            assertEquals(east.getOpposite(), MinecraftCategoryZoneResolver.supportDirection(
+                    block.defaultBlockState().setValue(facing, east)));
+        }
+        org.junit.jupiter.api.Assertions.assertNull(MinecraftCategoryZoneResolver.supportDirection(
+                Blocks.QUARTZ_STAIRS.defaultBlockState().setValue(facing, east)));
+    }
+
+    @Test
     void frameSupportFollowsTheAttachmentDirectionRatherThanAlwaysRemovingTheLowerCell() {
         var upper = new BlockPos(2, 65, 3);
         assertEquals(upper.below(), MinecraftCategoryZoneResolver.itemFrameSupport(

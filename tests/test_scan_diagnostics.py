@@ -59,95 +59,79 @@ ENTRY = {
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is required")
-def test_formatters_keep_real_ids_and_filter_physical_positions() -> None:
+def test_report_leads_with_failures_and_preserves_raw_evidence() -> None:
     script = """
-        globalThis.window = {};
+        global.window = {};
         require(process.argv[1]);
-        const model = window.StowlingScanDiagnostics;
         const entry = JSON.parse(process.argv[2]);
-        const file = model.output(entry);
-        process.stdout.write(JSON.stringify({file, stages: model.stages(entry),
-            rows: model.worldRows(entry, '222 -23 -74'),
-            label: model.label(entry.summary)}));
+        process.stdout.write(JSON.stringify(window.StowlingScanDiagnostics.output(entry)));
     """
     completed = subprocess.run(
         [str(NODE), "-e", script, str(WEB / "scan-diagnostics.js"), json.dumps(ENTRY)],
         check=True, capture_output=True, encoding="utf-8",
     )
-    result = json.loads(completed.stdout)
-    assert json.loads(result["file"]["text"]) == ENTRY
-    assert "alpha.343" in result["file"]["filename"]
-    assert result["file"]["filename"].endswith(".json")
-    assert "归属有歧义" in result["stages"][0]["title"]
-    assert "(222, -24, -74)" in result["stages"][0]["text"]
-    assert "undefined" not in result["stages"][0]["text"]
-    assert len(result["rows"]) == 2
-    assert "minecraft:oak_pressure_plate" in result["rows"][0]
-    assert "部分跳过" in result["label"]
+    report = json.loads(completed.stdout)
+    summary, raw = report["text"].split("\n完整诊断数据（JSON）\n")
+    assert "部分跳过" in summary
+    assert "第 3 片  起点 (222, -24, -72)" in summary
+    assert "标记同时落入多个组" in summary
+    assert json.loads(raw) == ENTRY
+    assert "alpha.343" in report["filename"]
+    assert report["filename"].endswith(".txt")
 
 
-@pytest.mark.parametrize("width,theme", [(1440, "green"), (390, "gray")])
-def test_scan_log_displays_filters_exports_and_preserves_failure_text(
-    editor_page: Any, width: int, theme: str,
-) -> None:
-    page = editor_page
-    page.set_viewport_size({"width": width, "height": 1100})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    page.evaluate("entry => {" + """
+def install_history(page: Any, expired: bool = False) -> None:
+    page.evaluate("""({entry, expired}) => {
         const original = window.Stowling.request;
-        window.Stowling.element = (tag, className = '', text = '') => {
+        window.detailRequests = [];
+        window.Stowling.element = (tag, className = "", text = "") => {
             const node = document.createElement(tag);
             node.className = className;
             node.textContent = text;
             return node;
         };
         window.Stowling.request = async (path, options) => {
-            if (path.endsWith('/scan-diagnostics')) {
-                return {session: 'session-a', capacity: 3, scans: [entry.summary]};
+            if (path.endsWith("/scan-diagnostics")) return {scans: [entry.summary]};
+            if (path.endsWith("/scan-diagnostics/scan-a")) {
+                window.detailRequests.push(path);
+                if (expired) throw new Error("扫描日志已轮换");
+                return entry;
             }
-            if (path.endsWith('/scan-diagnostics/scan-a')) return entry;
             return original(path, options);
         };
-    }""", ENTRY)
+    }""", {"entry": ENTRY, "expired": expired})
+
+
+@pytest.mark.parametrize("width,theme", [(1440, "green"), (390, "gray")])
+def test_history_only_loads_detail_when_exporting(editor_page: Any, width: int, theme: str) -> None:
+    page = editor_page
+    page.set_viewport_size({"width": width, "height": 1100})
+    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+    install_history(page)
     scan_mode(page)
     page.locator("#scan-log-toggle").click()
-    page.wait_for_function("document.querySelector('#scan-log-detail').textContent"
-                           ".includes('标记同时落入多个组')")
-    assert page.locator("#scan-log-history button").count() == 1
-    assert page.locator("#scan-log-detail img").count() == 0
-    page.locator("#scan-log-filter").fill("222 -23 -74")
-    assert "minecraft:oak_pressure_plate" in page.locator(".scan-log-world-rows").inner_text()
-    assert "stripped_warped_hyphae" not in page.locator(".scan-log-world-rows").inner_text()
-    with page.expect_download() as download_info:
-        page.locator("#scan-log-export").click()
-    download = download_info.value
+    button = page.get_by_role("button", name="导出 ", exact=False).and_(
+        page.locator("#scan-log-history button"))
+    button.wait_for(state="visible")
+    assert "9 / 10 片有效" in page.locator("#scan-log-history").inner_text()
+    assert page.evaluate("window.detailRequests.length") == 0
+    assert page.locator("#scan-log-content details, #scan-log-content pre").count() == 0
+    with page.expect_download() as event:
+        button.click()
+    download = event.value
     assert "stowling-scan-log-scan-a" in download.suggested_filename
-    assert json.loads(Path(download.path()).read_text(encoding="utf-8")) == ENTRY
+    report = Path(download.path()).read_text(encoding="utf-8")
+    assert json.loads(report.split("完整诊断数据（JSON）\n")[1]) == ENTRY
+    assert page.evaluate("window.detailRequests.length") == 1
     page.locator("#scan-log-toggle").click()
     assert page.locator("#scan-log-content").is_hidden()
-    assert page.locator("#scan-log-content").evaluate("element => element.inert")
 
 
-def test_expired_record_displays_server_error_instead_of_exporting_another_scan(
-    editor_page: Any,
-) -> None:
+def test_expired_record_reports_export_error(editor_page: Any) -> None:
     page = editor_page
-    page.evaluate("entry => {" + """
-        window.Stowling.element = (tag, className = '', text = '') => {
-            const node = document.createElement(tag);
-            node.className = className;
-            node.textContent = text;
-            return node;
-        };
-        window.Stowling.request = async path => {
-            if (path.endsWith('/scan-diagnostics')) {
-                return {session: 'session-a', scans: [entry.summary]};
-            }
-            throw new Error('扫描日志不存在或已轮换，请重新扫描后导出');
-        };
-    }""", ENTRY)
+    install_history(page, expired=True)
     scan_mode(page)
     page.locator("#scan-log-toggle").click()
-    page.wait_for_function("document.querySelector('#scan-log-message').textContent"
-                           ".includes('已轮换')")
-    assert page.locator("#scan-log-detail").inner_text() == ""
+    page.locator("#scan-log-history button").click()
+    page.wait_for_function("document.querySelector('#scan-log-message').textContent.includes('已轮换')")
+    assert page.locator("#scan-log-history button").is_enabled()

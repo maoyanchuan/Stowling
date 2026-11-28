@@ -30,13 +30,31 @@ import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.block.AmethystClusterBlock;
+import net.minecraft.world.level.block.BaseCoralWallFanBlock;
+import net.minecraft.world.level.block.BasePressurePlateBlock;
+import net.minecraft.world.level.block.ButtonBlock;
+import net.minecraft.world.level.block.DaylightDetectorBlock;
+import net.minecraft.world.level.block.DiodeBlock;
 import net.minecraft.world.level.block.FlowerPotBlock;
+import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.MultifaceBlock;
+import net.minecraft.world.level.block.RedStoneWireBlock;
+import net.minecraft.world.level.block.RedstoneWallTorchBlock;
+import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.TripWireHookBlock;
+import net.minecraft.world.level.block.WallSkullBlock;
+import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.entity.ShelfBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
 
@@ -377,25 +395,60 @@ public final class MinecraftCategoryZoneResolver
     static void removeDisplaySupports(LevelReader level, List<CategoryMarker> markers,
             Map<BlockPosition, BlockPosition> anchors) {
         var supports = new java.util.HashSet<BlockPosition>();
+        var placed = new java.util.HashSet<BlockPosition>();
         for (var marker : markers) {
+            if (marker.source() == CategoryMarkerSource.PLACED_ITEM) placed.add(marker.position());
+        }
+        for (var marker : markers) {
+            if (marker.source() != CategoryMarkerSource.PLACED_ITEM
+                    && marker.source() != CategoryMarkerSource.FLOWER_POT) continue;
             var p = marker.position();
-            var pot = new BlockPos(p.x(), p.y(), p.z());
-            var state = level.getBlockState(pot);
-            if (marker.source() != CategoryMarkerSource.FLOWER_POT
-                    && !(marker.source() == CategoryMarkerSource.PLACED_ITEM
-                            && state.getBlock()
-                                    instanceof net.minecraft.world.level.block.BasePressurePlateBlock)) {
-                continue;
-            }
-            var support = pot.below();
-            if (state.canSurvive(level, pot)) {
-                supports.add(blockPosition(support));
-                anchors.put(p, blockPosition(support));
+            var pos = new BlockPos(p.x(), p.y(), p.z());
+            var state = level.getBlockState(pos);
+            var toward = supportDirection(state);
+            if (toward == null) continue;
+            var support = blockPosition(pos.relative(toward));
+            if (placed.contains(support) && state.canSurvive(level, pos)) {
+                supports.add(support);
+                anchors.put(p, support);
             }
         }
         // markers() returns an immutable list; callers that need this filtering use a mutable copy.
         markers.removeIf(marker -> marker.source() == CategoryMarkerSource.PLACED_ITEM
                 && supports.contains(marker.position()));
+    }
+
+    static Direction supportDirection(BlockState state) {
+        var block = state.getBlock();
+        if (block instanceof FlowerPotBlock || block instanceof BasePressurePlateBlock
+                || block instanceof RedStoneWireBlock || block instanceof DiodeBlock
+                || block instanceof DaylightDetectorBlock || block instanceof SnowLayerBlock) {
+            return Direction.DOWN;
+        }
+        if (block instanceof ButtonBlock || block instanceof LeverBlock) {
+            return switch (state.getValue(BlockStateProperties.ATTACH_FACE)) {
+                case CEILING -> Direction.UP;
+                case FLOOR -> Direction.DOWN;
+                case WALL -> state.getValue(BlockStateProperties.HORIZONTAL_FACING).getOpposite();
+            };
+        }
+        if (block instanceof WallTorchBlock || block instanceof RedstoneWallTorchBlock
+                || block instanceof BaseCoralWallFanBlock || block instanceof LadderBlock
+                || block instanceof TripWireHookBlock || block instanceof WallSkullBlock
+                || block instanceof TrapDoorBlock && state.getValue(BlockStateProperties.OPEN)) {
+            return state.getValue(BlockStateProperties.HORIZONTAL_FACING).getOpposite();
+        }
+        if (block instanceof AmethystClusterBlock) {
+            return state.getValue(BlockStateProperties.FACING).getOpposite();
+        }
+        if (state.hasProperty(BlockStateProperties.VERTICAL_DIRECTION)) {
+            return state.getValue(BlockStateProperties.VERTICAL_DIRECTION).getOpposite();
+        }
+        if (block instanceof MultifaceBlock) {
+            var faces = MultifaceBlock.availableFaces(state);
+            if (faces.size() == 1) return faces.iterator().next();
+        }
+        return null;
     }
 
     static void appendBlockMarkers(

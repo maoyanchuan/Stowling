@@ -211,6 +211,7 @@ public final class CategoryScanEngine {
         List<CategoryScanAssignment.Choice> result = new ArrayList<>();
         for (var anchor : positions) {
             Set<Integer> covered = new java.util.HashSet<>();
+            Set<String> items = new java.util.HashSet<>();
             Set<BlockPosition> physical = new java.util.LinkedHashSet<>();
             for (var marker : evidence) {
                 var observed = world.anchor(marker);
@@ -224,6 +225,7 @@ public final class CategoryScanEngine {
                 if (!mother.contains(actual)
                         || storage.stream().anyMatch(bounds -> bounds.contains(actual))) continue;
                 covered.add(index);
+                items.add(marker.itemId());
                 physical.add(actual);
             }
             AreaBounds area = point(anchor);
@@ -234,7 +236,9 @@ public final class CategoryScanEngine {
                 }
             }
             for (var actual : physical) area = enclosing(area, point(actual));
-            long score = covered.size() * 1000000L - distance(anchor, box);
+            // Diversity breaks coverage ties between display slots and repeated architecture.
+            long score = covered.size() * 1000000L
+                    + Math.min(items.size(), 256) * 8L - distance(anchor, box);
             result.add(new CategoryScanAssignment.Choice(anchor, area, score, Set.copyOf(covered)));
         }
         return result.stream().sorted(Comparator.comparingLong(
@@ -337,6 +341,7 @@ public final class CategoryScanEngine {
                         + " 必须且只能属于一个完整储存范围");
             }
         }
+        var corridors = corridorFloors(scan);
         Map<Integer, List<CategoryZoneClassifier.Scan>> planned = new LinkedHashMap<>();
         Map<Integer, String> failures = new HashMap<>();
         Map<UUID, UUID> owners = new HashMap<>();
@@ -348,7 +353,9 @@ public final class CategoryScanEngine {
                             || block.partner() != null && slab.contains(block.partner()))
                     .filter(block -> expected.stream().anyMatch(template -> shapeKey(
                             template.shift(scan.axis(), delta)).equals(shapeKey(block)))
-                            || !displayContainer(scan, block, delta)).toList();
+                            || !(displayContainer(scan, block, delta)
+                                    || corridorFixture(scan, corridors, block, delta,
+                                            world.blocks()))).toList();
             var shifted = expected.stream().map(block -> block.shift(scan.axis(), delta))
                     .toList();
             String difference = difference(shifted, actual);
@@ -458,10 +465,12 @@ public final class CategoryScanEngine {
         List<CategoryBindingDefinition> result = new ArrayList<>();
         var containers = storageBlocks(scan);
         if (containers.isEmpty()) throw new IllegalArgumentException("扫描母版没有储存容器");
+        var corridors = corridorFloors(scan);
         for (var block : scan.blocks().stream().filter(CategoryScanBlock::container).toList()) {
             long owners = scan.templates().stream().filter(template ->
                     template.storageArea().contains(block.bounds())).count();
-            if (owners > 1 || owners == 0 && !displayContainer(scan, block, 0)) {
+            if (owners > 1 || owners == 0 && !displayContainer(scan, block, 0)
+                    && !corridorFixture(scan, corridors, block, 0, scan.blocks())) {
                 throw new IllegalArgumentException("扫描母版的容器归属不完整或重叠");
             }
         }
@@ -583,6 +592,61 @@ public final class CategoryScanEngine {
         return scan.blocks().stream().filter(CategoryScanBlock::container).filter(block ->
                 scan.templates().stream().anyMatch(template ->
                         template.storageArea().contains(block.bounds()))).toList();
+    }
+
+    /** Opposing display slots on adjacent bottom groups delimit the walkable floor. */
+    private static List<AreaBounds> corridorFloors(CategoryScanDefinition scan) {
+        boolean alongZ = scan.axis().equals("Z");
+        var floors = new ArrayList<AreaBounds>();
+        var storage = storageBlocks(scan);
+        var bottom = storage.stream().mapToInt(block -> block.position().y()).min().orElseThrow();
+        var starts = new ArrayList<BlockPosition>();
+        var ends = new ArrayList<BlockPosition>();
+        for (var group : scan.templates()) {
+            var box = group.storageArea();
+            if (box.minY() != bottom) continue;
+            for (var p : scan.markerAnchors().getOrDefault(group.id(), List.of())) {
+                if (p.y() < bottom || p.y() > bottom + 1L) continue;
+                int depth = alongZ ? p.z() : p.x();
+                int horizontal = alongZ ? p.x() : p.z();
+                int minDepth = alongZ ? box.minZ() : box.minX();
+                int maxDepth = alongZ ? box.maxZ() : box.maxX();
+                if (depth < minDepth || depth > maxDepth) continue;
+                if (horizontal == (alongZ ? box.maxX() : box.maxZ()) + 1L) starts.add(p);
+                if (horizontal == (alongZ ? box.minX() : box.minZ()) - 1L) ends.add(p);
+            }
+        }
+        int dx = alongZ ? 1 : 0;
+        int dz = alongZ ? 0 : 1;
+        for (var start : starts) {
+            for (var end : ends) {
+                if (start.y() != end.y() || (alongZ ? start.z() != end.z() : start.x() != end.x())
+                        || (alongZ ? end.x() : end.z()) <= (alongZ ? start.x() : start.z()) + 1L) {
+                    continue;
+                }
+                var floor = enclosing(point(start.offset(dx, 0, dz)),
+                        point(end.offset(-dx, 0, -dz)));
+                var footprint = floor.shift(0, bottom - start.y(), 0);
+                if (storage.stream().noneMatch(block -> overlaps(block.bounds(), footprint)
+                        || overlaps(block.bounds(), floor))) floors.add(floor);
+            }
+        }
+        return floors;
+    }
+
+    private static boolean corridorFixture(CategoryScanDefinition scan, List<AreaBounds> floors,
+            CategoryScanBlock block, int delta, List<CategoryScanBlock> observed) {
+        var local = block.shift(scan.axis(), -delta).bounds();
+        for (var floor : floors) {
+            if (floor.contains(local)) return true;
+            if (block.blockId().equals("minecraft:hopper") && local.maxY() + 1L == floor.minY()
+                    && floor.contains(local.shift(0, 1, 0))
+                    && observed.stream().anyMatch(upper -> upper.container()
+                            && upper.bounds().contains(block.position().offset(0, 1, 0)))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean displayContainer(CategoryScanDefinition scan, CategoryScanBlock block,

@@ -337,6 +337,49 @@ public class CategoryScanEngineTest {
         }
     }
 
+    @Test
+    void variedDisplaySlotsOutrankFixedTrimAndDelimitCorridorFixtures() {
+        for (boolean rotate : List.of(false, true)) {
+            var blocks = new ArrayList<CategoryScanBlock>();
+            var markers = new ArrayList<CategoryMarker>();
+            for (int z = 0; z < 6; z++) {
+                for (int x : List.of(0, 8)) {
+                    var p = new BlockPosition(x, 0, z);
+                    var q = p.offset(1, 0, 0);
+                    blocks.add(new CategoryScanBlock(rotate ? swap(p) : p, "minecraft:chest",
+                            "chest", rotate ? "east" : "north", rotate ? swap(q) : q, 0, false));
+                }
+                for (int x : List.of(1, 2, 7, 8)) {
+                    var p = new BlockPosition(x, 1, z);
+                    String item = x == 1 || x == 8 ? "minecraft:quartz_stairs"
+                            : z % 2 == 0 ? "minecraft:stone" : "minecraft:dirt";
+                    markers.add(new CategoryMarker(rotate ? swap(p) : p, item));
+                }
+                if (z == 1 || z == 2) {
+                    var p = new BlockPosition(4, 1, z);
+                    blocks.add(new CategoryScanBlock(rotate ? swap(p) : p, "minecraft:barrel",
+                            "barrel", "up", null, 0, false));
+                }
+                if (z == 1 || z == 3) {
+                    var p = new BlockPosition(4, 0, z);
+                    blocks.add(new CategoryScanBlock(rotate ? swap(p) : p, "minecraft:hopper",
+                            "quartz", "north", null, 0, false));
+                }
+            }
+            var bounds = rotate ? new AreaBounds(0, 0, 0, 5, 1, 9)
+                    : new AreaBounds(0, 0, 0, 9, 1, 5);
+            var world = new CategoryScanSnapshot(bounds, "minecraft:overworld", blocks, markers);
+            var result = CategoryScanEngine.preview(world, OPTIONS);
+            assertEquals(10, result.bindings().size(), result.scan().slices().toString());
+            assertEquals(rotate ? "X" : "Z", result.scan().axis());
+            assertTrue(result.scan().slices().get(3).reason().contains("母版之外"));
+            assertEquals(result.bindings(), CategoryScanEngine.savedBindings(result.scan()));
+            var categories = categories(world, result).categories();
+            assertFalse(categories.containsKey("minecraft:quartz_stairs"));
+            assertEquals(2, categories.size());
+        }
+    }
+
     public static final AreaBounds AREA = new AreaBounds(0, 64, 0, 9, 66, 5);
     public static final CategoryZoneOptions OPTIONS = new CategoryZoneOptions(
             "single", "marker", "bulk", "inside-box", "", false, "", 27);

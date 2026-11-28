@@ -81,7 +81,8 @@
         function coordinates(piece, x, y) {
             const z = origin.z + x;
             const range = piece.width > 1 ? `${z}…${z + piece.width - 1}` : String(z);
-            const label = piece.kind === "slab"
+            const label = piece.displaySlot ? `展示位 · ${piece.source.blockId}`
+                : piece.kind === "slab"
                 ? (piece.upper ? "上半砖" : "下半砖") : names[piece.kind];
             return root.dataset.scanAxis === "Z"
                 ? `${label} · X ${range} / Y ${origin.y - y} / Z ${origin.x}`
@@ -514,19 +515,20 @@
                 const piece = pieces.get(id) || makePiece(id);
                 pieces.set(id, piece);
                 Object.assign(piece, value);
+                piece.displaySlot = Boolean(value.displaySlot);
                 piece.turns = value.turns || 0;
                 piece.upper = Boolean(value.upper);
                 piece.width = piece.kind === "chest" ? 2 : 1;
                 const {x, y, width, kind, node} = piece;
                 const art = node.firstElementChild;
-                if (kind === "stairs") {
+                if (kind === "stairs" && !piece.displaySlot) {
                     art.setAttribute("transform", `rotate(${piece.turns * 90} 13 13)`);
                 } else {
                     art.removeAttribute("transform");
                 }
-                art.setAttribute("href", "#" + kind);
+                art.setAttribute("href", piece.displaySlot ? "#checker" : "#" + kind);
                 art.setAttribute("x", kind === "chest" ? 2 : 0);
-                art.setAttribute("y", kind === "slab" && piece.upper ? -unit / 2 : 0);
+                art.setAttribute("y", !piece.displaySlot && kind === "slab" && piece.upper ? -unit / 2 : 0);
                 node.lastElementChild.setAttribute("width", width * unit);
                 node.dataset.kind = kind;
                 piece.visible = x >= 0 && y >= 0 && x + width <= columns && y < rows;

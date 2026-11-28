@@ -214,6 +214,16 @@
             const positions = {};
             visible = new Set();
             if (viewed) {
+                const anchors = new Set();
+                for (const group of groups) {
+                    const points = draft.markerAnchors?.[group.id];
+                    if (!points) continue;
+                    const prior = draft.templates.find(template => template.id === group.id);
+                    if (regionKey(group.markerRegion) !== regionKey(region(prior.markerArea))) {
+                        continue;
+                    }
+                    for (const p of points) anchors.add(`${p.x},${p.y},${p.z}`);
+                }
                 for (const [id, block] of blocks) {
                     let p = viewPoint(block.position);
                     const partner = block.partner ? viewPoint(block.partner) : null;
@@ -224,7 +234,9 @@
                     positions[id] = {kind: block.kind === "chest" && partner?.x !== p.x
                         ? "single" : block.kind,
                     x: p.z - viewed.first.z, y: viewed.second.y - p.y, turns: block.turns,
-                    upper: block.upper, source: copy(block), fromPartner};
+                    upper: block.upper, source: copy(block), fromPartner,
+                    displaySlot: anchors.has(
+                        `${block.position.x},${block.position.y},${block.position.z}`)};
                 }
             }
             canvas.render(scanning ? viewed : null, positions, pending || !valid, !applied, size);
@@ -344,7 +356,6 @@
             const key = regionKey(currentRegion());
             const requestId = ++generation;
             let failure = "";
-            let diagnosticId = "";
             pending = true;
             status.textContent = confirming ? "正在按最终母版逐片核对…" : "正在读取游戏选区…";
             update(false);
@@ -353,7 +364,6 @@
                     method: "POST", headers: {"Content-Type": "application/json"},
                     body: JSON.stringify(request)
                 });
-                diagnosticId = result.diagnosticId || "";
                 if (requestId !== generation || mode.value !== "scan"
                         || key !== regionKey(currentRegion())) return;
                 acceptScan(result.scan);
@@ -369,7 +379,7 @@
             } catch (error) {
                 if (requestId === generation) failure = error.message || "扫描失败，请重试。";
             } finally {
-                void diagnostics.refresh(diagnosticId);
+                void diagnostics.refresh();
                 if (requestId === generation) {
                     pending = false;
                     update(false);

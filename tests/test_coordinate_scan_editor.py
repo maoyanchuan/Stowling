@@ -211,3 +211,22 @@ def test_discard_restores_manual_draft_and_hidden_details_do_not_trap_native_val
     page.locator('#category-setup-menu [data-category-value="manual"]').click()
     assert page.locator(".category-binding-name").input_value() == "保留手动组"
     assert page.locator("#category-scan-panel").is_hidden()
+
+
+def test_display_anchor_uses_checker_art_and_keeps_physical_block(editor_page: Any) -> None:
+    page = editor_page
+    install_scan_service(page)
+    page.evaluate("""() => {
+        const scan = window.__scanResult.scan;
+        const position = {x: 1, y: 64, z: 3};
+        scan.markerAnchors = {[scan.templates[0].id]: [position]};
+        scan.blocks.push({position, blockId: "minecraft:iron_ore", kind: "quartz",
+            facing: "north", upper: false, turns: 0});
+    }""")
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    marker = page.locator('.classic-board [aria-label*="minecraft:iron_ore"]')
+    assert marker.locator("use").get_attribute("href") == "#checker"
+    page.locator("#category-scan-apply").click()
+    block = page.evaluate("window.__scanRequests.at(-1).scan.blocks[1]")
+    assert (block["blockId"], block["kind"]) == ("minecraft:iron_ore", "quartz")

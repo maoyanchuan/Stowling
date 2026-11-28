@@ -914,7 +914,7 @@
                 const button = Stowling.element("button", "ghost rail-scan-export", "导出扫描日志");
                 button.type = "button";
                 button.disabled = !state.scans.some(scan => scan.id === entry.scanId);
-                button.title = button.disabled ? "记录已轮换或游戏已重启，请重新扫描" : "完整 JSON";
+                button.title = button.disabled ? "记录已轮换或游戏已重启，请重新扫描" : "导出扫描报告";
                 button.addEventListener("click", async () => {
                     button.disabled = true;
                     try { await window.StowlingScanDiagnostics.download(entry.scanId); }

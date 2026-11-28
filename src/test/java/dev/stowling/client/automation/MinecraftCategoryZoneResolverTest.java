@@ -150,6 +150,33 @@ class MinecraftCategoryZoneResolverTest {
     }
 
     @Test
+    void scannedEmptyShelfProvidesItsOwnItemAndFilledShelfProvidesItsContents() {
+        var state = Blocks.OAK_SHELF.defaultBlockState();
+        var position = new BlockPos(0, 65, 0);
+        var shelf = new net.minecraft.world.level.block.entity.ShelfBlockEntity(position, state);
+        var sources = Set.copyOf(CategoryMarkerSource.SMART_SOURCES);
+        LevelReader level = (LevelReader) Proxy.newProxyInstance(LevelReader.class.getClassLoader(),
+                new Class<?>[]{LevelReader.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "getBlockState" -> state;
+                    case "getBlockEntity" -> shelf;
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+        List<CategoryMarker> markers = new ArrayList<>();
+        MinecraftCategoryZoneResolver.appendBlockMarkers(level, position, Set.of(), Map.of(),
+                sources, markers, false);
+        assertTrue(markers.isEmpty());
+        MinecraftCategoryZoneResolver.appendBlockMarkers(level, position, Set.of(), Map.of(),
+                sources, markers, true);
+        assertEquals(List.of(new CategoryMarker(MARKER, "minecraft:oak_shelf")), markers);
+        markers.clear();
+        shelf.getItems().set(0, new net.minecraft.world.item.ItemStack(Blocks.STONE));
+        MinecraftCategoryZoneResolver.appendBlockMarkers(level, position, Set.of(), Map.of(),
+                sources, markers, true);
+        assertEquals(List.of(new CategoryMarker(MARKER, STONE, CategoryMarkerSource.SHELF, 0)),
+                markers);
+    }
+
+    @Test
     void smartRecognitionRoutesPlacedContainersToTheirStorageColumns() {
         Set<CategoryMarkerSource> sources = MinecraftCategoryZoneResolver.markerSourcesFor(
                 DirectBlockIdCategoryRule.ID, null);

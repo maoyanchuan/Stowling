@@ -249,6 +249,8 @@ public final class MinecraftCategoryZoneResolver
                                 stored.storageArea().contains(marker.position())))
                         .filter(marker -> sources.contains(marker.source()))
                         .filter(marker -> !excluded.contains(marker.position())).toList();
+                markers = dev.stowling.v2.scan.CategoryScanEngine.displayItems(
+                        zone.scan(), template, delta, markers);
             } else {
                 markers = markers(level, binding.markerArea(),
                         Set.copyOf(binding.ignoredMarkerBlockIds()), markerContainerContents,
@@ -363,7 +365,8 @@ public final class MinecraftCategoryZoneResolver
                             ignoredBlockIds,
                             markerContainerContents,
                             markerSources,
-                            result
+                            result,
+                            anchors != null
                     );
                 }
             }
@@ -475,6 +478,14 @@ public final class MinecraftCategoryZoneResolver
             Set<CategoryMarkerSource> markerSources,
             List<CategoryMarker> result
     ) {
+        appendBlockMarkers(level, position, ignoredBlockIds, markerContainerContents,
+                markerSources, result, false);
+    }
+
+    static void appendBlockMarkers(LevelReader level, BlockPos position,
+            Set<String> ignoredBlockIds, Map<BlockPosition, Set<String>> markerContainerContents,
+            Set<CategoryMarkerSource> markerSources, List<CategoryMarker> result,
+            boolean scanEmptyShelves) {
         BlockState state = level.getBlockState(position);
         if (state.isAir()) {
             return;
@@ -511,7 +522,7 @@ public final class MinecraftCategoryZoneResolver
             if (markerSources.contains(CategoryMarkerSource.SHELF)) {
                 appendShelfItems(position, shelf, result);
             }
-            return;
+            if (!scanEmptyShelves || !shelf.isEmpty()) return;
         }
         if (!markerSources.contains(CategoryMarkerSource.PLACED_ITEM)
                 || ignoredBlockIds.contains(blockId)) {

@@ -16,6 +16,7 @@ public final class CategoryScanJson {
         var allowed = new java.util.HashSet<>(keys);
         allowed.add("canvasSize");
         allowed.add("markerAnchors");
+        allowed.add("attachmentSlots");
         var scan = CategoryOptionsJson.object(value, allowed);
         for (String key : keys) if (!present(scan.get(key))) fail();
         if (present(scan.get("markerAnchors"))) {
@@ -35,6 +36,15 @@ public final class CategoryScanJson {
                     if (!present(position)) fail();
                     CategoryOptionsJson.position(position, false);
                 }
+            }
+        }
+        if (present(scan.get("attachmentSlots"))) {
+            if (!scan.get("attachmentSlots").isJsonObject()) fail();
+            var slots = scan.getAsJsonObject("attachmentSlots");
+            if (slots.size() > 256) fail();
+            for (var entry : slots.entrySet()) {
+                if (!present(entry.getValue())) fail();
+                CategoryOptionsJson.position(entry.getValue(), false);
             }
         }
         if (present(scan.get("canvasSize"))) {

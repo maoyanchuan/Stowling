@@ -132,30 +132,33 @@ public final class CategoryScanEngine {
         AreaBounds mother = CategoryScanDefinition.slab(world.area(), best.axis(), best.step(),
                 best.mother());
         List<CategoryScanBlock> blocks = motherBlocks(world, mother);
+        var slots = best.step() == 1 ? ClassicDisplayLayout.match(best.layout(), best.axis(),
+                mother, world.markerAnchors()) : Map.<AreaBounds, ClassicDisplayLayout.Slot>of();
+        var attachments = new LinkedHashMap<UUID, BlockPosition>();
         var storage = best.layout().stream()
                 .map(CategoryScanBlock::bounds).toList();
         var evidence = candidateEvidence(world.markers(), options);
-        var choices = best.layout().stream().map(container ->
-                candidateChoices(world, evidence, container, best, mother, storage)).toList();
+        List<List<CategoryScanAssignment.Choice>> choices = best.layout().stream().map(box -> {
+            var slot = slots.get(box.bounds());
+            if (slot == null) return candidateChoices(world, evidence, box, best, mother, storage);
+            var pair = enclosing(point(slot.support()), point(slot.attachment()));
+            return List.of(new CategoryScanAssignment.Choice(slot.support(), pair, 0));
+        }).toList();
         var assignment = CategoryScanAssignment.assign(choices);
-        var alternatives = alternatives(choices, assignment);
-        var markerAreas = new ArrayList<AreaBounds>();
-        for (int i = 0; i < best.layout().size(); i++) {
-            var area = assignment.choices().get(i).area();
-            var selected = assignment.ambiguous().contains(i)
-                    ? choices.get(i).stream().filter(c -> c.score() > 0).toList()
-                    : alternatives.get(i);
-            for (var option : selected) area = enclosing(area, option.area());
-            markerAreas.add(area);
-        }
+        var alternatives = slots.isEmpty() ? alternatives(choices, assignment) : choices;
         Map<UUID, List<BlockPosition>> anchors = new LinkedHashMap<>();
         List<CategoryBindingDefinition> templates = new ArrayList<>();
         for (int index = 0; index < best.layout().size(); index++) {
             var container = best.layout().get(index);
             UUID id = UUID.randomUUID();
-            var markers = markerAreas.get(index);
+            var markers = assignment.choices().get(index).area();
             var selected = alternatives.get(index);
             boolean ambiguous = assignment.ambiguous().contains(index);
+            var slot = slots.get(container.bounds());
+            var optionsForArea = ambiguous
+                    ? choices.get(index).stream().filter(c -> c.score() > 0).toList() : selected;
+            for (var option : optionsForArea) markers = enclosing(markers, option.area());
+            if (slot != null) attachments.put(id, slot.attachment());
             if (!ambiguous) {
                 anchors.put(id, selected.stream().map(CategoryScanAssignment.Choice::anchor)
                         .toList());
@@ -168,7 +171,8 @@ public final class CategoryScanEngine {
                     false, "扫描组 " + (templates.size() + 1), false, null));
         }
         var scan = new CategoryScanDefinition(world.area(), world.dimension(), best.axis(),
-                best.step(), best.mother(), best.count(), templates, blocks, List.of(), null, anchors);
+                best.step(), best.mother(), best.count(), templates, blocks, List.of(), null, anchors,
+                attachments);
         return evaluate(world, scan, options, trace);
     }
 
@@ -412,6 +416,7 @@ public final class CategoryScanEngine {
                                 world.anchor(marker)))
                         .filter(marker -> shifted.stream().noneMatch(block ->
                                 block.bounds().contains(marker.position()))).toList();
+                effectiveMarkers = displayItems(scan, template, delta, effectiveMarkers);
                 for (var target : targets) {
                     var binding = runtimeBinding(template, target, scan, index);
                     owners.put(binding.id(), template.id());
@@ -451,7 +456,8 @@ public final class CategoryScanEngine {
         }
         return new CategoryScanResult(new CategoryScanDefinition(scan.area(), scan.dimension(),
                 scan.axis(), scan.step(), scan.templateIndex(), scan.sliceCount(), scan.templates(),
-                scan.blocks(), slices, scan.canvasSize(), scan.markerAnchors()), bindings);
+                scan.blocks(), slices, scan.canvasSize(), scan.markerAnchors(),
+                scan.attachmentSlots()), bindings);
     }
 
     private static String markerFailure(List<CategoryZoneClassifier.Scan> scans,
@@ -695,12 +701,21 @@ public final class CategoryScanEngine {
                 shift(template.markerArea(), scan.axis(), delta).contains(block.bounds()));
     }
 
+    public static List<CategoryMarker> displayItems(CategoryScanDefinition scan,
+            CategoryBindingDefinition template, int delta, List<CategoryMarker> markers) {
+        var attachment = scan.attachmentSlots().get(template.id());
+        if (attachment == null) return markers;
+        var cell = shift(attachment, scan.axis(), delta);
+        var attached = markers.stream().filter(marker -> marker.position().equals(cell)).toList();
+        return attached.isEmpty() ? markers : attached;
+    }
+
     public static boolean matchesMarker(CategoryScanDefinition scan,
             CategoryBindingDefinition template,
             int delta, CategoryMarker marker, BlockPosition anchor) {
         if (!shift(template.markerArea(), scan.axis(), delta).contains(marker.position())) return false;
         var selected = scan.markerAnchors().get(template.id());
-        if (selected == null) return true;
+        if (selected == null || scan.attachmentSlots().containsKey(template.id())) return true;
         var slot = shift(template.storageArea(), scan.axis(), delta).contains(anchor)
                 ? marker.position() : anchor;
         if (selected.stream().anyMatch(p -> shift(p, scan.axis(), delta).equals(slot))) return true;

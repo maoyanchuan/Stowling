@@ -14,7 +14,15 @@ import dev.stowling.domain.BlockPosition;
 public record CategoryScanDefinition(AreaBounds area, String dimension, String axis, int step,
         int templateIndex, int sliceCount, List<CategoryBindingDefinition> templates,
         List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
-        Map<UUID, List<BlockPosition>> markerAnchors) {
+        Map<UUID, List<BlockPosition>> markerAnchors, Map<UUID, BlockPosition> attachmentSlots) {
+    public CategoryScanDefinition(AreaBounds area, String dimension, String axis, int step,
+            int templateIndex, int sliceCount, List<CategoryBindingDefinition> templates,
+            List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
+            Map<UUID, List<BlockPosition>> markerAnchors) {
+        this(area, dimension, axis, step, templateIndex, sliceCount, templates, blocks, slices,
+                canvasSize, markerAnchors, Map.of());
+    }
+
     public static final int MAX_VOLUME = 65536;
 
     public record CanvasSize(int columns, int rows) {
@@ -73,6 +81,25 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
                         .anyMatch(anchor -> !mother.contains(anchor))) {
             throw new IllegalArgumentException("逻辑展示位必须关联有效母版组并位于单片内");
         }
+        attachmentSlots = attachmentSlots == null ? Map.of() : Map.copyOf(attachmentSlots);
+        if (!ids.containsAll(attachmentSlots.keySet())) {
+            throw new IllegalArgumentException("预留附着格缺少所属绑定组");
+        }
+        for (var template : templates) {
+            var item = attachmentSlots.get(template.id());
+            if (item == null) continue;
+            var supports = markerAnchors.getOrDefault(template.id(), List.of());
+            if (supports.size() != 1) throw new IllegalArgumentException("预留附着格需要一个支撑格");
+            var support = supports.getFirst();
+            var areaPair = new AreaBounds(item.x(), item.y(), item.z(),
+                    support.x(), support.y(), support.z());
+            long distance = Math.abs((long) item.x() - support.x())
+                    + Math.abs((long) item.y() - support.y()) + Math.abs((long) item.z() - support.z());
+            if (distance != 1 || !template.markerArea().contains(areaPair)
+                    || !areaPair.contains(template.markerArea())) {
+                throw new IllegalArgumentException("预留附着格和支撑格必须相邻并构成识别区");
+            }
+        }
         var occupied = new HashSet<>();
         for (var block : blocks) {
             if (!mother.contains(block.bounds()) || !occupied.add(block.position())
@@ -127,15 +154,18 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
 
     public CategoryScanDefinition withTemplates(List<CategoryBindingDefinition> values) {
         Map<UUID, List<BlockPosition>> anchors = new java.util.LinkedHashMap<>();
+        Map<UUID, BlockPosition> slots = new java.util.LinkedHashMap<>();
         for (int i = 0; i < Math.min(values.size(), templates.size()); i++) {
             var prior = templates.get(i);
             var value = values.get(i);
             if (prior.markerArea().equals(value.markerArea())
                     && markerAnchors.containsKey(prior.id())) {
                 anchors.put(value.id(), markerAnchors.get(prior.id()));
+                var slot = attachmentSlots.get(prior.id());
+                if (slot != null) slots.put(value.id(), slot);
             }
         }
         return new CategoryScanDefinition(area, dimension, axis, step, templateIndex, sliceCount,
-                values, blocks, List.of(), canvasSize, anchors);
+                values, blocks, List.of(), canvasSize, anchors, slots);
     }
 }

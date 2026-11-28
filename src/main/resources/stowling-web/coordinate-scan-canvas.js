@@ -24,6 +24,8 @@
         const svg = document.querySelector("#classic-slice-art").content.firstElementChild
             .cloneNode(true);
         const grid = svg.querySelector(".classic-grid");
+        const reserved = svgElement("g", {class: "reserved-display-cells", "pointer-events": "none"});
+        grid.after(reserved);
         const cursor = svgElement("rect", {class: "placement-cursor", width: unit, height: unit,
             "pointer-events": "none", fill: "none", stroke: "var(--accent)", "stroke-width": 2});
         svg.append(cursor);
@@ -501,8 +503,8 @@
 
         /** @param {object|null} region @param {object} saved @param {boolean} stale
          * @param {boolean} preview @param {object|null} savedSize
-         * @returns {void} */
-        function render(region, saved, stale, preview, savedSize) {
+         * @param {Iterable<object>} emptyCells @returns {void} */
+        function render(region, saved, stale, preview, savedSize, emptyCells) {
             cancel();
             cancelPaletteDrag();
             figure.hidden = !region;
@@ -510,6 +512,16 @@
             if (!region) return;
             size = savedSize || null;
             setBounds(region);
+            reserved.replaceChildren();
+            for (const {icon, x, y} of emptyCells) {
+                if (x < 0 || x >= columns || y < 0 || y >= rows) continue;
+                const node = svgElement("g", {transform: `translate(${x * unit} ${y * unit})`,
+                    role: "img", "aria-label": `预留${names[icon]}`});
+                node.append(svgElement("use", {href: "#" + icon}));
+                if (icon === "direct") node.append(svgElement("use", {href: "#checker",
+                    transform: "translate(13 0) scale(.5)"}));
+                reserved.append(node);
+            }
             positions = saved || {};
             figure.dataset.stage = stale ? "stale" : preview ? "pending" : "applied";
             const stage = stale ? "选区已变更" : preview ? "待应用" : "已应用";

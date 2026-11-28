@@ -346,16 +346,21 @@
                     }))};
             })};
             const anchors = {};
+            const slots = {};
             for (let index = 0; index < value.bindings.length; index++) {
                 const draft = value.bindings[index];
                 const prior = value.scan.templates.find(template => template.id === draft.id);
                 const anchor = value.scan.markerAnchors?.[draft.id];
                 if (anchor && prior && contains(draft.markerRegion, prior.markerArea)
                         && contains(region(prior.markerArea), area(draft.markerRegion))) {
-                    anchors[result.scan.templates[index].id] = copy(anchor);
+                    const id = result.scan.templates[index].id;
+                    anchors[id] = copy(anchor);
+                    const item = value.scan.attachmentSlots?.[draft.id];
+                    if (item) slots[id] = copy(item);
                 }
             }
             result.scan.markerAnchors = anchors;
+            if (value.scan.attachmentSlots) result.scan.attachmentSlots = slots;
         }
         return result;
     }

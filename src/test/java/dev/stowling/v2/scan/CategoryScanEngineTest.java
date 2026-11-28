@@ -21,6 +21,42 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 public class CategoryScanEngineTest {
+    @Test
+    void reservedPairsFollowMirroredChestsAndSurviveEmptySlicesOnBothAxes() {
+        int[][] chests = {{0, 2}, {0, 4}, {1, 6}, {2, 0}, {4, 7}, {5, 0}, {7, 7}};
+        for (boolean rotate : List.of(false, true)) {
+            var boxes = new ArrayList<CategoryScanBlock>();
+            for (int z = 0; z < 2; z++) {
+                for (var row : chests) {
+                    for (int x : List.of(row[0], 17 - row[0])) {
+                        var pos = new BlockPosition(x + 20, row[1] - 5, z + 3);
+                        var end = pos.offset(1, 0, 0);
+                        boxes.add(new CategoryScanBlock(rotate ? swap(pos) : pos, "minecraft:chest",
+                                "chest", rotate ? "east" : "north", rotate ? swap(end) : end,
+                                0, false));
+                    }
+                }
+            }
+            var bounds = rotate ? new AreaBounds(3, -5, 20, 4, 2, 38)
+                    : new AreaBounds(20, -5, 3, 38, 2, 4);
+            var result = CategoryScanEngine.preview(new CategoryScanSnapshot(bounds,
+                    "minecraft:overworld", boxes, List.of()), OPTIONS);
+            var scan = result.scan();
+            assertEquals(14, scan.attachmentSlots().size());
+            assertEquals(14, scan.blocks().size());
+            assertTrue(result.bindings().isEmpty());
+            var right = new BlockPosition(37, -1, 3);
+            var support = new BlockPosition(37, -2, 3);
+            var item = new BlockPosition(36, -2, 3);
+            var template = scan.templates().stream()
+                    .filter(g -> g.storageArea().contains(rotate ? swap(right) : right))
+                    .findFirst().orElseThrow();
+            assertEquals(rotate ? swap(item) : item, scan.attachmentSlots().get(template.id()));
+            assertEquals(List.of(rotate ? swap(support) : support),
+                    scan.markerAnchors().get(template.id()));
+        }
+    }
+
     public static CategoryScanSnapshot displayedChestWorld() {
         var blocks = new ArrayList<CategoryScanBlock>();
         var markers = new ArrayList<CategoryMarker>();

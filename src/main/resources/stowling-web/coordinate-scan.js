@@ -218,6 +218,8 @@
             layer.disabled = pending || !valid;
             const positions = {};
             const displayPoints = new Set();
+            const layoutCells = new Map();
+            const emptyCells = new Map();
             visible = new Set();
             if (viewed) {
                 for (const group of groups) {
@@ -228,6 +230,16 @@
                         continue;
                     }
                     for (const point of points) displayPoints.add(pointKey(point));
+                    const item = draft.attachmentSlots?.[group.id];
+                    if (item && points.length === 1) {
+                        for (const [position, icon] of [[points[0], "direct"], [item, "checker"]]) {
+                            const key = pointKey(position);
+                            layoutCells.set(key, icon);
+                            const p = viewPoint(position);
+                            if (p.x === plane) emptyCells.set(key, {icon, x: p.z - viewed.first.z,
+                                y: viewed.second.y - p.y});
+                        }
+                    }
                 }
                 const supports = new Set();
                 for (const block of blocks.values()) {
@@ -242,14 +254,21 @@
                     visible.add(id);
                     const key = pointKey(fromPartner ? block.partner : block.position);
                     const other = !fromPartner && partner?.x === plane && pointKey(block.partner);
+                    emptyCells.delete(key);
+                    emptyCells.delete(other);
+                    const layoutIcon = layoutCells.get(key) || layoutCells.get(other);
                     const inSlot = displayPoints.has(key) || displayPoints.has(other);
                     const support = block.displaySupport && pointKey(block.displaySupport);
                     const attached = support && key !== support && other !== support;
                     let displayArt = null;
                     let displayLabel = null;
-                    const isSupport = (supports.has(key) || supports.has(other))
-                        && !attached;
-                    if (isSupport) {
+                    const isSupport = layoutIcon === "direct" || !layoutIcon
+                        && (!block.partner || !layoutCells.size)
+                        && (supports.has(key) || supports.has(other)) && !attached;
+                    if (layoutIcon === "checker") {
+                        displayArt = "checker";
+                        displayLabel = "附着方块";
+                    } else if (isSupport) {
                         displayArt = "direct";
                         displayLabel = "展示方块 · 支撑方块";
                     } else if (attached || block.kind === "checker") {
@@ -266,7 +285,8 @@
                     displayArt, displayLabel, isSupport};
                 }
             }
-            canvas.render(scanning ? viewed : null, positions, pending || !valid, !applied, size);
+            canvas.render(scanning ? viewed : null, positions, pending || !valid, !applied,
+                size, emptyCells.values());
             annotations.render(scanning ? viewed : null, pending || !valid);
             results.replaceChildren();
             for (const slice of draft?.slices || []) {

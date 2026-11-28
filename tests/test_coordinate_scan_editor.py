@@ -213,6 +213,29 @@ def test_discard_restores_manual_draft_and_hidden_details_do_not_trap_native_val
     assert page.locator("#category-scan-panel").is_hidden()
 
 
+def test_reserved_layout_shows_empty_pair_without_saving_synthetic_blocks(editor_page: Any) -> None:
+    page = editor_page
+    install_scan_service(page)
+    page.evaluate("""() => {
+        const scan = window.__scanResult.scan;
+        const id = scan.templates[0].id;
+        scan.markerAnchors = {[id]: [{x: 1, y: 64, z: 3}]};
+        scan.attachmentSlots = {[id]: {x: 1, y: 65, z: 3}};
+    }""")
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    support = page.get_by_role("img", name="预留展示方块")
+    attachment = page.get_by_role("img", name="预留附着方块")
+    assert support.locator("use").first.get_attribute("href") == "#direct"
+    assert attachment.locator("use").get_attribute("href") == "#checker"
+    assert support.get_attribute("transform") == "translate(78 52)"
+    assert attachment.get_attribute("transform") == "translate(78 26)"
+    page.locator("#category-scan-apply").click()
+    scan = page.evaluate("window.__scanRequests.at(-1).scan")
+    assert len(scan["blocks"]) == 1
+    assert len(scan["attachmentSlots"]) == 1
+
+
 def test_legacy_two_cell_range_leaves_empty_cell_blank_and_keeps_physical_block(editor_page: Any) -> None:
     page = editor_page
     install_scan_service(page)

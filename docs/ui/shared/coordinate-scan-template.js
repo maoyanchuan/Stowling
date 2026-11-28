@@ -110,7 +110,8 @@
             classic.render(scanning ? mapRegion : null, draft.previewRegion
                 ? draft.previewPieces : draft.appliedPieces,
                 regionKey(mapRegion) !== regionKey(region), Boolean(draft.previewRegion),
-                draft.previewRegion ? draft.previewSize : draft.appliedSize);
+                draft.previewRegion ? draft.previewSize : draft.appliedSize,
+                usesRing(mapRegion));
             annotations.render(scanning ? mapRegion : null,
                 regionKey(mapRegion) !== regionKey(region));
             if (draft.previewRegion) {
@@ -144,6 +145,19 @@
             helpers.setSaveEnabled(!scanning || freshApplied);
         }
 
+        /** @param {object|null} region @returns {boolean} */
+        function usesRing(region) {
+            return draft.layout === "ring" && Boolean(region)
+                && Math.abs(region.first.y - region.second.y) >= 14
+                && Math.abs(region.first.z - region.second.z) >= 21;
+        }
+
+        /** @param {object} region @returns {object[]} */
+        function previewBindings(region) {
+            return usesRing(region) ? window.StowlingClassicSlice.ringBindings(region)
+                : helpers.exampleBindings(region);
+        }
+
         /** @returns {void} */
         function generatePreview() {
             const region = currentRegion();
@@ -151,7 +165,7 @@
             draft.previewPieces = {};
             draft.previewSize = null;
             draft.previewRegion = structuredClone(region);
-            draft.previewBindings = helpers.exampleBindings(region);
+            draft.previewBindings = previewBindings(region);
             classic.reset();
             update();
         }
@@ -180,7 +194,7 @@
             draft = value ? structuredClone(value)
                 : {mode: "manual", previewRegion: null, appliedRegion: null, expanded: false};
             if (draft.previewRegion && !draft.previewBindings) {
-                draft.previewBindings = helpers.exampleBindings(draft.previewRegion);
+                draft.previewBindings = previewBindings(draft.previewRegion);
             }
             annotations.reset();
             mode.value = draft.mode === "scan" ? "scan" : "manual";

@@ -39,6 +39,7 @@
         const svg = figure.querySelector(".classic-board svg");
         const palette = figure.querySelector(".classic-palette");
         const side = figure.querySelector(".area-sidebar");
+        const toolbar = figure.querySelector(".area-toolbar");
         const footer = figure.querySelector(".classic-footer");
         const modes = figure.querySelectorAll("[data-canvas-mode]");
         const layer = svgNode("g", {class: "area-layer"});
@@ -50,7 +51,12 @@
         status.className = "area-help";
         status.setAttribute("role", "status");
         figure.append(status);
-        let enabled = false;
+        let mode = "blocks";
+        let showOthers = false;
+        let placing = false;
+        const target = svgNode("rect", {class: "station-target", width: unit, height: unit,
+            visibility: "hidden", "pointer-events": "none"});
+        layer.append(target);
         let blockGridTab = "-1";
         let locked = true;
         let region = null;
@@ -66,6 +72,7 @@
             const node = html("button", label);
             node.setAttribute("aria-pressed", String(active));
             node.disabled = locked;
+            node.dataset.focusKey = label;
             node.addEventListener("click", action);
             return node;
         }
@@ -103,16 +110,18 @@
             const y = (base.y - Math.max(area.first.y, area.second.y)) * unit;
             const w = (Math.abs(area.second.z - area.first.z) + 1) * unit;
             const h = (Math.abs(area.second.y - area.first.y) + 1) * unit;
-            const current = groupId === group.id && kind === tool;
+            const current = mode === "areas" && groupId === group.id && kind === tool;
             const g = svgNode("g", {"data-area": kind, "data-group": group.id,
                 class: highlighted ? "active" : "muted"});
             const rect = svgNode("rect", {x: x + 1, y: y + 1, width: w - 2, height: h - 2});
             g.append(rect);
+            if (highlighted && mode === "areas") {
+                const label = svgNode("text", {x: x + 4, y: y + 11, "pointer-events": "none"});
+                label.textContent = titles[kind];
+                g.append(label);
+            }
             if (current) {
                 rect.dataset.action = "move";
-                const label = svgNode("text", {x: x + 4, y: y + 11, "pointer-events": "none"});
-                label.textContent = group.name;
-                g.append(label);
                 for (const [corner, cx, cy] of [["nw", x, y], ["ne", x + w, y],
                     ["sw", x, y + h], ["se", x + w, y + h]]) {
                     g.append(svgNode("rect", {class: "area-handle", "data-corner": corner,
@@ -128,23 +137,27 @@
         function draw(groups) {
             shapes.replaceChildren();
             const points = stations(groups);
-            const selected = tool === "station" ? points.get(stationKey) : null;
+            const selected = mode === "stations" ? points.get(stationKey) : null;
             for (const group of groups) {
+                const highlight = mode === "stations"
+                    ? selected?.ids.has(group.id) : group.id === groupId;
+                if (!highlight && (mode === "stations" || !showOthers)) continue;
                 for (const kind of ["marker", "storage"]) {
                     const area = gesture && group.id === groupId && kind === tool
                         ? gesture.result : group[kind + "Region"];
-                    drawBox(group, kind, area, selected ? selected.ids.has(group.id) : group.id === groupId);
+                    drawBox(group, kind, area, highlight);
                 }
             }
+            if (mode !== "stations") return;
             const base = origin();
             for (const [key, station] of points) {
                 const p = station.point.position;
                 if (p.x !== base.x || !Number.isInteger(p.y) || !Number.isInteger(p.z)) continue;
                 const x = (p.z - base.z) * unit + 13;
-                const y = (base.y - p.y) * unit + 3;
-                const picked = tool === "station" && stationKey === key;
+                const y = (base.y - p.y) * unit + unit / 2;
+                const picked = stationKey === key;
                 const g = svgNode("g", {"data-station": key,
-                    class: picked || station.ids.has(groupId) ? "active" : "muted",
+                    class: picked ? "active" : "available",
                     transform: `translate(${x} ${y})`});
                 g.append(svgNode("rect", {x: -9, y: -7, width: 18, height: 12, rx: 4}));
                 g.append(svgNode("path", {d: "M-5 -4h3v5h-3zM-5 2h3v2h-3z"
@@ -155,7 +168,7 @@
 
         /** @returns {void} */
         function refresh() {
-            if (!enabled || !region) return;
+            if (mode === "blocks" || !region) return;
             const groups = read();
             const points = stations(groups);
             const group = groups.find(g => g.id === groupId) || groups[0];
@@ -164,11 +177,49 @@
             if (typingName && group) {
                 const choice = side.querySelector(`[data-group-choice="${CSS.escape(group.id)}"]`);
                 if (choice) choice.textContent = group.name || "未命名绑定组";
+                toolbar.querySelector("strong").textContent = group.name || "未命名绑定组";
                 draw(groups);
                 return;
             }
+            const previousList = side.querySelector(".area-list");
+            const scroll = previousList?.scrollTop || 0;
+            const focusKey = document.activeElement?.dataset.focusKey;
+            const linksScroll = side.querySelector(".station-links")?.scrollTop || 0;
             side.replaceChildren();
-            const heading = html("strong", "绑定组");
+            toolbar.replaceChildren();
+            target.setAttribute("visibility", "hidden");
+            if (mode === "stations") {
+                renderStations(groups, points);
+            } else {
+                renderAreas(groups, group, points);
+            }
+            const list = side.querySelector(".area-list");
+            if (list) {
+                list.scrollTop = scroll;
+                const picked = list.querySelector('[aria-pressed="true"]');
+                if (picked && (picked.offsetTop < scroll
+                        || picked.offsetTop + picked.offsetHeight > scroll + list.clientHeight)) {
+                    list.scrollTop = picked.offsetTop;
+                }
+            }
+            const links = side.querySelector(".station-links");
+            if (links) links.scrollTop = linksScroll;
+            if (focusKey) {
+                figure.querySelector(`[data-focus-key="${CSS.escape(focusKey)}"]`)
+                    ?.focus({preventScroll: true});
+            }
+            if (locked) status.textContent = "选区已变更，重新预览后可标注。";
+            else if (mode === "areas") {
+                status.textContent = `${group?.name || ""} · 拖框绘制${titles[tool]}，拖动角点调整范围。`;
+            }
+            draw(groups);
+        }
+
+        /** @param {object[]} groups @param {object} group @param {Map} points @returns {void} */
+        function renderAreas(groups, group, points) {
+            const heading = html("strong", `绑定组（${groups.length}）`);
+            const list = html("div");
+            list.className = "area-list";
             const add = button("＋ 绑定组", () => {
                 const list = read();
                 groupId = crypto.randomUUID();
@@ -179,17 +230,25 @@
                 const name = side.querySelector(".area-group-name");
                 name?.select();
             });
-            side.append(heading);
+            side.append(heading, list);
             for (const item of groups) {
                 const entry = button(item.name || "未命名绑定组", () => {
                     groupId = item.id;
-                    if (tool === "station") tool = "marker";
                     refresh();
                 }, groupId === item.id);
+                entry.dataset.focusKey = "group-" + item.id;
                 entry.dataset.groupChoice = item.id;
-                side.append(entry);
+                list.append(entry);
             }
             side.append(add);
+            const display = html("label");
+            const all = html("input");
+            all.type = "checkbox";
+            all.checked = showOthers;
+            all.dataset.focusKey = "show-others";
+            all.addEventListener("change", () => { showOthers = all.checked; draw(read()); });
+            display.append(all, "显示其他组");
+            toolbar.append(html("strong", group?.name || "未命名绑定组"));
             if (group) {
                 const name = html("input");
                 name.className = "area-group-name";
@@ -210,11 +269,14 @@
                 const tools = html("div");
                 tools.className = "area-tools";
                 for (const kind of ["marker", "storage"]) {
-                    const b = button(titles[kind], () => { tool = kind; refresh(); }, tool === kind);
+                    const b = button(titles[kind], () => {
+                        tool = kind;
+                        refresh();
+                    }, tool === kind);
                     b.dataset.areaTool = kind;
                     tools.append(b);
                 }
-                side.append(tools);
+                toolbar.append(tools, display);
                 const remove = button("删除此组", () => {
                     const list = read().filter(g => g.id !== groupId);
                     write(list, "remove", groupId);
@@ -224,20 +286,70 @@
                 if (remove.disabled) remove.title = "保留至少一组，并先解除站位关联。";
                 side.append(remove);
             }
-            side.append(html("strong", "站位"));
+        }
+
+        /** @param {object} point @returns {string} */
+        function coordinates(point) {
+            return `X ${point.x} · Y ${point.y} · Z ${point.z}`;
+        }
+
+        /** @param {object} pos @returns {boolean} */
+        function inside(pos) {
+            const base = origin();
+            const bounds = svg.viewBox.baseVal;
+            const col = pos.z - base.z;
+            const row = base.y - pos.y;
+            return pos.x === base.x && col >= 0 && col * unit < bounds.width
+                && row >= 0 && row * unit < bounds.height;
+        }
+
+        /** @param {object[]} groups @param {Map} points @returns {void} */
+        function renderStations(groups, points) {
+            const list = html("div");
+            list.className = "area-list";
+            side.append(html("strong", `站位（${points.size}）`), list);
             let index = 0;
             for (const [key] of points) {
                 const b = button("站位 " + (++index), () => {
-                    tool = "station"; stationKey = key; refresh();
-                }, tool === "station" && key === stationKey);
-                side.append(b);
+                    placing = false; stationKey = key; refresh();
+                }, key === stationKey);
+                list.append(b);
             }
-            side.append(button("＋ 点选站位", () => {
-                tool = "station"; stationKey = ""; refresh();
-            }, tool === "station" && !stationKey));
+            const adding = placing && !stationKey;
+            const add = button(adding ? "取消添加" : "添加站位", () => {
+                stationKey = "";
+                placing = !adding;
+                refresh();
+            }, adding);
+            add.dataset.focusKey = "add-station";
+            side.append(add);
             const chosen = points.get(stationKey);
-            if (tool === "station" && chosen) {
-                side.append(html("strong", "关联绑定组"));
+            if (chosen) {
+                const pos = chosen.point.position;
+                const readout = html("output", coordinates(pos));
+                readout.className = "station-position";
+                readout.setAttribute("aria-label", "脚下方块坐标");
+                const move = button(placing ? "取消移动" : "移动站位", () => {
+                    placing = !placing; refresh();
+                }, placing);
+                move.dataset.focusKey = "move-station";
+                side.append(html("strong", "脚下方块坐标"), readout, move);
+                const steps = html("div");
+                steps.className = "station-steps";
+                for (const [name, dy, dz] of [
+                    ["上移一格", 1, 0], ["下移一格", -1, 0],
+                    ["左移一格", 0, -1], ["右移一格", 0, 1]
+                ]) {
+                    const next = {...pos, y: pos.y + dy, z: pos.z + dz};
+                    const step = button(name, () => markStation(next));
+                    step.disabled = locked || !validStations() || !inside(next)
+                        || Array.from(points.values()).some(({point}) =>
+                            samePosition(point.position, next));
+                    steps.append(step);
+                }
+                const links = html("div");
+                links.className = "station-links";
+                side.append(steps, html("strong", `关联绑定组（${chosen.ids.size}）`), links);
                 for (const item of groups) {
                     const label = html("label");
                     const check = html("input");
@@ -260,40 +372,48 @@
                         write(list, "stations", item.id);
                     });
                     label.append(check, document.createTextNode(item.name));
-                    side.append(label);
+                    check.dataset.focusKey = "link-" + item.id;
+                    links.append(label);
                 }
                 side.append(button("删除此站位", () => {
                     if (!validStations()) return;
                     const list = read();
                     for (const g of list) {
-                        if (g.standingPlan) g.standingPlan.points = g.standingPlan.points.filter(p =>
+                        if (!g.standingPlan) continue;
+                        g.standingPlan.points = g.standingPlan.points.filter(p =>
                             JSON.stringify([p.standingId, p.position]) !== stationKey);
                     }
                     stationKey = "";
+                    placing = false;
                     write(list, "stations", groupId);
                 }));
             }
-            if (locked) status.textContent = "选区已变更，重新预览后可标注。";
-            else if (tool === "station") status.textContent = !validStations()
-                ? "请先在下方设置中补全已有站位的关联组。"
-                : stationKey ? "点空格可移动所选站位；在侧栏勾选它负责的绑定组。"
-                    : "点击脚下方块设置站位，点击脚印编辑关联组。";
-            else status.textContent = `拖框绘制${titles[tool]}；拖动框内平移，拖动角点调整范围。`;
-            draw(groups);
+            const group = groups.find(item => item.id === groupId);
+            if (!validStations()) status.textContent = "请先在下方补全已有站位的关联组。";
+            else if (placing) status.textContent = chosen
+                ? `点击目标格移动站位，${chosen.ids.size} 个关联组将同步更新。Esc 取消。`
+                : `点击脚下方块新增站位，初始关联「${group?.name || ""}」。Esc 取消。`;
+            else status.textContent = chosen ? "使用移动站位重新选点，或沿切面微调一格。"
+                : points.size ? "点击脚印或选择列表中的站位。" : "点击添加站位，再在图中选择脚下方块。";
+        }
+
+        /** @param {object} a @param {object} b @returns {boolean} */
+        function samePosition(a, b) {
+            return a.x === b.x && a.y === b.y && a.z === b.z;
         }
 
         /** @param {object} pos @returns {void} */
         function markStation(pos) {
-            if (!validStations()) return;
+            if (locked || !inside(pos) || !validStations()) return;
             const groups = read();
             const g = groups.find(item => item.id === groupId);
             if (!g) return;
             const points = stations(groups);
-            const same = Array.from(points).find(([, s]) => {
-                const p = s.point.position;
-                return p.x === pos.x && p.y === pos.y && p.z === pos.z;
-            });
-            if (same) { stationKey = same[0]; refresh(); return; }
+            if (Array.from(points.values()).some(({point}) => samePosition(point.position, pos))) {
+                status.textContent = "该格已有站位，请选择其他格。";
+                return;
+            }
+            placing = false;
             if (stationKey && points.has(stationKey)) {
                 const identity = points.get(stationKey).point.standingId;
                 for (const group of groups) {
@@ -308,7 +428,9 @@
                 const id = crypto.randomUUID();
                 g.standingPlan ??= {points: []};
                 g.standingPlan.enabled = true;
-                g.standingPlan.points.push({standingId: id, position: pos, subregionsEnabled: false});
+                g.standingPlan.points.push({
+                    standingId: id, position: pos, subregionsEnabled: false
+                });
                 stationKey = JSON.stringify([id, pos]);
             }
             write(groups, "stations", groupId);
@@ -342,10 +464,17 @@
             if (locked || gesture || event.button !== 0) return;
             event.preventDefault();
             const pos = location(event);
-            if (tool === "station") {
+            if (mode === "stations") {
                 const key = event.target.closest("[data-station]")?.dataset.station;
-                if (key) { stationKey = key; refresh(); }
-                else markStation(pos);
+                if (placing) markStation(pos);
+                else if (key) { stationKey = key; refresh(); }
+                return;
+            }
+            const hit = event.target.closest("[data-group]");
+            if (hit && (hit.dataset.group !== groupId || hit.dataset.area !== tool)) {
+                groupId = hit.dataset.group;
+                tool = hit.dataset.area;
+                refresh();
                 return;
             }
             const group = read().find(g => g.id === groupId);
@@ -358,6 +487,13 @@
             draw(read());
         });
         layer.addEventListener("pointermove", event => {
+            if (mode === "stations" && placing && !locked) {
+                const pos = location(event);
+                const base = origin();
+                target.setAttribute("x", (pos.z - base.z) * unit);
+                target.setAttribute("y", (base.y - pos.y) * unit);
+                target.setAttribute("visibility", "visible");
+            }
             if (gesture?.id !== event.pointerId) return;
             gesture.result = proposed(location(event));
             draw(read());
@@ -394,7 +530,11 @@
             groups.find(g => g.id === groupId)[tool + "Region"] = area;
             write(groups, tool, groupId);
         });
+        layer.addEventListener("pointerleave", () => target.setAttribute("visibility", "hidden"));
         root.addEventListener("keydown", event => {
+            if (event.key === "Escape" && mode === "stations" && placing) {
+                placing = false; refresh();
+            }
             if (event.key === "Escape" && gesture) { cancel(); refresh(); }
         });
         for (const type of ["pointercancel", "lostpointercapture"]) {
@@ -405,8 +545,10 @@
 
         /** @returns {void} */
         function syncMode() {
-            figure.dataset.canvasMode = enabled ? "areas" : "blocks";
+            const enabled = mode !== "blocks";
+            figure.dataset.canvasMode = mode;
             side.hidden = status.hidden = !enabled;
+            toolbar.hidden = mode !== "areas";
             footer.hidden = palette.hidden = enabled;
             for (const b of modes) {
                 const current = b.dataset.canvasMode === figure.dataset.canvasMode;
@@ -425,10 +567,13 @@
         for (const b of modes) {
             b.addEventListener("click", () => {
                 cancel();
-                if (!enabled) blockGridTab = svg.querySelector(".classic-grid").getAttribute("tabindex");
-                enabled = b.dataset.canvasMode === "areas";
+                if (mode === "blocks") {
+                    blockGridTab = svg.querySelector(".classic-grid").getAttribute("tabindex");
+                }
+                mode = b.dataset.canvasMode;
+                placing = false;
                 syncMode();
-                if (!enabled && !locked) svg.querySelector(".classic-grid")
+                if (mode === "blocks" && !locked) svg.querySelector(".classic-grid")
                     .setAttribute("tabindex", blockGridTab);
             });
         }
@@ -444,7 +589,8 @@
         /** @returns {void} */
         function reset() {
             cancel();
-            enabled = false;
+            mode = "blocks";
+            placing = showOthers = false;
             groupId = stationKey = "";
             tool = "marker";
         }

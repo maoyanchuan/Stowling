@@ -45,21 +45,25 @@ def test_pre_scanned_location_opens_with_a_complete_offline_snapshot(scan_page: 
     assert page.locator("#category-scan-preview").is_hidden()
     figure = page.locator(".classic-board svg")
     assert figure.is_visible()
-    assert figure.locator("[data-piece]").count() == 35
+    assert page.get_by_label("列数", exact=True).input_value() == "22"
+    assert page.get_by_label("行数", exact=True).input_value() == "15"
+    chest_tool = page.get_by_role("button", name="箱子", exact=True)
+    assert chest_tool.get_attribute("aria-pressed") == "true"
+    assert figure.locator("[data-piece]").count() == 48
     assert figure.locator(".classic-display-slots, use[href='#candidate-slot']").count() == 0
     expected_left = {
-        "chest": [(5, 1), (2, 2), (1, 4), (1, 6), (2, 8)],
-        "direct": [(4, 1), (3, 3), (2, 5), (1, 7), (4, 8)],
-        "checker": [(4, 2), (4, 3), (3, 5), (2, 7), (4, 7)],
+        "chest": [(5, 5), (8, 5), (2, 6), (1, 8), (1, 10), (3, 12), (6, 12)],
+        "direct": [(4, 5), (7, 5), (3, 7), (2, 9), (2, 11), (5, 12), (8, 11)],
+        "checker": [(4, 6), (7, 6), (4, 7), (3, 9), (3, 11), (5, 11), (8, 10)],
     }
     for kind, left in expected_left.items():
         width = 2 if kind == "chest" else 1
-        cells = left + [(15 - width - x, y) for x, y in left]
+        cells = left + [(21 - width - x, y) for x, y in left]
         actual = figure.locator(f'[data-kind="{kind}"]').evaluate_all(
             "pieces => pieces.map(piece => piece.getAttribute('transform'))"
         )
         assert set(actual) == {f"translate({26 * x} {26 * y})" for x, y in cells}
-    assert figure.locator('[data-kind="direct"] .support-badge').count() == 10
+    assert figure.locator('[data-kind="direct"] .support-badge').count() == 14
     assert figure.locator('[data-kind="quartz"] .support-badge').count() == 0
     log = figure.locator('[data-kind="direct"]').first
     log.press("ArrowLeft")
@@ -67,9 +71,9 @@ def test_pre_scanned_location_opens_with_a_complete_offline_snapshot(scan_page: 
     page.locator(".classic-undo").click()
     assert log.locator(".support-badge").count() == 1
     assert page.get_by_role("button", name="展开坐标草稿").count() == 0
-    chest = figure.locator('[data-piece^="chest"]').first
+    chest = figure.locator('[data-kind="chest"]').first
     chest.click()
-    assert "X 0 / Y 72 / Z 5…6" in chest.get_attribute("aria-label")
+    assert "X 0 / Y 73 / Z 5…6" in chest.get_attribute("aria-label")
     assert " / Y " not in page.locator(".classic-hint").inner_text()
     assert figure.locator("text").count() == 0
     page.locator("#save-coordinate").click()
@@ -237,7 +241,7 @@ def test_result_follows_theme_without_resetting_edits(scan_page: Any) -> None:
     page = scan_page
     page.locator('[data-coordinate-id="scanned-zone-demo"]').click()
     board = page.locator(".classic-board svg")
-    chest = board.locator('[data-piece^="chest"]').first
+    chest = board.locator('[data-kind="chest"]').first
     initial = chest.get_attribute("transform")
     chest.press("ArrowDown")
     moved = chest.get_attribute("transform")
@@ -271,7 +275,7 @@ def test_classic_layout_drags_snaps_and_keeps_applied_snapshot(scan_page: Any) -
     figure = page.locator(".classic-slice")
     assert figure.is_hidden()
     page.locator("#category-scan-start").click()
-    chest = figure.locator('[data-piece^="chest"]').first
+    chest = figure.locator('[data-kind="chest"]').first
     original = chest.get_attribute("transform")
     chest.scroll_into_view_if_needed()
     hit = chest.locator("rect").bounding_box()
@@ -354,7 +358,7 @@ def test_split_builtin_double_survives_apply_save_and_reload_selection(scan_page
 @pytest.mark.parametrize(
     ("label", "kind"),
     [("木桶", "barrel"), ("半砖", "slab"), ("楼梯", "stairs"),
-     ("玻璃", "glass"), ("展示方块", "direct"), ("附着方块", "checker"), ("石英块", "quartz")],
+     ("玻璃", "glass"), ("展示方块", "direct"), ("附着方块", "checker"), ("方块", "quartz")],
 )
 def test_palette_places_selected_block_at_empty_cell(
     scan_page: Any, label: str, kind: str,
@@ -368,7 +372,7 @@ def test_palette_places_selected_block_at_empty_cell(
     grid.scroll_into_view_if_needed()
     bounds = grid.bounding_box()
     assert bounds is not None
-    cell = bounds["width"] / 15
+    cell = bounds["width"] / 22
     page.mouse.click(bounds["x"] + 2.5 * cell, bounds["y"] + 3.5 * cell)
     placed = page.locator(f'[data-kind="{kind}"][transform="translate(52 78)"]')
     assert placed.count() == 1
@@ -435,11 +439,11 @@ def test_default_quartz_stairs_face_the_glass(scan_page: Any) -> None:
     stairs = page.locator('.classic-board [data-kind="stairs"]')
     assert stairs.count() == 2
     assert page.locator('.classic-board [data-kind="low"]').count() == 0
-    for x, angle in [(5, 0), (9, 90)]:
-        leg = page.locator(f'[data-kind="stairs"][transform="translate({x * 26} 182)"]')
+    for x, angle in [(7, 0), (13, 90)]:
+        leg = page.locator(f'[data-kind="stairs"][transform="translate({x * 26} 286)"]')
         assert leg.locator("use").get_attribute("transform") == f"rotate({angle} 13 13)"
-    for x in (6, 7, 8):
-        glass = page.locator(f'[data-kind="glass"][transform="translate({x * 26} 182)"]')
+    for x in (9, 10, 11):
+        glass = page.locator(f'[data-kind="glass"][transform="translate({x * 26} 286)"]')
         assert glass.count() == 1
 
 
@@ -481,8 +485,8 @@ def test_resize_preserves_hidden_blocks_coordinates_and_undo(scan_page: Any) -> 
     assert glass.is_hidden()
     assert "画布外" in page.locator(".classic-hint").inner_text()
     page.locator(".classic-undo").click()
-    assert columns.input_value() == "15"
-    assert rows.input_value() == "10"
+    assert columns.input_value() == "22"
+    assert rows.input_value() == "15"
     assert glass.is_visible()
     columns.fill("24")
     rows.fill("16")
@@ -496,7 +500,7 @@ def test_resize_preserves_hidden_blocks_coordinates_and_undo(scan_page: Any) -> 
     assert columns.input_value() == "24"
     assert rows.input_value() == "16"
     page.locator("#category-scan-start").click()
-    assert columns.input_value() == "15"
+    assert columns.input_value() == "22"
     page.locator("#category-scan-discard").click()
     assert columns.input_value() == "24"
     rows.fill("0")
@@ -522,22 +526,30 @@ def mark_cell(page: Any, col: float, row: float, end: tuple[float, float] | None
 def test_annotation_form_round_trip_and_shared_station(scan_page: Any) -> None:
     page = scan_page
     page.locator('[data-coordinate-id="scanned-zone-demo"]').click()
-    page.get_by_role("button", name="区域与站位", exact=True).click()
+    page.get_by_role("button", name="绑定区域", exact=True).click()
     sidebar = page.locator(".area-sidebar")
     sidebar.get_by_role("button", name="＋ 绑定组").click()
     sidebar.get_by_label("当前绑定组名称").fill("上层双箱")
-    mark_cell(page, 4.5, 1.5)
-    sidebar.locator('[data-area-tool="storage"]').click()
-    mark_cell(page, 5.5, 1.5)
+    mark_cell(page, 4.5, 5.5)
+    page.locator('[data-area-tool="storage"]').click()
+    mark_cell(page, 5.5, 5.5)
     card = page.locator(".category-binding-card").last
     fields = card.locator('[data-binding-region="storage"][data-binding-axis="z"]')
     assert [field.input_value() for field in fields.all()] == ["5", "6"]
     marker = card.locator('[data-binding-region="marker"][data-binding-axis="x"]')
     assert [field.input_value() for field in marker.all()] == ["0", "0"]
-    sidebar.get_by_role("button", name="＋ 点选站位").click()
+    page.get_by_role("button", name="站位", exact=True).click()
+    sidebar.get_by_role("button", name="添加站位").click()
     mark_cell(page, 7.5, 7.5)
     sidebar.get_by_role("checkbox").first.check()
     assert sidebar.get_by_role("checkbox").last.is_checked()
+    assert sidebar.get_by_label("脚下方块坐标").inner_text() == "X 0 · Y 71 · Z 7"
+    sidebar.get_by_role("button", name="右移一格").click()
+    assert sidebar.get_by_label("脚下方块坐标").inner_text() == "X 0 · Y 71 · Z 8"
+    sidebar.get_by_role("button", name="移动站位").click()
+    mark_cell(page, 6.5, 6.5)
+    assert sidebar.get_by_label("脚下方块坐标").inner_text() == "X 0 · Y 72 · Z 6"
+    page.get_by_role("button", name="绑定区域", exact=True).click()
     page.locator("#category-generated-toggle").click()
     card.locator(".category-binding-toggle").click()
     assert card.locator(".category-binding-name").input_value() == "上层双箱"
@@ -548,30 +560,54 @@ def test_annotation_form_round_trip_and_shared_station(scan_page: Any) -> None:
     page.locator("#save-coordinate").click()
     page.locator('[data-coordinate-id="home"]').click()
     page.locator('[data-coordinate-id="scanned-zone-demo"]').click()
-    page.get_by_role("button", name="区域与站位", exact=True).click()
+    page.get_by_role("button", name="绑定区域", exact=True).click()
+    sidebar.get_by_role("button", name="上层双箱", exact=True).click()
     assert rect.get_attribute("width") == str(4 * 26 - 2)
-    sidebar.get_by_role("button", name="站位 2", exact=True).click()
-    assert all(check.is_checked() for check in sidebar.get_by_role("checkbox").all())
+    page.get_by_role("button", name="站位", exact=True).click()
+    sidebar.get_by_role("button", name="站位 1", exact=True).click()
+    assert sidebar.get_by_label("脚下方块坐标").inner_text() == "X 0 · Y 72 · Z 6"
+    assert sidebar.locator("input:checked").count() == 2
 
 
 def test_pending_annotations_are_isolated_and_stale_regions_are_read_only(scan_page: Any) -> None:
     page = scan_page
     page.locator('[data-coordinate-id="scanned-zone-demo"]').click()
     page.locator("#category-scan-start").click()
-    page.get_by_role("button", name="区域与站位", exact=True).click()
+    page.get_by_role("button", name="绑定区域", exact=True).click()
     sidebar = page.locator(".area-sidebar")
     sidebar.get_by_role("button", name="＋ 绑定组").click()
     assert page.locator("#category-scan-apply").is_disabled()
     mark_cell(page, 2.5, 2.5, (3.5, 3.5))
-    sidebar.locator('[data-area-tool="storage"]').click()
-    mark_cell(page, 5.5, 1.5)
+    page.locator('[data-area-tool="storage"]').click()
+    mark_cell(page, 5.5, 5.5)
     assert page.locator("#category-scan-apply").is_enabled()
-    assert page.locator(".category-binding-card").count() == 1
+    assert page.locator(".category-binding-card").count() == 14
     page.locator("#category-scan-discard").click()
-    assert sidebar.locator("[data-group-choice]").count() == 1
+    assert sidebar.locator("[data-group-choice]").count() == 14
     page.locator("#category-scan-start").click()
     sidebar.get_by_label("当前绑定组名称").fill("预览组")
     page.locator("#category-scan-apply").click()
-    assert page.locator(".category-binding-name").input_value() == "预览组"
+    assert page.locator(".category-binding-name").first.input_value() == "预览组"
     page.locator("#category-overall-first-z").fill("1")
     assert sidebar.get_by_role("button", name="＋ 绑定组").is_disabled()
+
+
+def test_ring_group_selection_and_overlay_visibility(scan_page: Any) -> None:
+    page = scan_page
+    page.locator('[data-coordinate-id="scanned-zone-demo"]').click()
+    page.get_by_role("button", name="绑定区域", exact=True).click()
+    sidebar = page.locator(".area-sidebar")
+    assert sidebar.locator("[data-group-choice]").count() == 14
+    assert sidebar.locator(".area-list").evaluate("el => el.scrollHeight > el.clientHeight")
+    assert page.locator(".area-layer [data-area]").count() == 2
+    page.get_by_label("显示其他组").check()
+    assert page.locator(".area-layer [data-area]").count() == 28
+    mark_cell(page, 11.5, 5.5)
+    assert page.locator('.area-tools [data-area-tool="storage"]').get_attribute(
+        "aria-pressed",
+    ) == "true"
+    assert sidebar.get_by_label("当前绑定组名称").input_value() == "扫描组 9"
+    page.get_by_label("显示其他组").uncheck()
+    assert page.locator(".area-layer [data-corner]").count() == 4
+    page.get_by_role("button", name="站位", exact=True).click()
+    assert page.locator(".area-layer [data-area]").count() == 0

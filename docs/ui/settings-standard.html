@@ -3150,8 +3150,11 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                                                     <button type="button" data-canvas-mode="blocks"
                                                             aria-pressed="true">摆放方块</button>
                                                     <button type="button" data-canvas-mode="areas"
-                                                            aria-pressed="false">区域与站位</button>
+                                                            aria-pressed="false">绑定区域</button>
+                                                    <button type="button" data-canvas-mode="stations"
+                                                            aria-pressed="false">站位</button>
                                                 </div>
+                                                <div class="area-toolbar" hidden></div>
                                                 <div class="classic-workspace">
                                                     <aside class="classic-palette" aria-label="方块">
                                                         <strong>方块</strong>
@@ -5448,24 +5451,14 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
     /** @returns {Coordinate} */
     function scannedCoordinateExample() {
         const overallRegion = {
-            first: {x: 0, y: 64, z: 0}, second: {x: 4, y: 73, z: 14}
+            first: {x: 0, y: 64, z: 0}, second: {x: 4, y: 78, z: 21}
         };
-        const structure = window.StowlingCoordinateScan.example(overallRegion);
         return {
             id: "scanned-zone-demo", name: "已扫描分类区（示例）", kind: "category-zone",
             folderId: "common", overallRegion,
-            bindings: [{
-                id: "scanned-demo-binding", name: "示例储存单片",
-                markerRegion: structure.markerRegion,
-                storageRegion: structure.storageRegion,
-                optionsEnabled: false,
-                standingPlan: {enabled: true, points: [{
-                    standingId: "scanned-demo-standing", position: structure.standing,
-                    subregionsEnabled: false, expanded: false
-                }]}
-            }],
+            bindings: window.StowlingClassicSlice.ringBindings(overallRegion),
             categoryOptions: {...defaultCategoryOptions(), scopeMode: "selection"},
-            scanDraft: {mode: "scan", previewRegion: null,
+            scanDraft: {mode: "scan", layout: "ring", previewRegion: null,
                 appliedRegion: cloneRegion(overallRegion), expanded: false}
         };
     }

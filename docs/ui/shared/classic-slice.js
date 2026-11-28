@@ -4,10 +4,58 @@
     const unit = 26;
     const names = {chest: "双箱", single: "小箱子",
         barrel: "木桶", slab: "半砖", stairs: "楼梯", checker: "附着方块", direct: "展示方块",
-        glass: "玻璃", quartz: "石英块"};
+        glass: "玻璃", quartz: "方块"};
     const directions = {ArrowLeft: [-1, 0], ArrowRight: [1, 0],
         ArrowUp: [0, -1], ArrowDown: [0, 1]};
     const hint = "从侧栏拖到空格放置，点选方块可删除。右键可旋转楼梯、切换半砖上下位置或拆分双箱。";
+
+    // Each row pairs one double chest with its display block and attached marker.
+    const ringSide = [
+        [[5, 5], [4, 5], [4, 6]],
+        [[8, 5], [7, 5], [7, 6]],
+        [[2, 6], [3, 7], [4, 7]],
+        [[1, 8], [2, 9], [3, 9]],
+        [[1, 10], [2, 11], [3, 11]],
+        [[3, 12], [5, 12], [5, 11]],
+        [[6, 12], [8, 11], [8, 10]]
+    ];
+
+    const ringPieces = new Map();
+    const ringGroups = [];
+
+    /** @param {string} kind @param {number[]} cell @param {number} [turns] @returns {void} */
+    function addRingPiece(kind, [x, y], turns = 0) {
+        ringPieces.set(`ring-${kind}-${x}-${y}`, {kind, x, y, turns});
+    }
+
+    for (const mirrored of [false, true]) {
+        for (const row of ringSide) {
+            const [chest, log, frame] = row.map(([x, y], index) =>
+                [mirrored ? 20 - x - Number(index === 0) : x, y]);
+            addRingPiece("chest", chest);
+            addRingPiece("direct", log);
+            addRingPiece("checker", frame);
+            ringGroups.push({chest, log, frame});
+        }
+    }
+    addRingPiece("quartz", [10, 5]);
+    addRingPiece("stairs", [7, 11]);
+    addRingPiece("stairs", [13, 11], 1);
+    for (const x of [9, 10, 11]) addRingPiece("glass", [x, 11]);
+
+    /** @param {object} region @returns {object[]} */
+    function ringBindings(region) {
+        const plane = Math.min(region.first.x, region.second.x);
+        const top = Math.max(region.first.y, region.second.y);
+        const left = Math.min(region.first.z, region.second.z);
+        /** @param {number[]} cell @returns {object} */
+        const point = ([x, y]) => ({x: plane, y: top - y, z: left + x});
+        return ringGroups.map(({chest, log, frame}, index) => ({
+            id: "ring-group-" + (index + 1), name: "扫描组 " + (index + 1), optionsEnabled: false,
+            storageRegion: {first: point(chest), second: point([chest[0] + 1, chest[1]])},
+            markerRegion: {first: point(log), second: point(frame)}
+        }));
+    }
 
     /** @param {string} tag @param {object} attrs @returns {SVGElement} */
     function svgElement(tag, attrs) {
@@ -52,10 +100,11 @@
         const ghost = svgElement("use", {"pointer-events": "none", opacity: .8});
         ghost.style.display = "none";
         const palette = figure.querySelector(".classic-palette");
-        let selected = "";
+        let selected = "single";
         let cellX = 0;
         let cellY = 0;
-        const defaults = new Map();
+        const compact = new Map();
+        let defaults = compact;
         const pieces = new Map();
         let positions = {};
         let drag = null;
@@ -64,7 +113,7 @@
         /** @param {string} kind @param {number} x @param {number} y
          * @param {number} [turns] @returns {void} */
         function add(kind, x, y, turns = 0) {
-            defaults.set(kind + "-" + defaults.size, {kind, x, y, turns});
+            compact.set(kind + "-" + compact.size, {kind, x, y, turns});
         }
 
         /** @param {SVGGElement} node @param {boolean} shown @returns {void} */
@@ -504,7 +553,7 @@
             cancel();
             selectPiece(null);
             history = [];
-            selected = "";
+            selected = "single";
             cellX = 0;
             cellY = 0;
         }
@@ -516,13 +565,15 @@
         });
 
         /** @param {object|null} region @param {object} saved @param {boolean} stale
-         * @param {boolean} preview @param {object|null} savedSize @returns {void} */
-        function render(region, saved, stale, preview, savedSize) {
+         * @param {boolean} preview @param {object|null} savedSize @param {boolean} ring
+         * @returns {void} */
+        function render(region, saved, stale, preview, savedSize, ring) {
             cancel();
             cancelPaletteDrag();
             figure.hidden = !region;
             locked = stale || !region;
             if (!region) return;
+            defaults = ring ? ringPieces : compact;
             size = savedSize || null;
             setBounds(region);
             positions = saved || {};
@@ -530,7 +581,8 @@
             const stage = stale ? "选区已变更" : preview ? "待应用" : "已应用";
             figure.querySelector(".classic-stage").textContent =
                 `${stage} · X = ${origin.x}`;
-            feedback.textContent = stale ? "选区已变更，重新预览后可移动构件。" : hint;
+            feedback.textContent = stale ? "选区已变更，重新预览后可移动构件。" : selected === "single"
+                ? "点击空格放置箱子，或用方向键选格后按回车。" : hint;
             undo.disabled = locked || !history.length;
             updatePalette();
             const ids = new Set([...defaults.keys(), ...Object.keys(positions)]);
@@ -585,5 +637,5 @@
         }
         return {render, reset};
     }
-    window.StowlingClassicSlice = {create};
+    window.StowlingClassicSlice = {create, ringBindings};
 })();

@@ -45,9 +45,20 @@ def test_pre_scanned_location_opens_with_a_complete_offline_snapshot(scan_page: 
     assert page.locator("#category-scan-preview").is_hidden()
     figure = page.locator(".classic-board svg")
     assert figure.is_visible()
-    assert figure.locator("[data-piece]").count() == 29
-    assert figure.locator('[data-kind="direct"]').count() == 2
-    assert figure.locator('[data-kind="direct"] .support-badge').count() == 2
+    assert figure.locator("[data-piece]").count() == 35
+    expected_left = {
+        "chest": [(5, 1), (2, 2), (1, 4), (1, 6), (2, 8)],
+        "direct": [(4, 1), (3, 3), (2, 5), (1, 7), (4, 8)],
+        "checker": [(4, 2), (4, 3), (3, 5), (2, 7), (4, 7)],
+    }
+    for kind, left in expected_left.items():
+        width = 2 if kind == "chest" else 1
+        cells = left + [(15 - width - x, y) for x, y in left]
+        actual = figure.locator(f'[data-kind="{kind}"]').evaluate_all(
+            "pieces => pieces.map(piece => piece.getAttribute('transform'))"
+        )
+        assert set(actual) == {f"translate({26 * x} {26 * y})" for x, y in cells}
+    assert figure.locator('[data-kind="direct"] .support-badge').count() == 10
     assert figure.locator('[data-kind="quartz"] .support-badge').count() == 0
     log = figure.locator('[data-kind="direct"]').first
     log.press("ArrowLeft")
@@ -362,7 +373,7 @@ def test_palette_places_selected_block_at_candidate_cell(
     page.mouse.click(bounds["x"] + 2.5 * cell, bounds["y"] + 3.5 * cell)
     placed = page.locator(f'[data-kind="{kind}"][transform="translate(52 78)"]')
     assert placed.count() == 1
-    assert placed.locator(".support-badge").count() == int(kind == "direct")
+    assert placed.locator(".support-badge").count() == 0
     placed.click()
     assert blocks.count() == initial + 1
     page.locator(".classic-undo").click()

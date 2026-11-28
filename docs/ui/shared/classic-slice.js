@@ -89,20 +89,24 @@
             bindPiece(piece);
             return piece;
         }
-        const side = [["direct", 3, 0], ["chest", 4, 0], ["chest", 1, 1],
-            ["checker", 2, 2], ["chest", 0, 3], ["checker", 1, 4], ["chest", 0, 5],
-            ["checker", 0, 6], ["chest", 1, 7], ["checker", 3, 7]];
-        for (const [kind, x, y] of side) {
-            add(kind, x + 1, y + 1);
-            add(kind, 14 - x - (kind === "chest" ? 2 : 1), y + 1);
+        const leftSide = [
+            ["direct", 4, 1], ["chest", 5, 1],
+            ["chest", 2, 2], ["checker", 4, 2],
+            ["direct", 3, 3], ["checker", 4, 3],
+            ["chest", 1, 4],
+            ["direct", 2, 5], ["checker", 3, 5],
+            ["chest", 1, 6],
+            ["direct", 1, 7], ["checker", 2, 7], ["checker", 4, 7],
+            ["chest", 2, 8], ["direct", 4, 8]
+        ];
+        for (const [kind, x, y] of leftSide) {
+            const width = kind === "chest" ? 2 : 1;
+            add(kind, x, y);
+            add(kind, 15 - x - width, y);
         }
         add("stairs", 5, 7);
         add("stairs", 9, 7, 1);
         for (let x = 6; x <= 8; x++) add("glass", x, 7);
-        add("quartz", 3, 4);
-        add("quartz", 11, 4);
-        add("checker", 4, 2);
-        add("checker", 10, 2);
 
         /** @param {object} piece @param {number} x @param {number} y @returns {string} */
         function coordinates(piece, x, y) {

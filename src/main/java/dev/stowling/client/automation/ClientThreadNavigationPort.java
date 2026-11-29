@@ -100,6 +100,15 @@ public final class ClientThreadNavigationPort implements NavigationPort {
     }
 
     @Override
+    public NavigationStatus startInteraction(BlockPosition target, AreaBounds area,
+            boolean avoidPickups, boolean classificationStanding, boolean tightApproach) {
+        return scheduler.isClientThread()
+                ? delegate.startInteraction(target, area, avoidPickups, classificationStanding,
+                        tightApproach)
+                : NavigationStatus.FAILED;
+    }
+
+    @Override
     public boolean isWithinInteractionRange(BlockPosition target, AreaBounds area,
             boolean avoidPickups, boolean classificationStanding) {
         return scheduler.isClientThread() && delegate.isWithinInteractionRange(

@@ -129,4 +129,37 @@ class ContainerApproachTest {
         assertEquals(second, approach.reached());
         assertEquals(List.of(first, second), starts);
     }
+
+    @Test
+    void tightApproachPropagatesOnlyWhenEnabledAndWithoutStandingArea() {
+        BlockPosition chest = new BlockPosition(4, 64, 0);
+        List<Boolean> recorded = new ArrayList<>();
+        NavigationPort navigation = new NavigationPort() {
+            @Override
+            public NavigationStatus start(BlockPosition target) {
+                throw new AssertionError("must use interaction navigation");
+            }
+
+            @Override
+            public NavigationStatus startInteraction(BlockPosition target, AreaBounds area,
+                    boolean avoidPickups, boolean classificationStanding, boolean tightApproach) {
+                recorded.add(tightApproach);
+                return NavigationStatus.NAVIGATING;
+            }
+
+            @Override
+            public NavigationStatus status(BlockPosition target) {
+                return NavigationStatus.NAVIGATING;
+            }
+
+            @Override
+            public void cancel() {
+            }
+        };
+        new ContainerApproach(navigation, null, List.of(chest), true, false, false, false).tick();
+        new ContainerApproach(navigation, null, List.of(chest), true, false, false, true).tick();
+        new ContainerApproach(navigation, new AreaBounds(5, 64, 0, 5, 64, 0), List.of(chest),
+                true, false, true, true).tick();
+        assertEquals(List.of(false, true, false), recorded);
+    }
 }

@@ -25,6 +25,11 @@ public interface NavigationService {
         return navigateToInteractionRange(target, standingArea, rejectedStances);
     }
 
+    default boolean navigateToTightInteractionRange(BlockPosition target, AreaBounds standingArea,
+            Set<BlockPosition> rejectedStances, boolean avoidPickups) {
+        return navigateToInteractionRange(target, standingArea, rejectedStances, avoidPickups);
+    }
+
     default Optional<BlockPosition> interactionFeet() {
         return Optional.empty();
     }

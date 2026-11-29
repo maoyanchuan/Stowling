@@ -63,6 +63,15 @@ def test_merged_continuous_access_has_no_experimental_control() -> None:
     assert "auto-continuous-access-help" not in page.attrs
 
 
+def test_tight_container_approach_uses_the_standard_footer_with_an_independent_switch() -> None:
+    page = markup(WEB / "tasks.html")
+    control = "auto-tight-container-approach"
+    assert "auto-experiments-body" in page.parents[control]
+    assert page.attrs[control]["role"] == "switch"
+    assert "checked" not in page.attrs[control]
+    assert page.attrs[control]["aria-describedby"] == "auto-tight-approach-help"
+
+
 def test_total_overflow_packing_is_a_regular_remainder_setting() -> None:
     page = markup(WEB / "tasks.html")
     control = "auto-overflow-packing-enabled"

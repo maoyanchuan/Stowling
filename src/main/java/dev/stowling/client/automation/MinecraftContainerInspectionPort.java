@@ -44,6 +44,12 @@ public final class MinecraftContainerInspectionPort implements ContainerInspecti
 
     @Override
     public ContainerInspectionResult startInspection(ContainerTarget target) {
+        return startInspection(target, false);
+    }
+
+    @Override
+    public ContainerInspectionResult startInspection(ContainerTarget target,
+            boolean tightApproach) {
         if (!scheduler.isClientThread()) {
             return ContainerInspectionResult.failed("容器检查必须在客户端线程执行");
         }
@@ -53,7 +59,7 @@ public final class MinecraftContainerInspectionPort implements ContainerInspecti
         if (retainHand && hand == null) hand = new MinecraftContainerOpenHand(minecraft, true);
         var visitHand = retainHand ? hand : new MinecraftContainerOpenHand(minecraft);
         active = new MinecraftContainerVisit(minecraft, navigation, target, visitHand,
-                retainHand, reusePosition);
+                retainHand, reusePosition, tightApproach);
         return ContainerInspectionResult.pending("准备前往容器");
     }
 

@@ -319,6 +319,7 @@ public final class ConfigStore {
         allowed.add("cachePolicy");
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
+        allowed.add("tightContainerApproachEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
@@ -340,6 +341,11 @@ public final class ConfigStore {
             if (mixed != null && (!mixed.isJsonPrimitive()
                     || !mixed.getAsJsonPrimitive().isBoolean())) {
                 throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");
+            }
+            var tightApproach = definition.get("tightContainerApproachEnabled");
+            if (tightApproach != null && (!tightApproach.isJsonPrimitive()
+                    || !tightApproach.getAsJsonPrimitive().isBoolean())) {
+                throw new V2ValidationException("tightContainerApproachEnabled 必须是布尔值");
             }
             requireCleanupPolicy(definition.get("cleanupPolicy"));
             requireCachePolicy(definition.get("cachePolicy"));

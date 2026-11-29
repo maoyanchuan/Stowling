@@ -120,6 +120,36 @@ public final class BaritoneNavigationService implements NavigationService {
     }
 
     @Override
+    public boolean navigateToTightInteractionRange(BlockPosition target, AreaBounds standingArea,
+            Set<BlockPosition> rejectedStances, boolean avoidPickups) {
+        IBaritone baritone = primaryBaritone();
+        LocalPlayer player = baritone.getPlayerContext().player();
+        if (player == null) {
+            return false;
+        }
+        Predicate<BlockPosition> safeStance;
+        if (avoidPickups) {
+            var hazards = MinecraftPickupSafety.hazards(player, target);
+            safeStance = feet -> MinecraftPickupSafety.safe(
+                    MinecraftPickupSafety.bodyAt(player, feet), hazards);
+        } else {
+            safeStance = feet -> true;
+        }
+        Optional<Goal> strictGoal = strictInteractionGoal(target, standingArea,
+                player.blockInteractionRange(), player.getEyeHeight(), rejectedStances, safeStance);
+        Optional<Goal> goal = strictGoal.isPresent() ? strictGoal
+                : interactionGoal(target, standingArea, player.blockInteractionRange(),
+                        player.getEyeHeight(), rejectedStances, safeStance);
+        TaskTrace.event("DECISION", "navigation.path.start", "target=" + target
+                + "; player=" + playerPosition(player) + "; standingArea=" + standingArea
+                + "; avoidPickups=" + avoidPickups + "; tightApproach=true"
+                + "; strictGoal=" + strictGoal.isPresent() + "; goalAvailable=" + goal.isPresent()
+                + "; rejectedStances=" + rejectedStances);
+        goal.ifPresent(baritone.getCustomGoalProcess()::setGoalAndPath);
+        return goal.isPresent();
+    }
+
+    @Override
     public Optional<BlockPosition> interactionFeet() {
         var context = primaryBaritone().getPlayerContext();
         if (context.player() == null) {
@@ -228,6 +258,45 @@ public final class BaritoneNavigationService implements NavigationService {
         }
         return goals.isEmpty() ? Optional.empty()
                 : Optional.of(new GoalComposite(goals.toArray(Goal[]::new)));
+    }
+
+    static Optional<Goal> strictInteractionGoal(
+            BlockPosition target, AreaBounds area, double reach, double eyeHeight,
+            Set<BlockPosition> rejectedStances, Predicate<BlockPosition> safeStance
+    ) {
+        if (area == null) {
+            area = new AreaBounds(Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE,
+                    Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE);
+        }
+        long margin = (long) Math.ceil(reach + eyeHeight + 1);
+        List<Goal> goals = new ArrayList<>();
+        for (long x = Math.max(area.minX(), (long) target.x() - margin);
+                x <= Math.min(area.maxX(), (long) target.x() + margin); x++) {
+            for (long y = Math.max(area.minY(), (long) target.y() - margin);
+                    y <= Math.min(area.maxY(), (long) target.y() + margin); y++) {
+                for (long z = Math.max(area.minZ(), (long) target.z() - margin);
+                        z <= Math.min(area.maxZ(), (long) target.z() + margin); z++) {
+                    if (withinFullBlockReach(target, x, y, z, eyeHeight, reach)) {
+                        BlockPosition stance = new BlockPosition((int) x, (int) y, (int) z);
+                        if (!rejectedStances.contains(stance) && safeStance.test(stance)) {
+                            goals.add(new GoalBlock(stance.x(), stance.y(), stance.z()));
+                        }
+                    }
+                }
+            }
+        }
+        return goals.isEmpty() ? Optional.empty()
+                : Optional.of(new GoalComposite(goals.toArray(Goal[]::new)));
+    }
+
+    private static boolean withinFullBlockReach(
+            BlockPosition target, long x, long y, long z, double eyeHeight, double reach
+    ) {
+        double dx = Math.abs((double) x - target.x());
+        double eyeY = y + eyeHeight;
+        double dy = Math.max(Math.max(target.y() - eyeY, 0), eyeY - (target.y() + 1.0));
+        double dz = Math.abs((double) z - target.z());
+        return dx * dx + dy * dy + dz * dz < reach * reach;
     }
 
     private static boolean withinReach(

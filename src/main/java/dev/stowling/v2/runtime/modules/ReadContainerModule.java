@@ -62,7 +62,8 @@ final class ReadContainerModule implements TaskModuleExecutor {
         }
         started = true;
         inFlight = true;
-        return handle(context.containerInspections().startInspection(target));
+        return handle(context.containerInspections().startInspection(target,
+                context.workspace().tightContainerApproachEnabled()));
     }
 
     @Override

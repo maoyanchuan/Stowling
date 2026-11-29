@@ -990,7 +990,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.cleanupPolicy(), request.overflowDestinationRef(), request.cachePolicy(),
                 request.kind(), request.followUpTaskRef(), request.followUpDelaySeconds(),
                 request.followUpEnabled(), request.remainderPolicy(),
-                request.robotWarehouseMixedBoxes()
+                request.robotWarehouseMixedBoxes(),
+                request.tightContainerApproachEnabled()
         );
         List<TaskDefinition> tasks = new ArrayList<>(current.config().tasks());
         tasks.addAll(AutoClassifyTaskFactory.tasks(
@@ -1085,7 +1086,10 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         : request.remainderPolicy(),
                 request.robotWarehouseMixedBoxes() == null
                         ? existing.robotWarehouseMixedBoxes()
-                        : request.robotWarehouseMixedBoxes()
+                        : request.robotWarehouseMixedBoxes(),
+                request.tightContainerApproachEnabled() == null
+                        ? existing.tightContainerApproachEnabled()
+                        : request.tightContainerApproachEnabled()
         );
         Set<UUID> oldTaskIds = AutoClassifyTaskFactory.ownedTaskIds(
                 List.of(existing)
@@ -1714,7 +1718,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
             Integer followUpDelaySeconds,
             Boolean followUpEnabled,
             dev.stowling.v2.model.ClassificationRemainderPolicy remainderPolicy,
-            Boolean robotWarehouseMixedBoxes
+            Boolean robotWarehouseMixedBoxes,
+            Boolean tightContainerApproachEnabled
     ) {
         if (kind != Kind.CLASSIFICATION && (detection == null
                 || detection.coordinateRef() == null || detection.coordinateRef().isBlank())) {
@@ -1741,7 +1746,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 overflowEnabled,
                 cleanupPolicy, null, overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
                 detection == null ? null : detection.intervalSeconds(), followUpDelaySeconds,
-                followUpEnabled, remainderPolicy, robotWarehouseMixedBoxes
+                followUpEnabled, remainderPolicy, robotWarehouseMixedBoxes,
+                tightContainerApproachEnabled
         );
     }
 
@@ -1765,7 +1771,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definition.cachePolicy(), definition.kind(), definition.followUpTaskRef(),
                 definition.detectionIntervalSeconds(), definition.followUpDelaySeconds(),
                 definition.followUpEnabled(), definition.remainderPolicy(),
-                definition.robotWarehouseMixedBoxes()
+                definition.robotWarehouseMixedBoxes(),
+                definition.tightContainerApproachEnabled()
         );
     }
 
@@ -1805,7 +1812,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definition.cleanupPolicy(), definition.overflowDestinationRef(),
                 definition.cachePolicy(), definition.kind(), definition.followUpTaskRef(),
                 definition.followUpDelaySeconds(), definition.followUpEnabled(),
-                definition.remainderPolicy(), definition.robotWarehouseMixedBoxes()
+                definition.remainderPolicy(), definition.robotWarehouseMixedBoxes(),
+                definition.tightContainerApproachEnabled()
         );
     }
 

@@ -30,6 +30,67 @@ class ClassificationVisitPolicyTest {
     }
 
     @Test
+    void tightContainerApproachSwitchIsDefaultOffAndScopedToIndependentClassificationOnly() {
+        var ordinary = workspace(false);
+        ordinary.configureTightContainerApproach(true);
+        assertFalse(ordinary.tightContainerApproachEnabled());
+
+        var defaultClassification = workspace(true);
+        assertFalse(defaultClassification.tightContainerApproachEnabled());
+
+        var enabledClassification = workspace(true);
+        enabledClassification.configureTightContainerApproach(true);
+        assertTrue(enabledClassification.tightContainerApproachEnabled());
+
+        var observed = new java.util.ArrayList<Boolean>();
+        dev.stowling.automation.NavigationPort navigation = new dev.stowling.automation.NavigationPort() {
+            @Override
+            public dev.stowling.automation.NavigationStatus start(BlockPosition target) {
+                throw new AssertionError("expected container interaction navigation");
+            }
+
+            @Override
+            public dev.stowling.automation.NavigationStatus startInteraction(BlockPosition target,
+                    dev.stowling.v2.model.AreaBounds area, boolean avoidPickups,
+                    boolean classificationStanding, boolean tightApproach) {
+                observed.add(tightApproach);
+                return dev.stowling.automation.NavigationStatus.NAVIGATING;
+            }
+
+            @Override
+            public dev.stowling.automation.NavigationStatus status(BlockPosition target) {
+                return dev.stowling.automation.NavigationStatus.NAVIGATING;
+            }
+
+            @Override
+            public void cancel() {
+            }
+        };
+        for (var ws : List.of(ordinary, defaultClassification, enabledClassification)) {
+            var inventory = new PlayerInventoryManager(() -> java.util.Optional.of(
+                    new dev.stowling.automation.PlayerInventorySnapshot(Map.of())));
+            inventory.initialize(new dev.stowling.automation.PlayerInventorySnapshot(Map.of()));
+            var ctx = new TaskExecutionContext(
+                    navigation,
+                    unused(dev.stowling.automation.DroppedItemObserverPort.class),
+                    unused(dev.stowling.automation.ContainerRegionPort.class),
+                    unused(dev.stowling.automation.ContainerTransferPort.class),
+                    unused(dev.stowling.automation.ContainerWithdrawalPort.class),
+                    dev.stowling.automation.ContainerInspectionPort.UNAVAILABLE,
+                    dev.stowling.automation.CategoryMarkerCachePort.UNAVAILABLE,
+                    dev.stowling.automation.FoodConsumptionPort.UNAVAILABLE,
+                    unused(dev.stowling.automation.CategoryZonePort.class),
+                    Map.of(), Map.of(), Map.of(), ws, inventory,
+                    unused(StorageAutomationPort.class));
+            var move = dev.stowling.v2.model.TaskStep.action(java.util.UUID.randomUUID(),
+                    "MOVE_TO_COORDINATE", Map.of("targetRef", "output:container"));
+            assertEquals(TaskModuleState.RUNNING,
+                    new MoveToCoordinateModule(ctx, move).start().state());
+        }
+        assertEquals(List.of(false, false, true), observed);
+    }
+
+    @Test
     void fullCargoWaitsWhileOtherItemsAreDeliveredWithoutLosingOwnership() {
         var workspace = workspace(true);
         workspace.recordWithdrawn(STONE, 64);

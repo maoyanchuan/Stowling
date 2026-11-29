@@ -27,6 +27,12 @@ class ClientThreadNavigationPortTest {
                 onThread.startInteraction(target, area, true, true));
         assertEquals(true, onThread.isWithinInteractionRange(target, area, true, true));
         assertEquals(2, delegate.rangeCalls);
+        assertEquals(NavigationStatus.FAILED,
+                offThread.startInteraction(target, null, true, false, true));
+        assertEquals(0, delegate.tightCalls);
+        assertEquals(NavigationStatus.NAVIGATING,
+                onThread.startInteraction(target, null, true, false, true));
+        assertEquals(1, delegate.tightCalls);
     }
 
     @Test
@@ -64,6 +70,7 @@ class ClientThreadNavigationPortTest {
 
     private static final class RecordingNavigationPort implements NavigationPort {
         private int rangeCalls;
+        private int tightCalls;
         private BlockPosition coordinateTarget;
         private int coordinateRadius = -1;
 
@@ -72,6 +79,15 @@ class ClientThreadNavigationPortTest {
                 dev.stowling.v2.model.AreaBounds area, boolean avoidPickups, boolean rangeEnabled) {
             assertEquals(true, rangeEnabled);
             rangeCalls++;
+            return NavigationStatus.NAVIGATING;
+        }
+
+        @Override
+        public NavigationStatus startInteraction(BlockPosition target,
+                dev.stowling.v2.model.AreaBounds area, boolean avoidPickups, boolean rangeEnabled,
+                boolean tightApproach) {
+            assertEquals(true, tightApproach);
+            tightCalls++;
             return NavigationStatus.NAVIGATING;
         }
 

@@ -14,6 +14,7 @@ public final class ContainerApproach {
     private final boolean avoidPickups;
     private final boolean reusePosition;
     private final boolean classificationStanding;
+    private final boolean tightApproach;
     private BlockPosition navigating;
     private BlockPosition reached;
 
@@ -35,6 +36,13 @@ public final class ContainerApproach {
     public ContainerApproach(NavigationPort navigation, AreaBounds standingArea,
             Collection<BlockPosition> entrances, boolean avoidPickups, boolean reusePosition,
             boolean classificationStanding) {
+        this(navigation, standingArea, entrances, avoidPickups, reusePosition,
+                classificationStanding, false);
+    }
+
+    public ContainerApproach(NavigationPort navigation, AreaBounds standingArea,
+            Collection<BlockPosition> entrances, boolean avoidPickups, boolean reusePosition,
+            boolean classificationStanding, boolean tightApproach) {
         this.navigation = navigation;
         this.standingArea = standingArea;
         this.entrances = new ArrayDeque<>(entrances);
@@ -42,6 +50,7 @@ public final class ContainerApproach {
         this.avoidPickups = avoidPickups;
         this.reusePosition = reusePosition;
         this.classificationStanding = classificationStanding && standingArea != null;
+        this.tightApproach = tightApproach && standingArea == null;
     }
 
     public NavigationStatus tick() {
@@ -69,7 +78,7 @@ public final class ContainerApproach {
             BlockPosition entrance = entrances.getFirst();
             NavigationStatus status = navigating == null
                     ? navigation.startInteraction(entrance, standingArea, avoidPickups,
-                            classificationStanding)
+                            classificationStanding, tightApproach)
                     : navigation.status(entrance, null);
             if (status == NavigationStatus.NAVIGATING) {
                 navigating = entrance;

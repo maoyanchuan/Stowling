@@ -83,7 +83,8 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         inFlight = true;
         return handle(isCollectedCacheDeposit()
                 ? context.containerTransfers().startCollectedCacheDeposit(target, requested)
-                : context.containerTransfers().startDeposit(target, requested));
+                : context.containerTransfers().startDeposit(target, requested,
+                        context.workspace().tightContainerApproachEnabled()));
     }
 
     @Override

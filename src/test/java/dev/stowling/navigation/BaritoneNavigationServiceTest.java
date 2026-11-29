@@ -101,6 +101,41 @@ class BaritoneNavigationServiceTest {
     }
 
     @Test
+    void strictInteractionGoalExcludesEdgeOnlyAndHalfBlockElevatedStancesWithoutChangingBaseline() {
+        BlockPosition floorChest = new BlockPosition(0, 64, 0);
+        Goal baselineFloor = BaritoneNavigationService.interactionGoal(
+                floorChest, null, 4.5, 1.62, Set.of()).orElseThrow();
+        Goal strictFloor = BaritoneNavigationService.strictInteractionGoal(
+                floorChest, null, 4.5, 1.62, Set.of(), feet -> true).orElseThrow();
+
+        // Diagonal outer block (4,64,3): center is within 4.5, outer corner is out of reach.
+        assertTrue(baselineFloor.isInGoal(4, 64, 3));
+        assertFalse(strictFloor.isInGoal(4, 64, 3));
+        // Straight block (4,64,0) and inner diagonal (3,64,3): full block is within 4.5.
+        assertTrue(strictFloor.isInGoal(4, 64, 0));
+        assertTrue(strictFloor.isInGoal(3, 64, 3));
+
+        // High chest (0,68,0): baseline includes (4,64,0) via +0.5 eye height / block center,
+        // but outer edge at flat eyeHeight is out of reach.
+        BlockPosition highChest = new BlockPosition(0, 68, 0);
+        Goal baselineHigh = BaritoneNavigationService.interactionGoal(
+                highChest, null, 4.5, 1.62, Set.of()).orElseThrow();
+        Goal strictHigh = BaritoneNavigationService.strictInteractionGoal(
+                highChest, null, 4.5, 1.62, Set.of(), feet -> true).orElseThrow();
+        assertTrue(baselineHigh.isInGoal(4, 64, 0));
+        assertFalse(strictHigh.isInGoal(4, 64, 0));
+        assertTrue(strictHigh.isInGoal(3, 64, 0));
+
+        // Respects rejected stances and pickup safety predicate.
+        Goal filtered = BaritoneNavigationService.strictInteractionGoal(
+                highChest, null, 4.5, 1.62, Set.of(new BlockPosition(3, 64, 0)),
+                feet -> !feet.equals(new BlockPosition(2, 64, 0))).orElseThrow();
+        assertFalse(filtered.isInGoal(3, 64, 0));
+        assertFalse(filtered.isInGoal(2, 64, 0));
+        assertTrue(filtered.isInGoal(1, 64, 0));
+    }
+
+    @Test
     void coordinateRadiusZeroUsesExactBlockGoal() {
         BlockPosition target = new BlockPosition(7, -40, 1);
 

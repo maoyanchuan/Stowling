@@ -3,6 +3,14 @@
 记录日期：2026 年 11 月 25 日。
 流程标识：`classification-baseline`。适用范围：独立分类任务的一轮执行。
 
+## 待验证调试改动：容器寻路内收防提前停步
+
+- 标识：`classification-container-approach-tight-goal`；状态：**待验证**。
+- 开关字段：独立分类任务级 `tightContainerApproachEnabled`（默认 `false`），位于分类任务底部“实验性设置”子菜单，仅在页面开启“调试模式”时显示入口；关闭调试显示不重置已保存值，已开启时任务卡片仍显示生效状态与改动标识。
+- 作用阶段：仅作用于独立分类中**无指定站位**（`standingArea == null`）的容器寻路（来源／缓存、未指定站位的分类箱、溢出与仓库容器等）；已配置指定站位的目标继续执行 [分类指定站位的范围判定与落稳开箱](classification-standing-range.md)，其他任务不接入。
+- 完整主流程与调试流程差异、回退、失败及中断约定见
+  [分类容器寻路内收防提前停步](classification-container-approach.md)。
+
 ## 已并入主流程：指定站位范围与落稳开箱
 
 2026 年 11 月 28 日，用户确认 alpha.336 测试无误并明确要求并入主线。

@@ -10,6 +10,11 @@ public interface ContainerInspectionPort {
 
     ContainerInspectionResult startInspection(ContainerTarget target);
 
+    default ContainerInspectionResult startInspection(ContainerTarget target,
+            boolean tightApproach) {
+        return startInspection(target);
+    }
+
     ContainerInspectionResult pollInspection();
 
     /** Caller may close the session before yielding only when no open request was sent. */

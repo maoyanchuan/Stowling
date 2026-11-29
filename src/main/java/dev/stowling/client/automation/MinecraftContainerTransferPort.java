@@ -62,24 +62,28 @@ public final class MinecraftContainerTransferPort
             ContainerTarget target,
             Map<String, Integer> items
     ) {
-        return startDeposit(target, items, true);
+        return startDeposit(target, items, true, false, false);
+    }
+
+    @Override
+    public ContainerTransferResult startDeposit(
+            ContainerTarget target,
+            Map<String, Integer> items,
+            boolean tightApproach
+    ) {
+        return startDeposit(target, items, true, false, tightApproach);
     }
 
     @Override
     public ContainerTransferResult startCollectedCacheDeposit(ContainerTarget target,
             Map<String, Integer> items) {
-        return startDeposit(target, items, false);
-    }
-
-    private ContainerTransferResult startDeposit(ContainerTarget target, Map<String, Integer> items,
-            boolean avoidPickups) {
-        return startDeposit(target, items, avoidPickups, false);
+        return startDeposit(target, items, false, false, false);
     }
 
     @Override
     public ContainerTransferResult startPickupCacheDeposit(ContainerTarget target,
             Map<String, Integer> items) {
-        return startDeposit(target, items, false, true);
+        return startDeposit(target, items, false, true, false);
     }
 
     @Override
@@ -100,7 +104,7 @@ public final class MinecraftContainerTransferPort
     }
 
     private ContainerTransferResult startDeposit(ContainerTarget target, Map<String, Integer> items,
-            boolean avoidPickups, boolean keepOpen) {
+            boolean avoidPickups, boolean keepOpen, boolean tightApproach) {
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(items, "items");
         Map<String, Integer> remaining = checkedItems(items);
@@ -119,7 +123,7 @@ public final class MinecraftContainerTransferPort
                     remaining
             );
         }
-        active = new ActiveDeposit(target, remaining, avoidPickups, keepOpen);
+        active = new ActiveDeposit(target, remaining, avoidPickups, keepOpen, tightApproach);
         AbstractContainerScreen<?> screen = currentContainerScreen();
         if (keepOpen && target.equals(retainedTarget) && screen != null
                 && MinecraftContainerInteractions.ready(screen.getMenu())) {
@@ -127,7 +131,8 @@ public final class MinecraftContainerTransferPort
             active.deadline = Instant.now().plus(TRANSFER_TIMEOUT);
             return pollReady();
         }
-        active.visit = new MinecraftContainerVisit(minecraft, navigation, target, avoidPickups);
+        active.visit = new MinecraftContainerVisit(minecraft, navigation, target, avoidPickups,
+                tightApproach);
         active.deadline = Instant.now().plus(OPEN_TIMEOUT);
         return ContainerTransferResult.pending("正在打开容器", remaining);
     }
@@ -539,7 +544,7 @@ public final class MinecraftContainerTransferPort
         active.batch.resetUnsettled();
         // Reopening must preserve the caller's standing and pickup policy.
         active.visit = new MinecraftContainerVisit(minecraft, navigation, active.target,
-                active.avoidPickups);
+                active.avoidPickups, active.tightApproach);
         active.deadline = Instant.now().plus(OPEN_TIMEOUT);
         return ContainerTransferResult.pending("正在重新读取原缓存，核对实际存入", remaining());
     }
@@ -867,6 +872,7 @@ public final class MinecraftContainerTransferPort
         private final Map<String, Integer> transferred = new LinkedHashMap<>();
         private boolean avoidPickups;
         private final boolean keepOpen;
+        private final boolean tightApproach;
         private Phase phase = Phase.OPENING;
         private Instant deadline;
         private boolean openSent;
@@ -881,12 +887,14 @@ public final class MinecraftContainerTransferPort
                 ContainerTarget target,
                 Map<String, Integer> remaining,
                 boolean avoidPickups,
-                boolean keepOpen
+                boolean keepOpen,
+                boolean tightApproach
         ) {
             this.target = target;
             this.remaining = remaining;
             this.avoidPickups = avoidPickups;
             this.keepOpen = keepOpen;
+            this.tightApproach = tightApproach;
         }
     }
 }

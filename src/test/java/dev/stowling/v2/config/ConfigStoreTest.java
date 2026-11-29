@@ -41,6 +41,32 @@ class ConfigStoreTest {
     Path directory;
 
     @Test
+    void tightContainerApproachDefaultsOffSurvivesReloadAndRejectsNonBooleans() throws Exception {
+        for (boolean enabled : List.of(false, true)) {
+            var json = new Gson().toJsonTree(overflowPackingConfiguration(true, false))
+                    .getAsJsonObject();
+            var definition = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
+            definition.addProperty("tightContainerApproachEnabled", enabled);
+            var path = directory.resolve("tight-approach-" + enabled + ".json");
+            Files.writeString(path, json.toString());
+            var store = new ConfigStore(path);
+            var loaded = store.read();
+            assertEquals(enabled, loaded.config().autoClassifyTasks().getFirst()
+                    .tightContainerApproachEnabled());
+            store.save(loaded.revision(), loaded.config());
+            assertEquals(enabled, new ConfigStore(path).read().config().autoClassifyTasks()
+                    .getFirst().tightContainerApproachEnabled());
+            definition.remove("tightContainerApproachEnabled");
+            Files.writeString(path, json.toString());
+            assertFalse(new ConfigStore(path).read().config().autoClassifyTasks().getFirst()
+                    .tightContainerApproachEnabled());
+            definition.addProperty("tightContainerApproachEnabled", "true");
+            Files.writeString(path, json.toString());
+            assertThrows(V2ValidationException.class, () -> new ConfigStore(path).read());
+        }
+    }
+
+    @Test
     void standingRangeLegacyValuesMigrateToTheVerifiedBaselineWithoutResavingTheSwitch()
             throws Exception {
         for (String legacy : List.of("true", "false", "null", "missing", "\"retired\"")) {

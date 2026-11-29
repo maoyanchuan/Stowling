@@ -32,6 +32,7 @@ final class MinecraftContainerVisit {
     private final MinecraftContainerOpenHand hand;
     private final boolean restoreHandOnOpen;
     private final boolean reusePosition;
+    private final boolean tightApproach;
 
     MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target) {
         this(minecraft, navigation, target, true);
@@ -40,28 +41,34 @@ final class MinecraftContainerVisit {
     MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target,
             boolean avoidPickups) {
         this(minecraft, navigation, target, avoidPickups,
-                new MinecraftContainerOpenHand(minecraft), true);
+                new MinecraftContainerOpenHand(minecraft), true, false, false);
+    }
+
+    MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target,
+            boolean avoidPickups, boolean tightApproach) {
+        this(minecraft, navigation, target, avoidPickups,
+                new MinecraftContainerOpenHand(minecraft), true, false, tightApproach);
     }
 
     MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target,
             MinecraftContainerOpenHand hand) {
-        this(minecraft, navigation, target, true, hand, false);
-    }
-
-    private MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation,
-            ContainerTarget target, boolean avoidPickups, MinecraftContainerOpenHand hand,
-            boolean restoreHandOnOpen) {
-        this(minecraft, navigation, target, avoidPickups, hand, restoreHandOnOpen, false);
+        this(minecraft, navigation, target, true, hand, false, false, false);
     }
 
     MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target,
             MinecraftContainerOpenHand hand, boolean retainHand, boolean reusePosition) {
-        this(minecraft, navigation, target, true, hand, !retainHand, reusePosition);
+        this(minecraft, navigation, target, true, hand, !retainHand, reusePosition, false);
+    }
+
+    MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target,
+            MinecraftContainerOpenHand hand, boolean retainHand, boolean reusePosition,
+            boolean tightApproach) {
+        this(minecraft, navigation, target, true, hand, !retainHand, reusePosition, tightApproach);
     }
 
     private MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation,
             ContainerTarget target, boolean avoidPickups, MinecraftContainerOpenHand hand,
-            boolean restoreHandOnOpen, boolean reusePosition) {
+            boolean restoreHandOnOpen, boolean reusePosition, boolean tightApproach) {
         this.minecraft = minecraft;
         this.navigation = dev.stowling.v2.runtime.TaskTracePorts.wrap(NavigationPort.class,
                 navigation);
@@ -70,9 +77,10 @@ final class MinecraftContainerVisit {
         this.hand = hand;
         this.restoreHandOnOpen = restoreHandOnOpen;
         this.reusePosition = reusePosition;
+        this.tightApproach = tightApproach;
         entrances = new ArrayList<>(target.entrances());
         approach = new ContainerApproach(this.navigation, target.standingArea(), entrances,
-                avoidPickups, reusePosition, target.classificationStanding());
+                avoidPickups, reusePosition, target.classificationStanding(), tightApproach);
     }
 
     TaskModuleResult tick() {
@@ -99,7 +107,7 @@ final class MinecraftContainerVisit {
             }
             openTicks = 0;
             approach = new ContainerApproach(navigation, target.standingArea(), entrances,
-                    avoidPickups, reusePosition, target.classificationStanding());
+                    avoidPickups, reusePosition, target.classificationStanding(), tightApproach);
             openRequested = null;
         }
         if (minecraft.gui.screen() != null) {

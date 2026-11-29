@@ -1127,6 +1127,24 @@
                                             </div>
                                             <div id="auto-experiments-body"
                                                  class="auto-phase-body" hidden>
+                                                <label class="move-field"
+                                                       for="auto-tight-container-approach"
+                                                       hidden inert>
+                                                    <span class="settings-copy">
+                                                        <strong>容器寻路内收防提前停步</strong>
+                                                        <small id="auto-tight-approach-help"
+                                                               class="settings-description">
+                                                            前往无指定站位的容器时优先向稳定可达内圈寻路，
+                                                            进入真实交互范围后停步开箱，避免在边缘提前停下重试。
+                                                            默认关闭，等待游戏验证。
+                                                        </small>
+                                                    </span>
+                                                    <input id="auto-tight-container-approach"
+                                                           class="settings-switch"
+                                                           type="checkbox" role="switch"
+                                                           aria-describedby=
+                                                               "auto-tight-approach-help">
+                                                </label>
                                                 <section class="auto-config-section
                                                                 auto-cache-submenu"
                                                          aria-labelledby="auto-packing-title">

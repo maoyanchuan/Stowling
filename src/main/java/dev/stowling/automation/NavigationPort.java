@@ -51,6 +51,11 @@ public interface NavigationPort {
         return startInteraction(target, standingArea, avoidPickups);
     }
 
+    default NavigationStatus startInteraction(BlockPosition target, AreaBounds standingArea,
+            boolean avoidPickups, boolean classificationStanding, boolean tightApproach) {
+        return startInteraction(target, standingArea, avoidPickups, classificationStanding);
+    }
+
     default boolean isWithinInteractionRange(BlockPosition target, AreaBounds standingArea,
             boolean avoidPickups, boolean classificationStanding) {
         return isWithinInteractionRange(target, standingArea, avoidPickups);

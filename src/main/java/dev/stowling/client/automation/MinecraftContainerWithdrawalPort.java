@@ -85,9 +85,18 @@ public final class MinecraftContainerWithdrawalPort
     public ContainerWithdrawalResult startClassificationBatch(ContainerTarget target,
             Set<String> matchingItemIds, Set<String> fullBoxCategories, List<String> itemOrder,
             int stackLimit) {
+        return startClassificationBatch(target, matchingItemIds, fullBoxCategories, itemOrder,
+                stackLimit, false);
+    }
+
+    @Override
+    public ContainerWithdrawalResult startClassificationBatch(ContainerTarget target,
+            Set<String> matchingItemIds, Set<String> fullBoxCategories, List<String> itemOrder,
+            int stackLimit, boolean tightApproach) {
         ClassificationBatchPolicy policy = new ClassificationBatchPolicy(fullBoxCategories,
                 itemOrder, stackLimit);
-        ContainerWithdrawalResult result = startClassificationBatch(target, matchingItemIds);
+        ContainerWithdrawalResult result = startWithdrawal(target, matchingItemIds, true,
+                tightApproach);
         if (result.state() == ContainerTransferState.PENDING) {
             active.batchPolicy = policy;
         }
@@ -96,6 +105,12 @@ public final class MinecraftContainerWithdrawalPort
 
     private ContainerWithdrawalResult startWithdrawal(
             ContainerTarget target, Set<String> matchingItemIds, boolean classificationBatch) {
+        return startWithdrawal(target, matchingItemIds, classificationBatch, false);
+    }
+
+    private ContainerWithdrawalResult startWithdrawal(
+            ContainerTarget target, Set<String> matchingItemIds, boolean classificationBatch,
+            boolean tightApproach) {
         Objects.requireNonNull(target, "target");
         Set<String> itemIds = checkedItemIds(matchingItemIds);
         if (!scheduler.isClientThread()) {
@@ -120,7 +135,8 @@ public final class MinecraftContainerWithdrawalPort
             );
         }
         active = new ActiveWithdrawal(target, itemIds, classificationBatch);
-        active.visit = new MinecraftContainerVisit(minecraft, navigation, target);
+        active.visit = new MinecraftContainerVisit(minecraft, navigation, target, true,
+                tightApproach);
         active.deadline = Instant.now().plus(OPEN_TIMEOUT);
         return ContainerWithdrawalResult.pending("正在打开缓存容器");
     }

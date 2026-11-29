@@ -69,7 +69,8 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
         return handle(classificationBatch
                 ? context.containerWithdrawals().startClassificationBatch(target, selected,
                         fullBoxCategories(), context.workspace()
-                                .classificationItemOrder(selected))
+                                .classificationItemOrder(selected), 27,
+                        context.workspace().tightContainerApproachEnabled())
                 : context.containerWithdrawals().startWithdrawal(target, matchingItemIds));
     }
 

@@ -49,7 +49,10 @@
     let placeholderLocation = "";
     let kindMenuOpen = false;
     let categoryMenuOpen = null;
+    let renamingFolderId = "";
+    let folderMenuState = null;
     const reveals = new WeakMap();
+    const workspace = document.querySelector("#workspace") || document.body;
     const nodes = {
         list: document.querySelector("#coordinate-list"),
         add: document.querySelector("#add-coordinate"),
@@ -1491,6 +1494,7 @@
         });
         item.addEventListener("dragstart", event => {
             if (busy || !coordinate.saved) { event.preventDefault(); return; }
+            closeFolderMenu(false);
             draggedId = coordinate.id;
             draggedItem = item;
             item.classList.add("dragging");
@@ -1537,34 +1541,339 @@
         host.append(item);
     }
 
+    const folderChevronSvg = `<svg class="coordinate-folder-chevron" aria-hidden="true" width="14" height="14"
+        viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+        stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>`;
+    const folderIconSvg = `<svg class="coordinate-folder-icon" aria-hidden="true" width="15" height="15"
+        viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+        stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h3.6a2 2 0 0 1 1.56.75l1.08 1.35A2 2 0 0 0 14.3 6.85h3.2A2.5 2.5 0 0 1 20 9.35v8.15A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5Z"/>
+    </svg>`;
+    const folderMoreSvg = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24"
+        fill="currentColor"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>`;
+
+    const folderMenu = document.createElement("div");
+    folderMenu.id = "folder-context-menu";
+    folderMenu.className = "coordinate-folder-menu";
+    folderMenu.setAttribute("role", "menu");
+    folderMenu.setAttribute("aria-label", "文件夹操作");
+    folderMenu.hidden = true;
+    folderMenu.innerHTML = `<button type="button" class="coordinate-folder-menu-item" role="menuitem"
+            data-folder-action="rename">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>
+            </svg>
+            <span>重命名</span>
+        </button>
+        <div class="coordinate-folder-menu-divider" role="separator"></div>
+        <button type="button" class="coordinate-folder-menu-item danger" role="menuitem"
+            data-folder-action="delete">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                <path d="M10 11v6"/><path d="M14 11v6"/>
+            </svg>
+            <span>删除文件夹</span>
+        </button>`;
+    workspace.append(folderMenu);
+    reveal(folderMenu, false, false, "menu");
+
+    /** @returns {HTMLButtonElement[]} */
+    function folderMenuItems() {
+        return Array.from(folderMenu.querySelectorAll('[role="menuitem"]'));
+    }
+
+    /** @param {boolean} [restoreFocus] @returns {void} */
+    function closeFolderMenu(restoreFocus = false) {
+        if (!folderMenuState) return;
+        const {row, moreButton, returnTarget} = folderMenuState;
+        folderMenuState = null;
+        if (row?.isConnected) delete row.dataset.menuOpen;
+        if (moreButton?.isConnected) moreButton.setAttribute("aria-expanded", "false");
+        reveal(folderMenu, false, true, "menu");
+        if (restoreFocus && returnTarget?.isConnected) returnTarget.focus();
+    }
+
+    /** @param {object} folder @param {HTMLElement} row @param {HTMLButtonElement} moreButton
+     * @param {{type: "button", element: HTMLElement} | {type: "cursor", x: number, y: number}} anchor
+     * @param {boolean} [focusFirst] @returns {void} */
+    function openFolderMenu(folder, row, moreButton, anchor, focusFirst = false) {
+        if (busy) return;
+        if (kindMenuOpen) setKindMenuOpen(false);
+        if (categoryMenuOpen) setCategoryMenuOpen(categoryMenuOpen, false);
+        if (folderMenuState) {
+            const sameButton = anchor.type === "button"
+                && folderMenuState.folderId === folder.id
+                && folderMenuState.origin === "button";
+            closeFolderMenu(false);
+            if (sameButton) {
+                if (focusFirst && moreButton.isConnected) moreButton.focus();
+                return;
+            }
+        }
+        row.dataset.menuOpen = "true";
+        moreButton.setAttribute("aria-expanded", "true");
+        folderMenu.dataset.origin = anchor.type;
+        folderMenu.hidden = false;
+        const menuWidth = folderMenu.offsetWidth || 156;
+        const menuHeight = folderMenu.offsetHeight || 92;
+        const margin = 12;
+        let left = margin;
+        let top = margin;
+        let placement = "below";
+        if (anchor.type === "button") {
+            const rect = anchor.element.getBoundingClientRect();
+            const spaceBelow = window.innerHeight - rect.bottom - margin;
+            const spaceAbove = rect.top - margin;
+            const upwards = spaceBelow < menuHeight + 6 && spaceAbove > spaceBelow;
+            placement = upwards ? "above" : "below";
+            top = upwards ? rect.top - menuHeight - 6 : rect.bottom + 6;
+            left = rect.right - menuWidth;
+        } else {
+            const spaceBelow = window.innerHeight - anchor.y - margin;
+            const spaceAbove = anchor.y - margin;
+            const upwards = spaceBelow < menuHeight + 4 && spaceAbove > spaceBelow;
+            placement = upwards ? "above" : "below";
+            top = upwards ? anchor.y - menuHeight - 4 : anchor.y + 4;
+            left = anchor.x;
+        }
+        left = Math.max(margin, Math.min(left, window.innerWidth - menuWidth - margin));
+        top = Math.max(margin, Math.min(top, window.innerHeight - menuHeight - margin));
+        const hostRect = workspace.getBoundingClientRect();
+        folderMenu.dataset.placement = placement;
+        folderMenu.style.left = `${Math.round(left - hostRect.left)}px`;
+        folderMenu.style.top = `${Math.round(top - hostRect.top)}px`;
+        folderMenuState = {
+            folderId: folder.id,
+            row,
+            moreButton,
+            origin: anchor.type,
+            returnTarget: anchor.type === "button"
+                ? moreButton : row.querySelector(".coordinate-folder-header") || moreButton
+        };
+        reveal(folderMenu, true, true, "menu");
+        if (focusFirst) folderMenuItems()[0]?.focus();
+    }
+
+    /** @param {string} folderId @returns {void} */
+    function startRenameFolder(folderId) {
+        if (busy) return;
+        closeFolderMenu(false);
+        renamingFolderId = folderId;
+        renderLibrary();
+        const input = nodes.list.querySelector(
+            `.coordinate-folder[data-folder-id="${CSS.escape(folderId)}"] .coordinate-folder-rename-input`
+        );
+        if (!input) return;
+        input.focus();
+        input.select();
+    }
+
+    /** @param {object} folder @param {string} rawName @param {boolean} explicit
+     * @param {boolean} [restoreFocus] @returns {Promise<void>} */
+    async function finishRenameFolder(folder, rawName, explicit, restoreFocus = false) {
+        const nextName = rawName.trim();
+        renamingFolderId = "";
+        if (!nextName) {
+            if (explicit) setStatus("文件夹名称不能为空。", "error");
+            renderLibrary();
+        } else if (nextName === folder.name) {
+            renderLibrary();
+        } else {
+            const saved = await writeAction(async () => {
+                await send(`/v1/coordinate-folders/${encodeURIComponent(folder.id)}`, "PUT",
+                    {name: nextName}, true);
+                await loadDirectory(false);
+            }, `已将文件夹重命名为“${nextName}”。`);
+            if (!saved) renderLibrary();
+        }
+        if (restoreFocus) {
+            nodes.list.querySelector(
+                `.coordinate-folder[data-folder-id="${CSS.escape(folder.id)}"] .coordinate-folder-header`
+            )?.focus();
+        }
+    }
+
+    /** @param {object} folder @param {boolean} [restoreFocus] @returns {Promise<void>} */
+    async function deleteFolder(folder, restoreFocus = false) {
+        if (busy) return;
+        closeFolderMenu(false);
+        const index = folders.findIndex(value => value.id === folder.id);
+        if (index < 0) return;
+        const movedCount = coordinates.filter(value => value.folderId === folder.id).length;
+        const removed = await writeAction(async () => {
+            await send(`/v1/coordinate-folders/${encodeURIComponent(folder.id)}`, "DELETE", {}, true);
+            for (const coordinate of coordinates) {
+                if (!coordinate.saved && coordinate.folderId === folder.id) coordinate.folderId = "";
+            }
+            if (renamingFolderId === folder.id) renamingFolderId = "";
+            await loadDirectory(false);
+        }, movedCount > 0
+            ? `已删除文件夹“${folder.name}”，其中 ${movedCount} 个位置已移回根目录。`
+            : `已删除文件夹“${folder.name}”。`);
+        if (removed && restoreFocus) {
+            const nextFolder = folders[index] || folders[index - 1];
+            const nextHeader = nextFolder
+                ? nodes.list.querySelector(
+                    `.coordinate-folder[data-folder-id="${CSS.escape(nextFolder.id)}"] .coordinate-folder-header`
+                )
+                : null;
+            (nextHeader || nodes.addFolder).focus();
+        }
+    }
+
+    folderMenu.addEventListener("click", event => {
+        const button = event.target.closest("[data-folder-action]");
+        if (!button || !folderMenuState) return;
+        const folder = folders.find(value => value.id === folderMenuState.folderId);
+        if (!folder) {
+            closeFolderMenu(false);
+            return;
+        }
+        if (button.dataset.folderAction === "rename") {
+            startRenameFolder(folder.id);
+        } else if (button.dataset.folderAction === "delete") {
+            void deleteFolder(folder, event.detail === 0);
+        }
+    });
+
+    folderMenu.addEventListener("keydown", event => {
+        if (!folderMenuState) return;
+        if (event.key === "Escape" || event.key === "Tab") {
+            if (event.key === "Escape") event.preventDefault();
+            closeFolderMenu(event.key === "Escape");
+            return;
+        }
+        const items = folderMenuItems();
+        if (!items.length) return;
+        if (event.key === "Enter" || event.key === " ") {
+            const active = items.find(item => item === document.activeElement);
+            if (active) {
+                event.preventDefault();
+                active.click();
+            }
+            return;
+        }
+        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        let index = items.indexOf(document.activeElement);
+        if (event.key === "Home") index = 0;
+        else if (event.key === "End") index = items.length - 1;
+        else if (event.key === "ArrowDown") index = (index + 1) % items.length;
+        else if (event.key === "ArrowUp") index = (index - 1 + items.length) % items.length;
+        items[index]?.focus();
+    });
+
     /** @param {object} folder @returns {void} */
     function renderFolder(folder) {
+        const items = coordinates.filter(value => value.folderId === folder.id);
+        const isRenaming = renamingFolderId === folder.id;
         const section = document.createElement("section");
         section.className = "coordinate-folder";
+        section.dataset.folderId = folder.id;
         section.dataset.collapsed = String(folder.collapsed);
-        const header = document.createElement("button");
-        header.type = "button";
-        header.className = "coordinate-folder-header";
-        header.setAttribute("aria-expanded", String(!folder.collapsed));
-        const title = document.createElement("strong");
-        title.textContent = folder.name;
+        section.dataset.hasActive = String(items.some(value => value.id === state.selectedId));
+
+        const row = document.createElement("div");
+        row.className = "coordinate-folder-row";
+        if (isRenaming) row.dataset.renaming = "true";
+
+        const trailing = document.createElement("div");
+        trailing.className = "coordinate-folder-trailing";
         const count = document.createElement("span");
         count.className = "coordinate-folder-count";
-        count.textContent = `${coordinates.filter(value => value.folderId === folder.id).length}`;
-        header.append(title, count);
-        header.addEventListener("click", () => {
-            folder.collapsed = !folder.collapsed;
-            section.dataset.collapsed = String(folder.collapsed);
-            header.setAttribute("aria-expanded", String(!folder.collapsed));
-            children.dataset.collapsed = String(folder.collapsed);
-            children.inert = folder.collapsed;
+        count.textContent = `${items.length}`;
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "coordinate-folder-more";
+        more.setAttribute("aria-label", `文件夹“${folder.name}”更多操作`);
+        more.setAttribute("aria-haspopup", "menu");
+        more.setAttribute("aria-expanded", "false");
+        more.title = "更多操作";
+        more.innerHTML = folderMoreSvg;
+        more.addEventListener("click", event => {
+            event.stopPropagation();
+            openFolderMenu(folder, row, more, {type: "button", element: more}, event.detail === 0);
         });
-        header.addEventListener("dragover", event => {
+        more.addEventListener("keydown", event => {
+            if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+            event.preventDefault();
+            openFolderMenu(folder, row, more, {type: "button", element: more}, true);
+        });
+        trailing.append(count, more);
+
+        if (isRenaming) {
+            const renameWrap = document.createElement("div");
+            renameWrap.className = "coordinate-folder-rename";
+            renameWrap.innerHTML = `${folderChevronSvg}${folderIconSvg}`;
+            const input = document.createElement("input");
+            input.type = "text";
+            input.className = "coordinate-folder-rename-input";
+            input.maxLength = 40;
+            input.value = folder.name;
+            input.setAttribute("aria-label", "重命名文件夹");
+            let settled = false;
+            input.addEventListener("keydown", event => {
+                if (event.key === "Enter") {
+                    event.preventDefault();
+                    settled = true;
+                    void finishRenameFolder(folder, input.value, true, true);
+                } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    settled = true;
+                    renamingFolderId = "";
+                    renderLibrary();
+                    nodes.list.querySelector(
+                        `.coordinate-folder[data-folder-id="${CSS.escape(folder.id)}"] .coordinate-folder-header`
+                    )?.focus();
+                }
+            });
+            input.addEventListener("blur", () => {
+                if (settled) return;
+                settled = true;
+                void finishRenameFolder(folder, input.value, false, false);
+            });
+            renameWrap.append(input);
+            row.append(renameWrap, trailing);
+        } else {
+            const header = document.createElement("button");
+            header.type = "button";
+            header.className = "coordinate-folder-header";
+            header.setAttribute("aria-expanded", String(!folder.collapsed));
+            header.innerHTML = `${folderChevronSvg}${folderIconSvg}`;
+            const title = document.createElement("strong");
+            title.textContent = folder.name;
+            header.append(title);
+            header.addEventListener("click", () => {
+                closeFolderMenu(false);
+                folder.collapsed = !folder.collapsed;
+                section.dataset.collapsed = String(folder.collapsed);
+                header.setAttribute("aria-expanded", String(!folder.collapsed));
+                children.dataset.collapsed = String(folder.collapsed);
+                body.inert = folder.collapsed;
+            });
+            row.append(header, trailing);
+        }
+
+        row.addEventListener("contextmenu", event => {
+            if (event.target.closest(".coordinate-folder-rename-input")) return;
+            event.preventDefault();
+            openFolderMenu(
+                folder,
+                row,
+                more,
+                {type: "cursor", x: event.clientX, y: event.clientY},
+                false
+            );
+        });
+        row.addEventListener("dragover", event => {
             if (!draggedId) return;
             event.preventDefault();
             if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
             clearDropTargets();
-            header.classList.add("folder-drop-target");
+            row.classList.add("folder-drop-target");
             if (!folder.collapsed) {
                 movePlaceholder(children, null, "放到这里", `folder:${folder.id}`);
             } else {
@@ -1572,7 +1881,7 @@
                 placeholderLocation = "";
             }
         });
-        header.addEventListener("drop", event => {
+        row.addEventListener("drop", event => {
             if (!draggedId) return;
             event.preventDefault();
             const index = coordinates.findIndex(value => value.id === draggedId);
@@ -1585,17 +1894,21 @@
             void persistPlacement(moved);
         });
 
+        const body = document.createElement("div");
+        body.className = "coordinate-folder-body";
+        body.inert = folder.collapsed;
+        const clip = document.createElement("div");
+        clip.className = "coordinate-folder-body-clip";
         const children = document.createElement("div");
         children.className = "coordinate-folder-children";
         children.dataset.collapsed = String(folder.collapsed);
-        children.inert = folder.collapsed;
         section.addEventListener("dragover", event => {
-            if (!draggedId || event.target.closest(".coordinate-folder-header")
+            if (!draggedId || event.target.closest(".coordinate-folder-row")
                     || event.target.closest(".coordinate-item")) return;
             event.preventDefault();
             if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
             clearDropTargets();
-            header.classList.add("folder-drop-target");
+            row.classList.add("folder-drop-target");
             const target = coordinateDropTarget(children, event.clientY);
             const location = target
                 ? `folder:${folder.id}:before:${target.dataset.coordinateId}`
@@ -1603,7 +1916,7 @@
             movePlaceholder(children, target, "放到这里", location);
         });
         section.addEventListener("drop", event => {
-            if (!draggedId || event.target.closest(".coordinate-folder-header")
+            if (!draggedId || event.target.closest(".coordinate-folder-row")
                     || event.target.closest(".coordinate-item")) return;
             event.preventDefault();
             const target = coordinateDropTarget(children, event.clientY);
@@ -1614,9 +1927,16 @@
             clearDragState();
             void persistPlacement(moved);
         });
-        coordinates.filter(value => value.folderId === folder.id)
-            .forEach(coordinate => renderItem(coordinate, children));
-        section.append(header, children);
+        items.forEach(coordinate => renderItem(coordinate, children));
+        if (!items.length) {
+            const empty = document.createElement("div");
+            empty.className = "coordinate-folder-empty";
+            empty.textContent = "空文件夹，可拖入位置";
+            children.append(empty);
+        }
+        clip.append(children);
+        body.append(clip);
+        section.append(row, body);
         nodes.list.append(section);
     }
 
@@ -1694,6 +2014,7 @@
 
     /** @returns {void} */
     function renderLibrary() {
+        closeFolderMenu(false);
         nodes.list.replaceChildren();
         folders.forEach(renderFolder);
         const root = document.createElement("div");
@@ -2003,6 +2324,7 @@
      * @returns {Promise<boolean>} */
     async function writeAction(action, message) {
         if (busy || !S.isConnected()) return false;
+        closeFolderMenu(false);
         busy = true;
         nodes.form.inert = true;
         nodes.list.inert = true;
@@ -2253,12 +2575,29 @@
         if (categoryMenuOpen && !categoryMenuOpen.wrap.contains(event.target)) {
             setCategoryMenuOpen(categoryMenuOpen, false);
         }
+        if (folderMenuState
+                && !(event.button === 2 && event.target.closest(".coordinate-folder-row"))
+                && !folderMenu.contains(event.target)
+                && !folderMenuState.moreButton.contains(event.target)) {
+            closeFolderMenu(false);
+        }
     });
     document.addEventListener("keydown", event => {
+        if (folderMenuState && event.key === "Escape") {
+            event.preventDefault();
+            closeFolderMenu(true);
+            return;
+        }
         if (categoryMenuOpen && event.key === "Escape") {
             event.preventDefault();
             setCategoryMenuOpen(categoryMenuOpen, false, true);
         }
+    });
+    nodes.list.addEventListener("scroll", () => {
+        if (folderMenuState) closeFolderMenu(false);
+    }, {passive: true});
+    window.addEventListener("resize", () => {
+        if (folderMenuState) closeFolderMenu(false);
     });
     nodes.add.addEventListener("click", addCoordinate);
     nodes.addCategoryBinding.addEventListener("click", addCategoryBinding);

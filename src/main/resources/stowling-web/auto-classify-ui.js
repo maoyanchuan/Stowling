@@ -86,7 +86,6 @@
         warehouseEnabled: document.querySelector("#robot-warehouse-enabled"),
         warehouse: document.querySelector("#robot-warehouse-location"),
         warehouseMixed: document.querySelector("#robot-warehouse-mixed-boxes"),
-        mixedLooseRefill: document.querySelector("#auto-mixed-loose-refill"),
         experimentsRoot: document.querySelector("#auto-experiments-settings"),
         experimentsHeader: document.querySelector("#auto-experiments-toggle"),
         experimentsBody: document.querySelector("#auto-experiments-body"),
@@ -250,7 +249,6 @@
         elements.cacheMode.value = draft.cachePolicy.mode;
         elements.cacheThreshold.value = draft.cachePolicy.thresholdPercent;
         elements.cacheEnabled.checked = draft.cachePolicy.enabled;
-        elements.mixedLooseRefill.checked = draft.mixedLooseRefillEnabled === true;
         populateSelect(elements.point, state.resources.coordinates, draft.coordinateId,
             "请选择坐标页面的检测点");
         Picker.group(elements.point, "coordinate");
@@ -318,8 +316,6 @@
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
             overflowDestinationRef: elements.warehouse.value,
             robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
-            mixedLooseRefillEnabled: kind === "CLASSIFICATION"
-                && elements.mixedLooseRefill.checked,
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
@@ -383,10 +379,7 @@
                 body.append(elements.form);
             }
             const header = Stowling.element("div", "task-card-header");
-            const experiment = Stowling.element("p", "pickup-task-experiment-active");
-            experiment.setAttribute("role", "status");
-            experiment.hidden = true;
-            const row = {button, body, status, experiment};
+            const row = {button, body, status};
             if (standard) {
                 header.className = "pickup-task-header";
                 const title = Stowling.element("h3", "pickup-task-title", item.name);
@@ -414,7 +407,7 @@
                 void setListening(item.id, row.listening.checked);
             });
             header.append(row.listening);
-            card.append(header, experiment, body);
+            card.append(header, body);
             if (standard) card.append(status);
             elements.list.append(card);
             rows.set(item.id, row);
@@ -465,11 +458,8 @@
         const packing = elements.cacheEnabled.closest("section");
         packing.hidden = classification;
         packing.inert = classification;
-        elements.experimentsRoot.hidden = !showExperiments;
-        elements.experimentsRoot.inert = !showExperiments;
-        const mixedLooseRefillRow = elements.mixedLooseRefill.closest("label");
-        mixedLooseRefillRow.hidden = !classification;
-        mixedLooseRefillRow.inert = !classification;
+        elements.experimentsRoot.hidden = classification || !showExperiments;
+        elements.experimentsRoot.inert = classification || !showExperiments;
         const overflowPackingRow = elements.overflowPacking.closest("label");
         overflowPackingRow.hidden = !classification;
         overflowPackingRow.inert = !classification;
@@ -542,11 +532,6 @@
                     ? "修改保存后可开始任务" : `${action}任务`;
             }
             void window.StowlingSettings.reveal(row.body, expanded);
-            row.experiment.textContent = (selected && elements.mixedLooseRefill.checked
-                && classification) || (!selected && item.mixedLooseRefillEnabled)
-                ? "生效：混合储存拆盒补散货与异常跳过（classification-mixed-loose-refill）"
-                : "";
-            row.experiment.hidden = !row.experiment.textContent;
             row.status.textContent = pending ? "正在切换任务状态"
                 : active ? classification ? "排队或运行中" : "监听中"
                     : selected && state.dirty ? "未保存修改" : "已保存";
@@ -594,11 +579,6 @@
         const activeExperiments = [];
         if (!classification && elements.cacheEnabled.checked) {
             activeExperiments.push("打包缓存（cachePolicy.enabled）");
-        }
-        if (classification && elements.mixedLooseRefill.checked) {
-            activeExperiments.push(
-                "混合储存拆盒补散货与异常跳过（classification-mixed-loose-refill）"
-            );
         }
         elements.experimentsSummary.textContent = activeExperiments.length
             ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";
@@ -649,7 +629,8 @@
      */
     function phaseEnabled(phase) {
         if (phase === "experiments") {
-            return window.StowlingTaskDebugMode?.enabled() === true;
+            return state.draft.kind !== "CLASSIFICATION"
+                && window.StowlingTaskDebugMode?.enabled() === true;
         }
         if (phase === "pickup") return elements.collectEnabled.checked;
         if (phase === "packing") return elements.cacheEnabled.checked;

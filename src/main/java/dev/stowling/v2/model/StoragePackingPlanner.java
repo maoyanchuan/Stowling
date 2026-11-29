@@ -39,9 +39,8 @@ public final class StoragePackingPlanner {
         return Math.min(Math.max(0, available), Math.max(0, limit - loose));
     }
 
-    public static boolean canUnpackBoxForRefill(StoragePolicy policy, boolean fullBox,
-            boolean mixedLooseRefillEnabled) {
-        if (!mixedLooseRefillEnabled || policy.mode() != StorageMode.MIXED || !policy.refillLoose()) {
+    public static boolean canUnpackBoxForRefill(StoragePolicy policy, boolean fullBox) {
+        if (policy.mode() != StorageMode.MIXED || !policy.refillLoose()) {
             return false;
         }
         return !fullBox || policy.refillLooseFullBoxes();

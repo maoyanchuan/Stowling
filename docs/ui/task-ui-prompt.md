@@ -178,13 +178,12 @@
   不沿用旧的“仅满盒”限制来借走配额内散货凑满盒。已保存配置在读取时采用同一规则。
   旧数据优先读取 `looseSlots`，缺少时按原有 `loosePercent` 换算为 54 格的组数。
   散货占比下方增加混合储存专属独立开关“散货不足时拆盒补散货”（`categoryOptions.refillLoose`，
-  默认关闭，文案注明需在分类任务实验性设置中启用，默认仅拆不满盒）及其子开关
-  “允许拆满盒补散货”（`categoryOptions.refillLooseFullBoxes`，默认关闭，仅主开关开启时展开，
-  关闭主开关或切走储存方式时隐藏并保留草稿）；全局与绑定组独立设置一致生效并写入
-  `storagePolicy.refillLoose` 与 `storagePolicy.refillLooseFullBoxes`。
-  对应执行总闸与本次分类单点异常跳过由独立分类任务底部的实验性开关
-  `mixedLooseRefillEnabled`（默认关闭，标识 `classification-mixed-loose-refill`）控制，
-  状态概览页新增“异常记录”列表并支持单条／全部清除，详见 `docs/task-flows/classification-mixed-loose-refill.md`。
+  默认关闭，默认仅拆不满盒）及其子开关“允许拆满盒补散货”（`categoryOptions.refillLooseFullBoxes`，
+  默认关闭，仅主开关开启时展开，关闭主开关或切走储存方式时隐藏并保留草稿）；全局与绑定组独立设置
+  一致生效并写入 `storagePolicy.refillLoose` 与 `storagePolicy.refillLooseFullBoxes`。
+  混合储存拆盒补散货与分类单点异常跳过已按用户确认并入独立分类主基线，删除任务级实验开关
+  `mixedLooseRefillEnabled`、实验入口、提示及卡片生效标识，旧配置统一迁移；
+  状态概览页提供“异常记录”列表并支持单条／全部清除，详见 `docs/task-flows/classification-mixed-loose-refill.md`。
 - 每个绑定组默认关闭“独立设置”，使用上方全局配置；组内识别区和储存区仍可编辑。
 - 开关旁的标签始终为“独立设置”；开关开启表示使用该组配置，关闭表示使用全局配置。
   不随开关状态把标签改为“使用全局设置”，避免混淆开关控制的功能。
@@ -310,11 +309,11 @@
 任务页“已保存任务”标题右侧的“调试模式”是显示偏好，只控制有实验项任务的底部菜单。
 独立分类已将同类多盒合批、按来源物品处理不满盒缓存、分类箱满后继续其他交付并入主基线，
 删除这三项实验开关及执行字段；分类取料与交付顺序、空盒收尾复用库存两个实验已废弃。
-分类页面不再提供上述五项控制、提示和徽标；“容器寻路内收防提前停步”已按用户确认并入
-独立分类主基线，删除 `tightContainerApproachEnabled`、实验入口及卡片生效标识，
-旧配置统一迁移；没有实验项时即使开启调试显示也不显示空菜单。
-完整执行约定见 `docs/task-flows/classification-container-approach.md` 与
-`docs/task-flows/classification.md`。
+分类页面不再提供上述五项控制、提示和徽标；“容器寻路内收防提前停步”与“混合储存拆盒补散货与异常跳过”
+均已按用户确认并入独立分类主基线，删除 `tightContainerApproachEnabled`、`mixedLooseRefillEnabled`、
+实验入口及卡片生效标识，旧配置统一迁移；没有实验项时即使开启调试显示也不显示空菜单。
+完整执行约定见 `docs/task-flows/classification-container-approach.md`、
+`docs/task-flows/classification-mixed-loose-refill.md` 与 `docs/task-flows/classification.md`。
 标准模板仅用明确标注的实验性选项示例演示菜单，不再将同类多盒合批展示为实验功能。
 
 “分类”任务主设置提供“空盒仓库”开关与独立展开箭头，启用后选择坐标点或容器区域。

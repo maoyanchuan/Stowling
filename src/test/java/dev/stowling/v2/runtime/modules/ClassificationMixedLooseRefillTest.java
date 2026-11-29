@@ -39,26 +39,20 @@ class ClassificationMixedLooseRefillTest {
             Instant.parse("2026-11-29T10:00:00Z"), ZoneOffset.UTC);
 
     @Test
-    void anomalyLogStoresNewestFirstSupportsSingleAndFullClearAndRespectsDebugGate() {
+    void anomalyLogStoresNewestFirstSupportsSingleAndFullClearAndIsolatesNonClassification() {
         var log = new TaskAnomalyLog();
-        var workspaceOff = new TaskRunWorkspace();
-        workspaceOff.configureClassificationTask(true, false);
-        workspaceOff.configureAnomalies(log, UUID.randomUUID(), "分类", UUID.randomUUID(),
-                "minecraft:overworld", FIXED_CLOCK);
-        workspaceOff.recordAnomaly(new BlockPosition(231, -19, 1), "混合箱补散货", "不应记录");
-        assertTrue(log.list().isEmpty());
 
-        // Non-classification task cannot enable mixedLooseRefillEnabled.
+        // Non-classification task does not record classification anomalies.
         var nonClassification = new TaskRunWorkspace();
-        nonClassification.configureClassificationTask(false, true);
-        assertFalse(nonClassification.mixedLooseRefillEnabled());
+        nonClassification.configureClassificationTask(false);
+        assertFalse(nonClassification.classificationTask());
         nonClassification.configureAnomalies(log, UUID.randomUUID(), "拾取", UUID.randomUUID(),
                 "minecraft:overworld", FIXED_CLOCK);
         nonClassification.recordAnomaly(new BlockPosition(1, 2, 3), "拾取", "不应记录");
         assertTrue(log.list().isEmpty());
 
         var workspaceOn = new TaskRunWorkspace();
-        workspaceOn.configureClassificationTask(true, true);
+        workspaceOn.configureClassificationTask(true);
         workspaceOn.configureAnomalies(log, UUID.randomUUID(), "分类", UUID.randomUUID(),
                 "minecraft:overworld", FIXED_CLOCK);
         workspaceOn.recordAnomaly(new BlockPosition(231, -19, 1), "混合箱补散货", "原因一");
@@ -74,7 +68,7 @@ class ClassificationMixedLooseRefillTest {
     }
 
     @Test
-    void depositPackingFailureSkipsSafelyWhenDebugOnAndRespectsTemporaryResourceRedLine() {
+    void depositPackingFailureSkipsSafelyInClassificationAndRespectsTemporaryResourceRedLine() {
         var target = new ContainerTarget(new BlockPosition(231, -19, 1), "minecraft:chest", null,
                 new StoragePolicy(StorageMode.MIXED, 50, true, null, true, 27, null, false));
         var cache = new ContainerTarget(new BlockPosition(228, -29, -35), "minecraft:chest");
@@ -82,14 +76,7 @@ class ClassificationMixedLooseRefillTest {
                 Map.of("targetRef", "output:storage", "retryOnFailure", "true",
                         "itemSource", "carried"));
 
-        // Switch OFF: follows baseline classification retry without writing status anomalies.
-        var logOff = new TaskAnomalyLog();
-        var ctxOff = depositContext(false, logOff, target, cache, false);
-        var resultOff = new DepositItemsActionModule(ctxOff, step).start();
-        assertEquals(TaskModuleState.SUCCEEDED, resultOff.state());
-        assertTrue(logOff.list().isEmpty());
-
-        // Switch ON + no temporary resources: skips safely and records coordinate + reason.
+        // Independent classification + no temporary resources: skips safely and records anomaly.
         var logOn = new TaskAnomalyLog();
         var ctxOn = depositContext(true, logOn, target, cache, false);
         var resultOn = new DepositItemsActionModule(ctxOn, step).start();
@@ -98,7 +85,7 @@ class ClassificationMixedLooseRefillTest {
         assertEquals("231, -19, 1", logOn.list().getFirst().location());
         assertTrue(logOn.list().getFirst().reason().contains("无可用潜影盒落点"));
 
-        // Switch ON + temporary shulker still placed (red line): MUST NOT skip, still logs anomaly.
+        // Independent classification + temporary shulker still placed (red line): MUST NOT skip.
         var logRedLine = new TaskAnomalyLog();
         var ctxRedLine = depositContext(true, logRedLine, target, cache, true);
         var resultRedLine = new DepositItemsActionModule(ctxRedLine, step).start();
@@ -108,7 +95,7 @@ class ClassificationMixedLooseRefillTest {
     }
 
     @Test
-    void unreachableSourceContainerSkipsOnlyWhenDebugSwitchIsEnabled() {
+    void unreachableSourceContainerSkipsOnlyForIndependentClassification() {
         var source = new ContainerTarget(new BlockPosition(228, -29, -35), "minecraft:chest");
         var step = TaskStep.action(UUID.randomUUID(), ConfigValidator.MOVE_TO_COORDINATE,
                 Map.of("targetRef", "output:container"));
@@ -129,7 +116,7 @@ class ClassificationMixedLooseRefillTest {
     }
 
     @Test
-    void sourceWithdrawalFailureSkipsSafelyOnlyWhenDebugSwitchIsEnabled() {
+    void sourceWithdrawalFailureSkipsSafelyOnlyForIndependentClassification() {
         var source = new ContainerTarget(new BlockPosition(228, -29, -35), "minecraft:chest");
         var step = TaskStep.action(UUID.randomUUID(), ConfigValidator.WITHDRAW_ITEMS,
                 Map.of("targetRef", "output:container", "itemSource", "classified"));
@@ -147,10 +134,10 @@ class ClassificationMixedLooseRefillTest {
         assertEquals("228, -29, -35", logOn.list().getFirst().location());
     }
 
-    private static TaskExecutionContext depositContext(boolean debugOn, TaskAnomalyLog log,
+    private static TaskExecutionContext depositContext(boolean classification, TaskAnomalyLog log,
             ContainerTarget target, ContainerTarget cache, boolean hasTempResource) {
         var workspace = new TaskRunWorkspace();
-        workspace.configureClassificationTask(true, debugOn);
+        workspace.configureClassificationTask(classification);
         workspace.configureAnomalies(log, UUID.randomUUID(), "分类", UUID.randomUUID(),
                 "minecraft:overworld", FIXED_CLOCK);
         workspace.setClassificationDemand(Set.of("minecraft:red_sand"));
@@ -194,10 +181,10 @@ class ClassificationMixedLooseRefillTest {
         return baseContext(workspace, failingNav(), failingWithdrawals(), automation);
     }
 
-    private static TaskExecutionContext moveContext(boolean debugOn, TaskAnomalyLog log,
+    private static TaskExecutionContext moveContext(boolean classification, TaskAnomalyLog log,
             ContainerTarget source) {
         var workspace = new TaskRunWorkspace();
-        workspace.configureClassificationTask(true, debugOn);
+        workspace.configureClassificationTask(classification);
         workspace.configureAnomalies(log, UUID.randomUUID(), "分类", UUID.randomUUID(),
                 "minecraft:overworld", FIXED_CLOCK);
         workspace.setContainerScan(ContainerScanResult.success(List.of(source)));
@@ -207,10 +194,10 @@ class ClassificationMixedLooseRefillTest {
                 StorageAutomationPort.UNAVAILABLE);
     }
 
-    private static TaskExecutionContext withdrawContext(boolean debugOn, TaskAnomalyLog log,
+    private static TaskExecutionContext withdrawContext(boolean classification, TaskAnomalyLog log,
             ContainerTarget source) {
         var workspace = new TaskRunWorkspace();
-        workspace.configureClassificationTask(true, debugOn);
+        workspace.configureClassificationTask(classification);
         workspace.configureAnomalies(log, UUID.randomUUID(), "分类", UUID.randomUUID(),
                 "minecraft:overworld", FIXED_CLOCK);
         workspace.setContainerScan(ContainerScanResult.success(List.of(source)));

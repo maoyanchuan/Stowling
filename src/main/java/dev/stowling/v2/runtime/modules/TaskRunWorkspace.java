@@ -19,7 +19,6 @@ import java.util.UUID;
 
 public final class TaskRunWorkspace {
     private boolean classificationTask;
-    private boolean mixedLooseRefillEnabled;
     private boolean classificationDeliveryActive;
 
     private Set<String> classificationDemand = Set.of();
@@ -34,23 +33,11 @@ public final class TaskRunWorkspace {
 
     /** Identifies an independent classification run, never a persisted execution switch. */
     public synchronized void configureClassificationTask(boolean classification) {
-        configureClassificationTask(classification, false);
-    }
-
-    public synchronized void configureClassificationTask(
-            boolean classification,
-            boolean mixedLooseRefill
-    ) {
         classificationTask = classification;
-        mixedLooseRefillEnabled = classification && mixedLooseRefill;
     }
 
     public synchronized boolean classificationTask() {
         return classificationTask;
-    }
-
-    public synchronized boolean mixedLooseRefillEnabled() {
-        return mixedLooseRefillEnabled;
     }
 
     public synchronized void configureAnomalies(
@@ -70,7 +57,7 @@ public final class TaskRunWorkspace {
     }
 
     public synchronized void recordAnomaly(BlockPosition position, String stage, String reason) {
-        if (!mixedLooseRefillEnabled || anomalies == null) return;
+        if (!classificationTask || anomalies == null) return;
         anomalies.record(anomalyTaskId, anomalyTaskName, anomalyRunId, position, anomalyDimension,
                 stage, reason, anomalyClock.instant());
     }

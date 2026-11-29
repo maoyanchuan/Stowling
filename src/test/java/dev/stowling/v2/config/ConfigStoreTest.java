@@ -41,6 +41,31 @@ class ConfigStoreTest {
     Path directory;
 
     @Test
+    void mixedLooseRefillLegacyValuesMigrateToOneBaselineWithoutResavingTheSwitch()
+            throws Exception {
+        for (String legacy : List.of("true", "false", "null", "missing", "\"retired\"")) {
+            var json = new Gson().toJsonTree(overflowPackingConfiguration(true, false))
+                    .getAsJsonObject();
+            var definition = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
+            if (!legacy.equals("missing")) {
+                definition.add("mixedLooseRefillEnabled", JsonParser.parseString(legacy));
+            }
+            var path = directory.resolve("mixed-loose-refill-" + legacy.hashCode() + ".json");
+            Files.writeString(path, json.toString());
+            var store = new ConfigStore(path);
+            var loaded = store.read();
+            var restored = loaded.config().autoClassifyTasks().getFirst();
+            assertEquals(AutoClassifyDefinition.Kind.CLASSIFICATION, restored.kind());
+            assertFalse(new Gson().toJsonTree(restored).getAsJsonObject()
+                    .has("mixedLooseRefillEnabled"));
+            store.save(loaded.revision(), loaded.config());
+            var reopened = new ConfigStore(path).read();
+            assertEquals(loaded.config(), reopened.config());
+            assertFalse(Files.readString(path).contains("mixedLooseRefillEnabled"));
+        }
+    }
+
+    @Test
     void tightContainerApproachLegacyValuesMigrateToOneBaselineWithoutResavingTheSwitch()
             throws Exception {
         for (String legacy : List.of("true", "false", "null", "missing", "\"retired\"")) {

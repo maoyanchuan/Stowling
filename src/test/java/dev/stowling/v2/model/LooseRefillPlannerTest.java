@@ -63,20 +63,20 @@ class LooseRefillPlannerTest {
     }
 
     @Test
-    void debugGateAndSubSwitchControlPartialAndFullBoxUnpacking() {
+    void subSwitchControlsPartialAndFullBoxUnpacking() {
         StoragePolicy off = new StoragePolicy(StorageMode.MIXED, 50, true, null, false, 27, null, false);
         StoragePolicy partialOnly = new StoragePolicy(StorageMode.MIXED, 50, true, null, true, 27, null, false);
         StoragePolicy withFull = new StoragePolicy(StorageMode.MIXED, 50, true, null, true, 27, null, true);
+        StoragePolicy boxed = new StoragePolicy(StorageMode.BOX_ONLY, 50, true, null, true, 27, null, true);
 
-        assertFalse(StoragePackingPlanner.canUnpackBoxForRefill(partialOnly, false, false));
-        assertFalse(StoragePackingPlanner.canUnpackBoxForRefill(withFull, true, false));
-        assertFalse(StoragePackingPlanner.canUnpackBoxForRefill(off, false, true));
+        assertFalse(StoragePackingPlanner.canUnpackBoxForRefill(off, false));
+        assertFalse(StoragePackingPlanner.canUnpackBoxForRefill(boxed, false));
 
-        assertTrue(StoragePackingPlanner.canUnpackBoxForRefill(partialOnly, false, true));
-        assertFalse(StoragePackingPlanner.canUnpackBoxForRefill(partialOnly, true, true));
+        assertTrue(StoragePackingPlanner.canUnpackBoxForRefill(partialOnly, false));
+        assertFalse(StoragePackingPlanner.canUnpackBoxForRefill(partialOnly, true));
 
-        assertTrue(StoragePackingPlanner.canUnpackBoxForRefill(withFull, false, true));
-        assertTrue(StoragePackingPlanner.canUnpackBoxForRefill(withFull, true, true));
+        assertTrue(StoragePackingPlanner.canUnpackBoxForRefill(withFull, false));
+        assertTrue(StoragePackingPlanner.canUnpackBoxForRefill(withFull, true));
     }
 
     @Test

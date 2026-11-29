@@ -207,6 +207,7 @@ class V2ControlServerTest {
             assertFalse(item.has("continuousContainerAccessEnabled"));
             assertFalse(item.has("standingRangeEnabled"));
             assertFalse(item.has("tightContainerApproachEnabled"));
+            assertFalse(item.has("mixedLooseRefillEnabled"));
             var patch = new JsonObject();
             patch.add("revision", object(saved).get("revision"));
             patch.addProperty("name", "Renamed classification");
@@ -219,9 +220,12 @@ class V2ControlServerTest {
                     .has("continuousContainerAccessEnabled"));
             assertFalse(object(updated).getAsJsonObject("item")
                     .has("tightContainerApproachEnabled"));
+            assertFalse(object(updated).getAsJsonObject("item")
+                    .has("mixedLooseRefillEnabled"));
             for (boolean retired : List.of(false, true)) {
                 for (String field : List.of("continuousContainerAccessEnabled",
-                        "standingRangeEnabled", "tightContainerApproachEnabled")) {
+                        "standingRangeEnabled", "tightContainerApproachEnabled",
+                        "mixedLooseRefillEnabled")) {
                     task.addProperty(field, retired);
                     assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
                             task.toString(), true).statusCode());
@@ -1039,7 +1043,8 @@ class V2ControlServerTest {
     }
 
     @Test
-    void persistsMixedRefillSubSwitchClassificationDebugGateAndAnomalyEndpoints() throws Exception {
+    void persistsMixedRefillSubSwitchRejectsRetiredSwitchAndServesAnomalyEndpoints()
+            throws Exception {
         var store = new ConfigStore(directory.resolve("mixed-refill-api.json"));
         store.loadOrReset();
         var runs = new TaskRunManager(new FailedNavigation());
@@ -1078,16 +1083,24 @@ class V2ControlServerTest {
                     .getAsJsonObject().get("id").getAsString();
 
             String classifyBody = """
-                    {"name":"分类实验","kind":"CLASSIFICATION",
+                    {"name":"分类主线","kind":"CLASSIFICATION",
+                    "cacheLocationRef":"region:%s",
+                    "classificationAreas":[{"categoryZoneRef":"category-zone:%s"}],
+                    "collectionPriority":"NORMAL"}
+                    """.formatted(regionId, zoneId);
+            var taskResp = fixture.send("/v1/auto-classify-tasks", "POST", classifyBody, true);
+            assertEquals(201, taskResp.statusCode());
+            assertFalse(object(taskResp).getAsJsonObject("item")
+                    .has("mixedLooseRefillEnabled"));
+            String retiredBody = """
+                    {"name":"分类旧开关","kind":"CLASSIFICATION",
                     "cacheLocationRef":"region:%s",
                     "classificationAreas":[{"categoryZoneRef":"category-zone:%s"}],
                     "collectionPriority":"NORMAL",
                     "mixedLooseRefillEnabled":true}
                     """.formatted(regionId, zoneId);
-            var taskResp = fixture.send("/v1/auto-classify-tasks", "POST", classifyBody, true);
-            assertEquals(201, taskResp.statusCode());
-            assertTrue(object(taskResp).getAsJsonObject("item")
-                    .get("mixedLooseRefillEnabled").getAsBoolean());
+            assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST", retiredBody, true)
+                    .statusCode());
 
             assertEquals(401, fixture.send("/v1/task-anomalies", "GET", null, false).statusCode());
             assertEquals(405, fixture.send("/v1/task-anomalies", "POST", "{}", true).statusCode());

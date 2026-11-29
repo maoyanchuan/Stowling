@@ -77,7 +77,7 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
     private TaskModuleResult handleUnpacking(TaskModuleResult result) {
         if (result.state() != TaskModuleState.SUCCEEDED) {
             if (result.state() == TaskModuleState.FAILED
-                    && context.workspace().mixedLooseRefillEnabled()
+                    && context.workspace().classificationTask()
                     && unpacking.safeToStop()
                     && !context.storageAutomation().hasTemporaryResources(
                             context.workspace().inventoryAccount().ownerId())) {
@@ -175,7 +175,7 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
                 && (!classificationBatch || !result.withdrawn().isEmpty()));
         inFlight = false;
         if (result.state() == ContainerTransferState.FAILED) {
-            if (context.workspace().mixedLooseRefillEnabled()
+            if (context.workspace().classificationTask()
                     && !context.storageAutomation().hasTemporaryResources(
                             context.workspace().inventoryAccount().ownerId())) {
                 context.workspace().recordAnomaly(target.position(), "来源取料", result.message());

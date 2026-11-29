@@ -3,12 +3,13 @@
 记录日期：2026 年 11 月 25 日。
 流程标识：`classification-baseline`。适用范围：独立分类任务的一轮执行。
 
-## 待验证调试改动：混合储存拆盒补散货与异常跳过
+## 已并入主流程：混合储存拆盒补散货与异常跳过
 
-- 标识：`classification-mixed-loose-refill`；状态：**待验证**。
-- 开关字段：独立分类任务级 `mixedLooseRefillEnabled`（默认 `false`，位于分类任务底部“实验性设置”子菜单，仅页面开启“调试模式”时显示入口；隐藏调试入口不重置已保存值，已开启时任务卡片仍显示生效状态与改动标识），配合坐标页混合储存开关 `categoryOptions.refillLoose`（默认 `false`，拆不满盒）与子开关 `categoryOptions.refillLooseFullBoxes`（默认 `false`，允许拆满盒）。
+- 标识：`classification-mixed-loose-refill`；状态：**已并入主流程**。
+  2026 年 11 月 29 日用户确认测试无误并明确要求并入主任务，仅独立分类固定执行。
+- 删除 `mixedLooseRefillEnabled`、实验入口及生效标识；旧配置 `true`、`false`、`null` 或缺省均迁移至同一主流程，读取时移除旧字段，保存不再写入。坐标页混合储存普通开关 `categoryOptions.refillLoose`（默认 `false`，拆不满盒）与子开关 `categoryOptions.refillLooseFullBoxes`（默认 `false`，允许拆满盒）直接生效。
 - 作用阶段：仅作用于独立分类中储存方式为混合储存（`MIXED`）的缓存合批、目标箱拆盒补散货、满箱余盒溢出／退回缓存，以及本次分类任务的可跳过单点报错与状态概览异常记录；其他任务不接入。
-- 完整主流程与调试流程差异、物理空位规则、异常跳过红线及状态概览约定见
+- 完整执行顺序、物理空位规则、异常跳过红线及状态概览约定见
   [分类混合储存拆盒补散货与异常跳过](classification-mixed-loose-refill.md)。
 
 ## 已并入主流程：容器寻路内收防提前停步
@@ -181,6 +182,7 @@
 - `continuousContainerAccessEnabled`
 - `standingRangeEnabled`
 - `tightContainerApproachEnabled`
+- `mixedLooseRefillEnabled`
 
 旧独立分类任务的已保存执行步骤统一生成当前主流程，并保持任务 ID、配置顺序、
 来源与目标位置、中断关系及运行相关设置。移除旧多来源模块和汇总模块。

@@ -71,13 +71,10 @@ process.stdout.write(JSON.stringify(result));
     return json.loads(completed.stdout)
 
 
-def test_task_page_places_mixed_loose_refill_in_experimental_submenu() -> None:
+def test_merged_mixed_loose_refill_has_no_task_experimental_control() -> None:
     page = parse_html(WEB / "tasks.html")
-    control = "auto-mixed-loose-refill"
-    assert "auto-experiments-body" in page.parents[control]
-    assert page.attrs[control]["role"] == "switch"
-    assert "checked" not in page.attrs[control]
-    assert page.attrs[control]["aria-describedby"] == "auto-mixed-loose-refill-help"
+    assert "auto-mixed-loose-refill" not in page.attrs
+    assert "auto-mixed-loose-refill-help" not in page.attrs
 
 
 def test_coordinate_page_places_mixed_refill_switches_below_bulk_ratio() -> None:
@@ -90,7 +87,8 @@ def test_coordinate_page_places_mixed_refill_switches_below_bulk_ratio() -> None
     assert page.attrs["category-refill-full"]["role"] == "switch"
     assert "checked" not in page.attrs["category-refill-loose"]
     assert "checked" not in page.attrs["category-refill-full"]
-    assert "需在分类任务实验性设置中启用" in html_text
+    assert "需在分类任务实验性设置中启用" not in html_text
+    assert "散货不足设定占比时拆盒补足，默认仅拆不满盒" in html_text
 
 
 def test_dashboard_page_has_anomaly_list_and_clear_all_button() -> None:
@@ -102,7 +100,11 @@ def test_dashboard_page_has_anomaly_list_and_clear_all_button() -> None:
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is required")
-def test_auto_classify_model_round_trips_mixed_loose_refill_only_for_classification() -> None:
+@pytest.mark.parametrize("kind", ["CLASSIFICATION", "PICKUP", "COMBINED"])
+@pytest.mark.parametrize("legacy", [False, True, None])
+def test_merged_mixed_loose_refill_is_removed_from_drafts_and_payloads(
+    kind: str, legacy: bool | None
+) -> None:
     result = run_node(
         [WEB / "auto-classify-task-model.js"],
         """(() => {
@@ -112,41 +114,23 @@ def test_auto_classify_model_round_trips_mixed_loose_refill_only_for_classificat
                 regions: [{id: "cache"}],
                 categoryZones: [{id: "zone"}]
             };
-            const defaultDraft = model.newDraft("CLASSIFICATION");
-            const enabledDraft = {
-                ...defaultDraft,
+            const draft = model.draftFromTask({
+                kind: KIND,
                 cacheLocationRef: "region:cache",
-                classificationAreas: [{categoryZoneId: "zone"}],
-                mixedLooseRefillEnabled: true
-            };
-            const savedClassify = model.payload(enabledDraft, resources);
-            const loadedClassify = model.draftFromTask(savedClassify);
-
-            const pickupDraft = {
-                ...model.newDraft("PICKUP"),
-                coordinateId: "pt",
-                cacheLocationRef: "region:cache",
-                mixedLooseRefillEnabled: true
-            };
-            const savedPickup = model.payload(pickupDraft, resources);
-            const loadedPickup = model.draftFromTask(savedPickup);
-
-            return {
-                defaultVal: defaultDraft.mixedLooseRefillEnabled,
-                savedClassify: savedClassify.mixedLooseRefillEnabled,
-                loadedClassify: loadedClassify.mixedLooseRefillEnabled,
-                savedPickup: savedPickup.mixedLooseRefillEnabled,
-                loadedPickup: loadedPickup.mixedLooseRefillEnabled
-            };
-        })()""",
+                detection: {coordinateRef: "coordinate:pt"},
+                collectionEnabled: KIND !== "CLASSIFICATION",
+                classificationEnabled: KIND !== "PICKUP",
+                collectionPriority: "NORMAL",
+                classificationAreas: [{categoryZoneRef: "category-zone:zone"}],
+                mixedLooseRefillEnabled: LEGACY
+            });
+            const saved = model.payload({...draft, mixedLooseRefillEnabled: LEGACY}, resources);
+            return [model.newDraft(KIND), draft, saved].map(value =>
+                Object.hasOwn(value, "mixedLooseRefillEnabled")
+            );
+        })()""".replace("KIND", json.dumps(kind)).replace("LEGACY", json.dumps(legacy)),
     )
-    assert result == {
-        "defaultVal": False,
-        "savedClassify": True,
-        "loadedClassify": True,
-        "savedPickup": False,
-        "loadedPickup": False,
-    }
+    assert result == [False, False, False]
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is required")

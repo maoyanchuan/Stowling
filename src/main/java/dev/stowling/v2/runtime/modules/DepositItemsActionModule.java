@@ -118,10 +118,10 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
                 if (!itemsForSource(context, itemSource).isEmpty()) {
                     return TaskModuleResult.succeeded(result.message() + "；尝试同组下一箱");
                 }
-                if (context.workspace().mixedLooseRefillEnabled()) {
+                if (context.workspace().classificationTask()) {
                     return TaskModuleResult.succeeded(result.message() + "；已跳过受阻分类箱");
                 }
-            } else if (context.workspace().mixedLooseRefillEnabled()) {
+            } else if (context.workspace().classificationTask()) {
                 context.workspace().recordAnomaly(target.position(), "分类存入（不可跳过）",
                         result.message());
             }
@@ -183,7 +183,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         }
         if (result.state() == ContainerTransferState.SUCCEEDED
                 && isCollectedCacheDeposit()
-                && context.workspace().mixedLooseRefillEnabled()
+                && context.workspace().classificationTask()
                 && madeProgress(requested, result.remaining())) {
             context.workspace().recordAnomaly(target.position(), "满箱退回缓存",
                     "目标分类箱已满且无可用溢出位置，余物已退回来源缓存");
@@ -193,7 +193,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
                     isCollectedCacheDeposit() ? "退回缓存" : "分类存入", result.message());
             context.workspace().markTargetUnavailable(target, result.message());
             if (retryOnFailure && (!itemsForSource(context, itemSource).isEmpty()
-                    || context.workspace().mixedLooseRefillEnabled())) {
+                    || context.workspace().classificationTask())) {
                 return TaskModuleResult.succeeded(
                         "目标容器已满或不可用，尝试下一个同类容器"
                 );

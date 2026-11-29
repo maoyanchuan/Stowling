@@ -2995,7 +2995,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
     private static boolean mixedLooseRefillActive(TaskExecutionContext context,
             StoragePolicy policy) {
-        return context.workspace().mixedLooseRefillEnabled()
+        return context.workspace().classificationTask()
                 && policy.mode() == StorageMode.MIXED
                 && policy.refillLoose();
     }
@@ -3199,12 +3199,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             if (!full.isEmpty()) {
                 if (context.workspace().classificationTask()
                         && contents.stream().noneMatch(ItemStack::isEmpty)) {
-                    if (context.workspace().mixedLooseRefillEnabled()) {
-                        context.workspace().recordConfirmedFullStorage(target, Set.of(category));
-                        finishCategory();
-                        return;
-                    }
-                    throw new IllegalStateException("已确认分类箱无法接收本批满盒，继续其他投递");
+                    context.workspace().recordConfirmedFullStorage(target, Set.of(category));
+                    finishCategory();
+                    return;
                 }
                 transferFullBoxes(full, this::inspectContents);
                 return;
@@ -3415,7 +3412,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             String key = MinecraftItemIdentity.key(box);
             List<ContainerTarget> fallbacks = cacheStaging
                     ? context.workspace().cacheContainers() : List.of();
-            if (!cacheStaging && context.workspace().mixedLooseRefillEnabled()
+            if (!cacheStaging && context.workspace().classificationTask()
                     && context.workspace().isClassificationStorage(target)) {
                 storePackedBoxOrConfirmFull(target, box, category, updated -> {
                     packedBoxes.add(key);

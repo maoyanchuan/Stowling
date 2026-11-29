@@ -69,6 +69,12 @@ def test_merged_tight_container_approach_has_no_experimental_control() -> None:
     assert "auto-tight-approach-help" not in page.attrs
 
 
+def test_merged_mixed_loose_refill_has_no_experimental_control() -> None:
+    page = markup(WEB / "tasks.html")
+    assert "auto-mixed-loose-refill" not in page.attrs
+    assert "auto-mixed-loose-refill-help" not in page.attrs
+
+
 def test_total_overflow_packing_is_a_regular_remainder_setting() -> None:
     page = markup(WEB / "tasks.html")
     control = "auto-overflow-packing-enabled"

@@ -1414,11 +1414,8 @@ public final class TaskRunManager {
         workspace.configureCleanup(queued.prepared.task.cleanupPolicy());
         workspace.setDiagnostics(diagnostics);
         PreparedRun prepared = queued.prepared;
-        boolean independentClassification = prepared.taskSettings != null
-                && prepared.taskSettings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION;
-        boolean mixedLooseRefill = independentClassification
-                && Boolean.TRUE.equals(prepared.taskSettings.mixedLooseRefillEnabled());
-        workspace.configureClassificationTask(independentClassification, mixedLooseRefill);
+        workspace.configureClassificationTask(prepared.taskSettings != null
+                && prepared.taskSettings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION);
         workspace.configureAnomalies(anomalies, running.taskId(), running.taskName(),
                 running.runId(), "", clock);
         diagnostics.captureContext(running.runId(), new TaskDiagnosticContext(clock.instant(),

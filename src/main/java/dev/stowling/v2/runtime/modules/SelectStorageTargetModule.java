@@ -77,7 +77,7 @@ final class SelectStorageTargetModule implements TaskModuleExecutor {
 
     private TaskModuleResult handlePreparation(TaskModuleResult result) {
         if (result.state() == TaskModuleState.FAILED
-                && context.workspace().mixedLooseRefillEnabled()
+                && context.workspace().classificationTask()
                 && preparedTarget != null
                 && preparation.safeToStop()
                 && !context.storageAutomation().hasTemporaryResources(

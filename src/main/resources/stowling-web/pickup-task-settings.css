@@ -38,6 +38,15 @@ body[data-page="tasks"] .pickup-task-module::before {
     display: none !important;
 }
 
+/* Enabled experiment marker, aligned with the card content like the template status line. */
+body[data-page="tasks"] .pickup-task-experiment-active {
+    margin: 0 var(--pickup-padding) 14px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
 .pickup-task-header {
     --pickup-padding: 20px;
     display: flex;

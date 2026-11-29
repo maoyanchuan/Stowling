@@ -121,9 +121,13 @@ def test_tight_container_approach_saves_and_stays_visible_when_debug_is_hidden(
     assert page.locator("#auto-experiments-settings").evaluate("el => el.inert")
     page.locator("#auto-task-list .pickup-task-expand").click()
     settle(page)
-    assert page.get_by_text(
+    marker = page.get_by_text(
         "生效：容器寻路内收防提前停步（classification-container-approach-tight-goal）", exact=True
-    ).is_visible()
+    )
+    assert marker.is_visible()
+    assert marker.get_attribute("role") == "status"
+    title_left = page.locator("#auto-task-list .pickup-task-title").first.bounding_box()["x"]
+    assert abs(marker.bounding_box()["x"] - title_left) <= 1
     assert page.evaluate("backend.item.tightContainerApproachEnabled") is True
     assert not page.evaluate("backend.requests.some(r => r.path.includes('/run'))")
     page.locator("#refresh-move-tasks").click()

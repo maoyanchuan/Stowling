@@ -383,7 +383,8 @@
                 body.append(elements.form);
             }
             const header = Stowling.element("div", "task-card-header");
-            const experiment = Stowling.element("p", "auto-config-note");
+            const experiment = Stowling.element("p", "pickup-task-experiment-active");
+            experiment.setAttribute("role", "status");
             experiment.hidden = true;
             const row = {button, body, status, experiment};
             if (standard) {

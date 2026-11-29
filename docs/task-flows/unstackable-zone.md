@@ -10,6 +10,11 @@
 普通识别排除和多物品绑定草稿保留，在独立分类执行时不执行。
 专属溢出保存到全局 `categoryOptions.unstackableOverflowRef`，缺省为空。
 位置可引用坐标点或容器区域，必须独立于来源及分类储存容器。
+坐标页现已将该项名称显示为“不可分类”，并提示：仅在分类任务开启实验性设置
+`classification-unified-overflow-routing`（`unifiedOverflowRoutingEnabled`）时，
+满箱或未配置的不可堆叠余物才会放行至任务级“机器人仓库 → 溢出&不可分类”；
+开关关闭时保持下文原有隔离基线，详见
+[分类统一溢出与不可分类分流（实验性）](classification-unified-overflow-routing.md)。
 
 ## 主基线
 

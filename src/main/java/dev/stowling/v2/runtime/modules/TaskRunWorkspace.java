@@ -188,6 +188,10 @@ public final class TaskRunWorkspace {
         zoneOwnedUnstackableItems.addAll(pending);
     }
 
+    public synchronized void setActiveUnstackableRemainders(Set<String> keys) {
+        activeUnstackableRemainders = Set.copyOf(keys);
+    }
+
     public synchronized boolean zoneOwnsUnstackable(String key) {
         return zoneOwnedUnstackableItems.contains(key);
     }

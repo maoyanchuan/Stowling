@@ -14,6 +14,7 @@ final class UnstackableZoneRemaindersModule implements TaskModuleExecutor {
     private final TaskExecutionContext context;
     private final CategoryZoneDefinition zone;
     private final ResourceReference source;
+    private final boolean releaseUnstored;
     private TaskModuleExecutor delegate;
 
     UnstackableZoneRemaindersModule(TaskExecutionContext context, TaskStep step) {
@@ -23,6 +24,8 @@ final class UnstackableZoneRemaindersModule implements TaskModuleExecutor {
         this.zone = ResourceReferenceSupport.categoryZone(context,
                 ResourceReferenceSupport.reference(step, ConfigValidator.CATEGORY_ZONE_REF,
                         ResourceType.CATEGORY_ZONE));
+        this.releaseUnstored = TaskModuleSupport.booleanParameter(step,
+                UnstackableZoneRouting.RELEASE_UNSTORED, false);
     }
 
     static TaskModuleExecutor create(TaskExecutionContext context, TaskStep step) {
@@ -44,14 +47,23 @@ final class UnstackableZoneRemaindersModule implements TaskModuleExecutor {
             keys.addAll(context.storageAutomation().unstackableItems(context, cache));
         }
         keys.addAll(context.storageAutomation().carriedUnstackableItems(context));
-        context.workspace().claimUnstackableRemainders(keys);
-        if (keys.stream().noneMatch(context.workspace()::activeUnstackableRemainder)) {
-            return TaskModuleResult.succeeded("本区没有剩余不可堆叠物品");
+        if (releaseUnstored) {
+            context.workspace().setActiveUnstackableRemainders(keys);
+            if (keys.isEmpty()) {
+                return TaskModuleResult.succeeded("本区没有剩余不可堆叠物品");
+            }
+        } else {
+            context.workspace().claimUnstackableRemainders(keys);
+            if (keys.stream().noneMatch(context.workspace()::activeUnstackableRemainder)) {
+                return TaskModuleResult.succeeded("本区没有剩余不可堆叠物品");
+            }
         }
         String destination = zone.categoryOptions() == null
                 ? "" : zone.categoryOptions().unstackableOverflowRef();
         if (destination.isEmpty()) {
-            return TaskModuleResult.succeeded("未配置不可堆叠溢出区，余物保留来源并隔离通用溢出");
+            return TaskModuleResult.succeeded(releaseUnstored
+                    ? "未配置不可堆叠不可分类区，余物放行至任务溢出"
+                    : "未配置不可堆叠溢出区，余物保留来源并隔离通用溢出");
         }
         var target = ResourceReference.parse(destination);
         var containers = CacheLocations.scan(context, target, Set.of(), 1_000_000, true);

@@ -66,6 +66,7 @@
             overflowEnabled: false,
             overflowDestinationRef: "",
             robotWarehouseMixedBoxes: true,
+            unifiedOverflowRoutingEnabled: false,
             remainderPolicy: {...DEFAULT_REMAINDER_POLICY},
             cleanupDestinationRef: "",
             facilities: {},
@@ -108,6 +109,8 @@
             overflowEnabled: item?.overflowEnabled === true,
             overflowDestinationRef: String(item?.overflowDestinationRef || ""),
             robotWarehouseMixedBoxes: item?.robotWarehouseMixedBoxes !== false,
+            unifiedOverflowRoutingEnabled: item?.kind === "CLASSIFICATION"
+                && item?.unifiedOverflowRoutingEnabled === true,
             remainderPolicy: remainderPolicy(item?.remainderPolicy),
             cleanupDestinationRef: item?.cleanupPolicy?.destinationRef === item?.cacheLocationRef
                 ? "" : String(item?.cleanupPolicy?.destinationRef || ""),
@@ -229,6 +232,10 @@
             && draft?.robotWarehouseMixedBoxes !== undefined) {
             errors.push("机器人仓库储存方式需为布尔值");
         }
+        if (typeof draft?.unifiedOverflowRoutingEnabled !== "boolean"
+            && draft?.unifiedOverflowRoutingEnabled !== undefined) {
+            errors.push("统一溢出与不可分类分流开关需为布尔值");
+        }
         if (draft?.overflowEnabled && !robotWarehouseLocations(resources)
                 .some(item => item.id === draft.overflowDestinationRef)) {
             errors.push("请选择有效的机器人仓库区域");
@@ -268,6 +275,8 @@
             overflowEnabled: draft.overflowEnabled === true,
             overflowDestinationRef: draft.overflowDestinationRef || "",
             robotWarehouseMixedBoxes: draft.robotWarehouseMixedBoxes !== false,
+            unifiedOverflowRoutingEnabled: draft.kind === "CLASSIFICATION"
+                && draft.unifiedOverflowRoutingEnabled === true,
             remainderPolicy: remainderPolicy(draft.remainderPolicy),
             cleanupPolicy: {...draft.facilities, destinationRef: draft.cleanupDestinationRef || null,
                 resumeMode: "RESTART"},
@@ -327,7 +336,12 @@
             errors.push("总溢出打包开关需为布尔值");
         }
         const places = cacheLocations(resources);
-        for (const [key, label] of [["unclassifiable", "不可分类"], ["overflow", "总溢出"]]) {
+        const unified = draft?.kind === "CLASSIFICATION"
+            && draft?.unifiedOverflowRoutingEnabled === true;
+        const pairs = unified
+            ? [["overflow", "溢出&不可分类"]]
+            : [["unclassifiable", "不可分类"], ["overflow", "总溢出"]];
+        for (const [key, label] of pairs) {
             if (typeof policy[`${key}Enabled`] !== "boolean") {
                 errors.push(label + "开关需为布尔值");
             }

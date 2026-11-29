@@ -102,14 +102,20 @@ public final class AutoClassifyTaskFactory {
                     )
             );
             if (definition.kind() == Kind.CLASSIFICATION) {
+                Map<String, String> unstackable = new LinkedHashMap<>();
+                unstackable.put(ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef());
+                unstackable.put(ConfigValidator.CATEGORY_ZONE_REF, area.categoryZoneRef());
+                if (Boolean.TRUE.equals(definition.unifiedOverflowRoutingEnabled())) {
+                    unstackable.put(UnstackableZoneRouting.RELEASE_UNSTORED, "true");
+                }
                 classificationSteps.add(TaskStep.action(UUID.randomUUID(),
-                        UnstackableZoneRouting.MODULE, Map.of(
-                                ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef(),
-                                ConfigValidator.CATEGORY_ZONE_REF, area.categoryZoneRef())));
+                        UnstackableZoneRouting.MODULE, unstackable));
             }
         }
         var remainders = definition.remainderPolicy();
-        if (remainders.unclassifiableEnabled()) {
+        boolean unifiedOverflow = definition.kind() == Kind.CLASSIFICATION
+                && Boolean.TRUE.equals(definition.unifiedOverflowRoutingEnabled());
+        if (remainders.unclassifiableEnabled() && !unifiedOverflow) {
             classificationSteps.add(routeRemainder(definition,
                     remainders.unclassifiableDestinationRef(),
                     ClassificationRemainderPolicy.UNCLASSIFIABLE));
@@ -158,8 +164,11 @@ public final class AutoClassifyTaskFactory {
             steps.add(robot);
         }
         if (remainders.overflowEnabled()) {
-            steps.add(routeRemainder(definition, remainders.overflowDestinationRef(),
-                    ClassificationRemainderPolicy.OVERFLOW));
+            String kind = definition.kind() == Kind.CLASSIFICATION
+                    && Boolean.TRUE.equals(definition.unifiedOverflowRoutingEnabled())
+                    ? ClassificationRemainderPolicy.OVERFLOW_AND_UNCLASSIFIABLE
+                    : ClassificationRemainderPolicy.OVERFLOW;
+            steps.add(routeRemainder(definition, remainders.overflowDestinationRef(), kind));
         }
         return List.copyOf(steps);
     }

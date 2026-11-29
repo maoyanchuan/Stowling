@@ -216,11 +216,14 @@
   通用识别规则、多物品绑定在此模式中整体隐藏并退出焦点，保留全局与组内草稿。
   此模式下首次创建独立草稿时，通用识别方式草稿使用标识物默认值，专属溢出仍由全局管理。
   全区执行隔离与专属溢出已并入独立分类主基线。
-- 全局模式下展开“不可堆叠溢出区”，引用真实坐标点或容器区域，
+- 全局模式下展开“不可分类”（原“不可堆叠溢出区”），引用真实坐标点或容器区域，
   保存到 `categoryOptions.unstackableOverflowRef`，缺省为空；切换模式保留原位置。
+  选项说明明确提示：满箱或未设置时将余物放行至任务级溢出，须在分类任务的“实验性设置”中
+  启用 `classification-unified-overflow-routing`；未启用时余物仍保留来源并隔离通用溢出。
 - 独立分类固定执行整区识别与本区专属余物处理，旧 `unstackableZoneRoutingEnabled`
   统一迁移并移除，不再提供实验入口或徽标。
-- 大类与专属溢出的完整约定见 `docs/task-flows/unstackable-zone.md`，状态已并入主流程。
+- 大类与专属溢出的完整约定见 `docs/task-flows/unstackable-zone.md`，状态已并入主流程；
+  实验性放行约定见 `docs/task-flows/classification-unified-overflow-routing.md`。
 
 ### 分类标记与多物品绑定（已接入 Mod）
 
@@ -318,6 +321,12 @@
 实验入口及卡片生效标识，旧配置统一迁移；没有实验项时即使开启调试显示也不显示空菜单。
 完整执行约定见 `docs/task-flows/classification-container-approach.md`、
 `docs/task-flows/classification-mixed-loose-refill.md` 与 `docs/task-flows/classification.md`。
+独立分类现新增实验性开关“统一溢出与不可分类分流”（`unifiedOverflowRoutingEnabled`，
+标识 `classification-unified-overflow-routing`，默认关闭，位于底部标准“实验性设置”子菜单，
+仅调试显示开启时展示；开启后卡片常驻显示生效提示与标识）。开启该实验后，分类任务移除任务级
+“不可分类”，将“机器人仓库”与“溢出&不可分类”并列平级按执行顺序排列，“溢出&不可分类”内仅保留
+存放位置与“先打包”开关；关闭时保持既有主流程与原“溢出处理”界面，详见
+`docs/task-flows/classification-unified-overflow-routing.md`。
 标准模板仅用明确标注的实验性选项示例演示菜单，不再将同类多盒合批展示为实验功能。
 
 “分类”任务主设置提供“空盒仓库”开关与独立展开箭头，启用后选择坐标点或容器区域。

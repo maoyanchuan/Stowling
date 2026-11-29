@@ -344,7 +344,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     @Override
     public TaskModuleExecutor routeClassificationRemainders(TaskExecutionContext context,
             ResourceReference cache, ResourceReference destination, String kind, boolean pack) {
-        if (pack && !Set.of("OVERFLOW", "UNCLASSIFIABLE").contains(kind)) {
+        if (pack && !Set.of("OVERFLOW", "UNCLASSIFIABLE",
+                dev.stowling.v2.model.ClassificationRemainderPolicy
+                        .OVERFLOW_AND_UNCLASSIFIABLE).contains(kind)) {
             throw new IllegalArgumentException("打包实验仅适用于总溢出");
         }
         return new Overflow(context, cache, pack, destination, kind);
@@ -4295,7 +4297,13 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     routes.put(key, targets);
                     continue;
                 }
-                if (targets.isEmpty() || source != null && targets.stream()
+                boolean unifiedOverflow = dev.stowling.v2.model.ClassificationRemainderPolicy
+                        .OVERFLOW_AND_UNCLASSIFIABLE.equals(remainderKind);
+                if (targets.isEmpty()) {
+                    if (unifiedOverflow) routes.put(key, targets);
+                    continue;
+                }
+                if (source != null && targets.stream()
                         .anyMatch(target -> sameContainer(source, target))) continue;
                 routes.put(key, targets);
                 for (ContainerTarget target : targets) {
@@ -4317,7 +4325,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                             .collect(java.util.stream.Collectors.toUnmodifiableSet());
                 } else {
                     eligibleItems = dev.stowling.automation.ClassificationRemainderPlan.select(
-                            routes, "UNCLASSIFIABLE".equals(remainderKind),
+                            routes, remainderKind,
                             (target, key) -> storageIsFull(target, key,
                                     candidates.get(key).getMaxStackSize()));
                 }
@@ -4457,10 +4465,14 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         String completionMessage() {
             if (skipMessage != null) return skipMessage;
             if (remainderKind != null) {
+                boolean unified = dev.stowling.v2.model.ClassificationRemainderPolicy
+                        .OVERFLOW_AND_UNCLASSIFIABLE.equals(remainderKind);
                 String label = "UNCLASSIFIABLE".equals(remainderKind) ? "不可分类"
-                        : dev.stowling.v2.model.UnstackableZoneRouting.KIND.equals(remainderKind)
-                                ? "不可堆叠区域专属溢出" : "溢出";
-                if (boxedOnly) return "总溢出打包存放结束";
+                        : unified ? "溢出&不可分类"
+                                : dev.stowling.v2.model.UnstackableZoneRouting.KIND
+                                        .equals(remainderKind)
+                                        ? "不可堆叠区域专属溢出" : "溢出";
+                if (boxedOnly) return unified ? "溢出&不可分类打包存放结束" : "总溢出打包存放结束";
                 return label + "物品存放结束，未能存入的物品保留在物品来源";
             }
             if (boxedOnly) return storedOrdinary ? "储存区溢出物品已装盒存入机器人仓库"

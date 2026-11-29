@@ -1127,6 +1127,25 @@
                                             </div>
                                             <div id="auto-experiments-body"
                                                  class="auto-phase-body" hidden>
+                                                <label class="move-field"
+                                                       for="auto-unified-overflow-routing"
+                                                       hidden inert>
+                                                    <span class="settings-copy">
+                                                        <strong>统一溢出与不可分类分流</strong>
+                                                        <small id="auto-unified-overflow-routing-help"
+                                                               class="settings-description">
+                                                            移除任务级“不可分类”，将“机器人仓库”与“溢出&amp;不可分类”平级排列；
+                                                            不可堆叠区的“不可分类”满箱或未设置时放行余物至此流程
+                                                            （机器人仓库仅收已匹配满箱物品，不可分类直接进溢出&amp;不可分类）。
+                                                            默认关闭，等待游戏验证。
+                                                        </small>
+                                                    </span>
+                                                    <input id="auto-unified-overflow-routing"
+                                                           class="settings-switch"
+                                                           type="checkbox" role="switch"
+                                                           aria-describedby=
+                                                               "auto-unified-overflow-routing-help">
+                                                </label>
                                                 <section class="auto-config-section
                                                                 auto-cache-submenu"
                                                          aria-labelledby="auto-packing-title">

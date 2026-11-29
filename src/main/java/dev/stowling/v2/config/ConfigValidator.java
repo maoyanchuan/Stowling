@@ -835,8 +835,11 @@ public final class ConfigValidator {
                 }
             }
             case dev.stowling.v2.model.UnstackableZoneRouting.MODULE -> {
-                requireParameters(step, Set.of(CACHE_LOCATION_REF, CATEGORY_ZONE_REF),
+                requireParameters(step, Set.of(CACHE_LOCATION_REF, CATEGORY_ZONE_REF,
+                                dev.stowling.v2.model.UnstackableZoneRouting.RELEASE_UNSTORED),
                         Set.of(CACHE_LOCATION_REF, CATEGORY_ZONE_REF));
+                requireOptionalBoolean(step,
+                        dev.stowling.v2.model.UnstackableZoneRouting.RELEASE_UNSTORED);
                 requireSpatialReference(step.parameters().get(CACHE_LOCATION_REF),
                         coordinates, regions);
                 requireCategoryZoneReference(step, categoryZones);
@@ -849,7 +852,9 @@ public final class ConfigValidator {
                 requireSpatialReference(step.parameters().get(CACHE_LOCATION_REF),
                         coordinates, regions);
                 requireSpatialReference(step.parameters().get(TARGET_REF), coordinates, regions);
-                if (!Set.of("UNCLASSIFIABLE", "OVERFLOW").contains(
+                if (!Set.of("UNCLASSIFIABLE", "OVERFLOW",
+                        dev.stowling.v2.model.ClassificationRemainderPolicy
+                                .OVERFLOW_AND_UNCLASSIFIABLE).contains(
                         step.parameters().get("remainderKind"))) {
                     throw new V2ValidationException("请选择不可分类或溢出物品");
                 }

@@ -41,8 +41,10 @@ public record TaskCleanupRouting(boolean legacyOverflowEnabled,
                             step.parameters().getOrDefault("mixedBoxes", "true"));
                 }
             } else if (ClassificationRemainderPolicy.MODULE.equals(step.moduleId())
-                    && ClassificationRemainderPolicy.OVERFLOW.equals(
-                            step.parameters().get(ClassificationRemainderPolicy.KIND))) {
+                    && (ClassificationRemainderPolicy.OVERFLOW.equals(
+                            step.parameters().get(ClassificationRemainderPolicy.KIND))
+                        || ClassificationRemainderPolicy.OVERFLOW_AND_UNCLASSIFIABLE.equals(
+                            step.parameters().get(ClassificationRemainderPolicy.KIND)))) {
                 parameters.put(OVERFLOW_DESTINATION,
                         step.parameters().get(ConfigValidator.TARGET_REF));
                 parameters.put(ClassificationRemainderPolicy.OVERFLOW_PACKING_ENABLED,

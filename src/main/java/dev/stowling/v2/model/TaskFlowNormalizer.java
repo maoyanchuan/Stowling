@@ -65,7 +65,8 @@ public final class TaskFlowNormalizer {
                     definition.cachePolicy(), definition.kind(), definition.followUpTaskRef(),
                     definition.detectionIntervalSeconds(), definition.followUpDelaySeconds(),
                     definition.followUpEnabled(), definition.remainderPolicy(),
-                    definition.robotWarehouseMixedBoxes());
+                    definition.robotWarehouseMixedBoxes(),
+                    definition.unifiedOverflowRoutingEnabled());
             definitions.add(updated);
             migrated.put(updated.classificationTaskId(), updated);
         }
@@ -338,10 +339,11 @@ public final class TaskFlowNormalizer {
     }
 
     private static boolean isClassificationOverflow(TaskStep step) {
-        return ConfigValidator.ROBOT_WAREHOUSE.equals(step.moduleId())
-                || ClassificationRemainderPolicy.MODULE.equals(step.moduleId())
-                && ClassificationRemainderPolicy.OVERFLOW.equals(
-                        step.parameters().get(ClassificationRemainderPolicy.KIND));
+        if (ConfigValidator.ROBOT_WAREHOUSE.equals(step.moduleId())) return true;
+        if (!ClassificationRemainderPolicy.MODULE.equals(step.moduleId())) return false;
+        String kind = step.parameters().get(ClassificationRemainderPolicy.KIND);
+        return ClassificationRemainderPolicy.OVERFLOW.equals(kind)
+                || ClassificationRemainderPolicy.OVERFLOW_AND_UNCLASSIFIABLE.equals(kind);
     }
 
     private static boolean hasTaskRecognitionOverrides(List<TaskStep> steps) {

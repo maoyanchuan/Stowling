@@ -3,6 +3,15 @@
 记录日期：2026 年 11 月 25 日。
 流程标识：`classification-baseline`。适用范围：独立分类任务的一轮执行。
 
+## 实验性改动：统一溢出与不可分类分流
+
+- 标识：`classification-unified-overflow-routing`；状态：**待验证**。
+- 开关字段：`unifiedOverflowRoutingEnabled`（默认 `false`），仅独立分类任务生效；
+  关闭时完全保持本文主基线及原有“溢出处理”界面，普通任务、拾取任务与旧组合任务不接入。
+- 作用阶段：不可堆叠区余物放行、任务级机器人仓库与“溢出&不可分类”的分流与 UI 平级布局。
+- 完整差异、顺序、输入输出、失败与收尾约定见
+  [分类统一溢出与不可分类分流（实验性）](classification-unified-overflow-routing.md)。
+
 ## 已并入主流程：混合储存拆盒补散货与异常跳过
 
 - 标识：`classification-mixed-loose-refill`；状态：**已并入主流程**。

@@ -1935,7 +1935,7 @@
     function populateUnstackableOverflow(context, saved) {
         const control = context.selects.find(item => item.key === "unstackableOverflowRef");
         const empty = control.menu.firstElementChild.cloneNode(true);
-        control.select.replaceChildren(new Option("不设置，余物保留来源", ""));
+        control.select.replaceChildren(new Option("不设置", ""));
         control.menu.replaceChildren(empty);
         const resources = coordinates.filter(item => item.saved
             && ["point", "region"].includes(item.kind));

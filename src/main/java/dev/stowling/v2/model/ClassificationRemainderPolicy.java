@@ -8,6 +8,7 @@ public record ClassificationRemainderPolicy(boolean unclassifiableEnabled,
     public static final String KIND = "remainderKind";
     public static final String UNCLASSIFIABLE = "UNCLASSIFIABLE";
     public static final String OVERFLOW = "OVERFLOW";
+    public static final String OVERFLOW_AND_UNCLASSIFIABLE = "OVERFLOW_AND_UNCLASSIFIABLE";
     public static final String TOTAL_OVERFLOW_FOLLOWS = "totalOverflowFollows";
     public static final String OVERFLOW_PACKING_ENABLED = "overflowPackingEnabled";
     public static final ClassificationRemainderPolicy DEFAULT =

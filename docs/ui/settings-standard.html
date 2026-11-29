@@ -5572,25 +5572,35 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
 
     /** @param {object} folder @returns {void} */
     function renderFolder(folder) {
+        const items = coordinates.filter(value => value.folderId === folder.id);
         const section = document.createElement("section");
         section.className = "coordinate-folder";
         section.dataset.collapsed = String(folder.collapsed);
+        section.dataset.hasActive = String(items.some(value => value.id === state.selectedId));
         const header = document.createElement("button");
         header.type = "button";
         header.className = "coordinate-folder-header";
         header.setAttribute("aria-expanded", String(!folder.collapsed));
+        header.innerHTML = `<svg class="coordinate-folder-chevron" aria-hidden="true" width="14" height="14"
+                viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+            <svg class="coordinate-folder-icon" aria-hidden="true" width="15" height="15"
+                viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h3.6a2 2 0 0 1 1.56.75l1.08 1.35A2 2 0 0 0 14.3 6.85h3.2A2.5 2.5 0 0 1 20 9.35v8.15A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5Z"/>
+            </svg>`;
         const title = document.createElement("strong");
         title.textContent = folder.name;
         const count = document.createElement("span");
         count.className = "coordinate-folder-count";
-        count.textContent = `${coordinates.filter(value => value.folderId === folder.id).length}`;
+        count.textContent = `${items.length}`;
         header.append(title, count);
         header.addEventListener("click", () => {
             folder.collapsed = !folder.collapsed;
             section.dataset.collapsed = String(folder.collapsed);
             header.setAttribute("aria-expanded", String(!folder.collapsed));
             children.dataset.collapsed = String(folder.collapsed);
-            children.inert = folder.collapsed;
+            body.inert = folder.collapsed;
         });
         header.addEventListener("dragover", event => {
             if (!draggedId) return;
@@ -5619,10 +5629,14 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             render();
         });
 
+        const body = document.createElement("div");
+        body.className = "coordinate-folder-body";
+        body.inert = folder.collapsed;
+        const clip = document.createElement("div");
+        clip.className = "coordinate-folder-body-clip";
         const children = document.createElement("div");
         children.className = "coordinate-folder-children";
         children.dataset.collapsed = String(folder.collapsed);
-        children.inert = folder.collapsed;
         section.addEventListener("dragover", event => {
             if (!draggedId || event.target.closest(".coordinate-folder-header")
                     || event.target.closest(".coordinate-item")) return;
@@ -5648,9 +5662,16 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             setStatus(`已移入文件夹“${folder.name}”。`, "success");
             render();
         });
-        coordinates.filter(value => value.folderId === folder.id)
-            .forEach(coordinate => renderItem(coordinate, children));
-        section.append(header, children);
+        items.forEach(coordinate => renderItem(coordinate, children));
+        if (!items.length) {
+            const empty = document.createElement("div");
+            empty.className = "coordinate-folder-empty";
+            empty.textContent = "空文件夹，可拖入位置";
+            children.append(empty);
+        }
+        clip.append(children);
+        body.append(clip);
+        section.append(header, body);
         nodes.list.append(section);
     }
 

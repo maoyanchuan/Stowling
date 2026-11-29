@@ -37,6 +37,39 @@ import org.junit.jupiter.api.io.TempDir;
 
 class V2ControlServiceImplTest {
     @Test
+    void categoryZoneDeletionNamesTheEditableTaskUntilItsTargetChanges() {
+        var service = service();
+        String cache = "coordinate:" + createPoint(service, "缓存").id();
+        var bindings = List.of(new CategoryBindingRequest(10, 64, 0, 10, 64, 0,
+                11, 64, 0, 11, 64, 0, "DIRECT_BLOCK_ID", List.of(), List.of()));
+        var oldZone = service.createCategoryZone(new CategoryZoneRequest("旧区", bindings))
+                .categoryZones().getFirst();
+        var newBindings = List.of(new CategoryBindingRequest(20, 64, 0, 20, 64, 0,
+                21, 64, 0, 21, 64, 0, "DIRECT_BLOCK_ID", List.of(), List.of()));
+        var newZone = service.createCategoryZone(new CategoryZoneRequest("新区", newBindings))
+                .categoryZones().getLast();
+        var detection = new AutoClassifyDetectionRequest(cache, 8);
+        var task = service.createAutoClassifyTask(new AutoClassifyTaskRequest(
+                "自动整理", false, true, true, detection, cache,
+                List.of(new AutoClassifyAreaRequest("category-zone:" + oldZone.id())),
+                TaskPriority.NORMAL));
+
+        var error = assertThrows(V2ValidationException.class, () -> service.deleteCategoryZone(
+                oldZone.id(), new RevisionRequest(task.revision())));
+        assertTrue(error.getMessage().contains("旧区"));
+        assertTrue(error.getMessage().contains("自动整理 → 目标分类区"));
+
+        var edited = service.updateAutoClassifyTask(task.item().id(),
+                new AutoClassifyTaskUpdateRequest(task.revision(), "自动整理", false, true, true,
+                        detection, cache,
+                        List.of(new AutoClassifyAreaRequest("category-zone:" + newZone.id())),
+                        TaskPriority.NORMAL));
+        var result = service.deleteCategoryZone(oldZone.id(),
+                new RevisionRequest(edited.revision()));
+        assertEquals(List.of(newZone), result.categoryZones());
+    }
+
+    @Test
     void classificationResponsesAndEditsUseTheBaselineWithoutRetiredExecutionSwitches() {
         Path path = directory.resolve("classification-mainline.json");
         var store = new ConfigStore(path);

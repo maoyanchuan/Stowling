@@ -725,19 +725,27 @@ public final class V2ControlServiceImpl implements V2ControlService {
     ) {
         V2ConfigSnapshot current = configs.read();
         requireRevision(current, request.revision());
-        requireCategoryZone(current.config(), id);
+        CategoryZoneDefinition zone = requireCategoryZone(current.config(), id);
         ResourceReference reference = ResourceReference.of(
                 ResourceType.CATEGORY_ZONE,
                 id
         );
+        Map<UUID, String> selectedTargets = new LinkedHashMap<>();
+        for (AutoClassifyDefinition task : current.config().autoClassifyTasks()) {
+            if (task.classificationAreas().stream()
+                    .anyMatch(area -> reference.encode().equals(area.categoryZoneRef()))) {
+                selectedTargets.put(task.classificationTaskId(), task.name() + " → 目标分类区");
+            }
+        }
         List<String> references = current.config().tasks().stream()
                 .filter(task -> TaskFlowNormalizer.references(task, reference))
-                .map(TaskDefinition::name)
+                .map(task -> selectedTargets.getOrDefault(task.id(), task.name()))
                 .toList();
         if (!references.isEmpty()) {
             throw new V2ValidationException(
-                    "category zone is used by tasks: "
-                            + String.join(", ", references)
+                    "分类区“" + zone.name() + "”仍被引用。请到任务页打开"
+                            + String.join("、", references)
+                            + "，移除或更换该分类区并保存，再回来删除。"
             );
         }
         return categoryZoneResponse(saveSpatialConfig(
@@ -748,7 +756,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         current.config().tasks(),
                         current.config().regions(),
                         current.config().categoryZones().stream()
-                                .filter(zone -> !zone.id().equals(id))
+                                .filter(item -> !item.id().equals(id))
                                 .toList(),
                         current.config().triggers(),
                         current.config().taskFolders(),

@@ -349,7 +349,7 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
         previousMemory = needsInventory ? world.memoryStamp(selected) : null;
         inspecting = true;
         return handleInspection(inspections().startInspection(selected,
-                context.workspace().tightContainerApproachEnabled()));
+                context.workspace().classificationTask()));
     }
 
     private ContainerInspectionPort inspections() {

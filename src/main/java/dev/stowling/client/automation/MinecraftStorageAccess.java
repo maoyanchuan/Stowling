@@ -152,7 +152,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
     }
 
     private MinecraftContainerVisit newVisit() {
-        boolean tightApproach = context.workspace().tightContainerApproachEnabled();
+        boolean tightApproach = context.workspace().classificationTask();
         if (session != null) {
             return new MinecraftContainerVisit(minecraft, context.navigation(), target,
                     inspect ? session.hand() : new MinecraftContainerOpenHand(minecraft),

@@ -1043,25 +1043,23 @@ def test_merged_continuous_access_is_removed_from_drafts_and_payloads(
 
 
 @pytest.mark.parametrize("kind", ["CLASSIFICATION", "PICKUP", "COMBINED"])
-@pytest.mark.parametrize("enabled", [False, True])
-def test_tight_container_approach_defaults_off_and_is_scoped_to_classification(
-    kind: str, enabled: bool,
+@pytest.mark.parametrize("legacy", [False, True, None])
+def test_merged_tight_container_approach_is_removed_from_drafts_and_payloads(
+    kind: str, legacy: bool | None,
 ) -> None:
     result = _run("""(() => {
         const model = window.StowlingAutoClassifyTaskModel;
-        const fresh = model.newDraft(KIND);
-        const restored = model.draftFromTask({kind: KIND, cacheLocationRef: "region:source",
+        const draft = model.draftFromTask({kind: KIND, cacheLocationRef: "region:source",
             detection: {coordinateRef: "coordinate:point"},
             collectionEnabled: KIND !== "CLASSIFICATION", classificationEnabled: KIND !== "PICKUP",
             collectionPriority: "NORMAL",
             classificationAreas: [{categoryZoneRef: "category-zone:zone"}],
-            tightContainerApproachEnabled: ENABLED});
-        const saved = model.payload({...restored, tightContainerApproachEnabled: ENABLED},
+            tightContainerApproachEnabled: LEGACY});
+        const saved = model.payload({...draft, tightContainerApproachEnabled: LEGACY},
             {coordinates: [{id: "point"}], regions: [{id: "source"}],
                 categoryZones: [{id: "zone"}]});
-        return [fresh.tightContainerApproachEnabled, restored.tightContainerApproachEnabled,
-            saved.tightContainerApproachEnabled];
-    })()""".replace("KIND", json.dumps(kind)).replace("ENABLED", json.dumps(enabled)))
-    expected = kind == "CLASSIFICATION" and enabled
-    assert result == [False, expected, expected]
+        return [model.newDraft(KIND), draft, saved].map(value =>
+            Object.hasOwn(value, "tightContainerApproachEnabled"));
+    })()""".replace("KIND", json.dumps(kind)).replace("LEGACY", json.dumps(legacy)))
+    assert result == [False, False, False]
 

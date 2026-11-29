@@ -29,8 +29,8 @@ def test_standing_range_baseline_has_no_switch_badge_or_empty_experiment_menu(
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").is_visible() is shown
-        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert") is (not shown)
+        assert page.locator("#auto-experiments-settings").is_hidden()
+        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert")
         assert page.locator("#auto-standing-range").count() == 0
         assert page.locator("#auto-standing-range-active").count() == 0
         assert "classification-standing-range" not in page.locator("#auto-task-list").inner_text()
@@ -48,7 +48,7 @@ def test_merged_standing_has_no_experimental_controls_or_badges(classification_p
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").is_visible() is shown
+        assert page.locator("#auto-experiments-settings").is_hidden()
         assert page.locator("#auto-standing-subregions").count() == 0
         assert page.locator("#auto-standing-active").count() == 0
 
@@ -70,8 +70,8 @@ def test_continuous_access_baseline_has_no_switch_badge_or_empty_menu(
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").is_visible() is shown
-        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert") is (not shown)
+        assert page.locator("#auto-experiments-settings").is_hidden()
+        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert")
         assert page.locator("#auto-continuous-container-access").count() == 0
         assert "classification-continuous-container-access" not in page.locator(
             "#auto-task-list"
@@ -89,58 +89,37 @@ def test_continuous_access_baseline_has_no_switch_badge_or_empty_menu(
 
 
 @pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-def test_tight_container_approach_saves_and_stays_visible_when_debug_is_hidden(
-    classification_page: Any, theme: str, width: int,
+@pytest.mark.parametrize("legacy", [False, True, None])
+def test_tight_container_approach_baseline_has_no_switch_badge_or_empty_menu(
+    classification_page: Any, theme: str, width: int, legacy: bool | None,
 ) -> None:
     page = classification_page
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    open_settings(page)
-    toggle = page.locator("#auto-tight-container-approach")
-    assert toggle.is_hidden()
-    page.evaluate("""() => {
-        window.StowlingTaskDebugMode = {enabled: () => true};
-        document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
-    }""")
-    assert page.locator("#auto-experiments-toggle").get_attribute("aria-expanded") == "false"
-    page.locator("#auto-experiments-toggle").click()
-    settle(page)
-    assert not toggle.is_checked()
-    bounds = toggle.bounding_box()
-    assert bounds is not None and (bounds["width"], bounds["height"]) == (56, 32)
-    toggle.press("Space")
-    page.wait_for_function("backend.item.tightContainerApproachEnabled === true")
-    assert not page.locator("#auto-task-list .pickup-task-header").get_by_role(
-        "switch"
-    ).is_checked()
-    page.evaluate("""() => {
-        window.StowlingTaskDebugMode = {enabled: () => false};
-        document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
-    }""")
-    assert toggle.is_hidden()
-    assert page.locator("#auto-experiments-settings").evaluate("el => el.inert")
-    page.locator("#auto-task-list .pickup-task-expand").click()
-    settle(page)
-    marker = page.get_by_text(
-        "生效：容器寻路内收防提前停步（classification-container-approach-tight-goal）", exact=True
-    )
-    assert marker.is_visible()
-    assert marker.get_attribute("role") == "status"
-    title_left = page.locator("#auto-task-list .pickup-task-title").first.bounding_box()["x"]
-    assert abs(marker.bounding_box()["x"] - title_left) <= 1
-    assert page.evaluate("backend.item.tightContainerApproachEnabled") is True
-    assert not page.evaluate("backend.requests.some(r => r.path.includes('/run'))")
+    page.evaluate("legacy => backend.item.tightContainerApproachEnabled = legacy", legacy)
     page.locator("#refresh-move-tasks").click()
     page.wait_for_function("!document.querySelector('#refresh-move-tasks').disabled")
     open_settings(page)
-    page.evaluate("""() => {
-        window.StowlingTaskDebugMode = {enabled: () => true};
-        document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
-    }""")
-    if page.locator("#auto-experiments-toggle").get_attribute("aria-expanded") == "false":
-        page.locator("#auto-experiments-toggle").click()
-    settle(page)
-    assert toggle.is_checked()
+    for shown in [True, False]:
+        page.evaluate("""shown => {
+            window.StowlingTaskDebugMode = {enabled: () => shown};
+            document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
+        }""", shown)
+        assert page.locator("#auto-experiments-settings").is_hidden()
+        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert")
+        assert page.locator("#auto-tight-container-approach").count() == 0
+        assert "classification-container-approach-tight-goal" not in page.locator(
+            "#auto-task-list"
+        ).inner_text()
+    row = page.locator(".move-field:has(#auto-cache-location)")
+    row.locator(".task-select-trigger").click()
+    page.get_by_role("option", name="区域 · 备用缓存", exact=True).click()
+    page.wait_for_function("backend.item.cacheLocationRef === 'region:reserve'")
+    assert page.evaluate("""backend.requests.filter(r => r.method === 'PUT').every(
+        r => !Object.hasOwn(r.body, 'tightContainerApproachEnabled'))""")
+    assert not page.locator("#auto-task-list .pickup-task-header").get_by_role(
+        "switch"
+    ).is_checked()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
@@ -296,7 +275,7 @@ def test_total_overflow_packing_is_regular_and_keeps_saved_values(
         window.StowlingTaskDebugMode = {enabled: () => true};
         document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
     }""")
-    assert menu.is_visible() and not menu.evaluate("node => node.inert")
+    assert menu.is_hidden() and menu.evaluate("node => node.inert")
     page.locator("#auto-overflow-toggle").press("Space")
     settle(page)
     assert toggle.is_hidden() and toggle.is_disabled()

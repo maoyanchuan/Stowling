@@ -19,7 +19,6 @@ import java.util.UUID;
 
 public final class TaskRunWorkspace {
     private boolean classificationTask;
-    private boolean tightContainerApproachEnabled;
     private boolean classificationDeliveryActive;
 
     private Set<String> classificationDemand = Set.of();
@@ -29,14 +28,6 @@ public final class TaskRunWorkspace {
     /** Identifies an independent classification run, never a persisted execution switch. */
     public synchronized void configureClassificationTask(boolean classification) {
         classificationTask = classification;
-    }
-
-    public synchronized void configureTightContainerApproach(boolean enabled) {
-        tightContainerApproachEnabled = classificationTask && enabled;
-    }
-
-    public synchronized boolean tightContainerApproachEnabled() {
-        return classificationTask && tightContainerApproachEnabled;
     }
 
     public synchronized boolean classificationTask() {

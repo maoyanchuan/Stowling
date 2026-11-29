@@ -302,12 +302,11 @@
 任务页“已保存任务”标题右侧的“调试模式”是显示偏好，只控制有实验项任务的底部菜单。
 独立分类已将同类多盒合批、按来源物品处理不满盒缓存、分类箱满后继续其他交付并入主基线，
 删除这三项实验开关及执行字段；分类取料与交付顺序、空盒收尾复用库存两个实验已废弃。
-分类页面不再提供上述五项控制、提示和徽标；独立分类新增待验证调试开关“容器寻路内收防提前停步”
-（`tightContainerApproachEnabled`，默认关闭，标识 `classification-container-approach-tight-goal`），
-放在分类任务底部的“实验性设置”子菜单中，默认收起，仅页面开启调试显示时可见，
-收起或隐藏不重置保存值，开启后任务卡片仍展示生效状态与改动标识；
-完整执行约定见 `docs/task-flows/classification-container-approach.md`。
-旧配置与已保存步骤统一迁移，完整执行约定见 `docs/task-flows/classification.md`。
+分类页面不再提供上述五项控制、提示和徽标；“容器寻路内收防提前停步”已按用户确认并入
+独立分类主基线，删除 `tightContainerApproachEnabled`、实验入口及卡片生效标识，
+旧配置统一迁移；没有实验项时即使开启调试显示也不显示空菜单。
+完整执行约定见 `docs/task-flows/classification-container-approach.md` 与
+`docs/task-flows/classification.md`。
 标准模板仅用明确标注的实验性选项示例演示菜单，不再将同类多盒合批展示为实验功能。
 
 “分类”任务主设置提供“空盒仓库”开关与独立展开箭头，启用后选择坐标点或容器区域。

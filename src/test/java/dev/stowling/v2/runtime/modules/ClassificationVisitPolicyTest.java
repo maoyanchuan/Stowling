@@ -30,17 +30,9 @@ class ClassificationVisitPolicyTest {
     }
 
     @Test
-    void tightContainerApproachSwitchIsDefaultOffAndScopedToIndependentClassificationOnly() {
+    void tightContainerApproachBaselineIsScopedToIndependentClassificationOnly() {
         var ordinary = workspace(false);
-        ordinary.configureTightContainerApproach(true);
-        assertFalse(ordinary.tightContainerApproachEnabled());
-
-        var defaultClassification = workspace(true);
-        assertFalse(defaultClassification.tightContainerApproachEnabled());
-
-        var enabledClassification = workspace(true);
-        enabledClassification.configureTightContainerApproach(true);
-        assertTrue(enabledClassification.tightContainerApproachEnabled());
+        var classification = workspace(true);
 
         var observed = new java.util.ArrayList<Boolean>();
         dev.stowling.automation.NavigationPort navigation = new dev.stowling.automation.NavigationPort() {
@@ -66,7 +58,7 @@ class ClassificationVisitPolicyTest {
             public void cancel() {
             }
         };
-        for (var ws : List.of(ordinary, defaultClassification, enabledClassification)) {
+        for (var ws : List.of(ordinary, classification)) {
             var inventory = new PlayerInventoryManager(() -> java.util.Optional.of(
                     new dev.stowling.automation.PlayerInventorySnapshot(Map.of())));
             inventory.initialize(new dev.stowling.automation.PlayerInventorySnapshot(Map.of()));
@@ -87,7 +79,7 @@ class ClassificationVisitPolicyTest {
             assertEquals(TaskModuleState.RUNNING,
                     new MoveToCoordinateModule(ctx, move).start().state());
         }
-        assertEquals(List.of(false, false, true), observed);
+        assertEquals(List.of(false, true), observed);
     }
 
     @Test

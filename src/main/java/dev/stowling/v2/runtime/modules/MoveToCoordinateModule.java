@@ -152,7 +152,7 @@ final class MoveToCoordinateModule implements TaskModuleExecutor {
         targetName = container.type();
         approach = new ContainerApproach(context.navigation(), container.standingArea(),
                 container.entrances(), true, false, container.classificationStanding(),
-                context.workspace().tightContainerApproachEnabled());
+                context.workspace().classificationTask());
     }
 
     private static int manualCoordinate(TaskStep step, String key) {

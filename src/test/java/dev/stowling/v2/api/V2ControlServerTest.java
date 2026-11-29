@@ -192,7 +192,6 @@ class V2ControlServerTest {
             var task = new JsonObject();
             task.addProperty("name", "Equipment sorting");
             task.addProperty("kind", "CLASSIFICATION");
-            task.addProperty("tightContainerApproachEnabled", true);
             task.addProperty("cacheLocationRef", "region:" + source.id());
             task.addProperty("collectionPriority", "NORMAL");
             task.add("classificationAreas", JsonParser.parseString(
@@ -207,7 +206,7 @@ class V2ControlServerTest {
             assertFalse(item.has("foodPauseResumeEnabled"));
             assertFalse(item.has("continuousContainerAccessEnabled"));
             assertFalse(item.has("standingRangeEnabled"));
-            assertTrue(item.get("tightContainerApproachEnabled").getAsBoolean());
+            assertFalse(item.has("tightContainerApproachEnabled"));
             var patch = new JsonObject();
             patch.add("revision", object(saved).get("revision"));
             patch.addProperty("name", "Renamed classification");
@@ -218,15 +217,11 @@ class V2ControlServerTest {
             assertEquals(200, updated.statusCode());
             assertFalse(object(updated).getAsJsonObject("item")
                     .has("continuousContainerAccessEnabled"));
-            assertTrue(object(updated).getAsJsonObject("item")
-                    .get("tightContainerApproachEnabled").getAsBoolean());
-            task.addProperty("tightContainerApproachEnabled", "true");
-            assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
-                    task.toString(), true).statusCode());
-            task.remove("tightContainerApproachEnabled");
+            assertFalse(object(updated).getAsJsonObject("item")
+                    .has("tightContainerApproachEnabled"));
             for (boolean retired : List.of(false, true)) {
                 for (String field : List.of("continuousContainerAccessEnabled",
-                        "standingRangeEnabled")) {
+                        "standingRangeEnabled", "tightContainerApproachEnabled")) {
                     task.addProperty(field, retired);
                     assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
                             task.toString(), true).statusCode());

@@ -38,7 +38,7 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
         this.context = context;
         this.supply = supply;
         visit = new MinecraftContainerVisit(minecraft, context.navigation(), supply, true,
-                context.workspace().tightContainerApproachEnabled());
+                context.workspace().classificationTask());
     }
 
     ItemStack box() {
@@ -63,7 +63,7 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
             if (result.state() == TaskModuleState.FAILED) {
                 if (!sent) return finish(false, result.message());
                 visit = new MinecraftContainerVisit(minecraft, context.navigation(), supply, true,
-                context.workspace().tightContainerApproachEnabled());
+                context.workspace().classificationTask());
                 return TaskModuleResult.waiting("空盒交换已发送，等待重新读取供应箱确认");
             }
             if (result.state() != TaskModuleState.SUCCEEDED) return result;
@@ -88,7 +88,7 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
         if (!reread) {
             minecraft.player.closeContainer();
             visit = new MinecraftContainerVisit(minecraft, context.navigation(), supply, true,
-                context.workspace().tightContainerApproachEnabled());
+                context.workspace().classificationTask());
             opened = false;
             reread = true;
             settle = 0;

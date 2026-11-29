@@ -84,7 +84,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         return handle(isCollectedCacheDeposit()
                 ? context.containerTransfers().startCollectedCacheDeposit(target, requested)
                 : context.containerTransfers().startDeposit(target, requested,
-                        context.workspace().tightContainerApproachEnabled()));
+                        context.workspace().classificationTask()));
     }
 
     @Override

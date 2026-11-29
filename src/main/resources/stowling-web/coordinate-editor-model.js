@@ -53,6 +53,8 @@
                     ? "unstackable" : "marker",
             storageMethod: {NORMAL: "bulk", MIXED: "mixed", BOX_ONLY: "box"}[policy.mode] || "bulk",
             bulkStacks: policy.looseSlots ?? Math.floor(54 * (policy.loosePercent ?? 50) / 100),
+            refillLoose: Boolean(policy.refillLoose),
+            refillLooseFullBoxes: Boolean(policy.refillLooseFullBoxes),
             noCacheLocation: policy.partialBoxDestinationRef ? "specified" : "inside-box",
             cacheDestination: policy.partialBoxDestinationRef || "",
             ignoreSupportBlock: Boolean(binding.ignoredMarkerBlockIds?.length),
@@ -78,6 +80,8 @@
             unstackableOverflowRef: String(value.unstackableOverflowRef || ""),
             storageMethod: value.storageMethod || "bulk",
             bulkStacks,
+            refillLoose: Boolean(value.refillLoose),
+            refillLooseFullBoxes: Boolean(value.refillLooseFullBoxes),
             noCacheLocation: value.noCacheLocation || "inside-box",
             cacheDestination: value.cacheDestination || "",
             ignoreSupportBlock: Boolean(value.ignoreSupportBlock),
@@ -131,10 +135,13 @@
      * @returns {object} */
     function bindingSettings(binding, globalOptions, zone) {
         if (binding.categoryOptions) {
+            const fallback = categoryOptions({bindings: [binding]});
             return {optionsEnabled: Boolean(binding.optionsEnabled),
                 categoryOptions: {...optionsPayload(binding.categoryOptions),
-                    bulkStacks: binding.categoryOptions.bulkStacks
-                        ?? categoryOptions({bindings: [binding]}).bulkStacks}};
+                    bulkStacks: binding.categoryOptions.bulkStacks ?? fallback.bulkStacks,
+                    refillLoose: binding.categoryOptions.refillLoose ?? fallback.refillLoose,
+                    refillLooseFullBoxes: binding.categoryOptions.refillLooseFullBoxes
+                        ?? fallback.refillLooseFullBoxes}};
         }
         if (zone.categoryOptions) return {optionsEnabled: Boolean(binding.optionsEnabled)};
         const local = categoryOptions({bindings: [binding], expansion: zone.expansion});
@@ -201,8 +208,11 @@
                 .categoryZones[0];
             const source = raw.scan?.templates || raw.bindings;
             const count = raw.scan ? source.length : raw.expansion?.templateCount || source.length;
-            const options = {...categoryOptions(raw), ...raw.categoryOptions};
-            options.bulkStacks ??= categoryOptions(raw).bulkStacks;
+            const baseOptions = categoryOptions(raw);
+            const options = {...baseOptions, ...raw.categoryOptions};
+            options.bulkStacks ??= baseOptions.bulkStacks;
+            options.refillLoose ??= baseOptions.refillLoose;
+            options.refillLooseFullBoxes ??= baseOptions.refillLooseFullBoxes;
             values.push({id: raw.id, name: raw.name, kind: "category-zone",
                 overallRegion: raw.overallArea ? region(raw.overallArea)
                     : raw.expansion ? region(raw.expansion.area)
@@ -290,7 +300,12 @@
                 && (result.wholeStorage || (options.scopeMode === "single" && separateBounds));
             result.storagePolicy.mode = {bulk: "NORMAL", mixed: "MIXED", box: "BOX_ONLY"}[
                 options.storageMethod];
-            result.storagePolicy.looseSlots = optionsPayload(options).bulkStacks;
+            const parsedOptions = optionsPayload(options);
+            result.storagePolicy.looseSlots = parsedOptions.bulkStacks;
+            result.storagePolicy.refillLoose = options.storageMethod === "mixed"
+                && parsedOptions.refillLoose;
+            result.storagePolicy.refillLooseFullBoxes = result.storagePolicy.refillLoose
+                && parsedOptions.refillLooseFullBoxes;
             if (options.noCacheLocation === "specified" && !options.cacheDestination) {
                 throw new Error("请选择指定缓存位置。");
             }

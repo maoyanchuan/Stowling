@@ -19,8 +19,22 @@ public record CategoryZoneOptions(
         boolean ignoreRepeatedBlocks,
         boolean multiItemBindingsEnabled,
         List<CategoryItemBinding> multiItemBindings,
-        String unstackableOverflowRef
+        String unstackableOverflowRef,
+        Boolean refillLoose,
+        Boolean refillLooseFullBoxes
 ) {
+    public CategoryZoneOptions(String scopeMode, String recognitionMode, String storageMethod,
+            String noCacheLocation, String cacheDestination, boolean ignoreSupportBlock,
+            String supportBlock, Integer bulkStacks, boolean ignoreMarkerPositions,
+            List<CategoryPositionDraft> ignoredMarkerPositions, boolean ignoreRepeatedBlocks,
+            boolean multiItemBindingsEnabled, List<CategoryItemBinding> multiItemBindings,
+            String unstackableOverflowRef) {
+        this(scopeMode, recognitionMode, storageMethod, noCacheLocation, cacheDestination,
+                ignoreSupportBlock, supportBlock, bulkStacks, ignoreMarkerPositions,
+                ignoredMarkerPositions, ignoreRepeatedBlocks, multiItemBindingsEnabled,
+                multiItemBindings, unstackableOverflowRef, null, null);
+    }
+
     public CategoryZoneOptions(String scopeMode, String recognitionMode, String storageMethod,
             String noCacheLocation, String cacheDestination, boolean ignoreSupportBlock,
             String supportBlock, Integer bulkStacks, boolean ignoreMarkerPositions,
@@ -29,7 +43,7 @@ public record CategoryZoneOptions(
         this(scopeMode, recognitionMode, storageMethod, noCacheLocation, cacheDestination,
                 ignoreSupportBlock, supportBlock, bulkStacks, ignoreMarkerPositions,
                 ignoredMarkerPositions, ignoreRepeatedBlocks, multiItemBindingsEnabled,
-                multiItemBindings, null);
+                multiItemBindings, null, null, null);
     }
 
     public CategoryZoneOptions(String scopeMode, String recognitionMode, String storageMethod,
@@ -125,10 +139,16 @@ public record CategoryZoneOptions(
         // An explicit mixed reserve must not be borrowed to satisfy the legacy full-box rule.
         boolean allowPartial = mode == StorageMode.MIXED && bulkStacks != null
                 || base.allowPartialBoxes();
+        boolean effectiveRefill = mode == StorageMode.MIXED
+                && (refillLoose == null ? base.refillLoose() : refillLoose);
+        boolean effectiveRefillFull = effectiveRefill
+                && (refillLooseFullBoxes == null ? base.refillLooseFullBoxes()
+                        : refillLooseFullBoxes);
         return new StoragePolicy(mode, base.loosePercent(), allowPartial,
-                base.packingArea(), base.refillLoose(),
+                base.packingArea(), effectiveRefill,
                 bulkStacks == null ? base.looseSlots() : bulkStacks,
-                "specified".equals(noCacheLocation) ? cacheDestination : null);
+                "specified".equals(noCacheLocation) ? cacheDestination : null,
+                effectiveRefillFull);
     }
 
     private static String choice(String value, String fallback, Set<String> allowed) {

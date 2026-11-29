@@ -68,6 +68,30 @@ class CategoryZoneOptionsTest {
     }
 
     @Test
+    void mixedRefillSwitchesWriteEffectivePolicyAndPreserveLegacyNulls() {
+        var previous = new StoragePolicy(StorageMode.MIXED, 50, true, null, true, 27, null, false);
+        var enabledBoth = new CategoryZoneOptions("selection", "marker", "mixed", "inside-box", "",
+                false, "", 27, false, List.of(), false, false, List.of(), "", true, true);
+        var policyBoth = enabledBoth.storagePolicy(previous);
+        assertTrue(policyBoth.refillLoose());
+        assertTrue(policyBoth.refillLooseFullBoxes());
+
+        var mainOffDraftOn = new CategoryZoneOptions("selection", "marker", "mixed", "inside-box", "",
+                false, "", 27, false, List.of(), false, false, List.of(), "", false, true);
+        var policyOff = mainOffDraftOn.storagePolicy(policyBoth);
+        assertEquals(false, policyOff.refillLoose());
+        assertEquals(false, policyOff.refillLooseFullBoxes());
+
+        var nonMixedDraft = new CategoryZoneOptions("selection", "marker", "box", "inside-box", "",
+                false, "", 27, false, List.of(), false, false, List.of(), "", true, true);
+        var policyBox = nonMixedDraft.storagePolicy(policyBoth);
+        assertEquals(false, policyBox.refillLoose());
+        assertEquals(false, policyBox.refillLooseFullBoxes());
+        assertTrue(nonMixedDraft.refillLoose());
+        assertTrue(nonMixedDraft.refillLooseFullBoxes());
+    }
+
+    @Test
     void legacyStandingAreasRetainTheirFeetCoordinatesWithoutTheNewOption() {
         var point = new AreaBounds(0, 64, 0, 0, 64, 0);
         var standing = new AreaBounds(1, 65, 2, 2, 65, 2);

@@ -66,6 +66,7 @@
             overflowEnabled: false,
             overflowDestinationRef: "",
             robotWarehouseMixedBoxes: true,
+            mixedLooseRefillEnabled: false,
             remainderPolicy: {...DEFAULT_REMAINDER_POLICY},
             cleanupDestinationRef: "",
             facilities: {},
@@ -108,6 +109,8 @@
             overflowEnabled: item?.overflowEnabled === true,
             overflowDestinationRef: String(item?.overflowDestinationRef || ""),
             robotWarehouseMixedBoxes: item?.robotWarehouseMixedBoxes !== false,
+            mixedLooseRefillEnabled: item?.kind === "CLASSIFICATION"
+                && item?.mixedLooseRefillEnabled === true,
             remainderPolicy: remainderPolicy(item?.remainderPolicy),
             cleanupDestinationRef: item?.cleanupPolicy?.destinationRef === item?.cacheLocationRef
                 ? "" : String(item?.cleanupPolicy?.destinationRef || ""),
@@ -229,6 +232,10 @@
             && draft?.robotWarehouseMixedBoxes !== undefined) {
             errors.push("机器人仓库储存方式需为布尔值");
         }
+        if (typeof draft?.mixedLooseRefillEnabled !== "boolean"
+            && draft?.mixedLooseRefillEnabled !== undefined) {
+            errors.push("混合储存拆盒补散货开关需为布尔值");
+        }
         if (draft?.overflowEnabled && !robotWarehouseLocations(resources)
                 .some(item => item.id === draft.overflowDestinationRef)) {
             errors.push("请选择有效的机器人仓库区域");
@@ -268,6 +275,8 @@
             overflowEnabled: draft.overflowEnabled === true,
             overflowDestinationRef: draft.overflowDestinationRef || "",
             robotWarehouseMixedBoxes: draft.robotWarehouseMixedBoxes !== false,
+            mixedLooseRefillEnabled: draft.kind === "CLASSIFICATION"
+                && draft.mixedLooseRefillEnabled === true,
             remainderPolicy: remainderPolicy(draft.remainderPolicy),
             cleanupPolicy: {...draft.facilities, destinationRef: draft.cleanupDestinationRef || null,
                 resumeMode: "RESTART"},

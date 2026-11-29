@@ -95,8 +95,15 @@ final class MoveToCoordinateModule implements TaskModuleExecutor {
     private TaskModuleResult unreachable() {
         if (container != null && "storage".equals(targetReference.key())
                 && context.workspace().isClassificationStorage(container)) {
+            context.workspace().recordAnomaly(position, "容器寻路", "无法前往分类箱，已跳过");
             context.workspace().markTargetUnavailable(container);
             return TaskModuleResult.succeeded("无法前往分类箱 " + position + "，尝试同组下一箱");
+        }
+        if (container != null && "container".equals(targetReference.key())
+                && context.workspace().mixedLooseRefillEnabled()) {
+            context.workspace().recordAnomaly(position, "来源寻路", "无法前往来源容器，已跳过");
+            context.workspace().setCacheHasMore(false);
+            return TaskModuleResult.succeeded("无法前往来源容器 " + position + "，已跳过");
         }
         return TaskModuleResult.failed("无法前往 " + targetName + " " + position);
     }

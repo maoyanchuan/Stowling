@@ -50,6 +50,7 @@
             loosePercent: Number(value?.loosePercent ?? 50),
             allowPartialBoxes: Boolean(value?.allowPartialBoxes),
             refillLoose: Boolean(value?.refillLoose),
+            refillLooseFullBoxes: Boolean(value?.refillLoose && value?.refillLooseFullBoxes),
             ...(value?.looseSlots != null ? {looseSlots: Number(value.looseSlots)} : {}),
             ...(value?.partialBoxDestinationRef
                 ? {partialBoxDestinationRef: String(value.partialBoxDestinationRef)} : {}),

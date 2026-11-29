@@ -212,6 +212,18 @@ public interface V2ControlService {
 
     RunListResponse taskRuns();
 
+    default TaskAnomalyListResponse taskAnomalies() {
+        return new TaskAnomalyListResponse(List.of());
+    }
+
+    default TaskAnomalyListResponse clearTaskAnomaly(UUID id) {
+        return taskAnomalies();
+    }
+
+    default TaskAnomalyListResponse clearAllTaskAnomalies() {
+        return taskAnomalies();
+    }
+
     void cancelRun(UUID runId);
 
     void forceStopRun(UUID runId);

@@ -76,6 +76,16 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
 
     private TaskModuleResult handleUnpacking(TaskModuleResult result) {
         if (result.state() != TaskModuleState.SUCCEEDED) {
+            if (result.state() == TaskModuleState.FAILED
+                    && context.workspace().mixedLooseRefillEnabled()
+                    && unpacking.safeToStop()
+                    && !context.storageAutomation().hasTemporaryResources(
+                            context.workspace().inventoryAccount().ownerId())) {
+                context.workspace().recordAnomaly(target.position(), "来源拆盒", result.message());
+                unpacking = null;
+                context.workspace().setCacheHasMore(false);
+                return TaskModuleResult.succeeded("来源容器处理失败，已跳过 " + target.position());
+            }
             return result;
         }
         unpacking = null;
@@ -165,6 +175,13 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
                 && (!classificationBatch || !result.withdrawn().isEmpty()));
         inFlight = false;
         if (result.state() == ContainerTransferState.FAILED) {
+            if (context.workspace().mixedLooseRefillEnabled()
+                    && !context.storageAutomation().hasTemporaryResources(
+                            context.workspace().inventoryAccount().ownerId())) {
+                context.workspace().recordAnomaly(target.position(), "来源取料", result.message());
+                context.workspace().setCacheHasMore(false);
+                return TaskModuleResult.succeeded("来源容器取料失败，已跳过 " + target.position());
+            }
             return TaskModuleResult.failed(result.message());
         }
         if (stopRequested) {

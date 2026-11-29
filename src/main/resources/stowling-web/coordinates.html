@@ -708,6 +708,39 @@
                                                     <span>/54 组</span>
                                                 </div>
                                             </div>
+                                            <div id="category-refill-loose-row" class="category-option-sub"
+                                                 data-collapsed="true" hidden>
+                                                <label class="category-option-label"
+                                                       for="category-refill-loose">
+                                                    散货不足时拆盒补散货
+                                                    <small>默认仅拆不满盒；需在分类任务实验性设置中启用</small>
+                                                </label>
+                                                <div class="category-option-actions">
+                                                    <label class="category-option-switch"
+                                                           for="category-refill-loose">
+                                                        <input id="category-refill-loose"
+                                                               type="checkbox" role="switch"
+                                                               aria-label="散货不足时拆盒补散货">
+                                                    </label>
+                                                </div>
+                                            </div>
+                                            <div id="category-refill-full-row"
+                                                 class="category-option-sub category-option-sub--nested"
+                                                 data-collapsed="true" hidden>
+                                                <label class="category-option-label"
+                                                       for="category-refill-full">
+                                                    允许拆满盒补散货
+                                                    <small>散货与不满盒仍不足时，继续拆满盒补齐配额</small>
+                                                </label>
+                                                <div class="category-option-actions">
+                                                    <label class="category-option-switch"
+                                                           for="category-refill-full">
+                                                        <input id="category-refill-full"
+                                                               type="checkbox" role="switch"
+                                                               aria-label="允许拆满盒补散货">
+                                                    </label>
+                                                </div>
+                                            </div>
                                             <div id="category-no-cache-row" class="category-option-sub"
                                                  data-collapsed="true">
                                                 <span class="category-option-label">不满盒存储位置</span>

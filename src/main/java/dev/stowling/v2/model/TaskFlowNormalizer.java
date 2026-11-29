@@ -65,7 +65,8 @@ public final class TaskFlowNormalizer {
                     definition.cachePolicy(), definition.kind(), definition.followUpTaskRef(),
                     definition.detectionIntervalSeconds(), definition.followUpDelaySeconds(),
                     definition.followUpEnabled(), definition.remainderPolicy(),
-                    definition.robotWarehouseMixedBoxes());
+                    definition.robotWarehouseMixedBoxes(),
+                    definition.mixedLooseRefillEnabled());
             definitions.add(updated);
             migrated.put(updated.classificationTaskId(), updated);
         }

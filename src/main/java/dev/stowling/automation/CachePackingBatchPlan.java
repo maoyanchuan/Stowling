@@ -20,14 +20,22 @@ public record CachePackingBatchPlan(int looseReserved, int materialToPack, int p
     public static CachePackingBatchPlan calculate(StoragePolicy policy, int loose, int partialItems,
             int keeperItems, int stackSize, int looseDeficit, int fullBoxes,
             int existingBoxSpace, boolean finishPartial) {
+        return calculate(policy, loose, partialItems, keeperItems, stackSize, looseDeficit,
+                fullBoxes, existingBoxSpace, finishPartial, false);
+    }
+
+    public static CachePackingBatchPlan calculate(StoragePolicy policy, int loose, int partialItems,
+            int keeperItems, int stackSize, int looseDeficit, int fullBoxes,
+            int existingBoxSpace, boolean finishPartial, boolean packPartialsForTargetRefill) {
         if (loose < 0 || partialItems < 0 || keeperItems < 0 || stackSize < 1 || fullBoxes < 0) {
             throw new IllegalArgumentException("invalid cache packing counts");
         }
         int capacity = Math.multiplyExact(StoragePackingPlanner.BOX_SLOTS, stackSize);
         int total = Math.addExact(loose, partialItems);
         if (policy.mode() == StorageMode.NORMAL) return new CachePackingBatchPlan(total, 0, 0, 0);
+        boolean reservePartials = policy.refillLoose() && !packPartialsForTargetRefill;
         int reserve = policy.mode() != StorageMode.MIXED ? 0
-                : Math.min(policy.refillLoose() ? total : loose, Math.max(0, looseDeficit));
+                : Math.min(reservePartials ? total : loose, Math.max(0, looseDeficit));
         reserve = Math.toIntExact(Math.min((long) total,
                 (long) reserve + Math.max(0, existingBoxSpace)));
         if (fullBoxes == 0 && total >= capacity) {

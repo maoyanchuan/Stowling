@@ -12,6 +12,7 @@ final class SelectStorageTargetModule implements TaskModuleExecutor {
     private final String itemSource;
     private final boolean allowCacheFallback;
     private TaskModuleExecutor preparation;
+    private ContainerTarget preparedTarget;
 
     SelectStorageTargetModule(TaskExecutionContext context, TaskStep step) {
         this.context = context;
@@ -41,6 +42,10 @@ final class SelectStorageTargetModule implements TaskModuleExecutor {
                     + (reason.isEmpty() ? "" : "；最后一次失败：" + reason));
         }
         if (context.workspace().selectedStorageUsesCacheFallback()) {
+            String reason = context.workspace().storageFailureReason();
+            context.workspace().recordAnomaly(target.position(), "退回缓存",
+                    "分类目的容器不可用，物品将存回缓存"
+                            + (reason.isEmpty() ? "" : "；原因：" + reason));
             return TaskModuleResult.succeeded("分类目的容器不可用，物品将存回缓存 "
                     + target.position());
         }
@@ -53,12 +58,13 @@ final class SelectStorageTargetModule implements TaskModuleExecutor {
                     incoming.put(key, count);
                 }
             });
+            preparedTarget = target;
             preparation = context.storageAutomation().prepareDeposit(context, target, incoming)
                     .orElse(null);
         }
         return preparation == null
                 ? TaskModuleResult.succeeded("已选择分类目的容器 " + target.position())
-                : preparation.start();
+                : handlePreparation(preparation.start());
     }
 
     @Override
@@ -66,7 +72,22 @@ final class SelectStorageTargetModule implements TaskModuleExecutor {
         if (preparation == null) {
             throw new IllegalStateException("storage selection already completed");
         }
-        return preparation.tick();
+        return handlePreparation(preparation.tick());
+    }
+
+    private TaskModuleResult handlePreparation(TaskModuleResult result) {
+        if (result.state() == TaskModuleState.FAILED
+                && context.workspace().mixedLooseRefillEnabled()
+                && preparedTarget != null
+                && preparation.safeToStop()
+                && !context.storageAutomation().hasTemporaryResources(
+                        context.workspace().inventoryAccount().ownerId())) {
+            context.workspace().recordAnomaly(preparedTarget.position(), "存前准备",
+                    result.message());
+            context.workspace().markTargetUnavailable(preparedTarget, result.message());
+            return TaskModuleResult.succeeded(result.message() + "；已跳过该分类箱");
+        }
+        return result;
     }
 
     @Override

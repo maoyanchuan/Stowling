@@ -19,19 +19,60 @@ import java.util.UUID;
 
 public final class TaskRunWorkspace {
     private boolean classificationTask;
+    private boolean mixedLooseRefillEnabled;
     private boolean classificationDeliveryActive;
 
     private Set<String> classificationDemand = Set.of();
     private final Map<String, Set<String>> classificationBoxContents = new LinkedHashMap<>();
     private final Map<BlockPosition, Set<String>> confirmedFullStorage = new LinkedHashMap<>();
+    private dev.stowling.v2.runtime.TaskAnomalyLog anomalies;
+    private UUID anomalyTaskId;
+    private String anomalyTaskName = "";
+    private UUID anomalyRunId;
+    private String anomalyDimension = "";
+    private java.time.Clock anomalyClock = java.time.Clock.systemUTC();
 
     /** Identifies an independent classification run, never a persisted execution switch. */
     public synchronized void configureClassificationTask(boolean classification) {
+        configureClassificationTask(classification, false);
+    }
+
+    public synchronized void configureClassificationTask(
+            boolean classification,
+            boolean mixedLooseRefill
+    ) {
         classificationTask = classification;
+        mixedLooseRefillEnabled = classification && mixedLooseRefill;
     }
 
     public synchronized boolean classificationTask() {
         return classificationTask;
+    }
+
+    public synchronized boolean mixedLooseRefillEnabled() {
+        return mixedLooseRefillEnabled;
+    }
+
+    public synchronized void configureAnomalies(
+            dev.stowling.v2.runtime.TaskAnomalyLog log,
+            UUID taskId,
+            String taskName,
+            UUID runId,
+            String dimension,
+            java.time.Clock clock
+    ) {
+        anomalies = log;
+        anomalyTaskId = taskId;
+        anomalyTaskName = taskName == null ? "" : taskName;
+        anomalyRunId = runId;
+        anomalyDimension = dimension == null ? "" : dimension;
+        anomalyClock = clock == null ? java.time.Clock.systemUTC() : clock;
+    }
+
+    public synchronized void recordAnomaly(BlockPosition position, String stage, String reason) {
+        if (!mixedLooseRefillEnabled || anomalies == null) return;
+        anomalies.record(anomalyTaskId, anomalyTaskName, anomalyRunId, position, anomalyDimension,
+                stage, reason, anomalyClock.instant());
     }
 
     public synchronized void endClassificationDelivery() {

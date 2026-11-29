@@ -1039,6 +1039,68 @@ class V2ControlServerTest {
     }
 
     @Test
+    void persistsMixedRefillSubSwitchClassificationDebugGateAndAnomalyEndpoints() throws Exception {
+        var store = new ConfigStore(directory.resolve("mixed-refill-api.json"));
+        store.loadOrReset();
+        var runs = new TaskRunManager(new FailedNavigation());
+        var service = new V2ControlServiceImpl(store, runs, List::of);
+        try (var fixture = new Fixture(service)) {
+            JsonObject zonePayload = JsonParser.parseString(categoryZone("MixedZone"))
+                    .getAsJsonObject();
+            JsonObject options = JsonParser.parseString("""
+                    {"scopeMode":"selection","recognitionMode":"marker","storageMethod":"mixed",
+                    "noCacheLocation":"inside-box","cacheDestination":"","ignoreSupportBlock":false,
+                    "supportBlock":"","bulkStacks":27,"refillLoose":true,
+                    "refillLooseFullBoxes":true}
+                    """).getAsJsonObject();
+            zonePayload.add("categoryOptions", options);
+            zonePayload.getAsJsonArray("bindings").get(0).getAsJsonObject().add("storagePolicy",
+                    JsonParser.parseString("""
+                            {"mode":"MIXED","loosePercent":50,"allowPartialBoxes":true,
+                            "refillLoose":true,"refillLooseFullBoxes":true,"looseSlots":27}
+                            """));
+            var zoneResp = fixture.send("/v1/category-zones", "POST", zonePayload.toString(), true);
+            assertEquals(201, zoneResp.statusCode());
+            JsonObject savedZone = object(zoneResp).getAsJsonArray("categoryZones")
+                    .get(0).getAsJsonObject();
+            String zoneId = savedZone.get("id").getAsString();
+            JsonObject savedPolicy = savedZone.getAsJsonArray("bindings").get(0).getAsJsonObject()
+                    .getAsJsonObject("storagePolicy");
+            assertTrue(savedPolicy.get("refillLoose").getAsBoolean());
+            assertTrue(savedPolicy.get("refillLooseFullBoxes").getAsBoolean());
+
+            var regionResp = fixture.send("/v1/regions", "POST", """
+                    {"name":"Cache","firstX":0,"firstY":64,"firstZ":0,
+                    "secondX":1,"secondY":64,"secondZ":1}
+                    """, true);
+            assertEquals(201, regionResp.statusCode());
+            String regionId = object(regionResp).getAsJsonArray("regions").get(0)
+                    .getAsJsonObject().get("id").getAsString();
+
+            String classifyBody = """
+                    {"name":"分类实验","kind":"CLASSIFICATION",
+                    "cacheLocationRef":"region:%s",
+                    "classificationAreas":[{"categoryZoneRef":"category-zone:%s"}],
+                    "collectionPriority":"NORMAL",
+                    "mixedLooseRefillEnabled":true}
+                    """.formatted(regionId, zoneId);
+            var taskResp = fixture.send("/v1/auto-classify-tasks", "POST", classifyBody, true);
+            assertEquals(201, taskResp.statusCode());
+            assertTrue(object(taskResp).getAsJsonObject("item")
+                    .get("mixedLooseRefillEnabled").getAsBoolean());
+
+            assertEquals(401, fixture.send("/v1/task-anomalies", "GET", null, false).statusCode());
+            assertEquals(405, fixture.send("/v1/task-anomalies", "POST", "{}", true).statusCode());
+            var emptyList = fixture.send("/v1/task-anomalies", "GET", null, true);
+            assertEquals(200, emptyList.statusCode());
+            assertEquals(0, object(emptyList).getAsJsonArray("items").size());
+            assertEquals(200, fixture.send("/v1/task-anomalies", "DELETE", null, true).statusCode());
+            assertEquals(200, fixture.send("/v1/task-anomalies/" + UUID.randomUUID(),
+                    "DELETE", null, true).statusCode());
+        }
+    }
+
+    @Test
     void warehouseInventoryRequiresAuthenticationAndServesItsBrowserAssets() throws Exception {
         try (Fixture fixture = fixture()) {
             assertEquals(401, fixture.send(

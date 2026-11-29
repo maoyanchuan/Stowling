@@ -889,6 +889,22 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             storePackedBox(target, box, List.of(), after);
         }
 
+        final void storePackedBoxOrConfirmFull(ContainerTarget target, ItemStack box,
+                String category, Consumer<List<ItemStack>> after, Runnable onConfirmedFull) {
+            if (isEmptyBox(box)) {
+                storePackedBox(target, box, List.of(), after);
+                return;
+            }
+            List<ContainerTarget> destinations = MinecraftItemIdentity.full(box)
+                    || target.storagePolicy().partialBoxDestinationRef() == null
+                    ? List.of(target)
+                    : partialBoxContainers(context, target.storagePolicy(), configuration);
+            storePackedBox(target, box, destinations, 0, after, () -> {
+                context.workspace().recordConfirmedFullStorage(target, Set.of(category));
+                onConfirmedFull.run();
+            });
+        }
+
         final void storePackedBox(ContainerTarget target, ItemStack box,
                 List<ContainerTarget> stagingFallbacks, Consumer<List<ItemStack>> after) {
             if (isEmptyBox(box)) {
@@ -910,12 +926,17 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 candidates.addAll(stagingFallbacks);
                 destinations = EmptyBoxSupplyPlan.sources(candidates, null, List.of());
             }
-            storePackedBox(target, box, destinations, 0, after);
+            storePackedBox(target, box, destinations, 0, after, null);
         }
 
         private void storePackedBox(ContainerTarget target, ItemStack box,
-                List<ContainerTarget> destinations, int index, Consumer<List<ItemStack>> after) {
+                List<ContainerTarget> destinations, int index, Consumer<List<ItemStack>> after,
+                Runnable onFull) {
             if (index >= destinations.size()) {
+                if (onFull != null) {
+                    onFull.run();
+                    return;
+                }
                 throw new IllegalStateException("所选储存位置无法接收潜影盒，等待全局收尾");
             }
             ContainerTarget destination = destinations.get(index);
@@ -933,7 +954,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                         read(target, after);
                     }
                 } else if (remaining == before) {
-                    storePackedBox(target, box, destinations, index + 1, after);
+                    storePackedBox(target, box, destinations, index + 1, after, onFull);
                 } else {
                     throw new IllegalStateException("潜影盒存入数量未确认，等待全局收尾");
                 }
@@ -2178,7 +2199,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private CachePackingBatchPlan calculatePlan(int loose, int partial, int inside, int full) {
             return CachePackingBatchPlan.calculate(policy, loose, partial, inside, stackSize,
-                    looseDeficit, full, existingBoxSpace, existingBoxSpace == 0);
+                    looseDeficit, full, existingBoxSpace, existingBoxSpace == 0,
+                    context.workspace().classificationTask());
         }
 
         private int largestPartial(List<ItemStack> stock) {
@@ -2338,7 +2360,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         private void prepareLoosePayload(int wanted) {
-            if ((existingBoxSpace > 0 || policy.mode() == StorageMode.MIXED && policy.refillLoose())
+            if ((existingBoxSpace > 0 || legacyRefillLoose(context, policy))
                     && sum(rawOwned()) < wanted) {
                 var load = new CacheBoxBatch(context, initialCache, category, null, "",
                         wanted - sum(rawOwned()), cacheSnapshots, sources, Map.of(), Map.of());
@@ -2357,11 +2379,15 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             CacheSnapshot snapshot = cacheSnapshots.get(source.position());
             Map<String, Integer> wanted = new LinkedHashMap<>();
             int slots = remainingBatchSlots();
+            boolean unpackPartialsAtCache = (existingBoxSpace > 0
+                    || legacyRefillLoose(context, policy))
+                    && rawDeliveryLimit() > sum(raw(snapshots()));
             for (ItemStack stack : snapshot.stacks()) {
                 if (slots == 0) break;
                 if (!MinecraftItemIdentity.isBox(stack)
                         || !category.equals(MinecraftItemIdentity.boxCategory(stack))
                         || (!policy.allowPartialBoxes() || existingBoxSpace > 0
+                                || unpackPartialsAtCache
                                 || isRetainedPartialSource(source, partialSources))
                                 && !MinecraftItemIdentity.full(stack)) continue;
                 String key = MinecraftItemIdentity.key(stack);
@@ -2773,6 +2799,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 // Let the category's packing plan decide if its retained partials need merging.
                 if (policy.mode() == StorageMode.BOX_ONLY
                         && policy.partialBoxDestinationRef() != null) return false;
+                if (context.workspace().classificationTask()
+                        && policy.mode() == StorageMode.MIXED) return false;
             }
             return context.workspace().acceptedItemsByContainer().entrySet().stream()
                     .filter(entry -> entry.getValue().contains(category))
@@ -2965,6 +2993,20 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
     }
 
+    private static boolean mixedLooseRefillActive(TaskExecutionContext context,
+            StoragePolicy policy) {
+        return context.workspace().mixedLooseRefillEnabled()
+                && policy.mode() == StorageMode.MIXED
+                && policy.refillLoose();
+    }
+
+    private static boolean legacyRefillLoose(TaskExecutionContext context,
+            StoragePolicy policy) {
+        return !context.workspace().classificationTask()
+                && policy.mode() == StorageMode.MIXED
+                && policy.refillLoose();
+    }
+
     private final class Packing extends Session {
         private final ContainerTarget target;
         private final StoragePolicy policy;
@@ -2981,6 +3023,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private final Set<String> packedBoxes = new java.util.HashSet<>();
         private List<ContainerTarget> partialSources = List.of();
         private boolean skipLooseDeposit;
+        private boolean existingPartialRefillChecked;
+        private boolean existingFullRefillChecked;
         private int targetExcessRemaining;
         private BlockPosition preferredSite;
         private final boolean cacheStaging;
@@ -3031,6 +3075,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             category = categories.pollFirst();
             if (category != null) {
                 skipLooseDeposit = false;
+                existingPartialRefillChecked = false;
+                existingFullRefillChecked = false;
                 checkedPartial = false;
                 packedBoxes.clear();
                 if (policy.mode() == StorageMode.BOX_ONLY) packBoxesOnly();
@@ -3099,14 +3145,6 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                             && owned().getOrDefault(MinecraftItemIdentity.key(stack), 0) > 0)
                     .toList();
             Map<String, Integer> full = fullBoxes(boxes);
-            if (!full.isEmpty()) {
-                if (context.workspace().classificationTask()
-                        && contents.stream().noneMatch(ItemStack::isEmpty)) {
-                    throw new IllegalStateException("已确认分类箱无法接收本批满盒，继续其他投递");
-                }
-                transferFullBoxes(full, this::inspectContents);
-                return;
-            }
             int loose = rawCount(contents);
             Map<String, Integer> carried = rawOwned();
             int amount = Math.min(sum(carried), Math.max(0, looseLimit - loose));
@@ -3117,6 +3155,60 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     && StoragePackingPlanner.shouldBringBox(policy, sum(carried),
                             Math.min(Math.max(0, looseLimit - loose), physicalSpace),
                             stackSize, Math.max(0, loose - looseLimit), 0, loose);
+            if (!cacheStaging && mixedLooseRefillActive(context, policy)
+                    && looseLimit > 0 && loose < looseLimit) {
+                if (amount > 0 && !skipLooseDeposit && !fullBoxFirst) {
+                    int before = sum(carried);
+                    transfer(target, take(carried, amount), false, updated -> {
+                        if (sum(rawOwned()) == before) {
+                            skipLooseDeposit = true;
+                            inspectContents(updated);
+                        } else {
+                            inspectContents(updated);
+                        }
+                    });
+                    return;
+                }
+                ItemStack carriedPartial = boxes.stream()
+                        .filter(stack -> !MinecraftItemIdentity.full(stack))
+                        .findFirst().orElse(ItemStack.EMPTY);
+                if (!carriedPartial.isEmpty()) {
+                    runRefillStep(contents, carriedPartial, false);
+                    return;
+                }
+                if (!existingPartialRefillChecked) {
+                    existingPartialRefillChecked = true;
+                    runRefillStep(contents, ItemStack.EMPTY, false);
+                    return;
+                }
+                if (policy.refillLooseFullBoxes()) {
+                    ItemStack carriedFull = boxes.stream()
+                            .filter(MinecraftItemIdentity::full)
+                            .findFirst().orElse(ItemStack.EMPTY);
+                    if (!carriedFull.isEmpty()) {
+                        runRefillStep(contents, carriedFull, true);
+                        return;
+                    }
+                    if (!existingFullRefillChecked) {
+                        existingFullRefillChecked = true;
+                        runRefillStep(contents, ItemStack.EMPTY, true);
+                        return;
+                    }
+                }
+            }
+            if (!full.isEmpty()) {
+                if (context.workspace().classificationTask()
+                        && contents.stream().noneMatch(ItemStack::isEmpty)) {
+                    if (context.workspace().mixedLooseRefillEnabled()) {
+                        context.workspace().recordConfirmedFullStorage(target, Set.of(category));
+                        finishCategory();
+                        return;
+                    }
+                    throw new IllegalStateException("已确认分类箱无法接收本批满盒，继续其他投递");
+                }
+                transferFullBoxes(full, this::inspectContents);
+                return;
+            }
             if (amount > 0 && !skipLooseDeposit && !fullBoxFirst) {
                 int before = sum(carried);
                 transfer(target, take(carried, amount), false, updated -> {
@@ -3132,6 +3224,21 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             } else {
                 chooseBox();
             }
+        }
+
+        private void runRefillStep(List<ItemStack> contents, ItemStack carriedBox,
+                boolean allowFullBoxes) {
+            RefillLoose refill = new RefillLoose(context, target, category, contents,
+                    carriedBox, allowFullBoxes, true, true);
+            steps.add(new Step(refill, () -> {
+                if (refill.confirmedFull) {
+                    finishCategory();
+                } else if (refill.madeProgress) {
+                    inspectTarget();
+                } else {
+                    inspectContents(contents);
+                }
+            }));
         }
 
         private void chooseBox() {
@@ -3308,6 +3415,17 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             String key = MinecraftItemIdentity.key(box);
             List<ContainerTarget> fallbacks = cacheStaging
                     ? context.workspace().cacheContainers() : List.of();
+            if (!cacheStaging && context.workspace().mixedLooseRefillEnabled()
+                    && context.workspace().isClassificationStorage(target)) {
+                storePackedBoxOrConfirmFull(target, box, category, updated -> {
+                    packedBoxes.add(key);
+                    checkedPartial = false;
+                    skipLooseDeposit = false;
+                    if (policy.mode() == StorageMode.BOX_ONLY) packBoxesOnly();
+                    else inspectContents(updated);
+                }, this::finishCategory);
+                return;
+            }
             storePackedBox(target, box, fallbacks, updated -> {
                 if (cacheStaging) {
                     finishCategory();
@@ -3330,7 +3448,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         private void finishCategory() {
-            if (policy.refillLoose() && policy.mode() == StorageMode.MIXED) {
+            if (legacyRefillLoose(context, policy)) {
                 steps.add(new Step(new RefillLoose(context, target, category, targetContents),
                         this::nextCategory));
             } else {
@@ -3366,22 +3484,37 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     private final class RefillLoose extends Session {
         private final ContainerTarget target;
         private final String category;
+        private final ItemStack carriedBox;
+        private final boolean allowFullBoxes;
+        private final boolean physicalCheck;
+        private final boolean singlePass;
         private ContainerTarget boxTarget;
         private ContainerTarget boxSource;
         private List<ContainerTarget> partialSources = List.of();
         private ItemStack box;
         private int stackSize;
         private Map<String, Integer> extracted = Map.of();
-        private boolean madeProgress;
+        boolean madeProgress;
+        boolean confirmedFull;
         private boolean initialized;
         private final List<ItemStack> initialContents;
 
         RefillLoose(TaskExecutionContext context, ContainerTarget target, String category,
                 List<ItemStack> initialContents) {
+            this(context, target, category, initialContents, ItemStack.EMPTY, true, false, false);
+        }
+
+        RefillLoose(TaskExecutionContext context, ContainerTarget target, String category,
+                List<ItemStack> initialContents, ItemStack carriedBox, boolean allowFullBoxes,
+                boolean physicalCheck, boolean singlePass) {
             super(context);
             this.target = target;
             this.category = category;
             this.initialContents = initialContents;
+            this.carriedBox = carriedBox == null ? ItemStack.EMPTY : carriedBox;
+            this.allowFullBoxes = allowFullBoxes;
+            this.physicalCheck = physicalCheck;
+            this.singlePass = singlePass;
         }
 
         @Override
@@ -3408,15 +3541,22 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             if (StoragePackingPlanner.looseLimit(target.storagePolicy(), contents.size(), 1) == 0) {
                 return;
             }
-            if (stackSize > 0 && refillAmount(contents, Integer.MAX_VALUE) == 0) return;
+            if (!carriedBox.isEmpty()) {
+                boxSource = null;
+                box = carriedBox.copy();
+                beginRefill(contents);
+                return;
+            }
+            if (stackSize > 0 && policyDeficit(contents) == 0) return;
             boxSource = target;
             box = contents.stream().filter(stack -> MinecraftItemIdentity.isBox(stack)
-                    && category.equals(MinecraftItemIdentity.boxCategory(stack)))
+                    && category.equals(MinecraftItemIdentity.boxCategory(stack))
+                    && (allowFullBoxes || !MinecraftItemIdentity.full(stack)))
                     .min(Comparator.comparingInt(MinecraftStorageAutomation::insideCount))
                     .map(ItemStack::copy).orElse(ItemStack.EMPTY);
             if (!box.isEmpty()) {
                 beginRefill(contents);
-            } else if (!partialSources.isEmpty()) {
+            } else if (!allowFullBoxes && !partialSources.isEmpty()) {
                 findPartialBox(partialSources, 0, category, Set.of(), (source, found) -> {
                     boxSource = source;
                     box = found;
@@ -3428,30 +3568,53 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private void beginRefill(List<ItemStack> contents) {
             stackSize = MinecraftItemIdentity.contents(box).nonEmptyItemCopyStream()
                     .findFirst().orElseThrow().getMaxStackSize();
-            if (refillAmount(contents, insideCount(box)) == 0) {
+            boolean fromTarget = boxSource != null && sameContainer(boxSource, target);
+            int planned = refillAmount(contents, insideCount(box), boxContentKeys(box),
+                    fromTarget, false);
+            if (planned == 0) {
+                if (physicalCheck && policyDeficit(contents) > 0) {
+                    if (boxSource == null) {
+                        confirmedFull = true;
+                        context.workspace().recordConfirmedFullStorage(target, Set.of(category));
+                    } else if (fromTarget) {
+                        context.workspace().recordAnomaly(target.position(), "混合箱补散货",
+                                "目标混合箱物理空位不足，跳过拆箱内旧盒补散货，留待整理仓库处理");
+                    }
+                }
                 return;
             }
             BlockPosition site = chooseSite(context, target, target.storagePolicy().packingArea(),
                     configuration);
+            if (boxSource == null) {
+                placeRefillBox(site);
+                return;
+            }
             String key = MinecraftItemIdentity.key(box);
             int before = owned().getOrDefault(key, 0);
             transfer(boxSource, Map.of(key, 1), true, () -> {
                 if (owned().getOrDefault(key, 0) != before + 1) {
                     throw new IllegalStateException("补散货用潜影盒取出未确认");
                 }
-                madeProgress = false;
-                var resource = new MinecraftShulkerAction.Resource(site, box);
-                resources.put(owner(), resource);
-                boxTarget = new ContainerTarget(site, "minecraft:shulker_box");
-                steps.add(new Step(new MinecraftShulkerAction(minecraft, context, resource, true),
-                        this::extractLoose));
+                placeRefillBox(site);
             });
+        }
+
+        private void placeRefillBox(BlockPosition site) {
+            madeProgress = false;
+            var resource = new MinecraftShulkerAction.Resource(site, box);
+            resources.put(owner(), resource);
+            boxTarget = new ContainerTarget(site, "minecraft:shulker_box");
+            steps.add(new Step(new MinecraftShulkerAction(minecraft, context, resource, true),
+                    this::extractLoose));
         }
 
         private void extractLoose() {
             read(boxTarget, boxContents -> read(target, contents -> {
-                Map<String, Integer> requested = take(categoryItems(boxContents),
-                        refillAmount(contents, Integer.MAX_VALUE));
+                Map<String, Integer> available = categoryItems(boxContents);
+                boolean mustReturnToTarget = boxSource != null && sameContainer(boxSource, target);
+                int limit = refillAmount(contents, sum(available), available.keySet(),
+                        mustReturnToTarget, true);
+                Map<String, Integer> requested = take(available, limit);
                 Map<String, Integer> before = owned();
                 transfer(boxTarget, requested, true, () -> {
                     Map<String, Integer> acquired = new LinkedHashMap<>();
@@ -3468,8 +3631,10 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private void depositLoose() {
             read(target, contents -> {
-                Map<String, Integer> requested = take(extracted,
-                        refillAmount(contents, Integer.MAX_VALUE));
+                boolean mustReturnToTarget = boxSource != null && sameContainer(boxSource, target);
+                int limit = refillAmount(contents, sum(extracted), extracted.keySet(),
+                        mustReturnToTarget, true);
+                Map<String, Integer> requested = take(extracted, limit);
                 Map<String, Integer> before = owned();
                 transfer(target, requested, false, () -> {
                     Map<String, Integer> returned = new LinkedHashMap<>(extracted);
@@ -3505,20 +3670,58 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private void storeRemainder() {
             if (isEmptyBox(box)) {
-                if (madeProgress) read(target, this::inspect);
+                if (madeProgress && !singlePass) read(target, this::inspect);
+                return;
+            }
+            if (physicalCheck && boxSource == null) {
+                storePackedBoxOrConfirmFull(target, box, category, contents -> {
+                    if (madeProgress && !singlePass) inspect(contents);
+                }, () -> confirmedFull = true);
                 return;
             }
             storePackedBox(target, box, contents -> {
-                if (madeProgress) inspect(contents);
+                if (madeProgress && !singlePass) inspect(contents);
             });
         }
 
-        private int refillAmount(List<ItemStack> contents, int available) {
-            int otherSlots = (int) contents.stream().filter(stack -> !stack.isEmpty()
+        private int policyDeficit(List<ItemStack> contents) {
+            int otherSlots = otherLooseSlots(contents);
+            return StoragePackingPlanner.refillCount(target.storagePolicy(), contents.size(),
+                    stackSize, sum(categoryItems(contents)), otherSlots, Integer.MAX_VALUE);
+        }
+
+        private int refillAmount(List<ItemStack> contents, int available, Set<String> keys,
+                boolean fromTargetContainer, boolean alreadyWithdrawnFromTarget) {
+            int otherSlots = otherLooseSlots(contents);
+            if (!physicalCheck) {
+                return StoragePackingPlanner.refillCount(target.storagePolicy(), contents.size(),
+                        stackSize, sum(categoryItems(contents)), otherSlots, available);
+            }
+            int emptySlots = (int) contents.stream().filter(ItemStack::isEmpty).count();
+            int slack = contents.stream().filter(stack -> !stack.isEmpty()
+                    && !MinecraftItemIdentity.isBox(stack)
+                    && keys.contains(MinecraftItemIdentity.key(stack)))
+                    .mapToInt(stack -> Math.max(0, stack.getMaxStackSize() - stack.getCount()))
+                    .sum();
+            // When the box was already withdrawn from target, its slot is already counted in emptySlots.
+            int effectiveEmptySlots = alreadyWithdrawnFromTarget && fromTargetContainer
+                    ? Math.max(0, emptySlots - 1) : emptySlots;
+            return StoragePackingPlanner.physicalRefillCount(target.storagePolicy(),
+                    contents.size(), stackSize, sum(categoryItems(contents)), otherSlots,
+                    effectiveEmptySlots, slack, available, fromTargetContainer,
+                    target.storagePolicy().partialBoxDestinationRef() != null);
+        }
+
+        private int otherLooseSlots(List<ItemStack> contents) {
+            return (int) contents.stream().filter(stack -> !stack.isEmpty()
                     && !MinecraftItemIdentity.isBox(stack)
                     && !category.equals(MinecraftItemIdentity.category(stack))).count();
-            return StoragePackingPlanner.refillCount(target.storagePolicy(), contents.size(),
-                    stackSize, sum(categoryItems(contents)), otherSlots, available);
+        }
+
+        private Set<String> boxContentKeys(ItemStack shulker) {
+            return MinecraftItemIdentity.contents(shulker).nonEmptyItemCopyStream()
+                    .map(MinecraftItemIdentity::key)
+                    .collect(java.util.stream.Collectors.toSet());
         }
 
         private Map<String, Integer> categoryItems(List<ItemStack> contents) {

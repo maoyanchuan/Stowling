@@ -1324,6 +1324,16 @@
     color: var(--muted);
 }
 
+:root body[data-coordinate-editor] .category-option-sub--nested {
+    padding-left: 34px;
+}
+
+@media (max-width: 480px) {
+    :root body[data-coordinate-editor] .category-option-sub--nested {
+        padding-left: 20px;
+    }
+}
+
 :root body[data-coordinate-editor] .category-binding-remove {
     min-height: 32px;
     padding: 5px 10px;

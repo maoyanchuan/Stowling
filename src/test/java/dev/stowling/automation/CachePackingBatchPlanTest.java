@@ -178,6 +178,26 @@ class CachePackingBatchPlanTest {
     }
 
     @Test
+    void targetSideRefillStillConsolidatesCachePartialsAndKeepsFullBoxFirst() {
+        StoragePolicy mixedRefill = new StoragePolicy(StorageMode.MIXED, 50, true, null,
+                true, 27, null, true);
+        // 5 partial boxes totaling 51 red_sand (largest 22) consolidate at cache into 1 box first.
+        var consolidated = CachePackingBatchPlan.calculate(mixedRefill, 0, 51, 22, 64,
+                27 * 64, 0, 0, true, true);
+        assertEquals(0, consolidated.looseReserved());
+        assertEquals(51, consolidated.materialToPack());
+        assertEquals(29, consolidated.nextLoad());
+
+        // Full box first is preserved when loose stock reaches a full shulker box.
+        int capacity = 27 * 64;
+        var fullFirst = CachePackingBatchPlan.calculate(mixedRefill, capacity, 0, 0, 64,
+                capacity, 0, 0, true, true);
+        assertEquals(0, fullFirst.looseReserved());
+        assertEquals(capacity, fullFirst.nextLoad());
+        assertEquals(1, fullFirst.plannedBoxes());
+    }
+
+    @Test
     void knownWarehousePartialsKeepTheirRefillMaterialAndDoNotCreateCompetingCachePartials() {
         var plan = CachePackingBatchPlan.calculate(BOXES, 81 * 64, 0, 0, 64, 0, 0, 64, false);
 

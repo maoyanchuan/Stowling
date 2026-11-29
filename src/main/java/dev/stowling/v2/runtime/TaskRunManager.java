@@ -42,6 +42,7 @@ import java.util.UUID;
 
 public final class TaskRunManager {
     private final TaskDiagnosticLog diagnostics = new TaskDiagnosticLog();
+    private final TaskAnomalyLog anomalies = new TaskAnomalyLog();
     private Map<String, String> diagnosticVersions = Map.of("stowling", "unknown",
             "java", System.getProperty("java.version"));
     private java.util.function.Supplier<dev.stowling.v2.model.StorageAutomationSettings>
@@ -55,6 +56,18 @@ public final class TaskRunManager {
 
     public TaskDiagnosticLog diagnostics() {
         return diagnostics;
+    }
+
+    public List<TaskAnomalyRecord> anomalies() {
+        return anomalies.list();
+    }
+
+    public boolean clearAnomaly(UUID id) {
+        return anomalies.remove(id);
+    }
+
+    public void clearAllAnomalies() {
+        anomalies.clear();
     }
     private static final int HISTORY_LIMIT = 50;
     private static final int BACKGROUND_REPEAT_DELAY_TICKS = 100;
@@ -949,6 +962,7 @@ public final class TaskRunManager {
                 && active.terminalMessage != null && !active.terminalMessage.isBlank()
                 ? "；原任务停止原因：" + active.terminalMessage : "";
         update(TaskRunState.INTERRUPTION_FAILED, message + cause + warning);
+        active.workspace.recordAnomaly(null, "中断收尾", message + cause + warning);
     }
 
     private void tickInterruptionRecovery() {
@@ -1029,6 +1043,9 @@ public final class TaskRunManager {
     private void finishRun(TaskRunState state, String message) {
         diagnostics.append(active.snapshot.runId(), "TASK", "", "RUN", "STATE", state.name(),
                 message + "; managed=" + active.workspace.managedItems(), 0, false);
+        if (state == TaskRunState.FAILED) {
+            active.workspace.recordAnomaly(null, "任务执行", message);
+        }
         publishWorkspaceEvents();
         PreparedRun completed = active.prepared;
         Continuation continuation = completed.task.cleanupPolicy().resumeMode()
@@ -1397,8 +1414,13 @@ public final class TaskRunManager {
         workspace.configureCleanup(queued.prepared.task.cleanupPolicy());
         workspace.setDiagnostics(diagnostics);
         PreparedRun prepared = queued.prepared;
-        workspace.configureClassificationTask(prepared.taskSettings != null
-                && prepared.taskSettings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION);
+        boolean independentClassification = prepared.taskSettings != null
+                && prepared.taskSettings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION;
+        boolean mixedLooseRefill = independentClassification
+                && Boolean.TRUE.equals(prepared.taskSettings.mixedLooseRefillEnabled());
+        workspace.configureClassificationTask(independentClassification, mixedLooseRefill);
+        workspace.configureAnomalies(anomalies, running.taskId(), running.taskName(),
+                running.runId(), "", clock);
         diagnostics.captureContext(running.runId(), new TaskDiagnosticContext(clock.instant(),
                 diagnosticVersions, running, prepared.task, prepared.interruptionTask,
                 prepared.taskSettings, diagnosticStorageSettings.get(),

@@ -129,6 +129,7 @@
         for (const key of ["scope-mode", "recognition-mode", "storage-method", "no-cache-row",
             "no-cache-location", "ignore-support", "support-expand", "support-block-row",
             "support-block", "bulk-ratio-row", "bulk-stacks",
+            "refill-loose-row", "refill-loose", "refill-full-row", "refill-full",
             "ignore-positions", "positions-expand", "positions-panel", "positions-list",
             "add-position", "multi-bindings", "bindings-expand", "bindings-panel",
             "rules-list", "add-rule", "ignore-repeated", "repeats-expand", "repeats-panel",
@@ -399,6 +400,8 @@
             expansionDirection: "AUTO",
             expansionStep: 1,
             bulkStacks: 27,
+            refillLoose: false,
+            refillLooseFullBoxes: false,
             ignoreMarkerPositions: false,
             ignoredMarkerPositions: [],
             ignoreRepeatedBlocks: false,
@@ -438,6 +441,8 @@
         fields["ignore-support"].checked = values.ignoreSupportBlock;
         fields["support-block"].value = values.supportBlock;
         fields["bulk-stacks"].value = String(values.bulkStacks);
+        fields["refill-loose"].checked = Boolean(values.refillLoose);
+        fields["refill-full"].checked = Boolean(values.refillLooseFullBoxes);
         context.supportExpanded = values.ignoreSupportBlock;
         fields["ignore-positions"].checked = values.ignoreMarkerPositions;
         fields["ignore-repeated"].checked = values.ignoreRepeatedBlocks;
@@ -475,6 +480,8 @@
             multiItemBindingsEnabled: fields["multi-bindings"].checked,
             multiItemBindings: Array.from(fields["rules-list"].children, readItemBinding),
             bulkStacks: fields["bulk-stacks"].valueAsNumber,
+            refillLoose: fields["refill-loose"].checked,
+            refillLooseFullBoxes: fields["refill-full"].checked,
         };
     }
 
@@ -484,6 +491,11 @@
         const mixedStorage = fields["storage-method"].value === "mixed";
         fields["bulk-stacks"].disabled = !mixedStorage || context.active === false;
         reveal(fields["bulk-ratio-row"], mixedStorage, animate);
+        const refillEnabled = mixedStorage && fields["refill-loose"].checked;
+        fields["refill-loose"].disabled = !mixedStorage || context.active === false;
+        fields["refill-full"].disabled = !refillEnabled || context.active === false;
+        reveal(fields["refill-loose-row"], mixedStorage, animate);
+        reveal(fields["refill-full-row"], refillEnabled, animate);
         const hasStorageLocation = ["mixed", "box"].includes(fields["storage-method"].value);
         fields["no-cache-location"].disabled = !hasStorageLocation;
         context.selects.forEach(syncCategorySelect);
@@ -2177,6 +2189,9 @@
             dirty = true;
             updateCustomRuleState(context, false);
             fields["rules-list"].lastElementChild.querySelector("input").focus();
+        });
+        fields["refill-loose"].addEventListener("change", () => {
+            updateCategoryOptionState(context);
         });
         fields["support-expand"].addEventListener("click", () => {
             if (!fields["ignore-support"].checked) return;

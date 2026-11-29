@@ -104,14 +104,15 @@ public final class CategoryScanJson {
             var policy = binding.get("storagePolicy");
             if (present(policy)) {
                 var p = CategoryOptionsJson.object(policy, Set.of("mode", "loosePercent",
-                        "allowPartialBoxes", "packingArea", "refillLoose", "looseSlots",
-                        "partialBoxDestinationRef"));
+                        "allowPartialBoxes", "packingArea", "refillLoose", "refillLooseFullBoxes",
+                        "looseSlots", "partialBoxDestinationRef"));
                 CategoryOptionsJson.primitive(p.get("mode"), "string");
                 CategoryOptionsJson.primitive(p.get("partialBoxDestinationRef"), "string");
                 CategoryOptionsJson.integer(p.get("loosePercent"));
                 CategoryOptionsJson.integer(p.get("looseSlots"));
                 CategoryOptionsJson.primitive(p.get("allowPartialBoxes"), "boolean");
                 CategoryOptionsJson.primitive(p.get("refillLoose"), "boolean");
+                CategoryOptionsJson.primitive(p.get("refillLooseFullBoxes"), "boolean");
                 if (present(p.get("packingArea"))) area(p.get("packingArea"));
             }
             var overrides = binding.get("containerOverrides");

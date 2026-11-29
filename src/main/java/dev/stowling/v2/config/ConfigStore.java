@@ -319,6 +319,7 @@ public final class ConfigStore {
         allowed.add("cachePolicy");
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
+        allowed.add("mixedLooseRefillEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
@@ -341,6 +342,12 @@ public final class ConfigStore {
             if (mixed != null && (!mixed.isJsonPrimitive()
                     || !mixed.getAsJsonPrimitive().isBoolean())) {
                 throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");
+            }
+            var mixedLooseRefill = definition.get("mixedLooseRefillEnabled");
+            if (mixedLooseRefill != null && !mixedLooseRefill.isJsonNull()
+                    && (!mixedLooseRefill.isJsonPrimitive()
+                            || !mixedLooseRefill.getAsJsonPrimitive().isBoolean())) {
+                throw new V2ValidationException("mixedLooseRefillEnabled 必须是布尔值");
             }
             requireCleanupPolicy(definition.get("cleanupPolicy"));
             requireCachePolicy(definition.get("cachePolicy"));

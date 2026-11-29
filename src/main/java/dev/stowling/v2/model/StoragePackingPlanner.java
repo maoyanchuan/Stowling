@@ -39,6 +39,34 @@ public final class StoragePackingPlanner {
         return Math.min(Math.max(0, available), Math.max(0, limit - loose));
     }
 
+    public static boolean canUnpackBoxForRefill(StoragePolicy policy, boolean fullBox,
+            boolean mixedLooseRefillEnabled) {
+        if (!mixedLooseRefillEnabled || policy.mode() != StorageMode.MIXED || !policy.refillLoose()) {
+            return false;
+        }
+        return !fullBox || policy.refillLooseFullBoxes();
+    }
+
+    public static int physicalRefillCount(StoragePolicy policy, int containerSlots, int stackSize,
+            int loose, int otherLooseSlots, int emptySlots, int matchingSlack, int availableInBox,
+            boolean fromTargetContainer, boolean hasExternalPartialDestination) {
+        int deficit = refillCount(policy, containerSlots, stackSize, loose, otherLooseSlots,
+                Integer.MAX_VALUE);
+        if (deficit == 0 || availableInBox <= 0) {
+            return 0;
+        }
+        int openSlots = Math.max(0, emptySlots) + (fromTargetContainer ? 1 : 0);
+        long slack = Math.max(0, matchingSlack);
+        long maxWithoutRemainder = (long) openSlots * stackSize + slack;
+        if (availableInBox <= deficit && availableInBox <= maxWithoutRemainder) {
+            return availableInBox;
+        }
+        int usableSlots = fromTargetContainer && !hasExternalPartialDestination
+                ? Math.max(0, openSlots - 1) : openSlots;
+        long maxWithRemainder = (long) usableSlots * stackSize + slack;
+        return (int) Math.min(Math.min(deficit, availableInBox), maxWithRemainder);
+    }
+
     public static long looseSpace(StoragePolicy policy, int slots, int stackSize,
             long sameCategoryLoose, long otherLooseSlots, int occupiedSlots, long matchingSlack) {
         long policySpace = looseLimit(policy, slots, stackSize)

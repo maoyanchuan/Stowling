@@ -358,6 +358,25 @@ public final class V2ControlServer implements AutoCloseable {
             sendJson(exchange, 200, service.taskRuns());
             return;
         }
+        if ("/v1/task-anomalies".equals(path)) {
+            if ("GET".equals(method)) {
+                requireEmpty(body);
+                sendJson(exchange, 200, service.taskAnomalies());
+            } else if ("DELETE".equals(method)) {
+                requireEmpty(body);
+                sendJson(exchange, 200, service.clearAllTaskAnomalies());
+            } else {
+                throw methodNotAllowed("GET, DELETE");
+            }
+            return;
+        }
+        if (path.startsWith("/v1/task-anomalies/")) {
+            requireMethod(method, "DELETE");
+            requireEmpty(body);
+            UUID id = pathUuid(path, "/v1/task-anomalies/");
+            sendJson(exchange, 200, service.clearTaskAnomaly(id));
+            return;
+        }
         if ("/v1/task-triggers".equals(path)) {
             if ("GET".equals(method)) {
                 requireEmpty(body);
@@ -1022,7 +1041,8 @@ public final class V2ControlServer implements AutoCloseable {
                 optionalInteger(json, "followUpDelaySeconds"),
                 optionalBooleanValue(json, "followUpEnabled"),
                 remainderPolicy(json),
-                optionalBooleanValue(json, "robotWarehouseMixedBoxes")
+                optionalBooleanValue(json, "robotWarehouseMixedBoxes"),
+                optionalBooleanValue(json, "mixedLooseRefillEnabled")
         );
     }
 
@@ -1049,7 +1069,8 @@ public final class V2ControlServer implements AutoCloseable {
                 optionalInteger(json, "followUpDelaySeconds"),
                 optionalBooleanValue(json, "followUpEnabled"),
                 remainderPolicy(json),
-                optionalBooleanValue(json, "robotWarehouseMixedBoxes")
+                optionalBooleanValue(json, "robotWarehouseMixedBoxes"),
+                optionalBooleanValue(json, "mixedLooseRefillEnabled")
         );
     }
 
@@ -1136,6 +1157,7 @@ public final class V2ControlServer implements AutoCloseable {
                 "cachePolicy",
                 "remainderPolicy",
                 "robotWarehouseMixedBoxes",
+                "mixedLooseRefillEnabled",
 
                 "kind",
                 "followUpTaskRef",
@@ -1403,7 +1425,8 @@ public final class V2ControlServer implements AutoCloseable {
         }
         JsonObject policy = jsonObject(value, "storagePolicy");
         requireFieldsAny(policy, Set.of("mode", "loosePercent", "allowPartialBoxes", "packingArea",
-                        "refillLoose", "looseSlots", "partialBoxDestinationRef"),
+                        "refillLoose", "refillLooseFullBoxes", "looseSlots",
+                        "partialBoxDestinationRef"),
                 Set.of("mode", "allowPartialBoxes"));
         return V2Json.gson().fromJson(policy, dev.stowling.v2.model.StoragePolicy.class);
     }

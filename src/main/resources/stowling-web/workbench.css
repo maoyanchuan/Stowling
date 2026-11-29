@@ -1872,6 +1872,33 @@ body[data-page="dashboard"] .activity-row {
     gap: 18px;
 }
 
+body[data-page="dashboard"] .anomaly-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(14rem, 1.1fr) auto;
+    align-items: center;
+    gap: 16px;
+}
+
+body[data-page="dashboard"] .anomaly-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
+}
+
+body[data-page="dashboard"] .dashboard-clear-button {
+    border: 0;
+    padding: 4px 6px;
+    background: transparent;
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+}
+
+body[data-page="dashboard"] .dashboard-clear-button[hidden] {
+    display: none;
+}
+
 body[data-page="dashboard"] .activity-heading {
     display: flex;
     min-width: 0;
@@ -1932,7 +1959,8 @@ body[data-page="dashboard"] .empty-state--row {
 }
 
 @media (max-width: 900px) {
-    body[data-page="dashboard"] .activity-row {
+    body[data-page="dashboard"] .activity-row,
+    body[data-page="dashboard"] .anomaly-row {
         grid-template-columns: minmax(0, 1fr) auto;
     }
 

@@ -78,6 +78,19 @@
                 <div id="dashboard-errors" class="config-errors" role="alert"></div>
             </section>
 
+            <section class="panel wide" aria-labelledby="anomaly-status-title">
+                <div class="panel-heading">
+                    <div class="dashboard-section-title">
+                        <h2 id="anomaly-status-title">异常记录</h2>
+                        <span id="anomaly-count" class="count-label">0</span>
+                    </div>
+                    <button id="clear-all-anomalies" class="text-link dashboard-clear-button"
+                            type="button" hidden>全部清除</button>
+                </div>
+                <ol id="dashboard-anomalies"
+                    class="dashboard-list activity-list" aria-label="异常记录"></ol>
+            </section>
+
             <section class="panel wide" aria-labelledby="trigger-status-title">
                 <div class="panel-heading">
                     <div class="dashboard-section-title">

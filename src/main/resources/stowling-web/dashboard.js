@@ -12,6 +12,9 @@
         taskCount: document.querySelector("#task-count"),
         triggerStatus: document.querySelector("#dashboard-trigger-status"),
         triggerCount: document.querySelector("#trigger-count"),
+        anomalies: document.querySelector("#dashboard-anomalies"),
+        anomalyCount: document.querySelector("#anomaly-count"),
+        clearAllAnomalies: document.querySelector("#clear-all-anomalies"),
         recent: document.querySelector("#recent-tasks"),
         recentCount: document.querySelector("#recent-count"),
         errors: document.querySelector("#dashboard-errors")
@@ -144,11 +147,12 @@
             elements.errors.replaceChildren();
         }
         try {
-            const [status, coordinates, tasks, runs] = await Promise.all([
+            const [status, coordinates, tasks, runs, anomalies] = await Promise.all([
                 Stowling.request("/v1/status"),
                 Stowling.request("/v1/coordinates"),
                 Stowling.request("/v1/tasks"),
-                Stowling.request("/v1/task-runs")
+                Stowling.request("/v1/task-runs"),
+                Stowling.request("/v1/task-anomalies").catch(() => ({ items: [] }))
             ]);
             const coordinateCount =
                 Array.isArray(coordinates?.coordinates)
@@ -161,6 +165,7 @@
             elements.coordinateCount.textContent = String(coordinateCount);
             elements.taskCount.textContent = String(taskCount);
             renderSummary(status, coordinateCount, taskCount);
+            renderAnomalies(Array.isArray(anomalies?.items) ? anomalies.items : []);
             renderTriggerStatuses(
                 Array.isArray(runs?.triggers) ? runs.triggers : []
             );
@@ -184,6 +189,88 @@
                 elements.refresh.textContent = "立即同步";
                 elements.overview?.setAttribute("aria-busy", "false");
             }
+        }
+    }
+
+    /**
+     * @param {Array<object>} items
+     * @returns {void}
+     */
+    function renderAnomalies(items) {
+        if (!elements.anomalies || !elements.anomalyCount) {
+            return;
+        }
+        elements.anomalies.replaceChildren();
+        elements.anomalyCount.textContent = String(items.length);
+        if (elements.clearAllAnomalies) {
+            elements.clearAllAnomalies.hidden = items.length === 0;
+            elements.clearAllAnomalies.disabled = items.length === 0;
+        }
+        if (items.length === 0) {
+            elements.anomalies.append(emptyListState("当前没有任务异常记录。"));
+            return;
+        }
+        for (const item of items) {
+            const row = Stowling.element("li", "dashboard-row anomaly-row");
+            row.dataset.anomalyId = String(item.id || "");
+            const heading = Stowling.element("div", "activity-heading");
+            heading.append(
+                Stowling.element("strong", "", String(item.taskName || "任务")),
+                Stowling.element(
+                    "span",
+                    "state-tag state-tag--warning",
+                    String(item.location || "任务执行")
+                )
+            );
+            const reason = Stowling.element(
+                "p",
+                "activity-message",
+                String(item.reason || "未知异常")
+            );
+            const meta = Stowling.element("div", "anomaly-actions");
+            const clearButton = Stowling.element(
+                "button",
+                "text-link dashboard-clear-button",
+                "清除"
+            );
+            clearButton.type = "button";
+            clearButton.setAttribute(
+                "aria-label",
+                `清除异常：${String(item.taskName || "任务")}`
+            );
+            clearButton.addEventListener("click", () => void clearAnomaly(String(item.id || "")));
+            meta.append(timeElement(item.occurredAt), clearButton);
+            row.append(heading, reason, meta);
+            elements.anomalies.append(row);
+        }
+    }
+
+    /**
+     * @param {string} id
+     * @returns {Promise<void>}
+     */
+    async function clearAnomaly(id) {
+        if (!id) return;
+        try {
+            const response = await Stowling.request(
+                `/v1/task-anomalies/${encodeURIComponent(id)}`,
+                { method: "DELETE" }
+            );
+            renderAnomalies(Array.isArray(response?.items) ? response.items : []);
+        } catch (error) {
+            Stowling.handleError(error, "清除异常记录失败");
+        }
+    }
+
+    /** @returns {Promise<void>} */
+    async function clearAllAnomalies() {
+        try {
+            const response = await Stowling.request("/v1/task-anomalies", {
+                method: "DELETE"
+            });
+            renderAnomalies(Array.isArray(response?.items) ? response.items : []);
+        } catch (error) {
+            Stowling.handleError(error, "清除全部异常记录失败");
         }
     }
 
@@ -266,6 +353,7 @@
     }
 
     elements.refresh.addEventListener("click", () => void refresh());
+    elements.clearAllAnomalies?.addEventListener("click", () => void clearAllAnomalies());
     Stowling.onConnected(() => refresh());
     window.setInterval(() => {
         if (Stowling.isConnected() && document.visibilityState !== "hidden") {

@@ -7,11 +7,19 @@ public record StoragePolicy(
         AreaBounds packingArea,
         boolean refillLoose,
         Integer looseSlots,
-        String partialBoxDestinationRef
+        String partialBoxDestinationRef,
+        boolean refillLooseFullBoxes
 ) {
     public StoragePolicy(StorageMode mode, int loosePercent, boolean allowPartialBoxes,
+            AreaBounds packingArea, boolean refillLoose, Integer looseSlots,
+            String partialBoxDestinationRef) {
+        this(mode, loosePercent, allowPartialBoxes, packingArea, refillLoose, looseSlots,
+                partialBoxDestinationRef, false);
+    }
+
+    public StoragePolicy(StorageMode mode, int loosePercent, boolean allowPartialBoxes,
             AreaBounds packingArea, boolean refillLoose) {
-        this(mode, loosePercent, allowPartialBoxes, packingArea, refillLoose, null, null);
+        this(mode, loosePercent, allowPartialBoxes, packingArea, refillLoose, null, null, false);
     }
 
     public static final StoragePolicy DEFAULT =
@@ -20,6 +28,7 @@ public record StoragePolicy(
     public StoragePolicy {
         mode = mode == null ? StorageMode.NORMAL : mode;
         allowPartialBoxes = mode == StorageMode.BOX_ONLY || allowPartialBoxes;
+        refillLooseFullBoxes = mode == StorageMode.MIXED && refillLoose && refillLooseFullBoxes;
         if (loosePercent < 0 || loosePercent > 100) {
             throw new IllegalArgumentException("散装比例必须在 0 到 100 之间");
         }
@@ -45,6 +54,6 @@ public record StoragePolicy(
     public StoragePolicy shift(int x, int z) {
         return new StoragePolicy(mode, loosePercent, allowPartialBoxes,
                 packingArea == null ? null : packingArea.shift(x, 0, z), refillLoose,
-                looseSlots, partialBoxDestinationRef);
+                looseSlots, partialBoxDestinationRef, refillLooseFullBoxes);
     }
 }

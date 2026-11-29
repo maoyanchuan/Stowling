@@ -177,6 +177,14 @@
   明确设置散货占比后优先保留配额内散货，只打包超额散货；允许原有或新建的盒子不满，
   不沿用旧的“仅满盒”限制来借走配额内散货凑满盒。已保存配置在读取时采用同一规则。
   旧数据优先读取 `looseSlots`，缺少时按原有 `loosePercent` 换算为 54 格的组数。
+  散货占比下方增加混合储存专属独立开关“散货不足时拆盒补散货”（`categoryOptions.refillLoose`，
+  默认关闭，文案注明需在分类任务实验性设置中启用，默认仅拆不满盒）及其子开关
+  “允许拆满盒补散货”（`categoryOptions.refillLooseFullBoxes`，默认关闭，仅主开关开启时展开，
+  关闭主开关或切走储存方式时隐藏并保留草稿）；全局与绑定组独立设置一致生效并写入
+  `storagePolicy.refillLoose` 与 `storagePolicy.refillLooseFullBoxes`。
+  对应执行总闸与本次分类单点异常跳过由独立分类任务底部的实验性开关
+  `mixedLooseRefillEnabled`（默认关闭，标识 `classification-mixed-loose-refill`）控制，
+  状态概览页新增“异常记录”列表并支持单条／全部清除，详见 `docs/task-flows/classification-mixed-loose-refill.md`。
 - 每个绑定组默认关闭“独立设置”，使用上方全局配置；组内识别区和储存区仍可编辑。
 - 开关旁的标签始终为“独立设置”；开关开启表示使用该组配置，关闭表示使用全局配置。
   不随开关状态把标签改为“使用全局设置”，避免混淆开关控制的功能。

@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from test_coordinate_binding_options_editor import editor_page
+from test_coordinate_binding_options_editor import choose, editor_page
 from test_coordinate_editor import NODE, ZONE_SETUP, run_model
 
 
@@ -71,6 +71,48 @@ def test_three_target_types_preserve_inputs_and_only_excluded_marker_targets_con
 
 def field(root: Any, key: str) -> Any:
     return root.locator(f'[id$="category-{key}"]')
+
+
+def test_per_item_packing_saves_the_threshold_and_keeps_the_previous_storage_method(
+    editor_page: Any,
+) -> None:
+    page = editor_page
+    root = page.locator(".category-options").first
+    choose(root, "recognitionMode", "container-item")
+    choose(root, "storageMethod", "mixed")
+    choose(root, "storageMethod", "per-item")
+    threshold = field(root, "per-item-stacks")
+    assert threshold.is_visible()
+    assert threshold.input_value() == "3"
+    threshold.fill("5")
+    choose(root, "storageMethod", "mixed")
+    assert threshold.is_hidden()
+    choose(root, "storageMethod", "per-item")
+    assert threshold.input_value() == "5"
+
+    experiments = page.locator("#category-experiments")
+    experiment = page.locator("#category-per-item-enabled")
+    debug = page.locator("#task-debug-mode")
+    assert experiments.is_hidden()
+    debug.check()
+    assert experiments.is_visible()
+    assert experiment.is_hidden()
+    page.locator("#category-experiments-toggle").click()
+    assert not experiment.is_checked()
+    experiment.check()
+    debug.uncheck()
+    assert experiments.is_hidden()
+    assert experiment.is_checked()
+
+    page.locator('#coordinate-form button[type="submit"]').click()
+    page.wait_for_function("window.__editorState.categoryZones.length === 1")
+    saved = page.evaluate("window.__editorState.categoryZones[0]")
+    assert saved["categoryOptions"]["storageMethod"] == "mixed"
+    assert saved["categoryOptions"]["perItemPackingSelected"] is True
+    assert saved["categoryOptions"]["perItemPackingEnabled"] is True
+    assert saved["categoryOptions"]["perItemLooseStacks"] == 5
+    assert saved["bindings"][0]["storagePolicy"]["mode"] == "MIXED"
+    page.locator("#category-experiment-status").wait_for(state="visible")
 
 
 @pytest.mark.parametrize("scope", ["global", "binding"])

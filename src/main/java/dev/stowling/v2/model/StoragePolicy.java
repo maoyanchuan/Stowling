@@ -35,6 +35,9 @@ public record StoragePolicy(
         if (looseSlots != null && (looseSlots < 0 || looseSlots > 54)) {
             throw new IllegalArgumentException("散装槽位必须为 0 到 54 格");
         }
+        if (mode == StorageMode.PER_ITEM_MIXED && (looseSlots == null || looseSlots == 0)) {
+            throw new IllegalArgumentException("按同种物品组数打包需要指定保留组数");
+        }
         if (partialBoxDestinationRef == null || partialBoxDestinationRef.isBlank()) {
             partialBoxDestinationRef = null;
         } else {

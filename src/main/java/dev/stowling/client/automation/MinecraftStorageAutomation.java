@@ -193,6 +193,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     public Optional<TaskModuleExecutor> prepareDeposit(TaskExecutionContext context,
             ContainerTarget target, Map<String, Integer> items) {
         if (target.storagePolicy().mode() == StorageMode.NORMAL
+                || target.storagePolicy().mode() == StorageMode.PER_ITEM_MIXED
                 || !context.workspace().isClassificationStorage(target)
                 || emptyBoxSources(context).isEmpty()) {
             return Optional.empty();
@@ -234,7 +235,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             List<ContainerTarget> targets = context.workspace().classificationTargets(category);
             if (targets.isEmpty()) continue;
             ContainerTarget destination = targets.getFirst();
-            if (destination.storagePolicy().mode() != StorageMode.NORMAL) {
+            if (packsAtCache(destination.storagePolicy())) {
                 return Optional.of(new CachePackingBatch(context, cache, category, destination));
             }
         }
@@ -243,6 +244,10 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 || context.workspace().hasExactClassifications() && present.stream()
                         .anyMatch(key -> ItemIdentity.isBox(key) && !ItemIdentity.isEmptyBox(key))
                 ? Optional.of(new CacheBoxBatch(context, cache)) : Optional.empty();
+    }
+
+    private static boolean packsAtCache(StoragePolicy policy) {
+        return policy.mode() == StorageMode.MIXED || policy.mode() == StorageMode.BOX_ONLY;
     }
 
     @Override
@@ -2362,7 +2367,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     stackSize = sizes.entrySet().stream().filter(entry ->
                             next.equals(classificationCategory(entry.getKey())))
                             .mapToInt(Map.Entry::getValue).findFirst().orElse(64);
-                    if (policy.mode() == StorageMode.BOX_ONLY || recordedBoxSpace() > 0) return false;
+                    if (policy.mode() == StorageMode.BOX_ONLY
+                            || policy.mode() == StorageMode.PER_ITEM_MIXED
+                            || recordedBoxSpace() > 0) return false;
                     limits.put(next, policy.mode() == StorageMode.NORMAL ? Integer.MAX_VALUE
                             : Math.max(0, targetLooseDeficit() - sum(rawOwned())));
                 }
@@ -2484,7 +2491,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     if (targets.isEmpty()) continue;
                     ContainerTarget target = targets.getFirst();
                     StoragePolicy nextPolicy = target.storagePolicy();
-                    if (nextPolicy.mode() == StorageMode.NORMAL) continue;
+                    if (!packsAtCache(nextPolicy)) continue;
                     List<ContainerTarget> retained = retainedByDestination.computeIfAbsent(
                             nextPolicy.partialBoxDestinationRef(),
                             ignored -> partialBoxContainers(context, nextPolicy, configuration));
@@ -3071,6 +3078,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private boolean existingPartialRefillChecked;
         private boolean existingFullRefillChecked;
         private int targetExcessRemaining;
+        private int carriedPackingRemaining;
         private BlockPosition preferredSite;
         private final boolean cacheStaging;
         private final ItemStack plannedKeeper;
@@ -3095,7 +3103,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         @Override
         void initialize() {
-            if (!cleanupAvailable() || emptyBoxSources(context).isEmpty()) {
+            if (policy.mode() != StorageMode.PER_ITEM_MIXED
+                    && (!cleanupAvailable() || emptyBoxSources(context).isEmpty())) {
                 throw new IllegalStateException("请配置任务中断存放位置，并在缓存或任务空盒仓库准备空盒");
             }
             if (ItemIdentity.isBox(target.type())) {
@@ -3243,7 +3252,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     }
                 }
             }
-            if (!full.isEmpty()) {
+            if (!full.isEmpty() && (policy.mode() != StorageMode.PER_ITEM_MIXED
+                    || amount == 0 || skipLooseDeposit)) {
                 if (context.workspace().classificationTask()
                         && contents.stream().noneMatch(ItemStack::isEmpty)) {
                     context.workspace().recordConfirmedFullStorage(target, Set.of(category));
@@ -3286,6 +3296,13 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         private void chooseBox() {
+            if (policy.mode() == StorageMode.PER_ITEM_MIXED && !rawOwned().isEmpty()
+                    && StoragePackingPlanner.perItemPackingAmount(
+                            sum(rawOwned()), rawCount(targetContents), looseLimit) == 0) {
+                context.workspace().recordConfirmedFullStorage(target, Set.of(category));
+                finishCategory();
+                return;
+            }
             if (cacheStaging) {
                 box = plannedKeeper;
                 boxSource = target;
@@ -3353,6 +3370,11 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             targetExcessRemaining = StoragePackingPlanner.targetItemsForPacking(policy, carried,
                     rawCount(targetContents), looseLimit, inside, stackSize);
             int available = carried + targetExcessRemaining;
+            if (policy.mode() == StorageMode.PER_ITEM_MIXED) {
+                available = StoragePackingPlanner.perItemPackingAmount(
+                        carried, rawCount(targetContents), looseLimit);
+                carriedPackingRemaining = available - targetExcessRemaining;
+            }
             if (!StoragePackingPlanner.canPack(policy.allowPartialBoxes(), available,
                     inside, stackSize)) {
                 if (requestedBox && policy.allowPartialBoxes()) {
@@ -3361,6 +3383,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     defer();
                 }
                 return;
+            }
+            if (policy.mode() == StorageMode.PER_ITEM_MIXED && !cleanupAvailable()) {
+                throw new IllegalStateException("请配置任务中断存放位置");
             }
             preferredSite = chooseSite(context, target, policy.packingArea(), configuration);
             if (!box.isEmpty()) {
@@ -3401,41 +3426,60 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 int inside = rawCount(contents);
                 int remaining = StoragePackingPlanner.BOX_SLOTS * stackSize - inside;
                 Map<String, Integer> carried = rawOwned();
-                Map<String, Integer> incoming = cacheStaging
+                boolean perItem = policy.mode() == StorageMode.PER_ITEM_MIXED;
+                Map<String, Integer> incoming = cacheStaging || perItem
                         ? ShulkerTransferPlanner.fitting(transferSlots(contents), contents.size(),
                                 carried, inventoryStackSizes())
                         : take(carried, remaining);
+                if (perItem) incoming = take(incoming, carriedPackingRemaining);
                 if (!incoming.isEmpty()) {
                     int before = sum(rawOwned());
                     transfer(boxTarget, incoming, false, () -> {
-                        if (sum(rawOwned()) == before) {
+                        int moved = before - sum(rawOwned());
+                        if (moved == 0) {
                             finishBox();
                         } else {
+                            if (perItem) carriedPackingRemaining -= moved;
                             fillBox();
                         }
                     });
                 } else if (remaining <= 0 || targetExcessRemaining <= 0) {
                     finishBox();
                 } else {
-                    loadTargetExcess(remaining);
+                    loadTargetExcess(remaining, contents);
                 }
             });
         }
 
-        private void loadTargetExcess(int wanted) {
+        private void loadTargetExcess(int wanted, List<ItemStack> boxContents) {
             read(target, contents -> {
                 Map<String, Integer> raw = rawItems(contents);
                 int amount = Math.min(targetExcessRemaining, sum(raw));
-                if (amount == 0) {
+                boolean perItem = policy.mode() == StorageMode.PER_ITEM_MIXED;
+                if (perItem) {
+                    amount = Math.min(amount, StoragePackingPlanner.perItemPackingAmount(
+                            0, sum(raw), looseLimit));
+                    Map<String, Integer> sizes = new LinkedHashMap<>();
+                    contents.stream().filter(stack -> !stack.isEmpty())
+                            .forEach(stack -> sizes.put(MinecraftItemIdentity.key(stack),
+                                    stack.getMaxStackSize()));
+                    raw = ShulkerTransferPlanner.fitting(transferSlots(boxContents),
+                            boxContents.size(), raw, sizes);
+                }
+                Map<String, Integer> requested = take(raw, Math.min(amount, wanted));
+                if (requested.isEmpty()) {
                     finishBox();
                 } else {
                     int before = sum(rawOwned());
-                    transfer(target, take(raw, Math.min(amount, wanted)), true, () -> {
+                    transfer(target, requested, true, () -> {
                         int withdrawn = sum(rawOwned()) - before;
                         if (withdrawn <= 0) {
                             finishBox();
                         } else {
                             targetExcessRemaining -= withdrawn;
+                            if (perItem) {
+                                carriedPackingRemaining += withdrawn;
+                            }
                             fillBox();
                         }
                     });

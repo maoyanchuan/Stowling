@@ -44,6 +44,7 @@
         const storageRows = [
             optionsRoot.querySelector('[data-category-select="storageMethod"]')
                 ?.closest(".category-option-row"),
+            optionsRoot.querySelector("#category-per-item-row"),
             optionsRoot.querySelector("#category-bulk-ratio-row"),
             optionsRoot.querySelector("#category-refill-loose-row"),
             optionsRoot.querySelector("#category-refill-full-row"),

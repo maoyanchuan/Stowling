@@ -75,6 +75,11 @@
         if (!Number.isInteger(bulkStacks) || bulkStacks < 0 || bulkStacks > 54) {
             throw new Error("散货占比请填写 0 到 54 之间的整数组数。");
         }
+        const perItemLooseStacks = value.perItemLooseStacks ?? 3;
+        if (!Number.isInteger(perItemLooseStacks)
+                || perItemLooseStacks < 1 || perItemLooseStacks > 54) {
+            throw new Error("每种物品保留散货请填写 1 到 54 之间的整数组数。");
+        }
         return {scopeMode: value.scopeMode || "single",
             recognitionMode: value.recognitionMode || "marker",
             unstackableOverflowRef: String(value.unstackableOverflowRef || ""),
@@ -82,6 +87,9 @@
             bulkStacks,
             refillLoose: Boolean(value.refillLoose),
             refillLooseFullBoxes: Boolean(value.refillLooseFullBoxes),
+            perItemPackingEnabled: Boolean(value.perItemPackingEnabled),
+            perItemPackingSelected: Boolean(value.perItemPackingSelected),
+            perItemLooseStacks,
             noCacheLocation: value.noCacheLocation || "inside-box",
             cacheDestination: value.cacheDestination || "",
             ignoreSupportBlock: Boolean(value.ignoreSupportBlock),

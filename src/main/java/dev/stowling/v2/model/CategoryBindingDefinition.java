@@ -26,6 +26,9 @@ public record CategoryBindingDefinition(
             throw new IllegalArgumentException("绑定组名称最多 40 个字符");
         }
         storagePolicy = storagePolicy == null ? StoragePolicy.DEFAULT : storagePolicy;
+        if (storagePolicy.mode() == StorageMode.PER_ITEM_MIXED) {
+            throw new IllegalArgumentException("按同种物品组数打包应通过分类区实验性设置启用");
+        }
         id = Objects.requireNonNull(id, "id");
         markerArea = Objects.requireNonNull(markerArea, "markerArea");
         storageArea = Objects.requireNonNull(storageArea, "storageArea");

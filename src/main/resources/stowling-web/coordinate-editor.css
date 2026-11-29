@@ -120,6 +120,32 @@
     font-size: 13px;
 }
 
+:root body[data-coordinate-editor] .coordinate-debug-mode {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 8px;
+    min-height: 38px;
+    color: var(--muted);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+:root body[data-coordinate-editor] .category-experiment-status {
+    display: inline-block;
+    margin-top: 6px;
+    padding: 2px 6px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+:root body[data-coordinate-editor] .category-experiment-status[hidden] {
+    display: none;
+}
+
 :root body[data-coordinate-editor] .column-actions {
     display: flex;
     flex-wrap: wrap;

@@ -18,6 +18,7 @@ public final class StoragePackingPlanner {
         return switch (policy.mode()) {
             case NORMAL -> Math.multiplyExact(containerSlots, stackSize);
             case BOX_ONLY -> 0;
+            case PER_ITEM_MIXED -> Math.multiplyExact(policy.looseSlots(), stackSize);
             case MIXED -> Math.multiplyExact(
                     policy.looseSlots() == null ? containerSlots * policy.loosePercent() / 100
                             : Math.min(containerSlots, policy.looseSlots()), stackSize);
@@ -68,8 +69,10 @@ public final class StoragePackingPlanner {
 
     public static long looseSpace(StoragePolicy policy, int slots, int stackSize,
             long sameCategoryLoose, long otherLooseSlots, int occupiedSlots, long matchingSlack) {
-        long policySpace = looseLimit(policy, slots, stackSize)
-                - otherLooseSlots * stackSize - sameCategoryLoose;
+        long policySpace = looseLimit(policy, slots, stackSize) - sameCategoryLoose;
+        if (policy.mode() != StorageMode.PER_ITEM_MIXED) {
+            policySpace -= otherLooseSlots * stackSize;
+        }
         long openSlots = Math.max(0, slots - occupiedSlots);
         return Math.max(0, Math.min(policySpace, openSlots * stackSize + matchingSlack));
     }
@@ -106,6 +109,10 @@ public final class StoragePackingPlanner {
             return Math.max(excess, needed);
         }
         return excess;
+    }
+
+    public static int perItemPackingAmount(int carried, int targetLoose, int looseLimit) {
+        return Math.max(0, carried + targetLoose - looseLimit);
     }
 
 }

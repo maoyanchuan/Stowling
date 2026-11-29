@@ -16,10 +16,12 @@ public final class CategoryOptionsJson {
                 "bulkStacks", "ignoreMarkerPositions",
                 "ignoredMarkerPositions", "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
                 "multiItemBindings", "unstackableOverflowRef",
-                "refillLoose", "refillLooseFullBoxes"));
+                "refillLoose", "refillLooseFullBoxes", "perItemPackingEnabled",
+                "perItemPackingSelected", "perItemLooseStacks"));
         for (String key : Set.of("ignoreSupportBlock", "ignoreMarkerPositions",
                 "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
-                "refillLoose", "refillLooseFullBoxes")) {
+                "refillLoose", "refillLooseFullBoxes", "perItemPackingEnabled",
+                "perItemPackingSelected")) {
             primitive(options.get(key), "boolean");
         }
         for (String key : Set.of("scopeMode", "recognitionMode", "storageMethod",
@@ -27,6 +29,7 @@ public final class CategoryOptionsJson {
             primitive(options.get(key), "string");
         }
         integer(options.get("bulkStacks"));
+        integer(options.get("perItemLooseStacks"));
         JsonElement positions = options.get("ignoredMarkerPositions");
         if (present(positions)) {
             if (!positions.isJsonArray()) fail();

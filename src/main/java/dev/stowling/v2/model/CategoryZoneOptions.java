@@ -21,8 +21,26 @@ public record CategoryZoneOptions(
         List<CategoryItemBinding> multiItemBindings,
         String unstackableOverflowRef,
         Boolean refillLoose,
-        Boolean refillLooseFullBoxes
+        Boolean refillLooseFullBoxes,
+        boolean perItemPackingEnabled,
+        boolean perItemPackingSelected,
+        Integer perItemLooseStacks
 ) {
+    public static final int DEFAULT_PER_ITEM_LOOSE_STACKS = 3;
+
+    public CategoryZoneOptions(String scopeMode, String recognitionMode, String storageMethod,
+            String noCacheLocation, String cacheDestination, boolean ignoreSupportBlock,
+            String supportBlock, Integer bulkStacks, boolean ignoreMarkerPositions,
+            List<CategoryPositionDraft> ignoredMarkerPositions, boolean ignoreRepeatedBlocks,
+            boolean multiItemBindingsEnabled, List<CategoryItemBinding> multiItemBindings,
+            String unstackableOverflowRef, Boolean refillLoose, Boolean refillLooseFullBoxes) {
+        this(scopeMode, recognitionMode, storageMethod, noCacheLocation, cacheDestination,
+                ignoreSupportBlock, supportBlock, bulkStacks, ignoreMarkerPositions,
+                ignoredMarkerPositions, ignoreRepeatedBlocks, multiItemBindingsEnabled,
+                multiItemBindings, unstackableOverflowRef, refillLoose, refillLooseFullBoxes,
+                false, false, null);
+    }
+
     public CategoryZoneOptions(String scopeMode, String recognitionMode, String storageMethod,
             String noCacheLocation, String cacheDestination, boolean ignoreSupportBlock,
             String supportBlock, Integer bulkStacks, boolean ignoreMarkerPositions,
@@ -85,6 +103,22 @@ public record CategoryZoneOptions(
         if (bulkStacks != null && (bulkStacks < 0 || bulkStacks > 54)) {
             throw new IllegalArgumentException("散货占比请填写 0 到 54 之间的整数组数");
         }
+        if (perItemLooseStacks != null && (perItemLooseStacks < 1 || perItemLooseStacks > 54)) {
+            throw new IllegalArgumentException("每种物品保留散货请填写 1 到 54 之间的整数组数");
+        }
+    }
+
+    public static StoragePolicy classificationStoragePolicy(CategoryZoneOptions zoneOptions,
+            CategoryZoneOptions effectiveOptions, StoragePolicy baseline, boolean classification) {
+        if (!classification || zoneOptions == null || !zoneOptions.perItemPackingEnabled()
+                || "unstackable".equals(zoneOptions.recognitionMode())
+                || effectiveOptions == null || !effectiveOptions.perItemPackingSelected()) {
+            return baseline;
+        }
+        int stacks = effectiveOptions.perItemLooseStacks() == null ? DEFAULT_PER_ITEM_LOOSE_STACKS
+                : effectiveOptions.perItemLooseStacks();
+        return new StoragePolicy(StorageMode.PER_ITEM_MIXED, baseline.loosePercent(), true,
+                baseline.packingArea(), false, stacks, null);
     }
 
     public void validateActiveRules() {

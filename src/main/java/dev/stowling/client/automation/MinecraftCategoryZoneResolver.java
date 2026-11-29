@@ -268,10 +268,12 @@ public final class MinecraftCategoryZoneResolver
                     }
                 }
             }
+            var policy = dev.stowling.v2.model.CategoryZoneOptions.classificationStoragePolicy(
+                    zone.categoryOptions(), options, binding.storagePolicy(), classificationTask);
             scans.add(new CategoryZoneClassifier.Scan(binding, options,
                     segment.scopeId(), markers,
                     storageScan.containers().stream().map(target ->
-                            target.withStandingArea(binding.standingArea(), binding.storagePolicy()))
+                            target.withStandingArea(binding.standingArea(), policy))
                             .toList()));
         }
         CategoryRuleResult resolved = CategoryZoneClassifier.resolve(scans, rules, markerSources);

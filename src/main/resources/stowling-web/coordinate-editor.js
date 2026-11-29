@@ -122,6 +122,13 @@
     const bindingOptions = new WeakMap();
     let standingEditor = null;
     let scanEditor = null;
+    const categoryExperiments = document.querySelector("#category-experiments");
+    const categoryExperimentsToggle = document.querySelector("#category-experiments-toggle");
+    const categoryExperimentsPanel = document.querySelector("#category-experiments-panel");
+    const perItemPackingEnabled = document.querySelector("#category-per-item-enabled");
+    const categoryExperimentStatus = document.querySelector("#category-experiment-status");
+    let categoryExperimentsExpanded = false;
+    let experimentResourceId = "";
     const globalCategoryContext = createCategoryOptionsContext(
         document.querySelector(".category-options")
     );
@@ -132,6 +139,7 @@
         for (const key of ["scope-mode", "recognition-mode", "storage-method", "no-cache-row",
             "no-cache-location", "ignore-support", "support-expand", "support-block-row",
             "support-block", "bulk-ratio-row", "bulk-stacks",
+            "per-item-row", "per-item-stacks", "per-item-hint",
             "refill-loose-row", "refill-loose", "refill-full-row", "refill-full",
             "ignore-positions", "positions-expand", "positions-panel", "positions-list",
             "add-position", "multi-bindings", "bindings-expand", "bindings-panel",
@@ -405,6 +413,9 @@
             bulkStacks: 27,
             refillLoose: false,
             refillLooseFullBoxes: false,
+            perItemPackingEnabled: false,
+            perItemPackingSelected: false,
+            perItemLooseStacks: 3,
             ignoreMarkerPositions: false,
             ignoredMarkerPositions: [],
             ignoreRepeatedBlocks: false,
@@ -431,14 +442,20 @@
     function writeCategoryOptions(options, context = globalCategoryContext) {
         const values = {...defaultCategoryOptions(), ...options};
         values.bulkStacks = options.bulkStacks ?? 27;
+        values.perItemLooseStacks = options.perItemLooseStacks ?? 3;
         context.values = values;
+        if (context === globalCategoryContext) {
+            perItemPackingEnabled.checked = Boolean(values.perItemPackingEnabled);
+        }
         populateCacheOptions(context);
         populateUnstackableOverflow(context, values.unstackableOverflowRef || "");
         const fields = context.fields;
         fields["scope-mode"].value = values.scopeMode;
         fields["recognition-mode"].value = values.recognitionMode;
         fields["unstackable-overflow"].value = values.unstackableOverflowRef || "";
-        fields["storage-method"].value = values.storageMethod;
+        fields["storage-method"].value = values.perItemPackingSelected
+            ? "per-item" : values.storageMethod;
+        fields["per-item-stacks"].value = String(values.perItemLooseStacks);
         fields["no-cache-location"].value = values.noCacheLocation === "specified"
             ? values.cacheDestination : "inside-box";
         fields["ignore-support"].checked = values.ignoreSupportBlock;
@@ -465,12 +482,17 @@
     /** @param {CategoryOptionsContext} [context] @returns {CategoryOptions} */
     function readCategoryOptions(context = globalCategoryContext) {
         const fields = context.fields;
+        const perItemSelected = fields["storage-method"].value === "per-item";
         return {
             ...context.values,
             scopeMode: fields["scope-mode"].value,
             recognitionMode: fields["recognition-mode"].value,
             unstackableOverflowRef: fields["unstackable-overflow"].value,
-            storageMethod: fields["storage-method"].value,
+            storageMethod: perItemSelected ? context.values.storageMethod
+                : fields["storage-method"].value,
+            perItemPackingEnabled: context === globalCategoryContext && perItemPackingEnabled.checked,
+            perItemPackingSelected: perItemSelected,
+            perItemLooseStacks: fields["per-item-stacks"].valueAsNumber,
             noCacheLocation: fields["no-cache-location"].value === "inside-box"
                 ? "inside-box" : "specified",
             cacheDestination: fields["no-cache-location"].value === "inside-box"
@@ -491,6 +513,13 @@
     /** @param {CategoryOptionsContext} [context] @param {boolean} [animate] @returns {void} */
     function updateCategoryOptionState(context = globalCategoryContext, animate = true) {
         const fields = context.fields;
+        const perItemSelected = fields["storage-method"].value === "per-item";
+        fields["per-item-stacks"].disabled = !perItemSelected || context.active === false;
+        const unstackable = globalCategoryContext.fields["recognition-mode"].value === "unstackable";
+        fields["per-item-hint"].textContent = unstackable ? "此储存方式仅用于常规分类"
+            : perItemPackingEnabled.checked ? "只打包超过此组数的散货"
+                : "在调试模式下开启对应的实验性设置后生效";
+        reveal(fields["per-item-row"], perItemSelected, animate);
         const mixedStorage = fields["storage-method"].value === "mixed";
         fields["bulk-stacks"].disabled = !mixedStorage || context.active === false;
         reveal(fields["bulk-ratio-row"], mixedStorage, animate);
@@ -573,6 +602,16 @@
         }
         return globalCategoryContext.fields["recognition-mode"].value === "unstackable"
             || validateCustomRules(context);
+    }
+
+    function showCategoryExperiments(animate = false) {
+        const visible = state.editorKind === "category-zone"
+            && window.StowlingTaskDebugMode.enabled();
+        categoryExperiments.hidden = !visible;
+        categoryExperiments.inert = !visible;
+        categoryExperimentsToggle.setAttribute("aria-expanded",
+            String(categoryExperimentsExpanded));
+        reveal(categoryExperimentsPanel, categoryExperimentsExpanded, animate && visible);
     }
 
     /** @param {CategoryOptionsContext} context @returns {void} */
@@ -1417,6 +1456,16 @@
                 updateCategoryOptionState(bindingOptions.get(card), false);
             }
         }
+        if (experimentResourceId !== coordinate.id) {
+            categoryExperimentsExpanded = false;
+            experimentResourceId = coordinate.id;
+        }
+        const storedOptions = coordinate.categoryOptions;
+        categoryExperimentStatus.hidden = kind !== "category-zone" || !coordinate.saved
+            || !storedOptions?.perItemPackingEnabled || storedOptions.recognitionMode === "unstackable"
+            || !coordinate.bindings.some(binding => (binding.optionsEnabled
+                ? binding.categoryOptions : storedOptions)?.perItemPackingSelected);
+        showCategoryExperiments();
         if (kind === "point") {
             nodes.x.value = String(coordinate.x ?? 0);
             nodes.y.value = String(coordinate.y ?? 64);
@@ -2473,6 +2522,10 @@
     function bindCategoryOptions(context) {
         for (const control of context.selects) {
             bindCategorySelect(control, () => {
+                if (control.select === context.fields["storage-method"]
+                        && control.select.value !== "per-item") {
+                    context.values.storageMethod = control.select.value;
+                }
                 if ([context.fields["storage-method"], context.fields["recognition-mode"]]
                         .includes(control.select)) {
                     updateCategoryOptionState(context);
@@ -2539,12 +2592,25 @@
     }
 
     bindCategoryOptions(globalCategoryContext);
+    categoryExperimentsToggle.addEventListener("click", () => {
+        categoryExperimentsExpanded = !categoryExperimentsExpanded;
+        showCategoryExperiments(true);
+    });
+    document.addEventListener("stowling:task-debug-mode-changed", () => showCategoryExperiments());
+    perItemPackingEnabled.addEventListener("change", () => {
+        updateCategoryOptionState(globalCategoryContext, false);
+        for (const card of nodes.categoryBindings.children) {
+            updateCategoryOptionState(bindingOptions.get(card), false);
+        }
+    });
     scanEditor = window.StowlingCoordinateScan.create(nodes.categoryFields, {
         readRegion: () => readRegionFields(nodes.categoryOverall),
         readBindings: readCategoryBindings,
         writeBindings: renderCategoryBindings,
         readOptions: readCategoryOptions,
-        writeOptions: writeCategoryOptions,
+        writeOptions: options => writeCategoryOptions({
+            ...options, perItemPackingEnabled: perItemPackingEnabled.checked
+        }),
         validStations: () => !standingEditor || standingEditor.valid(),
         emptyRegion: () => ({first: {x: null, y: null, z: null},
             second: {x: null, y: null, z: null}}),

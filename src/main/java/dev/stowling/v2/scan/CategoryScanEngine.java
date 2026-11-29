@@ -172,7 +172,7 @@ public final class CategoryScanEngine {
         }
         var scan = new CategoryScanDefinition(world.area(), world.dimension(), best.axis(),
                 best.step(), best.mother(), best.count(), templates, blocks, List.of(), null, anchors,
-                attachments);
+                attachments, List.of());
         return evaluate(world, scan, options, trace);
     }
 
@@ -457,7 +457,7 @@ public final class CategoryScanEngine {
         return new CategoryScanResult(new CategoryScanDefinition(scan.area(), scan.dimension(),
                 scan.axis(), scan.step(), scan.templateIndex(), scan.sliceCount(), scan.templates(),
                 scan.blocks(), slices, scan.canvasSize(), scan.markerAnchors(),
-                scan.attachmentSlots()), bindings);
+                scan.attachmentSlots(), scan.unassignedStations()), bindings);
     }
 
     private static String markerFailure(List<CategoryZoneClassifier.Scan> scans,

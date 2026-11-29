@@ -63,11 +63,15 @@
         const annotations = window.StowlingScanAnnotations.create(root, () => {
             syncGroups();
             return groups.map(viewGroup);
-        }, values => {
+        }, (values, unassigned) => {
             groups = values.map(viewGroup);
+            if (unassigned) {
+                draft.unassignedStations = unassigned.map(viewStation);
+            }
             writeGroups();
             changed();
-        }, () => helpers.validStations(), viewPoint);
+        }, () => (draft.unassignedStations || []).map(viewStation),
+        () => helpers.validStations(), viewPoint);
         const syncSelect = helpers.bindMode(modeRow, () => {
             generation++;
             pending = false;
@@ -98,6 +102,11 @@
         /** @param {object} point @returns {object} */
         function viewPoint(point) {
             return draft?.axis === "Z" ? {...point, x: point.z, z: point.x} : {...point};
+        }
+
+        /** @param {object} station @returns {object} */
+        function viewStation(station) {
+            return {standingId: station.standingId, position: viewPoint(station.position)};
         }
 
         /** @param {object|null} value @returns {object|null} */

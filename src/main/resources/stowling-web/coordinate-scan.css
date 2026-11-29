@@ -260,6 +260,13 @@
 .area-list:empty { display: none; }
 .area-list button { min-height: 32px; padding: 4px 8px; text-align: left; }
 
+#category-scan-map[data-canvas-mode="stations"] .area-list button[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-weight: 700;
+}
+
 [data-canvas-mode="areas"] .area-sidebar { gap: 12px; }
 [data-canvas-mode="areas"] .area-list {
     flex: 1 1 0px;

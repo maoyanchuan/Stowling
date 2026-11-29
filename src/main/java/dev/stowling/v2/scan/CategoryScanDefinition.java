@@ -14,13 +14,16 @@ import dev.stowling.domain.BlockPosition;
 public record CategoryScanDefinition(AreaBounds area, String dimension, String axis, int step,
         int templateIndex, int sliceCount, List<CategoryBindingDefinition> templates,
         List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
-        Map<UUID, List<BlockPosition>> markerAnchors, Map<UUID, BlockPosition> attachmentSlots) {
+        Map<UUID, List<BlockPosition>> markerAnchors, Map<UUID, BlockPosition> attachmentSlots,
+        List<UnassignedStation> unassignedStations) {
+    public record UnassignedStation(String standingId, BlockPosition position) {}
+
     public CategoryScanDefinition(AreaBounds area, String dimension, String axis, int step,
             int templateIndex, int sliceCount, List<CategoryBindingDefinition> templates,
             List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
             Map<UUID, List<BlockPosition>> markerAnchors) {
         this(area, dimension, axis, step, templateIndex, sliceCount, templates, blocks, slices,
-                canvasSize, markerAnchors, Map.of());
+                canvasSize, markerAnchors, Map.of(), List.of());
     }
 
     public static final int MAX_VOLUME = 65536;
@@ -61,6 +64,8 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
         templates = List.copyOf(templates);
         blocks = List.copyOf(blocks);
         slices = List.copyOf(slices);
+        unassignedStations = unassignedStations == null
+                ? List.of() : List.copyOf(unassignedStations);
         markerAnchors = markerAnchors == null ? Map.of() : markerAnchors.entrySet().stream()
                 .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey,
                         entry -> List.copyOf(entry.getValue())));
@@ -166,6 +171,6 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
             }
         }
         return new CategoryScanDefinition(area, dimension, axis, step, templateIndex, sliceCount,
-                values, blocks, List.of(), canvasSize, anchors, slots);
+                values, blocks, List.of(), canvasSize, anchors, slots, unassignedStations);
     }
 }

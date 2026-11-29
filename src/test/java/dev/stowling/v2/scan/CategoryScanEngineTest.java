@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.Gson;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.config.CategoryScanJson;
 import dev.stowling.v2.category.CategoryMarker;
 import dev.stowling.v2.category.CategoryMarkerSource;
 import dev.stowling.v2.category.CategoryRuleRegistry;
@@ -21,6 +23,26 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 public class CategoryScanEngineTest {
+    @Test
+    void unassignedStationSurvivesConfirmationAndSaveWithoutAGroupBinding() {
+        var world = world(-1, -1);
+        var initial = CategoryScanEngine.preview(world, OPTIONS);
+        var gson = new Gson();
+        var json = gson.toJsonTree(initial.scan()).getAsJsonObject();
+        var station = new CategoryScanDefinition.UnassignedStation("station-1",
+                new BlockPosition(0, 65, 3));
+        json.add("unassignedStations", gson.toJsonTree(List.of(station)));
+        CategoryScanJson.validate(json);
+        var draft = gson.fromJson(json, CategoryScanDefinition.class);
+        var confirmed = CategoryScanEngine.evaluate(world, draft.withTemplates(draft.templates()),
+                OPTIONS);
+        var saved = gson.toJsonTree(confirmed.scan());
+        CategoryScanJson.validate(saved);
+        assertEquals(List.of(station),
+                gson.fromJson(saved, CategoryScanDefinition.class).unassignedStations());
+        assertEquals(initial.bindings(), confirmed.bindings());
+    }
+
     @Test
     void reservedPairsFollowMirroredChestsAndSurviveEmptySlicesOnBothAxes() {
         int[][] chests = {{0, 2}, {0, 4}, {1, 6}, {2, 0}, {4, 7}, {5, 0}, {7, 7}};

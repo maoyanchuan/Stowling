@@ -403,6 +403,8 @@ def test_shared_station_moves_in_world_coordinates_and_round_trips(
     board.get_by_role("button", name="站位", exact=True).click()
     board.get_by_role("button", name="添加站位").click()
     mark_cell(page, 2.5, 1.5)
+    assert board.locator(".station-links input:checked").count() == 0
+    board.get_by_label("多数母版").check()
     board.get_by_label("第二组").check()
     board.get_by_role("button", name="移动站位").click()
     board.get_by_role("button", name="取消移动").press("Escape")
@@ -423,3 +425,38 @@ def test_shared_station_moves_in_world_coordinates_and_round_trips(
     board.get_by_role("button", name="站位 1", exact=True).click()
     assert board.get_by_label("脚下方块坐标").inner_text() == label
     assert board.locator(".station-links input:checked").count() == 2
+    board.get_by_label("多数母版").uncheck()
+    board.get_by_label("第二组").uncheck()
+    assert board.get_by_text("关联绑定组（0）").is_visible()
+    board.get_by_role("button", name="添加站位").click()
+    mark_cell(page, 4.5, 0.5)
+    assert board.get_by_text("正在编辑：站位 2").is_visible()
+    station_one = board.get_by_role("button", name="站位 1", exact=True)
+    station_two = board.get_by_role("button", name="站位 2", exact=True)
+    station_one.click()
+    assert board.get_by_text("正在编辑：站位 1").is_visible()
+    assert station_one.get_attribute("aria-pressed") == "true"
+    assert station_two.get_attribute("aria-pressed") == "false"
+    assert station_one.evaluate("b => getComputedStyle(b).backgroundColor") != (
+        station_two.evaluate("b => getComputedStyle(b).backgroundColor")
+    )
+    board.locator("[data-station].available").click()
+    assert board.get_by_text("正在编辑：站位 2").is_visible()
+    assert station_two.get_attribute("aria-pressed") == "true"
+    board.get_by_role("button", name="删除此站位").click()
+    station_one.click()
+    assert board.get_by_label("脚下方块坐标").inner_text() == label
+    board.get_by_role("button", name="左移一格").click()
+    board.get_by_role("button", name="右移一格").click()
+    page.locator("#category-scan-apply").click()
+    page.evaluate("delete window.__savedScan")
+    page.locator('#coordinate-form button[type="submit"]').click()
+    page.wait_for_function("window.__savedScan !== undefined")
+    saved = page.evaluate("window.__savedScan.scan")
+    assert saved["unassignedStations"] == [{"standingId": first["standingId"], "position": pos}]
+    assert all(not g["standingPlan"]["points"] for g in saved["templates"])
+    board.get_by_role("button", name="站位", exact=True).click()
+    station_one.click()
+    assert board.get_by_text("关联绑定组（0）").is_visible()
+    board.get_by_label("第二组").check()
+    assert board.get_by_text("关联绑定组（1）").is_visible()

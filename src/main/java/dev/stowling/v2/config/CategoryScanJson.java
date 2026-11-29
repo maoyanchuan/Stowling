@@ -2,6 +2,7 @@ package dev.stowling.v2.config;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import dev.stowling.v2.scan.CategoryScanDefinition;
 import java.util.Set;
 
 /** One strict shape for scan drafts in HTTP and persisted configuration. */
@@ -17,8 +18,16 @@ public final class CategoryScanJson {
         allowed.add("canvasSize");
         allowed.add("markerAnchors");
         allowed.add("attachmentSlots");
+        allowed.add("unassignedStations");
         var scan = CategoryOptionsJson.object(value, allowed);
         for (String key : keys) if (!present(scan.get(key))) fail();
+        if (present(scan.get("unassignedStations"))) {
+            for (var entry : array(scan, "unassignedStations", CategoryScanDefinition.MAX_VOLUME)) {
+                var station = required(entry, Set.of("standingId", "position"));
+                text(station, "standingId");
+                CategoryOptionsJson.position(station.get("position"), false);
+            }
+        }
         if (present(scan.get("markerAnchors"))) {
             if (!scan.get("markerAnchors").isJsonObject()) fail();
             var anchors = scan.getAsJsonObject("markerAnchors");

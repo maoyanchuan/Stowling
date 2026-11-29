@@ -19,23 +19,16 @@
         return node;
     }
 
-    /** @param {object[]} groups @returns {Map<string, object>} */
-    function stations(groups) {
-        const result = new Map();
-        for (const group of groups) {
-            for (const point of group.standingPlan?.points || []) {
-                const key = JSON.stringify([point.standingId, point.position]);
-                if (!result.has(key)) result.set(key, {point, ids: new Set()});
-                result.get(key).ids.add(group.id);
-            }
-        }
-        return result;
+    /** @param {object} point @returns {string} */
+    function pointKey({standingId, position: {x, y, z}}) {
+        return JSON.stringify([standingId, x, y, z]);
     }
 
     /** @param {HTMLElement} root @param {Function} read @param {Function} write
-     * @param {Function} validStations @param {(point: object) => object} worldPoint
+     * @param {() => object[]} readUnassigned @param {Function} validStations
+     * @param {(point: object) => object} worldPoint
      * @returns {object} */
-    function create(root, read, write, validStations, worldPoint) {
+    function create(root, read, write, readUnassigned, validStations, worldPoint) {
         const figure = root.querySelector(".classic-slice");
         const svg = figure.querySelector(".classic-board svg");
         const palette = figure.querySelector(".classic-palette");
@@ -62,9 +55,30 @@
         let region = null;
         let groupId = "";
         let stationKey = "";
+        let stationOrder = [];
         let tool = "marker";
         let gesture = null;
         let typingName = false;
+
+        /** @param {object[]} groups @returns {Map<string, object>} */
+        function stations(groups) {
+            const points = new Map();
+            for (const group of groups) {
+                for (const point of group.standingPlan?.points || []) {
+                    const key = pointKey(point);
+                    if (!points.has(key)) points.set(key, {point, ids: new Set()});
+                    points.get(key).ids.add(group.id);
+                }
+            }
+            for (const point of readUnassigned()) {
+                points.set(pointKey(point), {point, ids: new Set()});
+            }
+            // Keep the editor's numbering when a point changes groups or becomes unassigned.
+            const order = new Set(stationOrder.filter(key => points.has(key)));
+            for (const key of points.keys()) order.add(key);
+            stationOrder = [...order];
+            return new Map(stationOrder.map(key => [key, points.get(key)]));
+        }
 
         /** @param {string} label @param {Function} action @param {boolean} active
          * @returns {HTMLButtonElement} */
@@ -228,7 +242,7 @@
                 tool = "marker";
                 list.push({id: groupId, name: "绑定组 " + (list.length + 1),
                     markerRegion: null, storageRegion: null});
-                write(list, "add", groupId);
+                write(list);
                 const name = side.querySelector(".area-group-name");
                 name?.select();
             });
@@ -268,7 +282,7 @@
                     const list = read();
                     list.find(g => g.id === groupId).name = name.value;
                     typingName = true;
-                    try { write(list, "name", groupId); } finally { typingName = false; }
+                    try { write(list); } finally { typingName = false; }
                 });
                 name.addEventListener("keydown", e => {
                     if (e.key === "Enter") { e.preventDefault(); name.blur(); }
@@ -287,7 +301,7 @@
                 toolbar.append(tools, display);
                 const remove = button("删除此组", () => {
                     const list = read().filter(g => g.id !== groupId);
-                    write(list, "remove", groupId);
+                    write(list);
                 });
                 remove.disabled = locked || groups.length < 2
                     || Array.from(points.values()).some(s => s.ids.has(groupId));
@@ -321,6 +335,7 @@
                 const b = button("站位 " + (++index), () => {
                     placing = false; stationKey = key; refresh();
                 }, key === stationKey);
+                b.dataset.focusKey = "station-" + key;
                 list.append(b);
             }
             const adding = placing && !stationKey;
@@ -341,7 +356,9 @@
                     placing = !placing; refresh();
                 }, placing);
                 move.dataset.focusKey = "move-station";
-                side.append(html("strong", "脚下方块坐标"), readout, move);
+                const number = stationOrder.indexOf(stationKey) + 1;
+                side.append(html("strong", `正在编辑：站位 ${number}`),
+                    html("span", "脚下方块坐标"), readout, move);
                 const steps = html("div");
                 steps.className = "station-steps";
                 for (const [name, dy, dz] of [
@@ -363,11 +380,12 @@
                     const check = html("input");
                     check.type = "checkbox";
                     check.checked = chosen.ids.has(item.id);
-                    check.disabled = locked || (check.checked && chosen.ids.size === 1);
+                    check.disabled = locked;
                     check.addEventListener("change", () => {
                         const list = read();
                         const g = list.find(value => value.id === item.id);
                         if (!validStations()) { refresh(); return; }
+                        const unassigned = readUnassigned().filter(p => pointKey(p) !== stationKey);
                         if (check.checked) {
                             g.standingPlan ??= {points: []};
                             g.standingPlan.enabled = true;
@@ -375,9 +393,11 @@
                                 position: {...chosen.point.position}, subregionsEnabled: false});
                         } else {
                             g.standingPlan.points = g.standingPlan.points.filter(p =>
-                                JSON.stringify([p.standingId, p.position]) !== stationKey);
+                                pointKey(p) !== stationKey);
+                            if (!g.standingPlan.points.length) g.standingPlan.enabled = false;
+                            if (chosen.ids.size === 1) unassigned.push(chosen.point);
                         }
-                        write(list, "stations", item.id);
+                        write(list, unassigned);
                     });
                     label.append(check, document.createTextNode(item.name));
                     check.dataset.focusKey = "link-" + item.id;
@@ -387,20 +407,21 @@
                     if (!validStations()) return;
                     const list = read();
                     for (const g of list) {
-                        if (!g.standingPlan) continue;
+                        if (!chosen.ids.has(g.id)) continue;
                         g.standingPlan.points = g.standingPlan.points.filter(p =>
-                            JSON.stringify([p.standingId, p.position]) !== stationKey);
+                            pointKey(p) !== stationKey);
+                        if (!g.standingPlan.points.length) g.standingPlan.enabled = false;
                     }
+                    const unassigned = readUnassigned().filter(p => pointKey(p) !== stationKey);
                     stationKey = "";
                     placing = false;
-                    write(list, "stations", groupId);
+                    write(list, unassigned);
                 }));
             }
-            const group = groups.find(item => item.id === groupId);
             if (!validStations()) status.textContent = "请先在下方补全已有站位的关联组。";
             else if (placing) status.textContent = chosen
                 ? `点击目标格移动站位，${chosen.ids.size} 个关联组将同步更新。Esc 取消。`
-                : `点击脚下方块新增站位，初始关联「${group?.name || ""}」。Esc 取消。`;
+                : "点击脚下方块新增站位，之后可按需勾选绑定组。Esc 取消。";
             else status.textContent = chosen ? "使用移动站位重新选点，或沿切面微调一格。"
                 : points.size ? "点击脚印或选择列表中的站位。" : "点击添加站位，再在图中选择脚下方块。";
         }
@@ -414,34 +435,34 @@
         function markStation(pos) {
             if (locked || !inside(pos) || !validStations()) return;
             const groups = read();
-            const g = groups.find(item => item.id === groupId);
-            if (!g) return;
             const points = stations(groups);
             if (Array.from(points.values()).some(({point}) => samePosition(point.position, pos))) {
                 status.textContent = "该格已有站位，请选择其他格。";
                 return;
             }
             placing = false;
-            if (stationKey && points.has(stationKey)) {
-                const identity = points.get(stationKey).point.standingId;
+            const unassigned = readUnassigned();
+            const chosen = points.get(stationKey);
+            if (chosen) {
                 for (const group of groups) {
                     for (const p of group.standingPlan?.points || []) {
-                        if (JSON.stringify([p.standingId, p.position]) === stationKey) {
+                        if (pointKey(p) === stationKey) {
                             p.position = {...pos};
                         }
                     }
                 }
-                stationKey = JSON.stringify([identity, pos]);
+                if (!chosen.ids.size) {
+                    unassigned.find(point => pointKey(point) === stationKey).position = pos;
+                }
+                const nextKey = pointKey({standingId: chosen.point.standingId, position: pos});
+                stationOrder[stationOrder.indexOf(stationKey)] = nextKey;
+                stationKey = nextKey;
             } else {
-                const id = crypto.randomUUID();
-                g.standingPlan ??= {points: []};
-                g.standingPlan.enabled = true;
-                g.standingPlan.points.push({
-                    standingId: id, position: pos, subregionsEnabled: false
-                });
-                stationKey = JSON.stringify([id, pos]);
+                const point = {standingId: crypto.randomUUID(), position: pos};
+                unassigned.push(point);
+                stationKey = pointKey(point);
             }
-            write(groups, "stations", groupId);
+            write(groups, unassigned);
         }
 
         /** @param {object} end @returns {object} */
@@ -536,7 +557,7 @@
             if (outside(area.first) || outside(area.second)) { refresh(); return; }
             const groups = read();
             groups.find(g => g.id === groupId)[tool + "Region"] = area;
-            write(groups, tool, groupId);
+            write(groups);
         });
         layer.addEventListener("pointerleave", () => target.setAttribute("visibility", "hidden"));
         root.addEventListener("keydown", event => {
@@ -594,6 +615,7 @@
             mode = "blocks";
             placing = showOthers = false;
             groupId = stationKey = "";
+            stationOrder = [];
             tool = "marker";
         }
         return {render, refresh, reset};

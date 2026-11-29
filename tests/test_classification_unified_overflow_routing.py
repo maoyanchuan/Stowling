@@ -29,7 +29,7 @@ def test_classification_uses_flat_routing_settings_with_either_debug_preference(
     assert children == ["robot-warehouse-settings", "auto-overflow-storage-settings"]
     assert unified.locator("#auto-overflow-storage-settings strong").inner_text() == "溢出&不可分类"
     assert unified.locator("#auto-overflow-packing-row .settings-copy > span").first.inner_text() == (
-        "先打包"
+        "打包储存"
     )
 
     # Toggling robot warehouse ON auto-expands in unified mode and keeps task stopped.

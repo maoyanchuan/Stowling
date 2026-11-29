@@ -334,7 +334,7 @@
 
 独立分类的“机器人仓库”和“溢出&不可分类”按执行顺序平级排列，各自使用模板开关和展开箭头。
 机器人仓库接收分类目标全部确认已满的物品。“溢出&不可分类”接收未匹配物品和仓库未接收的满箱余量。
-后者使用 `remainderPolicy.overflowEnabled` 和 `overflowDestinationRef`；存放位置下方的“先打包”使用 `remainderPolicy.overflowPackingEnabled`，默认关闭。
+后者使用 `remainderPolicy.overflowEnabled` 和 `overflowDestinationRef`；存放位置下方的“打包储存”使用 `remainderPolicy.overflowPackingEnabled`，默认关闭。
 打包优先续装已有未满盒，再使用空盒，允许杂盒和不满盒。完整顺序及中断收尾见 `docs/task-flows/classification-unified-overflow-routing.md`。
 关闭、收起、保存和重新打开时保留存放位置；功能开关、菜单展开和任务运行分别维护。
 原有任务级 `overflowEnabled` 和 `overflowDestinationRef` 继续表示机器人仓库配置。

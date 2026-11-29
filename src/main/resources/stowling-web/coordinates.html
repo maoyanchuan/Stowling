@@ -411,49 +411,52 @@
     <label class="field-label scan-layer-label" hidden>母版切面
         <input id="category-scan-layer" type="number" step="1">
     </label>
-                                            <figure id="category-scan-map" class="classic-slice" hidden>
-                                                <figcaption>
-                                                    <strong>单片母版</strong>
-                                                    <span class="classic-stage"></span>
-                                                </figcaption>
-                                                <div class="classic-size" role="group"
-                                                     aria-label="画布尺寸">
-                                                    <label>列数
-                                                        <input class="classic-columns"
-                                                               inputmode="numeric" size="4">
-                                                    </label>
-                                                    <label>行数
-                                                        <input class="classic-rows"
-                                                               inputmode="numeric" size="4">
-                                                    </label>
-                                                    <button type="button" class="classic-resize">
-                                                        调整画布
-                                                    </button>
-                                                </div>
-                                                <div class="slice-modes" role="group"
-                                                     aria-label="画布编辑模式">
-                                                    <button type="button" data-canvas-mode="blocks"
-                                                            aria-pressed="true">摆放方块</button>
-                                                    <button type="button" data-canvas-mode="areas"
-                                                            aria-pressed="false">区域与站位</button>
-                                                </div>
-                                                <div class="classic-workspace">
-                                                    <aside class="classic-palette" aria-label="方块">
-                                                        <strong>方块</strong>
-                                                    </aside>
-                                                    <aside class="area-sidebar" hidden
-                                                           aria-label="区域与站位"></aside>
-                                                    <div class="classic-board"></div>
-                                                </div>
-                                                <div class="classic-footer">
-                                                    <p class="classic-hint" role="status"></p>
-                                                    <button type="button" class="classic-delete"
-                                                            disabled>删除方块</button>
-                                                    <button type="button" class="classic-undo">
-                                                        撤销
-                                                    </button>
-                                                </div>
-                                            </figure>
+    <figure id="category-scan-map" class="classic-slice" hidden>
+        <figcaption>
+            <strong>扫描坐标结果</strong>
+            <span class="classic-stage"></span>
+        </figcaption>
+        <div class="classic-size" role="group"
+             aria-label="画布尺寸">
+            <label>列数
+                <input class="classic-columns"
+                       inputmode="numeric" size="4">
+            </label>
+            <label>行数
+                <input class="classic-rows"
+                       inputmode="numeric" size="4">
+            </label>
+            <button type="button" class="classic-resize">
+                调整画布
+            </button>
+        </div>
+        <div class="slice-modes" role="group"
+             aria-label="画布编辑模式">
+            <button type="button" data-canvas-mode="blocks"
+                    aria-pressed="true">摆放方块</button>
+            <button type="button" data-canvas-mode="areas"
+                    aria-pressed="false">绑定区域</button>
+            <button type="button" data-canvas-mode="stations"
+                    aria-pressed="false">站位</button>
+        </div>
+        <div class="area-toolbar" hidden></div>
+        <div class="classic-workspace">
+            <aside class="classic-palette" aria-label="方块">
+                <strong>方块</strong>
+            </aside>
+            <aside class="area-sidebar" hidden
+                   aria-label="区域与站位"></aside>
+            <div class="classic-board"></div>
+        </div>
+        <div class="classic-footer">
+            <p class="classic-hint" role="status"></p>
+            <button type="button" class="classic-delete"
+                    disabled>删除方块</button>
+            <button type="button" class="classic-undo">
+                撤销
+            </button>
+        </div>
+    </figure>
     <div class="actions category-scan-actions" hidden>
         <button id="category-scan-apply" type="button" class="primary">确认母版并应用</button>
         <button id="category-scan-discard" type="button">放弃本次修改</button>

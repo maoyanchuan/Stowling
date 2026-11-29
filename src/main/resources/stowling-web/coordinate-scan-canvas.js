@@ -54,7 +54,7 @@
         const ghost = svgElement("use", {"pointer-events": "none", opacity: .8});
         ghost.style.display = "none";
         const palette = figure.querySelector(".classic-palette");
-        let selected = "";
+        let selected = "single";
         let cellX = 0;
         let cellY = 0;
         const defaults = new Map();
@@ -490,7 +490,7 @@
             cancel();
             selectPiece(null);
             history = [];
-            selected = "";
+            selected = "single";
             cellX = 0;
             cellY = 0;
         }
@@ -528,7 +528,8 @@
             figure.querySelector(".classic-stage").textContent =
                 `${stage} · ${root.dataset.scanAxis || "X"} = ${origin.x} · `
                 + `向右为 +${root.dataset.scanAxis === "Z" ? "X" : "Z"}`;
-            feedback.textContent = stale ? "选区已变更，重新预览后可移动构件。" : hint;
+            feedback.textContent = stale ? "选区已变更，重新扫描后可移动构件。"
+                : selected === "single" ? "点击空格放置箱子，或用方向键选格后按回车。" : hint;
             undo.disabled = locked || !history.length;
             updatePalette();
             const ids = new Set([...defaults.keys(), ...Object.keys(positions)]);

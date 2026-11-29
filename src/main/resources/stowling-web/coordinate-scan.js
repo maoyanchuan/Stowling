@@ -67,7 +67,7 @@
             groups = values.map(viewGroup);
             writeGroups();
             changed();
-        }, () => helpers.validStations());
+        }, () => helpers.validStations(), viewPoint);
         const syncSelect = helpers.bindMode(modeRow, () => {
             generation++;
             pending = false;
@@ -302,7 +302,7 @@
                     : draft && !valid ? "总选区已改变，旧扫描已过期，请重新扫描。"
                         : !draft ? "填写总选区后开始扫描。需保持游戏世界与完整选区已加载。"
                             : applied ? `已应用：${good} / ${draft.sliceCount} 片有效。异常片留空，可保存。`
-                                : "母版待确认。摆放方块校正几何，区域与站位调整展示位和绑定；"
+                                : "母版待确认。摆放方块校正几何，在绑定区域和站位中校正范围与脚下方块；"
                                     + "确认时重新读取每片现场标记。";
             }
             helpers.setSaveEnabled(canSave());

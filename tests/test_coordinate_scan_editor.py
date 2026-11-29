@@ -4,6 +4,7 @@ import pytest
 
 from test_coordinate_binding_options_editor import editor_page
 from test_coordinate_editor import NODE, run_model
+from test_coordinate_scan_template import mark_cell
 
 
 SCAN_SETUP = """
@@ -311,3 +312,114 @@ def test_palette_attachment_badge_follows_shared_edge(editor_page: Any) -> None:
     page.locator(".classic-undo").click()
     assert badge.is_visible()
     assert page.get_by_role("button", name="方块", exact=True).is_visible()
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_scan_modes_keep_group_controls_visible_and_switch_from_the_map(
+    editor_page: Any, width: int,
+) -> None:
+    page = editor_page
+    page.set_viewport_size({"width": width, "height": 1080})
+    install_scan_service(page)
+    page.evaluate("""() => {
+        const scan = window.__scanResult.scan;
+        for (let i = 1; i <= 14; i++) {
+            const group = structuredClone(scan.templates[0]);
+            group.id = crypto.randomUUID();
+            group.name = '绑定组 ' + i;
+            if (i === 14) {
+                group.storageArea.firstZ = group.storageArea.secondZ = 5;
+            }
+            scan.templates.push(group);
+        }
+    }""")
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    board = page.locator("#category-scan-map")
+    assert board.get_by_role("button", name="箱子", exact=True).get_attribute(
+        "aria-pressed",
+    ) == "true"
+    grid = board.locator(".classic-grid")
+    grid.press("Enter")
+    assert board.locator('[data-kind="single"]').count() == 1
+    board.get_by_role("button", name="绑定区域", exact=True).click()
+    assert grid.get_attribute("tabindex") == "-1"
+    assert board.locator("[data-area]").count() == 2
+    group_list = board.locator(".area-list")
+    actions = board.locator(".area-group-actions")
+    before = actions.bounding_box()
+    group_list.evaluate("el => { el.scrollTop = el.scrollHeight; }")
+    assert group_list.evaluate("el => el.scrollTop") > 0
+    assert actions.bounding_box() == before
+    board.get_by_label("显示其他组").check()
+    assert board.locator("[data-area]").count() == 30
+    mark_cell(page, 5.5, 2.5)
+    assert actions.get_by_label("当前绑定组名称").input_value() == "绑定组 14"
+    assert board.locator('[data-area-tool="storage"]').get_attribute("aria-pressed") == "true"
+    assert board.locator("[data-corner]").count() == 4
+    board.get_by_role("button", name="站位", exact=True).click()
+    assert board.locator(".area-toolbar").is_hidden()
+    assert board.locator("[data-area]").count() == 0
+    board.get_by_role("button", name="摆放方块", exact=True).click()
+    assert grid.get_attribute("tabindex") == "0"
+    assert board.locator('[data-kind="single"]').count() == 1
+
+
+@pytest.mark.parametrize("axis", ["X", "Z"])
+def test_shared_station_moves_in_world_coordinates_and_round_trips(
+    editor_page: Any, axis: str,
+) -> None:
+    page = editor_page
+    install_scan_service(page)
+    page.evaluate("""axis => {
+        const scan = window.__scanResult.scan;
+        const group = structuredClone(scan.templates[0]);
+        group.id = crypto.randomUUID();
+        group.name = '第二组';
+        group.storageArea.firstZ = group.storageArea.secondZ = 5;
+        group.markerArea.firstZ = group.markerArea.secondZ = 4;
+        scan.templates.push(group);
+        if (axis === 'Z') {
+            scan.axis = axis;
+            for (const area of [scan.area, ...scan.templates.flatMap(
+                item => [item.markerArea, item.storageArea])]) {
+                for (const corner of ['first', 'second']) {
+                    const x = corner + 'X', z = corner + 'Z';
+                    [area[x], area[z]] = [area[z], area[x]];
+                }
+            }
+            for (const point of [scan.blocks[0].position, scan.blocks[0].partner,
+                ...scan.slices.map(slice => slice.origin)]) {
+                [point.x, point.z] = [point.z, point.x];
+            }
+        }
+    }""", axis)
+    if axis == "Z":
+        page.locator("#category-overall-second-x").fill("5")
+        page.locator("#category-overall-second-z").fill("9")
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    board = page.locator("#category-scan-map")
+    board.get_by_role("button", name="站位", exact=True).click()
+    board.get_by_role("button", name="添加站位").click()
+    mark_cell(page, 2.5, 1.5)
+    board.get_by_label("第二组").check()
+    board.get_by_role("button", name="移动站位").click()
+    board.get_by_role("button", name="取消移动").press("Escape")
+    mark_cell(page, 4.5, 0.5)
+    board.get_by_role("button", name="右移一格").click()
+    pos = {"x": 1, "y": 65, "z": 3} if axis == "X" else {"x": 3, "y": 65, "z": 1}
+    label = "X {x} · Y {y} · Z {z}".format(**pos)
+    assert board.get_by_label("脚下方块坐标").inner_text() == label
+    page.locator("#category-scan-apply").click()
+    plans = page.evaluate("window.__scanRequests.at(-1).scan.templates.map(g => g.standingPlan)")
+    first, second = (plan["points"][0] for plan in plans)
+    assert first["standingId"] == second["standingId"]
+    assert first["position"] == second["position"] == pos
+    page.locator("#coordinate-name").fill("共享站位")
+    page.locator('#coordinate-form button[type="submit"]').click()
+    page.wait_for_function("window.__savedScan !== undefined")
+    board.get_by_role("button", name="站位", exact=True).click()
+    board.get_by_role("button", name="站位 1", exact=True).click()
+    assert board.get_by_label("脚下方块坐标").inner_text() == label
+    assert board.locator(".station-links input:checked").count() == 2

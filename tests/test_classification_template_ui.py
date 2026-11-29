@@ -145,7 +145,14 @@ def classification_page() -> Iterator[Any]:
                     }
                     if (path === '/v1/tasks') return {tasks: []};
                     if (method === 'GET') {
-                        return structuredClone({revision: backend.revision, items: [backend.item]});
+                        const items = backend.item ? [backend.item] : [];
+                        return structuredClone({revision: backend.revision, items});
+                    }
+                    if (method === 'DELETE') {
+                        const item = backend.item;
+                        backend.item = null;
+                        backend.revision = String(Number(backend.revision) + 1);
+                        return {revision: backend.revision, item};
                     }
                     if (backend.failSwitch && method === 'POST') throw new Error('switch failed');
                     if (method === 'PUT') {
@@ -182,6 +189,32 @@ def settle(page: Any) -> None:
 def open_settings(page: Any) -> None:
     page.locator("#auto-task-list .pickup-task-expand").click()
     settle(page)
+
+
+@pytest.mark.parametrize("action", ["delete", "refresh"])
+def test_removing_open_classification_updates_cards_and_controls(
+    classification_page: Any, action: str,
+) -> None:
+    page = classification_page
+    errors: list[Exception] = []
+    page.on("pageerror", lambda error: errors.append(error))
+    open_settings(page)
+    if action == "delete":
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#delete-auto-task").click()
+        assert page.evaluate("backend.requests.filter(r => r.method === 'DELETE')") == [
+            {"path": "/v1/auto-classify-tasks/classification%2F1", "method": "DELETE",
+             "body": {"revision": "1"}},
+        ]
+    else:
+        page.evaluate("backend.item = null")
+        page.locator("#refresh-move-tasks").click()
+    assert page.evaluate("backend.errors") == []
+    assert not errors
+    assert page.locator("#auto-task-list article").count() == 0
+    assert page.locator("#auto-task-draft").is_hidden()
+    page.locator("#new-classification-task").click()
+    assert page.locator("#auto-task-form").is_visible()
 
 
 def set_robot_warehouse(page: Any, enabled: bool) -> None:

@@ -277,7 +277,6 @@
         remainderSettings?.set(draft.remainderPolicy);
         elements.overflowPacking.checked = draft.remainderPolicy.overflowPackingEnabled;
         renderClassificationTargets();
-        updateControls();
     }
 
     /** @returns {void} */

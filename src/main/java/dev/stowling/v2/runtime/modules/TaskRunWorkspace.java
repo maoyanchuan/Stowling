@@ -181,15 +181,16 @@ public final class TaskRunWorkspace {
     private final Set<String> zoneOwnedUnstackableItems = new LinkedHashSet<>();
     private Set<String> activeUnstackableRemainders = Set.of();
 
-    public synchronized void claimUnstackableRemainders(Set<String> keys) {
+    public synchronized void beginUnstackableRemainders(Set<String> keys) {
+        if (classificationTask) {
+            activeUnstackableRemainders = Set.copyOf(keys);
+            return;
+        }
+        // A manually composed task retains ownership of items claimed by this module.
         Set<String> pending = new LinkedHashSet<>(keys);
         pending.removeAll(zoneOwnedUnstackableItems);
         activeUnstackableRemainders = Set.copyOf(pending);
         zoneOwnedUnstackableItems.addAll(pending);
-    }
-
-    public synchronized void setActiveUnstackableRemainders(Set<String> keys) {
-        activeUnstackableRemainders = Set.copyOf(keys);
     }
 
     public synchronized boolean zoneOwnsUnstackable(String key) {

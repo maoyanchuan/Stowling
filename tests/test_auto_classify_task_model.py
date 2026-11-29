@@ -87,7 +87,7 @@ def test_remainder_destinations_survive_save_and_reload(enabled: bool) -> None:
             regions: [{id: "cache"}, {id: "overflow"}], categoryZones: [{id: "zone"}]});
         return model.draftFromTask(saved).remainderPolicy;
     })()""")
-    assert result == policy
+    assert result == {k: v for k, v in policy.items() if k.startswith("overflow")}
 
 
 @pytest.mark.parametrize("total", [False, True])
@@ -114,8 +114,8 @@ def test_remainder_destinations_reject_missing_or_source_locations(ref: str | No
         const model = window.StowlingAutoClassifyTaskModel;
         return model.validateDraft({...model.newDraft("CLASSIFICATION"),
             cacheLocationRef: "region:cache", classificationAreas: [{categoryZoneId: "zone"}],
-            remainderPolicy: {unclassifiableEnabled: true,
-                unclassifiableDestinationRef: """ + json.dumps(ref) + """}},
+            remainderPolicy: {overflowEnabled: true,
+                overflowDestinationRef: """ + json.dumps(ref) + """}},
             {regions: [{id: "cache"}], categoryZones: [{id: "zone"}]});
     })()""")
     assert len(errors) == 1

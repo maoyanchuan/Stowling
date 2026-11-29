@@ -347,7 +347,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         if (pack && !Set.of("OVERFLOW", "UNCLASSIFIABLE",
                 dev.stowling.v2.model.ClassificationRemainderPolicy
                         .OVERFLOW_AND_UNCLASSIFIABLE).contains(kind)) {
-            throw new IllegalArgumentException("打包实验仅适用于总溢出");
+            throw new IllegalArgumentException("该余物分流类型不支持打包");
         }
         return new Overflow(context, cache, pack, destination, kind);
     }

@@ -27,9 +27,6 @@
             "未匹配任何目标分类区的物品，送往所选位置。");
         const overflow = destinationSetting("overflow-storage", "总溢出", "");
         const packingRow = host.querySelector("#auto-overflow-packing-row");
-        const packingTitle = packingRow?.querySelector(".settings-copy > span:first-child");
-        const packingHelp = packingRow?.querySelector("#auto-overflow-packing-help");
-        const packingHelpDefault = packingHelp?.textContent || "";
         const robotDescription = robot?.querySelector(".auto-phase-copy small");
         const robotDescriptionDefault = robotDescription?.textContent || "";
         const overflowTitle = overflow.root.querySelector(".settings-option-header strong");
@@ -59,15 +56,14 @@
         unifiedContainer.hidden = true;
         unifiedContainer.inert = true;
         host.append(section.root, unifiedContainer);
-        let context = {robotEnabled: false, packingEnabled: false, unified: false};
+        let context = {robotEnabled: false, packingEnabled: false, classification: false};
         let unifiedMode = false;
 
         /** @param {object} [options] @returns {void} */
         function refresh(options = {}) {
             context = {...context, ...options};
-            const unified = context.unified === true;
-            if (unified !== unifiedMode) {
-                unifiedMode = unified;
+            if (context.classification !== unifiedMode) {
+                unifiedMode = context.classification;
                 if (unifiedMode) {
                     unifiedContainer.append(robot, overflow.root);
                     unifiedContainer.hidden = false;
@@ -91,11 +87,6 @@
             if (unifiedMode) {
                 if (overflowTitle) overflowTitle.textContent = "溢出&不可分类";
                 overflow.enabled.setAttribute("aria-label", "溢出&不可分类");
-                if (packingTitle) packingTitle.textContent = "先打包";
-                if (packingHelp) {
-                    packingHelp.textContent = "默认关闭；送入此位置的溢出与不可分类物品"
-                        + "先续装已有未满盒，再使用空盒，允许杂盒。";
-                }
                 if (robotDescription) {
                     robotDescription.textContent = total
                         ? "优先接收已匹配分类且全满的溢出物品，装盒入库并记录位置；"
@@ -115,8 +106,6 @@
             }
             if (overflowTitle) overflowTitle.textContent = "总溢出";
             overflow.enabled.setAttribute("aria-label", "总溢出");
-            if (packingTitle) packingTitle.textContent = "总溢出先打包";
-            if (packingHelp) packingHelp.textContent = packingHelpDefault;
             if (robotDescription) robotDescription.textContent = robotDescriptionDefault;
             section.description.textContent = total && robotEnabled
                 ? "执行顺序：机器人仓库 → 总溢出"
@@ -134,11 +123,6 @@
                 overflowDescription.textContent = robotEnabled
                     ? "接收机器人仓库未能存入的余量；放不下的物品保留在来源。"
                     : "所有对应分类目标均已满时直接转存；未接收余量保留在来源。";
-                if (total && context.packingEnabled) {
-                    overflowDescription.textContent =
-                        "送入此位置的任务物品先续装已有未满盒，再使用空盒；"
-                        + "不可分类共用此位置时同样打包。";
-                }
             }
         }
 
@@ -175,8 +159,10 @@
         /** @returns {object} */
         function read() {
             return {
-                unclassifiableEnabled: unclassifiable.enabled.checked,
-                unclassifiableDestinationRef: unclassifiable.location.value || null,
+                ...(!unifiedMode && {
+                    unclassifiableEnabled: unclassifiable.enabled.checked,
+                    unclassifiableDestinationRef: unclassifiable.location.value || null
+                }),
                 overflowEnabled: overflow.enabled.checked,
                 overflowDestinationRef: overflow.location.value || null
             };

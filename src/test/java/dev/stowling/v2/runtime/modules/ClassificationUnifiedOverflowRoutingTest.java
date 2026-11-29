@@ -2,7 +2,6 @@ package dev.stowling.v2.runtime.modules;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.Gson;
@@ -31,6 +30,7 @@ import dev.stowling.v2.model.TaskFlowNormalizer;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.model.UnstackableZoneRouting;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -45,7 +45,7 @@ class ClassificationUnifiedOverflowRoutingTest {
     Path directory;
 
     @Test
-    void switchOffPreservesMainlineStepsAndSwitchOnGeneratesUnifiedOverflowSteps() throws Exception {
+    void classificationAlwaysUsesWarehouseThenUnifiedOverflow() throws Exception {
         var source = new RegionDefinition(UUID.randomUUID(), "Source", 0, 64, 0, 1, 64, 0);
         var unclassifiable = new RegionDefinition(UUID.randomUUID(), "OldUnclassifiable",
                 10, 64, 0, 11, 64, 0);
@@ -59,32 +59,10 @@ class ClassificationUnifiedOverflowRoutingTest {
                 true, "region:" + totalOverflow.id(),
                 true);
 
-        var mainline = classificationDefinition(source, zone, warehouse, remainders, false);
-        assertFalse(mainline.unifiedOverflowRoutingEnabled());
-        var mainlineTasks = AutoClassifyTaskFactory.tasks(mainline, List.of());
-        var mainlineSteps = mainlineTasks.getFirst().steps();
-        var mainlineUnstackable = mainlineSteps.stream()
-                .filter(step -> UnstackableZoneRouting.MODULE.equals(step.moduleId()))
-                .findFirst().orElseThrow();
-        assertNull(mainlineUnstackable.parameters().get(UnstackableZoneRouting.RELEASE_UNSTORED));
-        assertTrue(mainlineSteps.stream().anyMatch(step ->
-                ClassificationRemainderPolicy.MODULE.equals(step.moduleId())
-                        && ClassificationRemainderPolicy.UNCLASSIFIABLE.equals(
-                                step.parameters().get(ClassificationRemainderPolicy.KIND))));
-        assertTrue(mainlineSteps.stream().anyMatch(step ->
-                ClassificationRemainderPolicy.MODULE.equals(step.moduleId())
-                        && ClassificationRemainderPolicy.OVERFLOW.equals(
-                                step.parameters().get(ClassificationRemainderPolicy.KIND))));
-
-        var unified = classificationDefinition(source, zone, warehouse, remainders, true);
-        assertTrue(unified.unifiedOverflowRoutingEnabled());
+        var unified = classificationDefinition(source, zone, warehouse, remainders);
         var unifiedTasks = AutoClassifyTaskFactory.tasks(unified, List.of());
         var unifiedSteps = unifiedTasks.getFirst().steps();
-        var unifiedUnstackable = unifiedSteps.stream()
-                .filter(step -> UnstackableZoneRouting.MODULE.equals(step.moduleId()))
-                .findFirst().orElseThrow();
-        assertEquals("true", unifiedUnstackable.parameters()
-                .get(UnstackableZoneRouting.RELEASE_UNSTORED));
+        assertTrue(indexOf(unifiedSteps, UnstackableZoneRouting.MODULE) >= 0);
         assertFalse(unifiedSteps.stream().anyMatch(step ->
                 ClassificationRemainderPolicy.MODULE.equals(step.moduleId())
                         && ClassificationRemainderPolicy.UNCLASSIFIABLE.equals(
@@ -117,8 +95,35 @@ class ClassificationUnifiedOverflowRoutingTest {
         var store = new ConfigStore(file);
         var initial = store.loadOrReset();
         store.save(initial.revision(), config);
-        var restored = new ConfigStore(file).read().config();
-        assertTrue(restored.autoClassifyTasks().getFirst().unifiedOverflowRoutingEnabled());
+        for (boolean retired : List.of(false, true)) {
+            var json = new Gson().toJsonTree(config).getAsJsonObject();
+            var oldTask = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
+            oldTask.addProperty("unifiedOverflowRoutingEnabled", retired);
+            var policy = oldTask.getAsJsonObject("remainderPolicy");
+            policy.addProperty("unclassifiableEnabled", true);
+            policy.addProperty("unclassifiableDestinationRef", "region:" + unclassifiable.id());
+            var steps = json.getAsJsonArray("tasks").get(0).getAsJsonObject().getAsJsonArray("steps");
+            for (var element : steps) {
+                var step = element.getAsJsonObject();
+                var parameters = step.getAsJsonObject("parameters");
+                if (retired && UnstackableZoneRouting.MODULE.equals(step.get("moduleId").getAsString())) {
+                    parameters.addProperty("releaseUnstored", "true");
+                }
+                if (!retired && ClassificationRemainderPolicy.MODULE.equals(step.get("moduleId").getAsString())) {
+                    parameters.addProperty(ClassificationRemainderPolicy.KIND, ClassificationRemainderPolicy.OVERFLOW);
+                }
+            }
+            Files.writeString(file, json.toString());
+            var reopened = new ConfigStore(file);
+            var snapshot = reopened.read();
+            var restored = snapshot.config();
+            assertEquals(unified.remainderPolicy(), restored.autoClassifyTasks().getFirst().remainderPolicy());
+            assertEquals(normalized.tasks(), restored.tasks());
+            reopened.save(snapshot.revision(), restored);
+            String saved = Files.readString(file);
+            assertFalse(saved.contains("unifiedOverflowRoutingEnabled"));
+            assertFalse(saved.contains("releaseUnstored"));
+        }
     }
 
     @Test
@@ -130,14 +135,14 @@ class ClassificationUnifiedOverflowRoutingTest {
                 "minecraft:stone", List.of(fullTarget),
                 "minecraft:cobblestone", List.of(openTarget)
         );
-        // Robot warehouse (null kind) and mainline OVERFLOW only select classified full items.
+        // Robot warehouse (null kind) and combined-task OVERFLOW only select classified full items.
         assertEquals(Set.of("minecraft:stone"),
                 ClassificationRemainderPlan.select(routes, (String) null,
                         (target, key) -> target.equals(fullTarget)));
         assertEquals(Set.of("minecraft:stone"),
                 ClassificationRemainderPlan.select(routes, ClassificationRemainderPolicy.OVERFLOW,
                         (target, key) -> target.equals(fullTarget)));
-        // Mainline UNCLASSIFIABLE only selects unmatched items.
+        // Combined-task UNCLASSIFIABLE only selects unmatched items.
         assertEquals(Set.of("minecraft:dirt"),
                 ClassificationRemainderPlan.select(routes,
                         ClassificationRemainderPolicy.UNCLASSIFIABLE,
@@ -150,74 +155,42 @@ class ClassificationUnifiedOverflowRoutingTest {
     }
 
     @Test
-    void unstackableZoneReleasesUnstoredRemaindersOnlyWhenDebugFlagEnabled() {
+    void unstackableZoneOffersRemaindersLocallyAndReleasesUnstoredItems() {
         var source = new RegionDefinition(UUID.randomUUID(), "Source", 0, 64, 0, 1, 64, 0);
         var zone = unstackableZone("");
         var cache = new ContainerTarget(new BlockPosition(0, 64, 0), "minecraft:chest");
         String sword = "minecraft:diamond_sword";
 
-        // Mainline (releaseUnstored absent): isolates unstackable items from task-level overflow.
-        var offWorkspace = new TaskRunWorkspace();
-        offWorkspace.setContainerScan(ContainerScanResult.success(List.of(cache)));
-        var offStep = TaskStep.action(UUID.randomUUID(), UnstackableZoneRouting.MODULE, Map.of(
-                ConfigValidator.CACHE_LOCATION_REF, "region:" + source.id(),
-                ConfigValidator.CATEGORY_ZONE_REF, "category-zone:" + zone.id()));
-        var offResult = new UnstackableZoneRemaindersModule(
-                unstackableContext(offWorkspace, source, zone, Set.of(sword), null), offStep)
-                .start();
-        assertEquals(TaskModuleState.SUCCEEDED, offResult.state());
-        assertTrue(offWorkspace.zoneOwnsUnstackable(sword));
-
-        // Experimental (releaseUnstored=true, unconfigured): releases remainders to task overflow.
         var onWorkspace = new TaskRunWorkspace();
+        onWorkspace.configureClassificationTask(true);
         onWorkspace.setContainerScan(ContainerScanResult.success(List.of(cache)));
         var onStep = TaskStep.action(UUID.randomUUID(), UnstackableZoneRouting.MODULE, Map.of(
                 ConfigValidator.CACHE_LOCATION_REF, "region:" + source.id(),
-                ConfigValidator.CATEGORY_ZONE_REF, "category-zone:" + zone.id(),
-                UnstackableZoneRouting.RELEASE_UNSTORED, "true"));
+                ConfigValidator.CATEGORY_ZONE_REF, "category-zone:" + zone.id()));
         var onResult = new UnstackableZoneRemaindersModule(
                 unstackableContext(onWorkspace, source, zone, Set.of(sword), null), onStep)
                 .start();
         assertEquals(TaskModuleState.SUCCEEDED, onResult.state());
-        assertFalse(onWorkspace.zoneOwnsUnstackable(sword));
         assertTrue(onWorkspace.activeUnstackableRemainder(sword));
+        assertFalse(onWorkspace.zoneOwnsUnstackable(sword));
 
-        // Experimental (releaseUnstored=true, destination configured): tries zone destination first
-        // without locking unstored remainders out of task-level overflow.
         var destRegion = new RegionDefinition(UUID.randomUUID(), "ZoneUnclassifiable",
                 40, 64, 0, 41, 64, 0);
         var configuredZone = unstackableZone("region:" + destRegion.id());
         var configuredWorkspace = new TaskRunWorkspace();
+        configuredWorkspace.configureClassificationTask(true);
         configuredWorkspace.setContainerScan(ContainerScanResult.success(List.of(cache)));
         var routedKind = new AtomicReference<String>();
         var configuredStep = TaskStep.action(UUID.randomUUID(), UnstackableZoneRouting.MODULE,
                 Map.of(
                         ConfigValidator.CACHE_LOCATION_REF, "region:" + source.id(),
-                        ConfigValidator.CATEGORY_ZONE_REF, "category-zone:" + configuredZone.id(),
-                        UnstackableZoneRouting.RELEASE_UNSTORED, "true"));
+                        ConfigValidator.CATEGORY_ZONE_REF, "category-zone:" + configuredZone.id()));
         var configuredResult = new UnstackableZoneRemaindersModule(
                 unstackableContext(configuredWorkspace, source, configuredZone, Set.of(sword),
                         destRegion, routedKind), configuredStep).start();
         assertEquals(TaskModuleState.SUCCEEDED, configuredResult.state());
         assertEquals(UnstackableZoneRouting.KIND, routedKind.get());
         assertFalse(configuredWorkspace.zoneOwnsUnstackable(sword));
-    }
-
-    @Test
-    void nonClassificationTasksIgnoreUnifiedOverflowRoutingFlag() {
-        var source = new RegionDefinition(UUID.randomUUID(), "Source", 0, 64, 0, 1, 64, 0);
-        var zone = unstackableZone("");
-        var detectionRef = "coordinate:" + UUID.randomUUID();
-        var pickup = new AutoClassifyDefinition(UUID.randomUUID(), "Pickup", false, true, false,
-                detectionRef, 8, "region:" + source.id(), List.of(), TaskPriority.NORMAL, false,
-                null, null, null, null, Kind.PICKUP, null, 1, 30, false, null, true, true);
-        var combined = new AutoClassifyDefinition(UUID.randomUUID(), "Combined", false, true, true,
-                detectionRef, 8, "region:" + source.id(),
-                List.of(new AutoClassifyAreaDefinition("category-zone:" + zone.id())),
-                TaskPriority.NORMAL, false, null, null, null, null, Kind.COMBINED, null, 1, 30,
-                false, null, true, true);
-        assertFalse(pickup.unifiedOverflowRoutingEnabled());
-        assertFalse(combined.unifiedOverflowRoutingEnabled());
     }
 
     private static CategoryZoneDefinition unstackableZone(String overflowRef) {
@@ -237,15 +210,13 @@ class ClassificationUnifiedOverflowRoutingTest {
             RegionDefinition source,
             CategoryZoneDefinition zone,
             RegionDefinition warehouse,
-            ClassificationRemainderPolicy remainders,
-            boolean unifiedOverflowRoutingEnabled
+            ClassificationRemainderPolicy remainders
     ) {
         return new AutoClassifyDefinition(UUID.randomUUID(), "Sort", false, false, true,
                 null, null, "region:" + source.id(),
                 List.of(new AutoClassifyAreaDefinition("category-zone:" + zone.id())),
                 TaskPriority.NORMAL, true, null, null, "region:" + warehouse.id(), null,
-                Kind.CLASSIFICATION, null, null, null, null, remainders, true,
-                unifiedOverflowRoutingEnabled);
+                Kind.CLASSIFICATION, null, null, null, null, remainders, true);
     }
 
     private static int indexOf(List<TaskStep> steps, String moduleId) {

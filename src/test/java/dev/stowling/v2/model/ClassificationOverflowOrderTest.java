@@ -33,13 +33,16 @@ class ClassificationOverflowOrderTest {
                     var definition = definition(kind, total, robot);
                     var tasks = AutoClassifyTaskFactory.tasks(definition, List.of());
                     var steps = classification(tasks, definition).steps();
-                    var expected = new ArrayList<>(List.of("UNCLASSIFIABLE"));
+                    boolean combined = kind == AutoClassifyDefinition.Kind.COMBINED;
+                    var expected = new ArrayList<String>();
+                    if (combined) expected.add(ClassificationRemainderPolicy.UNCLASSIFIABLE);
                     if (robot) expected.add(ConfigValidator.ROBOT_WAREHOUSE);
-                    if (total) expected.add("OVERFLOW");
+                    if (total) expected.add(combined ? ClassificationRemainderPolicy.OVERFLOW
+                            : ClassificationRemainderPolicy.OVERFLOW_AND_UNCLASSIFIABLE);
                     assertEquals(expected, routing(steps));
                     var normalized = classification(TaskFlowNormalizer.normalize(
                             config(definition, tasks)).tasks(), definition).steps();
-                    assertEquals(steps, normalized);
+                    assertEquals(expected, routing(normalized));
                     var cleanup = TaskCleanupRouting.fromSteps(steps);
                     assertEquals(cleanup, TaskCleanupRouting.fromParameters(cleanup.parameters()));
                     assertFalse(cleanup.parameters().containsKey("robotWarehouseFirstEnabled"));
@@ -60,7 +63,9 @@ class ClassificationOverflowOrderTest {
                 AutoClassifyDefinition.Kind.COMBINED)) {
             for (boolean retired : List.of(false, true)) {
                 var definition = definition(kind, true, true);
-                var tasks = new ArrayList<>(AutoClassifyTaskFactory.tasks(definition, List.of()));
+                var generated = AutoClassifyTaskFactory.tasks(definition, List.of());
+                var tasks = new ArrayList<>(TaskFlowNormalizer.normalize(
+                        config(definition, generated)).tasks());
                 var task = classification(tasks, definition);
                 var legacy = new ArrayList<>(task.steps());
                 var robot = legacy.stream().filter(step -> ConfigValidator.ROBOT_WAREHOUSE
@@ -70,8 +75,8 @@ class ClassificationOverflowOrderTest {
                 parameters.remove(ClassificationRemainderPolicy.TOTAL_OVERFLOW_FOLLOWS);
                 parameters.put("robotWarehouseFirstEnabled", Boolean.toString(retired));
                 int total = 0;
-                while (!ClassificationRemainderPolicy.OVERFLOW.equals(legacy.get(total)
-                        .parameters().get(ClassificationRemainderPolicy.KIND))) total++;
+                while (!definition.remainderPolicy().overflowDestinationRef().equals(
+                        legacy.get(total).parameters().get(ConfigValidator.TARGET_REF))) total++;
                 legacy.add(retired ? total : total + 1,
                         TaskStep.action(robot.id(), robot.moduleId(), parameters));
                 tasks.set(tasks.indexOf(task), new TaskDefinition(task.id(), task.name(),

@@ -86,7 +86,6 @@
         warehouseEnabled: document.querySelector("#robot-warehouse-enabled"),
         warehouse: document.querySelector("#robot-warehouse-location"),
         warehouseMixed: document.querySelector("#robot-warehouse-mixed-boxes"),
-        unifiedOverflowRouting: document.querySelector("#auto-unified-overflow-routing"),
         experimentsRoot: document.querySelector("#auto-experiments-settings"),
         experimentsHeader: document.querySelector("#auto-experiments-toggle"),
         experimentsBody: document.querySelector("#auto-experiments-body"),
@@ -250,7 +249,6 @@
         elements.cacheMode.value = draft.cachePolicy.mode;
         elements.cacheThreshold.value = draft.cachePolicy.thresholdPercent;
         elements.cacheEnabled.checked = draft.cachePolicy.enabled;
-        elements.unifiedOverflowRouting.checked = draft.unifiedOverflowRoutingEnabled === true;
         populateSelect(elements.point, state.resources.coordinates, draft.coordinateId,
             "请选择坐标页面的检测点");
         Picker.group(elements.point, "coordinate");
@@ -318,8 +316,6 @@
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
             overflowDestinationRef: elements.warehouse.value,
             robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
-            unifiedOverflowRoutingEnabled: kind === "CLASSIFICATION"
-                && elements.unifiedOverflowRouting.checked,
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
@@ -383,10 +379,7 @@
                 body.append(elements.form);
             }
             const header = Stowling.element("div", "task-card-header");
-            const experiment = Stowling.element("p", "pickup-task-experiment-active");
-            experiment.setAttribute("role", "status");
-            experiment.hidden = true;
-            const row = {button, body, status, experiment};
+            const row = {button, body, status};
             if (standard) {
                 header.className = "pickup-task-header";
                 const title = Stowling.element("h3", "pickup-task-title", item.name);
@@ -414,7 +407,7 @@
                 void setListening(item.id, row.listening.checked);
             });
             header.append(row.listening);
-            card.append(header, experiment, body);
+            card.append(header, body);
             if (standard) card.append(status);
             elements.list.append(card);
             rows.set(item.id, row);
@@ -465,11 +458,8 @@
         const packing = elements.cacheEnabled.closest("section");
         packing.hidden = classification;
         packing.inert = classification;
-        elements.experimentsRoot.hidden = !showExperiments;
-        elements.experimentsRoot.inert = !showExperiments;
-        const unifiedRow = elements.unifiedOverflowRouting.closest("label");
-        unifiedRow.hidden = !classification;
-        unifiedRow.inert = !classification;
+        elements.experimentsRoot.hidden = classification || !showExperiments;
+        elements.experimentsRoot.inert = classification || !showExperiments;
         const overflowPackingRow = elements.overflowPacking.closest("label");
         overflowPackingRow.hidden = !classification;
         overflowPackingRow.inert = !classification;
@@ -481,8 +471,7 @@
         const remainderHost = document.querySelector("#auto-remainder-settings");
         if (remainderHost) remainderHost.hidden = pickup;
         remainderSettings?.refresh({robotEnabled: elements.warehouseEnabled.checked,
-            packingEnabled: classification && elements.overflowPacking.checked,
-            unified: classification && elements.unifiedOverflowRouting.checked});
+            packingEnabled: classification && elements.overflowPacking.checked, classification});
         elements.form.dataset.kind = kind || "COMBINED";
         elements.draft.classList.toggle("pickup-task-module", pickup || classification);
         elements.draftBody.classList.toggle("pickup-task-body", pickup || classification);
@@ -543,11 +532,6 @@
                     ? "修改保存后可开始任务" : `${action}任务`;
             }
             void window.StowlingSettings.reveal(row.body, expanded);
-            row.experiment.textContent = (selected && elements.unifiedOverflowRouting.checked
-                && classification) || (!selected && item.unifiedOverflowRoutingEnabled)
-                ? "生效：统一溢出与不可分类分流（classification-unified-overflow-routing）"
-                : "";
-            row.experiment.hidden = !row.experiment.textContent;
             row.status.textContent = pending ? "正在切换任务状态"
                 : active ? classification ? "排队或运行中" : "监听中"
                     : selected && state.dirty ? "未保存修改" : "已保存";
@@ -595,11 +579,6 @@
         const activeExperiments = [];
         if (!classification && elements.cacheEnabled.checked) {
             activeExperiments.push("打包缓存（cachePolicy.enabled）");
-        }
-        if (classification && elements.unifiedOverflowRouting.checked) {
-            activeExperiments.push(
-                "统一溢出与不可分类分流（classification-unified-overflow-routing）"
-            );
         }
         elements.experimentsSummary.textContent = activeExperiments.length
             ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";
@@ -650,7 +629,8 @@
      */
     function phaseEnabled(phase) {
         if (phase === "experiments") {
-            return window.StowlingTaskDebugMode?.enabled() === true;
+            return state.draft.kind !== "CLASSIFICATION"
+                && window.StowlingTaskDebugMode?.enabled() === true;
         }
         if (phase === "pickup") return elements.collectEnabled.checked;
         if (phase === "packing") return elements.cacheEnabled.checked;
@@ -906,9 +886,7 @@
         }
         if (event.target === elements.warehouseEnabled) {
             state.phase.warehouse = state.draft.kind === "CLASSIFICATION"
-                && elements.unifiedOverflowRouting.checked
-                ? elements.warehouseEnabled.checked
-                : false;
+                && elements.warehouseEnabled.checked;
         }
         readForm();
         if (event.target === elements.targets) renderClassificationOrder();

@@ -14,12 +14,14 @@
         overflowEnabled: false, overflowDestinationRef: null, overflowPackingEnabled: false
     });
 
-    /** @param {object} [value] @returns {object} */
-    function remainderPolicy(value = {}) {
+    /** @param {object} value @param {string} kind @returns {object} */
+    function remainderPolicy(value, kind) {
         const policy = {...DEFAULT_REMAINDER_POLICY, ...value};
         return {
-            unclassifiableEnabled: policy.unclassifiableEnabled,
-            unclassifiableDestinationRef: policy.unclassifiableDestinationRef,
+            ...(kind !== "CLASSIFICATION" && {
+                unclassifiableEnabled: policy.unclassifiableEnabled,
+                unclassifiableDestinationRef: policy.unclassifiableDestinationRef
+            }),
             overflowEnabled: policy.overflowEnabled,
             overflowDestinationRef: policy.overflowDestinationRef,
             overflowPackingEnabled: policy.overflowPackingEnabled
@@ -66,8 +68,7 @@
             overflowEnabled: false,
             overflowDestinationRef: "",
             robotWarehouseMixedBoxes: true,
-            unifiedOverflowRoutingEnabled: false,
-            remainderPolicy: {...DEFAULT_REMAINDER_POLICY},
+            remainderPolicy: remainderPolicy(DEFAULT_REMAINDER_POLICY, kind),
             cleanupDestinationRef: "",
             facilities: {},
             collectionEnabled: kind !== "CLASSIFICATION",
@@ -109,9 +110,7 @@
             overflowEnabled: item?.overflowEnabled === true,
             overflowDestinationRef: String(item?.overflowDestinationRef || ""),
             robotWarehouseMixedBoxes: item?.robotWarehouseMixedBoxes !== false,
-            unifiedOverflowRoutingEnabled: item?.kind === "CLASSIFICATION"
-                && item?.unifiedOverflowRoutingEnabled === true,
-            remainderPolicy: remainderPolicy(item?.remainderPolicy),
+            remainderPolicy: remainderPolicy(item?.remainderPolicy, item?.kind),
             cleanupDestinationRef: item?.cleanupPolicy?.destinationRef === item?.cacheLocationRef
                 ? "" : String(item?.cleanupPolicy?.destinationRef || ""),
             facilities: item?.cleanupPolicy || {},
@@ -232,10 +231,6 @@
             && draft?.robotWarehouseMixedBoxes !== undefined) {
             errors.push("机器人仓库储存方式需为布尔值");
         }
-        if (typeof draft?.unifiedOverflowRoutingEnabled !== "boolean"
-            && draft?.unifiedOverflowRoutingEnabled !== undefined) {
-            errors.push("统一溢出与不可分类分流开关需为布尔值");
-        }
         if (draft?.overflowEnabled && !robotWarehouseLocations(resources)
                 .some(item => item.id === draft.overflowDestinationRef)) {
             errors.push("请选择有效的机器人仓库区域");
@@ -275,9 +270,7 @@
             overflowEnabled: draft.overflowEnabled === true,
             overflowDestinationRef: draft.overflowDestinationRef || "",
             robotWarehouseMixedBoxes: draft.robotWarehouseMixedBoxes !== false,
-            unifiedOverflowRoutingEnabled: draft.kind === "CLASSIFICATION"
-                && draft.unifiedOverflowRoutingEnabled === true,
-            remainderPolicy: remainderPolicy(draft.remainderPolicy),
+            remainderPolicy: remainderPolicy(draft.remainderPolicy, draft.kind),
             cleanupPolicy: {...draft.facilities, destinationRef: draft.cleanupDestinationRef || null,
                 resumeMode: "RESTART"},
             collectionEnabled: draft.collectionEnabled,
@@ -336,12 +329,10 @@
             errors.push("总溢出打包开关需为布尔值");
         }
         const places = cacheLocations(resources);
-        const unified = draft?.kind === "CLASSIFICATION"
-            && draft?.unifiedOverflowRoutingEnabled === true;
-        const pairs = unified
+        const destinations = draft.kind === "CLASSIFICATION"
             ? [["overflow", "溢出&不可分类"]]
             : [["unclassifiable", "不可分类"], ["overflow", "总溢出"]];
-        for (const [key, label] of pairs) {
+        for (const [key, label] of destinations) {
             if (typeof policy[`${key}Enabled`] !== "boolean") {
                 errors.push(label + "开关需为布尔值");
             }

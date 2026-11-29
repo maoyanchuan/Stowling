@@ -41,14 +41,13 @@ class ClassificationRemainderPolicyTest {
                 TaskPriority.NORMAL, true, null, null, reference("warehouse"), null,
                 AutoClassifyDefinition.Kind.CLASSIFICATION, null, null, null, false, policy);
         var steps = AutoClassifyTaskFactory.tasks(definition, List.of()).getFirst().steps();
-        assertEquals(ClassificationRemainderPolicy.MODULE, steps.get(4).moduleId());
-        assertEquals(ClassificationRemainderPolicy.UNCLASSIFIABLE,
-                steps.get(4).parameters().get(ClassificationRemainderPolicy.KIND));
-        assertEquals(policy.unclassifiableDestinationRef(),
-                steps.get(4).parameters().get(ConfigValidator.TARGET_REF));
-        assertEquals(ClassificationRemainderPolicy.OVERFLOW,
-                steps.get(6).parameters().get(ClassificationRemainderPolicy.KIND));
-        assertEquals(ConfigValidator.ROBOT_WAREHOUSE, steps.get(5).moduleId());
+        var routing = steps.stream().filter(step -> ConfigValidator.ROBOT_WAREHOUSE.equals(step.moduleId())
+                || ClassificationRemainderPolicy.MODULE.equals(step.moduleId())).toList();
+        assertEquals(2, routing.size());
+        assertEquals(ConfigValidator.ROBOT_WAREHOUSE, routing.getFirst().moduleId());
+        assertEquals(ClassificationRemainderPolicy.OVERFLOW_AND_UNCLASSIFIABLE,
+                routing.getLast().parameters().get(ClassificationRemainderPolicy.KIND));
+        assertEquals(policy.overflowDestinationRef(), routing.getLast().parameters().get(ConfigValidator.TARGET_REF));
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
                 AutoClassifyTaskFactory.tasks(definition, List.of()), List.of(), List.of(),
                 List.of(), List.of(), List.of(definition));

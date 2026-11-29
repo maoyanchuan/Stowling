@@ -8,7 +8,6 @@ import java.util.function.Predicate;
 public final class UnstackableZoneRouting {
     public static final String MODULE = "ROUTE_UNSTACKABLE_ZONE_REMAINDERS";
     public static final String KIND = "UNSTACKABLE_ZONE";
-    public static final String RELEASE_UNSTORED = "releaseUnstored";
 
     private UnstackableZoneRouting() {
     }

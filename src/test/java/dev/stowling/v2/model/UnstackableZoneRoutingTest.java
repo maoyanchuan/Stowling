@@ -102,7 +102,7 @@ class UnstackableZoneRoutingTest {
     }
 
     @Test
-    void zoneOwnershipAndCurrentTargetsStayLocalToOneRun() {
+    void manuallyComposedTasksKeepZoneOwnershipLocalToOneRun() {
         String armor = "minecraft:diamond_chestplate";
         var target = new ContainerTarget(new BlockPosition(0, 64, 0), "minecraft:chest");
         var source = new ContainerTarget(new BlockPosition(10, 64, 0), "minecraft:chest");
@@ -111,13 +111,13 @@ class UnstackableZoneRoutingTest {
                 Map.of(target, java.util.Set.of("=" + armor)), List.of(source));
         assertEquals(java.util.Set.of("=" + armor), workspace.remainingCacheCategories(source));
         workspace.recordManagedAcquired(armor, 1);
-        workspace.claimUnstackableRemainders(java.util.Set.of(armor));
+        workspace.beginUnstackableRemainders(java.util.Set.of(armor));
         assertTrue(workspace.zoneOwnsUnstackable(armor));
         assertTrue(workspace.activeUnstackableRemainder(armor));
         assertEquals(List.of(target), workspace.currentZoneStorageTargets(armor));
         assertTrue(workspace.remainingCacheCategories(source).isEmpty());
         assertEquals(1, workspace.managedItems().get(armor));
-        workspace.claimUnstackableRemainders(java.util.Set.of(armor));
+        workspace.beginUnstackableRemainders(java.util.Set.of(armor));
         assertFalse(workspace.activeUnstackableRemainder(armor));
         assertFalse(new TaskRunWorkspace().zoneOwnsUnstackable(armor));
     }

@@ -102,20 +102,14 @@ public final class AutoClassifyTaskFactory {
                     )
             );
             if (definition.kind() == Kind.CLASSIFICATION) {
-                Map<String, String> unstackable = new LinkedHashMap<>();
-                unstackable.put(ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef());
-                unstackable.put(ConfigValidator.CATEGORY_ZONE_REF, area.categoryZoneRef());
-                if (Boolean.TRUE.equals(definition.unifiedOverflowRoutingEnabled())) {
-                    unstackable.put(UnstackableZoneRouting.RELEASE_UNSTORED, "true");
-                }
                 classificationSteps.add(TaskStep.action(UUID.randomUUID(),
-                        UnstackableZoneRouting.MODULE, unstackable));
+                        UnstackableZoneRouting.MODULE, Map.of(
+                                ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef(),
+                                ConfigValidator.CATEGORY_ZONE_REF, area.categoryZoneRef())));
             }
         }
         var remainders = definition.remainderPolicy();
-        boolean unifiedOverflow = definition.kind() == Kind.CLASSIFICATION
-                && Boolean.TRUE.equals(definition.unifiedOverflowRoutingEnabled());
-        if (remainders.unclassifiableEnabled() && !unifiedOverflow) {
+        if (definition.kind() == Kind.COMBINED && remainders.unclassifiableEnabled()) {
             classificationSteps.add(routeRemainder(definition,
                     remainders.unclassifiableDestinationRef(),
                     ClassificationRemainderPolicy.UNCLASSIFIABLE));
@@ -164,11 +158,10 @@ public final class AutoClassifyTaskFactory {
             steps.add(robot);
         }
         if (remainders.overflowEnabled()) {
-            String kind = definition.kind() == Kind.CLASSIFICATION
-                    && Boolean.TRUE.equals(definition.unifiedOverflowRoutingEnabled())
-                    ? ClassificationRemainderPolicy.OVERFLOW_AND_UNCLASSIFIABLE
-                    : ClassificationRemainderPolicy.OVERFLOW;
-            steps.add(routeRemainder(definition, remainders.overflowDestinationRef(), kind));
+            steps.add(routeRemainder(definition, remainders.overflowDestinationRef(),
+                    definition.kind() == Kind.CLASSIFICATION
+                            ? ClassificationRemainderPolicy.OVERFLOW_AND_UNCLASSIFIABLE
+                            : ClassificationRemainderPolicy.OVERFLOW));
         }
         return List.copyOf(steps);
     }
@@ -180,9 +173,8 @@ public final class AutoClassifyTaskFactory {
         parameters.put(ConfigValidator.TARGET_REF, destination);
         parameters.put(ClassificationRemainderPolicy.KIND, kind);
         var policy = definition.remainderPolicy();
-        if (definition.kind() == Kind.CLASSIFICATION && policy.overflowEnabled()
-                && policy.overflowPackingEnabled()
-                && destination.equals(policy.overflowDestinationRef())) {
+        if (kind.equals(ClassificationRemainderPolicy.OVERFLOW_AND_UNCLASSIFIABLE)
+                && policy.overflowPackingEnabled()) {
             parameters.put(ClassificationRemainderPolicy.OVERFLOW_PACKING_ENABLED, "true");
         }
         return TaskStep.action(UUID.randomUUID(), ClassificationRemainderPolicy.MODULE, parameters);

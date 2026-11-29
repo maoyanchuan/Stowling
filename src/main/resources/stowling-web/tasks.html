@@ -976,12 +976,11 @@
                                             <label id="auto-overflow-packing-row"
                                                    class="settings-row" hidden inert>
                                                 <span class="settings-copy">
-                                                    <span>总溢出先打包</span>
+                                                    <span>先打包</span>
                                                     <span class="settings-description"
                                                           id="auto-overflow-packing-help">
-                                                        默认关闭；送入总溢出位置的任务物品
+                                                        默认关闭。送入此位置的溢出与不可分类物品
                                                         先续装已有未满盒，再使用空盒，允许杂盒。
-                                                        不可分类共用此位置时同样打包。
                                                     </span>
                                                 </span>
                                                 <input id="auto-overflow-packing-enabled"
@@ -1127,25 +1126,6 @@
                                             </div>
                                             <div id="auto-experiments-body"
                                                  class="auto-phase-body" hidden>
-                                                <label class="move-field"
-                                                       for="auto-unified-overflow-routing"
-                                                       hidden inert>
-                                                    <span class="settings-copy">
-                                                        <strong>统一溢出与不可分类分流</strong>
-                                                        <small id="auto-unified-overflow-routing-help"
-                                                               class="settings-description">
-                                                            移除任务级“不可分类”，将“机器人仓库”与“溢出&amp;不可分类”平级排列；
-                                                            不可堆叠区的“不可分类”满箱或未设置时放行余物至此流程
-                                                            （机器人仓库仅收已匹配满箱物品，不可分类直接进溢出&amp;不可分类）。
-                                                            默认关闭，等待游戏验证。
-                                                        </small>
-                                                    </span>
-                                                    <input id="auto-unified-overflow-routing"
-                                                           class="settings-switch"
-                                                           type="checkbox" role="switch"
-                                                           aria-describedby=
-                                                               "auto-unified-overflow-routing-help">
-                                                </label>
                                                 <section class="auto-config-section
                                                                 auto-cache-submenu"
                                                          aria-labelledby="auto-packing-title">

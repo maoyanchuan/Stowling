@@ -31,7 +31,6 @@ body[data-page="tasks"] .pickup-task-module::before {
 .pickup-task-module[hidden],
 .pickup-task-header > [hidden],
 .pickup-task-body[hidden],
-.pickup-task-experiment-active[hidden],
 #auto-overflow-settings[hidden],
 #auto-unified-overflow-settings[hidden],
 :is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form)[hidden],
@@ -39,15 +38,6 @@ body[data-page="tasks"] .pickup-task-module::before {
 .task-select-menu[hidden],
 .task-select-trigger[hidden] {
     display: none !important;
-}
-
-/* Enabled experiment marker, aligned with the card content like the template status line. */
-body[data-page="tasks"] .pickup-task-experiment-active {
-    margin: 0 var(--pickup-padding) 14px;
-    color: var(--muted);
-    font-size: 12px;
-    line-height: 1.6;
-    overflow-wrap: anywhere;
 }
 
 .pickup-task-header {

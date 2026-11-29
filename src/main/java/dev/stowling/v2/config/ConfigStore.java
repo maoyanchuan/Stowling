@@ -190,6 +190,10 @@ public final class ConfigStore {
                     Set.of("id", "parameters")
             );
             requireStringParameters(step.get("parameters"), stepPath + ".parameters");
+            if (new com.google.gson.JsonPrimitive(dev.stowling.v2.model.UnstackableZoneRouting.MODULE)
+                    .equals(step.get("moduleId"))) {
+                step.getAsJsonObject("parameters").remove("releaseUnstored");
+            }
             if (step.has("steps")) {
                 requireStepObjects(step.get("steps"), stepPath + ".steps");
             }
@@ -319,7 +323,6 @@ public final class ConfigStore {
         allowed.add("cachePolicy");
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
-        allowed.add("unifiedOverflowRoutingEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
@@ -327,7 +330,7 @@ public final class ConfigStore {
             for (String retired : List.of(
                     "standingSubregionsEnabled", "standingRangeEnabled",
                     "tightContainerApproachEnabled", "mixedLooseRefillEnabled",
-                    "foodPauseResumeEnabled",
+                    "foodPauseResumeEnabled", "unifiedOverflowRoutingEnabled",
                     "unstackableZoneRoutingEnabled", "continuousContainerAccessEnabled",
                     "sameCategoryBoxBatching",
                     "classificationBaselineEnabled",
@@ -342,11 +345,6 @@ public final class ConfigStore {
             if (mixed != null && (!mixed.isJsonPrimitive()
                     || !mixed.getAsJsonPrimitive().isBoolean())) {
                 throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");
-            }
-            var unifiedOverflow = definition.get("unifiedOverflowRoutingEnabled");
-            if (unifiedOverflow != null && (!unifiedOverflow.isJsonPrimitive()
-                    || !unifiedOverflow.getAsJsonPrimitive().isBoolean())) {
-                throw new V2ValidationException("unifiedOverflowRoutingEnabled 必须是布尔值");
             }
             requireCleanupPolicy(definition.get("cleanupPolicy"));
             requireCachePolicy(definition.get("cachePolicy"));

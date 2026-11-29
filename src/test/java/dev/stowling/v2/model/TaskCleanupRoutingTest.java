@@ -43,7 +43,7 @@ class TaskCleanupRoutingTest {
         var routing = TaskCleanupRouting.fromSteps(
                 AutoClassifyTaskFactory.tasks(definition, List.of()).getFirst().steps());
 
-        assertTrue(definition.remainderPolicy().unclassifiableEnabled());
+        assertFalse(definition.remainderPolicy().unclassifiableEnabled());
         assertNull(routing.overflowDestination());
         assertNull(routing.robotWarehouse());
         assertFalse(routing.enabled());

@@ -835,11 +835,8 @@ public final class ConfigValidator {
                 }
             }
             case dev.stowling.v2.model.UnstackableZoneRouting.MODULE -> {
-                requireParameters(step, Set.of(CACHE_LOCATION_REF, CATEGORY_ZONE_REF,
-                                dev.stowling.v2.model.UnstackableZoneRouting.RELEASE_UNSTORED),
+                requireParameters(step, Set.of(CACHE_LOCATION_REF, CATEGORY_ZONE_REF),
                         Set.of(CACHE_LOCATION_REF, CATEGORY_ZONE_REF));
-                requireOptionalBoolean(step,
-                        dev.stowling.v2.model.UnstackableZoneRouting.RELEASE_UNSTORED);
                 requireSpatialReference(step.parameters().get(CACHE_LOCATION_REF),
                         coordinates, regions);
                 requireCategoryZoneReference(step, categoryZones);

@@ -276,8 +276,6 @@ def test_total_overflow_packing_is_regular_and_keeps_saved_values(
         document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
     }""")
     assert menu.is_hidden() and menu.evaluate("node => node.inert")
-    page.locator("#auto-overflow-toggle").press("Space")
-    settle(page)
     assert toggle.is_hidden() and toggle.is_disabled()
     total_enabled = page.locator("#auto-overflow-storage-enabled")
     total_enabled.check()
@@ -336,10 +334,7 @@ def test_overflow_arrows_match_template_and_align_with_independent_switches(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    page.locator("#auto-overflow-toggle").click()
-    settle(page)
     controls = [
-        ("auto-unclassifiable-toggle", "auto-unclassifiable-enabled"),
         ("auto-overflow-storage-toggle", "auto-overflow-storage-enabled"),
         ("robot-warehouse-toggle", "robot-warehouse-enabled"),
     ]
@@ -386,7 +381,7 @@ def test_overflow_arrows_match_template_and_align_with_independent_switches(
     assert max(arrow_positions) - min(arrow_positions) < 1
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     image = tmp_path / f"overflow-{theme}-{width}.png"
-    page.locator("#auto-overflow-settings").screenshot(path=str(image))
+    page.locator("#auto-unified-overflow-settings").screenshot(path=str(image))
     print(f"Overflow preview: {image}")
 
 
@@ -500,12 +495,9 @@ def test_classification_uses_coordinate_storage_settings_without_a_task_editor(
 def test_warehouse_switch_and_disclosure_keep_the_selected_resource(classification_page: Any) -> None:
     page = classification_page
     open_settings(page)
-    page.locator("#auto-overflow-toggle").click()
-    settle(page)
     set_robot_warehouse(page, True)
-    assert page.locator("#robot-warehouse-body").is_hidden()
-    page.locator("#robot-warehouse-toggle").click()
     settle(page)
+    assert page.locator("#robot-warehouse-body").is_visible()
     assert page.locator("#robot-warehouse-location").input_value() == "warehouse:warehouse"
     page.locator("#robot-warehouse-toggle").click()
     settle(page)
@@ -533,10 +525,7 @@ def test_remainder_pickers_have_no_create_link_and_warehouse_control_fits_its_ro
             return !Array.from(options).some(option => option.value && !option.disabled);
         }""")
     open_settings(page)
-    page.locator("#auto-overflow-toggle").click()
-    settle(page)
     set_robot_warehouse(page, True)
-    page.locator("#robot-warehouse-toggle").click()
     settle(page)
     host = page.locator("#auto-remainder-settings")
     assert host.get_by_role("link", name="去坐标页添加").count() == 0
@@ -555,10 +544,7 @@ def test_robot_warehouse_region_and_box_mode_survive_disabling_and_reload(
 ) -> None:
     page = classification_page
     open_settings(page)
-    page.locator("#auto-overflow-toggle").click()
-    settle(page)
     set_robot_warehouse(page, True)
-    page.locator("#robot-warehouse-toggle").click()
     settle(page)
     row = page.locator("#robot-warehouse-location-field")
     row.locator(".task-select-trigger").click()
@@ -574,7 +560,6 @@ def test_robot_warehouse_region_and_box_mode_survive_disabling_and_reload(
     page.locator("#refresh-move-tasks").click()
     page.wait_for_function("document.querySelector('#robot-warehouse-enabled').disabled === false")
     set_robot_warehouse(page, True)
-    page.locator("#robot-warehouse-toggle").click()
     settle(page)
     assert not mode.is_checked()
     assert page.locator("#robot-warehouse-location").input_value() == "region:reserve"
@@ -594,12 +579,8 @@ def test_closed_robot_submenu_keeps_one_rounded_hover_background(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    page.locator("#auto-overflow-toggle").click()
-    settle(page)
     set_robot_warehouse(page, True)
     toggle = page.locator("#robot-warehouse-toggle")
-    toggle.click()
-    settle(page)
     toggle.click()
     settle(page)
     assert page.locator("#robot-warehouse-body").is_hidden()
@@ -626,81 +607,27 @@ def test_closed_robot_submenu_keeps_one_rounded_hover_background(
 def test_remainder_destinations_save_and_keep_drafts_when_disabled(classification_page: Any) -> None:
     page = classification_page
     open_settings(page)
-    page.locator("#auto-overflow-toggle").click()
-    settle(page)
-    enabled = page.locator("#auto-unclassifiable-enabled")
+    enabled = page.locator("#auto-overflow-storage-enabled")
     enabled.check()
     settle(page)
-    location = page.locator(".move-field:has(#auto-unclassifiable-location)")
+    location = page.locator(".move-field:has(#auto-overflow-storage-location)")
     location.locator(".task-select-trigger").click()
     page.get_by_role("option", name="备用缓存").click()
     page.wait_for_function(
-        "backend.item.remainderPolicy?.unclassifiableDestinationRef === 'region:reserve'"
+        "backend.item.remainderPolicy?.overflowDestinationRef === 'region:reserve'"
     )
     enabled.uncheck()
-    page.wait_for_function("backend.item.remainderPolicy.unclassifiableEnabled === false")
-    assert page.evaluate("backend.item.remainderPolicy.unclassifiableDestinationRef") == (
+    page.wait_for_function("backend.item.remainderPolicy.overflowEnabled === false")
+    assert page.evaluate("backend.item.remainderPolicy.overflowDestinationRef") == (
         "region:reserve"
     )
     enabled.check()
     settle(page)
-    assert page.locator("#auto-unclassifiable-location").input_value() == "region:reserve"
-    page.locator("#auto-unclassifiable-toggle").click()
+    assert page.locator("#auto-overflow-storage-location").input_value() == "region:reserve"
+    page.locator("#auto-overflow-storage-toggle").click()
     settle(page)
     assert enabled.is_checked()
-    assert page.locator("#auto-unclassifiable-location").is_hidden()
-    assert page.evaluate("backend.requests.filter(item => item.method === 'POST')") == []
-
-
-@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-def test_overflow_groups_all_remainders_and_summarizes_the_saved_execution_order(
-    classification_page: Any, theme: str, width: int,
-) -> None:
-    page = classification_page
-    page.set_viewport_size({"width": width, "height": 1000})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    open_settings(page)
-    section = page.locator("#auto-overflow-settings")
-    summary = page.locator("#auto-overflow-toggle")
-    assert page.locator("#auto-remainder-settings > #auto-unclassifiable-settings").count() == 0
-    assert section.locator("#auto-unclassifiable-settings").count() == 1
-    assert section.locator("#auto-overflow-storage-settings").count() == 1
-    assert section.locator("#robot-warehouse-settings").count() == 1
-    assert section.evaluate("""node => [...node.querySelectorAll(
-        'section.settings-option, #robot-warehouse-settings')].map(item => item.id)""") == [
-        "auto-unclassifiable-settings", "auto-overflow-storage-settings", "robot-warehouse-settings",
-    ]
-    enabled = page.locator("#auto-unclassifiable-enabled")
-    assert enabled.is_hidden()
-    summary.press("Space")
-    settle(page)
-    enabled.check()
-    settle(page)
-    row = page.locator(".move-field:has(#auto-unclassifiable-location)")
-    row.locator(".task-select-trigger").click()
-    page.get_by_role("option", name="备用缓存").click()
-    page.wait_for_function("backend.item.remainderPolicy?.unclassifiableEnabled === true")
-    assert "仅不可分类" in summary.inner_text()
-    set_robot_warehouse(page, True)
-    page.wait_for_function("backend.item.overflowEnabled === true")
-    page.locator("#auto-overflow-storage-enabled").check()
-    settle(page)
-    total = page.locator(".move-field:has(#auto-overflow-storage-location)")
-    total.locator(".task-select-trigger").click()
-    page.get_by_role("option", name="备用缓存").click()
-    page.wait_for_function("backend.item.remainderPolicy.overflowEnabled === true")
-    assert "不可分类 → 机器人仓库 → 总溢出" in summary.inner_text()
-    summary.press("Space")
-    settle(page)
-    assert enabled.is_hidden() and enabled.is_checked()
-    assert page.locator("#robot-warehouse-enabled").is_checked()
-    assert page.locator("#auto-overflow-storage-enabled").is_checked()
-    assert page.locator("#auto-unclassifiable-location").input_value() == "region:reserve"
-    assert "不可分类 → 机器人仓库 → 总溢出" in summary.inner_text()
-    summary.press("Space")
-    settle(page)
-    assert enabled.is_visible()
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    assert page.locator("#auto-overflow-storage-location").is_hidden()
     assert page.evaluate("backend.requests.filter(item => item.method === 'POST')") == []
 
 
@@ -712,11 +639,9 @@ def test_overflow_contains_robot_and_keeps_independent_switches_and_keyboard_sel
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    section = page.locator("#auto-overflow-settings")
+    section = page.locator("#auto-unified-overflow-settings")
     assert section.locator("#robot-warehouse-settings").count() == 1
-    assert page.locator("#robot-warehouse-enabled").is_hidden()
-    page.locator("#auto-overflow-toggle").click()
-    settle(page)
+    assert page.locator("#robot-warehouse-enabled").is_visible()
     page.locator("#auto-overflow-storage-enabled").check()
     settle(page)
     trigger = page.locator(".move-field:has(#auto-overflow-storage-location) .task-select-trigger")
@@ -730,77 +655,11 @@ def test_overflow_contains_robot_and_keeps_independent_switches_and_keyboard_sel
     assert not page.locator("#robot-warehouse-enabled").is_checked()
     set_robot_warehouse(page, True)
     page.wait_for_function("backend.item.overflowEnabled === true")
-    page.locator("#auto-overflow-toggle").click()
-    settle(page)
     assert page.locator("#robot-warehouse-enabled").is_checked()
     assert page.locator("#auto-overflow-storage-enabled").is_checked()
-    assert page.locator("#robot-warehouse-enabled").is_hidden()
-    page.locator("#auto-overflow-toggle").click()
-    settle(page)
+    assert page.locator("#robot-warehouse-enabled").is_visible()
     assert page.locator("#auto-overflow-storage-location").input_value() == "region:reserve"
     assert page.locator("#robot-warehouse-location").input_value() == "warehouse:warehouse"
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-
-
-@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-def test_total_overflow_precedes_robot_in_ui_and_warehouse_first_is_the_baseline(
-    classification_page: Any, theme: str, width: int,
-) -> None:
-    page = classification_page
-    page.set_viewport_size({"width": width, "height": 1000})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    open_settings(page)
-    summary = page.locator("#auto-overflow-toggle")
-    assert summary.locator("strong").inner_text() == "溢出处理"
-    assert "未启用" in summary.inner_text()
-    assert page.locator("#auto-robot-warehouse-first-row").count() == 0
-    summary.click()
-    settle(page)
-    total = page.locator("#auto-overflow-storage-settings")
-    assert total.locator("strong").inner_text() == "总溢出"
-    assert total.evaluate("""node => Boolean(node.compareDocumentPosition(
-        document.querySelector('#robot-warehouse-settings')) & Node.DOCUMENT_POSITION_FOLLOWING)
-    """)
-    page.locator("#auto-overflow-storage-enabled").check()
-    settle(page)
-    row = page.locator(".move-field:has(#auto-overflow-storage-location)")
-    row.locator(".task-select-trigger").click()
-    page.get_by_role("option", name="备用缓存").click()
-    page.wait_for_function("backend.item.remainderPolicy?.overflowEnabled === true")
-    assert "仅总溢出" in summary.inner_text()
-    set_robot_warehouse(page, True)
-    page.wait_for_function("backend.item.overflowEnabled === true")
-    assert "机器人仓库 → 总溢出" in summary.inner_text()
-    assert "机器人仓库未能存入的余量" in total.inner_text()
-
-    page.evaluate("""() => {
-        window.StowlingTaskDebugMode = {enabled: () => true};
-        document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
-    }""")
-    assert page.locator("#auto-robot-warehouse-first").count() == 0
-    assert "机器人仓库 → 总溢出" in summary.inner_text()
-
-    page.evaluate("""() => {
-        window.StowlingTaskDebugMode = {enabled: () => false};
-        document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
-    }""")
-    assert page.locator("#auto-robot-warehouse-first-status").count() == 0
-    set_robot_warehouse(page, False)
-    page.wait_for_function("backend.item.overflowEnabled === false")
-    assert page.evaluate("Object.hasOwn(backend.item.remainderPolicy,"
-                         "'robotWarehouseFirstEnabled')") is False
-    assert "仅总溢出" in summary.inner_text()
-    page.locator("#auto-overflow-storage-enabled").uncheck()
-    page.wait_for_function("backend.item.remainderPolicy.overflowEnabled === false")
-    assert "未启用" in summary.inner_text()
-    set_robot_warehouse(page, True)
-    page.wait_for_function("backend.item.overflowEnabled === true")
-    assert "仅机器人仓库" in summary.inner_text()
-
-    page.locator("#refresh-move-tasks").click()
-    page.wait_for_function("""document.querySelector('#auto-overflow-toggle')
-        .textContent.includes('仅机器人仓库')""")
-    assert page.locator("#auto-overflow-storage-location").input_value() == "region:reserve"
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 

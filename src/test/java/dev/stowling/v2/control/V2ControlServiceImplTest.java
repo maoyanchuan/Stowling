@@ -16,6 +16,7 @@ import dev.stowling.v2.config.ConfigStore;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.config.V2RevisionConflictException;
 import dev.stowling.v2.config.V2ValidationException;
+import dev.stowling.v2.model.AutoClassifyDefinition.Kind;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CategoryZoneExpansionAxis;
@@ -34,8 +35,47 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class V2ControlServiceImplTest {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void classificationDeletionNamesSavedReferencesUntilCleared(boolean followUpEnabled) {
+        var service = service();
+        String cache = "coordinate:" + createPoint(service, "缓存").id();
+        var detection = new AutoClassifyDetectionRequest(cache, 8);
+        var zone = service.createCategoryZone(new CategoryZoneRequest("分类区",
+                List.of(new CategoryBindingRequest(10, 64, 0, 10, 64, 0,
+                        11, 64, 0, 11, 64, 0, "DIRECT_BLOCK_ID", List.of(), List.of()))))
+                .categoryZones().getFirst();
+        var target = service.createAutoClassifyTask(new AutoClassifyTaskRequest(
+                "分类", false, null, null, null, cache,
+                List.of(new AutoClassifyAreaRequest("category-zone:" + zone.id())),
+                TaskPriority.NORMAL, null, null, null, null, Kind.CLASSIFICATION, null)).item();
+        var pickup = service.createAutoClassifyTask(new AutoClassifyTaskRequest(
+                "拾取", false, null, null, detection, cache, List.of(), TaskPriority.NORMAL,
+                null, null, null, null, Kind.PICKUP, target.classificationTaskRef(), 30,
+                followUpEnabled)).item();
+        var manual = service.createTask(new TaskRequest("搬运", TaskPriority.NORMAL, false,
+                List.of(moveOutputStep()), TaskInterruptionMode.CUSTOM,
+                target.interruptionTaskRef(), false, false));
+        var revision = new RevisionRequest(manual.revision());
+
+        var error = assertThrows(TaskInUseException.class,
+                () -> service.deleteAutoClassifyTask(target.id(), revision));
+        assertEquals(List.of("拾取", "搬运"), error.taskNames());
+        assertTrue(error.getMessage().contains("拾取 → 任务结束后创建任务 → 任务选择"));
+        assertTrue(error.getMessage().contains("搬运"));
+
+        var removed = service.deleteTask(manual.taskId(), revision);
+        var cleared = service.updateAutoClassifyTask(pickup.id(), new AutoClassifyTaskUpdateRequest(
+                removed.revision(), null, null, null, null, detection, cache, List.of(),
+                TaskPriority.NORMAL, null, null, null, null, Kind.PICKUP, ""));
+        service.deleteAutoClassifyTask(target.id(), new RevisionRequest(cleared.revision()));
+        assertEquals(List.of(cleared.item()), service.autoClassifyTasks().items());
+    }
+
     @Test
     void categoryZoneDeletionNamesTheEditableTaskUntilItsTargetChanges() {
         var service = service();

@@ -6,8 +6,11 @@ public final class TaskInUseException extends RuntimeException {
     private final List<String> taskNames;
 
     public TaskInUseException(List<String> taskNames) {
-        super("task is used by other tasks: "
-                + String.join(", ", taskNames));
+        this("task is used by other tasks: " + String.join(", ", taskNames), taskNames);
+    }
+
+    TaskInUseException(String message, List<String> taskNames) {
+        super(message);
         this.taskNames = List.copyOf(taskNames);
     }
 

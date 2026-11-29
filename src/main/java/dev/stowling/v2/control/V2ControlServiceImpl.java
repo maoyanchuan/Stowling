@@ -1250,6 +1250,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 );
             }
         }
+        requireAutoTaskUnused(current.config(), existing, taskIds);
         Set<UUID> triggerIds = AutoClassifyTaskFactory.ownedTriggerIds(
                 List.of(existing)
         );
@@ -1276,6 +1277,31 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 saved.revision(),
                 autoView(withEnabled(existing, false), saved.config())
         );
+    }
+
+    private static void requireAutoTaskUnused(AppConfig config, AutoClassifyDefinition target,
+            Set<UUID> ownedIds) {
+        Map<String, String> usages = new LinkedHashMap<>();
+        String targetRef = ResourceReference.of(ResourceType.TASK, target.id()).encode();
+        for (AutoClassifyDefinition task : config.autoClassifyTasks()) {
+            if (targetRef.equals(task.followUpTaskRef())) {
+                usages.put(task.name(), task.name() + " → 任务结束后创建任务 → 任务选择");
+            }
+        }
+        var references = ownedIds.stream().map(id -> ResourceReference.of(ResourceType.TASK, id))
+                .toList();
+        for (TaskDefinition task : config.tasks()) {
+            if (!ownedIds.contains(task.id())
+                    && references.stream().anyMatch(ref ->
+                            TaskFlowNormalizer.references(task, ref))) {
+                usages.putIfAbsent(task.name(), task.name());
+            }
+        }
+        if (!usages.isEmpty()) {
+            throw new TaskInUseException("任务“" + target.name() + "”仍被引用。请到任务页打开"
+                    + String.join("、", usages.values()) + "，清除或更换引用并保存后再删除。",
+                    List.copyOf(usages.keySet()));
+        }
     }
 
     @Override

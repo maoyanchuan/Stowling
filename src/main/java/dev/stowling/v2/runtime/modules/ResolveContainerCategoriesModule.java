@@ -180,6 +180,9 @@ final class ResolveContainerCategoriesModule implements TaskModuleExecutor {
                         .unstackableItems(context, cache));
             }
         }
+        if (context.workspace().namedUnstackables()) {
+            unstackableKeys.addAll(context.storageAutomation().carriedUnstackableItems(context));
+        }
         Map<String, List<ContainerTarget>> categories = new LinkedHashMap<>();
         List<ClassificationLayoutEntry> layout = new ArrayList<>();
         Set<String> labeled = new LinkedHashSet<>();

@@ -1,7 +1,6 @@
 package dev.stowling.v2.runtime.modules;
 
 import dev.stowling.automation.ContainerTarget;
-import dev.stowling.automation.ItemIdentity;
 import dev.stowling.v2.model.TaskStep;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -54,7 +53,7 @@ final class SelectStorageTargetModule implements TaskModuleExecutor {
                     .getOrDefault(target, Set.of());
             Map<String, Integer> incoming = new LinkedHashMap<>();
             items.forEach((key, count) -> {
-                if (ItemIdentity.matches(key, accepted)) {
+                if (context.workspace().matchesClassificationItem(key, accepted)) {
                     incoming.put(key, count);
                 }
             });

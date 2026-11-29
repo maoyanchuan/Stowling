@@ -1416,6 +1416,8 @@ public final class TaskRunManager {
         PreparedRun prepared = queued.prepared;
         workspace.configureClassificationTask(prepared.taskSettings != null
                 && prepared.taskSettings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION);
+        workspace.configureNamedUnstackables(prepared.taskSettings != null
+                && prepared.taskSettings.namedUnstackablesEnabled());
         workspace.configureAnomalies(anomalies, running.taskId(), running.taskName(),
                 running.runId(), "", clock);
         diagnostics.captureContext(running.runId(), new TaskDiagnosticContext(clock.instant(),

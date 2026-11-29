@@ -236,7 +236,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
                 .getOrDefault(target, Set.of());
         Map<String, Integer> filtered = new LinkedHashMap<>();
         for (Map.Entry<String, Integer> entry : items.entrySet()) {
-            if (dev.stowling.automation.ItemIdentity.matches(entry.getKey(), accepted)) {
+            if (context.workspace().matchesClassificationItem(entry.getKey(), accepted)) {
                 filtered.put(entry.getKey(), entry.getValue());
             }
         }

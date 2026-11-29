@@ -50,9 +50,13 @@ public final class MinecraftItemIdentity {
         DataComponentPatch patch = normalizedPatch(stack, box);
         if (patch.isEmpty()) return base;
         return VARIANT_KEYS.computeIfAbsent(new Variant(base, patch), variant -> {
-            String category = stack.has(DataComponents.CUSTOM_NAME)
-                    ? ItemIdentity.NAMED_ITEM_CATEGORY : box ? boxCategory(stack) : "";
+            String category = box ? boxCategory(stack) : excludedByCustomName(stack, false)
+                    ? ItemIdentity.NAMED_ITEM_CATEGORY : "";
+            // Store both routing views on the same exact inventory key.
+            String alternative = box ? boxCategory(stack, true)
+                    : stack.getMaxStackSize() == 1 && !category.isEmpty() ? base : category;
             return variant.base() + "#s" + SESSION + "-" + Long.toString(NEXT_ID.incrementAndGet(), 36)
+                    + (alternative.equals(category) ? "" : "~" + alternative)
                     + (category.isEmpty() ? "" : "@" + category);
         });
     }
@@ -103,18 +107,31 @@ public final class MinecraftItemIdentity {
     }
 
     public static String boxCategory(ItemStack stack) {
-        if (!isBox(stack)) {
-            return "";
-        }
-        if (stack.has(DataComponents.CUSTOM_NAME)) return ItemIdentity.NAMED_ITEM_CATEGORY;
+        return boxCategory(stack, false);
+    }
+
+    static String boxCategory(ItemStack stack, boolean namedUnstackables) {
+        if (!isBox(stack)) return "";
+        if (excludedByCustomName(stack, namedUnstackables)) return ItemIdentity.NAMED_ITEM_CATEGORY;
         Set<String> categories = contents(stack).nonEmptyItemCopyStream()
-                .map(MinecraftItemIdentity::category).collect(Collectors.toSet());
+                .map(item -> category(item, namedUnstackables)).collect(Collectors.toSet());
+        if (categories.isEmpty() && stack.has(DataComponents.CUSTOM_NAME)) return base(stack);
         return ItemIdentity.boxContentsCategory(categories);
     }
 
     /** Custom names bypass ordinary classification and use the unclassifiable destination. */
     public static String category(ItemStack stack) {
-        return stack.has(DataComponents.CUSTOM_NAME) ? ItemIdentity.NAMED_ITEM_CATEGORY : base(stack);
+        return category(stack, false);
+    }
+
+    static String category(ItemStack stack, boolean namedUnstackables) {
+        return excludedByCustomName(stack, namedUnstackables)
+                ? ItemIdentity.NAMED_ITEM_CATEGORY : base(stack);
+    }
+
+    static boolean excludedByCustomName(ItemStack stack, boolean namedUnstackables) {
+        return stack.has(DataComponents.CUSTOM_NAME)
+                && (!namedUnstackables || stack.getMaxStackSize() != 1);
     }
 
     public static ItemContainerContents contents(ItemStack stack) {

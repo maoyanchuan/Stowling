@@ -89,6 +89,8 @@
         experimentsRoot: document.querySelector("#auto-experiments-settings"),
         experimentsHeader: document.querySelector("#auto-experiments-toggle"),
         experimentsBody: document.querySelector("#auto-experiments-body"),
+        namedUnstackables: document.querySelector("#auto-named-unstackables"),
+        namedUnstackablesRow: document.querySelector("#auto-named-unstackables-row"),
         experimentsSummary: document.querySelector("#auto-experiments-summary"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
@@ -249,6 +251,7 @@
         elements.cacheMode.value = draft.cachePolicy.mode;
         elements.cacheThreshold.value = draft.cachePolicy.thresholdPercent;
         elements.cacheEnabled.checked = draft.cachePolicy.enabled;
+        elements.namedUnstackables.checked = draft.namedUnstackablesEnabled === true;
         populateSelect(elements.point, state.resources.coordinates, draft.coordinateId,
             "请选择坐标页面的检测点");
         Picker.group(elements.point, "coordinate");
@@ -316,6 +319,9 @@
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
             overflowDestinationRef: elements.warehouse.value,
             robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
+            ...(kind === "CLASSIFICATION" ? {
+                namedUnstackablesEnabled: elements.namedUnstackables.checked
+            } : {}),
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
@@ -407,7 +413,12 @@
                 void setListening(item.id, row.listening.checked);
             });
             header.append(row.listening);
-            card.append(header, body);
+            card.append(header);
+            if (classification && draft.namedUnstackablesEnabled) {
+                card.append(Stowling.element("p", "auto-config-note auto-experiment-status",
+                    "已启用实验：改名的不可堆叠物品参与分类（classification-named-unstackables）"));
+            }
+            card.append(body);
             if (standard) card.append(status);
             elements.list.append(card);
             rows.set(item.id, row);
@@ -458,8 +469,10 @@
         const packing = elements.cacheEnabled.closest("section");
         packing.hidden = classification;
         packing.inert = classification;
-        elements.experimentsRoot.hidden = classification || !showExperiments;
-        elements.experimentsRoot.inert = classification || !showExperiments;
+        elements.experimentsRoot.hidden = !showExperiments;
+        elements.experimentsRoot.inert = !showExperiments;
+        elements.namedUnstackablesRow.hidden = !classification;
+        elements.namedUnstackablesRow.inert = !classification;
         const overflowPackingRow = elements.overflowPacking.closest("label");
         overflowPackingRow.hidden = !classification;
         overflowPackingRow.inert = !classification;
@@ -580,6 +593,9 @@
         if (!classification && elements.cacheEnabled.checked) {
             activeExperiments.push("打包缓存（cachePolicy.enabled）");
         }
+        if (classification && elements.namedUnstackables.checked) {
+            activeExperiments.push("改名的不可堆叠物品参与分类（classification-named-unstackables）");
+        }
         elements.experimentsSummary.textContent = activeExperiments.length
             ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";
         elements.experimentsHeader.title = activeExperiments.join("；");
@@ -629,8 +645,7 @@
      */
     function phaseEnabled(phase) {
         if (phase === "experiments") {
-            return state.draft.kind !== "CLASSIFICATION"
-                && window.StowlingTaskDebugMode?.enabled() === true;
+            return window.StowlingTaskDebugMode?.enabled() === true;
         }
         if (phase === "pickup") return elements.collectEnabled.checked;
         if (phase === "packing") return elements.cacheEnabled.checked;

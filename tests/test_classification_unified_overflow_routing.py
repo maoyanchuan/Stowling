@@ -20,7 +20,7 @@ def test_classification_uses_flat_routing_settings_with_either_debug_preference(
         window.StowlingTaskDebugMode = {enabled: () => true};
         document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
     }""")
-    assert page.locator("#auto-experiments-settings").is_hidden()
+    assert page.locator("#auto-experiments-settings").is_visible()
     assert page.locator("#auto-unified-overflow-routing").count() == 0
     assert page.locator("#auto-unclassifiable-settings").is_hidden()
     unified = page.locator("#auto-unified-overflow-settings")

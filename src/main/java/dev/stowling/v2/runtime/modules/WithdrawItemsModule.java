@@ -61,7 +61,7 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
         Set<String> selectedItems = selected;
         if (classificationBatch && context.workspace().cacheContents(target)
                 .filter(items -> items.keySet().stream()
-                        .noneMatch(key -> ItemIdentity.matches(key, selectedItems))).isPresent()) {
+                        .noneMatch(key -> context.workspace().matchesClassificationItem(key, selectedItems))).isPresent()) {
             context.workspace().setCacheHasMore(false);
             return TaskModuleResult.succeeded("缓存已无可取出的分类物品");
         }
@@ -70,7 +70,8 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
                 ? context.containerWithdrawals().startClassificationBatch(target, selected,
                         fullBoxCategories(), context.workspace()
                                 .classificationItemOrder(selected), 27,
-                        context.workspace().classificationTask())
+                        context.workspace().classificationTask(),
+                        context.workspace().namedUnstackables())
                 : context.containerWithdrawals().startWithdrawal(target, matchingItemIds));
     }
 

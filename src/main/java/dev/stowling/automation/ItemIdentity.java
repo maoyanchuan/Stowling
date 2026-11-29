@@ -20,6 +20,11 @@ public final class ItemIdentity {
         return suffix < 0 ? base(key) : key.substring(suffix + 1);
     }
 
+    public static String classificationCategory(String key, boolean namedUnstackables) {
+        int alternative = namedUnstackables ? key.indexOf('~') : -1;
+        return alternative < 0 ? category(key) : key.substring(alternative + 1, key.indexOf('@'));
+    }
+
     public static boolean isBox(String key) {
         String base = base(key);
         return base.equals("minecraft:shulker_box") || base.endsWith("_shulker_box");
@@ -41,7 +46,12 @@ public final class ItemIdentity {
     }
 
     public static boolean matches(String key, Set<String> categories) {
-        return categories.contains(key) || categories.contains(category(key))
+        return matches(key, categories, false);
+    }
+
+    public static boolean matches(String key, Set<String> categories, boolean namedUnstackables) {
+        return categories.contains(key)
+                || categories.contains(classificationCategory(key, namedUnstackables))
                 || categories.contains(exact(key));
     }
 

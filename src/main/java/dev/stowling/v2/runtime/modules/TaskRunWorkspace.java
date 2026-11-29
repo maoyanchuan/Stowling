@@ -19,6 +19,7 @@ import java.util.UUID;
 
 public final class TaskRunWorkspace {
     private boolean classificationTask;
+    private boolean namedUnstackables;
     private boolean classificationDeliveryActive;
 
     private Set<String> classificationDemand = Set.of();
@@ -38,6 +39,27 @@ public final class TaskRunWorkspace {
 
     public synchronized boolean classificationTask() {
         return classificationTask;
+    }
+
+    public synchronized void configureNamedUnstackables(boolean enabled) {
+        namedUnstackables = classificationTask && enabled;
+    }
+
+    public synchronized boolean namedUnstackables() {
+        return namedUnstackables;
+    }
+
+    public synchronized String classificationCategory(String key) {
+        return ItemIdentity.classificationCategory(key, namedUnstackables);
+    }
+
+    public synchronized boolean matchesClassificationItem(String key, Set<String> categories) {
+        return ItemIdentity.matches(key, categories, namedUnstackables);
+    }
+
+    public synchronized boolean isMixedClassificationBox(String key) {
+        return ItemIdentity.isBox(key)
+                && ItemIdentity.MIXED_BOX_CATEGORY.equals(classificationCategory(key));
     }
 
     public synchronized void configureAnomalies(
@@ -77,9 +99,9 @@ public final class TaskRunWorkspace {
                 .getOrDefault(source.position(), Map.of()).keySet()));
         Set<String> result = new LinkedHashSet<>();
         for (String category : categories) {
-            if (stock.stream().anyMatch(key -> ItemIdentity.matches(key, Set.of(category))
+            if (stock.stream().anyMatch(key -> matchesClassificationItem(key, Set.of(category))
                     || classificationBoxContents.getOrDefault(key, Set.of()).stream()
-                            .anyMatch(item -> ItemIdentity.matches(item, Set.of(category))))) {
+                            .anyMatch(item -> matchesClassificationItem(item, Set.of(category))))) {
                 result.add(category);
             }
         }
@@ -104,7 +126,7 @@ public final class TaskRunWorkspace {
             if (zoneOwnsUnstackable(key)) return true;
             List<ContainerTarget> targets = resolvedStorageTargets(key);
             return !targets.isEmpty() && targets.stream().allMatch(target ->
-                    ItemIdentity.matches(key, confirmedFullStorage
+                    matchesClassificationItem(key, confirmedFullStorage
                             .getOrDefault(target.position(), Set.of())));
         });
         return Map.copyOf(active);
@@ -203,7 +225,7 @@ public final class TaskRunWorkspace {
 
     public synchronized List<ContainerTarget> currentZoneStorageTargets(String key) {
         return acceptedItemsByContainer.entrySet().stream()
-                .filter(entry -> ItemIdentity.matches(key, entry.getValue()))
+                .filter(entry -> matchesClassificationItem(key, entry.getValue()))
                 .map(Map.Entry::getKey).toList();
     }
 
@@ -428,8 +450,8 @@ public final class TaskRunWorkspace {
         return items == null || items.keySet().stream()
                 .anyMatch(key -> (exactItems
                             ? ItemIdentity.isBox(key) && !ItemIdentity.isEmptyBox(key)
-                            : ItemIdentity.isMixedBox(key))
-                        || ItemIdentity.matches(key, usable));
+                            : isMixedClassificationBox(key))
+                        || matchesClassificationItem(key, usable));
     }
 
     private boolean confirmedFullCategory(String category) {
@@ -441,7 +463,7 @@ public final class TaskRunWorkspace {
 
     public synchronized boolean hasMixedCacheStock(ContainerTarget target) {
         return cacheInventory.getOrDefault(target.position(), Map.of()).keySet().stream()
-                .anyMatch(ItemIdentity::isMixedBox);
+                .anyMatch(this::isMixedClassificationBox);
     }
 
     public synchronized void recordCacheContents(ContainerTarget target,
@@ -542,7 +564,7 @@ public final class TaskRunWorkspace {
 
     public synchronized List<ContainerTarget> resolvedStorageTargets(String itemKey) {
         return resolvedStorage.entrySet().stream()
-                .filter(entry -> ItemIdentity.matches(itemKey, entry.getValue()))
+                .filter(entry -> matchesClassificationItem(itemKey, entry.getValue()))
                 .map(Map.Entry::getKey).toList();
     }
 
@@ -571,7 +593,7 @@ public final class TaskRunWorkspace {
                     !isUnavailable(target) && (selectedContainer == null
                             || !target.position().equals(selectedContainer.position())));
             if (!available) continue;
-            items.stream().filter(key -> ItemIdentity.matches(key, Set.of(entry.itemId())))
+            items.stream().filter(key -> matchesClassificationItem(key, Set.of(entry.itemId())))
                     .forEach(result::add);
         }
         return List.copyOf(result);
@@ -589,13 +611,13 @@ public final class TaskRunWorkspace {
     public synchronized List<ContainerTarget> classificationTargets(String itemId) {
         Set<ContainerTarget> ordered = new LinkedHashSet<>();
         for (ClassificationLayoutEntry entry : classificationLayout) {
-            if (ItemIdentity.matches(itemId, Set.of(entry.itemId()))) {
+            if (matchesClassificationItem(itemId, Set.of(entry.itemId()))) {
                 ordered.addAll(entry.containers());
             }
         }
         ordered.addAll(targetContainers);
         return ordered.stream().filter(target -> !isUnavailable(target))
-                .filter(target -> ItemIdentity.matches(itemId,
+                .filter(target -> matchesClassificationItem(itemId,
                         acceptedItemsByContainer.getOrDefault(target, Set.of())))
                 .filter(target -> selectedContainer == null
                         || target.entrances().stream()
@@ -667,13 +689,13 @@ public final class TaskRunWorkspace {
     public synchronized Set<String> remainingCacheCategories(ContainerTarget target) {
         Set<String> categories = new LinkedHashSet<>(withdrawItemIdsFor(target));
         categories.removeIf(selector -> zoneOwnedUnstackableItems.stream()
-                .anyMatch(key -> ItemIdentity.matches(key, Set.of(selector))));
+                .anyMatch(key -> matchesClassificationItem(key, Set.of(selector))));
         if (classificationTask) categories.retainAll(classificationDemand);
         if (classificationTask) categories.removeIf(this::confirmedFullCategory);
         if (selectedContainer != null && selectedContainer.position().equals(target.position())) {
             categories.removeIf(key ->
                     deferredCacheCategories.contains(key.startsWith("=")
-                            ? key : ItemIdentity.category(key)));
+                            ? key : classificationCategory(key)));
         }
         return Set.copyOf(categories);
     }
@@ -683,13 +705,13 @@ public final class TaskRunWorkspace {
         Set<String> categories = remainingCacheCategories(cache);
         Set<String> selected = new LinkedHashSet<>();
         for (String key : contents) {
-            if (!ItemIdentity.matches(key, categories)) {
+            if (!matchesClassificationItem(key, categories)) {
                 continue;
             }
             boolean available = targetContainers.stream()
                     .filter(target -> !target.position().equals(cache.position()))
                     .filter(target -> !isUnavailable(target))
-                    .anyMatch(target -> ItemIdentity.matches(key,
+                    .anyMatch(target -> matchesClassificationItem(key,
                             acceptedItemsByContainer.getOrDefault(target, Set.of())));
             if (available) {
                 selected.add(key);
@@ -706,8 +728,8 @@ public final class TaskRunWorkspace {
                     deferredCacheCategories.add(ItemIdentity.exact(key));
                 }
                 if (!hasExactClassification(key)
-                        || classifiedItemIds.contains(ItemIdentity.category(key))) {
-                    deferredCacheCategories.add(ItemIdentity.category(key));
+                        || classifiedItemIds.contains(classificationCategory(key))) {
+                    deferredCacheCategories.add(classificationCategory(key));
                 }
             }
         });
@@ -759,13 +781,14 @@ public final class TaskRunWorkspace {
                 .filter(candidate -> selectedContainer == null
                         || !selectedContainer.position().equals(candidate.position()))
                 .filter(candidate -> items.keySet().stream().anyMatch(itemId ->
-                        dev.stowling.automation.ItemIdentity.matches(itemId,
+                        matchesClassificationItem(itemId,
                                 acceptedItemsByContainer.getOrDefault(candidate, Set.of()))))
                 .toList();
         Optional<ContainerTarget> next;
         if (!classificationLayout.isEmpty()) {
             next = ClassificationRoutePlanner.planLayout(classificationLayout, candidates,
-                    acceptedItemsByContainer, items.keySet(), order).stream().findFirst();
+                    acceptedItemsByContainer, items.keySet(), order, namedUnstackables)
+                    .stream().findFirst();
         } else if ("carried".equals(itemSource) && selectedContainer != null
                 && !cacheContainers.isEmpty()) {
             storageRoute.removeIf(target -> !candidates.contains(target));
@@ -774,7 +797,7 @@ public final class TaskRunWorkspace {
                         ? selectedContainer.position() : selectedStorageTarget.position();
                 storageRoute.addAll(ClassificationRoutePlanner.plan(start,
                         selectedContainer.position(), candidates, acceptedItemsByContainer,
-                        items.keySet(), order));
+                        items.keySet(), order, namedUnstackables));
             }
             next = storageRoute.isEmpty() ? Optional.empty()
                     : Optional.of(storageRoute.removeFirst());

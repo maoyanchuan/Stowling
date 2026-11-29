@@ -6,7 +6,6 @@ import dev.stowling.automation.ContainerInteractionBatch;
 import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.ContainerWithdrawalPort;
 import dev.stowling.automation.ContainerWithdrawalResult;
-import dev.stowling.automation.ItemIdentity;
 import dev.stowling.client.interaction.ClientActionScheduler;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
@@ -93,8 +92,16 @@ public final class MinecraftContainerWithdrawalPort
     public ContainerWithdrawalResult startClassificationBatch(ContainerTarget target,
             Set<String> matchingItemIds, Set<String> fullBoxCategories, List<String> itemOrder,
             int stackLimit, boolean tightApproach) {
+        return startClassificationBatch(target, matchingItemIds, fullBoxCategories, itemOrder,
+                stackLimit, tightApproach, false);
+    }
+
+    @Override
+    public ContainerWithdrawalResult startClassificationBatch(ContainerTarget target,
+            Set<String> matchingItemIds, Set<String> fullBoxCategories, List<String> itemOrder,
+            int stackLimit, boolean tightApproach, boolean namedUnstackables) {
         ClassificationBatchPolicy policy = new ClassificationBatchPolicy(fullBoxCategories,
-                itemOrder, stackLimit);
+                itemOrder, stackLimit, namedUnstackables);
         ContainerWithdrawalResult result = startWithdrawal(target, matchingItemIds, true,
                 tightApproach);
         if (result.state() == ContainerTransferState.PENDING) {
@@ -222,10 +229,7 @@ public final class MinecraftContainerWithdrawalPort
         AbstractContainerMenu menu = screen.getMenu();
         Candidate candidate = findCandidate(menu, active);
         if (candidate == null) {
-            boolean remaining = containerHasMatching(
-                    menu,
-                    active.matchingItemIds
-            );
+            boolean remaining = containerHasMatching(menu, active);
             String message = !remaining ? "缓存中没有可分类物品"
                     : active.classificationBatch && !active.withdrawn.isEmpty()
                             ? "本批取出完成，缓存仍有待分类物品"
@@ -338,7 +342,7 @@ public final class MinecraftContainerWithdrawalPort
             }
             String itemId = itemId(stack);
             if (!exactKey.isEmpty() && !exactKey.equals(itemId)) continue;
-            if (!ItemIdentity.matches(itemId, batch.matchingItemIds)) {
+            if (!batch.batchPolicy.matches(itemId, batch.matchingItemIds)) {
                 continue;
             }
             if (batch.classificationBatch && !batch.batchPolicy.accepts(itemId)) {
@@ -390,11 +394,11 @@ public final class MinecraftContainerWithdrawalPort
 
     private static boolean containerHasMatching(
             AbstractContainerMenu menu,
-            Set<String> matchingItemIds
+            ActiveWithdrawal batch
     ) {
         for (int slotIndex : containerSlots(menu)) {
             ItemStack stack = menu.getSlot(slotIndex).getItem();
-            if (!stack.isEmpty() && dev.stowling.automation.ItemIdentity.matches(itemId(stack), matchingItemIds)) {
+            if (!stack.isEmpty() && batch.batchPolicy.matches(itemId(stack), batch.matchingItemIds)) {
                 return true;
             }
         }

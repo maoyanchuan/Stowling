@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.stowling.automation.ClassificationBatchPolicy;
 import dev.stowling.automation.ClassificationRemainderPlan;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ItemIdentity;
@@ -14,6 +15,7 @@ import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -99,6 +101,61 @@ class MinecraftNamedItemClassificationTest {
         assertEquals(ItemIdentity.NAMED_ITEM_CATEGORY, MinecraftItemIdentity.boxCategory(box));
         assertFalse(ItemIdentity.isEmptyBox(key));
         assertFalse(ItemIdentity.matches(key, Set.of("minecraft:stone")));
+    }
+
+    @Test
+    void independentClassificationCanRouteNamedPickaxesAndBoxesWithoutLosingTheirKeys() {
+        String pickaxe = MinecraftItemIdentity.key(named(new ItemStack(Items.DIAMOND_PICKAXE),
+                "Excavation"));
+        String loadedBox = MinecraftItemIdentity.key(named(box(List.of(new ItemStack(Items.STONE))),
+                "Box One"));
+        String emptyBox = MinecraftItemIdentity.key(named(box(List.of()), "Box Two"));
+        String namedStone = MinecraftItemIdentity.key(named(new ItemStack(Items.STONE), "Sample"));
+        var cache = new ContainerTarget(new BlockPosition(0, 64, 0), "minecraft:chest");
+        var target = new ContainerTarget(new BlockPosition(1, 64, 0), "minecraft:chest");
+        Set<String> categories = Set.of("minecraft:diamond_pickaxe", "minecraft:stone",
+                "minecraft:black_shulker_box");
+        Set<String> stock = Set.of(pickaxe, loadedBox, emptyBox, namedStone);
+        for (boolean independent : List.of(false, true)) {
+            for (boolean enabled : List.of(false, true)) {
+                var workspace = new TaskRunWorkspace();
+                workspace.configureClassificationTask(independent);
+                workspace.configureNamedUnstackables(enabled);
+                workspace.setResolvedCategories(List.of(target), Map.of(target, categories),
+                        List.of(cache));
+                workspace.recordCacheContents(cache, Map.of(pickaxe, 1, loadedBox, 1, emptyBox, 1,
+                        namedStone, 1));
+                workspace.setClassificationDemand(workspace.classificationDemand(List.of(cache),
+                        categories));
+                boolean active = independent && enabled;
+                assertEquals(active ? Set.of(pickaxe, loadedBox, emptyBox) : Set.of(),
+                        workspace.mixedBoxWithdrawalItems(cache, stock));
+                assertEquals(active ? List.of(target) : List.of(),
+                        workspace.resolvedStorageTargets(loadedBox));
+                var withdrawal = new ClassificationBatchPolicy(Set.of(), List.copyOf(categories),
+                        27, workspace.namedUnstackables());
+                assertEquals(active, withdrawal.matches(pickaxe, categories));
+                assertEquals(active, withdrawal.matches(loadedBox, categories));
+                assertTrue(workspace.resolvedStorageTargets(namedStone).isEmpty());
+                assertTrue(workspace.matchesClassificationItem(pickaxe,
+                        Set.of(ItemIdentity.exact(pickaxe))));
+                assertFalse(ItemIdentity.isEmptyBox(emptyBox));
+            }
+        }
+    }
+
+    @Test
+    void unstackableZoneIncludesNamedToolsButNotBoxesOrNamedStackableItems() {
+        ItemStack pickaxe = named(new ItemStack(Items.DIAMOND_PICKAXE), "Excavation");
+        ItemStack helmet = named(new ItemStack(Items.IRON_HELMET), "Helmet");
+        ItemStack namedStone = named(new ItemStack(Items.STONE), "Sample");
+        ItemStack loadedBox = named(box(List.of(helmet, namedStone)), "Box One");
+        ItemStack emptyBox = named(box(List.of()), "Box Two");
+        assertEquals(Set.of(), MinecraftStorageAutomation.unstackableKeys(
+                Stream.of(pickaxe, loadedBox, emptyBox, namedStone), false));
+        assertEquals(Set.of(MinecraftItemIdentity.key(pickaxe), MinecraftItemIdentity.key(helmet)),
+                MinecraftStorageAutomation.unstackableKeys(
+                        Stream.of(pickaxe, loadedBox, emptyBox, namedStone), true));
     }
 
     private static ItemStack named(ItemStack stack, String name) {

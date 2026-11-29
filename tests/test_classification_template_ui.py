@@ -12,7 +12,7 @@ WEB = Path(__file__).resolve().parents[1] / "src/main/resources/stowling-web"
 
 @pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
 @pytest.mark.parametrize("legacy", [True, False, None, "missing"])
-def test_standing_range_baseline_has_no_switch_badge_or_empty_experiment_menu(
+def test_standing_range_baseline_has_no_switch_or_badge(
     classification_page: Any, theme: str, width: int, legacy: bool | None | str,
 ) -> None:
     page = classification_page
@@ -29,8 +29,8 @@ def test_standing_range_baseline_has_no_switch_badge_or_empty_experiment_menu(
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").is_hidden()
-        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert")
+        assert page.locator("#auto-experiments-settings").is_hidden() is not shown
+        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert") is not shown
         assert page.locator("#auto-standing-range").count() == 0
         assert page.locator("#auto-standing-range-active").count() == 0
         assert "classification-standing-range" not in page.locator("#auto-task-list").inner_text()
@@ -48,14 +48,14 @@ def test_merged_standing_has_no_experimental_controls_or_badges(classification_p
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").is_hidden()
+        assert page.locator("#auto-experiments-settings").is_hidden() is not shown
         assert page.locator("#auto-standing-subregions").count() == 0
         assert page.locator("#auto-standing-active").count() == 0
 
 
 @pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
 @pytest.mark.parametrize("legacy", [False, True, None])
-def test_continuous_access_baseline_has_no_switch_badge_or_empty_menu(
+def test_continuous_access_baseline_has_no_switch_or_badge(
     classification_page: Any, theme: str, width: int, legacy: bool | None,
 ) -> None:
     page = classification_page
@@ -70,8 +70,8 @@ def test_continuous_access_baseline_has_no_switch_badge_or_empty_menu(
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").is_hidden()
-        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert")
+        assert page.locator("#auto-experiments-settings").is_hidden() is not shown
+        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert") is not shown
         assert page.locator("#auto-continuous-container-access").count() == 0
         assert "classification-continuous-container-access" not in page.locator(
             "#auto-task-list"
@@ -90,7 +90,7 @@ def test_continuous_access_baseline_has_no_switch_badge_or_empty_menu(
 
 @pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
 @pytest.mark.parametrize("legacy", [False, True, None])
-def test_tight_container_approach_baseline_has_no_switch_badge_or_empty_menu(
+def test_tight_container_approach_baseline_has_no_switch_or_badge(
     classification_page: Any, theme: str, width: int, legacy: bool | None,
 ) -> None:
     page = classification_page
@@ -105,8 +105,8 @@ def test_tight_container_approach_baseline_has_no_switch_badge_or_empty_menu(
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").is_hidden()
-        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert")
+        assert page.locator("#auto-experiments-settings").is_hidden() is not shown
+        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert") is not shown
         assert page.locator("#auto-tight-container-approach").count() == 0
         assert "classification-container-approach-tight-goal" not in page.locator(
             "#auto-task-list"
@@ -252,6 +252,44 @@ def test_removing_open_classification_updates_cards_and_controls(
     assert page.locator("#auto-task-form").is_visible()
 
 
+def test_named_unstackable_experiment_persists_with_debug_hidden(classification_page: Any) -> None:
+    page = classification_page
+    open_settings(page)
+    menu = page.locator("#auto-experiments-settings")
+    header = page.locator("#auto-experiments-toggle")
+    switch = page.locator("#auto-named-unstackables")
+    badge = page.locator("#auto-task-list .auto-experiment-status")
+    assert menu.is_hidden() and menu.evaluate("node => node.inert")
+    assert not switch.is_checked() and badge.count() == 0
+
+    def show_debug(shown: bool) -> None:
+        page.evaluate("""shown => {
+            window.StowlingTaskDebugMode = {enabled: () => shown};
+            document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
+        }""", shown)
+
+    show_debug(True)
+    assert menu.is_visible() and switch.is_hidden()
+    header.press("Space")
+    settle(page)
+    assert switch.is_visible()
+    assert page.locator("#auto-cache-packing-enabled").is_hidden()
+    switch.press("Space")
+    page.wait_for_function("backend.item.namedUnstackablesEnabled === true")
+    badge.wait_for(state="visible")
+    assert "classification-named-unstackables" in badge.inner_text()
+
+    show_debug(False)
+    assert menu.is_hidden() and menu.evaluate("node => node.inert")
+    assert badge.is_visible()
+    page.locator("#refresh-move-tasks").click()
+    page.wait_for_function("!document.querySelector('#refresh-move-tasks').disabled")
+    assert badge.is_visible()
+    assert switch.is_checked() and switch.is_hidden()
+    assert not page.locator("#auto-task-list .pickup-task-header").get_by_role("switch").is_checked()
+    assert not page.evaluate("backend.requests.some(request => request.method === 'POST')")
+
+
 def set_robot_warehouse(page: Any, enabled: bool) -> None:
     if page.locator("#robot-warehouse-enabled").is_checked() != enabled:
         page.locator('label[for="robot-warehouse-enabled"]').click()
@@ -275,7 +313,7 @@ def test_total_overflow_packing_is_regular_and_keeps_saved_values(
         window.StowlingTaskDebugMode = {enabled: () => true};
         document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
     }""")
-    assert menu.is_hidden() and menu.evaluate("node => node.inert")
+    assert menu.is_visible() and not menu.evaluate("node => node.inert")
     assert toggle.is_hidden() and toggle.is_disabled()
     total_enabled = page.locator("#auto-overflow-storage-enabled")
     total_enabled.check()

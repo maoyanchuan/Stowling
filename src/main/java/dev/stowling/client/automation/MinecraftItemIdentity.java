@@ -52,7 +52,7 @@ public final class MinecraftItemIdentity {
         return VARIANT_KEYS.computeIfAbsent(new Variant(base, patch), variant -> {
             String category = box ? boxCategory(stack) : excludedByCustomName(stack, false)
                     ? ItemIdentity.NAMED_ITEM_CATEGORY : "";
-            // Store both routing views on the same exact inventory key.
+            // Retain both task types' routing categories on the exact inventory key.
             String alternative = box ? boxCategory(stack, true)
                     : stack.getMaxStackSize() == 1 && !category.isEmpty() ? base : category;
             return variant.base() + "#s" + SESSION + "-" + Long.toString(NEXT_ID.incrementAndGet(), 36)
@@ -110,28 +110,28 @@ public final class MinecraftItemIdentity {
         return boxCategory(stack, false);
     }
 
-    static String boxCategory(ItemStack stack, boolean namedUnstackables) {
+    static String boxCategory(ItemStack stack, boolean independentClassification) {
         if (!isBox(stack)) return "";
-        if (excludedByCustomName(stack, namedUnstackables)) return ItemIdentity.NAMED_ITEM_CATEGORY;
+        if (excludedByCustomName(stack, independentClassification)) return ItemIdentity.NAMED_ITEM_CATEGORY;
         Set<String> categories = contents(stack).nonEmptyItemCopyStream()
-                .map(item -> category(item, namedUnstackables)).collect(Collectors.toSet());
+                .map(item -> category(item, independentClassification)).collect(Collectors.toSet());
         if (categories.isEmpty() && stack.has(DataComponents.CUSTOM_NAME)) return base(stack);
         return ItemIdentity.boxContentsCategory(categories);
     }
 
-    /** Custom names bypass ordinary classification and use the unclassifiable destination. */
+    /** Returns the loose item category used outside independent classification. */
     public static String category(ItemStack stack) {
         return category(stack, false);
     }
 
-    static String category(ItemStack stack, boolean namedUnstackables) {
-        return excludedByCustomName(stack, namedUnstackables)
+    static String category(ItemStack stack, boolean independentClassification) {
+        return excludedByCustomName(stack, independentClassification)
                 ? ItemIdentity.NAMED_ITEM_CATEGORY : base(stack);
     }
 
-    static boolean excludedByCustomName(ItemStack stack, boolean namedUnstackables) {
+    static boolean excludedByCustomName(ItemStack stack, boolean independentClassification) {
         return stack.has(DataComponents.CUSTOM_NAME)
-                && (!namedUnstackables || stack.getMaxStackSize() != 1);
+                && (!independentClassification || stack.getMaxStackSize() != 1);
     }
 
     public static ItemContainerContents contents(ItemStack stack) {

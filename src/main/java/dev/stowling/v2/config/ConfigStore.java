@@ -323,7 +323,6 @@ public final class ConfigStore {
         allowed.add("cachePolicy");
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
-        allowed.add("namedUnstackablesEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
@@ -332,6 +331,7 @@ public final class ConfigStore {
                     "standingSubregionsEnabled", "standingRangeEnabled",
                     "tightContainerApproachEnabled", "mixedLooseRefillEnabled",
                     "foodPauseResumeEnabled", "unifiedOverflowRoutingEnabled",
+                    "namedUnstackablesEnabled",
                     "unstackableZoneRoutingEnabled", "continuousContainerAccessEnabled",
                     "sameCategoryBoxBatching",
                     "classificationBaselineEnabled",
@@ -346,11 +346,6 @@ public final class ConfigStore {
             if (mixed != null && (!mixed.isJsonPrimitive()
                     || !mixed.getAsJsonPrimitive().isBoolean())) {
                 throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");
-            }
-            var namedUnstackables = definition.get("namedUnstackablesEnabled");
-            if (namedUnstackables != null && (!namedUnstackables.isJsonPrimitive()
-                    || !namedUnstackables.getAsJsonPrimitive().isBoolean())) {
-                throw new V2ValidationException("namedUnstackablesEnabled 必须是布尔值");
             }
             requireCleanupPolicy(definition.get("cleanupPolicy"));
             requireCachePolicy(definition.get("cachePolicy"));

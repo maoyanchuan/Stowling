@@ -48,7 +48,7 @@ public final class ContainerBatchWithdrawal implements TaskModuleExecutor {
         inFlight = true;
         return handle(context.containerWithdrawals().startClassificationBatch(target, items,
                 Set.of(), context.workspace().classificationItemOrder(items), stackLimit, false,
-                context.workspace().namedUnstackables()));
+                context.workspace().classificationTask()));
     }
 
     @Override

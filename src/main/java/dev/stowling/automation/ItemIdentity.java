@@ -20,8 +20,8 @@ public final class ItemIdentity {
         return suffix < 0 ? base(key) : key.substring(suffix + 1);
     }
 
-    public static String classificationCategory(String key, boolean namedUnstackables) {
-        int alternative = namedUnstackables ? key.indexOf('~') : -1;
+    public static String classificationCategory(String key, boolean independentClassification) {
+        int alternative = independentClassification ? key.indexOf('~') : -1;
         return alternative < 0 ? category(key) : key.substring(alternative + 1, key.indexOf('@'));
     }
 
@@ -49,9 +49,9 @@ public final class ItemIdentity {
         return matches(key, categories, false);
     }
 
-    public static boolean matches(String key, Set<String> categories, boolean namedUnstackables) {
+    public static boolean matches(String key, Set<String> categories, boolean independentClassification) {
         return categories.contains(key)
-                || categories.contains(classificationCategory(key, namedUnstackables))
+                || categories.contains(classificationCategory(key, independentClassification))
                 || categories.contains(exact(key));
     }
 

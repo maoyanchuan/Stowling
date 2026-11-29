@@ -225,34 +225,21 @@ class V2ControlServerTest {
             var saved = fixture.send("/v1/auto-classify-tasks", "POST", task.toString(), true);
             assertEquals(201, saved.statusCode());
             var item = object(saved).getAsJsonObject("item");
-            assertFalse(item.get("namedUnstackablesEnabled").getAsBoolean());
             assertFalse(item.has("unstackableZoneRoutingEnabled"));
             assertFalse(item.has("foodPauseResumeEnabled"));
             assertFalse(item.has("continuousContainerAccessEnabled"));
             assertFalse(item.has("standingRangeEnabled"));
             assertFalse(item.has("tightContainerApproachEnabled"));
             assertFalse(item.has("mixedLooseRefillEnabled"));
+            assertFalse(item.has("namedUnstackablesEnabled"));
             var patch = new JsonObject();
             patch.add("revision", object(saved).get("revision"));
             patch.addProperty("name", "Renamed classification");
             patch.add("cacheLocationRef", item.get("cacheLocationRef"));
             patch.add("classificationAreas", item.get("classificationAreas"));
             String taskPath = "/v1/auto-classify-tasks/" + item.get("id").getAsString();
-            patch.addProperty("namedUnstackablesEnabled", "true");
-            assertEquals(400, fixture.send(taskPath, "PUT", patch.toString(), true).statusCode());
-            patch.addProperty("namedUnstackablesEnabled", true);
             var updated = fixture.send(taskPath, "PUT", patch.toString(), true);
             assertEquals(200, updated.statusCode());
-            assertTrue(object(updated).getAsJsonObject("item")
-                    .get("namedUnstackablesEnabled").getAsBoolean());
-            assertTrue(new ConfigStore(file).read().config().autoClassifyTasks().getFirst()
-                    .namedUnstackablesEnabled());
-            patch.add("revision", object(updated).get("revision"));
-            patch.remove("namedUnstackablesEnabled");
-            var updatedWithoutSwitch = fixture.send(taskPath, "PUT", patch.toString(), true);
-            assertEquals(200, updatedWithoutSwitch.statusCode());
-            assertTrue(object(updatedWithoutSwitch).getAsJsonObject("item")
-                    .get("namedUnstackablesEnabled").getAsBoolean());
             assertFalse(object(updated).getAsJsonObject("item")
                     .has("continuousContainerAccessEnabled"));
             assertFalse(object(updated).getAsJsonObject("item")
@@ -262,7 +249,7 @@ class V2ControlServerTest {
             for (boolean retired : List.of(false, true)) {
                 for (String field : List.of("continuousContainerAccessEnabled",
                         "standingRangeEnabled", "tightContainerApproachEnabled",
-                        "mixedLooseRefillEnabled")) {
+                        "mixedLooseRefillEnabled", "namedUnstackablesEnabled")) {
                     task.addProperty(field, retired);
                     assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
                             task.toString(), true).statusCode());

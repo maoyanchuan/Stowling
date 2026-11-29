@@ -41,7 +41,7 @@ public interface ContainerWithdrawalPort {
 
     default ContainerWithdrawalResult startClassificationBatch(ContainerTarget target,
             Set<String> matchingItemIds, Set<String> fullBoxCategories, List<String> itemOrder,
-            int stackLimit, boolean tightApproach, boolean namedUnstackables) {
+            int stackLimit, boolean tightApproach, boolean independentClassification) {
         return startClassificationBatch(target, matchingItemIds, fullBoxCategories, itemOrder,
                 stackLimit, tightApproach);
     }

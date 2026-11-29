@@ -31,13 +31,13 @@ public final class ClassificationRoutePlanner {
             Map<ContainerTarget, Set<String>> accepted,
             Set<String> items,
             Comparator<ContainerTarget> preference,
-            boolean namedUnstackables
+            boolean independentClassification
     ) {
         Set<String> remaining = new LinkedHashSet<>(items);
         List<ContainerTarget> route = new ArrayList<>();
         for (ClassificationLayoutEntry entry : layout) {
             if (remaining.stream().noneMatch(key ->
-                    ItemIdentity.matches(key, Set.of(entry.itemId()), namedUnstackables))) {
+                    ItemIdentity.matches(key, Set.of(entry.itemId()), independentClassification))) {
                 continue;
             }
             ContainerTarget target = entry.containers().stream().filter(candidates::contains)
@@ -45,7 +45,7 @@ public final class ClassificationRoutePlanner {
             if (target == null) continue;
             if (!route.contains(target)) route.add(target);
             remaining.removeIf(key -> ItemIdentity.matches(key,
-                    accepted.getOrDefault(target, Set.of()), namedUnstackables));
+                    accepted.getOrDefault(target, Set.of()), independentClassification));
         }
         return List.copyOf(route);
     }
@@ -68,7 +68,7 @@ public final class ClassificationRoutePlanner {
             Map<ContainerTarget, Set<String>> accepted,
             Set<String> items,
             Comparator<ContainerTarget> preference,
-            boolean namedUnstackables
+            boolean independentClassification
     ) {
         // Keep the existing capacity preference when choosing between same-category boxes.
         Set<String> remaining = new LinkedHashSet<>(items.stream().sorted().toList());
@@ -76,7 +76,7 @@ public final class ClassificationRoutePlanner {
         List<ContainerTarget> preferred = candidates.stream().sorted(preference).toList();
         for (ContainerTarget target : preferred) {
             Set<String> categories = accepted.getOrDefault(target, Set.of());
-            if (remaining.removeIf(key -> ItemIdentity.matches(key, categories, namedUnstackables))) {
+            if (remaining.removeIf(key -> ItemIdentity.matches(key, categories, independentClassification))) {
                 pending.add(target);
             }
         }

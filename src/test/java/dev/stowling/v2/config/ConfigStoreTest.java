@@ -41,6 +41,25 @@ class ConfigStoreTest {
     Path directory;
 
     @Test
+    void namedUnstackablesLegacyValuesMigrateToOneClassificationBaseline() throws Exception {
+        var json = new Gson().toJsonTree(overflowPackingConfiguration(true, false))
+                .getAsJsonObject();
+        var path = directory.resolve("named-unstackables.json");
+        Files.writeString(path, json.toString());
+        var store = new ConfigStore(path);
+        var baseline = store.read().config();
+        for (String legacy : List.of("true", "false", "null")) {
+            var definition = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
+            definition.add("namedUnstackablesEnabled", JsonParser.parseString(legacy));
+            Files.writeString(path, json.toString());
+            var loaded = store.read();
+            assertEquals(baseline, loaded.config());
+            store.save(loaded.revision(), loaded.config());
+            assertFalse(Files.readString(path).contains("namedUnstackablesEnabled"));
+        }
+    }
+
+    @Test
     void mixedLooseRefillLegacyValuesMigrateToOneBaselineWithoutResavingTheSwitch()
             throws Exception {
         for (String legacy : List.of("true", "false", "null", "missing", "\"retired\"")) {

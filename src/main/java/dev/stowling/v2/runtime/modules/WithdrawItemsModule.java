@@ -66,12 +66,12 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
             return TaskModuleResult.succeeded("缓存已无可取出的分类物品");
         }
         inFlight = true;
+        boolean independentClassification = context.workspace().classificationTask();
         return handle(classificationBatch
                 ? context.containerWithdrawals().startClassificationBatch(target, selected,
                         fullBoxCategories(), context.workspace()
                                 .classificationItemOrder(selected), 27,
-                        context.workspace().classificationTask(),
-                        context.workspace().namedUnstackables())
+                        independentClassification, independentClassification)
                 : context.containerWithdrawals().startWithdrawal(target, matchingItemIds));
     }
 

@@ -229,7 +229,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             if (ItemIdentity.isEmptyBox(key)
                     || context.workspace().isMixedClassificationBox(key)) continue;
             String category = context.workspace().classificationCategory(key);
-            if (context.workspace().namedUnstackables() && ItemIdentity.isBox(key)
+            if (context.workspace().classificationTask() && ItemIdentity.isBox(key)
                     && category.equals(ItemIdentity.base(key))) continue;
             List<ContainerTarget> targets = context.workspace().classificationTargets(category);
             if (targets.isEmpty()) continue;
@@ -452,36 +452,36 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         if (snapshot == null) {
             throw new IllegalStateException("请先盘点缓存容器库存");
         }
-        boolean namedUnstackables = context.workspace().namedUnstackables();
+        boolean independentClassification = context.workspace().classificationTask();
         return unstackableKeys(snapshot.stacks().stream()
                 .filter(stack -> !MinecraftItemIdentity.excludedByCustomName(
-                        stack, namedUnstackables)), namedUnstackables);
+                        stack, independentClassification)), independentClassification);
     }
 
     @Override
     public Set<String> carriedUnstackableItems(TaskExecutionContext context) {
         Set<String> owned = context.workspace().managedItems().keySet();
-        boolean namedUnstackables = context.workspace().namedUnstackables();
+        boolean independentClassification = context.workspace().classificationTask();
         return unstackableKeys(inventoryStacks().stream()
                 .filter(stack -> owned.contains(MinecraftItemIdentity.key(stack)))
-                .filter(stack -> !namedUnstackables || !MinecraftItemIdentity.excludedByCustomName(
-                        stack, true)), namedUnstackables);
+                .filter(stack -> !independentClassification || !MinecraftItemIdentity.excludedByCustomName(
+                        stack, true)), independentClassification);
     }
 
     static Set<String> unstackableKeys(java.util.stream.Stream<ItemStack> stacks,
-            boolean namedUnstackables) {
+            boolean independentClassification) {
         return stacks.flatMap(stack -> MinecraftItemIdentity.isBox(stack)
                         ? MinecraftItemIdentity.contents(stack).nonEmptyItemCopyStream()
                         : java.util.stream.Stream.of(stack))
-                .filter(stack -> isUnstackableItem(stack, namedUnstackables))
+                .filter(stack -> isUnstackableItem(stack, independentClassification))
                 .map(MinecraftItemIdentity::key)
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
-    private static boolean isUnstackableItem(ItemStack stack, boolean namedUnstackables) {
+    private static boolean isUnstackableItem(ItemStack stack, boolean independentClassification) {
         return !stack.isEmpty() && !MinecraftItemIdentity.isBox(stack)
                 && stack.getMaxStackSize() == 1
-                && !MinecraftItemIdentity.excludedByCustomName(stack, namedUnstackables);
+                && !MinecraftItemIdentity.excludedByCustomName(stack, independentClassification);
     }
 
     @Override
@@ -576,8 +576,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
         if (context.workspace().classificationTask()) {
             occupied.stream().filter(MinecraftItemIdentity::isBox)
-                    .filter(stack -> !MinecraftItemIdentity.excludedByCustomName(
-                            stack, context.workspace().namedUnstackables())).forEach(stack ->
+                    .filter(stack -> !MinecraftItemIdentity.excludedByCustomName(stack, true))
+                    .forEach(stack ->
                             context.workspace().recordClassificationBoxContents(
                                     MinecraftItemIdentity.key(stack),
                                     MinecraftItemIdentity.contents(stack).nonEmptyItemCopyStream()
@@ -616,7 +616,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                         .findFirst().map(ItemStack::getMaxStackSize).orElse(64);
                 boolean boxSpace = policy.mode() != StorageMode.NORMAL
                         && containsFittingStorageBox(contents, key, size,
-                                context.workspace().namedUnstackables());
+                                context.workspace().classificationTask());
                 if (!ClassificationOverflowCapacity.hasSpace(policy, transferSlots(contents),
                         contents.size(), key, size, boxSpace)) full.add(category);
             }
@@ -625,18 +625,18 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     }
 
     private static boolean containsFittingStorageBox(List<ItemStack> contents, String key,
-            int stackSize, boolean namedUnstackables) {
+            int stackSize, boolean independentClassification) {
         return contents.stream().filter(MinecraftItemIdentity::isBox)
                 .filter(stack -> ItemIdentity.base(key).equals(
-                        reusableBoxCategory(stack, namedUnstackables)))
+                        reusableBoxCategory(stack, independentClassification)))
                 .anyMatch(stack -> !ShulkerTransferPlanner.fitting(boxSlots(stack),
                         StoragePackingPlanner.BOX_SLOTS, Map.of(key, 1),
                         Map.of(key, stackSize)).isEmpty());
     }
 
-    private static String reusableBoxCategory(ItemStack stack, boolean namedUnstackables) {
+    private static String reusableBoxCategory(ItemStack stack, boolean independentClassification) {
         return MinecraftItemIdentity.boxCategory(stack,
-                namedUnstackables && !stack.has(DataComponents.CUSTOM_NAME));
+                independentClassification && !stack.has(DataComponents.CUSTOM_NAME));
     }
 
     private Optional<List<ItemStack>> confirmedStorageContents(TaskExecutionContext context,
@@ -713,15 +713,15 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         final String classificationCategory(ItemStack stack) {
-            return MinecraftItemIdentity.category(stack, context.workspace().namedUnstackables());
+            return MinecraftItemIdentity.category(stack, context.workspace().classificationTask());
         }
 
         final String classificationBoxCategory(ItemStack stack) {
-            return MinecraftItemIdentity.boxCategory(stack, context.workspace().namedUnstackables());
+            return MinecraftItemIdentity.boxCategory(stack, context.workspace().classificationTask());
         }
 
         final String storageBoxCategory(ItemStack stack) {
-            return reusableBoxCategory(stack, context.workspace().namedUnstackables());
+            return reusableBoxCategory(stack, context.workspace().classificationTask());
         }
 
         final boolean isMixedClassificationBox(String key) {
@@ -729,7 +729,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         final boolean readyForBoxStorage(ItemStack stack) {
-            return MinecraftItemIdentity.full(stack) || context.workspace().namedUnstackables()
+            return MinecraftItemIdentity.full(stack) || context.workspace().classificationTask()
                     && stack.has(DataComponents.CUSTOM_NAME) && insideCount(stack) == 0;
         }
 
@@ -2157,7 +2157,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             return cacheSnapshots.values().stream()
                     .flatMap(snapshot -> snapshot.stacks().stream())
                     .filter(stack -> !MinecraftItemIdentity.excludedByCustomName(
-                            stack, context.workspace().namedUnstackables())).toList();
+                            stack, context.workspace().classificationTask())).toList();
         }
 
         private int fullCount() {
@@ -2378,7 +2378,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             var planned = dev.stowling.automation.ClassificationLooseBatchPlan.plan(stock, limits,
                     inventory, minecraft.player.getInventory().getNonEquipmentItems().size()
                             - RESERVED_INVENTORY_SLOTS, sizes, remainingBatchSlots(),
-                    context.workspace().namedUnstackables());
+                    context.workspace().classificationTask());
             if (planned.isEmpty()) return false;
             preparedCategories.addAll(categories);
             gatherDirectLoose(new ArrayDeque<>(planned.entrySet()));
@@ -2825,7 +2825,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private boolean shouldUnpack(ItemStack candidate) {
             if (MinecraftItemIdentity.excludedByCustomName(
-                    candidate, context.workspace().namedUnstackables())) return false;
+                    candidate, context.workspace().classificationTask())) return false;
             if (context.workspace().unstackableClassification()) return true;
             if (packingCategory == null && MinecraftItemIdentity.contents(candidate)
                     .nonEmptyItemCopyStream().map(MinecraftItemIdentity::key)
@@ -3954,7 +3954,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 }
                 if (!mixedBoxes && ItemIdentity.MIXED_BOX_CATEGORY.equals(
                         MinecraftItemIdentity.boxCategory(box, !cleanupOnly
-                                && context.workspace().namedUnstackables()))) {
+                                && context.workspace().classificationTask()))) {
                     String category = MinecraftItemIdentity.contents(box).nonEmptyItemCopyStream()
                             .map(MinecraftItemIdentity::base).sorted().findFirst().orElseThrow();
                     Set<String> selectors = MinecraftItemIdentity.contents(box)
@@ -3967,7 +3967,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 }
                 Set<String> unstackable = unstackableRegion == null ? Set.of()
                         : MinecraftItemIdentity.contents(box).nonEmptyItemCopyStream()
-                                .filter(stack -> isUnstackableItem(stack, context.workspace().namedUnstackables()))
+                                .filter(stack -> isUnstackableItem(stack, context.workspace().classificationTask()))
                                 .map(MinecraftItemIdentity::key).map(ItemIdentity::exact)
                                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
                 if (!unstackable.isEmpty()) {
@@ -4041,7 +4041,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             Map<String, Integer> managed = owned();
             Map<String, Integer> items = new LinkedHashMap<>();
             for (ItemStack stack : inventoryStacks()) {
-                if (!isUnstackableItem(stack, context.workspace().namedUnstackables())) continue;
+                if (!isUnstackableItem(stack, context.workspace().classificationTask())) continue;
                 String key = MinecraftItemIdentity.key(stack);
                 int count = managed.getOrDefault(key, 0);
                 if (count > 0 && eligibleItems.contains(key)) items.put(key, count);
@@ -4423,12 +4423,12 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private boolean containsFittingBox(List<ItemStack> contents, String key, int stackSize) {
             return containsFittingStorageBox(contents, key, stackSize,
-                    !cleanupOnly && context.workspace().namedUnstackables());
+                    !cleanupOnly && context.workspace().classificationTask());
         }
 
         private boolean routesAsNamedBox(ItemStack stack) {
             return MinecraftItemIdentity.excludedByCustomName(stack,
-                    !cleanupOnly && context.workspace().namedUnstackables())
+                    !cleanupOnly && context.workspace().classificationTask())
                     || stack.has(DataComponents.CUSTOM_NAME) && insideCount(stack) == 0;
         }
 

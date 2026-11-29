@@ -53,7 +53,8 @@ def test_task_experiments_are_after_cleanup_and_before_delete_actions() -> None:
 
 def test_merged_classification_controls_are_removed() -> None:
     page = markup(WEB / "tasks.html")
-    for control in ("auto-food-pause-resume", "auto-unstackable-zone-routing"):
+    for control in ("auto-food-pause-resume", "auto-unstackable-zone-routing",
+                    "auto-named-unstackables", "auto-named-unstackables-help"):
         assert control not in page.attrs
 
 

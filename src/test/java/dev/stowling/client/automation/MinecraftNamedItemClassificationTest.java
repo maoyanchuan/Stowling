@@ -93,7 +93,7 @@ class MinecraftNamedItemClassificationTest {
     }
 
     @Test
-    void renamedBoxesAreUnclassifiableAndCannotBecomeEmptyBoxSupplies() {
+    void legacyRoutingTreatsRenamedBoxesAsUnclassifiableAndKeepsThemOutOfSupplies() {
         ItemStack box = named(box(List.of()), "Team 3");
         String key = MinecraftItemIdentity.key(box);
 
@@ -104,7 +104,7 @@ class MinecraftNamedItemClassificationTest {
     }
 
     @Test
-    void independentClassificationCanRouteNamedPickaxesAndBoxesWithoutLosingTheirKeys() {
+    void independentClassificationRoutesNamedPickaxesAndBoxesWithoutLosingTheirKeys() {
         String pickaxe = MinecraftItemIdentity.key(named(new ItemStack(Items.DIAMOND_PICKAXE),
                 "Excavation"));
         String loadedBox = MinecraftItemIdentity.key(named(box(List.of(new ItemStack(Items.STONE))),
@@ -117,31 +117,27 @@ class MinecraftNamedItemClassificationTest {
                 "minecraft:black_shulker_box");
         Set<String> stock = Set.of(pickaxe, loadedBox, emptyBox, namedStone);
         for (boolean independent : List.of(false, true)) {
-            for (boolean enabled : List.of(false, true)) {
-                var workspace = new TaskRunWorkspace();
-                workspace.configureClassificationTask(independent);
-                workspace.configureNamedUnstackables(enabled);
-                workspace.setResolvedCategories(List.of(target), Map.of(target, categories),
-                        List.of(cache));
-                workspace.recordCacheContents(cache, Map.of(pickaxe, 1, loadedBox, 1, emptyBox, 1,
-                        namedStone, 1));
-                workspace.setClassificationDemand(workspace.classificationDemand(List.of(cache),
-                        categories));
-                boolean active = independent && enabled;
-                assertEquals(active ? Set.of(pickaxe, loadedBox, emptyBox) : Set.of(),
-                        workspace.mixedBoxWithdrawalItems(cache, stock));
-                assertEquals(active ? List.of(target) : List.of(),
-                        workspace.resolvedStorageTargets(loadedBox));
-                var withdrawal = new ClassificationBatchPolicy(Set.of(), List.copyOf(categories),
-                        27, workspace.namedUnstackables());
-                assertEquals(active, withdrawal.matches(pickaxe, categories));
-                assertEquals(active, withdrawal.matches(loadedBox, categories));
-                assertTrue(workspace.resolvedStorageTargets(namedStone).isEmpty());
-                assertTrue(workspace.matchesClassificationItem(pickaxe,
-                        Set.of(ItemIdentity.exact(pickaxe))));
-                assertFalse(ItemIdentity.isEmptyBox(emptyBox));
-            }
+            var workspace = new TaskRunWorkspace();
+            workspace.configureClassificationTask(independent);
+            workspace.setResolvedCategories(List.of(target), Map.of(target, categories),
+                    List.of(cache));
+            workspace.recordCacheContents(cache, Map.of(pickaxe, 1, loadedBox, 1, emptyBox, 1,
+                    namedStone, 1));
+            workspace.setClassificationDemand(workspace.classificationDemand(List.of(cache),
+                    categories));
+            assertEquals(independent ? Set.of(pickaxe, loadedBox, emptyBox) : Set.of(),
+                    workspace.mixedBoxWithdrawalItems(cache, stock));
+            assertEquals(independent ? List.of(target) : List.of(),
+                    workspace.resolvedStorageTargets(loadedBox));
+            var withdrawal = new ClassificationBatchPolicy(Set.of(), List.copyOf(categories),
+                    27, workspace.classificationTask());
+            assertEquals(independent, withdrawal.matches(pickaxe, categories));
+            assertEquals(independent, withdrawal.matches(loadedBox, categories));
+            assertTrue(workspace.resolvedStorageTargets(namedStone).isEmpty());
+            assertTrue(workspace.matchesClassificationItem(pickaxe,
+                    Set.of(ItemIdentity.exact(pickaxe))));
         }
+        assertFalse(ItemIdentity.isEmptyBox(emptyBox));
     }
 
     @Test

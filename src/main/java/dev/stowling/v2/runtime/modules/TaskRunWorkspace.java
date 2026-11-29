@@ -19,7 +19,6 @@ import java.util.UUID;
 
 public final class TaskRunWorkspace {
     private boolean classificationTask;
-    private boolean namedUnstackables;
     private boolean classificationDeliveryActive;
 
     private Set<String> classificationDemand = Set.of();
@@ -41,20 +40,12 @@ public final class TaskRunWorkspace {
         return classificationTask;
     }
 
-    public synchronized void configureNamedUnstackables(boolean enabled) {
-        namedUnstackables = classificationTask && enabled;
-    }
-
-    public synchronized boolean namedUnstackables() {
-        return namedUnstackables;
-    }
-
     public synchronized String classificationCategory(String key) {
-        return ItemIdentity.classificationCategory(key, namedUnstackables);
+        return ItemIdentity.classificationCategory(key, classificationTask);
     }
 
     public synchronized boolean matchesClassificationItem(String key, Set<String> categories) {
-        return ItemIdentity.matches(key, categories, namedUnstackables);
+        return ItemIdentity.matches(key, categories, classificationTask);
     }
 
     public synchronized boolean isMixedClassificationBox(String key) {
@@ -787,7 +778,7 @@ public final class TaskRunWorkspace {
         Optional<ContainerTarget> next;
         if (!classificationLayout.isEmpty()) {
             next = ClassificationRoutePlanner.planLayout(classificationLayout, candidates,
-                    acceptedItemsByContainer, items.keySet(), order, namedUnstackables)
+                    acceptedItemsByContainer, items.keySet(), order, classificationTask)
                     .stream().findFirst();
         } else if ("carried".equals(itemSource) && selectedContainer != null
                 && !cacheContainers.isEmpty()) {
@@ -797,7 +788,7 @@ public final class TaskRunWorkspace {
                         ? selectedContainer.position() : selectedStorageTarget.position();
                 storageRoute.addAll(ClassificationRoutePlanner.plan(start,
                         selectedContainer.position(), candidates, acceptedItemsByContainer,
-                        items.keySet(), order, namedUnstackables));
+                        items.keySet(), order, classificationTask));
             }
             next = storageRoute.isEmpty() ? Optional.empty()
                     : Optional.of(storageRoute.removeFirst());

@@ -115,7 +115,7 @@ class ClassificationUnifiedOverflowRoutingTest {
 
         Path file = directory.resolve("unified-overflow.json");
         var store = new ConfigStore(file);
-        var initial = store.read();
+        var initial = store.loadOrReset();
         store.save(initial.revision(), config);
         var restored = new ConfigStore(file).read().config();
         assertTrue(restored.autoClassifyTasks().getFirst().unifiedOverflowRoutingEnabled());
@@ -347,7 +347,7 @@ class ClassificationUnifiedOverflowRoutingTest {
                 base.containerInspections(),
                 base.categoryMarkerCache(),
                 base.foodConsumption(),
-                base.categoryZonesPort(),
+                base.categoryZones(),
                 Map.of(),
                 regions,
                 Map.of(zone.id(), zone),

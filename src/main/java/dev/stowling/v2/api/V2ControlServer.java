@@ -1157,6 +1157,7 @@ public final class V2ControlServer implements AutoCloseable {
                 "cachePolicy",
                 "remainderPolicy",
                 "robotWarehouseMixedBoxes",
+                "unifiedOverflowRoutingEnabled",
 
                 "kind",
                 "followUpTaskRef",

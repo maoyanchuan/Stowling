@@ -1125,6 +1125,26 @@ class V2ControlServerTest {
             assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST", retiredBody, true)
                     .statusCode());
 
+            // Unified overflow routing experiment switch round-trips through POST and PUT.
+            var created = object(taskResp);
+            var createdItem = created.getAsJsonObject("item");
+            assertFalse(createdItem.get("unifiedOverflowRoutingEnabled").getAsBoolean());
+            String taskPath = "/v1/auto-classify-tasks/" + createdItem.get("id").getAsString();
+            String enableBody = """
+                    {"revision":"%s","name":"分类主线","kind":"CLASSIFICATION",
+                    "cacheLocationRef":"region:%s",
+                    "classificationAreas":[{"categoryZoneRef":"category-zone:%s"}],
+                    "collectionPriority":"NORMAL",
+                    "unifiedOverflowRoutingEnabled":true}
+                    """.formatted(created.get("revision").getAsString(), regionId, zoneId);
+            var enabledResp = fixture.send(taskPath, "PUT", enableBody, true);
+            assertEquals(200, enabledResp.statusCode());
+            assertTrue(object(enabledResp).getAsJsonObject("item")
+                    .get("unifiedOverflowRoutingEnabled").getAsBoolean());
+            assertEquals(400, fixture.send(taskPath, "PUT",
+                    enableBody.replace("\"unifiedOverflowRoutingEnabled\":true",
+                            "\"unifiedOverflowRoutingEnabled\":\"true\""), true).statusCode());
+
             assertEquals(401, fixture.send("/v1/task-anomalies", "GET", null, false).statusCode());
             assertEquals(405, fixture.send("/v1/task-anomalies", "POST", "{}", true).statusCode());
             var emptyList = fixture.send("/v1/task-anomalies", "GET", null, true);

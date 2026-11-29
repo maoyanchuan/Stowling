@@ -634,3 +634,31 @@ def test_scrolling_groups_keeps_edit_controls_below_list(scan_page: Any, width: 
     assert actions.get_by_label("当前绑定组名称").input_value() == "扫描组 14"
     assert actions.get_by_role("button", name="＋ 绑定组").is_visible()
     assert actions.get_by_role("button", name="删除此组").is_visible()
+
+
+def test_scan_template_surfaces_storage_policy_above_scan_panel_and_uses_sticky_footer(
+    scan_page: Any,
+) -> None:
+    page = scan_page
+    page.locator('[data-coordinate-id="scanned-zone-demo"]').click()
+    storage_panel = page.locator("#category-scan-storage")
+    assert storage_panel.is_visible()
+    assert page.locator("#category-details").is_hidden()
+    assert storage_panel.bounding_box()["y"] < page.locator("#category-scan-panel").bounding_box()["y"]
+    assert page.locator(".editor-footer").evaluate("el => getComputedStyle(el).position") == "sticky"
+    page.locator("#category-storage-method-trigger").click()
+    page.locator('#category-storage-method-menu [data-category-value="mixed"]').click()
+    page.locator("#category-bulk-stacks").fill("18")
+    assert page.locator("#save-coordinate").is_enabled()
+    page.locator("#save-coordinate").click()
+    page.locator('[data-coordinate-id="home"]').click()
+    page.locator('[data-coordinate-id="scanned-zone-demo"]').click()
+    assert page.locator("#category-storage-method").input_value() == "mixed"
+    assert page.locator("#category-bulk-stacks").input_value() == "18"
+    page.locator("#category-generated-toggle").click()
+    assert page.locator("#category-scope-mode-trigger").is_hidden()
+    assert page.locator("#category-recognition-mode-trigger").is_hidden()
+    choose_mode(page, "manual")
+    assert storage_panel.is_hidden()
+    assert page.locator("#category-scope-mode-trigger").is_visible()
+    assert page.locator("#category-recognition-mode-trigger").is_visible()

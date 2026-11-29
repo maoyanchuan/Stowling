@@ -517,8 +517,12 @@
     /** @param {CategoryOptionsContext} context @param {boolean} animate @returns {void} */
     function updateUnstackableMode(context, animate) {
         const global = context === globalCategoryContext;
-        const unstackable = globalCategoryContext.fields["recognition-mode"].value
+        const scanning = document.querySelector("#category-setup-mode")?.value === "scan";
+        const unstackable = !scanning && globalCategoryContext.fields["recognition-mode"].value
             === "unstackable";
+        const scopeRow = context.fields["scope-mode"].closest(".category-option-row");
+        scopeRow.hidden = scanning;
+        scopeRow.inert = scanning;
         const recognition = context.selects.find(item => item.key === "recognitionMode");
         const localRecognition = recognition.wrap.closest(".category-option-row");
         if (!global) {
@@ -528,8 +532,8 @@
             recognition.options = Array.from(recognition.menu.children)
                 .filter(option => !option.hidden);
         }
-        localRecognition.hidden = !global && unstackable;
-        localRecognition.inert = !global && unstackable;
+        localRecognition.hidden = scanning || (!global && unstackable);
+        localRecognition.inert = scanning || (!global && unstackable);
         for (const key of ["recognition-expand", "recognition-panel"]) {
             const element = context.fields[key];
             if (key === "recognition-panel") {
@@ -998,6 +1002,13 @@
     /** @param {CategoryBinding} binding @returns {CategoryOptionsContext} */
     function createBindingOptions(binding) {
         const root = globalCategoryContext.root.cloneNode(true);
+        const scanStorage = document.querySelector("#category-scan-storage");
+        if (scanStorage?.childElementCount) {
+            const anchor = root.querySelector("#category-recognition-expand");
+            for (const child of Array.from(scanStorage.children)) {
+                anchor.before(child.cloneNode(true));
+            }
+        }
         root.querySelector("#category-standing-settings")?.remove();
         root.querySelectorAll(".category-rule-list").forEach(list => list.replaceChildren());
         const prefix = `binding-${binding.id}-`;
@@ -2226,6 +2237,12 @@
             return () => syncCategorySelect(control);
         },
         changed: () => { dirty = true; },
+        syncOptionState: () => {
+            updateCategoryOptionState(globalCategoryContext, false);
+            for (const card of nodes.categoryBindings.children) {
+                updateCategoryOptionState(bindingOptions.get(card), false);
+            }
+        },
         reveal,
         setSaveEnabled: enabled => {
             nodes.form.querySelector("button[type=submit]").disabled = !enabled;

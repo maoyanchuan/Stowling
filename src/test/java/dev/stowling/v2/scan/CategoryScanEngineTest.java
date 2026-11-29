@@ -775,6 +775,36 @@ public class CategoryScanEngineTest {
                 new CategoryScanSnapshot(AREA, base.dimension(), List.of(), List.of()), OPTIONS));
     }
 
+    @Test
+    void reuseVerifiedSlicesAllowsPolicyChangesWithoutWorldReadAndRejectsRecognitionOrGeometryChanges() {
+        var initial = CategoryScanEngine.preview(world(2, -1), OPTIONS);
+        var mixedOptions = new CategoryZoneOptions("single", "marker", "mixed", "inside-box", "",
+                false, "", 18, false, List.of(), false, false, List.of(), "", true, false);
+        var priorTemplate = initial.scan().templates().getFirst();
+        var policyTemplate = new CategoryBindingDefinition(priorTemplate.id(),
+                priorTemplate.markerArea(), priorTemplate.storageArea(), priorTemplate.ruleId(),
+                priorTemplate.ignoredMarkerBlockIds(), priorTemplate.containerOverrides(),
+                priorTemplate.standingArea(), mixedOptions.storagePolicy(priorTemplate.storagePolicy()),
+                false, "混合组", false, null, priorTemplate.standingPlan());
+        var reused = CategoryScanEngine.reuseVerifiedSlices(initial.scan(), OPTIONS,
+                initial.scan(), List.of(policyTemplate), mixedOptions);
+        assertEquals(9, reused.bindings().size());
+        assertEquals(reused.bindings(), CategoryScanEngine.savedBindings(reused.scan()));
+        assertTrue(reused.bindings().stream().allMatch(b ->
+                b.storagePolicy().mode() == dev.stowling.v2.model.StorageMode.MIXED
+                        && Integer.valueOf(18).equals(b.storagePolicy().looseSlots())
+                        && b.storagePolicy().refillLoose()
+                        && "混合组".equals(b.name())));
+        var recognitionChanged = new CategoryZoneOptions("single", "marker", "mixed", "inside-box",
+                "", false, "", 18, false, List.of(), true, false, List.of(), "", true, false);
+        assertEquals(null, CategoryScanEngine.reuseVerifiedSlices(initial.scan(), OPTIONS,
+                initial.scan(), List.of(policyTemplate), recognitionChanged));
+        var shiftedMarker = binding(priorTemplate,
+                new AreaBounds(0, 64, 4, 0, 64, 4), priorTemplate.storageArea());
+        assertEquals(null, CategoryScanEngine.reuseVerifiedSlices(initial.scan(), OPTIONS,
+                initial.scan(), List.of(shiftedMarker), OPTIONS));
+    }
+
     private static CategoryBindingDefinition binding(CategoryBindingDefinition original,
             AreaBounds marker, AreaBounds storage) {
         return new CategoryBindingDefinition(original.id(), marker, storage, original.ruleId(),

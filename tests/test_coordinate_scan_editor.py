@@ -448,7 +448,7 @@ def test_shared_station_moves_in_world_coordinates_and_round_trips(
     assert board.get_by_label("脚下方块坐标").inner_text() == label
     board.get_by_role("button", name="左移一格").click()
     board.get_by_role("button", name="右移一格").click()
-    page.locator("#category-scan-apply").click()
+    assert page.locator('#coordinate-form button[type="submit"]').is_enabled()
     page.evaluate("delete window.__savedScan")
     page.locator('#coordinate-form button[type="submit"]').click()
     page.wait_for_function("window.__savedScan !== undefined")
@@ -460,3 +460,48 @@ def test_shared_station_moves_in_world_coordinates_and_round_trips(
     assert board.get_by_text("关联绑定组（0）").is_visible()
     board.get_by_label("第二组").check()
     assert board.get_by_text("关联绑定组（1）").is_visible()
+
+
+def test_scan_storage_policy_stays_outside_details_and_saves_without_reapplying(
+    editor_page: Any,
+) -> None:
+    page = editor_page
+    install_scan_service(page)
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    page.locator("#category-scan-apply").click()
+    save = page.locator('#coordinate-form button[type="submit"]')
+    assert save.is_enabled()
+    assert page.locator("#category-details").is_hidden()
+    storage_panel = page.locator("#category-scan-storage")
+    assert storage_panel.is_visible()
+    assert storage_panel.bounding_box()["y"] < page.locator("#category-scan-panel").bounding_box()["y"]
+    assert page.locator(".editor-footer").evaluate("el => getComputedStyle(el).position") == "sticky"
+    scan_count = page.evaluate("window.__scanRequests.length")
+    page.locator("#category-storage-method-trigger").click()
+    page.locator('#category-storage-method-menu [data-category-value="mixed"]').click()
+    page.locator("#category-bulk-stacks").fill("18")
+    page.locator("#category-refill-loose").check()
+    assert page.locator("#category-scan-apply").is_disabled()
+    assert page.locator("#category-scan-results li").count() == 2
+    assert save.is_enabled()
+    page.locator("#coordinate-name").fill("混合扫描区")
+    save.click()
+    page.wait_for_function("window.__savedScan !== undefined")
+    assert page.evaluate("window.__scanRequests.length") == scan_count
+    assert page.evaluate("window.__savedScan.categoryOptions.storageMethod") == "mixed"
+    assert page.evaluate("window.__savedScan.categoryOptions.bulkStacks") == 18
+    assert page.evaluate("window.__savedScan.categoryOptions.refillLoose") is True
+    assert page.evaluate("window.__savedScan.scan.slices.length") == 10
+    page.locator("#category-generated-toggle").click()
+    assert page.locator("#category-scope-mode-trigger").is_hidden()
+    assert page.locator("#category-recognition-mode-trigger").is_hidden()
+    page.locator("#category-recognition-expand").click()
+    page.locator("#category-ignore-repeated").check()
+    assert save.is_disabled()
+    assert page.locator("#category-scan-apply").is_enabled()
+    page.locator("#category-setup-trigger").click()
+    page.locator('#category-setup-menu [data-category-value="manual"]').click()
+    assert storage_panel.is_hidden()
+    assert page.locator("#category-scope-mode-trigger").is_visible()
+    assert page.locator("#category-recognition-mode-trigger").is_visible()

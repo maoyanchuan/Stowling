@@ -537,6 +537,109 @@ public final class CategoryScanEngine {
         return List.copyOf(result);
     }
 
+    /**
+     * Reuses verified slices when only storage policy, group names, standing plans, unassigned
+     * stations, or canvas size changed. Returns {@code null} when geometry or recognition rules
+     * changed and world verification is required.
+     */
+    public static CategoryScanResult reuseVerifiedSlices(
+            CategoryScanDefinition previous,
+            CategoryZoneOptions previousOptions,
+            CategoryScanDefinition requested,
+            List<CategoryBindingDefinition> templates,
+            CategoryZoneOptions nextOptions
+    ) {
+        if (previous == null || previous.slices().size() != previous.sliceCount()) return null;
+        if (!sameArea(previous.area(), requested.area())
+                || !previous.dimension().equals(requested.dimension())
+                || !previous.axis().equals(requested.axis())
+                || previous.step() != requested.step()
+                || previous.templateIndex() != requested.templateIndex()
+                || previous.sliceCount() != requested.sliceCount()
+                || !previous.blocks().equals(requested.blocks())
+                || !previous.markerAnchors().equals(requested.markerAnchors())
+                || !previous.attachmentSlots().equals(requested.attachmentSlots())) {
+            return null;
+        }
+        var priorTemplates = previous.templates();
+        if (templates.size() != priorTemplates.size()
+                || requested.templates().size() != priorTemplates.size()) {
+            return null;
+        }
+        for (int index = 0; index < priorTemplates.size(); index++) {
+            var prior = priorTemplates.get(index);
+            var req = requested.templates().get(index);
+            var next = templates.get(index);
+            if (!prior.id().equals(req.id()) || !prior.id().equals(next.id())
+                    || !prior.markerArea().equals(req.markerArea())
+                    || !prior.markerArea().equals(next.markerArea())
+                    || !prior.storageArea().equals(req.storageArea())
+                    || !prior.storageArea().equals(next.storageArea())
+                    || !prior.containerOverrides().equals(next.containerOverrides())
+                    || !prior.ruleId().equals(next.ruleId())
+                    || !"DIRECT_BLOCK_ID".equals(next.ruleId())) {
+                return null;
+            }
+            var priorEffective = prior.optionsEnabled() ? prior.categoryOptions() : previousOptions;
+            var nextEffective = next.optionsEnabled() ? next.categoryOptions() : nextOptions;
+            if (!sameRecognitionOptions(priorEffective, nextEffective,
+                    prior.ignoredMarkerBlockIds(), next.ignoredMarkerBlockIds())) {
+                return null;
+            }
+        }
+        var updatedScan = new CategoryScanDefinition(
+                previous.area(), previous.dimension(), previous.axis(), previous.step(),
+                previous.templateIndex(), previous.sliceCount(), templates, previous.blocks(),
+                previous.slices(), requested.canvasSize(), previous.markerAnchors(),
+                previous.attachmentSlots(), requested.unassignedStations());
+        return new CategoryScanResult(updatedScan, savedBindings(updatedScan));
+    }
+
+    private static boolean sameRecognitionOptions(
+            CategoryZoneOptions previous,
+            CategoryZoneOptions next,
+            List<String> previousIgnored,
+            List<String> nextIgnored
+    ) {
+        String prevMode = previous == null ? "marker" : previous.recognitionMode();
+        String nextMode = next == null ? "marker" : next.recognitionMode();
+        if (!"marker".equals(prevMode) || !"marker".equals(nextMode)) return false;
+        if (!previousIgnored.equals(nextIgnored)) return false;
+        var prevExcluded = previous == null ? List.<BlockPosition>of()
+                : previous.excludedMarkerPositions();
+        var nextExcluded = next == null ? List.<BlockPosition>of()
+                : next.excludedMarkerPositions();
+        if (!prevExcluded.equals(nextExcluded)) return false;
+        boolean prevRepeated = previous != null && previous.ignoreRepeatedBlocks();
+        boolean nextRepeated = next != null && next.ignoreRepeatedBlocks();
+        if (prevRepeated != nextRepeated) return false;
+        boolean prevMulti = previous != null && previous.multiItemBindingsEnabled();
+        boolean nextMulti = next != null && next.multiItemBindingsEnabled();
+        if (prevMulti != nextMulti) return false;
+        if (!nextMulti) return true;
+        return sameItemBindings(previous.multiItemBindings(), next.multiItemBindings());
+    }
+
+    private static boolean sameItemBindings(
+            List<dev.stowling.v2.model.CategoryItemBinding> previous,
+            List<dev.stowling.v2.model.CategoryItemBinding> next
+    ) {
+        if (previous.size() != next.size()) return false;
+        for (int index = 0; index < previous.size(); index++) {
+            var a = previous.get(index);
+            var b = next.get(index);
+            if (!a.targetType().equals(b.targetType()) || !a.itemIdList().equals(b.itemIdList())) {
+                return false;
+            }
+            if ("marker-id".equals(a.targetType())) {
+                if (!a.markerId().trim().equals(b.markerId().trim())) return false;
+            } else if (!java.util.Objects.equals(a.position(), b.position())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static CategoryBindingDefinition templateFor(CategoryScanDefinition scan, int index) {
         int count = storageBlocks(scan).size();
         int slot = index % count;

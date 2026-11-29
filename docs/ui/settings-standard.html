@@ -3117,6 +3117,7 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                                             </label>
                                         </div>
                                     </fieldset>
+                                    <div id="category-scan-storage" class="category-scan-storage" hidden></div>
                                     <div id="category-scan-panel" hidden>
                                         <div class="category-scan-content">
                                             <div class="category-binding-heading">
@@ -3206,7 +3207,7 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                                             aria-expanded="false" aria-controls="category-details"
                                             hidden>
                                         <span class="category-option-label">生成内容与手动调整
-                                            <small>查看或微调基础设置、绑定组和站位。</small>
+                                            <small>查看或微调识别规则、站位和绑定组。</small>
                                         </span>
                                         <svg aria-hidden="true" width="18" height="18"
                                              viewBox="0 0 24 24" fill="none"
@@ -3720,19 +3721,21 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                             </label>
                         </div>
 
-                        <div class="editor-actions">
-                            <div class="editor-actions-main">
-                                <button id="save-coordinate" class="primary" type="submit">
-                                    保存坐标
+                        <div class="editor-footer">
+                            <div class="editor-actions">
+                                <div class="editor-actions-main">
+                                    <button id="save-coordinate" class="primary" type="submit">
+                                        保存坐标
+                                    </button>
+                                    <button id="duplicate-coordinate" type="button">复制坐标</button>
+                                </div>
+                                <button id="delete-coordinate" class="ghost danger" type="button">
+                                    删除坐标
                                 </button>
-                                <button id="duplicate-coordinate" type="button">复制坐标</button>
                             </div>
-                            <button id="delete-coordinate" class="ghost danger" type="button">
-                                删除坐标
-                            </button>
+                            <p id="editor-status" class="editor-status" role="status" aria-live="polite">
+                            </p>
                         </div>
-                        <p id="editor-status" class="editor-status" role="status" aria-live="polite">
-                        </p>
                     </form>
                 </div>
             </section>
@@ -4513,8 +4516,12 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
     /** @param {CategoryOptionsContext} context @param {boolean} animate @returns {void} */
     function updateUnstackableMode(context, animate) {
         const global = context === globalCategoryContext;
-        const unstackable = globalCategoryContext.fields["recognition-mode"].value
+        const scanning = panel.querySelector("#category-setup-mode")?.value === "scan";
+        const unstackable = !scanning && globalCategoryContext.fields["recognition-mode"].value
             === "unstackable";
+        const scopeRow = context.fields["scope-mode"].closest(".category-option-row");
+        scopeRow.hidden = scanning;
+        scopeRow.inert = scanning;
         const recognition = context.selects.find(item => item.key === "recognitionMode");
         const localRecognition = recognition.wrap.closest(".category-option-row");
         if (!global) {
@@ -4524,8 +4531,8 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             recognition.options = Array.from(recognition.menu.children)
                 .filter(option => !option.hidden);
         }
-        localRecognition.hidden = !global && unstackable;
-        localRecognition.inert = !global && unstackable;
+        localRecognition.hidden = scanning || (!global && unstackable);
+        localRecognition.inert = scanning || (!global && unstackable);
         for (const key of ["recognition-expand", "recognition-panel"]) {
             const element = context.fields[key];
             if (key === "recognition-panel") {
@@ -5020,6 +5027,13 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
     /** @param {CategoryBinding} binding @returns {CategoryOptionsContext} */
     function createBindingOptions(binding) {
         const root = globalCategoryContext.root.cloneNode(true);
+        const scanStorage = panel.querySelector("#category-scan-storage");
+        if (scanStorage?.childElementCount) {
+            const anchor = root.querySelector("#category-recognition-expand");
+            for (const child of Array.from(scanStorage.children)) {
+                anchor.before(child.cloneNode(true));
+            }
+        }
         root.querySelector("#category-standing-settings")?.remove();
         root.querySelectorAll(".category-rule-list").forEach(list => list.replaceChildren());
         const prefix = `binding-${binding.id}-`;
@@ -6059,8 +6073,17 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             };
             return [binding];
         },
+        syncOptionState: () => {
+            updateCategoryOptionState(globalCategoryContext, false);
+            for (const card of nodes.categoryBindings.children) {
+                updateCategoryOptionState(bindingOptions.get(card), false);
+            }
+        },
         applyExample: bindings => {
-            writeCategoryOptions({...defaultCategoryOptions(), scopeMode: "selection"});
+            const current = readCategoryOptions();
+            writeCategoryOptions({...defaultCategoryOptions(), scopeMode: "selection",
+                storageMethod: current.storageMethod, bulkStacks: current.bulkStacks,
+                noCacheLocation: current.noCacheLocation});
             renderCategoryBindings(bindings);
             updateCategoryOptionState(globalCategoryContext, false);
             for (const card of nodes.categoryBindings.children) {

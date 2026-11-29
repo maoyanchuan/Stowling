@@ -148,6 +148,29 @@ class V2ControlServerTest {
             assertEquals(9, zone.getAsJsonArray("bindings").size());
             body.add("revision", object(saved).get("revision"));
             body.add("scan", zone.get("scan"));
+            var mixedOptions = body.getAsJsonObject("categoryOptions").deepCopy();
+            mixedOptions.addProperty("storageMethod", "mixed");
+            mixedOptions.addProperty("bulkStacks", 18);
+            mixedOptions.addProperty("refillLoose", true);
+            body.add("categoryOptions", mixedOptions);
+            body.getAsJsonArray("bindings").get(0).getAsJsonObject().addProperty("name", "混合母版");
+            var policyUpdated = fixture.send("/v1/category-zones/" + zone.get("id").getAsString(),
+                    "PUT", body.toString(), true);
+            assertEquals(200, policyUpdated.statusCode(), policyUpdated.body());
+            assertEquals(3, reads.get());
+            var savedMixed = new ConfigStore(directory.resolve("scanned.json")).read().config()
+                    .categoryZones().getFirst();
+            assertEquals(9, savedMixed.bindings().size());
+            assertTrue(savedMixed.bindings().stream().allMatch(b ->
+                    b.storagePolicy().mode() == dev.stowling.v2.model.StorageMode.MIXED
+                            && Integer.valueOf(18).equals(b.storagePolicy().looseSlots())
+                            && b.storagePolicy().refillLoose()
+                            && "混合母版".equals(b.name())));
+            body.add("revision", object(policyUpdated).get("revision"));
+            body.add("scan", object(policyUpdated).getAsJsonArray("categoryZones")
+                    .get(0).getAsJsonObject().get("scan"));
+            mixedOptions.addProperty("ignoreRepeatedBlocks", true);
+            body.add("categoryOptions", mixedOptions);
             var updated = fixture.send("/v1/category-zones/" + zone.get("id").getAsString(),
                     "PUT", body.toString(), true);
             assertEquals(200, updated.statusCode(), updated.body());

@@ -685,7 +685,7 @@
 }
 
 :root body[data-coordinate-editor] .category-binding-card:has(.category-select-menu:not([hidden])) {
-    z-index: 3;
+    z-index: 20;
 }
 
 :root body[data-coordinate-editor] .category-binding-override {
@@ -785,7 +785,8 @@
     gap: 12px;
 }
 
-:root body[data-coordinate-editor] .category-options {
+:root body[data-coordinate-editor] .category-options,
+:root body[data-coordinate-editor] .category-scan-storage {
     position: relative;
     z-index: 2;
     display: grid;
@@ -795,6 +796,11 @@
     border: 1px solid var(--line);
     border-radius: 10px;
     background: var(--theme-subtle, var(--panel-solid));
+}
+
+:root body[data-coordinate-editor] .category-options:has(.category-select-menu:not([hidden])),
+:root body[data-coordinate-editor] .category-scan-storage:has(.category-select-menu:not([hidden])) {
+    z-index: 20;
 }
 
 :root body[data-coordinate-editor] .category-option-reveal {
@@ -1340,9 +1346,20 @@
     font-size: 12px;
 }
 
+:root body[data-coordinate-editor] .editor-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    margin: 22px -22px -22px;
+    padding: 14px 22px 18px;
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 calc(var(--radius) - 1px) 0;
+    background: var(--panel-solid);
+}
+
 :root body[data-coordinate-editor] .editor-actions {
     justify-content: space-between;
-    margin-top: 22px;
+    margin-top: 0;
 }
 
 :root body[data-coordinate-editor] .editor-actions-main {
@@ -1352,8 +1369,12 @@
 }
 
 :root body[data-coordinate-editor] .editor-status {
-    min-height: 20px;
-    margin: 16px 0 0;
+    min-height: 0;
+    margin: 10px 0 0;
+}
+
+:root body[data-coordinate-editor] .editor-status:empty {
+    margin-top: 0;
 }
 
 :root body[data-coordinate-editor] .editor-status[data-tone="success"] {
@@ -1423,11 +1444,20 @@
         grid-column: 1 / -1;
     }
 
+    :root body[data-coordinate-editor] .editor-footer {
+        border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
+    }
+
 }
 
 @media (max-width: 480px) {
     :root body[data-coordinate-editor] .coordinate-column {
         padding: 18px;
+    }
+
+    :root body[data-coordinate-editor] .editor-footer {
+        margin: 18px -18px -18px;
+        padding: 12px 18px 16px;
     }
 
     :root body[data-coordinate-editor] .category-binding-summary {

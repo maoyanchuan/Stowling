@@ -601,7 +601,7 @@
 :where(
     #template-coordinates-panel
 ) .category-binding-card:has(.category-select-menu:not([hidden])) {
-    z-index: 3;
+    z-index: 20;
 }
 
 :where(#template-coordinates-panel) .category-binding-override {
@@ -701,7 +701,8 @@
     gap: 12px;
 }
 
-:where(#template-coordinates-panel) .category-options {
+:where(#template-coordinates-panel) .category-options,
+:where(#template-coordinates-panel) .category-scan-storage {
     position: relative;
     z-index: 2;
     display: grid;
@@ -711,6 +712,11 @@
     border: 1px solid var(--line);
     border-radius: 10px;
     background: var(--theme-subtle, var(--panel-solid));
+}
+
+:where(#template-coordinates-panel) .category-options:has(.category-select-menu:not([hidden])),
+:where(#template-coordinates-panel) .category-scan-storage:has(.category-select-menu:not([hidden])) {
+    z-index: 20;
 }
 
 :where(#template-coordinates-panel) .category-option-reveal {
@@ -1023,9 +1029,20 @@
     font-size: 12px;
 }
 
+:where(#template-coordinates-panel) .editor-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    margin: 22px -22px -22px;
+    padding: 14px 22px 18px;
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 calc(var(--radius) - 1px) 0;
+    background: var(--panel-solid);
+}
+
 :where(#template-coordinates-panel) .editor-actions {
     justify-content: space-between;
-    margin-top: 22px;
+    margin-top: 0;
 }
 
 :where(#template-coordinates-panel) .editor-actions-main {
@@ -1035,8 +1052,12 @@
 }
 
 :where(#template-coordinates-panel) .editor-status {
-    min-height: 20px;
-    margin: 16px 0 0;
+    min-height: 0;
+    margin: 10px 0 0;
+}
+
+:where(#template-coordinates-panel) .editor-status:empty {
+    margin-top: 0;
 }
 
 :where(#template-coordinates-panel) .editor-status[data-tone="success"] {
@@ -1105,6 +1126,10 @@
     :where(#template-coordinates-panel) .editor-fields .field-label:first-child {
         grid-column: 1 / -1;
     }
+
+    :where(#template-coordinates-panel) .editor-footer {
+        border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
+    }
 }
 
 @media (max-width: 480px) {
@@ -1118,6 +1143,11 @@
 
     :where(#template-coordinates-panel) .coordinate-column {
         padding: 18px;
+    }
+
+    :where(#template-coordinates-panel) .editor-footer {
+        margin: 18px -18px -18px;
+        padding: 12px 18px 16px;
     }
 
     :where(#template-coordinates-panel) .category-binding-summary {

@@ -39,6 +39,16 @@
         const details = root.querySelector("#category-details");
         const configuration = root.querySelector("#category-configuration");
         const content = root.querySelector("#category-configuration-content");
+        const scanStorage = root.querySelector("#category-scan-storage");
+        const optionsRoot = root.querySelector(".category-options");
+        const recognitionAnchor = optionsRoot.querySelector("#category-recognition-expand");
+        const storageRows = [
+            optionsRoot.querySelector('[data-category-select="storageMethod"]')
+                ?.closest(".category-option-row"),
+            optionsRoot.querySelector("#category-bulk-ratio-row"),
+            optionsRoot.querySelector("#category-no-cache-row")
+        ].filter(Boolean);
+        let placedForScan = null;
         const classic = window.StowlingClassicSlice.create(root, (positions, size) => {
             if (draft.previewRegion) {
                 draft.previewPieces = positions;
@@ -49,8 +59,7 @@
             }
             update(false);
         });
-        content.append(root.querySelector(".category-options"),
-            root.querySelector(".category-binding-section"));
+        content.append(optionsRoot, root.querySelector(".category-binding-section"));
         let draft = {mode: "manual", previewRegion: null, appliedRegion: null, expanded: false};
         const annotations = window.StowlingSliceAnnotations.create(root, () =>
             draft.previewRegion ? draft.previewBindings : helpers.annotationBindings(),
@@ -88,9 +97,29 @@
                 && regionKey(draft.appliedRegion) === regionKey(currentRegion()));
         }
 
+        /** @param {boolean} scanning @returns {void} */
+        function syncStoragePlacement(scanning) {
+            if (!scanStorage) return;
+            for (const row of storageRows) {
+                const host = row.closest(".category-option-reveal") || row;
+                if (scanning) {
+                    if (host.parentElement !== scanStorage) scanStorage.append(host);
+                } else if (host.parentElement !== optionsRoot) {
+                    recognitionAnchor.before(host);
+                }
+            }
+            scanStorage.hidden = !scanning;
+            scanStorage.inert = !scanning;
+            if (placedForScan !== scanning) {
+                placedForScan = scanning;
+                helpers.syncOptionState?.();
+            }
+        }
+
         /** @param {boolean} [animate] @returns {void} */
         function update(animate = true) {
             const scanning = mode.value === "scan";
+            syncStoragePlacement(scanning);
             const region = currentRegion();
             const freshPreview = Boolean(draft.previewRegion
                 && regionKey(draft.previewRegion) === regionKey(region));
@@ -198,6 +227,7 @@
             }
             annotations.reset();
             mode.value = draft.mode === "scan" ? "scan" : "manual";
+            placedForScan = null;
             classic.reset();
             syncSelect();
             update(false);

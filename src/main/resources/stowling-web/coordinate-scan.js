@@ -38,9 +38,20 @@
         const configuration = root.querySelector("#category-configuration");
         const layer = root.querySelector("#category-scan-layer");
         const results = root.querySelector("#category-scan-results");
+        const scanStorage = root.querySelector("#category-scan-storage");
+        const optionsRoot = root.querySelector(".category-options");
+        const recognitionAnchor = optionsRoot.querySelector("#category-recognition-expand");
+        const storageRows = [
+            optionsRoot.querySelector('[data-category-select="storageMethod"]')
+                ?.closest(".category-option-row"),
+            optionsRoot.querySelector("#category-bulk-ratio-row"),
+            optionsRoot.querySelector("#category-refill-loose-row"),
+            optionsRoot.querySelector("#category-refill-full-row"),
+            optionsRoot.querySelector("#category-no-cache-row")
+        ].filter(Boolean);
         const diagnostics = window.StowlingScanDiagnostics.mount(root, helpers.reveal);
         root.querySelector("#category-configuration-content").append(
-            root.querySelector(".category-options"), root.querySelector(".category-binding-section"));
+            optionsRoot, root.querySelector(".category-binding-section"));
         let draft = null;
         let groups = [];
         let baseline = null;
@@ -59,6 +70,8 @@
         let scanOptions = null;
         let previousMode = "manual";
         let appliedSnapshot = null;
+        let appliedFingerprint = "";
+        let placedForScan = null;
         const canvas = window.StowlingScanCanvas.create(root, changeBlocks);
         const annotations = window.StowlingScanAnnotations.create(root, () => {
             syncGroups();
@@ -69,7 +82,7 @@
                 draft.unassignedStations = unassigned.map(viewStation);
             }
             writeGroups();
-            changed();
+            notifyChanged();
         }, () => (draft.unassignedStations || []).map(viewStation),
         () => helpers.validStations(), viewPoint);
         const syncSelect = helpers.bindMode(modeRow, () => {
@@ -192,9 +205,81 @@
             return !active || mode.value !== "scan" || Boolean(applied && fresh() && !pending);
         }
 
+        /** @param {boolean} scanning @returns {void} */
+        function syncStoragePlacement(scanning) {
+            if (!scanStorage) return;
+            for (const row of storageRows) {
+                const host = row.closest(".category-option-reveal") || row;
+                if (scanning) {
+                    if (host.parentElement !== scanStorage) scanStorage.append(host);
+                } else if (host.parentElement !== optionsRoot) {
+                    recognitionAnchor.before(host);
+                }
+            }
+            scanStorage.hidden = !scanning;
+            scanStorage.inert = !scanning;
+            if (placedForScan !== scanning) {
+                placedForScan = scanning;
+                helpers.syncOptionState?.();
+            }
+        }
+
+        /** @param {object|null|undefined} options @returns {object} */
+        function normalizedRecognition(options) {
+            const modeValue = options?.recognitionMode || "marker";
+            const ignoreSupport = Boolean(options?.ignoreSupportBlock);
+            const support = ignoreSupport
+                ? String(options?.supportBlock || "").split(/[\s,，;；]+/).filter(Boolean)
+                : [];
+            const ignorePositions = Boolean(options?.ignoreMarkerPositions);
+            const positions = ignorePositions
+                ? (options?.ignoredMarkerPositions || []).map(p => [p.x, p.y, p.z])
+                : [];
+            const ignoreRepeated = Boolean(options?.ignoreRepeatedBlocks);
+            const multiEnabled = Boolean(options?.multiItemBindingsEnabled);
+            const rules = multiEnabled
+                ? (options?.multiItemBindings || []).map(rule => ({
+                    targetType: rule.targetType,
+                    markerId: rule.targetType === "marker-id"
+                        ? String(rule.markerId || "").trim() : "",
+                    position: rule.targetType === "marker-id" ? null
+                        : [rule.position?.x, rule.position?.y, rule.position?.z],
+                    itemIds: [...new Set(String(rule.itemIds || "").trim()
+                        .split(/\s+/).filter(Boolean))]
+                }))
+                : [];
+            return {modeValue, ignoreSupport, support, ignorePositions, positions, ignoreRepeated,
+                multiEnabled, rules};
+        }
+
+        /** @returns {string} */
+        function verificationFingerprint() {
+            if (!draft) return "";
+            const globalOptions = helpers.readOptions();
+            const normalizedBlocks = [...blocks.values()].map(block => ({
+                position: block.position, partner: block.partner || null,
+                blockId: block.blockId, kind: block.kind, facing: block.facing,
+                turns: block.turns || 0, upper: Boolean(block.upper),
+                displaySupport: block.displaySupport || null
+            }));
+            const normalizedGroups = groups.map(group => ({
+                id: group.id,
+                marker: regionKey(group.markerRegion),
+                storage: regionKey(group.storageRegion),
+                recognition: normalizedRecognition(
+                    group.optionsEnabled ? (group.categoryOptions || globalOptions) : globalOptions)
+            }));
+            return JSON.stringify({
+                area: regionKey(currentRegion()),
+                blocks: normalizedBlocks,
+                groups: normalizedGroups
+            });
+        }
+
         /** @param {boolean} [animate] @returns {void} */
         function update(animate = true) {
             const scanning = active && mode.value === "scan";
+            syncStoragePlacement(scanning);
             const showDetails = active && (!scanning || Boolean(draft && expanded));
             helpers.reveal(panel, scanning, animate);
             helpers.reveal(details, showDetails, animate);
@@ -321,9 +406,20 @@
         function changed() {
             if (pending) { generation++; pending = false; }
             applied = false;
+            appliedFingerprint = "";
             if (draft) draft.slices = [];
             helpers.changed();
             update(false);
+        }
+
+        /** @returns {void} */
+        function notifyChanged() {
+            if (applied && verificationFingerprint() === appliedFingerprint) {
+                helpers.changed();
+                update(false);
+                return;
+            }
+            changed();
         }
 
         /** @param {object} positions @param {object|null} nextSize @returns {void} */
@@ -383,7 +479,7 @@
             }
             blocks = next;
             size = nextSize;
-            changed();
+            notifyChanged();
         }
 
         /** @param {object} scan @returns {void} */
@@ -431,6 +527,7 @@
                 scanOptions = copy(request.categoryOptions);
                 helpers.writeOptions(request.categoryOptions);
                 applied = confirming && result.bindings.length > 0;
+                appliedFingerprint = applied ? verificationFingerprint() : "";
                 if (applied) appliedSnapshot = {scan: copy(draft),
                     bindings: copy(groups), options: copy(request.categoryOptions)};
                 helpers.changed();
@@ -463,16 +560,21 @@
             applied = false;
             scanOptions = helpers.readOptions();
             appliedSnapshot = null;
+            appliedFingerprint = "";
+            placedForScan = null;
             if (active && value.scan) {
                 acceptScan(value.scan);
                 applied = value.scanApplied ?? Boolean(value.scan.slices?.length);
-                if (applied) appliedSnapshot = {scan: copy(draft), bindings: copy(groups),
-                    options: copy(scanOptions)};
+                if (applied) {
+                    appliedSnapshot = {scan: copy(draft), bindings: copy(groups),
+                        options: copy(scanOptions)};
+                }
             }
             mode.value = value.setupMode || (value.scan ? "scan" : "manual");
             previousMode = mode.value;
             syncSelect();
             update(false);
+            if (applied) appliedFingerprint = verificationFingerprint();
         }
 
         /** @returns {object} */
@@ -512,10 +614,17 @@
         for (const eventName of ["input", "change"]) {
             root.addEventListener(eventName, event => {
                 if (synchronizing || !active || mode.value !== "scan"
-                        || event.target === layer || !event.target.closest("#category-details")) return;
-                syncGroups();
+                        || event.target === layer) return;
+                const inStorage = Boolean(event.target.closest("#category-scan-storage"));
+                const inDetails = Boolean(event.target.closest("#category-details"));
+                if (!inStorage && !inDetails) return;
+                if (inDetails) syncGroups();
                 if (draft) scanOptions = helpers.readOptions();
-                changed();
+                if (inStorage && !draft) {
+                    helpers.changed();
+                    return;
+                }
+                notifyChanged();
             });
         }
         root.querySelectorAll('[id^="category-overall-"]').forEach(input => {
@@ -531,14 +640,14 @@
             if (event.target.closest("#add-category-binding, .category-binding-remove, "
                     + "[id$='add-rule'], [id$='add-position'], .category-rule-remove")) {
                 syncGroups();
-                changed();
+                notifyChanged();
             }
         });
         return {load, snapshot, canSave, refresh: () => update(false),
             markChanged: () => {
                 if (active && draft && mode.value === "scan" && !synchronizing) {
                     syncGroups();
-                    changed();
+                    notifyChanged();
                 }
             },
             selectedId: () => selectedId};

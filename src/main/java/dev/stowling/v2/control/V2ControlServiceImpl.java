@@ -2114,8 +2114,19 @@ public final class V2ControlServiceImpl implements V2ControlService {
             var priorTemplates = existing != null && existing.scan() != null
                     ? existing.scan().templates() : List.<CategoryBindingDefinition>of();
             var templates = bindings(requestedBindings, priorTemplates, options);
-            var result = performCategoryScan(overallArea, requestedScan.withTemplates(templates),
-                    options, "SAVE");
+            dev.stowling.v2.scan.CategoryScanResult result;
+            try {
+                result = existing == null ? null
+                        : dev.stowling.v2.scan.CategoryScanEngine.reuseVerifiedSlices(
+                                existing.scan(), existing.categoryOptions(),
+                                requestedScan, templates, options);
+            } catch (IllegalArgumentException exception) {
+                throw new V2ValidationException(exception.getMessage(), exception);
+            }
+            if (result == null) {
+                result = performCategoryScan(overallArea, requestedScan.withTemplates(templates),
+                        options, "SAVE");
+            }
             if (result.bindings().isEmpty()) {
                 throw new V2ValidationException("所有片均未通过核对，请校正母版后重新确认");
             }

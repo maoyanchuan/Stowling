@@ -96,10 +96,15 @@ public final class ConfigStore {
                             "categoryZones",
                             "triggers",
                             "taskFolders",
-                            "autoClassifyTasks", "coordinateCatalog"
+                            "autoClassifyTasks", "coordinateCatalog", "errorSkipCooldownEnabled"
                     ),
                     Set.of("schemaVersion", "coordinates", "tasks")
             );
+            JsonElement enabled = root.get("errorSkipCooldownEnabled");
+            if (enabled != null && (!enabled.isJsonPrimitive()
+                    || !enabled.getAsJsonPrimitive().isBoolean())) {
+                throw new V2ValidationException("errorSkipCooldownEnabled 必须是布尔值。");
+            }
             requireCoordinateObjects(root.get("coordinates"));
             if (root.has("regions")) {
                 requireRegionObjects(root.get("regions"));

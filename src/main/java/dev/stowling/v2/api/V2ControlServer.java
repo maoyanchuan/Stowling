@@ -358,6 +358,28 @@ public final class V2ControlServer implements AutoCloseable {
             sendJson(exchange, 200, service.taskRuns());
             return;
         }
+        if ("/v1/task-runtime-settings".equals(path)) {
+            if ("GET".equals(method)) {
+                requireEmpty(body);
+                sendJson(exchange, 200, service.taskRuntimeSettings());
+            } else if ("PUT".equals(method)) {
+                JsonObject json = object(body);
+                requireFields(json, Set.of("revision", "errorSkipCooldownEnabled"));
+                sendJson(exchange, 200, service.saveTaskRuntimeSettings(string(json, "revision"),
+                        requiredBoolean(json, "errorSkipCooldownEnabled")));
+            } else {
+                throw methodNotAllowed("GET, PUT");
+            }
+            return;
+        }
+        if ("/v1/task-cooldowns".equals(path) || path.startsWith("/v1/task-cooldowns/")) {
+            requireMethod(method, "DELETE");
+            requireEmpty(body);
+            sendJson(exchange, 200, "/v1/task-cooldowns".equals(path)
+                    ? service.clearAllFailureCooldowns()
+                    : service.clearFailureCooldown(pathUuid(path, "/v1/task-cooldowns/")));
+            return;
+        }
         if ("/v1/task-anomalies".equals(path)) {
             if ("GET".equals(method)) {
                 requireEmpty(body);

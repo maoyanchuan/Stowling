@@ -47,6 +47,60 @@ import org.junit.jupiter.api.io.TempDir;
 
 class V2ControlServerTest {
     @Test
+    void runtimeSettingsAndCooldownEndpointsAuthenticateValidatePersistAndClear() throws Exception {
+        var file = directory.resolve("stowling.json");
+        Files.writeString(file, """
+                {"schemaVersion":%d,"coordinates":[],"tasks":[]}
+                """.formatted(AppConfig.CURRENT_SCHEMA_VERSION));
+        var store = new ConfigStore(file);
+        var runs = new TaskRunManager(new FailedNavigation());
+        var service = new V2ControlServiceImpl(store, runs, List::of);
+        String settings = "/v1/task-runtime-settings", cooldowns = "/v1/task-cooldowns";
+        var a = new TaskDefinition(UUID.randomUUID(), "A", List.of(
+                TaskStep.action(UUID.randomUUID(), "UNKNOWN_TEST_ACTION", Map.of())));
+        var b = new TaskDefinition(UUID.randomUUID(), "B", a.steps());
+        try (var fixture = new Fixture(service)) {
+            for (String path : List.of(settings, "/v1/task-anomalies", cooldowns, cooldowns + "/" + a.id())) {
+                String method = path.startsWith(cooldowns) ? "DELETE" : "GET";
+                assertEquals(401, fixture.send(path, method, null, false).statusCode());
+                assertEquals(405, fixture.send(path, "PATCH", null, true).statusCode());
+            }
+            var initial = object(fixture.send(settings, "GET", null, true));
+            String field = "errorSkipCooldownEnabled";
+            assertFalse(initial.get(field).getAsBoolean());
+            initial.addProperty(field, true);
+            String body = initial.toString();
+            assertEquals(401, fixture.send(settings, "PUT", body, false).statusCode());
+            initial.addProperty(field, "true");
+            assertEquals(400, fixture.send(settings, "PUT", initial.toString(), true).statusCode());
+            assertEquals(400, fixture.send(settings, "PUT", "{}", true).statusCode());
+            runs.start(a, List.of());
+            assertTrue(object(fixture.send(settings, "PUT", body, true)).get(field).getAsBoolean());
+            assertEquals(409, fixture.send(settings, "PUT", body, true).statusCode());
+            runs.tick(); // The running task keeps its disabled snapshot.
+            assertTrue(runs.failureCooldowns().isEmpty());
+            assertTrue(runs.anomalies().isEmpty());
+            assertEquals(201, fixture.send("/v1/coordinates", "POST", coordinate("P", 0, 64, 0), true).statusCode());
+            assertTrue(new ConfigStore(file).read().config().errorSkipCooldownEnabled());
+            for (var task : List.of(a, b)) {
+                runs.startOnce(task, store.read().config());
+                runs.tick();
+            }
+            var feed = object(fixture.send("/v1/task-anomalies", "GET", null, true));
+            assertEquals(2, feed.getAsJsonArray("cooldowns").size());
+            assertEquals(2, feed.getAsJsonArray("items").size());
+            assertEquals(400, fixture.send(cooldowns + "/invalid", "DELETE", null, true).statusCode());
+            assertEquals(400, fixture.send(cooldowns, "DELETE", "{}", true).statusCode());
+            var remaining = object(fixture.send(cooldowns + "/" + a.id(), "DELETE", null, true));
+            assertEquals(b.id().toString(), remaining.getAsJsonArray("cooldowns").get(0)
+                    .getAsJsonObject().get("taskId").getAsString());
+            var empty = object(fixture.send(cooldowns, "DELETE", null, true));
+            assertEquals(0, empty.getAsJsonArray("cooldowns").size());
+            assertEquals(2, empty.getAsJsonArray("items").size());
+        }
+    }
+
+    @Test
     void scanDiagnosticsAreAuthenticatedRetainFailedReadsAndStayOutOfTaskRuns() throws Exception {
         var store = new ConfigStore(directory.resolve("scan-diagnostics.json"));
         store.loadOrReset();

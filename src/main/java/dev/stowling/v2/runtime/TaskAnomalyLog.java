@@ -24,19 +24,39 @@ public final class TaskAnomalyLog {
             String reason,
             Instant occurredAt
     ) {
+        return record(taskId, taskName, runId, position, dimension, stage, reason, occurredAt, "WARNING");
+    }
+
+    public synchronized TaskAnomalyRecord record(UUID taskId, String taskName, UUID runId,
+            BlockPosition position, String dimension, String stage, String reason, Instant occurredAt,
+            String severity) {
+        return record(taskId, taskName, runId, position, dimension, stage, reason, occurredAt, severity, true);
+    }
+
+    public synchronized TaskAnomalyRecord record(UUID taskId, String taskName, UUID runId,
+            BlockPosition position, String dimension, String stage, String reason, Instant occurredAt,
+            String severity, boolean foldOccurrences) {
         String location = position != null
                 ? position.x() + ", " + position.y() + ", " + position.z()
                 : stage == null || stage.isBlank() ? "任务执行" : stage.trim();
-        TaskAnomalyRecord entry = new TaskAnomalyRecord(
-                UUID.randomUUID(),
-                taskId,
-                taskName,
-                runId,
-                location,
-                dimension,
-                reason,
-                occurredAt == null ? Instant.now() : occurredAt
-        );
+        String normalizedReason = reason == null || reason.isBlank() ? "未知异常" : reason.trim();
+        UUID id = UUID.randomUUID();
+        int occurrences = 1;
+        if (foldOccurrences) {
+            var iterator = records.iterator();
+            while (iterator.hasNext()) {
+                var previous = iterator.next();
+                if (java.util.Objects.equals(previous.taskId(), taskId) && previous.location().equals(location)
+                        && previous.reason().equals(normalizedReason) && previous.severity().equals(severity)) {
+                    id = previous.id();
+                    occurrences = previous.occurrences() + 1;
+                    iterator.remove();
+                    break;
+                }
+            }
+        }
+        var entry = new TaskAnomalyRecord(id, taskId, taskName, runId, location, dimension,
+                normalizedReason, occurredAt == null ? Instant.now() : occurredAt, severity, occurrences);
         records.addFirst(entry);
         while (records.size() > CAPACITY) {
             records.removeLast();

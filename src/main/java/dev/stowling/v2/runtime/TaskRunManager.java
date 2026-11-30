@@ -42,6 +42,8 @@ import java.util.UUID;
 
 public final class TaskRunManager {
     private final TaskDiagnosticLog diagnostics = new TaskDiagnosticLog();
+    private final TaskFailureCooldownTracker cooldowns = new TaskFailureCooldownTracker();
+    private boolean errorSkipCooldownEnabled;
     private final TaskAnomalyLog anomalies = new TaskAnomalyLog();
     private Map<String, String> diagnosticVersions = Map.of("stowling", "unknown",
             "java", System.getProperty("java.version"));
@@ -60,6 +62,32 @@ public final class TaskRunManager {
 
     public List<TaskAnomalyRecord> anomalies() {
         return anomalies.list();
+    }
+
+    public synchronized List<TaskFailureCooldownSnapshot> failureCooldowns() {
+        return errorSkipCooldownEnabled ? cooldowns.activeSnapshots(clock.instant()) : List.of();
+    }
+
+    private boolean coolingDown(UUID taskId) {
+        return errorSkipCooldownEnabled && cooldowns.activeCooldown(taskId, clock.instant()).isPresent();
+    }
+
+    public synchronized void clearFailureCooldown(UUID taskId) {
+        cooldowns.clear(taskId);
+        queue.stream().filter(run -> run.failureRetry && run.prepared.task.id().equals(taskId))
+                .forEach(run -> run.readyAtTick = ticks);
+    }
+
+    public synchronized void clearAllFailureCooldowns() {
+        cooldowns.clearAll();
+        queue.stream().filter(run -> run.failureRetry).forEach(run -> run.readyAtTick = ticks);
+    }
+
+    private void prepareManualStart(UUID taskId) {
+        if (coolingDown(taskId)) clearFailureCooldown(taskId);
+        // A manual request supplies its own repeat mode and priority.
+        queue.stream().filter(run -> run.failureRetry && run.prepared.task.id().equals(taskId))
+                .findFirst().ifPresent(run -> cancel(run.runId));
     }
 
     public boolean clearAnomaly(UUID id) {
@@ -131,6 +159,23 @@ public final class TaskRunManager {
                     }
 
                     @Override
+                    public boolean errorSkipCooldownEnabled() {
+                        return errorSkipCooldownEnabled;
+                    }
+
+                    @Override
+                    public Optional<TaskFailureCooldownSnapshot> failureCooldown(UUID taskId) {
+                        return cooldowns.activeCooldown(taskId, clock.instant());
+                    }
+
+                    @Override
+                    public void recordTriggerAnomaly(UUID taskId, String taskName, String triggerName,
+                            String reason) {
+                        anomalies.record(taskId, taskName, null, null, "", "触发器 · " + triggerName,
+                                reason, clock.instant(), "DANGER");
+                    }
+
+                    @Override
                     public boolean taskPending(UUID taskId) {
                         return isTaskPending(taskId);
                     }
@@ -190,6 +235,7 @@ public final class TaskRunManager {
             List<CategoryZoneDefinition> categoryZones,
             TaskPriority priorityOverride
     ) {
+        prepareManualStart(task.id());
         return enqueueStart(
                 task,
                 coordinates,
@@ -210,10 +256,12 @@ public final class TaskRunManager {
             AppConfig config,
             TaskPriority priorityOverride
     ) {
+        prepareManualStart(task.id());
         return startFromConfig(task, config, priorityOverride, true);
     }
 
     public synchronized TaskRunSnapshot startOnce(TaskDefinition task, AppConfig config) {
+        prepareManualStart(task.id());
         return startFromConfig(task, config, null, false);
     }
 
@@ -313,14 +361,16 @@ public final class TaskRunManager {
         if (active == null) {
             return;
         }
-        if (active.forceStopRequested) {
-            tickForceStopping();
-        } else if (!active.interruptionFailed) {
-            if (active.stopRequested) {
-                tickInterrupting();
-            } else {
-                tickFlow();
+        if (active.forceStopRequested || active.stopRequested && !active.interruptionFailed) {
+            try {
+                if (active.forceStopRequested) tickForceStopping();
+                else tickInterrupting();
+            } catch (RuntimeException exception) {
+                if (active == null || !active.workspace.errorSkipCooldownEnabled()) throw exception;
+                markInterruptionFailed("中断收尾异常：" + safeMessage(exception), true);
             }
+        } else if (!active.interruptionFailed) {
+            tickFlow();
         }
         if (active == null) {
             startNextQueued();
@@ -490,15 +540,18 @@ public final class TaskRunManager {
                         run,
                         TaskRunState.QUEUED,
                         0,
-                        run.readyAtTick <= ticks
-                                ? "排队等待"
-                                : "等待后台任务冷却",
+                        queuedMessage(run),
                         run.snapshot.updatedAt()
                 ));
     }
 
     public synchronized List<TaskRunSnapshot> runs() {
         return List.copyOf(history);
+    }
+
+    private String queuedMessage(QueuedRun run) {
+        if (readyToStart(run)) return "排队等待";
+        return run.failureRetry ? run.snapshot.message() : "等待后台任务冷却";
     }
 
     public synchronized List<TaskRunSnapshot> queued() {
@@ -508,9 +561,7 @@ public final class TaskRunManager {
                         run,
                         TaskRunState.QUEUED,
                         0,
-                        run.readyAtTick <= ticks
-                                ? "排队等待"
-                                : "等待后台任务冷却",
+                        queuedMessage(run),
                         run.snapshot.updatedAt()
                 ))
                 .toList());
@@ -535,6 +586,10 @@ public final class TaskRunManager {
     }
 
     public synchronized void refreshTriggers(AppConfig config) {
+        if (errorSkipCooldownEnabled && !config.errorSkipCooldownEnabled()) {
+            queue.stream().filter(run -> run.failureRetry).toList().forEach(run -> cancel(run.runId));
+        }
+        errorSkipCooldownEnabled = config.errorSkipCooldownEnabled();
         inventoryConfig = config;
         knownTriggers = List.copyOf(config.triggers());
         knownTasks = indexKnownTasks(config.tasks(), knownTriggers);
@@ -551,7 +606,8 @@ public final class TaskRunManager {
 
     private void recoverUnassignedInventory() {
         if (active != null || foodPausedRun != null
-                || !queue.isEmpty() || inventoryConfig == null
+                || queue.stream().anyMatch(run -> !run.failureRetry || readyToStart(run))
+                || inventoryConfig == null
                 || ticks < nextInventoryRecoveryTick
                 || !registry.inventory().needsRecovery()) {
             return;
@@ -566,7 +622,7 @@ public final class TaskRunManager {
                     && (definition.classificationEnabled()
                             || definition.collectionEnabled() && !classify)) {
                 TaskDefinition task = knownTasks.get(definition.id());
-                if (task != null) {
+                if (task != null && !coolingDown(task.id())) {
                     List<TaskStep> steps = new ArrayList<>(
                             dev.stowling.v2.model.TaskFlowTemplates.reconcileInventory(
                                     definition.cacheLocationRef(), Map.of()));
@@ -595,7 +651,7 @@ public final class TaskRunManager {
                     definition.enabled() && definition.classificationEnabled()
                             && definition.classificationTaskId().equals(taskId)
             );
-            if (enabled && !isTaskPending(taskId)) {
+            if (enabled && !isTaskPending(taskId) && !coolingDown(taskId)) {
                 TaskDefinition task = knownTasks.get(taskId);
                 if (task != null) {
                     startFromConfig(task, inventoryConfig, TaskPriority.BACKGROUND, false);
@@ -824,8 +880,10 @@ public final class TaskRunManager {
                 }
                 if (result.state() == TaskModuleState.FAILED) {
                     active.stopWarning = result.message();
+                    if (active.workspace.errorSkipCooldownEnabled()) active.terminalState = TaskRunState.FAILED;
                 }
             } catch (RuntimeException exception) {
+                if (active.workspace.errorSkipCooldownEnabled()) active.terminalState = TaskRunState.FAILED;
                 active.stopWarning = "停止当前动作失败: "
                         + safeMessage(exception);
             }
@@ -841,10 +899,7 @@ public final class TaskRunManager {
             return;
         }
         if (outcome == StopOutcome.UNSAFE) {
-            markInterruptionFailed(
-                    "导航停止状态未知，已保留执行槽位",
-                    true
-            );
+            markNavigationStopFailed();
             return;
         }
         active.navigationStopConfirmed = true;
@@ -946,10 +1001,33 @@ public final class TaskRunManager {
         update(TaskRunState.INTERRUPTING, "正在安全停止中断收尾动作");
     }
 
+    private void markNavigationStopFailed() {
+        markInterruptionFailed(active.workspace.errorSkipCooldownEnabled()
+                ? "导航停止状态未知" : "导航停止状态未知，已保留执行槽位", true);
+    }
+
     private void markInterruptionFailed(
             String message,
             boolean stopFailure
     ) {
+        if (active.workspace.errorSkipCooldownEnabled()) {
+            var reasons = new ArrayList<String>();
+            reasons.add(message);
+            reasons.add("原任务停止原因：" + active.terminalMessage);
+            if (!active.stopWarning.isBlank()) reasons.add(active.stopWarning);
+            if (active.flow != null) attemptRelease(active.flow::cancel, "取消任务动作", reasons);
+            if (active.interruptionFlow != null) {
+                attemptRelease(active.interruptionFlow::cancel, "取消收尾动作", reasons);
+            }
+            attemptRelease(navigation::cancel, "取消导航", reasons);
+            attemptRelease(() -> registry.storageAutomation().releaseTemporaryResources(
+                    active.workspace.inventoryAccount().ownerId()), "释放临时登记", reasons);
+            if (active.workspace.hasManagedItems()) {
+                reasons.add("背包仍有 " + active.workspace.managedItemCount() + " 件任务物品未存回，请检查背包");
+            }
+            finishRun(TaskRunState.FAILED, String.join("；", reasons), "中断收尾");
+            return;
+        }
         active.interruptionRunning = false;
         active.interruptionRecovery = false;
         active.interruptionFailed = true;
@@ -963,6 +1041,14 @@ public final class TaskRunManager {
                 ? "；原任务停止原因：" + active.terminalMessage : "";
         update(TaskRunState.INTERRUPTION_FAILED, message + cause + warning);
         active.workspace.recordAnomaly(null, "中断收尾", message + cause + warning);
+    }
+
+    private static void attemptRelease(Runnable release, String action, List<String> reasons) {
+        try {
+            release.run();
+        } catch (RuntimeException exception) {
+            reasons.add(action + "失败：" + safeMessage(exception));
+        }
     }
 
     private void tickInterruptionRecovery() {
@@ -1041,10 +1127,22 @@ public final class TaskRunManager {
     }
 
     private void finishRun(TaskRunState state, String message) {
+        finishRun(state, message, "任务执行");
+    }
+
+    private void finishRun(TaskRunState state, String message, String stage) {
         diagnostics.append(active.snapshot.runId(), "TASK", "", "RUN", "STATE", state.name(),
                 message + "; managed=" + active.workspace.managedItems(), 0, false);
-        if (state == TaskRunState.FAILED) {
-            active.workspace.recordAnomaly(null, "任务执行", message);
+        TaskFailureCooldownSnapshot failure = null;
+        if (state == TaskRunState.SUCCEEDED) {
+            cooldowns.recordSuccess(active.snapshot.taskId());
+        } else if (state == TaskRunState.FAILED) {
+            boolean enabled = active.workspace.errorSkipCooldownEnabled();
+            active.workspace.recordAnomaly(null, stage, message, enabled ? "DANGER" : "WARNING");
+            if (enabled) {
+                failure = cooldowns.recordFailure(active.snapshot.taskId(), active.snapshot.taskName(),
+                        message, clock.instant());
+            }
         }
         publishWorkspaceEvents();
         PreparedRun completed = active.prepared;
@@ -1073,6 +1171,13 @@ public final class TaskRunManager {
         registry.inventory().closeAccount(active.workspace.inventoryAccount());
         ActiveRun finishedRun = active;
         active = null;
+        if (failure != null && completed.repeating && errorSkipCooldownEnabled) {
+            QueuedRun retry = newQueuedRun(completed, ticks + failure.cooldownSeconds() * 20,
+                    "报错冷却中，等待下次重试");
+            retry.failureRetry = true;
+            queue.add(retry);
+            retain(retry.snapshot);
+        }
         if (state == TaskRunState.SUCCEEDED && !hadManagedItems) {
             for (CompletionTask followUp : finishedRun.completionTasks) {
                 if (followUp.delaySeconds() == 0) {
@@ -1187,7 +1292,7 @@ public final class TaskRunManager {
                     "task does not exist: " + reference
             );
         }
-        if (isTaskPending(task.id())) {
+        if (isTaskPending(task.id()) || coolingDown(task.id())) {
             return;
         }
         List<AutoClassifyDefinition> taskSettings = inventoryConfig == null
@@ -1276,7 +1381,7 @@ public final class TaskRunManager {
         }
         if (outcome == StopOutcome.UNSAFE) {
             startTermination(TaskRunState.FAILED, "进食暂停时无法确认导航停止");
-            markInterruptionFailed("导航停止状态未知，已保留执行槽位", true);
+            markNavigationStopFailed();
             return;
         }
         update(TaskRunState.WAITING, foodPauseLabel(active.prepared) + "已暂停：正在进食");
@@ -1411,6 +1516,7 @@ public final class TaskRunManager {
                             definition -> workspace.inventoryAccount()
                                     .setRecoveryInputTask(definition.id()));
         }
+        workspace.configureErrorSkipCooldown(errorSkipCooldownEnabled);
         workspace.configureCleanup(queued.prepared.task.cleanupPolicy());
         workspace.setDiagnostics(diagnostics);
         PreparedRun prepared = queued.prepared;
@@ -1441,6 +1547,10 @@ public final class TaskRunManager {
         return running;
     }
 
+    private boolean readyToStart(QueuedRun run) {
+        return run.readyAtTick <= ticks && (!run.failureRetry || !coolingDown(run.prepared.task.id()));
+    }
+
     private TaskRunSnapshot startNextQueued() {
         if (active != null) {
             return null;
@@ -1465,13 +1575,13 @@ public final class TaskRunManager {
                 startTermination(TaskRunState.CANCELLED, "任务已取消");
             } else {
                 update(TaskRunState.RUNNING, "进食已结束，从安全节点恢复" + foodPauseLabel(active.prepared));
-                queue.stream().filter(run -> run.readyAtTick <= ticks).min(queueOrder())
+                queue.stream().filter(this::readyToStart).min(queueOrder())
                         .ifPresent(this::requestPreemptionIfNeeded);
             }
             return active.snapshot;
         }
         QueuedRun next = queue.stream()
-                .filter(run -> run.readyAtTick <= ticks)
+                .filter(this::readyToStart)
                 .min(queueOrder())
                 .orElse(null);
         return next == null ? null : startQueued(next);
@@ -1763,7 +1873,8 @@ public final class TaskRunManager {
         private final UUID runId;
         private final PreparedRun prepared;
         private final long sequence;
-        private final long readyAtTick;
+        private long readyAtTick;
+        private boolean failureRetry;
         private final TaskRunSnapshot snapshot;
 
         private QueuedRun(

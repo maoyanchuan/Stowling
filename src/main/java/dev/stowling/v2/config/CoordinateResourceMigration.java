@@ -44,7 +44,7 @@ public final class CoordinateResourceMigration {
         if (!points.equals(config.coordinates()) || !tasks.equals(config.tasks())) {
             store.save(snapshot.revision(), new AppConfig(config.schemaVersion(), points, tasks,
                     config.regions(), config.categoryZones(), config.triggers(), config.taskFolders(),
-                    config.autoClassifyTasks()));
+                    config.autoClassifyTasks()).withErrorSkipCooldownEnabled(config.errorSkipCooldownEnabled()));
         }
         return migrated;
     }

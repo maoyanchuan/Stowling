@@ -62,7 +62,9 @@ final class PickupCacheCycle implements TaskModuleExecutor {
                     .orElse(null);
             if (target == null) {
                 if (allCachesFull()) return failFullCaches();
-                return finish("缓存容量不足或容器不可用，未存物品保留在背包，已停止继续拾取", true);
+                return finish(context.workspace().errorSkipCooldownEnabled()
+                        ? "缓存容量不足或容器不可用，已停止拾取，准备收尾"
+                        : "缓存容量不足或容器不可用，未存物品保留在背包，已停止继续拾取", true);
             }
         }
         requested = context.inventory().unlockedItems();
@@ -108,7 +110,9 @@ final class PickupCacheCycle implements TaskModuleExecutor {
     }
 
     private TaskModuleResult failFullCaches() {
-        return finish("所有缓存均已满，已停止继续拾取；未存物品保留在背包", true);
+        return finish(context.workspace().errorSkipCooldownEnabled()
+                ? "所有缓存均已满，已停止拾取，准备收尾"
+                : "所有缓存均已满，已停止继续拾取；未存物品保留在背包", true);
     }
 
     private boolean refreshCargo() {
@@ -150,7 +154,8 @@ final class PickupCacheCycle implements TaskModuleExecutor {
             target = null;
         }
         if (result.state() == ContainerTransferState.FAILED) {
-            return finish(result.message() + "；已停止继续拾取，余物保留在背包", true);
+            return finish(result.message() + (context.workspace().errorSkipCooldownEnabled()
+                    ? "；已停止拾取，准备收尾" : "；已停止继续拾取，余物保留在背包"), true);
         }
         return TaskModuleResult.running("本批存入已确认，继续核对新增拾取与剩余未锁定物品");
     }
@@ -158,7 +163,9 @@ final class PickupCacheCycle implements TaskModuleExecutor {
     private TaskModuleResult finish(String message, boolean failed) {
         context.navigation().cancel();
         context.containerTransfers().finishPickupCacheDeposit();
-        if (failed) context.workspace().retainPickupCargoOnFailure();
+        if (failed && !context.workspace().errorSkipCooldownEnabled()) {
+            context.workspace().retainPickupCargoOnFailure();
+        }
         terminal = failed ? TaskModuleResult.failed(message) : TaskModuleResult.succeeded(message);
         return terminal;
     }

@@ -377,7 +377,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().triggers(),
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -413,7 +414,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().triggers(),
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -473,7 +475,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().triggers(),
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog().remove(reference.encode())
+                current.config().coordinateCatalog().remove(reference.encode()),
+                current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -514,7 +517,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().triggers(),
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         )));
     }
 
@@ -549,7 +553,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().triggers(),
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         )));
     }
 
@@ -608,7 +613,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().triggers(),
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog().remove(reference.encode())
+                current.config().coordinateCatalog().remove(reference.encode()),
+                current.config().errorSkipCooldownEnabled()
         )));
     }
 
@@ -671,7 +677,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         current.config().triggers(),
                         current.config().taskFolders(),
                         current.config().autoClassifyTasks(),
-                        current.config().coordinateCatalog()
+                        current.config().coordinateCatalog(),
+                        current.config().errorSkipCooldownEnabled()
                 )
         ));
     }
@@ -713,7 +720,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         current.config().triggers(),
                         current.config().taskFolders(),
                         current.config().autoClassifyTasks(),
-                        current.config().coordinateCatalog()
+                        current.config().coordinateCatalog(),
+                        current.config().errorSkipCooldownEnabled()
                 )
         ));
     }
@@ -761,7 +769,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         current.config().triggers(),
                         current.config().taskFolders(),
                         current.config().autoClassifyTasks(),
-                        current.config().coordinateCatalog().remove(reference.encode())
+                        current.config().coordinateCatalog().remove(reference.encode()),
+                        current.config().errorSkipCooldownEnabled()
                 )
         ));
     }
@@ -792,7 +801,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().triggers(),
                 folders,
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         return taskFolderResponse(configs.save(current.revision(), updated));
     }
@@ -822,7 +832,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().triggers(),
                 folders,
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         return taskFolderResponse(configs.save(current.revision(), updated));
     }
@@ -851,7 +862,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         .filter(folder -> !folder.id().equals(id))
                         .toList(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         return taskFolderResponse(configs.save(current.revision(), updated));
     }
@@ -891,7 +903,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
         triggers.add(listener);
         AppConfig updated = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, config.coordinates(),
                 tasks, config.regions(), config.categoryZones(), triggers, config.taskFolders(),
-                config.autoClassifyTasks(), config.coordinateCatalog());
+                config.autoClassifyTasks(), config.coordinateCatalog(), config.errorSkipCooldownEnabled());
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
         return autoEatResponse(saved, task.id());
@@ -914,7 +926,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 .toList();
         AppConfig updated = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, config.coordinates(),
                 config.tasks(), config.regions(), config.categoryZones(), triggers,
-                config.taskFolders(), config.autoClassifyTasks(), config.coordinateCatalog());
+                config.taskFolders(), config.autoClassifyTasks(), config.coordinateCatalog(), config.errorSkipCooldownEnabled());
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
         return autoEatResponse(saved, id);
@@ -1017,7 +1029,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 triggers,
                 current.config().taskFolders(),
                 definitions,
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -1123,7 +1136,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 updatedTriggers,
                 current.config().taskFolders(),
                 definitions,
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -1172,7 +1186,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks().stream()
                         .map(item -> item.id().equals(id) ? enabled : item)
                         .toList(),
-                        current.config().coordinateCatalog()
+                        current.config().coordinateCatalog(),
+                        current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -1219,7 +1234,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks().stream()
                         .map(item -> item.id().equals(id) ? disabled : item)
                         .toList(),
-                        current.config().coordinateCatalog()
+                        current.config().coordinateCatalog(),
+                        current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -1269,7 +1285,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks().stream()
                         .filter(item -> !item.id().equals(id))
                         .toList(),
-                        current.config().coordinateCatalog()
+                        current.config().coordinateCatalog(),
+                        current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -1340,7 +1357,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 updateSchedule(current.config(), task, request.schedule()),
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -1388,7 +1406,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 updateSchedule(current.config(), updatedTask, request.schedule()),
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -1446,7 +1465,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
             AppConfig updated = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                     config.coordinates(), config.tasks(), config.regions(), config.categoryZones(),
                     triggers, config.taskFolders(), config.autoClassifyTasks(),
-                    config.coordinateCatalog());
+                    config.coordinateCatalog(), config.errorSkipCooldownEnabled());
             snapshot = configs.save(snapshot.revision(), updated);
             runs.refreshTriggers(snapshot.config());
         }
@@ -1499,7 +1518,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         .toList(),
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -1547,7 +1567,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 triggers,
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -1596,7 +1617,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 triggers,
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -1622,7 +1644,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         .toList(),
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
-                current.config().coordinateCatalog()
+                current.config().coordinateCatalog(),
+                current.config().errorSkipCooldownEnabled()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
@@ -1654,20 +1677,45 @@ public final class V2ControlServiceImpl implements V2ControlService {
     }
 
     @Override
+    public TaskRuntimeSettingsResponse taskRuntimeSettings() {
+        var snapshot = configs.read();
+        return new TaskRuntimeSettingsResponse(snapshot.revision(), snapshot.config().errorSkipCooldownEnabled());
+    }
+
+    @Override
+    public synchronized TaskRuntimeSettingsResponse saveTaskRuntimeSettings(String revision, boolean enabled) {
+        var saved = configs.save(revision, configs.read().config().withErrorSkipCooldownEnabled(enabled));
+        runs.refreshTriggers(saved.config());
+        return new TaskRuntimeSettingsResponse(saved.revision(), enabled);
+    }
+
+    @Override
+    public TaskAnomalyListResponse clearFailureCooldown(UUID taskId) {
+        runs.clearFailureCooldown(taskId);
+        return taskAnomalies();
+    }
+
+    @Override
+    public TaskAnomalyListResponse clearAllFailureCooldowns() {
+        runs.clearAllFailureCooldowns();
+        return taskAnomalies();
+    }
+
+    @Override
     public TaskAnomalyListResponse taskAnomalies() {
-        return new TaskAnomalyListResponse(runs.anomalies());
+        return new TaskAnomalyListResponse(runs.anomalies(), runs.failureCooldowns());
     }
 
     @Override
     public TaskAnomalyListResponse clearTaskAnomaly(UUID id) {
         runs.clearAnomaly(id);
-        return new TaskAnomalyListResponse(runs.anomalies());
+        return taskAnomalies();
     }
 
     @Override
     public TaskAnomalyListResponse clearAllTaskAnomalies() {
         runs.clearAllAnomalies();
-        return new TaskAnomalyListResponse(runs.anomalies());
+        return taskAnomalies();
     }
 
     @Override

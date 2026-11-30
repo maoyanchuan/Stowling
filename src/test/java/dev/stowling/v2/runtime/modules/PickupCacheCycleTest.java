@@ -114,10 +114,25 @@ class PickupCacheCycleTest {
 
         assertEquals(TaskModuleState.FAILED, result.state());
         assertTrue(result.message().contains("所有缓存均已满"));
+        assertTrue(scenario.workspace.retainsPickupCargoOnFailure());
         assertEquals(7, scenario.remaining);
         assertEquals(Map.of(DISC, 4), scenario.workspace.managedItems());
         assertEquals(2, scenario.targets.size());
         assertEquals(1, scenario.scans);
+    }
+
+    @Test
+    void experimentalFullCacheFailureHandsTheRemainingBatchToCleanup() {
+        Scenario scenario = new Scenario(11);
+        scenario.workspace.configureErrorSkipCooldown(true);
+        scenario.capacity.put(NEAR, 0);
+        scenario.capacity.put(FAR, 0);
+
+        var result = scenario.run();
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertTrue(result.message().contains("准备收尾"));
+        assertFalse(scenario.workspace.retainsPickupCargoOnFailure());
+        assertEquals(Map.of(DISC, 4), scenario.workspace.managedItems());
     }
 
     @Test

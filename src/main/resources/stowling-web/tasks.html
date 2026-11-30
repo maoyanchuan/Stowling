@@ -108,6 +108,9 @@
                             <div class="saved-task-heading">
                                 <h2 id="task-display-title">已保存任务</h2>
                                 <span id="move-task-count" class="count-label">0</span>
+                                <span id="runtime-experiment-badge" class="task-debug-badge" hidden>
+                                    已启用 · task-error-skip-cooldown
+                                </span>
                             </div>
                             <div class="task-heading-actions">
                                 <label class="task-debug-mode" for="task-debug-mode">
@@ -1225,6 +1228,22 @@
                                 </form>
                             </div>
                         </article>
+                        <details id="runtime-experiments" class="settings-disclosure" hidden inert>
+                            <summary class="settings-row">
+                                <span class="settings-copy"><strong>实验性设置</strong></span>
+                                <span class="settings-chevron" aria-hidden="true">›</span>
+                            </summary>
+                            <div class="settings-detail" hidden inert>
+                                <label class="settings-row">
+                                    <span class="settings-copy">
+                                        <strong>报错跳过本次与阶梯冷却（实验性设置）</strong>
+                                        <span class="settings-description">实验性设置：任意任务或收尾报错后跳过本次并写入状态概览；潜影盒挖掉后掉落物消失 4 秒快判；单任务连续报错按 1m→3m→5m→10m→30m→1h 阶梯冷却，可在状态概览手动取消。</span>
+                                    </span>
+                                    <input id="error-skip-cooldown" class="settings-switch"
+                                           type="checkbox" role="switch" disabled>
+                                </label>
+                            </div>
+                        </details>
                     </section>
                     <section class="panel task-selection-panel"
                              aria-labelledby="task-list-title">

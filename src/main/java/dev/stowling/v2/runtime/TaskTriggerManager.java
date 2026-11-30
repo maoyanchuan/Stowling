@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -36,6 +37,17 @@ final class TaskTriggerManager {
         );
 
         boolean taskPending(UUID taskId);
+
+        default boolean errorSkipCooldownEnabled() {
+            return false;
+        }
+
+        default Optional<TaskFailureCooldownSnapshot> failureCooldown(UUID taskId) {
+            return Optional.empty();
+        }
+
+        default void recordTriggerAnomaly(UUID taskId, String taskName, String triggerName, String reason) {}
+
 
         default boolean canRunScheduledTasks() {
             return false;
@@ -183,6 +195,16 @@ final class TaskTriggerManager {
         ticks++;
         Instant now = clock.instant();
         for (TriggerRuntime trigger : triggers.values()) {
+            if (trigger.state != TaskTriggerState.ERROR || !host.errorSkipCooldownEnabled()) {
+                trigger.lastReportedError = null;
+            }
+            if (trigger.failureBlocked) {
+                if (blockForFailure(trigger)) continue;
+                trigger.failureBlocked = false;
+                trigger.state = TaskTriggerState.IDLE;
+                trigger.message = idleMessage(trigger.configuration.trigger);
+                trigger.nextCheckTick = ticks;
+            }
             if (trigger.nextAt == null) {
                 synchronize(trigger);
             }
@@ -249,6 +271,31 @@ final class TaskTriggerManager {
         return List.copyOf(result);
     }
 
+    private void setError(TriggerRuntime runtime, String reason) {
+        if (host.errorSkipCooldownEnabled() && (runtime.state != TaskTriggerState.ERROR
+                || !reason.equals(runtime.lastReportedError))) {
+            var config = runtime.configuration;
+            host.recordTriggerAnomaly(config.target.id(), config.target.name(), config.trigger.name(), reason);
+            runtime.lastReportedError = reason;
+        }
+        runtime.state = TaskTriggerState.ERROR;
+        runtime.message = reason;
+    }
+
+    private boolean blockForFailure(TriggerRuntime runtime) {
+        if (!host.errorSkipCooldownEnabled()) return false;
+        var failure = host.failureCooldown(runtime.configuration.target.id());
+        if (failure.isEmpty()) return false;
+        var cooldown = failure.get();
+        runtime.failureBlocked = true;
+        runtime.waitingForRun = false;
+        runtime.state = TaskTriggerState.COOLDOWN;
+        runtime.message = (runtime.nextAt == null ? "" : "本次已跳过 · ")
+                + "报错冷却中（剩余 " + cooldown.remainingSeconds() + " 秒，连续失败 "
+                + cooldown.consecutiveFailures() + " 次）";
+        return true;
+    }
+
     private void evaluateSchedule(TriggerRuntime runtime, Instant now) {
         boolean online = host.canRunScheduledTasks();
         boolean onlineAtPreviousTick = runtime.onlineAtPreviousTick;
@@ -265,6 +312,7 @@ final class TaskTriggerManager {
         Instant due = runtime.nextAt;
         TaskTriggerDefinition trigger = runtime.configuration.trigger;
         runtime.nextAt = trigger.schedule().nextAfter(now);
+        if (blockForFailure(runtime)) return;
         if (host.taskPending(targetId)) {
             runtime.message = "本次已跳过 · 任务正在排队或执行";
             return;
@@ -281,8 +329,7 @@ final class TaskTriggerManager {
             runtime.state = TaskTriggerState.RUNNING;
             runtime.message = "定时触发 · 已加入后台队列";
         } catch (RuntimeException exception) {
-            runtime.state = TaskTriggerState.ERROR;
-            runtime.message = safeMessage(exception);
+            setError(runtime, safeMessage(exception));
         }
     }
 
@@ -301,6 +348,7 @@ final class TaskTriggerManager {
             }
             return;
         }
+        if (blockForFailure(runtime)) return;
         if (host.taskPending(runtime.configuration.target.id())) {
             runtime.state = TaskTriggerState.RUNNING;
             runtime.message = "目标任务正在排队或执行";
@@ -312,6 +360,7 @@ final class TaskTriggerManager {
 
     private void synchronizeCacheEvent(TriggerRuntime runtime) {
         if (runtime.waitingForRun) {
+            if (blockForFailure(runtime)) return;
             if (host.taskPending(runtime.configuration.target.id())) {
                 runtime.state = TaskTriggerState.RUNNING;
                 runtime.message = "分类任务正在排队或执行";
@@ -345,6 +394,10 @@ final class TaskTriggerManager {
         }
         TaskTriggerDefinition trigger = runtime.configuration.trigger;
         try {
+            if (blockForFailure(runtime)) {
+                runtime.cacheEventPending = false;
+                return;
+            }
             if (host.taskPending(runtime.configuration.target.id())) {
                 runtime.waitingForRun = true;
                 runtime.state = TaskTriggerState.RUNNING;
@@ -363,8 +416,7 @@ final class TaskTriggerManager {
                     + priorityLabel(trigger.priority())
                     + "分类任务";
         } catch (RuntimeException exception) {
-            runtime.state = TaskTriggerState.ERROR;
-            runtime.message = safeMessage(exception);
+            setError(runtime, safeMessage(exception));
         }
     }
 
@@ -378,8 +430,7 @@ final class TaskTriggerManager {
                 case CACHE_UPDATED, SCHEDULED -> ConditionResult.miss();
             };
             if (condition.error() != null) {
-                runtime.state = TaskTriggerState.ERROR;
-                runtime.message = condition.error();
+                setError(runtime, condition.error());
                 return;
             }
             if (!condition.matched()) {
@@ -387,6 +438,7 @@ final class TaskTriggerManager {
                 runtime.message = idleMessage(trigger);
                 return;
             }
+            if (blockForFailure(runtime)) return;
             host.start(
                     runtime.configuration.target,
                     trigger.priority(),
@@ -400,8 +452,7 @@ final class TaskTriggerManager {
                     + runtime.configuration.target.name()
                     + "”";
         } catch (RuntimeException exception) {
-            runtime.state = TaskTriggerState.ERROR;
-            runtime.message = safeMessage(exception);
+            setError(runtime, safeMessage(exception));
         }
     }
 
@@ -535,6 +586,8 @@ final class TaskTriggerManager {
         private TriggerConfiguration configuration;
         private TaskTriggerState state = TaskTriggerState.IDLE;
         private String message;
+        private String lastReportedError;
+        private boolean failureBlocked;
         private boolean waitingForRun;
         private boolean cacheEventPending;
         private long nextCheckTick;

@@ -76,7 +76,7 @@ public final class TaskFlowNormalizer {
         }).toList();
         return new AppConfig(config.schemaVersion(), config.coordinates(), tasks, config.regions(),
                 zones, config.triggers(), config.taskFolders(), definitions,
-                config.coordinateCatalog());
+                config.coordinateCatalog(), config.errorSkipCooldownEnabled());
     }
 
     private static String unstackableLayoutReference(RegionDefinition region, String regionRef,
@@ -241,7 +241,7 @@ public final class TaskFlowNormalizer {
                     config.categoryZones(),
                     config.triggers(),
                     config.taskFolders(),
-                    config.autoClassifyTasks(), config.coordinateCatalog()
+                    config.autoClassifyTasks(), config.coordinateCatalog(), config.errorSkipCooldownEnabled()
             );
         }
         List<TaskDefinition> replaced = tasks.stream()
@@ -257,7 +257,7 @@ public final class TaskFlowNormalizer {
                 config.categoryZones(),
                 config.triggers(),
                 config.taskFolders(),
-                config.autoClassifyTasks(), config.coordinateCatalog()
+                config.autoClassifyTasks(), config.coordinateCatalog(), config.errorSkipCooldownEnabled()
         );
     }
 

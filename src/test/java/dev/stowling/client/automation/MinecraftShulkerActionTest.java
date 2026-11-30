@@ -7,11 +7,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
 import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import dev.stowling.automation.NavigationPort;
+import dev.stowling.automation.NavigationStatus;
+import dev.stowling.v2.runtime.TaskAnomalyLog;
+import dev.stowling.v2.runtime.modules.TaskExecutionContext;
+import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
+import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import java.util.Set;
-import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.server.Bootstrap;
 import net.minecraft.world.entity.animal.cow.Cow;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.decoration.GlowItemFrame;
@@ -32,8 +40,55 @@ import org.junit.jupiter.api.Test;
 class MinecraftShulkerActionTest {
     @BeforeAll
     static void initializeRegistries() {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+        MinecraftTestBootstrap.initialize();
+    }
+
+    @Test
+    void missingDropRequiresEightyConsecutiveObservationsAndCleanupKeepsOtherCargo() {
+        var workspace = new TaskRunWorkspace();
+        var anomalies = new TaskAnomalyLog();
+        workspace.configureAnomalies(anomalies, UUID.randomUUID(), "Pickup", UUID.randomUUID(), "",
+                java.time.Clock.systemUTC());
+        var navigation = new NavigationPort() {
+            public NavigationStatus start(BlockPosition pos) { throw new AssertionError(); }
+            public NavigationStatus status(BlockPosition pos) { throw new AssertionError(); }
+            public void cancel() {}
+        };
+        var ports = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
+        var context = new TaskExecutionContext(navigation, ports.droppedItems(), ports.containerRegions(),
+                ports.containerTransfers(), ports.containerWithdrawals(), ports.categoryZones(),
+                Map.of(), Map.of(), Map.of(), workspace);
+        var box = new MinecraftShulkerAction.Resource(new BlockPosition(3, 64, 2),
+                new ItemStack(Items.SHULKER_BOX));
+        var action = new MinecraftShulkerAction(null, context, box, false);
+        box.receipt.begin(Map.of(), Set.of(), Set.of());
+        box.broken = true;
+        for (int i = 0; i < 100; i++) assertFalse(action.observeMissingDrop(false));
+        workspace.configureErrorSkipCooldown(true);
+        box.broken = false;
+        for (int i = 0; i < 100; i++) assertFalse(action.observeMissingDrop(false));
+        box.broken = true;
+        for (int i = 0; i < 79; i++) assertFalse(action.observeMissingDrop(false));
+        for (int i = 0; i < 100; i++) assertFalse(action.observeMissingDrop(true));
+        for (int i = 0; i < 79; i++) assertFalse(action.observeMissingDrop(false));
+        assertFalse(box.dropLost);
+        assertTrue(anomalies.list().isEmpty());
+        var resources = new LinkedHashMap<UUID, MinecraftShulkerAction.Resource>();
+        resources.put(workspace.inventoryAccount().ownerId(), box);
+        assertFalse(MinecraftStorageAutomation.finishResolvedRecovery(resources, workspace,
+                () -> { throw new AssertionError("仍需回收"); }));
+        assertTrue(action.observeMissingDrop(false));
+        assertTrue(box.dropLost);
+        var record = anomalies.list().getFirst();
+        assertEquals("DANGER", record.severity());
+        assertEquals("3, 64, 2", record.location());
+        workspace.recordWithdrawn("minecraft:stone", 3);
+        assertTrue(MinecraftStorageAutomation.finishResolvedRecovery(resources, workspace, () -> {
+            assertTrue(resources.isEmpty());
+            assertEquals(Map.of("minecraft:stone", 3), workspace.managedItems());
+            workspace.consumeDeposit("managed", workspace.managedItems(), Map.of());
+        }));
+        assertFalse(workspace.hasManagedItems());
     }
 
     @Test

@@ -12,8 +12,15 @@ public record TaskAnomalyRecord(
         String location,
         String dimension,
         String reason,
-        Instant occurredAt
+        Instant occurredAt,
+        String severity,
+        int occurrences
 ) {
+    public TaskAnomalyRecord(UUID id, UUID taskId, String taskName, UUID runId, String location,
+            String dimension, String reason, Instant occurredAt) {
+        this(id, taskId, taskName, runId, location, dimension, reason, occurredAt, "WARNING", 1);
+    }
+
     public TaskAnomalyRecord {
         id = Objects.requireNonNull(id, "id");
         taskName = taskName == null || taskName.isBlank() ? "任务" : taskName.trim();

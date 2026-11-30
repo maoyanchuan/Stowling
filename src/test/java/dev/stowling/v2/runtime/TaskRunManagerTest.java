@@ -408,6 +408,77 @@ class TaskRunManagerTest {
     }
 
     @Test
+    void automaticFollowUpSkipsCoolingTaskAndNaturalRetryKeepsFailureCount() {
+        UUID point = UUID.randomUUID();
+        var repeat = task("Repeat", TaskPriority.BACKGROUND, true, step(point));
+        var source = task(TaskStep.createTask(UUID.randomUUID(), Map.of(
+                ConfigValidator.TASK_REF, "task:" + repeat.id(),
+                ConfigValidator.CREATE_AFTER_SUCCESS, "true")));
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point),
+                List.of(repeat, source)).withErrorSkipCooldownEnabled(true);
+        var navigation = new RecordingNavigation(NavigationStatus.FAILED, NavigationStatus.FAILED,
+                NavigationStatus.FAILED);
+        var clock = new MutableClock();
+        var manager = new TaskRunManager(navigation, TaskModuleRuntimeRegistry.unavailablePorts(navigation),
+                dev.stowling.automation.WorldObservation::disconnected, clock);
+        manager.refreshTriggers(config);
+        manager.startOnce(repeat, config);
+        manager.tick();
+        manager.tick();
+        manager.startOnce(source, config);
+        manager.tick();
+        assertTrue(manager.queued().isEmpty());
+        assertFalse(manager.busy());
+        assertEquals(1, manager.runs().stream().filter(run -> run.taskId().equals(repeat.id())).count());
+
+        clock.advance(Duration.ofSeconds(60));
+        manager.start(repeat, config, null); // Expired cooldown still remembers the first failure.
+        manager.tick();
+        manager.tick();
+        assertEquals(180, manager.failureCooldowns().getFirst().cooldownSeconds());
+        clock.advance(Duration.ofSeconds(180));
+        for (int tick = 0; tick < 3602; tick++) manager.tick();
+        assertEquals(300, manager.failureCooldowns().getFirst().cooldownSeconds());
+        manager.refreshTriggers(config.withErrorSkipCooldownEnabled(false));
+        assertTrue(manager.failureCooldowns().isEmpty());
+        assertTrue(manager.queued().isEmpty());
+    }
+
+    @Test
+    void failureRetryUsesItsOwnCooldownAndManualStartsOverrideTheDelayedRepeat() {
+        UUID point = UUID.randomUUID();
+        var repeat = task("Repeat", TaskPriority.BACKGROUND, true, step(point));
+        var manager = new TaskRunManager(new RecordingNavigation());
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), List.of(repeat))
+                .withErrorSkipCooldownEnabled(true);
+        manager.refreshTriggers(config);
+        manager.start(repeat, config, null);
+        manager.tick();
+        manager.tick();
+        assertEquals(60, manager.failureCooldowns().getFirst().cooldownSeconds());
+        assertEquals("DANGER", manager.anomalies().getFirst().severity());
+        assertFalse(manager.busy());
+        assertEquals(1, manager.queued().size());
+        assertEquals("报错冷却中，等待下次重试", manager.queued().getFirst().message());
+        manager.clearFailureCooldown(repeat.id());
+        manager.tick();
+        assertTrue(manager.busy());
+        manager.tick();
+        assertEquals(1, manager.failureCooldowns().getFirst().consecutiveFailures());
+        manager.clearAllFailureCooldowns();
+        manager.tick();
+        manager.tick();
+        assertEquals(1, manager.failureCooldowns().getFirst().consecutiveFailures());
+        var manual = manager.startOnce(repeat, config);
+        assertEquals(TaskRunState.RUNNING, manual.state());
+        assertTrue(manager.failureCooldowns().isEmpty());
+        assertFalse(manual.repeating());
+        manager.tick();
+        manager.tick();
+        assertTrue(manager.queued().isEmpty());
+    }
+
+    @Test
     void failsTheRunWhenNavigationFails() {
         UUID coordinateId = UUID.randomUUID();
         TaskRunManager manager = new TaskRunManager(
@@ -420,6 +491,8 @@ class TaskRunManagerTest {
 
         assertEquals(TaskRunState.FAILED, manager.runs().getFirst().state());
         assertEquals(0, manager.runs().getFirst().completedSteps());
+        assertTrue(manager.failureCooldowns().isEmpty());
+        assertTrue(manager.anomalies().isEmpty());
     }
 
     @Test

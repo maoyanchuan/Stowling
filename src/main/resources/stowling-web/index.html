@@ -78,6 +78,18 @@
                 <div id="dashboard-errors" class="config-errors" role="alert"></div>
             </section>
 
+            <section class="panel wide" aria-labelledby="cooldown-title">
+                <div class="panel-heading">
+                    <div class="dashboard-section-title">
+                        <h2 id="cooldown-title">报错冷却中</h2>
+                        <span id="cooldown-count" class="count-label">0</span>
+                    </div>
+                    <button id="clear-all-cooldowns" class="text-link dashboard-clear-button"
+                            type="button" hidden>全部取消冷却</button>
+                </div>
+                <ol id="dashboard-cooldowns" class="dashboard-list activity-list" aria-label="报错冷却中"></ol>
+            </section>
+
             <section class="panel wide" aria-labelledby="anomaly-status-title">
                 <div class="panel-heading">
                     <div class="dashboard-section-title">

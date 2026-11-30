@@ -67,6 +67,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         ItemStack expected;
         boolean placed;
         boolean broken;
+        boolean dropLost;
         int inventoryBefore;
         BlockPosition dropPosition;
         int dropEntityId = -1;
@@ -82,6 +83,9 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     private final TaskExecutionContext context;
     private final Resource resource;
     private final boolean place;
+    private static final int MISSING_DROP_TICKS = 80;
+    private static final String LOST_DROP_REASON = "已挖掉的潜影盒掉落物已消失（可能被其他玩家拾取）";
+    private int missingDropTicks;
     private int phase;
     private int ticks;
     private int swapSlot = -1;
@@ -343,6 +347,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         String acquired = resource.receipt.acquiredKey(inventoryCounts(), compatibleInventoryKeys())
                 .orElse(null);
         if (acquired != null) {
+            missingDropTicks = 0;
             context.navigation().cancel();
             resource.expected = minecraft.player.getInventory().getNonEquipmentItems().stream()
                     .filter(stack -> !stack.isEmpty()
@@ -369,6 +374,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                 .min(Comparator.comparingDouble(entity -> entity.distanceToSqr(
                         resource.position.x() + 0.5, resource.position.y() + 0.5,
                         resource.position.z() + 0.5))).orElse(null);
+        if (observeMissingDrop(drop != null)) return fail(LOST_DROP_REASON);
         if (drop != null) {
             resource.receipt.trackDrop(drop.getUUID());
             resource.dropEntityId = drop.getId();
@@ -411,6 +417,19 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         }
         phase = 5;
         return waitFor("等待拾取并核对潜影盒内容");
+    }
+
+    boolean observeMissingDrop(boolean dropVisible) {
+        if (!context.workspace().errorSkipCooldownEnabled() || !resource.broken
+                || !resource.receipt.begun() || dropVisible) {
+            missingDropTicks = 0;
+            return false;
+        }
+        if (++missingDropTicks < MISSING_DROP_TICKS) return false;
+        resource.dropLost = true;
+        context.workspace().recordAnomaly(resource.position, "潜影盒回收",
+                LOST_DROP_REASON + "，已跳过本次回收", "DANGER");
+        return true;
     }
 
     private BlockPosition pickupFeet(BlockPosition drop) {

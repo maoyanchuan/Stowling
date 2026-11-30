@@ -725,6 +725,53 @@ class TaskInterruptionLifecycleTest {
     }
 
     @Test
+    void experimentalCleanupFailureReleasesTemporaryOwnerAndRunsNextTask() {
+        var navigation = new RecordingNavigation();
+        var registry = registry(navigation);
+        var released = new ArrayList<UUID>();
+        registry.setStorageAutomation(new dev.stowling.v2.runtime.modules.StorageAutomationPort() {
+            @Override
+            public boolean hasTemporaryResources(UUID owner) {
+                return released.isEmpty();
+            }
+            @Override
+            public void releaseTemporaryResources(UUID owner) {
+                released.add(owner);
+            }
+            @Override
+            public TaskModuleExecutor cleanup(TaskExecutionContext context) {
+                throw new IllegalStateException("cleanup unavailable");
+            }
+            @Override
+            public TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
+                    Map<String, Integer> items) {
+                throw new AssertionError("unused");
+            }
+        });
+        var manager = new TaskRunManager(navigation, registry);
+        var background = task("Background", TaskPriority.BACKGROUND, TaskInterruptionMode.NONE,
+                actionStep(ADD_MANAGED), actionStep(SLOW));
+        var next = task("Urgent", TaskPriority.URGENT, TaskInterruptionMode.NONE, actionStep(NOOP));
+        var config = config(List.of(), List.of(background, next)).withErrorSkipCooldownEnabled(true);
+        manager.refreshTriggers(config);
+        var run = manager.start(background, config, null);
+        manager.tick();
+        var urgent = manager.start(next, config, null);
+        for (int tick = 0; tick < 8; tick++) manager.tick();
+        assertEquals(List.of(run.runId()), released);
+        assertEquals(TaskRunState.FAILED, runState(manager, run.runId()));
+        assertEquals(TaskRunState.SUCCEEDED, runState(manager, urgent.runId()));
+        assertEquals(1, manager.anomalies().size());
+        var error = manager.anomalies().getFirst();
+        assertEquals("DANGER", error.severity());
+        assertEquals("中断收尾", error.location());
+        assertTrue(error.reason().contains("cleanup unavailable"));
+        assertTrue(error.reason().contains("Urgent"));
+        assertTrue(error.reason().contains("请检查背包"));
+        assertEquals(error.reason(), manager.failureCooldowns().getFirst().lastReason());
+    }
+
+    @Test
     void cleanupFailureKeepsTheSlotAndDoesNotStartQueuedTask() {
         UUID cleanupPoint = UUID.randomUUID();
         UUID urgentPoint = UUID.randomUUID();
@@ -777,6 +824,8 @@ class TaskInterruptionLifecycleTest {
         );
         assertTrue(manager.status().orElseThrow().message().contains("原任务停止原因"));
         assertTrue(manager.status().orElseThrow().message().contains("Urgent"));
+        assertTrue(manager.anomalies().isEmpty());
+        assertTrue(manager.failureCooldowns().isEmpty());
     }
 
 

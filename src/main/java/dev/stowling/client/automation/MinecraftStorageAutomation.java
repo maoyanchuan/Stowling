@@ -683,6 +683,17 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         return EmptyBoxSupplyPlan.sources(sources, null, List.of());
     }
 
+    static boolean finishResolvedRecovery(Map<UUID, MinecraftShulkerAction.Resource> resources,
+            TaskRunWorkspace workspace, Runnable after) {
+        UUID owner = workspace.inventoryAccount().ownerId();
+        var resource = resources.get(owner);
+        if (resource != null && !resource.receipt.confirmed()
+                && !(workspace.errorSkipCooldownEnabled() && resource.dropLost)) return false;
+        resources.remove(owner);
+        after.run();
+        return true;
+    }
+
     private abstract class Session implements TaskModuleExecutor {
         final TaskExecutionContext context;
         final StorageAutomationSettings configuration;
@@ -743,6 +754,10 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     || context.workspace().cleanupPolicy().destinationRef() != null;
         }
 
+        TaskModuleResult completionResult() {
+            return TaskModuleResult.succeeded(completionMessage());
+        }
+
         String completionMessage() {
             return "储存操作完成";
         }
@@ -776,7 +791,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     current = steps.pollFirst();
                     if (current == null) {
                         closeContainerSession();
-                        terminal = TaskModuleResult.succeeded(completionMessage());
+                        terminal = completionResult();
                         return terminal;
                     }
                 }
@@ -796,6 +811,15 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     return TaskModuleResult.waiting("正在确认储存流程");
                 }
                 if (result.state() == TaskModuleState.FAILED) {
+                    if (this instanceof Cleanup cleanup && current.action instanceof MinecraftShulkerAction
+                            && context.workspace().errorSkipCooldownEnabled()
+                            && resources.get(owner()).dropLost) {
+                        cleanup.recoveryFailure = result;
+                        Runnable afterRecovery = current.after;
+                        current = null;
+                        afterRecovery.run();
+                        return TaskModuleResult.waiting("已跳过丢失的潜影盒，继续存回其余物品");
+                    }
                     if (current.failed != null && current.action.safeToStop()) {
                         Runnable failed = current.failed;
                         current = null;
@@ -1117,16 +1141,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 restoreIntakeStash(stash, after);
                 return;
             }
+            if (finishResolvedRecovery(resources, context.workspace(), after)) return;
             MinecraftShulkerAction.Resource resource = resources.get(owner());
-            if (resource == null) {
-                after.run();
-                return;
-            }
-            if (resource.receipt.confirmed()) {
-                resources.remove(owner());
-                after.run();
-                return;
-            }
             BlockPos position = position(resource.position);
             if (!resource.placed) {
                 if (minecraft.level.getBlockState(position).isAir()
@@ -4653,6 +4669,13 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     }
 
     private final class Cleanup extends Session {
+        private TaskModuleResult recoveryFailure;
+
+        @Override
+        TaskModuleResult completionResult() {
+            return recoveryFailure != null ? recoveryFailure : super.completionResult();
+        }
+
         private List<ContainerTarget> targets;
         private List<ContainerTarget> packedOverflowTargets = List.of();
         private final TaskCleanupRouting routing;

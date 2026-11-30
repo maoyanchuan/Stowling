@@ -1,6 +1,7 @@
 package dev.stowling.v2.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.DroppedItemObserverPort;
@@ -83,6 +84,41 @@ class TaskTriggerManagerTest {
         assertEquals(0, host.startCount);
 
         clock.set("2026-11-22T03:17:00Z");
+        manager.tick();
+        assertEquals(1, host.startCount);
+    }
+
+    @Test
+    void scheduledAndCacheEventsSkipCoolingTasksWithoutLosingTheNextSchedule() {
+        var task = task(UUID.randomUUID());
+        var host = new FakeHost();
+        host.online = true;
+        host.experiment = true;
+        var clock = new MutableClock("2026-11-21T19:59:59Z");
+        host.cooldown = new TaskFailureCooldownSnapshot(task.id(), task.name(), 1, 60, 52,
+                clock.instant().plusSeconds(52), "failed");
+        var schedule = new TaskSchedule(TaskSchedule.Mode.DAILY, "04:00", "Asia/Shanghai", null, null);
+        var trigger = TaskTriggerDefinition.scheduled(UUID.randomUUID(), "Daily", task.id(), schedule);
+        var manager = scheduledManager(task, trigger, clock, host);
+        manager.tick();
+        clock.set("2026-11-21T20:00:00Z");
+        manager.tick();
+        assertEquals(TaskTriggerState.COOLDOWN, manager.snapshots().getFirst().state());
+        assertEquals(Instant.parse("2026-11-22T20:00:00Z"), manager.snapshots().getFirst().nextAt());
+        assertEquals(0, host.startCount);
+
+        UUID region = UUID.randomUUID();
+        var cache = TaskTriggerDefinition.cacheUpdated(UUID.randomUUID(), "Cache", task.id(),
+                TaskPriority.NORMAL, 1, 0, region);
+        manager.refresh(config(task, cache, List.of(new RegionDefinition(region, "R", 0, 0, 0, 1, 1, 1))));
+        manager.cacheUpdated(region);
+        manager.tick();
+        assertEquals(TaskTriggerState.COOLDOWN, manager.snapshots().getFirst().state());
+        assertEquals(0, host.startCount);
+        host.cooldown = null;
+        manager.tick();
+        assertEquals(0, host.startCount);
+        manager.cacheUpdated(region);
         manager.tick();
         assertEquals(1, host.startCount);
     }
@@ -318,6 +354,42 @@ class TaskTriggerManagerTest {
         assertEquals(2, host.startCount);
     }
 
+    @Test
+    void reportsChangedTriggerErrorsAndBlocksOnlyWhileTheExperimentIsEnabled() {
+        var task = task(UUID.randomUUID());
+        var host = new FakeHost();
+        var food = new FakeFood(15);
+        var trigger = new TaskTriggerDefinition(UUID.randomUUID(), "Meal",
+                TaskTriggerType.FOOD_LEVEL_AT_OR_BELOW, task.id(), TaskPriority.URGENT,
+                1, 0, null, null, 18, null, null, null, "minecraft:bread");
+        var manager = new TaskTriggerManager(new FakeDroppedItems(), food, new NoopNavigation(), host);
+        manager.refresh(config(task, trigger));
+        manager.tick();
+        assertEquals(0, host.errors.size());
+        host.experiment = true;
+        manager.tick();
+        manager.tick();
+        assertEquals(1, host.errors.size());
+        food.status = new FoodStatus(false, 0, 0);
+        manager.tick();
+        assertEquals(2, host.errors.size());
+        food.status = new FoodStatus(true, 20, 0);
+        manager.tick();
+        food.status = new FoodStatus(true, 15, 0);
+        manager.tick();
+        assertEquals(3, host.errors.size());
+        host.protectedFood = "minecraft:bread";
+        host.cooldown = new TaskFailureCooldownSnapshot(task.id(), task.name(), 2, 180, 45,
+                Instant.now().plusSeconds(45), "failed");
+        manager.tick();
+        assertEquals(TaskTriggerState.COOLDOWN, manager.snapshots().getFirst().state());
+        assertTrue(manager.snapshots().getFirst().message().contains("剩余 45 秒，连续失败 2 次"));
+        assertEquals(0, host.startCount);
+        host.experiment = false;
+        manager.tick();
+        assertEquals(1, host.startCount);
+    }
+
     private static TaskDefinition task(UUID coordinateId) {
         return new TaskDefinition(
                 UUID.randomUUID(),
@@ -434,6 +506,25 @@ class TaskTriggerManagerTest {
     }
 
     private static final class FakeHost implements TaskTriggerManager.Host {
+        private boolean experiment;
+        private TaskFailureCooldownSnapshot cooldown;
+        private final List<String> errors = new java.util.ArrayList<>();
+
+        @Override
+        public boolean errorSkipCooldownEnabled() {
+            return experiment;
+        }
+
+        @Override
+        public java.util.Optional<TaskFailureCooldownSnapshot> failureCooldown(UUID id) {
+            return java.util.Optional.ofNullable(cooldown).filter(entry -> entry.taskId().equals(id));
+        }
+
+        @Override
+        public void recordTriggerAnomaly(UUID id, String name, String trigger, String reason) {
+            errors.add(reason);
+        }
+
         private int startCount;
         private boolean pending;
         private boolean online;

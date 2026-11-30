@@ -31,6 +31,16 @@ public final class TaskRunWorkspace {
     private String anomalyDimension = "";
     private java.time.Clock anomalyClock = java.time.Clock.systemUTC();
 
+    private boolean errorSkipCooldownEnabled;
+
+    public synchronized void configureErrorSkipCooldown(boolean enabled) {
+        errorSkipCooldownEnabled = enabled;
+    }
+
+    public synchronized boolean errorSkipCooldownEnabled() {
+        return errorSkipCooldownEnabled;
+    }
+
     /** Identifies an independent classification run, never a persisted execution switch. */
     public synchronized void configureClassificationTask(boolean classification) {
         classificationTask = classification;
@@ -70,9 +80,14 @@ public final class TaskRunWorkspace {
     }
 
     public synchronized void recordAnomaly(BlockPosition position, String stage, String reason) {
-        if (!classificationTask || anomalies == null) return;
+        recordAnomaly(position, stage, reason, "WARNING");
+    }
+
+    public synchronized void recordAnomaly(BlockPosition position, String stage, String reason,
+            String severity) {
+        if ((!classificationTask && !errorSkipCooldownEnabled) || anomalies == null) return;
         anomalies.record(anomalyTaskId, anomalyTaskName, anomalyRunId, position, anomalyDimension,
-                stage, reason, anomalyClock.instant());
+                stage, reason, anomalyClock.instant(), severity, errorSkipCooldownEnabled);
     }
 
     public synchronized void endClassificationDelivery() {

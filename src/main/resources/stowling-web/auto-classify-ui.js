@@ -90,6 +90,7 @@
         experimentsHeader: document.querySelector("#auto-experiments-toggle"),
         experimentsBody: document.querySelector("#auto-experiments-body"),
         experimentsSummary: document.querySelector("#auto-experiments-summary"),
+        namedLooseProtection: document.querySelector("#auto-named-loose-protection"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
         warehouseBody: document.querySelector("#robot-warehouse-body")
@@ -260,6 +261,7 @@
             draft.overflowDestinationRef, "请选择机器人仓库区域");
         Picker.group(elements.warehouse, undefined, "regions", false);
         elements.warehouseMixed.checked = draft.robotWarehouseMixedBoxes;
+        elements.namedLooseProtection.checked = draft.protectOnlyNamedLooseItems;
         const available = [...state.regularTasks, ...state.items]
             .filter(task => task.id !== draft.id)
             .map(task => ({id: "task:" + task.id, name: task.name}));
@@ -316,6 +318,7 @@
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
             overflowDestinationRef: elements.warehouse.value,
             robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
+            protectOnlyNamedLooseItems: elements.namedLooseProtection.checked,
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
@@ -459,9 +462,12 @@
         const kind = state.draft.kind;
         const pickup = kind === "PICKUP";
         const classification = kind === "CLASSIFICATION";
-        const showExperiments = phaseEnabled("experiments");
+        const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
         elements.experimentsRoot.hidden = !showExperiments;
         elements.experimentsRoot.inert = !showExperiments;
+        const namedLooseRow = elements.namedLooseProtection.closest("label");
+        namedLooseRow.hidden = !classification;
+        namedLooseRow.inert = !classification;
         const packing = elements.cacheEnabled.closest("section");
         packing.hidden = classification;
         packing.inert = classification;
@@ -541,9 +547,12 @@
                     : selected && state.dirty ? "未保存修改" : "已保存";
             const packingActive = !classification && (selected
                 ? elements.cacheEnabled.checked : Boolean(item.cachePolicy?.enabled));
-            row.experimentStatus.textContent = packingActive
+            const namedLooseActive = classification && (selected
+                ? elements.namedLooseProtection.checked : item.protectOnlyNamedLooseItems === true);
+            row.experimentStatus.textContent = namedLooseActive
+                ? "已启用实验性设置：仅保护改名的可堆叠散货（protectOnlyNamedLooseItems）" : packingActive
                 ? "已启用实验性设置：打包缓存（cachePolicy.enabled）" : "";
-            row.experimentStatus.hidden = !packingActive;
+            row.experimentStatus.hidden = !packingActive && !namedLooseActive;
         }
         const phaseStates = [
             ["collection", elements.collectHeader, elements.collectBody],
@@ -585,9 +594,16 @@
         }
         elements.followUpDelay.disabled = !elements.followUpEnabled.checked
             || !elements.followUp.value;
-        const packingActive = !classification && elements.cacheEnabled.checked;
-        elements.experimentsSummary.textContent = packingActive ? "已开启 1 项" : "未启用实验性设置";
-        elements.experimentsHeader.title = packingActive ? "打包缓存（cachePolicy.enabled）" : "";
+        const activeExperiments = [];
+        if (classification && elements.namedLooseProtection.checked) {
+            activeExperiments.push("仅保护改名的可堆叠散货（protectOnlyNamedLooseItems）");
+        }
+        if (!classification && elements.cacheEnabled.checked) {
+            activeExperiments.push("打包缓存（cachePolicy.enabled）");
+        }
+        elements.experimentsSummary.textContent = activeExperiments.length
+            ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";
+        elements.experimentsHeader.title = activeExperiments.join("；");
         selectView?.refresh(true);
     }
 
@@ -634,7 +650,7 @@
      */
     function phaseEnabled(phase) {
         if (phase === "experiments") {
-            return state.draft.kind !== "CLASSIFICATION" && window.StowlingTaskDebugMode?.enabled() === true;
+            return window.StowlingTaskDebugMode?.enabled() === true;
         }
         if (phase === "pickup") return elements.collectEnabled.checked;
         if (phase === "packing") return elements.cacheEnabled.checked;

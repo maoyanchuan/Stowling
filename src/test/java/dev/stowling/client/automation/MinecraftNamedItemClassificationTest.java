@@ -154,6 +154,36 @@ class MinecraftNamedItemClassificationTest {
                         Stream.of(pickaxe, loadedBox, emptyBox, namedStone), true));
     }
 
+    @Test
+    void namedLoadedBoxesSupplyLooseStockOnlyWhenIndependentClassificationOptsIn() {
+        var coalBox = named(box(List.of(new ItemStack(Items.COAL_ORE, 8))), "煤矿石");
+        var empty = named(box(List.of()), "盒子");
+        for (boolean independent : List.of(false, true)) {
+            for (boolean enabled : List.of(false, true)) {
+                var workspace = new TaskRunWorkspace();
+                workspace.configureClassificationTask(independent, enabled);
+                boolean active = workspace.protectOnlyNamedLooseItems();
+                assertEquals(independent && enabled, active);
+                assertEquals(active ? "minecraft:coal_ore" : ItemIdentity.NAMED_ITEM_CATEGORY,
+                        MinecraftStorageAutomation.reusableBoxCategory(coalBox, independent, active));
+                assertEquals(active ? "" : ItemIdentity.NAMED_ITEM_CATEGORY,
+                        MinecraftStorageAutomation.reusableBoxCategory(empty, independent, active));
+            }
+        }
+    }
+
+    @Test
+    void onlyNamedStackableLooseStockLosesItsClassificationEvenWithAnExactMarker() {
+        String namedStone = MinecraftItemIdentity.key(named(new ItemStack(Items.STONE), "样品"));
+        String tool = MinecraftItemIdentity.key(named(new ItemStack(Items.DIAMOND_PICKAXE), "工具"));
+        String loaded = MinecraftItemIdentity.key(named(box(List.of(new ItemStack(Items.STONE))), "箱"));
+        assertTrue(ItemIdentity.isNamedLooseSelector(namedStone));
+        assertTrue(ItemIdentity.isNamedLooseSelector(ItemIdentity.exact(namedStone)));
+        assertFalse(ItemIdentity.isNamedLooseSelector(ItemIdentity.exact(tool)));
+        assertFalse(ItemIdentity.isNamedLooseSelector(ItemIdentity.exact(loaded)));
+        assertFalse(ItemIdentity.isNamedLooseSelector("minecraft:stone"));
+    }
+
     private static ItemStack named(ItemStack stack, String name) {
         stack.set(DataComponents.CUSTOM_NAME, Component.literal(name));
         return stack;

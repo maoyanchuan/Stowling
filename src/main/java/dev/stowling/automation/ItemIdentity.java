@@ -30,6 +30,11 @@ public final class ItemIdentity {
         return base.equals("minecraft:shulker_box") || base.endsWith("_shulker_box");
     }
 
+    public static boolean isNamedLooseSelector(String selector) {
+        String key = selector.startsWith("=") ? selector.substring(1) : selector;
+        return !isBox(key) && NAMED_ITEM_CATEGORY.equals(classificationCategory(key, true));
+    }
+
     public static boolean isMixedBox(String key) {
         return isBox(key) && MIXED_BOX_CATEGORY.equals(category(key));
     }

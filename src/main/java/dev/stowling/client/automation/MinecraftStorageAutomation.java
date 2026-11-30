@@ -621,7 +621,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                         .findFirst().map(ItemStack::getMaxStackSize).orElse(64);
                 boolean boxSpace = policy.mode() != StorageMode.NORMAL
                         && containsFittingStorageBox(contents, key, size,
-                                context.workspace().classificationTask());
+                                context.workspace().classificationTask(),
+                                context.workspace().protectOnlyNamedLooseItems());
                 if (!ClassificationOverflowCapacity.hasSpace(policy, transferSlots(contents),
                         contents.size(), key, size, boxSpace)) full.add(category);
             }
@@ -630,16 +631,21 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     }
 
     private static boolean containsFittingStorageBox(List<ItemStack> contents, String key,
-            int stackSize, boolean independentClassification) {
+            int stackSize, boolean independentClassification, boolean protectOnlyNamedLoose) {
         return contents.stream().filter(MinecraftItemIdentity::isBox)
                 .filter(stack -> ItemIdentity.base(key).equals(
-                        reusableBoxCategory(stack, independentClassification)))
+                        reusableBoxCategory(stack, independentClassification, protectOnlyNamedLoose)))
                 .anyMatch(stack -> !ShulkerTransferPlanner.fitting(boxSlots(stack),
                         StoragePackingPlanner.BOX_SLOTS, Map.of(key, 1),
                         Map.of(key, stackSize)).isEmpty());
     }
 
-    private static String reusableBoxCategory(ItemStack stack, boolean independentClassification) {
+    static String reusableBoxCategory(ItemStack stack, boolean independentClassification,
+            boolean protectOnlyNamedLoose) {
+        if (independentClassification && protectOnlyNamedLoose && stack.has(DataComponents.CUSTOM_NAME)) {
+            // A drained named box is cargo of its own box type, never a donor for loose stock.
+            return insideCount(stack) == 0 ? "" : MinecraftItemIdentity.boxCategory(stack, true);
+        }
         return MinecraftItemIdentity.boxCategory(stack,
                 independentClassification && !stack.has(DataComponents.CUSTOM_NAME));
     }
@@ -737,7 +743,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         final String storageBoxCategory(ItemStack stack) {
-            return reusableBoxCategory(stack, context.workspace().classificationTask());
+            return reusableBoxCategory(stack, context.workspace().classificationTask(),
+                    context.workspace().protectOnlyNamedLooseItems());
         }
 
         final boolean isMixedClassificationBox(String key) {
@@ -3773,6 +3780,11 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         private void storeRemainder() {
+            if (context.workspace().protectOnlyNamedLooseItems()
+                    && box.has(DataComponents.CUSTOM_NAME) && insideCount(box) == 0) {
+                // Recovery already owns this box. Deliver it under its box type in the next selection.
+                return;
+            }
             if (isEmptyBox(box)) {
                 if (madeProgress && !singlePass) read(target, this::inspect);
                 return;
@@ -4003,8 +4015,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     storeOverflowBox(0);
                     return;
                 }
-                if (packingToTotalOverflow() && !box.has(DataComponents.CUSTOM_NAME)
-                        && !MinecraftItemIdentity.full(box)) {
+                if (packingToTotalOverflow() && !MinecraftItemIdentity.full(box)
+                        && (!box.has(DataComponents.CUSTOM_NAME)
+                                || context.workspace().protectOnlyNamedLooseItems() && insideCount(box) > 0)) {
                     Set<String> contents = MinecraftItemIdentity.contents(box)
                             .nonEmptyItemCopyStream().map(MinecraftItemIdentity::key)
                             .map(ItemIdentity::exact)
@@ -4483,7 +4496,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private boolean containsFittingBox(List<ItemStack> contents, String key, int stackSize) {
             return containsFittingStorageBox(contents, key, stackSize,
-                    !cleanupOnly && context.workspace().classificationTask());
+                    !cleanupOnly && context.workspace().classificationTask(),
+                    context.workspace().protectOnlyNamedLooseItems());
         }
 
         private boolean routesAsNamedBox(ItemStack stack) {

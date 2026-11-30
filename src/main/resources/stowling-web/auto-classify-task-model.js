@@ -68,6 +68,7 @@
             overflowEnabled: false,
             overflowDestinationRef: "",
             robotWarehouseMixedBoxes: true,
+            protectOnlyNamedLooseItems: false,
             remainderPolicy: remainderPolicy(DEFAULT_REMAINDER_POLICY, kind),
             cleanupDestinationRef: "",
             facilities: {},
@@ -110,6 +111,7 @@
             overflowEnabled: item?.overflowEnabled === true,
             overflowDestinationRef: String(item?.overflowDestinationRef || ""),
             robotWarehouseMixedBoxes: item?.robotWarehouseMixedBoxes !== false,
+            protectOnlyNamedLooseItems: item?.protectOnlyNamedLooseItems === true,
             remainderPolicy: remainderPolicy(item?.remainderPolicy, item?.kind),
             cleanupDestinationRef: item?.cleanupPolicy?.destinationRef === item?.cacheLocationRef
                 ? "" : String(item?.cleanupPolicy?.destinationRef || ""),
@@ -270,6 +272,9 @@
             overflowEnabled: draft.overflowEnabled === true,
             overflowDestinationRef: draft.overflowDestinationRef || "",
             robotWarehouseMixedBoxes: draft.robotWarehouseMixedBoxes !== false,
+            ...(draft.kind === "CLASSIFICATION" ? {
+                protectOnlyNamedLooseItems: draft.protectOnlyNamedLooseItems === true
+            } : {}),
             remainderPolicy: remainderPolicy(draft.remainderPolicy, draft.kind),
             cleanupPolicy: {...draft.facilities, destinationRef: draft.cleanupDestinationRef || null,
                 resumeMode: "RESTART"},

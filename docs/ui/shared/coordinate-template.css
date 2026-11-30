@@ -75,6 +75,76 @@
     font-size: 13px;
 }
 
+:where(#template-coordinates-panel) .coordinate-debug-mode {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-height: 38px;
+    color: var(--muted);
+    font-size: 13px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+:where(#template-coordinates-panel) .coordinate-debug-switch {
+    --settings-switch-width: 42px;
+    --settings-switch-height: 24px;
+}
+
+:where(#template-coordinates-panel) .category-experiment-status {
+    display: inline-flex;
+    align-items: center;
+    margin-top: 6px;
+    padding: 2px 6px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+:where(#template-coordinates-panel) .category-experiments {
+    position: relative;
+    display: grid;
+    gap: 0;
+    padding: 4px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--theme-subtle, var(--panel-solid));
+}
+
+:where(#template-coordinates-panel) .category-experiments-panel {
+    min-width: 0;
+    min-height: 0;
+}
+
+:where(#template-coordinates-panel) .category-experiments-panel .category-option-sub {
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+
+:where(#template-coordinates-panel) .category-debug-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+:where(#template-coordinates-panel) .category-debug-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 6px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
 :where(#template-coordinates-panel) .column-actions {
     display: flex;
     flex-wrap: wrap;
@@ -185,7 +255,7 @@
     font-size: 13px;
 }
 
-:where(#template-coordinates-panel) input,
+:where(#template-coordinates-panel) input:not([type="checkbox"]),
 :where(#template-coordinates-panel) select,
 :where(#template-coordinates-panel) textarea {
     width: 100%;
@@ -1523,7 +1593,9 @@
     :where(#template-coordinates-panel) .coordinate-folder-row,
     :where(#template-coordinates-panel) .coordinate-folder-count,
     :where(#template-coordinates-panel) .coordinate-folder-more,
-    :where(#template-coordinates-panel) .coordinate-item {
+    :where(#template-coordinates-panel) .coordinate-item,
+    :where(#template-coordinates-panel) .coordinate-debug-switch,
+    :where(#template-coordinates-panel) .coordinate-debug-switch::after {
         transition: none !important;
     }
 }

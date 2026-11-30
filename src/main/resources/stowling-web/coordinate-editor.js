@@ -124,6 +124,7 @@
     let scanEditor = null;
     const categoryExperiments = document.querySelector("#category-experiments");
     const categoryExperimentsToggle = document.querySelector("#category-experiments-toggle");
+    const categoryExperimentsSummary = document.querySelector("#category-experiments-summary");
     const categoryExperimentsPanel = document.querySelector("#category-experiments-panel");
     const perItemPackingEnabled = document.querySelector("#category-per-item-enabled");
     const categoryExperimentStatus = document.querySelector("#category-experiment-status");
@@ -611,6 +612,13 @@
         categoryExperiments.inert = !visible;
         categoryExperimentsToggle.setAttribute("aria-expanded",
             String(categoryExperimentsExpanded));
+        const active = perItemPackingEnabled.checked;
+        if (categoryExperimentsSummary) {
+            categoryExperimentsSummary.textContent = active
+                ? "已开启：按同种物品组数打包" : "未启用";
+        }
+        categoryExperimentsToggle.title = active
+            ? "按同种物品组数打包（classification-per-item-loose-packing）" : "";
         reveal(categoryExperimentsPanel, categoryExperimentsExpanded, animate && visible);
     }
 
@@ -2598,6 +2606,7 @@
     });
     document.addEventListener("stowling:task-debug-mode-changed", () => showCategoryExperiments());
     perItemPackingEnabled.addEventListener("change", () => {
+        showCategoryExperiments();
         updateCategoryOptionState(globalCategoryContext, false);
         for (const card of nodes.categoryBindings.children) {
             updateCategoryOptionState(bindingOptions.get(card), false);

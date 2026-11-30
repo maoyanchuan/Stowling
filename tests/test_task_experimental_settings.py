@@ -123,3 +123,31 @@ def test_runnable_template_places_experiments_last_with_an_independent_disclosur
     assert "checked" not in page.attrs["sample-experiment-option"]
     assert "hidden" in page.attrs["sample-experiment-active"]
     assert "sample-experiments" not in page.parents["sample-enabled"]
+
+
+def test_coordinate_page_and_template_debug_mode_markup_and_switch_css() -> None:
+    coord = markup(WEB / "coordinates.html")
+    assert coord.attrs["task-debug-mode"]["role"] == "switch"
+    assert "settings-switch" in (coord.attrs["task-debug-mode"].get("class") or "")
+    assert coord.order.index("category-bindings") < coord.order.index("category-experiments")
+    assert coord.order.index("category-experiments") < coord.order.index("delete-coordinate")
+    assert "hidden" in coord.attrs["category-experiments"]
+    assert "inert" in coord.attrs["category-experiments"]
+    assert coord.attrs["category-experiments-toggle"]["aria-expanded"] == "false"
+    assert coord.attrs["category-experiments-toggle"]["aria-controls"] == "category-experiments-panel"
+    assert "category-experiments-summary" in coord.attrs
+    assert "category-experiments-panel" in coord.parents["category-per-item-enabled"]
+
+    css = (WEB / "coordinate-editor.css").read_text(encoding="utf-8")
+    assert ':where(.coordinate-shell) input:not([type="checkbox"])' in css
+
+    template = markup(ROOT / "docs/ui/settings-standard.html")
+    assert template.attrs["coordinate-debug-mode"]["role"] == "switch"
+    assert template.order.index("category-bindings") < template.order.index("coordinate-experiments")
+    assert template.order.index("coordinate-experiments") < template.order.index("delete-coordinate")
+    assert "hidden" in template.attrs["coordinate-experiments"]
+    assert "inert" in template.attrs["coordinate-experiments"]
+    assert template.attrs["coordinate-experiments-toggle"]["aria-expanded"] == "false"
+    assert template.attrs["coordinate-experiments-toggle"]["aria-controls"] == "coordinate-experiments-panel"
+    assert "coordinate-experiments-panel" in template.parents["coordinate-experiment-option"]
+    assert "hidden" in template.attrs["coordinate-experiment-status"]

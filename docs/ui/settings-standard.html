@@ -2895,7 +2895,15 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                         <div>
                             <h2 id="editor-title">坐标编辑</h2>
                             <p id="editor-subtitle">编辑当前坐标的基本信息</p>
+                            <span id="coordinate-experiment-status" class="category-experiment-status"
+                                  role="status" hidden>已启用 · coordinate-experimental-example（坐标实验性选项示例）</span>
                         </div>
+                        <label class="coordinate-debug-mode" for="coordinate-debug-mode">
+                            <span>调试模式</span>
+                            <input id="coordinate-debug-mode"
+                                   class="coordinate-debug-switch cursor-interaction"
+                                   type="checkbox" role="switch">
+                        </label>
                     </div>
 
                     <div id="coordinate-kind-picker" class="coordinate-kind-picker editor-kind-picker"
@@ -3709,6 +3717,43 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                                         </div>
                                         <div id="category-bindings"></div>
                                     </div>
+                                    <section id="coordinate-experiments" class="category-experiments"
+                                             aria-label="实验性设置" hidden inert>
+                                        <button id="coordinate-experiments-toggle"
+                                                class="category-group-trigger category-option-row"
+                                                type="button" aria-expanded="false"
+                                                aria-controls="coordinate-experiments-panel">
+                                            <span class="category-option-label">
+                                                实验性设置
+                                                <small id="coordinate-experiments-summary"
+                                                       aria-live="polite">未启用</small>
+                                            </span>
+                                            <svg aria-hidden="true" width="18" height="18"
+                                                 viewBox="0 0 24 24" fill="none"
+                                                 stroke="currentColor" stroke-width="1.8">
+                                                <path d="m9 18 6-6-6-6"/>
+                                            </svg>
+                                        </button>
+                                        <div id="coordinate-experiments-panel"
+                                             class="category-experiments-panel" hidden inert>
+                                            <div class="category-option-sub">
+                                                <label class="category-option-label"
+                                                       for="coordinate-experiment-option">
+                                                    <span class="category-debug-title">
+                                                        <span>坐标实验性选项示例</span>
+                                                        <span class="category-debug-badge">调试选项</span>
+                                                    </span>
+                                                    <small>仅展示坐标页实验性设置的独立开关与展开交互。</small>
+                                                </label>
+                                                <label class="category-option-switch"
+                                                       for="coordinate-experiment-option">
+                                                    <input id="coordinate-experiment-option"
+                                                           type="checkbox" role="switch"
+                                                           aria-label="坐标实验性选项示例">
+                                                </label>
+                                            </div>
+                                        </div>
+                                    </section>
                                 </div>
                             </div>
                         </div>
@@ -3892,8 +3937,21 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             ui[key] = event.target.checked;
             renderUI();
             remember();
+            if (key === "debugMode") {
+                document.dispatchEvent(new CustomEvent("stowling:template-debug-mode-change", {
+                    detail: {enabled: ui.debugMode}
+                }));
+            }
         });
     }
+
+    document.addEventListener("stowling:template-debug-mode-change", (event) => {
+        const next = Boolean(event.detail?.enabled);
+        if (ui.debugMode === next) return;
+        ui.debugMode = next;
+        renderUI();
+        remember();
+    });
 
     /** @param {boolean} open @param {boolean} [focus] @param {boolean} [animate] @returns {void} */
     function setMenuOpen(open, focus = false, animate = true) {
@@ -4147,6 +4205,9 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
     const bindingOptions = new WeakMap();
     let standingEditor = null;
     let categoryScan = null;
+    let coordinateDebugMode = Boolean(document.getElementById("sample-debug-mode")?.checked);
+    let coordinateExperimentsExpanded = false;
+    let experimentResourceId = "";
     const nodes = {
         list: panel.querySelector("#coordinate-list"),
         add: panel.querySelector("#add-coordinate"),
@@ -4166,6 +4227,13 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
         content: panel.querySelector("#editor-content"),
         title: panel.querySelector("#editor-title"),
         subtitle: panel.querySelector("#editor-subtitle"),
+        debugMode: panel.querySelector("#coordinate-debug-mode"),
+        experimentStatus: panel.querySelector("#coordinate-experiment-status"),
+        experiments: panel.querySelector("#coordinate-experiments"),
+        experimentsToggle: panel.querySelector("#coordinate-experiments-toggle"),
+        experimentsSummary: panel.querySelector("#coordinate-experiments-summary"),
+        experimentsPanel: panel.querySelector("#coordinate-experiments-panel"),
+        experimentOption: panel.querySelector("#coordinate-experiment-option"),
         pointFields: Array.from(panel.querySelectorAll("[data-point-field]")),
         pointOptions: panel.querySelector("#point-options"),
         regionFields: panel.querySelector("#region-fields"),
@@ -4448,7 +4516,8 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             ignoredMarkerPositions: [],
             ignoreRepeatedBlocks: false,
             multiItemBindingsEnabled: false,
-            multiItemBindings: []
+            multiItemBindings: [],
+            experimentalExampleEnabled: false
         };
     }
 
@@ -4470,6 +4539,9 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
     function writeCategoryOptions(options, context = globalCategoryContext) {
         const values = {...defaultCategoryOptions(), ...options};
         context.values = values;
+        if (context === globalCategoryContext) {
+            nodes.experimentOption.checked = Boolean(values.experimentalExampleEnabled);
+        }
         const fields = context.fields;
         fields["scope-mode"].value = values.scopeMode;
         fields["recognition-mode"].value = values.recognitionMode;
@@ -4512,7 +4584,27 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             multiItemBindingsEnabled: fields["multi-bindings"].checked,
             multiItemBindings: Array.from(fields["rules-list"].children, readItemBinding),
             bulkStacks: fields["bulk-stacks"].valueAsNumber,
+            experimentalExampleEnabled: context === globalCategoryContext
+                ? nodes.experimentOption.checked : false
         };
+    }
+
+    /** @param {boolean} [animate] @returns {void} */
+    function showCoordinateExperiments(animate = false) {
+        nodes.debugMode.checked = coordinateDebugMode;
+        const isCategory = state.editorKind === "category-zone";
+        const visible = isCategory && coordinateDebugMode;
+        nodes.experiments.hidden = !visible;
+        nodes.experiments.inert = !visible;
+        nodes.experimentsToggle.setAttribute("aria-expanded",
+            String(coordinateExperimentsExpanded));
+        const active = isCategory && nodes.experimentOption.checked;
+        nodes.experimentsSummary.textContent = active
+            ? "已开启：坐标实验性选项示例" : "未启用";
+        nodes.experimentsToggle.title = active
+            ? "坐标实验性选项示例（coordinate-experimental-example）" : "";
+        nodes.experimentStatus.hidden = !active;
+        reveal(nodes.experimentsPanel, coordinateExperimentsExpanded, animate && visible);
     }
 
     /** @param {CategoryOptionsContext} context @param {boolean} animate @returns {void} */
@@ -5419,6 +5511,11 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             }
             categoryScan.load(coordinate.scanDraft);
         }
+        if (experimentResourceId !== coordinate.id) {
+            coordinateExperimentsExpanded = false;
+            experimentResourceId = coordinate.id;
+        }
+        showCoordinateExperiments();
         if (kind === "point") {
             nodes.x.value = String(coordinate.x ?? 0);
             nodes.y.value = String(coordinate.y ?? 64);
@@ -6404,15 +6501,37 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             const current = readCategoryOptions();
             writeCategoryOptions({...defaultCategoryOptions(), scopeMode: "selection",
                 storageMethod: current.storageMethod, bulkStacks: current.bulkStacks,
-                noCacheLocation: current.noCacheLocation});
+                noCacheLocation: current.noCacheLocation,
+                experimentalExampleEnabled: nodes.experimentOption.checked});
             renderCategoryBindings(bindings);
             updateCategoryOptionState(globalCategoryContext, false);
             for (const card of nodes.categoryBindings.children) {
                 updateCategoryOptionState(bindingOptions.get(card), false);
             }
+            showCoordinateExperiments();
         }
     });
     bindCategoryOptions(globalCategoryContext);
+    nodes.debugMode.addEventListener("change", () => {
+        coordinateDebugMode = nodes.debugMode.checked;
+        showCoordinateExperiments();
+        document.dispatchEvent(new CustomEvent("stowling:template-debug-mode-change", {
+            detail: {enabled: coordinateDebugMode}
+        }));
+    });
+    document.addEventListener("stowling:template-debug-mode-change", event => {
+        const next = Boolean(event.detail?.enabled);
+        if (coordinateDebugMode === next) return;
+        coordinateDebugMode = next;
+        showCoordinateExperiments();
+    });
+    nodes.experimentsToggle.addEventListener("click", () => {
+        coordinateExperimentsExpanded = !coordinateExperimentsExpanded;
+        showCoordinateExperiments(true);
+    });
+    nodes.experimentOption.addEventListener("change", () => {
+        showCoordinateExperiments();
+    });
     document.addEventListener("pointerdown", event => {
         if (kindMenuOpen && !nodes.kindWrap.contains(event.target)) setKindMenuOpen(false);
         if (categoryMenuOpen && !categoryMenuOpen.wrap.contains(event.target)) {

@@ -292,6 +292,61 @@ def test_selling_experiment_requires_debug_to_edit_but_allows_reading(template_p
     assert active.is_visible()
 
 
+def test_coordinate_template_debug_mode_matches_task_switch_and_syncs_across_tabs(
+    template_page: Any,
+) -> None:
+    page = template_page
+    task_debug = page.locator("#sample-debug-mode")
+    coord_debug = page.locator("#coordinate-debug-mode")
+    experiments = page.locator("#coordinate-experiments")
+    toggle = page.locator("#coordinate-experiments-toggle")
+    option = page.locator("#coordinate-experiment-option")
+    summary = page.locator("#coordinate-experiments-summary")
+    status = page.locator("#coordinate-experiment-status")
+
+    page.get_by_role("tab", name="坐标", exact=True).click()
+    assert not coord_debug.is_checked()
+    assert experiments.evaluate("node => node.hidden && node.inert")
+    assert status.is_hidden()
+    for theme in ("green", "gray"):
+        page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+        metrics = coord_debug.evaluate("""node => {
+            const box = node.getBoundingClientRect();
+            const style = getComputedStyle(node);
+            return {width: Math.round(box.width), height: Math.round(box.height),
+                borderTopWidth: style.borderTopWidth};
+        }""")
+        assert metrics == {"width": 42, "height": 24, "borderTopWidth": "0px"}
+
+    coord_debug.check()
+    assert experiments.is_visible()
+    assert toggle.get_attribute("aria-expanded") == "false"
+    assert summary.inner_text() == "未启用"
+    toggle.click()
+    assert option.is_visible()
+    assert not option.is_checked()
+    option.check()
+    assert summary.inner_text() == "已开启：坐标实验性选项示例"
+    assert status.is_visible()
+    assert "coordinate-experimental-example" in status.inner_text()
+
+    page.get_by_role("tab", name="任务", exact=True).click()
+    assert task_debug.is_checked()
+    task_debug.uncheck()
+    page.get_by_role("tab", name="坐标", exact=True).click()
+    assert not coord_debug.is_checked()
+    assert experiments.evaluate("node => node.hidden && node.inert")
+    assert option.is_checked()
+    assert status.is_visible()
+
+    coord_debug.check()
+    assert experiments.is_visible()
+    assert toggle.get_attribute("aria-expanded") == "true"
+    page.locator('[data-coordinate-id="home"]').click()
+    assert experiments.evaluate("node => node.hidden && node.inert")
+    assert status.is_hidden()
+
+
 @pytest.mark.parametrize("theme", ["green", "gray"])
 @pytest.mark.parametrize("width, indent", [(390, 10), (1440, 20)])
 def test_maximum_sale_suboption_uses_shared_indent_and_keeps_controls_aligned(

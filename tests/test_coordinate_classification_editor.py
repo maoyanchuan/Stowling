@@ -92,14 +92,32 @@ def test_per_item_packing_saves_the_threshold_and_keeps_the_previous_storage_met
 
     experiments = page.locator("#category-experiments")
     experiment = page.locator("#category-per-item-enabled")
+    summary = page.locator("#category-experiments-summary")
     debug = page.locator("#task-debug-mode")
     assert experiments.is_hidden()
+    assert summary.text_content() == "未启用"
+    for theme in ("green", "gray"):
+        page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+        unchecked_style = debug.evaluate("""node => {
+            const box = node.getBoundingClientRect();
+            const style = getComputedStyle(node);
+            return {width: Math.round(box.width), height: Math.round(box.height),
+                borderTopWidth: style.borderTopWidth, bg: style.backgroundColor,
+                image: style.backgroundImage};
+        }""")
+        assert unchecked_style["width"] == 42
+        assert unchecked_style["height"] == 24
+        assert unchecked_style["borderTopWidth"] == "0px"
+        assert "radial-gradient" in unchecked_style["image"]
     debug.check()
+    checked_bg = debug.evaluate("node => getComputedStyle(node).backgroundColor")
+    assert checked_bg != unchecked_style["bg"]
     assert experiments.is_visible()
     assert experiment.is_hidden()
     page.locator("#category-experiments-toggle").click()
     assert not experiment.is_checked()
     experiment.check()
+    assert summary.inner_text() == "已开启：按同种物品组数打包"
     debug.uncheck()
     assert experiments.is_hidden()
     assert experiment.is_checked()

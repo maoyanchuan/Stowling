@@ -178,6 +178,7 @@
 }
 
 #stowling-settings-standard .sample-switch,
+[data-settings-template] .coordinate-debug-switch,
 [data-settings-template] .category-option-switch input {
     appearance: none;
     flex: 0 0 auto;
@@ -195,6 +196,7 @@
 }
 
 #stowling-settings-standard .sample-switch::after,
+[data-settings-template] .coordinate-debug-switch::after,
 [data-settings-template] .category-option-switch input::after {
     content: "";
     position: absolute;
@@ -209,11 +211,13 @@
 }
 
 #stowling-settings-standard .sample-switch:checked,
+[data-settings-template] .coordinate-debug-switch:checked,
 [data-settings-template] .category-option-switch input:checked {
     background: var(--theme-switch-on, #91989c);
 }
 
 #stowling-settings-standard .sample-switch:checked::after,
+[data-settings-template] .coordinate-debug-switch:checked::after,
 [data-settings-template] .category-option-switch input:checked::after {
     transform: translateX(calc(var(--settings-switch-width) - var(--settings-switch-height)));
 }

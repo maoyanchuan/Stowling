@@ -5,7 +5,6 @@
     const Auto = window.StowlingAutoClassifyTaskModel;
     const Autosave = window.StowlingTaskAutosave;
     const Picker = window.StowlingResourcePicker;
-    const recoveryStandingLabel = "回收潜影盒时按实际脚部高度确认站位（shulker-recovery-standing-range）";
     const endpoint = "/v1/auto-classify-tasks";
     const cleanup = window.StowlingTaskCleanupSettings.create(
         document.querySelector("#auto-cleanup-settings"),
@@ -91,7 +90,6 @@
         experimentsHeader: document.querySelector("#auto-experiments-toggle"),
         experimentsBody: document.querySelector("#auto-experiments-body"),
         experimentsSummary: document.querySelector("#auto-experiments-summary"),
-        recoveryStanding: document.querySelector("#auto-shulker-recovery-standing-range"),
         errorSkipCooldown: document.querySelector("#auto-error-skip-cooldown"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
@@ -263,7 +261,6 @@
             draft.overflowDestinationRef, "请选择机器人仓库区域");
         Picker.group(elements.warehouse, undefined, "regions", false);
         elements.warehouseMixed.checked = draft.robotWarehouseMixedBoxes;
-        elements.recoveryStanding.checked = draft.shulkerRecoveryStandingRangeEnabled === true;
         elements.errorSkipCooldown.checked = draft.errorSkipCooldownEnabled === true;
         const available = [...state.regularTasks, ...state.items]
             .filter(task => task.id !== draft.id)
@@ -321,7 +318,6 @@
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
             overflowDestinationRef: elements.warehouse.value,
             robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
-            ...(kind === "CLASSIFICATION" ? {shulkerRecoveryStandingRangeEnabled: elements.recoveryStanding.checked} : {}),
             errorSkipCooldownEnabled: elements.errorSkipCooldown.checked,
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
@@ -469,9 +465,6 @@
         const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
         elements.experimentsRoot.hidden = !showExperiments;
         elements.experimentsRoot.inert = !showExperiments;
-        const recoveryStandingRow = elements.recoveryStanding.closest("label");
-        recoveryStandingRow.hidden = !classification;
-        recoveryStandingRow.inert = !classification;
         const packing = elements.cacheEnabled.closest("section");
         packing.hidden = classification;
         packing.inert = classification;
@@ -560,10 +553,6 @@
             if (cooldownActive) {
                 activeLabels.push("报错跳过本次与阶梯冷却（task-error-skip-cooldown）");
             }
-            if (classification && (selected ? elements.recoveryStanding.checked
-                    : item.shulkerRecoveryStandingRangeEnabled === true)) {
-                activeLabels.push(recoveryStandingLabel);
-            }
             row.experimentStatus.textContent = activeLabels.length
                 ? "已启用实验性设置：" + activeLabels.join("、") : "";
             row.experimentStatus.hidden = !activeLabels.length;
@@ -614,9 +603,6 @@
         }
         if (elements.errorSkipCooldown.checked) {
             activeExperiments.push("报错跳过本次与阶梯冷却（task-error-skip-cooldown）");
-        }
-        if (classification && elements.recoveryStanding.checked) {
-            activeExperiments.push(recoveryStandingLabel);
         }
         elements.experimentsSummary.textContent = activeExperiments.length
             ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";

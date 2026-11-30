@@ -19,7 +19,6 @@ import java.util.UUID;
 
 public final class TaskRunWorkspace {
     private boolean classificationTask;
-    private boolean shulkerRecoveryStandingRangeEnabled;
     private boolean classificationDeliveryActive;
 
     private Set<String> classificationDemand = Set.of();
@@ -67,16 +66,7 @@ public final class TaskRunWorkspace {
 
     /** Identifies an independent classification run, never a persisted execution switch. */
     public synchronized void configureClassificationTask(boolean classification) {
-        configureClassificationTask(classification, false);
-    }
-
-    public synchronized void configureClassificationTask(boolean classification, boolean recoveryStandingRange) {
         classificationTask = classification;
-        shulkerRecoveryStandingRangeEnabled = classification && recoveryStandingRange;
-    }
-
-    public synchronized boolean shulkerRecoveryStandingRangeEnabled() {
-        return shulkerRecoveryStandingRangeEnabled;
     }
 
     public synchronized boolean isEmptyBox(String key) {

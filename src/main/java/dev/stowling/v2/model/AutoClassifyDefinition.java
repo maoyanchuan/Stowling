@@ -28,8 +28,7 @@ public record AutoClassifyDefinition(
         Boolean followUpEnabled,
         ClassificationRemainderPolicy remainderPolicy,
         Boolean robotWarehouseMixedBoxes,
-        boolean errorSkipCooldownEnabled,
-        boolean shulkerRecoveryStandingRangeEnabled
+        boolean errorSkipCooldownEnabled
 ) {
 
     public AutoClassifyDefinition(
@@ -61,7 +60,7 @@ public record AutoClassifyDefinition(
                 classificationAreas, collectionPriority, overflowEnabled, cleanupPolicy,
                 unstackableRegionRef, overflowDestinationRef, cachePolicy, kind,
                 followUpTaskRef, detectionIntervalSeconds, followUpDelaySeconds, followUpEnabled,
-                remainderPolicy, robotWarehouseMixedBoxes, false, false);
+                remainderPolicy, robotWarehouseMixedBoxes, false);
     }
 
     public AutoClassifyDefinition(
@@ -122,21 +121,6 @@ public record AutoClassifyDefinition(
                 collectionPriority, overflowEnabled, cleanupPolicy, unstackableRegionRef,
                 overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
                 detectionIntervalSeconds, followUpDelaySeconds, followUpEnabled, null);
-    }
-
-    public AutoClassifyDefinition(UUID id, String name, boolean enabled,
-            boolean collectionEnabled, boolean classificationEnabled, String detectionCoordinateRef,
-            Integer pickupRadius, String cacheLocationRef, List<AutoClassifyAreaDefinition> areas,
-            TaskPriority priority, boolean overflowEnabled, TaskCleanupPolicy cleanupPolicy,
-            String unstackableRegionRef, String overflowDestinationRef, CacheIntakePolicy cachePolicy,
-            Kind kind, String followUpTaskRef, Integer detectionIntervalSeconds,
-            Integer followUpDelaySeconds, Boolean followUpEnabled, ClassificationRemainderPolicy remainderPolicy,
-            Boolean robotWarehouseMixedBoxes, boolean errorSkipCooldownEnabled) {
-        this(id, name, enabled, collectionEnabled, classificationEnabled, detectionCoordinateRef,
-                pickupRadius, cacheLocationRef, areas, priority, overflowEnabled, cleanupPolicy,
-                unstackableRegionRef, overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
-                detectionIntervalSeconds, followUpDelaySeconds, followUpEnabled, remainderPolicy,
-                robotWarehouseMixedBoxes, errorSkipCooldownEnabled, false);
     }
 
     public enum Kind {
@@ -278,7 +262,6 @@ public record AutoClassifyDefinition(
         robotWarehouseMixedBoxes = robotWarehouseMixedBoxes == null
                 || robotWarehouseMixedBoxes;
         kind = kind == null ? Kind.COMBINED : kind;
-        shulkerRecoveryStandingRangeEnabled &= kind == Kind.CLASSIFICATION;
         remainderPolicy = remainderPolicy == null
                 ? ClassificationRemainderPolicy.DEFAULT : remainderPolicy;
         if (kind != Kind.COMBINED) {

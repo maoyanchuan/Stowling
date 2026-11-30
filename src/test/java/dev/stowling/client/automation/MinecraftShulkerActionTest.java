@@ -184,12 +184,11 @@ class MinecraftShulkerActionTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"true,true,true", "true,false,false", "false,true,false"})
-    void recoveryUsesTheSameChestTopRangeForApproachAndMining(boolean classification,
-            boolean enabled, boolean acceptsChestTop) {
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void recoveryAcceptsChestTopForApproachAndMiningOnlyInIndependentClassification(boolean classification) {
         var site = new BlockPosition(219, -24, -21);
         var workspace = new TaskRunWorkspace();
-        workspace.configureClassificationTask(classification, enabled);
+        workspace.configureClassificationTask(classification);
         var navigation = new NavigationPort() {
             public NavigationStatus start(BlockPosition pos) { throw new AssertionError(); }
             public NavigationStatus status(BlockPosition pos) { throw new AssertionError(); }
@@ -220,9 +219,9 @@ class MinecraftShulkerActionTest {
                 Map.of(), Map.of(), Map.of(), workspace);
         var resource = new MinecraftShulkerAction.Resource(site, new ItemStack(Items.SHULKER_BOX));
         var recovery = new MinecraftShulkerAction(null, context, resource, false);
-        assertEquals(acceptsChestTop ? NavigationStatus.ARRIVED : NavigationStatus.NAVIGATING,
+        assertEquals(classification ? NavigationStatus.ARRIVED : NavigationStatus.NAVIGATING,
                 recovery.startRecoveryApproach());
-        assertEquals(acceptsChestTop, recovery.withinMiningRange());
+        assertEquals(classification, recovery.withinMiningRange());
     }
 
     @Test

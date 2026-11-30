@@ -255,12 +255,12 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
 
     NavigationStatus startRecoveryApproach() {
         return context.navigation().startInteraction(resource.position, miningArea(resource.position),
-                true, context.workspace().shulkerRecoveryStandingRangeEnabled());
+                true, context.workspace().classificationTask());
     }
 
     boolean withinMiningRange() {
         return context.navigation().isWithinInteractionRange(resource.position, miningArea(resource.position),
-                true, context.workspace().shulkerRecoveryStandingRangeEnabled());
+                true, context.workspace().classificationTask());
     }
 
     private TaskModuleResult prepareHand(BlockPos position) {

@@ -1586,8 +1586,7 @@ public final class TaskRunManager {
         workspace.setDiagnostics(diagnostics);
         PreparedRun prepared = queued.prepared;
         workspace.configureClassificationTask(prepared.taskSettings != null
-                && prepared.taskSettings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION,
-                prepared.taskSettings != null && prepared.taskSettings.shulkerRecoveryStandingRangeEnabled());
+                && prepared.taskSettings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION);
         workspace.configureAnomalies(anomalies, running.taskId(), running.taskName(),
                 running.runId(), "", clock);
         diagnostics.captureContext(running.runId(), new TaskDiagnosticContext(clock.instant(),

@@ -51,6 +51,7 @@ class ConfigStoreTest {
         for (String legacy : List.of("true", "false", "null")) {
             var definition = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
             definition.add("protectOnlyNamedLooseItems", JsonParser.parseString(legacy));
+            definition.add("shulkerRecoveryStandingRangeEnabled", JsonParser.parseString(legacy));
             definition.add("namedUnstackablesEnabled", JsonParser.parseString(legacy));
             definition.add("avoidEntitiesOnShulkerPlacement", JsonParser.parseString(legacy));
             Files.writeString(path, json.toString());
@@ -58,6 +59,7 @@ class ConfigStoreTest {
             assertEquals(baseline, loaded.config());
             store.save(loaded.revision(), loaded.config());
             assertFalse(Files.readString(path).contains("protectOnlyNamedLooseItems"));
+            assertFalse(Files.readString(path).contains("shulkerRecoveryStandingRangeEnabled"));
             assertFalse(Files.readString(path).contains("namedUnstackablesEnabled"));
             assertFalse(Files.readString(path).contains("avoidEntitiesOnShulkerPlacement"));
         }

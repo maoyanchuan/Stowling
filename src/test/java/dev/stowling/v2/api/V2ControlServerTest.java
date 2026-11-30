@@ -322,6 +322,7 @@ class V2ControlServerTest {
             assertFalse(item.has("foodPauseResumeEnabled"));
             assertFalse(item.has("continuousContainerAccessEnabled"));
             assertFalse(item.has("standingRangeEnabled"));
+            assertFalse(item.has("shulkerRecoveryStandingRangeEnabled"));
             assertFalse(item.has("tightContainerApproachEnabled"));
             assertFalse(item.has("mixedLooseRefillEnabled"));
             assertFalse(item.has("namedUnstackablesEnabled"));
@@ -329,17 +330,12 @@ class V2ControlServerTest {
             assertFalse(item.has("protectOnlyNamedLooseItems"));
             var patch = new JsonObject();
             patch.add("revision", object(saved).get("revision"));
-            assertFalse(item.get("shulkerRecoveryStandingRangeEnabled").getAsBoolean());
-            patch.addProperty("shulkerRecoveryStandingRangeEnabled", true);
             patch.addProperty("name", "Renamed classification");
             patch.add("cacheLocationRef", item.get("cacheLocationRef"));
             patch.add("classificationAreas", item.get("classificationAreas"));
             String taskPath = "/v1/auto-classify-tasks/" + item.get("id").getAsString();
             var updated = fixture.send(taskPath, "PUT", patch.toString(), true);
             assertEquals(200, updated.statusCode());
-            assertTrue(object(updated).getAsJsonObject("item").get("shulkerRecoveryStandingRangeEnabled").getAsBoolean());
-            assertTrue(new ConfigStore(file).read().config().autoClassifyTasks().getFirst()
-                    .shulkerRecoveryStandingRangeEnabled());
             assertFalse(object(updated).getAsJsonObject("item").has("protectOnlyNamedLooseItems"));
             assertFalse(object(updated).getAsJsonObject("item")
                     .has("continuousContainerAccessEnabled"));
@@ -349,7 +345,8 @@ class V2ControlServerTest {
                     .has("mixedLooseRefillEnabled"));
             for (boolean retired : List.of(false, true)) {
                 for (String field : List.of("continuousContainerAccessEnabled",
-                        "standingRangeEnabled", "tightContainerApproachEnabled",
+                        "standingRangeEnabled", "shulkerRecoveryStandingRangeEnabled",
+                        "tightContainerApproachEnabled",
                         "mixedLooseRefillEnabled", "namedUnstackablesEnabled",
                         "avoidEntitiesOnShulkerPlacement", "protectOnlyNamedLooseItems")) {
                     task.addProperty(field, retired);

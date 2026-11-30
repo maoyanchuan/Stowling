@@ -4773,13 +4773,14 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
         var hazards = MinecraftPickupSafety.hazards(minecraft.player, new AABB(minX, minY, minZ,
                 maxX + 1.0, maxY + 2.0, maxZ + 1.0).inflate(3));
+        boolean avoidEntities = context.workspace().avoidEntitiesOnShulkerPlacement();
         for (int x = minX; x <= maxX; x++) {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
                     BlockPosition candidate = new BlockPosition(x, y, z);
                     if (!reserved(context, candidate)
                             && MinecraftPickupSafety.safePackingSite(candidate, hazards)
-                            && MinecraftShulkerAction.validSite(minecraft, position(candidate))) {
+                            && MinecraftShulkerAction.validSite(minecraft, position(candidate), avoidEntities)) {
                         candidates.add(candidate);
                     }
                 }
@@ -4790,7 +4791,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             if (!reserved(context, fallback)
                     && MinecraftPickupSafety.safePackingSite(fallback,
                             MinecraftPickupSafety.hazards(minecraft.player, fallback))
-                    && MinecraftShulkerAction.validSite(minecraft, position(fallback))) {
+                    && MinecraftShulkerAction.validSite(minecraft, position(fallback), avoidEntities)) {
                 return fallback;
             }
         }
@@ -4799,7 +4800,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 .orElseThrow(() -> new IllegalStateException("附近没有可用打包位置，请指定单片打包区域"
                         + "；目标=" + target.position() + "；打包区域=" + allowed
                         + "。需要避开掉落物拾取范围，留出放盒和开盖空间，"
-                        + "且下方为不可右键交互的坚固方块"));
+                        + "且下方为不可右键交互的坚固方块"
+                        + (avoidEntities ? "。放盒和开盖空间还须避开展示框、画、盔甲架及其他活体" : "")));
     }
 
     private boolean reserved(TaskExecutionContext context, BlockPosition position) {

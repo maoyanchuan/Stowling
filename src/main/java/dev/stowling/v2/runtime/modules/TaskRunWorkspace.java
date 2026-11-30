@@ -19,6 +19,7 @@ import java.util.UUID;
 
 public final class TaskRunWorkspace {
     private boolean classificationTask;
+    private boolean avoidEntitiesOnShulkerPlacement;
     private boolean classificationDeliveryActive;
 
     private Set<String> classificationDemand = Set.of();
@@ -33,7 +34,16 @@ public final class TaskRunWorkspace {
 
     /** Identifies an independent classification run, never a persisted execution switch. */
     public synchronized void configureClassificationTask(boolean classification) {
+        configureClassificationTask(classification, false);
+    }
+
+    public synchronized void configureClassificationTask(boolean classification, boolean avoidEntities) {
         classificationTask = classification;
+        avoidEntitiesOnShulkerPlacement = classification && avoidEntities;
+    }
+
+    public synchronized boolean avoidEntitiesOnShulkerPlacement() {
+        return avoidEntitiesOnShulkerPlacement;
     }
 
     public synchronized boolean classificationTask() {

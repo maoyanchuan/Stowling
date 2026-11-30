@@ -22,6 +22,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.entity.decoration.painting.Painting;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
@@ -169,6 +173,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
 
     private TaskModuleResult approachPlacement(BlockPos site) {
         if (!clearPlacementSite(minecraft, site)) return blockedPlacement();
+        if (placementOccupied(site)) return occupiedPlacement(site);
         if (minecraft.gui.screen() != null) {
             minecraft.player.closeContainer();
             return waitFor("正在关闭界面");
@@ -214,8 +219,16 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     }
 
     private boolean canPlaceFromHere(BlockPos site) {
-        return validSite(minecraft, site)
+        return !minecraft.player.getBoundingBox().intersects(new AABB(site))
                 && minecraft.player.isWithinBlockInteractionRange(site.below(), 0.0D);
+    }
+
+    private boolean placementOccupied(BlockPos site) {
+        return context.workspace().avoidEntitiesOnShulkerPlacement() && hasPlacementObstacle(minecraft, site);
+    }
+
+    private TaskModuleResult occupiedPlacement(BlockPos site) {
+        return fail("实体占用了潜影盒放置或开盖空间，已停止放盒。放盒点=" + site.toShortString());
     }
 
     private TaskModuleResult blockedPlacement() {
@@ -263,6 +276,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         String key = MinecraftItemIdentity.key(resource.original);
         if (phase == 2) {
             if (!clearPlacementSite(minecraft, position)) return blockedPlacement();
+            if (placementOccupied(position)) return occupiedPlacement(position);
             if (!canPlaceFromHere(position)) {
                 restore();
                 phase = 0;
@@ -492,9 +506,26 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                 && minecraft.level.getBlockState(position).is(item.getBlock());
     }
 
-    static boolean validSite(Minecraft minecraft, BlockPos position) {
+    static boolean validSite(Minecraft minecraft, BlockPos position, boolean avoidEntities) {
         return minecraft.player != null && clearPlacementSite(minecraft, position)
-                && !minecraft.player.getBoundingBox().intersects(new AABB(position));
+                && !minecraft.player.getBoundingBox().intersects(new AABB(position))
+                && (!avoidEntities || !hasPlacementObstacle(minecraft, position));
+    }
+
+    private static boolean hasPlacementObstacle(Minecraft minecraft, BlockPos site) {
+        return !minecraft.level.getEntities(minecraft.player, openBoxBounds(site),
+                entity -> entity.isAlive() && !entity.isSpectator()
+                        && isPlacementObstacleType(entity.getClass())).isEmpty();
+    }
+
+    static AABB openBoxBounds(BlockPos site) {
+        // Placement clicks the upper face of the support, so the fully open lid extends upwards.
+        return new AABB(site).expandTowards(0, 0.5, 0);
+    }
+
+    static boolean isPlacementObstacleType(Class<? extends Entity> type) {
+        return LivingEntity.class.isAssignableFrom(type) || ItemFrame.class.isAssignableFrom(type)
+                || Painting.class.isAssignableFrom(type);
     }
 
     private static boolean clearPlacementSite(Minecraft minecraft, BlockPos position) {

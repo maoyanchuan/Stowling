@@ -86,6 +86,7 @@
         warehouseEnabled: document.querySelector("#robot-warehouse-enabled"),
         warehouse: document.querySelector("#robot-warehouse-location"),
         warehouseMixed: document.querySelector("#robot-warehouse-mixed-boxes"),
+        placementEntities: document.querySelector("#auto-placement-entities"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
         warehouseBody: document.querySelector("#robot-warehouse-body")
@@ -256,6 +257,7 @@
             draft.overflowDestinationRef, "请选择机器人仓库区域");
         Picker.group(elements.warehouse, undefined, "regions", false);
         elements.warehouseMixed.checked = draft.robotWarehouseMixedBoxes;
+        elements.placementEntities.checked = draft.avoidEntitiesOnShulkerPlacement;
         const available = [...state.regularTasks, ...state.items]
             .filter(task => task.id !== draft.id)
             .map(task => ({id: "task:" + task.id, name: task.name}));
@@ -312,6 +314,7 @@
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
             overflowDestinationRef: elements.warehouse.value,
             robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
+            avoidEntitiesOnShulkerPlacement: elements.placementEntities.checked,
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
@@ -456,6 +459,9 @@
         const pickup = kind === "PICKUP";
         const classification = kind === "CLASSIFICATION";
         const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
+        const placementRow = elements.placementEntities.closest("label");
+        placementRow.hidden = !classification || !showExperiments;
+        placementRow.inert = placementRow.hidden;
         const packing = elements.cacheEnabled.closest("section");
         packing.hidden = classification || !showExperiments;
         packing.inert = classification || !showExperiments;
@@ -535,9 +541,11 @@
                     : selected && state.dirty ? "未保存修改" : "已保存";
             const packingActive = !classification && (selected
                 ? elements.cacheEnabled.checked : Boolean(item.cachePolicy?.enabled));
-            row.experimentStatus.textContent = packingActive
+            const placementActive = classification && item.avoidEntitiesOnShulkerPlacement === true;
+            row.experimentStatus.textContent = placementActive
+                ? "已启用实验性设置：放置潜影盒时避让实体（avoidEntitiesOnShulkerPlacement）" : packingActive
                 ? "已启用实验性设置：打包缓存（cachePolicy.enabled）" : "";
-            row.experimentStatus.hidden = !packingActive;
+            row.experimentStatus.hidden = !packingActive && !placementActive;
         }
         const phaseStates = [
             ["collection", elements.collectHeader, elements.collectBody],

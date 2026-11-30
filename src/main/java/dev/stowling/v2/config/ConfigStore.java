@@ -323,6 +323,7 @@ public final class ConfigStore {
         allowed.add("cachePolicy");
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
+        allowed.add("avoidEntitiesOnShulkerPlacement");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
@@ -346,6 +347,11 @@ public final class ConfigStore {
             if (mixed != null && (!mixed.isJsonPrimitive()
                     || !mixed.getAsJsonPrimitive().isBoolean())) {
                 throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");
+            }
+            var avoidEntities = definition.get("avoidEntitiesOnShulkerPlacement");
+            if (avoidEntities != null && (!avoidEntities.isJsonPrimitive()
+                    || !avoidEntities.getAsJsonPrimitive().isBoolean())) {
+                throw new V2ValidationException("avoidEntitiesOnShulkerPlacement 必须是布尔值");
             }
             requireCleanupPolicy(definition.get("cleanupPolicy"));
             requireCachePolicy(definition.get("cachePolicy"));

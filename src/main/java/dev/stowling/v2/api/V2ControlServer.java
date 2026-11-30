@@ -1041,7 +1041,8 @@ public final class V2ControlServer implements AutoCloseable {
                 optionalInteger(json, "followUpDelaySeconds"),
                 optionalBooleanValue(json, "followUpEnabled"),
                 remainderPolicy(json),
-                optionalBooleanValue(json, "robotWarehouseMixedBoxes")
+                optionalBooleanValue(json, "robotWarehouseMixedBoxes"),
+                optionalBooleanValue(json, "avoidEntitiesOnShulkerPlacement")
         );
     }
 
@@ -1068,7 +1069,8 @@ public final class V2ControlServer implements AutoCloseable {
                 optionalInteger(json, "followUpDelaySeconds"),
                 optionalBooleanValue(json, "followUpEnabled"),
                 remainderPolicy(json),
-                optionalBooleanValue(json, "robotWarehouseMixedBoxes")
+                optionalBooleanValue(json, "robotWarehouseMixedBoxes"),
+                optionalBooleanValue(json, "avoidEntitiesOnShulkerPlacement")
         );
     }
 
@@ -1155,6 +1157,7 @@ public final class V2ControlServer implements AutoCloseable {
                 "cachePolicy",
                 "remainderPolicy",
                 "robotWarehouseMixedBoxes",
+                "avoidEntitiesOnShulkerPlacement",
 
                 "kind",
                 "followUpTaskRef",

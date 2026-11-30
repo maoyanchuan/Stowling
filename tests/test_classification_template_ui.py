@@ -230,6 +230,34 @@ def open_settings(page: Any) -> None:
     settle(page)
 
 
+def test_placement_entity_switch_persists_with_experiments_hidden(classification_page: Any) -> None:
+    page = classification_page
+    open_settings(page)
+    row = page.locator("#auto-placement-entities-row")
+    toggle = row.get_by_role("switch")
+    assert row.is_hidden() and row.evaluate("node => node.inert")
+
+    def show_experiments(shown: bool) -> None:
+        page.evaluate("""shown => {
+            window.StowlingTaskDebugMode = {enabled: () => shown};
+            document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
+        }""", shown)
+
+    show_experiments(True)
+    assert toggle.is_visible() and not toggle.is_checked()
+    toggle.press("Space")
+    page.wait_for_function("backend.item.avoidEntitiesOnShulkerPlacement === true")
+    show_experiments(False)
+    assert row.is_hidden() and row.evaluate("node => node.inert")
+    open_settings(page)  # Collapse the saved task.
+    assert "avoidEntitiesOnShulkerPlacement" in page.locator("#auto-task-list").inner_text()
+    open_settings(page)
+    show_experiments(True)
+    assert toggle.is_checked()
+    toggle.press("Space")
+    page.wait_for_function("backend.item.avoidEntitiesOnShulkerPlacement === false")
+
+
 @pytest.mark.parametrize("action", ["delete", "refresh"])
 def test_removing_open_classification_updates_cards_and_controls(
     classification_page: Any, action: str,

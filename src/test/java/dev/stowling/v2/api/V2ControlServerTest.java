@@ -225,6 +225,7 @@ class V2ControlServerTest {
             var saved = fixture.send("/v1/auto-classify-tasks", "POST", task.toString(), true);
             assertEquals(201, saved.statusCode());
             var item = object(saved).getAsJsonObject("item");
+            assertFalse(item.get("avoidEntitiesOnShulkerPlacement").getAsBoolean());
             assertFalse(item.has("unstackableZoneRoutingEnabled"));
             assertFalse(item.has("foodPauseResumeEnabled"));
             assertFalse(item.has("continuousContainerAccessEnabled"));
@@ -238,8 +239,21 @@ class V2ControlServerTest {
             patch.add("cacheLocationRef", item.get("cacheLocationRef"));
             patch.add("classificationAreas", item.get("classificationAreas"));
             String taskPath = "/v1/auto-classify-tasks/" + item.get("id").getAsString();
+            patch.addProperty("avoidEntitiesOnShulkerPlacement", "true");
+            assertEquals(400, fixture.send(taskPath, "PUT", patch.toString(), true).statusCode());
+            patch.addProperty("avoidEntitiesOnShulkerPlacement", true);
             var updated = fixture.send(taskPath, "PUT", patch.toString(), true);
             assertEquals(200, updated.statusCode());
+            assertTrue(object(updated).getAsJsonObject("item")
+                    .get("avoidEntitiesOnShulkerPlacement").getAsBoolean());
+            assertTrue(new ConfigStore(file).read().config().autoClassifyTasks().getFirst()
+                    .avoidEntitiesOnShulkerPlacement());
+            patch.add("revision", object(updated).get("revision"));
+            patch.remove("avoidEntitiesOnShulkerPlacement");
+            var updatedWithoutSwitch = fixture.send(taskPath, "PUT", patch.toString(), true);
+            assertEquals(200, updatedWithoutSwitch.statusCode());
+            assertTrue(object(updatedWithoutSwitch).getAsJsonObject("item")
+                    .get("avoidEntitiesOnShulkerPlacement").getAsBoolean());
             assertFalse(object(updated).getAsJsonObject("item")
                     .has("continuousContainerAccessEnabled"));
             assertFalse(object(updated).getAsJsonObject("item")

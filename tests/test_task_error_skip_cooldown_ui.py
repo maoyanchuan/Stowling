@@ -124,7 +124,6 @@ def console(request):
                     "remainderPolicy": {"unclassifiableEnabled": False, "overflowEnabled": False,
                                         "overflowPackingEnabled": False},
                     "robotWarehouseMixedBoxes": True,
-                    "protectOnlyNamedLooseItems": False,
                     "errorSkipCooldownEnabled": False,
                 }
             ],

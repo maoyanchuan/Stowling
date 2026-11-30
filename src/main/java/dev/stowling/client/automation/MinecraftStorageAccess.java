@@ -357,7 +357,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
             candidate = findMove(menu, pendingMoves);
         }
         pendingConfirmation = new StorageTransferBatchConfirmation(pendingBefore, pendingMoves,
-                withdraw, emptyBoxSupply, emptyBoxReturn, context.workspace().protectOnlyNamedLooseItems());
+                withdraw, emptyBoxSupply, emptyBoxReturn, context.workspace().classificationTask());
         settle = 0;
         return TaskModuleResult.waiting("正在批量" + (withdraw ? "取出" : "存入"));
     }

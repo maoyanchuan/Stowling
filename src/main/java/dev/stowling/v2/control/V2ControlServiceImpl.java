@@ -990,7 +990,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.cleanupPolicy(), request.overflowDestinationRef(), request.cachePolicy(),
                 request.kind(), request.followUpTaskRef(), request.followUpDelaySeconds(),
                 request.followUpEnabled(), request.remainderPolicy(),
-                request.robotWarehouseMixedBoxes(), request.protectOnlyNamedLooseItems(),
+                request.robotWarehouseMixedBoxes(),
                 request.errorSkipCooldownEnabled()
         );
         List<TaskDefinition> tasks = new ArrayList<>(current.config().tasks());
@@ -1087,9 +1087,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.robotWarehouseMixedBoxes() == null
                         ? existing.robotWarehouseMixedBoxes()
                         : request.robotWarehouseMixedBoxes(),
-                request.protectOnlyNamedLooseItems() == null
-                        ? existing.protectOnlyNamedLooseItems()
-                        : request.protectOnlyNamedLooseItems(),
                 request.errorSkipCooldownEnabled() == null
                         ? existing.errorSkipCooldownEnabled()
                         : request.errorSkipCooldownEnabled()
@@ -1754,7 +1751,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
             Boolean followUpEnabled,
             dev.stowling.v2.model.ClassificationRemainderPolicy remainderPolicy,
             Boolean robotWarehouseMixedBoxes,
-            Boolean protectOnlyNamedLooseItems,
             Boolean errorSkipCooldownEnabled
     ) {
         if (kind != Kind.CLASSIFICATION && (detection == null
@@ -1783,7 +1779,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 cleanupPolicy, null, overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
                 detection == null ? null : detection.intervalSeconds(), followUpDelaySeconds,
                 followUpEnabled, remainderPolicy, robotWarehouseMixedBoxes,
-                Boolean.TRUE.equals(protectOnlyNamedLooseItems),
                 Boolean.TRUE.equals(errorSkipCooldownEnabled)
         );
     }
@@ -1808,7 +1803,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definition.cachePolicy(), definition.kind(), definition.followUpTaskRef(),
                 definition.detectionIntervalSeconds(), definition.followUpDelaySeconds(),
                 definition.followUpEnabled(), definition.remainderPolicy(),
-                definition.robotWarehouseMixedBoxes(), definition.protectOnlyNamedLooseItems(),
+                definition.robotWarehouseMixedBoxes(),
                 definition.errorSkipCooldownEnabled()
         );
     }
@@ -1850,7 +1845,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definition.cachePolicy(), definition.kind(), definition.followUpTaskRef(),
                 definition.followUpDelaySeconds(), definition.followUpEnabled(),
                 definition.remainderPolicy(), definition.robotWarehouseMixedBoxes(),
-                definition.protectOnlyNamedLooseItems(), definition.errorSkipCooldownEnabled()
+                definition.errorSkipCooldownEnabled()
         );
     }
 

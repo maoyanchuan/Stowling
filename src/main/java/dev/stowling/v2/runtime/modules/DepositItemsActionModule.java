@@ -34,7 +34,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         this.targetReference = targetReference(step);
         this.target = target(context, targetReference);
         this.itemSource = itemSource(step);
-        this.managedCacheReturn = context.workspace().protectOnlyNamedLooseItems()
+        this.managedCacheReturn = context.workspace().classificationTask()
                 && "managed".equals(itemSource)
                 && TaskModuleSupport.booleanParameter(step, ConfigValidator.CACHE_RETURN, false);
         PlayerInventoryAccount account = context.workspace().inventoryAccount();

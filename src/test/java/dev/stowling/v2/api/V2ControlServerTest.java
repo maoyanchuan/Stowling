@@ -326,19 +326,16 @@ class V2ControlServerTest {
             assertFalse(item.has("mixedLooseRefillEnabled"));
             assertFalse(item.has("namedUnstackablesEnabled"));
             assertFalse(item.has("avoidEntitiesOnShulkerPlacement"));
-            assertFalse(item.get("protectOnlyNamedLooseItems").getAsBoolean());
+            assertFalse(item.has("protectOnlyNamedLooseItems"));
             var patch = new JsonObject();
             patch.add("revision", object(saved).get("revision"));
             patch.addProperty("name", "Renamed classification");
             patch.add("cacheLocationRef", item.get("cacheLocationRef"));
             patch.add("classificationAreas", item.get("classificationAreas"));
             String taskPath = "/v1/auto-classify-tasks/" + item.get("id").getAsString();
-            patch.addProperty("protectOnlyNamedLooseItems", true);
             var updated = fixture.send(taskPath, "PUT", patch.toString(), true);
             assertEquals(200, updated.statusCode());
-            assertTrue(object(updated).getAsJsonObject("item").get("protectOnlyNamedLooseItems").getAsBoolean());
-            assertTrue(new ConfigStore(file).read().config().autoClassifyTasks().getFirst()
-                    .protectOnlyNamedLooseItems());
+            assertFalse(object(updated).getAsJsonObject("item").has("protectOnlyNamedLooseItems"));
             assertFalse(object(updated).getAsJsonObject("item")
                     .has("continuousContainerAccessEnabled"));
             assertFalse(object(updated).getAsJsonObject("item")
@@ -349,7 +346,7 @@ class V2ControlServerTest {
                 for (String field : List.of("continuousContainerAccessEnabled",
                         "standingRangeEnabled", "tightContainerApproachEnabled",
                         "mixedLooseRefillEnabled", "namedUnstackablesEnabled",
-                        "avoidEntitiesOnShulkerPlacement")) {
+                        "avoidEntitiesOnShulkerPlacement", "protectOnlyNamedLooseItems")) {
                     task.addProperty(field, retired);
                     assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
                             task.toString(), true).statusCode());

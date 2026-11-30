@@ -87,7 +87,7 @@ class GlobalPlayerInventoryTest {
             public void cancelDeposit() {}
         };
         var workspace = new TaskRunWorkspace();
-        workspace.configureClassificationTask(true, true);
+        workspace.configureClassificationTask(true);
         workspace.recordWithdrawn(box, 1);
         var context = new TaskExecutionContext(registry.navigation(), registry.droppedItems(),
                 (region, types, volume) -> ContainerScanResult.success(List.of(first, second)),
@@ -96,7 +96,7 @@ class GlobalPlayerInventoryTest {
         context.inventory().observe();
         InventorySlotFixture.lockFirst(context.inventory(),
                 context.inventory().view(false, true, Map.of()).revision(), BREAD, true);
-        var tail = classificationReconciliation(cache, AutoClassifyDefinition.Kind.CLASSIFICATION, true);
+        var tail = classificationReconciliation(cache, AutoClassifyDefinition.Kind.CLASSIFICATION);
         tail.forEach(step -> ConfigValidator.requireValidStep(step, Map.of(), Map.of(cache.id(), cache)));
         var flow = new TaskFlowExecutor(tail, context, new TaskFlowExecutor.Host() {
             @Override
@@ -122,24 +122,22 @@ class GlobalPlayerInventoryTest {
     }
 
     @Test
-    void classificationWithoutExperimentAndCombinedTasksKeepCollectedCacheReturns() {
+    void combinedTasksKeepCollectedCacheReturns() {
         var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 1, 64, 0, 2, 64, 0);
-        for (var kind : List.of(AutoClassifyDefinition.Kind.CLASSIFICATION, AutoClassifyDefinition.Kind.COMBINED)) {
-            var tail = classificationReconciliation(cache, kind, kind == AutoClassifyDefinition.Kind.COMBINED);
-            var pass = tail.get(1).steps();
-            assertEquals(3, pass.size());
-            assertEquals("collected", pass.get(1).steps().getLast().parameters().get("itemSource"));
-            assertEquals(TaskModuleIds.SYNC_PLAYER_INVENTORY, pass.getLast().moduleId());
-        }
+        var tail = classificationReconciliation(cache, AutoClassifyDefinition.Kind.COMBINED);
+        var pass = tail.get(1).steps();
+        assertEquals(3, pass.size());
+        assertEquals("collected", pass.get(1).steps().getLast().parameters().get("itemSource"));
+        assertEquals(TaskModuleIds.SYNC_PLAYER_INVENTORY, pass.getLast().moduleId());
     }
 
     private static List<TaskStep> classificationReconciliation(RegionDefinition cache,
-            AutoClassifyDefinition.Kind kind, boolean enabled) {
+            AutoClassifyDefinition.Kind kind) {
         var settings = new AutoClassifyDefinition(UUID.randomUUID(), "Sort", false, false, true,
                 "coordinate:" + UUID.randomUUID(), null, "region:" + cache.id(),
                 List.of(new AutoClassifyAreaDefinition("category-zone:" + UUID.randomUUID())),
                 TaskPriority.NORMAL, false, null, null, null, null, kind, null, null, null, null,
-                null, null, enabled);
+                null, null);
         var steps = AutoClassifyTaskFactory.tasks(settings, List.of()).stream()
                 .filter(task -> task.id().equals(settings.classificationTaskId()))
                 .findFirst().orElseThrow().steps();

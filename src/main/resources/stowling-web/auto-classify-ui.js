@@ -90,7 +90,6 @@
         experimentsHeader: document.querySelector("#auto-experiments-toggle"),
         experimentsBody: document.querySelector("#auto-experiments-body"),
         experimentsSummary: document.querySelector("#auto-experiments-summary"),
-        namedLooseProtection: document.querySelector("#auto-named-loose-protection"),
         errorSkipCooldown: document.querySelector("#auto-error-skip-cooldown"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
@@ -262,7 +261,6 @@
             draft.overflowDestinationRef, "请选择机器人仓库区域");
         Picker.group(elements.warehouse, undefined, "regions", false);
         elements.warehouseMixed.checked = draft.robotWarehouseMixedBoxes;
-        elements.namedLooseProtection.checked = draft.protectOnlyNamedLooseItems;
         elements.errorSkipCooldown.checked = draft.errorSkipCooldownEnabled === true;
         const available = [...state.regularTasks, ...state.items]
             .filter(task => task.id !== draft.id)
@@ -320,7 +318,6 @@
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
             overflowDestinationRef: elements.warehouse.value,
             robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
-            protectOnlyNamedLooseItems: elements.namedLooseProtection.checked,
             errorSkipCooldownEnabled: elements.errorSkipCooldown.checked,
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
@@ -468,9 +465,6 @@
         const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
         elements.experimentsRoot.hidden = !showExperiments;
         elements.experimentsRoot.inert = !showExperiments;
-        const namedLooseRow = elements.namedLooseProtection.closest("label");
-        namedLooseRow.hidden = !classification;
-        namedLooseRow.inert = !classification;
         const packing = elements.cacheEnabled.closest("section");
         packing.hidden = classification;
         packing.inert = classification;
@@ -550,14 +544,9 @@
                     : selected && state.dirty ? "未保存修改" : "已保存";
             const packingActive = !classification && (selected
                 ? elements.cacheEnabled.checked : Boolean(item.cachePolicy?.enabled));
-            const namedLooseActive = classification && (selected
-                ? elements.namedLooseProtection.checked : item.protectOnlyNamedLooseItems === true);
             const cooldownActive = selected
                 ? elements.errorSkipCooldown.checked : item.errorSkipCooldownEnabled === true;
             const activeLabels = [];
-            if (namedLooseActive) {
-                activeLabels.push("仅保护改名的可堆叠散货（protectOnlyNamedLooseItems）");
-            }
             if (packingActive) {
                 activeLabels.push("打包缓存（cachePolicy.enabled）");
             }
@@ -609,9 +598,6 @@
         elements.followUpDelay.disabled = !elements.followUpEnabled.checked
             || !elements.followUp.value;
         const activeExperiments = [];
-        if (classification && elements.namedLooseProtection.checked) {
-            activeExperiments.push("仅保护改名的可堆叠散货（protectOnlyNamedLooseItems）");
-        }
         if (!classification && elements.cacheEnabled.checked) {
             activeExperiments.push("打包缓存（cachePolicy.enabled）");
         }

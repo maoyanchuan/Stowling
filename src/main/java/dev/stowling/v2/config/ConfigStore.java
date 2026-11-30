@@ -330,7 +330,6 @@ public final class ConfigStore {
         allowed.add("cachePolicy");
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
-        allowed.add("protectOnlyNamedLooseItems");
         allowed.add("errorSkipCooldownEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
@@ -340,7 +339,7 @@ public final class ConfigStore {
                     "standingSubregionsEnabled", "standingRangeEnabled",
                     "tightContainerApproachEnabled", "mixedLooseRefillEnabled",
                     "foodPauseResumeEnabled", "unifiedOverflowRoutingEnabled",
-                    "namedUnstackablesEnabled", "avoidEntitiesOnShulkerPlacement",
+                    "namedUnstackablesEnabled", "avoidEntitiesOnShulkerPlacement", "protectOnlyNamedLooseItems",
                     "unstackableZoneRoutingEnabled", "continuousContainerAccessEnabled",
                     "sameCategoryBoxBatching",
                     "classificationBaselineEnabled",

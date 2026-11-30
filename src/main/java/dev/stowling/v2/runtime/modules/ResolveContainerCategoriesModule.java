@@ -108,11 +108,9 @@ final class ResolveContainerCategoriesModule implements TaskModuleExecutor {
             Map<String, List<ContainerTarget>> scoped = new LinkedHashMap<>();
             result.categories().forEach((key, values) -> scoped.put(key, values.stream()
                     .map(ContainerTarget::forClassificationStanding).toList()));
-            var layout = result.layout().stream();
-            if (context.workspace().protectOnlyNamedLooseItems()) {
-                scoped.keySet().removeIf(ItemIdentity::isNamedLooseSelector);
-                layout = layout.filter(entry -> !ItemIdentity.isNamedLooseSelector(entry.itemId()));
-            }
+            scoped.keySet().removeIf(ItemIdentity::isNamedLooseSelector);
+            var layout = result.layout().stream()
+                    .filter(entry -> !ItemIdentity.isNamedLooseSelector(entry.itemId()));
             result = CategoryZoneResult.success(scoped, layout.map(entry ->
                     new ClassificationLayoutEntry(entry.itemId(), entry.containers().stream()
                             .map(ContainerTarget::forClassificationStanding).toList())).toList());

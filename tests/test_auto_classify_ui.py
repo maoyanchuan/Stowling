@@ -667,13 +667,10 @@ function input(target) {
     const packingSection = packing.closest("section");
     const packingHeader = element("#auto-packing-toggle");
     const packingBody = element("#auto-packing-body");
-    const namedLooseRow = element("#auto-named-loose-protection").closest("label");
     const threshold = element("#auto-cache-threshold");
     assert.equal(experimentsRoot.hidden, true);
     assert.equal(experimentsRoot.inert, true);
     assert.equal(experimentsBody.hidden, true);
-    assert.equal(namedLooseRow.hidden, true);
-    assert.equal(namedLooseRow.inert, true);
     experimentsHeader.dispatchEvent(new Event("click"));
     assert.equal(experimentsBody.hidden, true);
     let debugMode = true;
@@ -740,8 +737,6 @@ function input(target) {
     assert.equal(experimentsBody.hidden, true);
     assert.equal(packingSection.hidden, true);
     assert.equal(packingSection.inert, true);
-    assert.equal(namedLooseRow.hidden, false);
-    assert.equal(namedLooseRow.inert, false);
     debugMode = false;
     document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
     assert.equal(experimentsRoot.hidden, true);

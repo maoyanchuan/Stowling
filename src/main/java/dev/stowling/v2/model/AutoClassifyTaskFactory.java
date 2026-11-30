@@ -116,7 +116,7 @@ public final class AutoClassifyTaskFactory {
         }
         classificationSteps.addAll(classificationOverflowSteps(definition));
         classificationSteps.addAll(TaskFlowTemplates.reconcileInventory(
-                definition.cacheLocationRef(), Map.of(), definition.protectOnlyNamedLooseItems()
+                definition.cacheLocationRef(), Map.of(), definition.kind() == Kind.CLASSIFICATION
         ));
         var boxWarehouse = definition.cleanupPolicy().emptyBoxWarehouse();
         if (boxWarehouse != null && boxWarehouse.enabled()) {

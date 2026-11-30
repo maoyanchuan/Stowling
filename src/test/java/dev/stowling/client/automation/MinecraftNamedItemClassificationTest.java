@@ -157,21 +157,10 @@ class MinecraftNamedItemClassificationTest {
     }
 
     @Test
-    void namedLoadedBoxesSupplyLooseStockOnlyWhenIndependentClassificationOptsIn() {
+    void namedLoadedBoxesSupplyLooseStockInIndependentClassification() {
         var coalBox = named(box(List.of(new ItemStack(Items.COAL_ORE, 8))), "煤矿石");
-        var empty = named(box(List.of()), "盒子");
-        for (boolean independent : List.of(false, true)) {
-            for (boolean enabled : List.of(false, true)) {
-                var workspace = new TaskRunWorkspace();
-                workspace.configureClassificationTask(independent, enabled);
-                boolean active = workspace.protectOnlyNamedLooseItems();
-                assertEquals(independent && enabled, active);
-                assertEquals(active ? "minecraft:coal_ore" : ItemIdentity.NAMED_ITEM_CATEGORY,
-                        MinecraftStorageAutomation.reusableBoxCategory(coalBox, independent, active));
-                assertEquals(active ? "" : ItemIdentity.NAMED_ITEM_CATEGORY,
-                        MinecraftStorageAutomation.reusableBoxCategory(empty, independent, active));
-            }
-        }
+        assertEquals("minecraft:coal_ore", MinecraftItemIdentity.boxCategory(coalBox, true));
+        assertEquals(ItemIdentity.NAMED_ITEM_CATEGORY, MinecraftItemIdentity.boxCategory(coalBox, false));
     }
 
     @Test
@@ -180,7 +169,7 @@ class MinecraftNamedItemClassificationTest {
         var pickaxe = new ItemStack(Items.DIAMOND_PICKAXE);
         var emptyBucket = named(new ItemStack(Items.BUCKET), "Reserved");
         var workspace = new TaskRunWorkspace();
-        workspace.configureClassificationTask(true, true);
+        workspace.configureClassificationTask(true);
         for (ItemStack stack : List.of(water, pickaxe)) {
             String ordinary = MinecraftItemIdentity.key(stack);
             ItemStack renamed = named(stack.copy(), "Personal");
@@ -195,7 +184,7 @@ class MinecraftNamedItemClassificationTest {
     }
 
     @Test
-    void namedEmptyBoxesJoinSupplyAndSettlementInsteadOfOverflowOnlyForTheEnabledTask() {
+    void namedEmptyBoxesJoinSupplyAndSettlementInIndependentClassification() {
         var plain = box(List.of());
         var yellow = named(new ItemStack(Items.DYED_SHULKER_BOX.yellow()), "黄盒");
         var lime = named(new ItemStack(Items.DYED_SHULKER_BOX.lime()), "绿盒");
@@ -206,21 +195,17 @@ class MinecraftNamedItemClassificationTest {
         var namedStock = Map.of(yellowKey, 1, limeKey, 1);
         var stock = Map.of(yellowKey, 1, limeKey, 1, loadedKey, 1);
         for (boolean independent : List.of(false, true)) {
-            for (boolean enabled : List.of(false, true)) {
-                var workspace = new TaskRunWorkspace();
-                workspace.configureClassificationTask(independent, enabled);
-                boolean active = workspace.protectOnlyNamedLooseItems();
-                assertTrue(workspace.isEmptyBox(MinecraftItemIdentity.key(plain)));
-                assertFalse(workspace.isEmptyBox(loadedKey));
-                for (ItemStack empty : List.of(yellow, lime)) {
-                    assertEquals(active, workspace.isEmptyBox(MinecraftItemIdentity.key(empty)));
-                    assertEquals(!active, MinecraftStorageAutomation.routesAsNamedBox(empty, independent, active));
-                }
-                assertEquals(active ? 2 : 0, EmptyBoxSupplyPlan.emptyCount(stock, active));
-                assertEquals(active ? namedStock : Map.of(), EmptyBoxSupplyPlan.surplus(stock, 0, 2, active));
-                assertEquals(active ? 1 : 0, EmptyBoxSupplyPlan.surplus(stock, 1, 2, active).size());
-                assertEquals(active ? 26 : 24, ShulkerTransferPlanner.remainingBatchSlots(stock, Map.of(), 27, active));
+            var workspace = new TaskRunWorkspace();
+            workspace.configureClassificationTask(independent);
+            assertTrue(workspace.isEmptyBox(MinecraftItemIdentity.key(plain)));
+            assertFalse(workspace.isEmptyBox(loadedKey));
+            for (ItemStack empty : List.of(yellow, lime)) {
+                assertEquals(independent, workspace.isEmptyBox(MinecraftItemIdentity.key(empty)));
             }
+            assertEquals(independent ? 2 : 0, EmptyBoxSupplyPlan.emptyCount(stock, independent));
+            assertEquals(independent ? namedStock : Map.of(), EmptyBoxSupplyPlan.surplus(stock, 0, 2, independent));
+            assertEquals(independent ? 1 : 0, EmptyBoxSupplyPlan.surplus(stock, 1, 2, independent).size());
+            assertEquals(independent ? 26 : 24, ShulkerTransferPlanner.remainingBatchSlots(stock, Map.of(), 27, independent));
         }
         var before = new StorageTransferBatchConfirmation.Before(1, 0, 0);
         var receipt = new StorageTransferBatchConfirmation(Map.of(yellowKey, before, limeKey, before),

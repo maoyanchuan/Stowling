@@ -19,7 +19,6 @@ import java.util.UUID;
 
 public final class TaskRunWorkspace {
     private boolean classificationTask;
-    private boolean protectOnlyNamedLooseItems;
     private boolean classificationDeliveryActive;
 
     private Set<String> classificationDemand = Set.of();
@@ -44,20 +43,11 @@ public final class TaskRunWorkspace {
 
     /** Identifies an independent classification run, never a persisted execution switch. */
     public synchronized void configureClassificationTask(boolean classification) {
-        configureClassificationTask(classification, false);
-    }
-
-    public synchronized void configureClassificationTask(boolean classification, boolean protectOnlyNamedLoose) {
         classificationTask = classification;
-        protectOnlyNamedLooseItems = classification && protectOnlyNamedLoose;
-    }
-
-    public synchronized boolean protectOnlyNamedLooseItems() {
-        return protectOnlyNamedLooseItems;
     }
 
     public synchronized boolean isEmptyBox(String key) {
-        return ItemIdentity.isEmptyBox(key, protectOnlyNamedLooseItems);
+        return ItemIdentity.isEmptyBox(key, classificationTask);
     }
 
     public synchronized boolean classificationTask() {

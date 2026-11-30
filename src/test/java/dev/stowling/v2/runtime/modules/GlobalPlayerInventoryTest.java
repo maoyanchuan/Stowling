@@ -8,6 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.stowling.automation.PlayerInventorySnapshot;
 import dev.stowling.automation.InventorySlotFixture;
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ContainerScanResult;
+import dev.stowling.automation.ContainerTransferPort;
+import dev.stowling.automation.ContainerTransferResult;
 import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.DroppedItemObserverPort;
 import dev.stowling.automation.FoodConsumptionPort;
@@ -16,6 +19,7 @@ import dev.stowling.automation.FoodStatus;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.AutoClassifyAreaDefinition;
 import dev.stowling.v2.model.AutoClassifyDefinition;
@@ -30,6 +34,7 @@ import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.runtime.TaskRunManager;
+import dev.stowling.v2.runtime.TaskFlowExecutor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -37,11 +42,110 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class GlobalPlayerInventoryTest {
     private static final String IRON = "minecraft:iron_ingot";
     private static final String GOLD = "minecraft:gold_ingot";
     private static final String BREAD = "minecraft:bread";
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void reconcilesRecoveredNamedBoxAfterOverflow(boolean secondCacheHasSpace) {
+        String box = "minecraft:yellow_shulker_box#s1-2a~minecraft:yellow_shulker_box@stowling:named_item";
+        var source = new InventorySource(Map.of(BREAD, 5, box, 1));
+        var registry = registry(source);
+        var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 1, 64, 0, 2, 64, 0);
+        var first = new ContainerTarget(new BlockPosition(1, 64, 0), "minecraft:chest");
+        var second = new ContainerTarget(new BlockPosition(2, 64, 0), "minecraft:chest");
+        var attempts = new ArrayList<ContainerTarget>();
+        var transfers = new ContainerTransferPort() {
+            @Override
+            public ContainerTransferResult startCollectedCacheDeposit(ContainerTarget target,
+                    Map<String, Integer> items) {
+                attempts.add(target);
+                assertEquals(Map.of(box, 1), items);
+                if (target.equals(first) || !secondCacheHasSpace) {
+                    return ContainerTransferResult.succeeded("full", items);
+                }
+                source.set(Map.of(BREAD, 5));
+                return ContainerTransferResult.succeeded("stored", Map.of());
+            }
+
+            @Override
+            public ContainerTransferResult startDeposit(ContainerTarget target, Map<String, Integer> items) {
+                throw new AssertionError("expected cache deposit");
+            }
+
+            @Override
+            public ContainerTransferResult pollDeposit() {
+                throw new AssertionError("transfer already settled");
+            }
+
+            @Override
+            public void cancelDeposit() {}
+        };
+        var workspace = new TaskRunWorkspace();
+        workspace.configureClassificationTask(true, true);
+        workspace.recordWithdrawn(box, 1);
+        var context = new TaskExecutionContext(registry.navigation(), registry.droppedItems(),
+                (region, types, volume) -> ContainerScanResult.success(List.of(first, second)),
+                transfers, registry.containerWithdrawals(), registry.categoryZones(), Map.of(),
+                Map.of(cache.id(), cache), Map.of(), workspace);
+        context.inventory().observe();
+        InventorySlotFixture.lockFirst(context.inventory(),
+                context.inventory().view(false, true, Map.of()).revision(), BREAD, true);
+        var tail = classificationReconciliation(cache, AutoClassifyDefinition.Kind.CLASSIFICATION, true);
+        tail.forEach(step -> ConfigValidator.requireValidStep(step, Map.of(), Map.of(cache.id(), cache)));
+        var flow = new TaskFlowExecutor(tail, context, new TaskFlowExecutor.Host() {
+            @Override
+            public TaskModuleExecutor createAction(TaskStep step) {
+                return registry.create(step, context);
+            }
+
+            @Override
+            public void createTask(String taskRef, TaskPriority priority) {
+                throw new AssertionError("unexpected task handoff");
+            }
+        }, false);
+        TaskModuleResult result = flow.tick();
+        for (int tick = 0; tick < 100 && result.state() != TaskModuleState.SUCCEEDED
+                && result.state() != TaskModuleState.FAILED; tick++) result = flow.tick();
+
+        assertEquals(List.of(first, second), attempts);
+        assertEquals(secondCacheHasSpace ? TaskModuleState.SUCCEEDED : TaskModuleState.FAILED,
+                result.state(), result.message());
+        assertEquals(secondCacheHasSpace ? Map.of() : Map.of(box, 1), workspace.managedItems());
+        assertEquals(secondCacheHasSpace ? Map.of(cache.id(), 1) : Map.of(), workspace.consumeCacheUpdates());
+        assertEquals(5, source.current.count(BREAD));
+    }
+
+    @Test
+    void classificationWithoutExperimentAndCombinedTasksKeepCollectedCacheReturns() {
+        var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 1, 64, 0, 2, 64, 0);
+        for (var kind : List.of(AutoClassifyDefinition.Kind.CLASSIFICATION, AutoClassifyDefinition.Kind.COMBINED)) {
+            var tail = classificationReconciliation(cache, kind, kind == AutoClassifyDefinition.Kind.COMBINED);
+            var pass = tail.get(1).steps();
+            assertEquals(3, pass.size());
+            assertEquals("collected", pass.get(1).steps().getLast().parameters().get("itemSource"));
+            assertEquals(TaskModuleIds.SYNC_PLAYER_INVENTORY, pass.getLast().moduleId());
+        }
+    }
+
+    private static List<TaskStep> classificationReconciliation(RegionDefinition cache,
+            AutoClassifyDefinition.Kind kind, boolean enabled) {
+        var settings = new AutoClassifyDefinition(UUID.randomUUID(), "Sort", false, false, true,
+                "coordinate:" + UUID.randomUUID(), null, "region:" + cache.id(),
+                List.of(new AutoClassifyAreaDefinition("category-zone:" + UUID.randomUUID())),
+                TaskPriority.NORMAL, false, null, null, null, null, kind, null, null, null, null,
+                null, null, enabled);
+        var steps = AutoClassifyTaskFactory.tasks(settings, List.of()).stream()
+                .filter(task -> task.id().equals(settings.classificationTaskId()))
+                .findFirst().orElseThrow().steps();
+        return steps.stream().dropWhile(step -> !TaskModuleIds.SYNC_PLAYER_INVENTORY.equals(step.moduleId()))
+                .toList();
+    }
 
     @Test
     void scheduledMealUsesProtectedStockBeforeWithdrawingAndProtectsTheRefill() {

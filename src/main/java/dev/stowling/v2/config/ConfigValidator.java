@@ -118,6 +118,7 @@ public final class ConfigValidator {
     public static final String DEFAULT_PICKUP_RADIUS = "defaultPickupRadius";
     public static final String CACHE_LOCATION_REF = "cacheLocationRef";
     public static final String RETRY_ON_FAILURE = "retryOnFailure";
+    public static final String CACHE_RETURN = "cacheReturn";
     public static final String SCAN_CONTENTS = "scanContents";
     public static final String ALLOW_CACHE_FALLBACK =
             "allowCacheFallback";
@@ -1410,7 +1411,7 @@ public final class ConfigValidator {
         }
         requireParameters(
                 step,
-                Set.of(TARGET_REF, ITEM_SOURCE, RETRY_ON_FAILURE),
+                Set.of(TARGET_REF, ITEM_SOURCE, RETRY_ON_FAILURE, CACHE_RETURN),
                 Set.of(TARGET_REF, ITEM_SOURCE)
         );
         requireContainerReference(step, coordinates);
@@ -1420,6 +1421,7 @@ public final class ConfigValidator {
                 Set.of("collected", "carried", "managed")
         );
         requireOptionalBoolean(step, RETRY_ON_FAILURE);
+        requireOptionalBoolean(step, CACHE_RETURN);
     }
 
     private static void requireWithdrawFoodStep(

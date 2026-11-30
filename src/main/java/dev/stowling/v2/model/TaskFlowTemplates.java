@@ -282,6 +282,11 @@ public final class TaskFlowTemplates {
             String regionRef,
             Map<String, String> collectParameters
     ) {
+        return reconcileInventory(regionRef, collectParameters, false);
+    }
+
+    static List<TaskStep> reconcileInventory(String regionRef, Map<String, String> collectParameters,
+            boolean returnManagedRemainders) {
         Map<String, String> scan = new LinkedHashMap<>();
         scan.put(cacheLocationKey(regionRef), regionRef);
         copyIfPresent(collectParameters, scan, ConfigValidator.CONTAINER_TYPES);
@@ -307,16 +312,13 @@ public final class TaskFlowTemplates {
                 ConfigValidator.SELECT_CONTAINER,
                 Map.of(RESET_CACHE_HAS_MORE, "true")
         );
-        TaskStep reconcileDeposit = TaskStep.action(
-                UUID.randomUUID(),
-                ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
-                Map.of(
-                        ConfigValidator.TARGET_REF,
-                        ResourceReference.output("container").encode(),
-                        ConfigValidator.ITEM_SOURCE, "collected",
-                        ConfigValidator.RETRY_ON_FAILURE, "true"
-                )
-        );
+        Map<String, String> depositParameters = new LinkedHashMap<>();
+        depositParameters.put(ConfigValidator.TARGET_REF, ResourceReference.output("container").encode());
+        depositParameters.put(ConfigValidator.ITEM_SOURCE, returnManagedRemainders ? "managed" : "collected");
+        depositParameters.put(ConfigValidator.RETRY_ON_FAILURE, "true");
+        if (returnManagedRemainders) depositParameters.put(ConfigValidator.CACHE_RETURN, "true");
+        TaskStep reconcileDeposit = TaskStep.action(UUID.randomUUID(),
+                ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS, depositParameters);
         TaskStep reconcileDeposits = TaskStep.repeat(
                 UUID.randomUUID(),
                 conditionParameters(TaskCondition.HAS_CONTAINERS, Map.of()),
@@ -330,7 +332,10 @@ public final class TaskFlowTemplates {
         TaskStep reconcileLatePickups = TaskStep.repeat(
                 UUID.randomUUID(),
                 conditionParameters(TaskCondition.HAS_MANAGED_ITEMS, Map.of()),
-                List.of(reconcileScan, reconcileDeposits, reconcileSync)
+                returnManagedRemainders
+                        ? List.of(reconcileScan, reconcileDeposits, TaskStep.action(UUID.randomUUID(),
+                                ConfigValidator.ASSERT_NO_MANAGED_ITEMS, Map.of()), reconcileSync)
+                        : List.of(reconcileScan, reconcileDeposits, reconcileSync)
         );
         TaskStep assertClean = TaskStep.action(
                 UUID.randomUUID(),

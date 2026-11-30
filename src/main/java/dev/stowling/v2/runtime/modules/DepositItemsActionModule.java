@@ -4,6 +4,7 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferResult;
 import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
@@ -19,6 +20,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
     private final String itemSource;
     private final Map<String, Integer> requested;
     private final boolean retryOnFailure;
+    private final boolean managedCacheReturn;
     private TaskModuleExecutor packing;
     private boolean started;
     private boolean inFlight;
@@ -32,6 +34,9 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         this.targetReference = targetReference(step);
         this.target = target(context, targetReference);
         this.itemSource = itemSource(step);
+        this.managedCacheReturn = context.workspace().protectOnlyNamedLooseItems()
+                && "managed".equals(itemSource)
+                && TaskModuleSupport.booleanParameter(step, ConfigValidator.CACHE_RETURN, false);
         PlayerInventoryAccount account = context.workspace().inventoryAccount();
         if ("collected".equals(itemSource) && account.collecting()
                 && account.collectionTask() == null) {
@@ -81,7 +86,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
             return handlePacking(packing.start());
         }
         inFlight = true;
-        return handle(isCollectedCacheDeposit()
+        return handle(isCacheDeposit()
                 ? context.containerTransfers().startCollectedCacheDeposit(target, requested)
                 : context.containerTransfers().startDeposit(target, requested,
                         context.workspace().classificationTask()));
@@ -182,7 +187,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
             context.workspace().markTargetUnavailable(target);
         }
         if (result.state() == ContainerTransferState.SUCCEEDED
-                && isCollectedCacheDeposit()
+                && isCacheDeposit() && !managedCacheReturn
                 && context.workspace().classificationTask()
                 && madeProgress(requested, result.remaining())) {
             context.workspace().recordAnomaly(target.position(), "满箱退回缓存",
@@ -190,7 +195,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         }
         if (result.state() == ContainerTransferState.FAILED) {
             context.workspace().recordAnomaly(target.position(),
-                    isCollectedCacheDeposit() ? "退回缓存" : "分类存入", result.message());
+                    isCacheDeposit() ? "退回缓存" : "分类存入", result.message());
             context.workspace().markTargetUnavailable(target, result.message());
             if (retryOnFailure && (!itemsForSource(context, itemSource).isEmpty()
                     || context.workspace().classificationTask())) {
@@ -252,7 +257,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
     }
 
     private void recordCacheUpdate(Map<String, Integer> remaining) {
-        if (!isCollectedCacheDeposit()) {
+        if (!isCacheDeposit()) {
             return;
         }
         int deposited = 0;
@@ -271,8 +276,8 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         }
     }
 
-    private boolean isCollectedCacheDeposit() {
-        return "collected".equals(itemSource)
+    private boolean isCacheDeposit() {
+        return ("collected".equals(itemSource) || managedCacheReturn)
                 && targetReference.type() == ResourceType.OUTPUT
                 && "container".equals(targetReference.key());
     }

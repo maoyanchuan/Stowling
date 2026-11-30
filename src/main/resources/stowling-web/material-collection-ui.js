@@ -37,6 +37,13 @@
         byId("material-delivery-summary"), byId("material-delivery-options"));
     const unstackableSettings = Settings.bindDisclosure(byId("material-unstackable-settings"),
         byId("material-unstackable-summary"), byId("material-unstackable-options"));
+    const experimentsRoot = byId("material-experiments-settings");
+    const experimentsToggle = byId("material-experiments-toggle");
+    const experimentsBody = byId("material-experiments-body");
+    const experimentsSummary = byId("material-experiments-summary");
+    const experimentsSettings = Settings.bindDisclosure(experimentsRoot,
+        experimentsToggle, experimentsBody);
+    const errorSkipCooldown = Settings.switchControl(byId("material-error-skip-cooldown"));
     const previewStatus = byId("material-preview-status");
     const saveStatus = byId("material-save-status");
     const preview = byId("material-preview");
@@ -77,11 +84,24 @@
         draft.hidden = !isDraft;
         draftToggle.disabled = disabled;
         disclose(draftToggle, draftBody, isDraft && current.expanded);
-        for (const [id, {button, body, state, run}] of taskRows) {
+        const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
+        experimentsRoot.hidden = !showExperiments;
+        experimentsRoot.inert = !showExperiments;
+        experimentsSummary.textContent = errorSkipCooldown.checked
+            ? "已开启 1 项" : "未启用实验性设置";
+        experimentsToggle.title = errorSkipCooldown.checked
+            ? "报错跳过本次与阶梯冷却（task-error-skip-cooldown）" : "";
+        for (const [id, {button, body, state, run, experimentStatus}] of taskRows) {
             const selected = current?.id === id;
+            const saved = rows.find((task) => task.id === id);
             button.disabled = disabled;
             run.disabled = disabled || (selected && current.dirty);
             state.textContent = selected && current.dirty ? "未保存修改" : "已保存";
+            const cooldownActive = selected
+                ? errorSkipCooldown.checked : Boolean(saved?.errorSkipCooldownEnabled);
+            experimentStatus.textContent = cooldownActive
+                ? "已启用实验性设置：报错跳过本次与阶梯冷却（task-error-skip-cooldown）" : "";
+            experimentStatus.hidden = !cooldownActive;
             disclose(button, body, selected && current.expanded);
         }
     }
@@ -209,6 +229,7 @@
             ? iceInsteadOfWater.checked : params.skipLava.toLowerCase() === "true";
         skipShulkerBoxes.checked = params?.collectShulkerBoxes?.toLowerCase() === "false";
         skipMinecarts.checked = params?.collectMinecarts?.toLowerCase() === "false";
+        errorSkipCooldown.checked = Boolean(task?.errorSkipCooldownEnabled);
         boxedSettings.refresh();
         previewStatus.textContent = task ? "可上传新投影替换材料清单"
             : "选择投影文件后自动解析材料";
@@ -231,6 +252,7 @@
             sourceSettings.setExpanded(false);
             deliverySettings.setExpanded(false);
             unstackableSettings.setExpanded(false);
+            experimentsSettings.setExpanded(false);
             fillForm(task);
         }
         controls();
@@ -279,13 +301,16 @@
             run.title = "加入队列";
             run.setAttribute("aria-label", `运行：${task.name}`);
             run.addEventListener("click", () => void runTask(task.id));
+            const experimentStatus = S.element("p", "refresh-task-timing field-message");
+            experimentStatus.setAttribute("role", "status");
+            experimentStatus.hidden = true;
             head.append(summary, run);
-            card.append(head, body);
+            card.append(head, body, experimentStatus);
             if (current?.id === task.id) {
                 body.append(form);
             }
             list.append(card);
-            taskRows.set(task.id, {button: summary, body, state, run});
+            taskRows.set(task.id, {button: summary, body, state, run, experimentStatus});
         }
         controls();
         notifyCount();
@@ -415,7 +440,8 @@
                     collectMinecarts: String(!skipMinecarts.checked)
                 }
             }],
-            cleanupPolicy: {...cleanup, destinationRef: cleanup.destinationRef || targetRef}
+            cleanupPolicy: {...cleanup, destinationRef: cleanup.destinationRef || targetRef},
+            errorSkipCooldownEnabled: errorSkipCooldown.checked
         };
         busy = true;
         controls();
@@ -527,6 +553,7 @@
         void autosave.flush();
     });
     document.addEventListener("stowling:tasks-changed", () => void load());
+    document.addEventListener("stowling:task-debug-mode-changed", controls);
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
         if (revision === detail.previousRevision) revision = detail.revision;
         if (current?.revision === detail.previousRevision) current.revision = detail.revision;

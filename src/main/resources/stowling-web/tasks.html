@@ -108,9 +108,6 @@
                             <div class="saved-task-heading">
                                 <h2 id="task-display-title">已保存任务</h2>
                                 <span id="move-task-count" class="count-label">0</span>
-                                <span id="runtime-experiment-badge" class="task-debug-badge" hidden>
-                                    已启用 · task-error-skip-cooldown
-                                </span>
                             </div>
                             <div class="task-heading-actions">
                                 <label class="task-debug-mode" for="task-debug-mode">
@@ -355,6 +352,25 @@
                                                         <input id="refresh-food-safe-pause"
                                                                type="checkbox">
                                                     </label>
+                                                    <label id="refresh-error-skip-cooldown-row"
+                                                           class="move-field
+                                                                  refresh-cache-switch-row">
+                                                        <span class="settings-copy">
+                                                            <span class="task-debug-title">
+                                                                <span>报错跳过本次与阶梯冷却</span>
+                                                                <span class="task-debug-badge">
+                                                                    实验性设置
+                                                                </span>
+                                                            </span>
+                                                            <span id="refresh-error-skip-cooldown-help"
+                                                                  class="settings-description">
+                                                                实验性设置：本任务或收尾报错后跳过本次并写入状态概览；潜影盒挖掉后掉落物消失 4 秒快判；连续报错按 1m→3m→5m→10m→30m→1h 阶梯冷却，可在状态概览手动取消。
+                                                            </span>
+                                                        </span>
+                                                        <input id="refresh-error-skip-cooldown"
+                                                               type="checkbox"
+                                                               aria-describedby="refresh-error-skip-cooldown-help">
+                                                    </label>
                                                 </div>
                                             </div>
                                         </section>
@@ -539,6 +555,47 @@
                                             </div>
                                         </details>
                                         <div id="material-storage-settings"></div>
+                                        <details id="material-experiments-settings"
+                                                 class="settings-disclosure" hidden inert>
+                                            <summary id="material-experiments-toggle"
+                                                     class="settings-row"
+                                                     aria-expanded="false"
+                                                     aria-controls="material-experiments-body">
+                                                <span class="settings-copy">
+                                                    <strong id="material-experiments-title">
+                                                        实验性设置
+                                                    </strong>
+                                                    <span id="material-experiments-summary"
+                                                          class="settings-description">
+                                                        未启用实验性设置
+                                                    </span>
+                                                </span>
+                                                <span class="settings-chevron"
+                                                      aria-hidden="true">›</span>
+                                            </summary>
+                                            <div id="material-experiments-body"
+                                                 class="settings-detail" hidden inert>
+                                                <label id="material-error-skip-cooldown-row"
+                                                       class="move-field material-switch-field"
+                                                       for="material-error-skip-cooldown">
+                                                    <span class="settings-copy">
+                                                        <span class="task-debug-title">
+                                                            <span>报错跳过本次与阶梯冷却</span>
+                                                            <span class="task-debug-badge">
+                                                                实验性设置
+                                                            </span>
+                                                        </span>
+                                                        <span id="material-error-skip-cooldown-help"
+                                                              class="settings-description">
+                                                            实验性设置：本任务或收尾报错后跳过本次并写入状态概览；潜影盒挖掉后掉落物消失 4 秒快判；连续报错按 1m→3m→5m→10m→30m→1h 阶梯冷却，可在状态概览手动取消。
+                                                        </span>
+                                                    </span>
+                                                    <input id="material-error-skip-cooldown"
+                                                           type="checkbox"
+                                                           aria-describedby="material-error-skip-cooldown-help">
+                                                </label>
+                                            </div>
+                                        </details>
                                         <p id="material-save-status" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="move-form-actions">
@@ -704,6 +761,52 @@
                                                 </div>
                                             </div>
                                         </div>
+                                        <section id="auto-eat-experiments-settings"
+                                                 class="auto-config-section"
+                                                 aria-labelledby="auto-eat-experiments-title"
+                                                 hidden inert>
+                                            <div class="auto-phase-header">
+                                                <button id="auto-eat-experiments-toggle"
+                                                        class="auto-phase-toggle" type="button"
+                                                        aria-expanded="false"
+                                                        aria-controls="auto-eat-experiments-body">
+                                                    <span class="auto-phase-copy">
+                                                        <strong id="auto-eat-experiments-title">
+                                                            实验性设置
+                                                        </strong>
+                                                        <small id="auto-eat-experiments-summary">
+                                                            未启用实验性设置
+                                                        </small>
+                                                    </span>
+                                                    <span class="move-task-chevron"
+                                                          aria-hidden="true"></span>
+                                                </button>
+                                            </div>
+                                            <div id="auto-eat-experiments-body"
+                                                 class="auto-phase-body" hidden inert>
+                                                <div class="task-settings-inner">
+                                                    <label id="auto-eat-error-skip-cooldown-row"
+                                                           class="move-field auto-eat-switch-row"
+                                                           for="auto-eat-error-skip-cooldown">
+                                                        <span class="settings-copy">
+                                                            <span class="task-debug-title">
+                                                                <span>报错跳过本次与阶梯冷却</span>
+                                                                <span class="task-debug-badge">
+                                                                    实验性设置
+                                                                </span>
+                                                            </span>
+                                                            <span id="auto-eat-error-skip-cooldown-help"
+                                                                  class="settings-description">
+                                                                实验性设置：本任务或收尾报错后跳过本次并写入状态概览；连续报错按 1m→3m→5m→10m→30m→1h 阶梯冷却，可在状态概览手动取消。
+                                                            </span>
+                                                        </span>
+                                                        <input id="auto-eat-error-skip-cooldown"
+                                                               type="checkbox" role="switch"
+                                                               aria-describedby="auto-eat-error-skip-cooldown-help">
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </section>
                                         <p id="auto-eat-message" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="coordinate-task-actions">
@@ -776,6 +879,53 @@
                                                 </option>
                                             </select>
                                         </label>
+                                        <section id="move-experiments-settings"
+                                                 class="auto-config-section"
+                                                 aria-labelledby="move-experiments-title"
+                                                 hidden inert>
+                                            <div class="auto-phase-header">
+                                                <button id="move-experiments-toggle"
+                                                        class="auto-phase-toggle" type="button"
+                                                        aria-expanded="false"
+                                                        aria-controls="move-experiments-body">
+                                                    <span class="auto-phase-copy">
+                                                        <strong id="move-experiments-title">
+                                                            实验性设置
+                                                        </strong>
+                                                        <small id="move-experiments-summary">
+                                                            未启用实验性设置
+                                                        </small>
+                                                    </span>
+                                                    <span class="move-task-chevron"
+                                                          aria-hidden="true"></span>
+                                                </button>
+                                            </div>
+                                            <div id="move-experiments-body"
+                                                 class="auto-phase-body" hidden inert>
+                                                <div class="task-settings-inner">
+                                                    <label id="move-error-skip-cooldown-row"
+                                                           class="settings-row"
+                                                           for="move-error-skip-cooldown">
+                                                        <span class="settings-copy">
+                                                            <span class="task-debug-title">
+                                                                <span>报错跳过本次与阶梯冷却</span>
+                                                                <span class="task-debug-badge">
+                                                                    实验性设置
+                                                                </span>
+                                                            </span>
+                                                            <span id="move-error-skip-cooldown-help"
+                                                                  class="settings-description">
+                                                                实验性设置：本任务或收尾报错后跳过本次并写入状态概览；连续报错按 1m→3m→5m→10m→30m→1h 阶梯冷却，可在状态概览手动取消。
+                                                            </span>
+                                                        </span>
+                                                        <input id="move-error-skip-cooldown"
+                                                               class="settings-switch"
+                                                               type="checkbox" role="switch"
+                                                               aria-describedby="move-error-skip-cooldown-help">
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </section>
                                         <p id="move-task-message" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="coordinate-task-actions">
@@ -1160,6 +1310,25 @@
                                                            type="checkbox" role="switch"
                                                            aria-describedby="auto-named-loose-protection-help">
                                                 </label>
+                                                <label id="auto-error-skip-cooldown-row"
+                                                       class="settings-row">
+                                                    <span class="settings-copy">
+                                                        <span class="task-debug-title">
+                                                            <span>报错跳过本次与阶梯冷却</span>
+                                                            <span class="task-debug-badge">
+                                                                实验性设置
+                                                            </span>
+                                                        </span>
+                                                        <span id="auto-error-skip-cooldown-help"
+                                                              class="settings-description">
+                                                            实验性设置：本任务或收尾报错后跳过本次并写入状态概览；潜影盒挖掉后掉落物消失 4 秒快判；连续报错按 1m→3m→5m→10m→30m→1h 阶梯冷却，可在状态概览手动取消。
+                                                        </span>
+                                                    </span>
+                                                    <input id="auto-error-skip-cooldown"
+                                                           class="settings-switch"
+                                                           type="checkbox" role="switch"
+                                                           aria-describedby="auto-error-skip-cooldown-help">
+                                                </label>
                                                 <section id="auto-packing-settings"
                                                          class="auto-config-section
                                                                 auto-cache-submenu"
@@ -1247,22 +1416,6 @@
                                 </form>
                             </div>
                         </article>
-                        <details id="runtime-experiments" class="settings-disclosure" hidden inert>
-                            <summary class="settings-row">
-                                <span class="settings-copy"><strong>实验性设置</strong></span>
-                                <span class="settings-chevron" aria-hidden="true">›</span>
-                            </summary>
-                            <div class="settings-detail" hidden inert>
-                                <label class="settings-row">
-                                    <span class="settings-copy">
-                                        <strong>报错跳过本次与阶梯冷却（实验性设置）</strong>
-                                        <span class="settings-description">实验性设置：任意任务或收尾报错后跳过本次并写入状态概览；潜影盒挖掉后掉落物消失 4 秒快判；单任务连续报错按 1m→3m→5m→10m→30m→1h 阶梯冷却，可在状态概览手动取消。</span>
-                                    </span>
-                                    <input id="error-skip-cooldown" class="settings-switch"
-                                           type="checkbox" role="switch" disabled>
-                                </label>
-                            </div>
-                        </details>
                     </section>
                     <section class="panel task-selection-panel"
                              aria-labelledby="task-list-title">

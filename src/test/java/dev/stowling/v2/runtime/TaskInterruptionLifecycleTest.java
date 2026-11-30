@@ -749,10 +749,16 @@ class TaskInterruptionLifecycleTest {
             }
         });
         var manager = new TaskRunManager(navigation, registry);
-        var background = task("Background", TaskPriority.BACKGROUND, TaskInterruptionMode.NONE,
+        var baseBackground = task("Background", TaskPriority.BACKGROUND, TaskInterruptionMode.NONE,
                 actionStep(ADD_MANAGED), actionStep(SLOW));
+        var background = new TaskDefinition(baseBackground.id(), baseBackground.name(),
+                baseBackground.priority(), baseBackground.repeatWhenIdle(), baseBackground.steps(),
+                baseBackground.interruptionMode(), baseBackground.interruptionTaskRef(),
+                baseBackground.defaultInterruptionFlow(), baseBackground.requeueAfterInterruption(),
+                baseBackground.folderId(), baseBackground.cleanupPolicy(),
+                baseBackground.autoEatOptions(), true);
         var next = task("Urgent", TaskPriority.URGENT, TaskInterruptionMode.NONE, actionStep(NOOP));
-        var config = config(List.of(), List.of(background, next)).withErrorSkipCooldownEnabled(true);
+        var config = config(List.of(), List.of(background, next));
         manager.refreshTriggers(config);
         var run = manager.start(background, config, null);
         manager.tick();

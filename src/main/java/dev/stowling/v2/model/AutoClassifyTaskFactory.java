@@ -128,19 +128,21 @@ public final class AutoClassifyTaskFactory {
             result.add(new TaskDefinition(definition.id(), definition.name(),
                     definition.collectionPriority(), false, collectionSteps,
                     TaskInterruptionMode.CUSTOM, interruptionRef, false, false, null,
-                    definition.cleanupPolicy()));
+                    definition.cleanupPolicy(), null, definition.errorSkipCooldownEnabled()));
         }
         if (definition.kind() != Kind.PICKUP) {
             boolean combined = definition.kind() == Kind.COMBINED;
             result.add(new TaskDefinition(definition.classificationTaskId(),
                     combined ? classificationName : definition.name(), TaskPriority.BACKGROUND,
                     false, classificationSteps, TaskInterruptionMode.CUSTOM, interruptionRef,
-                    false, combined, null, definition.cleanupPolicy()));
+                    false, combined, null, definition.cleanupPolicy(), null,
+                    definition.errorSkipCooldownEnabled()));
         }
         result.add(new TaskDefinition(definition.interruptionTaskId(), interruptionName,
                 TaskPriority.NORMAL, false, TaskFlowTemplates.interruption(
                         definition.cacheLocationRef()), TaskInterruptionMode.NONE, null,
-                false, false, null, definition.cleanupPolicy()));
+                false, false, null, definition.cleanupPolicy(), null,
+                definition.errorSkipCooldownEnabled()));
         return List.copyOf(result);
     }
 

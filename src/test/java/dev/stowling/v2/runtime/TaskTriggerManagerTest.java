@@ -511,7 +511,7 @@ class TaskTriggerManagerTest {
         private final List<String> errors = new java.util.ArrayList<>();
 
         @Override
-        public boolean errorSkipCooldownEnabled() {
+        public boolean errorSkipCooldownEnabled(UUID taskId) {
             return experiment;
         }
 

@@ -1911,11 +1911,6 @@ body[data-page="dashboard"] .activity-message {
     margin: 0;
 }
 
-#runtime-experiment-badge {
-    overflow-wrap: anywhere;
-    white-space: normal;
-}
-
 body[data-page="dashboard"] .activity-time {
     color: var(--muted);
     font-size: 12px;

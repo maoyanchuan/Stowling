@@ -33,7 +33,7 @@ public final class CoordinateResourceMigration {
                 task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
                 steps(task.steps(), points), task.interruptionMode(), task.interruptionTaskRef(),
                 task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
-                task.cleanupPolicy(), task.autoEatOptions()))
+                task.cleanupPolicy(), task.autoEatOptions(), task.errorSkipCooldownEnabled()))
                 .toList();
         var migrated = new StorageAutomationSettings(settings.cleanupEnabled(), List.of(),
                 List.of(), null, temporary.stream().distinct().toList(),
@@ -44,7 +44,7 @@ public final class CoordinateResourceMigration {
         if (!points.equals(config.coordinates()) || !tasks.equals(config.tasks())) {
             store.save(snapshot.revision(), new AppConfig(config.schemaVersion(), points, tasks,
                     config.regions(), config.categoryZones(), config.triggers(), config.taskFolders(),
-                    config.autoClassifyTasks()).withErrorSkipCooldownEnabled(config.errorSkipCooldownEnabled()));
+                    config.autoClassifyTasks(), config.coordinateCatalog()));
         }
         return migrated;
     }

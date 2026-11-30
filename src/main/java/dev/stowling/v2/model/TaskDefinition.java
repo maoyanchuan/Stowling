@@ -18,8 +18,21 @@ public record TaskDefinition(
         boolean requeueAfterInterruption,
         UUID folderId,
         TaskCleanupPolicy cleanupPolicy,
-        AutoEatOptions autoEatOptions
+        AutoEatOptions autoEatOptions,
+        boolean errorSkipCooldownEnabled
 ) {
+    public TaskDefinition(
+            UUID id, String name, TaskPriority priority, boolean repeatWhenIdle,
+            List<TaskStep> steps, TaskInterruptionMode interruptionMode,
+            String interruptionTaskRef, boolean defaultInterruptionFlow,
+            boolean requeueAfterInterruption, UUID folderId, TaskCleanupPolicy cleanupPolicy,
+            AutoEatOptions autoEatOptions
+    ) {
+        this(id, name, priority, repeatWhenIdle, steps, interruptionMode, interruptionTaskRef,
+                defaultInterruptionFlow, requeueAfterInterruption, folderId, cleanupPolicy,
+                autoEatOptions, false);
+    }
+
     public TaskDefinition(
             UUID id, String name, TaskPriority priority, boolean repeatWhenIdle,
             List<TaskStep> steps, TaskInterruptionMode interruptionMode,
@@ -27,7 +40,8 @@ public record TaskDefinition(
             boolean requeueAfterInterruption, UUID folderId, TaskCleanupPolicy cleanupPolicy
     ) {
         this(id, name, priority, repeatWhenIdle, steps, interruptionMode, interruptionTaskRef,
-                defaultInterruptionFlow, requeueAfterInterruption, folderId, cleanupPolicy, null);
+                defaultInterruptionFlow, requeueAfterInterruption, folderId, cleanupPolicy,
+                null, false);
     }
 
     public TaskDefinition(

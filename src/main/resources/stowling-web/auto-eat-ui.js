@@ -20,6 +20,11 @@
     const refillToggle = $("toggle-auto-eat-refill");
     const refillCount = $("auto-eat-refill-count");
     const preferInventory = Settings.switchControl($("auto-eat-prefer-inventory"));
+    const experimentsRoot = $("auto-eat-experiments-settings");
+    const experimentsToggle = $("auto-eat-experiments-toggle");
+    const experimentsBody = $("auto-eat-experiments-body");
+    const experimentsSummary = $("auto-eat-experiments-summary");
+    const errorSkipCooldown = Settings.switchControl($("auto-eat-error-skip-cooldown"));
     const coordinate = $("auto-eat-coordinate");
     const message = $("auto-eat-message");
     const selects = window.StowlingTaskSelect.create(form);
@@ -34,6 +39,7 @@
     let busy = false;
     let pendingSwitch = null;
     let refillExpanded = false;
+    let experimentsExpanded = false;
     const autosave = Autosave.create(form, () => save(false), () => loading || busy);
 
     /** @returns {boolean} */
@@ -64,6 +70,18 @@
         disclose(draftToggle, draftBody, isDraft && editor.expanded);
         draftToggle.setAttribute("aria-label", editor?.expanded
             ? "收起自动进食设置" : "展开自动进食设置");
+        const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
+        experimentsRoot.hidden = !showExperiments;
+        experimentsRoot.inert = !showExperiments;
+        const expExpanded = showExperiments && experimentsExpanded;
+        experimentsToggle.disabled = disabled || !showExperiments;
+        experimentsToggle.setAttribute("aria-label",
+            `${expExpanded ? "收起" : "展开"}实验性设置`);
+        disclose(experimentsToggle, experimentsBody, expExpanded);
+        experimentsSummary.textContent = errorSkipCooldown.checked
+            ? "已开启 1 项" : "未启用实验性设置";
+        experimentsToggle.title = errorSkipCooldown.checked
+            ? "报错跳过本次与阶梯冷却（task-error-skip-cooldown）" : "";
         for (const [id, row] of rows) {
             const selected = editor?.id === id;
             row.button.disabled = disabled;
@@ -77,6 +95,11 @@
             row.status.textContent = selected && editor.dirty
                 ? "未保存修改"
                 : row.enabled ? "监听中" : "已暂停";
+            const cooldownActive = selected
+                ? errorSkipCooldown.checked : row.errorSkipCooldownEnabled;
+            row.experimentStatus.textContent = cooldownActive
+                ? "已启用实验性设置：报错跳过本次与阶梯冷却（task-error-skip-cooldown）" : "";
+            row.experimentStatus.hidden = !cooldownActive;
         }
         updateSource();
     }
@@ -124,11 +147,15 @@
             listening.addEventListener("change", () => {
                 void setListening(task.id, listening.checked);
             });
+            const experimentStatus = S.element("p", "refresh-task-timing field-message");
+            experimentStatus.setAttribute("role", "status");
+            experimentStatus.hidden = true;
             header.append(title, button, listening);
-            row.append(header, body, state);
+            row.append(header, body, state, experimentStatus);
             list.append(row);
-            rows.set(task.id, {button, body, status: state, listening,
-                name: settings.name, enabled: settings.enabled});
+            rows.set(task.id, {button, body, status: state, listening, experimentStatus,
+                name: settings.name, enabled: settings.enabled,
+                errorSkipCooldownEnabled: Boolean(settings.errorSkipCooldownEnabled)});
         }
         updateControls();
         notifyTaskCount();
@@ -212,6 +239,7 @@
         source.checked = settings?.autoRefill ?? Boolean(settings?.coordinateId);
         refillCount.value = settings?.refillCount ?? 64;
         preferInventory.checked = settings?.preferInventory ?? true;
+        errorSkipCooldown.checked = Boolean(settings?.errorSkipCooldownEnabled);
         refillExpanded = source.checked;
         coordinate.replaceChildren(new Option("请选择食物箱所在方块", ""));
         for (const point of coordinates) {
@@ -245,6 +273,7 @@
             if (editor?.dirty && !window.confirm("当前修改尚未保存。仍要切换任务吗？")) return;
             autosave.cancel();
             editor = {id, revision, expanded: true, dirty: !task, original: task};
+            experimentsExpanded = false;
             fillForm(task?.settings);
             row.body.append(form);
             if (!task) {
@@ -325,7 +354,8 @@
                 priority: $("auto-eat-priority").value,
                 autoRefill: source.checked,
                 refillCount: refillCount.valueAsNumber,
-                preferInventory: preferInventory.checked
+                preferInventory: preferInventory.checked,
+                errorSkipCooldownEnabled: errorSkipCooldown.checked
             });
             if (!body.foodItemId || !form.checkValidity()) {
                 showMessage("请填写有效的食物和进食设置", true);
@@ -390,6 +420,12 @@
         refillExpanded = !refillExpanded;
         updateSource();
     });
+    experimentsToggle.addEventListener("click", () => {
+        if (window.StowlingTaskDebugMode?.enabled() !== true) return;
+        experimentsExpanded = !experimentsExpanded;
+        updateControls();
+    });
+    document.addEventListener("stowling:task-debug-mode-changed", updateControls);
     form.addEventListener("submit", (event) => {
         event.preventDefault();
         void autosave.flush();

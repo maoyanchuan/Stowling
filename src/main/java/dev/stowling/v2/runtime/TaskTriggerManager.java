@@ -38,7 +38,7 @@ final class TaskTriggerManager {
 
         boolean taskPending(UUID taskId);
 
-        default boolean errorSkipCooldownEnabled() {
+        default boolean errorSkipCooldownEnabled(UUID taskId) {
             return false;
         }
 
@@ -195,7 +195,9 @@ final class TaskTriggerManager {
         ticks++;
         Instant now = clock.instant();
         for (TriggerRuntime trigger : triggers.values()) {
-            if (trigger.state != TaskTriggerState.ERROR || !host.errorSkipCooldownEnabled()) {
+            UUID targetId = trigger.configuration.target.id();
+            if (trigger.state != TaskTriggerState.ERROR
+                    || !host.errorSkipCooldownEnabled(targetId)) {
                 trigger.lastReportedError = null;
             }
             if (trigger.failureBlocked) {
@@ -272,9 +274,10 @@ final class TaskTriggerManager {
     }
 
     private void setError(TriggerRuntime runtime, String reason) {
-        if (host.errorSkipCooldownEnabled() && (runtime.state != TaskTriggerState.ERROR
-                || !reason.equals(runtime.lastReportedError))) {
-            var config = runtime.configuration;
+        var config = runtime.configuration;
+        if (host.errorSkipCooldownEnabled(config.target.id())
+                && (runtime.state != TaskTriggerState.ERROR
+                        || !reason.equals(runtime.lastReportedError))) {
             host.recordTriggerAnomaly(config.target.id(), config.target.name(), config.trigger.name(), reason);
             runtime.lastReportedError = reason;
         }
@@ -283,8 +286,9 @@ final class TaskTriggerManager {
     }
 
     private boolean blockForFailure(TriggerRuntime runtime) {
-        if (!host.errorSkipCooldownEnabled()) return false;
-        var failure = host.failureCooldown(runtime.configuration.target.id());
+        UUID targetId = runtime.configuration.target.id();
+        if (!host.errorSkipCooldownEnabled(targetId)) return false;
+        var failure = host.failureCooldown(targetId);
         if (failure.isEmpty()) return false;
         var cooldown = failure.get();
         runtime.failureBlocked = true;

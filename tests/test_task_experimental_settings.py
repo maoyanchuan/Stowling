@@ -59,9 +59,44 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert page.attrs["refresh-experiments-toggle"]["aria-expanded"] == "false"
     assert "hidden" in page.attrs["refresh-experiments-body"]
     assert "inert" in page.attrs["refresh-experiments-body"]
-    for row in ("refresh-multi-area-sequence-row", "refresh-food-safe-pause-row"):
+    for row in ("refresh-multi-area-sequence-row", "refresh-food-safe-pause-row",
+                "refresh-error-skip-cooldown-row"):
         assert "refresh-experiments-body" in page.parents[row]
-    assert tasks_html.count("实验性设置") >= 4
+    assert "auto-experiments-body" in page.parents["auto-error-skip-cooldown-row"]
+
+    assert "runtime-experiments" not in page.attrs
+    assert "runtime-experiment-badge" not in page.attrs
+
+    assert page.order.index("auto-eat-prefer-inventory") < page.order.index(
+        "auto-eat-experiments-settings"
+    ) < page.order.index("delete-auto-eat")
+    assert "hidden" in page.attrs["auto-eat-experiments-settings"]
+    assert "inert" in page.attrs["auto-eat-experiments-settings"]
+    assert page.attrs["auto-eat-experiments-toggle"]["aria-expanded"] == "false"
+    assert "hidden" in page.attrs["auto-eat-experiments-body"]
+    assert "inert" in page.attrs["auto-eat-experiments-body"]
+    assert "auto-eat-experiments-body" in page.parents["auto-eat-error-skip-cooldown-row"]
+
+    assert page.order.index("move-priority") < page.order.index(
+        "move-experiments-settings"
+    ) < page.order.index("delete-move-task")
+    assert "hidden" in page.attrs["move-experiments-settings"]
+    assert "inert" in page.attrs["move-experiments-settings"]
+    assert page.attrs["move-experiments-toggle"]["aria-expanded"] == "false"
+    assert "hidden" in page.attrs["move-experiments-body"]
+    assert "inert" in page.attrs["move-experiments-body"]
+    assert "move-experiments-body" in page.parents["move-error-skip-cooldown-row"]
+
+    assert page.order.index("material-storage-settings") < page.order.index(
+        "material-experiments-settings"
+    ) < page.order.index("delete-material-task")
+    assert "hidden" in page.attrs["material-experiments-settings"]
+    assert "inert" in page.attrs["material-experiments-settings"]
+    assert page.attrs["material-experiments-toggle"]["aria-expanded"] == "false"
+    assert "hidden" in page.attrs["material-experiments-body"]
+    assert "inert" in page.attrs["material-experiments-body"]
+    assert "material-experiments-body" in page.parents["material-error-skip-cooldown-row"]
+    assert tasks_html.count("实验性设置") >= 10
 
 
 def test_merged_classification_controls_are_removed() -> None:

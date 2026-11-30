@@ -128,6 +128,7 @@
     const categoryStorage = Settings.switchControl(id("refresh-category-storage-only"));
     const experimentControls = Object.fromEntries(experiments.map(([key, , control]) =>
         [key, Settings.switchControl(id(control))]));
+    const errorSkipCooldown = Settings.switchControl(id("refresh-error-skip-cooldown"));
     const experimentMenu = id("refresh-experiments-settings");
     const experimentToggle = id("refresh-experiments-toggle");
     const experimentBody = id("refresh-experiments-body");
@@ -182,9 +183,12 @@
         const expanded = debug && experimentsExpanded;
         experimentToggle.setAttribute("aria-expanded", String(expanded));
         void Settings.reveal(experimentBody, expanded);
-        const enabledExperiments = experiments.filter(([key]) => experimentControls[key].checked);
+        const enabledExperiments = [
+            ...experiments.filter(([key]) => experimentControls[key].checked).map(([, label]) => label),
+            ...(errorSkipCooldown.checked ? ["报错跳过本次与阶梯冷却"] : [])
+        ];
         id("refresh-experiments-summary").textContent = enabledExperiments.length
-            ? "已开启：" + enabledExperiments.map(([, label]) => label).join("、") : "未启用";
+            ? "已开启：" + enabledExperiments.join("、") : "未启用";
         for (const option of target.options) {
             option.dataset.selectionOrder = String(selection.indexOf(option.value));
         }
@@ -211,8 +215,8 @@
             const dirty = selected && current.dirty;
             const scheduled = Boolean(schedules[taskId]);
             const state = taskSwitch(scheduled, enabledSchedules.has(taskId), runStates.get(taskId));
-            const taskSettings = settings(tasks.find((task) => task.id === taskId)
-                ?.steps[0].parameters);
+            const savedTask = tasks.find((task) => task.id === taskId);
+            const taskSettings = settings(savedTask?.steps[0].parameters);
             const enabled = selected ? categoryStorage.checked
                 : taskSettings.categoryStorageOnlyEnabled;
             const refs = selected ? selection : taskSettings.targetRefs;
@@ -232,10 +236,15 @@
                 : dirty ? "修改保存后可切换任务"
                 : state.checked ? "停止任务" : "启动任务";
             status.textContent = dirty ? "未保存修改" : state.label;
-            const active = experiments.filter(([key]) => selected
-                ? experimentControls[key].checked : taskSettings[key]);
-            experimentStatus.textContent = active.map(([, label, code]) =>
-                label + "（" + code + "）").join("、");
+            const active = [
+                ...experiments.filter(([key]) => selected
+                    ? experimentControls[key].checked : taskSettings[key])
+                    .map(([, label, code]) => label + "（" + code + "）"),
+                ...((selected ? errorSkipCooldown.checked
+                    : Boolean(savedTask?.errorSkipCooldownEnabled))
+                    ? ["报错跳过本次与阶梯冷却（task-error-skip-cooldown）"] : [])
+            ];
+            experimentStatus.textContent = active.join("、");
             experimentStatus.hidden = !active.length;
             disclose(button, body, selected && current.expanded);
         }
@@ -357,6 +366,7 @@
         for (const input of kinds) input.checked = draft.kinds[input.dataset.refreshKind];
         categoryStorage.checked = draft.categoryStorageOnlyEnabled;
         for (const [key] of experiments) experimentControls[key].checked = draft[key];
+        errorSkipCooldown.checked = Boolean(task?.errorSkipCooldownEnabled);
         mode.value = schedule?.mode || "MANUAL";
         time.value = schedule?.time || "04:00";
         const minutes = schedule?.intervalMinutes || 60;
@@ -477,6 +487,7 @@
                 throw new Error("请输入有效的正整数时间间隔");
             }
             const payload = {
+                errorSkipCooldownEnabled: errorSkipCooldown.checked,
                 schedule: schedulePayload({
                     mode: mode.value,
                     time: time.value,

@@ -43,7 +43,6 @@ import java.util.UUID;
 public final class TaskRunManager {
     private final TaskDiagnosticLog diagnostics = new TaskDiagnosticLog();
     private final TaskFailureCooldownTracker cooldowns = new TaskFailureCooldownTracker();
-    private boolean errorSkipCooldownEnabled;
     private final TaskAnomalyLog anomalies = new TaskAnomalyLog();
     private Map<String, String> diagnosticVersions = Map.of("stowling", "unknown",
             "java", System.getProperty("java.version"));
@@ -64,12 +63,26 @@ public final class TaskRunManager {
         return anomalies.list();
     }
 
+    private boolean cooldownActiveFor(UUID taskId) {
+        TaskDefinition task = knownTasks.get(taskId);
+        if (task != null) return task.errorSkipCooldownEnabled();
+        return inventoryConfig == null;
+    }
+
+    private boolean errorSkipCooldownEnabledFor(UUID taskId) {
+        TaskDefinition task = knownTasks.get(taskId);
+        return task != null && task.errorSkipCooldownEnabled();
+    }
+
     public synchronized List<TaskFailureCooldownSnapshot> failureCooldowns() {
-        return errorSkipCooldownEnabled ? cooldowns.activeSnapshots(clock.instant()) : List.of();
+        return cooldowns.activeSnapshots(clock.instant()).stream()
+                .filter(snapshot -> cooldownActiveFor(snapshot.taskId()))
+                .toList();
     }
 
     private boolean coolingDown(UUID taskId) {
-        return errorSkipCooldownEnabled && cooldowns.activeCooldown(taskId, clock.instant()).isPresent();
+        return cooldownActiveFor(taskId)
+                && cooldowns.activeCooldown(taskId, clock.instant()).isPresent();
     }
 
     public synchronized void clearFailureCooldown(UUID taskId) {
@@ -159,8 +172,8 @@ public final class TaskRunManager {
                     }
 
                     @Override
-                    public boolean errorSkipCooldownEnabled() {
-                        return errorSkipCooldownEnabled;
+                    public boolean errorSkipCooldownEnabled(UUID taskId) {
+                        return errorSkipCooldownEnabledFor(taskId);
                     }
 
                     @Override
@@ -586,13 +599,19 @@ public final class TaskRunManager {
     }
 
     public synchronized void refreshTriggers(AppConfig config) {
-        if (errorSkipCooldownEnabled && !config.errorSkipCooldownEnabled()) {
-            queue.stream().filter(run -> run.failureRetry).toList().forEach(run -> cancel(run.runId));
-        }
-        errorSkipCooldownEnabled = config.errorSkipCooldownEnabled();
+        List<TaskTriggerDefinition> nextTriggers = List.copyOf(config.triggers());
+        Map<UUID, TaskDefinition> nextTasks = indexKnownTasks(config.tasks(), nextTriggers);
+        queue.stream()
+                .filter(run -> run.failureRetry)
+                .filter(run -> {
+                    TaskDefinition updated = nextTasks.get(run.prepared.task.id());
+                    return updated == null || !updated.errorSkipCooldownEnabled();
+                })
+                .toList()
+                .forEach(run -> cancel(run.runId));
         inventoryConfig = config;
-        knownTriggers = List.copyOf(config.triggers());
-        knownTasks = indexKnownTasks(config.tasks(), knownTriggers);
+        knownTriggers = nextTriggers;
+        knownTasks = nextTasks;
         triggers.refresh(config);
         registry.inventory().retainCollectionTasks(triggers.collectionTasks());
     }
@@ -634,7 +653,7 @@ public final class TaskRunManager {
                     TaskDefinition recovery = new TaskDefinition(task.id(), task.name(),
                             TaskPriority.BACKGROUND, false, steps, task.interruptionMode(),
                             task.interruptionTaskRef(), false, false, task.folderId(),
-                            task.cleanupPolicy());
+                            task.cleanupPolicy(), null, task.errorSkipCooldownEnabled());
                     startFromConfig(recovery, inventoryConfig, TaskPriority.BACKGROUND, false);
                     return;
                 }
@@ -1171,7 +1190,10 @@ public final class TaskRunManager {
         registry.inventory().closeAccount(active.workspace.inventoryAccount());
         ActiveRun finishedRun = active;
         active = null;
-        if (failure != null && completed.repeating && errorSkipCooldownEnabled) {
+        boolean retryEnabled = knownTasks.containsKey(completed.task.id())
+                ? errorSkipCooldownEnabledFor(completed.task.id())
+                : completed.task.errorSkipCooldownEnabled();
+        if (failure != null && completed.repeating && retryEnabled) {
             QueuedRun retry = newQueuedRun(completed, ticks + failure.cooldownSeconds() * 20,
                     "报错冷却中，等待下次重试");
             retry.failureRetry = true;
@@ -1516,7 +1538,7 @@ public final class TaskRunManager {
                             definition -> workspace.inventoryAccount()
                                     .setRecoveryInputTask(definition.id()));
         }
-        workspace.configureErrorSkipCooldown(errorSkipCooldownEnabled);
+        workspace.configureErrorSkipCooldown(queued.prepared.task.errorSkipCooldownEnabled());
         workspace.configureCleanup(queued.prepared.task.cleanupPolicy());
         workspace.setDiagnostics(diagnostics);
         PreparedRun prepared = queued.prepared;

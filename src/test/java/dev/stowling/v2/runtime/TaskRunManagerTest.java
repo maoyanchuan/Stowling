@@ -410,12 +410,18 @@ class TaskRunManagerTest {
     @Test
     void automaticFollowUpSkipsCoolingTaskAndNaturalRetryKeepsFailureCount() {
         UUID point = UUID.randomUUID();
-        var repeat = task("Repeat", TaskPriority.BACKGROUND, true, step(point));
+        var repeatDisabled = task("Repeat", TaskPriority.BACKGROUND, true, step(point));
+        var repeat = new TaskDefinition(repeatDisabled.id(), repeatDisabled.name(),
+                repeatDisabled.priority(), repeatDisabled.repeatWhenIdle(), repeatDisabled.steps(),
+                repeatDisabled.interruptionMode(), repeatDisabled.interruptionTaskRef(),
+                repeatDisabled.defaultInterruptionFlow(), repeatDisabled.requeueAfterInterruption(),
+                repeatDisabled.folderId(), repeatDisabled.cleanupPolicy(),
+                repeatDisabled.autoEatOptions(), true);
         var source = task(TaskStep.createTask(UUID.randomUUID(), Map.of(
                 ConfigValidator.TASK_REF, "task:" + repeat.id(),
                 ConfigValidator.CREATE_AFTER_SUCCESS, "true")));
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point),
-                List.of(repeat, source)).withErrorSkipCooldownEnabled(true);
+                List.of(repeat, source));
         var navigation = new RecordingNavigation(NavigationStatus.FAILED, NavigationStatus.FAILED,
                 NavigationStatus.FAILED);
         var clock = new MutableClock();
@@ -439,7 +445,8 @@ class TaskRunManagerTest {
         clock.advance(Duration.ofSeconds(180));
         for (int tick = 0; tick < 3602; tick++) manager.tick();
         assertEquals(300, manager.failureCooldowns().getFirst().cooldownSeconds());
-        manager.refreshTriggers(config.withErrorSkipCooldownEnabled(false));
+        manager.refreshTriggers(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point),
+                List.of(repeatDisabled, source)));
         assertTrue(manager.failureCooldowns().isEmpty());
         assertTrue(manager.queued().isEmpty());
     }
@@ -447,10 +454,14 @@ class TaskRunManagerTest {
     @Test
     void failureRetryUsesItsOwnCooldownAndManualStartsOverrideTheDelayedRepeat() {
         UUID point = UUID.randomUUID();
-        var repeat = task("Repeat", TaskPriority.BACKGROUND, true, step(point));
+        var baseRepeat = task("Repeat", TaskPriority.BACKGROUND, true, step(point));
+        var repeat = new TaskDefinition(baseRepeat.id(), baseRepeat.name(), baseRepeat.priority(),
+                baseRepeat.repeatWhenIdle(), baseRepeat.steps(), baseRepeat.interruptionMode(),
+                baseRepeat.interruptionTaskRef(), baseRepeat.defaultInterruptionFlow(),
+                baseRepeat.requeueAfterInterruption(), baseRepeat.folderId(),
+                baseRepeat.cleanupPolicy(), baseRepeat.autoEatOptions(), true);
         var manager = new TaskRunManager(new RecordingNavigation());
-        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), List.of(repeat))
-                .withErrorSkipCooldownEnabled(true);
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), List.of(repeat));
         manager.refreshTriggers(config);
         manager.start(repeat, config, null);
         manager.tick();

@@ -47,43 +47,82 @@ import org.junit.jupiter.api.io.TempDir;
 
 class V2ControlServerTest {
     @Test
-    void runtimeSettingsAndCooldownEndpointsAuthenticateValidatePersistAndClear() throws Exception {
+    void perTaskErrorSkipCooldownAndCooldownEndpointsAuthenticateValidatePersistAndClear() throws Exception {
         var file = directory.resolve("stowling.json");
+        // Retired global errorSkipCooldownEnabled in legacy config must load cleanly without enabling tasks.
         Files.writeString(file, """
-                {"schemaVersion":%d,"coordinates":[],"tasks":[]}
+                {"schemaVersion":%d,"coordinates":[],"tasks":[],"errorSkipCooldownEnabled":true}
                 """.formatted(AppConfig.CURRENT_SCHEMA_VERSION));
         var store = new ConfigStore(file);
         var runs = new TaskRunManager(new FailedNavigation());
         var service = new V2ControlServiceImpl(store, runs, List::of);
-        String settings = "/v1/task-runtime-settings", cooldowns = "/v1/task-cooldowns";
-        var a = new TaskDefinition(UUID.randomUUID(), "A", List.of(
+        String cooldowns = "/v1/task-cooldowns";
+        var aDisabled = new TaskDefinition(UUID.randomUUID(), "A", List.of(
                 TaskStep.action(UUID.randomUUID(), "UNKNOWN_TEST_ACTION", Map.of())));
-        var b = new TaskDefinition(UUID.randomUUID(), "B", a.steps());
+        var aEnabled = new TaskDefinition(aDisabled.id(), aDisabled.name(), aDisabled.priority(),
+                aDisabled.repeatWhenIdle(), aDisabled.steps(), aDisabled.interruptionMode(),
+                aDisabled.interruptionTaskRef(), aDisabled.defaultInterruptionFlow(),
+                aDisabled.requeueAfterInterruption(), aDisabled.folderId(),
+                aDisabled.cleanupPolicy(), aDisabled.autoEatOptions(), true);
+        var bEnabled = new TaskDefinition(UUID.randomUUID(), "B", aDisabled.priority(), false,
+                aDisabled.steps(), aDisabled.interruptionMode(), null, false, false, null,
+                null, null, true);
+        var cDisabled = new TaskDefinition(UUID.randomUUID(), "C", aDisabled.steps());
         try (var fixture = new Fixture(service)) {
-            for (String path : List.of(settings, "/v1/task-anomalies", cooldowns, cooldowns + "/" + a.id())) {
+            assertEquals(404, fixture.send("/v1/task-runtime-settings", "GET", null, true).statusCode());
+            for (String path : List.of("/v1/task-anomalies", cooldowns, cooldowns + "/" + aDisabled.id())) {
                 String method = path.startsWith(cooldowns) ? "DELETE" : "GET";
                 assertEquals(401, fixture.send(path, method, null, false).statusCode());
                 assertEquals(405, fixture.send(path, "PATCH", null, true).statusCode());
             }
-            var initial = object(fixture.send(settings, "GET", null, true));
-            String field = "errorSkipCooldownEnabled";
-            assertFalse(initial.get(field).getAsBoolean());
-            initial.addProperty(field, true);
-            String body = initial.toString();
-            assertEquals(401, fixture.send(settings, "PUT", body, false).statusCode());
-            initial.addProperty(field, "true");
-            assertEquals(400, fixture.send(settings, "PUT", initial.toString(), true).statusCode());
-            assertEquals(400, fixture.send(settings, "PUT", "{}", true).statusCode());
-            runs.start(a, List.of());
-            assertTrue(object(fixture.send(settings, "PUT", body, true)).get(field).getAsBoolean());
-            assertEquals(409, fixture.send(settings, "PUT", body, true).statusCode());
-            runs.tick(); // The running task keeps its disabled snapshot.
+            var coordResponse = object(fixture.send("/v1/coordinates", "POST", coordinate("P", 0, 64, 0), true));
+            String coordId = coordResponse.getAsJsonArray("coordinates").get(0).getAsJsonObject().get("id").getAsString();
+            String moveStep = """
+                    {"steps":[{"kind":"ACTION","moduleId":"MOVE_TO_COORDINATE","parameters":{"targetRef":"coordinate:%s"}}],"errorSkipCooldownEnabled":true}
+                    """.formatted(coordId);
+            var createdTask = object(fixture.send("/v1/tasks", "POST", moveStep, true));
+            String createdId = createdTask.get("taskId").getAsString();
+            assertTrue(new ConfigStore(file).read().config().tasks().stream()
+                    .filter(task -> task.id().toString().equals(createdId))
+                    .findFirst().orElseThrow().errorSkipCooldownEnabled());
+            String revision = createdTask.get("revision").getAsString();
+            var createdEat = object(fixture.send("/v1/auto-eat-tasks", "POST", """
+                    {"revision":"%s","foodItemId":"minecraft:bread","foodLevelThreshold":18,"intervalSeconds":30,"autoRefill":false,"errorSkipCooldownEnabled":true}
+                    """.formatted(revision), true));
+            String eatId = createdEat.get("taskId").getAsString();
+            assertTrue(createdEat.getAsJsonArray("items").get(0).getAsJsonObject()
+                    .getAsJsonObject("settings").get("errorSkipCooldownEnabled").getAsBoolean());
+            assertTrue(new ConfigStore(file).read().config().tasks().stream()
+                    .filter(task -> task.id().toString().equals(eatId))
+                    .findFirst().orElseThrow().errorSkipCooldownEnabled());
+            String regionBody = """
+                    {"name":"R","firstX":0,"firstY":64,"firstZ":0,"secondX":1,"secondY":64,"secondZ":1}
+                    """;
+            var regionResp = object(fixture.send("/v1/regions", "POST", regionBody, true));
+            String regionId = regionResp.getAsJsonArray("regions").get(0).getAsJsonObject().get("id").getAsString();
+            String pickupBody = """
+                    {"kind":"PICKUP","cacheLocationRef":"region:%s","classificationAreas":[],"detection":{"coordinateRef":"coordinate:%s"},"errorSkipCooldownEnabled":true}
+                    """.formatted(regionId, coordId);
+            var pickupResp = object(fixture.send("/v1/auto-classify-tasks", "POST", pickupBody, true));
+            var pickupTask = pickupResp.getAsJsonObject("item");
+            String pickupId = pickupTask.get("id").getAsString();
+            assertTrue(pickupTask.get("errorSkipCooldownEnabled").getAsBoolean());
+            assertTrue(new ConfigStore(file).read().config().tasks().stream()
+                    .filter(task -> task.id().toString().equals(pickupId))
+                    .findFirst().orElseThrow().errorSkipCooldownEnabled());
+
+            // Disabled run keeps its disabled snapshot and does not record cooldowns or anomalies.
+            runs.start(aDisabled, List.of());
+            runs.tick();
             assertTrue(runs.failureCooldowns().isEmpty());
             assertTrue(runs.anomalies().isEmpty());
-            assertEquals(201, fixture.send("/v1/coordinates", "POST", coordinate("P", 0, 64, 0), true).statusCode());
-            assertTrue(new ConfigStore(file).read().config().errorSkipCooldownEnabled());
-            for (var task : List.of(a, b)) {
-                runs.startOnce(task, store.read().config());
+
+            // Only tasks with errorSkipCooldownEnabled=true enter cooldown and record DANGER anomalies.
+            var runtimeConfig = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
+                    List.of(aEnabled, bEnabled, cDisabled));
+            runs.refreshTriggers(runtimeConfig);
+            for (var task : List.of(aEnabled, bEnabled, cDisabled)) {
+                runs.startOnce(task, runtimeConfig);
                 runs.tick();
             }
             var feed = object(fixture.send("/v1/task-anomalies", "GET", null, true));
@@ -91,8 +130,8 @@ class V2ControlServerTest {
             assertEquals(2, feed.getAsJsonArray("items").size());
             assertEquals(400, fixture.send(cooldowns + "/invalid", "DELETE", null, true).statusCode());
             assertEquals(400, fixture.send(cooldowns, "DELETE", "{}", true).statusCode());
-            var remaining = object(fixture.send(cooldowns + "/" + a.id(), "DELETE", null, true));
-            assertEquals(b.id().toString(), remaining.getAsJsonArray("cooldowns").get(0)
+            var remaining = object(fixture.send(cooldowns + "/" + aEnabled.id(), "DELETE", null, true));
+            assertEquals(bEnabled.id().toString(), remaining.getAsJsonArray("cooldowns").get(0)
                     .getAsJsonObject().get("taskId").getAsString());
             var empty = object(fixture.send(cooldowns, "DELETE", null, true));
             assertEquals(0, empty.getAsJsonArray("cooldowns").size());

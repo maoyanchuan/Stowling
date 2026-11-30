@@ -212,10 +212,6 @@ public interface V2ControlService {
 
     RunListResponse taskRuns();
 
-    TaskRuntimeSettingsResponse taskRuntimeSettings();
-
-    TaskRuntimeSettingsResponse saveTaskRuntimeSettings(String revision, boolean enabled);
-
     TaskAnomalyListResponse clearFailureCooldown(UUID taskId);
 
     TaskAnomalyListResponse clearAllFailureCooldowns();

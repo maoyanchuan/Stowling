@@ -33,6 +33,7 @@
         coordinates: [],
         moveDraft: Move.newDraft(),
         moveFormOpen: false,
+        moveExperimentsExpanded: false,
         moveDraftActive: false,
         moveResourcesReady: false,
         moveLoading: false,
@@ -52,6 +53,11 @@
         moveCoordinate: document.querySelector("#move-saved-coordinate"),
         moveNote: document.querySelector("#move-target-note"),
         movePriority: document.querySelector("#move-priority"),
+        moveExperimentsRoot: document.querySelector("#move-experiments-settings"),
+        moveExperimentsToggle: document.querySelector("#move-experiments-toggle"),
+        moveExperimentsBody: document.querySelector("#move-experiments-body"),
+        moveExperimentsSummary: document.querySelector("#move-experiments-summary"),
+        moveErrorSkipCooldown: document.querySelector("#move-error-skip-cooldown"),
         moveMessage: document.querySelector("#move-task-message"),
         moveResourcesMessage: document.querySelector("#move-resources-message"),
         newMove: document.querySelector("#new-move-task"),
@@ -187,10 +193,13 @@
                 document.createElement("input"), `开始任务：${task.name}`);
             run.setAttribute("aria-describedby", status.id);
             run.addEventListener("change", () => void queueMoveTask(task.id, run.checked));
+            const experimentStatus = Stowling.element("p", "refresh-task-timing field-message");
+            experimentStatus.setAttribute("role", "status");
+            experimentStatus.hidden = true;
             header.append(title, button, run);
-            card.append(header, body, status);
+            card.append(header, body, status, experimentStatus);
             elements.moveList.append(card);
-            moveRows.set(task.id, { button, body, status, run });
+            moveRows.set(task.id, { button, body, status, run, experimentStatus });
         }
         updateMoveControls();
     }
@@ -265,6 +274,7 @@
         state.moveDirty = false;
         state.moveDraftActive = !task;
         state.moveFormOpen = true;
+        state.moveExperimentsExpanded = false;
         showMoveMessage(task ? "已保存" : "选择目标后自动保存");
         syncMoveForm();
         renderMoveTaskList();
@@ -293,6 +303,7 @@
     function syncMoveForm() {
         const draft = state.moveDraft;
         elements.movePriority.value = draft.priority;
+        elements.moveErrorSkipCooldown.checked = draft.errorSkipCooldownEnabled === true;
         renderMoveCoordinates();
         updateMoveTarget();
         updateMoveControls();
@@ -305,7 +316,8 @@
         state.moveDraft = {
             ...state.moveDraft,
             priority: elements.movePriority.value,
-            coordinateId: elements.moveCoordinate.value
+            coordinateId: elements.moveCoordinate.value,
+            errorSkipCooldownEnabled: elements.moveErrorSkipCooldown.checked
         };
     }
 
@@ -338,8 +350,25 @@
         elements.refreshMove.disabled = state.moveBusy || state.moveLoading
             || !Stowling.isConnected();
         elements.moveDraftToggle.disabled = disabled;
+        const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
+        elements.moveExperimentsRoot.hidden = !showExperiments;
+        elements.moveExperimentsRoot.inert = !showExperiments;
+        const moveExpExpanded = showExperiments && state.moveExperimentsExpanded;
+        elements.moveExperimentsToggle.disabled = disabled || !showExperiments;
+        elements.moveExperimentsToggle.setAttribute("aria-expanded", String(moveExpExpanded));
+        elements.moveExperimentsToggle.setAttribute("aria-label",
+            `${moveExpExpanded ? "收起" : "展开"}实验性设置`);
+        elements.moveExperimentsBody.inert = !moveExpExpanded;
+        void window.StowlingSettings.reveal(elements.moveExperimentsBody, moveExpExpanded);
+        const moveCooldownEnabled = elements.moveErrorSkipCooldown.checked;
+        elements.moveExperimentsSummary.textContent = moveCooldownEnabled
+            ? "已开启 1 项" : "未启用实验性设置";
+        elements.moveExperimentsToggle.title = moveCooldownEnabled
+            ? "报错跳过本次与阶梯冷却（task-error-skip-cooldown）" : "";
         for (const [id, row] of moveRows) {
             const unsaved = state.moveDraft.id === id && state.moveDirty;
+            const selected = state.moveDraft.id === id;
+            const task = state.moveTasks.find((item) => item.id === id);
             const runs = moveTaskRuns(id);
             const pending = state.movePendingRuns.get(id);
             const running = runs.length > 0;
@@ -356,6 +385,11 @@
                 ? (pending ? "正在开始任务" : "正在关闭任务")
                 : runs.length ? runStateLabel(runs[0].state) : "未运行";
             if (unsaved) row.status.textContent += " · 未保存修改";
+            const cooldownActive = selected
+                ? moveCooldownEnabled : Boolean(task?.errorSkipCooldownEnabled);
+            row.experimentStatus.textContent = cooldownActive
+                ? "已启用实验性设置：报错跳过本次与阶梯冷却（task-error-skip-cooldown）" : "";
+            row.experimentStatus.hidden = !cooldownActive;
         }
         elements.moveCoordinate.disabled = state.moveDraft.source !== "saved"
             || state.coordinates.length === 0;
@@ -1142,63 +1176,17 @@
             elements.runDetails.close();
         }
     });
-    const runtimeSettingsPath = "/v1/task-runtime-settings";
-    const runtimeMenu = document.querySelector("#runtime-experiments");
-    const runtimeSwitch = document.querySelector("#error-skip-cooldown");
-    const runtimeBadge = document.querySelector("#runtime-experiment-badge");
-    let runtimeSettings;
-    window.StowlingSettings.bindDisclosure(runtimeMenu, runtimeMenu.querySelector("summary"),
-        runtimeMenu.querySelector(".settings-detail"));
-
-    function syncRuntimeMenu() {
-        runtimeMenu.hidden = runtimeMenu.inert = !window.StowlingTaskDebugMode.enabled();
-    }
-
-    function showRuntimeSettings(settings) {
-        runtimeSettings = settings;
-        runtimeSwitch.checked = settings.errorSkipCooldownEnabled;
-        runtimeSwitch.disabled = false;
-        runtimeBadge.hidden = !settings.errorSkipCooldownEnabled;
-    }
-
-    async function loadRuntimeSettings() {
-        try {
-            showRuntimeSettings(await Stowling.request(runtimeSettingsPath));
-        } catch (error) {
-            Stowling.handleError(error, "读取全局实验性设置失败");
-        }
-    }
-
-    runtimeSwitch.addEventListener("change", async () => {
-        runtimeSwitch.disabled = true;
-        const enabled = runtimeSwitch.checked;
-        let previousRevision = runtimeSettings.revision;
-        try {
-            const saved = await Autosave.write(runtimeSettingsPath, "PUT", {
-                revision: previousRevision, errorSkipCooldownEnabled: enabled
-            }, async () => {
-                previousRevision = await Autosave.latestRevision(runtimeSettingsPath,
-                    runtimeSettings.errorSkipCooldownEnabled, settings => settings.errorSkipCooldownEnabled);
-                return previousRevision;
-            });
-            showRuntimeSettings(saved);
-            document.dispatchEvent(new CustomEvent("stowling:task-switch-changed", {
-                detail: {previousRevision, revision: saved.revision}
-            }));
-        } catch (error) {
-            showRuntimeSettings(runtimeSettings);
-            Stowling.handleError(error, "保存全局实验性设置失败");
-            await loadRuntimeSettings();
-        }
+    elements.moveExperimentsToggle.addEventListener("click", () => {
+        if (window.StowlingTaskDebugMode?.enabled() !== true) return;
+        state.moveExperimentsExpanded = !state.moveExperimentsExpanded;
+        updateMoveControls();
     });
-    document.addEventListener("stowling:task-debug-mode-changed", syncRuntimeMenu);
-    elements.refreshMove.addEventListener("click", loadRuntimeSettings);
-    syncRuntimeMenu();
+    document.addEventListener("stowling:task-debug-mode-changed", updateMoveControls);
     renderQueue();
     renderMonitorLogs();
     syncMoveForm();
     Stowling.onConnected(async () => {
-        await Promise.all([loadAll(), loadMoveResources(), loadRuntimeSettings()]);
+        await Promise.all([loadAll(), loadMoveResources()]);
     });
     window.setInterval(() => {
         updateMoveControls();

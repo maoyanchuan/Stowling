@@ -648,14 +648,14 @@ body[data-page] .task-select-option:focus-visible {
     }
 }
 
-.refresh-cache-task-module .refresh-task-timing {
+:is(.pickup-task-module, .move-saved-task) .refresh-task-timing {
     margin: 0;
     padding: 14px 20px 0;
     font-size: 14px;
     overflow-wrap: anywhere;
 }
 
-.refresh-cache-task-module > .refresh-task-timing {
+:is(.pickup-task-module, .move-saved-task) > .refresh-task-timing {
     padding-bottom: 14px;
 }
 

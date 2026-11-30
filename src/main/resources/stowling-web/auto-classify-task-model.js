@@ -69,6 +69,7 @@
             overflowDestinationRef: "",
             robotWarehouseMixedBoxes: true,
             protectOnlyNamedLooseItems: false,
+            errorSkipCooldownEnabled: false,
             remainderPolicy: remainderPolicy(DEFAULT_REMAINDER_POLICY, kind),
             cleanupDestinationRef: "",
             facilities: {},
@@ -112,6 +113,7 @@
             overflowDestinationRef: String(item?.overflowDestinationRef || ""),
             robotWarehouseMixedBoxes: item?.robotWarehouseMixedBoxes !== false,
             protectOnlyNamedLooseItems: item?.protectOnlyNamedLooseItems === true,
+            errorSkipCooldownEnabled: item?.errorSkipCooldownEnabled === true,
             remainderPolicy: remainderPolicy(item?.remainderPolicy, item?.kind),
             cleanupDestinationRef: item?.cleanupPolicy?.destinationRef === item?.cacheLocationRef
                 ? "" : String(item?.cleanupPolicy?.destinationRef || ""),
@@ -275,6 +277,7 @@
             ...(draft.kind === "CLASSIFICATION" ? {
                 protectOnlyNamedLooseItems: draft.protectOnlyNamedLooseItems === true
             } : {}),
+            errorSkipCooldownEnabled: draft.errorSkipCooldownEnabled === true,
             remainderPolicy: remainderPolicy(draft.remainderPolicy, draft.kind),
             cleanupPolicy: {...draft.facilities, destinationRef: draft.cleanupDestinationRef || null,
                 resumeMode: "RESTART"},

@@ -91,6 +91,7 @@
         experimentsBody: document.querySelector("#auto-experiments-body"),
         experimentsSummary: document.querySelector("#auto-experiments-summary"),
         namedLooseProtection: document.querySelector("#auto-named-loose-protection"),
+        errorSkipCooldown: document.querySelector("#auto-error-skip-cooldown"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
         warehouseBody: document.querySelector("#robot-warehouse-body")
@@ -262,6 +263,7 @@
         Picker.group(elements.warehouse, undefined, "regions", false);
         elements.warehouseMixed.checked = draft.robotWarehouseMixedBoxes;
         elements.namedLooseProtection.checked = draft.protectOnlyNamedLooseItems;
+        elements.errorSkipCooldown.checked = draft.errorSkipCooldownEnabled === true;
         const available = [...state.regularTasks, ...state.items]
             .filter(task => task.id !== draft.id)
             .map(task => ({id: "task:" + task.id, name: task.name}));
@@ -319,6 +321,7 @@
             overflowDestinationRef: elements.warehouse.value,
             robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
             protectOnlyNamedLooseItems: elements.namedLooseProtection.checked,
+            errorSkipCooldownEnabled: elements.errorSkipCooldown.checked,
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
@@ -549,10 +552,21 @@
                 ? elements.cacheEnabled.checked : Boolean(item.cachePolicy?.enabled));
             const namedLooseActive = classification && (selected
                 ? elements.namedLooseProtection.checked : item.protectOnlyNamedLooseItems === true);
-            row.experimentStatus.textContent = namedLooseActive
-                ? "已启用实验性设置：仅保护改名的可堆叠散货（protectOnlyNamedLooseItems）" : packingActive
-                ? "已启用实验性设置：打包缓存（cachePolicy.enabled）" : "";
-            row.experimentStatus.hidden = !packingActive && !namedLooseActive;
+            const cooldownActive = selected
+                ? elements.errorSkipCooldown.checked : item.errorSkipCooldownEnabled === true;
+            const activeLabels = [];
+            if (namedLooseActive) {
+                activeLabels.push("仅保护改名的可堆叠散货（protectOnlyNamedLooseItems）");
+            }
+            if (packingActive) {
+                activeLabels.push("打包缓存（cachePolicy.enabled）");
+            }
+            if (cooldownActive) {
+                activeLabels.push("报错跳过本次与阶梯冷却（task-error-skip-cooldown）");
+            }
+            row.experimentStatus.textContent = activeLabels.length
+                ? "已启用实验性设置：" + activeLabels.join("、") : "";
+            row.experimentStatus.hidden = !activeLabels.length;
         }
         const phaseStates = [
             ["collection", elements.collectHeader, elements.collectBody],
@@ -600,6 +614,9 @@
         }
         if (!classification && elements.cacheEnabled.checked) {
             activeExperiments.push("打包缓存（cachePolicy.enabled）");
+        }
+        if (elements.errorSkipCooldown.checked) {
+            activeExperiments.push("报错跳过本次与阶梯冷却（task-error-skip-cooldown）");
         }
         elements.experimentsSummary.textContent = activeExperiments.length
             ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";

@@ -12,8 +12,7 @@ public record AppConfig(
         List<TaskTriggerDefinition> triggers,
         List<TaskFolderDefinition> taskFolders,
         List<AutoClassifyDefinition> autoClassifyTasks,
-        CoordinateCatalog coordinateCatalog,
-        boolean errorSkipCooldownEnabled
+        CoordinateCatalog coordinateCatalog
 ) {
     public static final int CURRENT_SCHEMA_VERSION = 16;
 
@@ -47,23 +46,9 @@ public record AppConfig(
                 autoClassifyTasks, CoordinateCatalog.EMPTY);
     }
 
-    public AppConfig(int schemaVersion, List<CoordinatePoint> coordinates,
-            List<TaskDefinition> tasks, List<RegionDefinition> regions,
-            List<CategoryZoneDefinition> categoryZones, List<TaskTriggerDefinition> triggers,
-            List<TaskFolderDefinition> taskFolders, List<AutoClassifyDefinition> autoClassifyTasks,
-            CoordinateCatalog coordinateCatalog) {
-        this(schemaVersion, coordinates, tasks, regions, categoryZones, triggers, taskFolders,
-                autoClassifyTasks, coordinateCatalog, false);
-    }
-
-    public AppConfig withErrorSkipCooldownEnabled(boolean enabled) {
-        return new AppConfig(schemaVersion, coordinates, tasks, regions, categoryZones, triggers,
-                taskFolders, autoClassifyTasks, coordinateCatalog, enabled);
-    }
-
     public AppConfig withCoordinateCatalog(CoordinateCatalog catalog) {
         return new AppConfig(schemaVersion, coordinates, tasks, regions, categoryZones, triggers,
-                taskFolders, autoClassifyTasks, catalog, errorSkipCooldownEnabled);
+                taskFolders, autoClassifyTasks, catalog);
     }
 
     public AppConfig(

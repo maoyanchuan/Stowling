@@ -113,6 +113,7 @@ def test_new_draft_returns_fixed_shape_without_a_name() -> None:
         "y": "",
         "z": "",
         "coordinateId": "",
+        "errorSkipCooldownEnabled": False,
     }
 
 

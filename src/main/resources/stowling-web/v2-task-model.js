@@ -199,6 +199,7 @@
                 destinationRef: value.cleanupPolicy.destinationRef || null,
                 resumeMode: value.cleanupPolicy.resumeMode === "CONTINUE" ? "CONTINUE" : "RESTART"
             }} : {}),
+            errorSkipCooldownEnabled: Boolean(value?.errorSkipCooldownEnabled),
             steps: normalizeStepList(value?.steps)
         };
     }
@@ -1054,6 +1055,7 @@
             requeueAfterInterruption: Boolean(task.requeueAfterInterruption)
                 || task?.cleanupPolicy?.resumeMode === "CONTINUE",
             ...(task?.cleanupPolicy ? {cleanupPolicy: task.cleanupPolicy} : {}),
+            errorSkipCooldownEnabled: Boolean(task.errorSkipCooldownEnabled),
             steps: Array.isArray(task.steps)
                 ? task.steps.map(payloadStep)
                 : []

@@ -85,6 +85,8 @@ public final class ConfigStore {
             }
             JsonObject root = parsed.getAsJsonObject();
             requireSchema(root);
+            // Retired global switch migrated to per-task errorSkipCooldownEnabled fields.
+            root.remove("errorSkipCooldownEnabled");
             requireFields(
                     root,
                     "$",
@@ -96,15 +98,10 @@ public final class ConfigStore {
                             "categoryZones",
                             "triggers",
                             "taskFolders",
-                            "autoClassifyTasks", "coordinateCatalog", "errorSkipCooldownEnabled"
+                            "autoClassifyTasks", "coordinateCatalog"
                     ),
                     Set.of("schemaVersion", "coordinates", "tasks")
             );
-            JsonElement enabled = root.get("errorSkipCooldownEnabled");
-            if (enabled != null && (!enabled.isJsonPrimitive()
-                    || !enabled.getAsJsonPrimitive().isBoolean())) {
-                throw new V2ValidationException("errorSkipCooldownEnabled 必须是布尔值。");
-            }
             requireCoordinateObjects(root.get("coordinates"));
             if (root.has("regions")) {
                 requireRegionObjects(root.get("regions"));
@@ -142,10 +139,15 @@ public final class ConfigStore {
                                 "defaultInterruptionFlow",
                                 "requeueAfterInterruption",
                                 "folderId",
-                                "cleanupPolicy", "autoEatOptions"
+                                "cleanupPolicy", "autoEatOptions", "errorSkipCooldownEnabled"
                         ),
                         Set.of("id", "name", "steps")
                 );
+                JsonElement cooldownEnabled = taskObject.get("errorSkipCooldownEnabled");
+                if (cooldownEnabled != null && (!cooldownEnabled.isJsonPrimitive()
+                        || !cooldownEnabled.getAsJsonPrimitive().isBoolean())) {
+                    throw new V2ValidationException(path + ".errorSkipCooldownEnabled 必须是布尔值");
+                }
                 requireStepObjects(taskObject.get("steps"), path + ".steps");
             }
             return GSON.fromJson(root, AppConfig.class);
@@ -328,6 +330,8 @@ public final class ConfigStore {
         allowed.add("cachePolicy");
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
+        allowed.add("protectOnlyNamedLooseItems");
+        allowed.add("errorSkipCooldownEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
@@ -351,6 +355,11 @@ public final class ConfigStore {
             if (mixed != null && (!mixed.isJsonPrimitive()
                     || !mixed.getAsJsonPrimitive().isBoolean())) {
                 throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");
+            }
+            var cooldownEnabled = definition.get("errorSkipCooldownEnabled");
+            if (cooldownEnabled != null && (!cooldownEnabled.isJsonPrimitive()
+                    || !cooldownEnabled.getAsJsonPrimitive().isBoolean())) {
+                throw new V2ValidationException("errorSkipCooldownEnabled 必须是布尔值");
             }
             requireCleanupPolicy(definition.get("cleanupPolicy"));
             requireCachePolicy(definition.get("cachePolicy"));

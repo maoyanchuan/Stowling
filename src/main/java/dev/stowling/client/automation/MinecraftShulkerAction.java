@@ -224,7 +224,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     }
 
     private boolean placementOccupied(BlockPos site) {
-        return context.workspace().avoidEntitiesOnShulkerPlacement() && hasPlacementObstacle(minecraft, site);
+        return context.workspace().classificationTask() && hasPlacementObstacle(minecraft, site);
     }
 
     private TaskModuleResult occupiedPlacement(BlockPos site) {
@@ -506,10 +506,10 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                 && minecraft.level.getBlockState(position).is(item.getBlock());
     }
 
-    static boolean validSite(Minecraft minecraft, BlockPos position, boolean avoidEntities) {
+    static boolean validSite(Minecraft minecraft, BlockPos position, boolean classificationTask) {
         return minecraft.player != null && clearPlacementSite(minecraft, position)
                 && !minecraft.player.getBoundingBox().intersects(new AABB(position))
-                && (!avoidEntities || !hasPlacementObstacle(minecraft, position));
+                && (!classificationTask || !hasPlacementObstacle(minecraft, position));
     }
 
     private static boolean hasPlacementObstacle(Minecraft minecraft, BlockPos site) {

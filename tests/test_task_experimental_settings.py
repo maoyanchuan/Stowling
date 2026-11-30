@@ -49,7 +49,6 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert page.attrs["auto-experiments-toggle"]["aria-expanded"] == "false"
     assert "hidden" in page.attrs["auto-experiments-body"]
     assert "inert" in page.attrs["auto-experiments-body"]
-    assert "auto-experiments-body" in page.parents["auto-placement-entities-row"]
     assert "auto-experiments-body" in page.parents["auto-packing-settings"]
 
     assert page.order.index("refresh-interval-field") < page.order.index(
@@ -108,12 +107,11 @@ def test_merged_eating_guard_has_no_experimental_controls() -> None:
     assert page.order.index("auto-eat-prefer-inventory") < page.order.index("delete-auto-eat")
 
 
-def test_classification_experiments_are_in_bottom_submenu_and_merged_ones_removed() -> None:
+def test_pickup_packing_stays_in_submenu_and_merged_classification_controls_are_removed() -> None:
     page = markup(WEB / "tasks.html")
-    for removed in ("auto-classification-baseline", "auto-full-handoff", "auto-partial-demand",
-                    "auto-empty-settlement", "auto-same-category-batching"):
+    for removed in ("auto-placement-entities", "auto-classification-baseline", "auto-full-handoff",
+                    "auto-partial-demand", "auto-empty-settlement", "auto-same-category-batching"):
         assert removed not in page.attrs
-    assert "auto-experiments-body" in page.parents["auto-placement-entities"]
     for control in ("auto-cache-packing-enabled", "auto-cache-mode", "auto-cache-threshold"):
         assert page.order.count(control) == 1
         assert "auto-packing-settings" in page.parents[control]

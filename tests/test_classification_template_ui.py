@@ -31,7 +31,7 @@ def test_standing_range_baseline_has_no_switch_badge_or_empty_experiment_menu(
         }""", shown)
         assert page.locator("#auto-experiments-settings").evaluate(
             "el => el.hidden && el.inert"
-        ) is (not shown)
+        )
         assert page.locator("#auto-experiments-body").is_hidden()
         assert page.locator("#auto-packing-settings").is_hidden()
         assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
@@ -54,7 +54,7 @@ def test_merged_standing_has_no_experimental_controls_or_badges(classification_p
         }""", shown)
         assert page.locator("#auto-experiments-settings").evaluate(
             "el => el.hidden && el.inert"
-        ) is (not shown)
+        )
         assert page.locator("#auto-packing-settings").is_hidden()
         assert page.locator("#auto-standing-subregions").count() == 0
         assert page.locator("#auto-standing-active").count() == 0
@@ -79,7 +79,7 @@ def test_continuous_access_baseline_has_no_switch_badge_or_empty_menu(
         }""", shown)
         assert page.locator("#auto-experiments-settings").evaluate(
             "el => el.hidden && el.inert"
-        ) is (not shown)
+        )
         assert page.locator("#auto-packing-settings").is_hidden()
         assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
         assert page.locator("#auto-continuous-container-access").count() == 0
@@ -117,7 +117,7 @@ def test_tight_container_approach_baseline_has_no_switch_badge_or_empty_menu(
         }""", shown)
         assert page.locator("#auto-experiments-settings").evaluate(
             "el => el.hidden && el.inert"
-        ) is (not shown)
+        )
         assert page.locator("#auto-packing-settings").is_hidden()
         assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
         assert page.locator("#auto-tight-container-approach").count() == 0
@@ -237,49 +237,6 @@ def settle(page: Any) -> None:
 def open_settings(page: Any) -> None:
     page.locator("#auto-task-list .pickup-task-expand").click()
     settle(page)
-
-
-def test_placement_entity_switch_persists_with_experiments_hidden(classification_page: Any) -> None:
-    page = classification_page
-    open_settings(page)
-    menu = page.locator("#auto-experiments-settings")
-    header = page.locator("#auto-experiments-toggle")
-    body = page.locator("#auto-experiments-body")
-    row = page.locator("#auto-placement-entities-row")
-    toggle = row.get_by_role("switch")
-    assert menu.is_hidden() and menu.evaluate("node => node.inert")
-    assert body.is_hidden()
-
-    def show_experiments(shown: bool) -> None:
-        page.evaluate("""shown => {
-            window.StowlingTaskDebugMode = {enabled: () => shown};
-            document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
-        }""", shown)
-        settle(page)
-
-    show_experiments(True)
-    assert menu.is_visible()
-    assert header.get_attribute("aria-expanded") == "false"
-    assert body.is_hidden()
-    header.click()
-    settle(page)
-    assert header.get_attribute("aria-expanded") == "true"
-    assert row.is_visible()
-    assert toggle.is_visible() and not toggle.is_checked()
-    toggle.press("Space")
-    page.wait_for_function("backend.item.avoidEntitiesOnShulkerPlacement === true")
-    assert "已开启 1 项" in page.locator("#auto-experiments-summary").inner_text()
-    show_experiments(False)
-    assert menu.is_hidden() and menu.evaluate("node => node.inert")
-    assert body.is_hidden()
-    open_settings(page)  # Collapse the saved task.
-    assert "avoidEntitiesOnShulkerPlacement" in page.locator("#auto-task-list").inner_text()
-    open_settings(page)
-    show_experiments(True)
-    assert menu.is_visible()
-    assert toggle.is_visible() and toggle.is_checked()
-    toggle.press("Space")
-    page.wait_for_function("backend.item.avoidEntitiesOnShulkerPlacement === false")
 
 
 @pytest.mark.parametrize("action", ["delete", "refresh"])

@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
-import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
 import java.util.LinkedHashMap;
 import java.util.Set;
 import net.minecraft.SharedConstants;
@@ -35,17 +34,6 @@ class MinecraftShulkerActionTest {
     static void initializeRegistries() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-    }
-
-    @Test
-    void onlyOptedInClassificationAvoidsPlacementObstacles() {
-        var workspace = new TaskRunWorkspace();
-        workspace.configureClassificationTask(true);
-        assertFalse(workspace.avoidEntitiesOnShulkerPlacement());
-        workspace.configureClassificationTask(true, true);
-        assertTrue(workspace.avoidEntitiesOnShulkerPlacement());
-        workspace.configureClassificationTask(false, true);
-        assertFalse(workspace.avoidEntitiesOnShulkerPlacement());
     }
 
     @Test

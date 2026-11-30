@@ -193,9 +193,11 @@
   混合储存拆盒补散货与分类单点异常跳过已按用户确认并入独立分类主基线，删除任务级实验开关
   `mixedLooseRefillEnabled`、实验入口、提示及卡片生效标识，旧配置统一迁移；
   状态概览页提供“异常记录”列表并支持单条／全部清除，详见 `docs/task-flows/classification-mixed-loose-refill.md`。
-- 分类区储存方式“按同种物品组数打包”注明为“实验性设置”，仅在开启右上角“实验性模式”时
-  于储存方式下拉中显示，沿用散货设置行的缩进和展开动画；选中即启用（`perItemPackingEnabled`）并展开
-  “每种物品保留散货”（1 至 54，默认 3），无需底部二次开关。关闭“实验性模式”仅隐藏入口并保留已保存生效状态。
+- 分类区储存方式“按同种物品组数打包”已按用户确认并入常规主基线，常驻于储存方式下拉中，
+  不再受“实验性模式”控制或附带实验性标识与标题区徽标；选中后沿用散货设置行的缩进和展开动画显示
+  “每种物品保留散货”（1 至 54，默认 3），保存到 `categoryOptions.storageMethod = "per-item"`、
+  `categoryOptions.perItemLooseStacks` 及 `storagePolicy`（`PER_ITEM_MIXED`）。
+  旧版 `perItemPackingEnabled`／`perItemPackingSelected` 字段仅在读取旧配置时迁移并清理。
   完整规则见 [分类区按物品保留散货](../task-flows/classification-per-item-loose-packing.md)。
 - 每个绑定组默认关闭“独立设置”，使用上方全局配置；组内识别区和储存区仍可编辑。
 - 开关旁的标签始终为“独立设置”；开关开启表示使用该组配置，关闭表示使用全局配置。

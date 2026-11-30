@@ -16,12 +16,10 @@ public final class CategoryOptionsJson {
                 "bulkStacks", "ignoreMarkerPositions",
                 "ignoredMarkerPositions", "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
                 "multiItemBindings", "unstackableOverflowRef",
-                "refillLoose", "refillLooseFullBoxes", "perItemPackingEnabled",
-                "perItemPackingSelected", "perItemLooseStacks"));
+                "refillLoose", "refillLooseFullBoxes", "perItemLooseStacks"));
         for (String key : Set.of("ignoreSupportBlock", "ignoreMarkerPositions",
                 "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
-                "refillLoose", "refillLooseFullBoxes", "perItemPackingEnabled",
-                "perItemPackingSelected")) {
+                "refillLoose", "refillLooseFullBoxes")) {
             primitive(options.get(key), "boolean");
         }
         for (String key : Set.of("scopeMode", "recognitionMode", "storageMethod",
@@ -50,6 +48,49 @@ public final class CategoryOptionsJson {
             primitive(rule.get("expanded"), "boolean");
             position(rule.get("position"), true);
         }
+    }
+
+    /** Migrates retired per-item experimental flags on config load and strips them. */
+    public static void migrateLegacyPerItem(JsonObject zone) {
+        JsonObject global = optionsObject(zone);
+        boolean zoneEnabled = consumeLegacyBoolean(global, "perItemPackingEnabled");
+        migrateOptions(global, zoneEnabled);
+        migrateBindingsArray(zone.get("bindings"), zoneEnabled);
+        JsonElement scan = zone.get("scan");
+        if (scan != null && scan.isJsonObject()) {
+            JsonObject scanObject = scan.getAsJsonObject();
+            migrateBindingsArray(scanObject.get("templates"), zoneEnabled);
+            migrateBindingsArray(scanObject.get("bindings"), zoneEnabled);
+        }
+    }
+
+    private static void migrateBindingsArray(JsonElement raw, boolean zoneEnabled) {
+        if (raw == null || !raw.isJsonArray()) return;
+        for (JsonElement element : raw.getAsJsonArray()) {
+            if (!element.isJsonObject()) continue;
+            JsonObject local = optionsObject(element.getAsJsonObject());
+            consumeLegacyBoolean(local, "perItemPackingEnabled");
+            migrateOptions(local, zoneEnabled);
+        }
+    }
+
+    private static void migrateOptions(JsonObject options, boolean zoneEnabled) {
+        boolean selected = consumeLegacyBoolean(options, "perItemPackingSelected");
+        if (options != null && zoneEnabled && selected) {
+            options.addProperty("storageMethod", "per-item");
+        }
+    }
+
+    private static boolean consumeLegacyBoolean(JsonObject options, String key) {
+        if (options == null || !options.has(key)) return false;
+        JsonElement value = options.remove(key);
+        primitive(value, "boolean");
+        return value != null && !value.isJsonNull() && value.getAsBoolean();
+    }
+
+    private static JsonObject optionsObject(JsonObject parent) {
+        JsonElement value = parent == null ? null : parent.get("categoryOptions");
+        return value != null && value.isJsonObject() ? value.getAsJsonObject() : null;
     }
 
     static JsonObject object(JsonElement value, Set<String> fields) {

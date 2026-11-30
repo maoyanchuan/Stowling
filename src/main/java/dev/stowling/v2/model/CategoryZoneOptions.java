@@ -22,8 +22,6 @@ public record CategoryZoneOptions(
         String unstackableOverflowRef,
         Boolean refillLoose,
         Boolean refillLooseFullBoxes,
-        boolean perItemPackingEnabled,
-        boolean perItemPackingSelected,
         Integer perItemLooseStacks
 ) {
     public static final int DEFAULT_PER_ITEM_LOOSE_STACKS = 3;
@@ -37,8 +35,7 @@ public record CategoryZoneOptions(
         this(scopeMode, recognitionMode, storageMethod, noCacheLocation, cacheDestination,
                 ignoreSupportBlock, supportBlock, bulkStacks, ignoreMarkerPositions,
                 ignoredMarkerPositions, ignoreRepeatedBlocks, multiItemBindingsEnabled,
-                multiItemBindings, unstackableOverflowRef, refillLoose, refillLooseFullBoxes,
-                false, false, null);
+                multiItemBindings, unstackableOverflowRef, refillLoose, refillLooseFullBoxes, null);
     }
 
     public CategoryZoneOptions(String scopeMode, String recognitionMode, String storageMethod,
@@ -92,7 +89,7 @@ public record CategoryZoneOptions(
         scopeMode = choice(scopeMode, "single", Set.of("single", "selection"));
         recognitionMode = choice(recognitionMode, "marker",
                 Set.of("marker", "container-item", "unstackable"));
-        storageMethod = choice(storageMethod, "bulk", Set.of("bulk", "mixed", "box"));
+        storageMethod = choice(storageMethod, "bulk", Set.of("bulk", "mixed", "per-item", "box"));
         noCacheLocation = choice(noCacheLocation, "inside-box", Set.of("inside-box", "specified"));
         cacheDestination = cacheDestination == null ? "" : cacheDestination.trim();
         supportBlock = supportBlock == null ? "" : supportBlock.trim();
@@ -110,15 +107,26 @@ public record CategoryZoneOptions(
 
     public static StoragePolicy classificationStoragePolicy(CategoryZoneOptions zoneOptions,
             CategoryZoneOptions effectiveOptions, StoragePolicy baseline, boolean classification) {
-        if (!classification || zoneOptions == null || !zoneOptions.perItemPackingEnabled()
-                || "unstackable".equals(zoneOptions.recognitionMode())
-                || effectiveOptions == null || !effectiveOptions.perItemPackingSelected()) {
+        boolean perItem = (effectiveOptions != null && "per-item".equals(effectiveOptions.storageMethod()))
+                || (baseline != null && baseline.mode() == StorageMode.PER_ITEM_MIXED);
+        if (!perItem) {
             return baseline;
         }
-        int stacks = effectiveOptions.perItemLooseStacks() == null ? DEFAULT_PER_ITEM_LOOSE_STACKS
-                : effectiveOptions.perItemLooseStacks();
-        return new StoragePolicy(StorageMode.PER_ITEM_MIXED, baseline.loosePercent(), true,
-                baseline.packingArea(), false, stacks, null);
+        if (!classification || (zoneOptions != null
+                && "unstackable".equals(zoneOptions.recognitionMode()))) {
+            if (baseline == null || baseline.mode() != StorageMode.PER_ITEM_MIXED) {
+                return baseline;
+            }
+            return new StoragePolicy(StorageMode.NORMAL, baseline.loosePercent(),
+                    baseline.allowPartialBoxes(), baseline.packingArea(), false, null, null, false);
+        }
+        int stacks = effectiveOptions != null && effectiveOptions.perItemLooseStacks() != null
+                ? effectiveOptions.perItemLooseStacks()
+                : baseline != null && baseline.looseSlots() != null && baseline.looseSlots() > 0
+                        ? baseline.looseSlots() : DEFAULT_PER_ITEM_LOOSE_STACKS;
+        StoragePolicy base = baseline == null ? StoragePolicy.DEFAULT : baseline;
+        return new StoragePolicy(StorageMode.PER_ITEM_MIXED, base.loosePercent(), true,
+                base.packingArea(), false, stacks, null, false);
     }
 
     public void validateActiveRules() {
@@ -164,9 +172,16 @@ public record CategoryZoneOptions(
         StoragePolicy base = previous == null ? StoragePolicy.DEFAULT : previous;
         StorageMode mode = switch (storageMethod) {
             case "mixed" -> StorageMode.MIXED;
+            case "per-item" -> StorageMode.PER_ITEM_MIXED;
             case "box" -> StorageMode.BOX_ONLY;
             default -> StorageMode.NORMAL;
         };
+        if (mode == StorageMode.PER_ITEM_MIXED) {
+            int stacks = perItemLooseStacks == null ? DEFAULT_PER_ITEM_LOOSE_STACKS
+                    : perItemLooseStacks;
+            return new StoragePolicy(StorageMode.PER_ITEM_MIXED, base.loosePercent(), true,
+                    base.packingArea(), false, stacks, null, false);
+        }
         if ("specified".equals(noCacheLocation) && cacheDestination.isBlank()) {
             throw new IllegalArgumentException("请选择指定缓存位置");
         }

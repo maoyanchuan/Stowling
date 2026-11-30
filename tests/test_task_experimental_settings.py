@@ -138,7 +138,8 @@ def test_coordinate_page_and_template_debug_mode_markup_and_switch_css() -> None
     coord_html = (WEB / "coordinates.html").read_text(encoding="utf-8")
     assert "<span>实验性模式</span>" in coord_html
     assert "<span>调试模式</span>" not in coord_html
-    assert "实验性设置" in coord_html
+    assert "classification-per-item-loose-packing" not in coord_html
+    assert "实验性设置" not in coord_html
     coord = markup(WEB / "coordinates.html")
     assert coord.attrs["task-debug-mode"]["role"] == "switch"
     assert "settings-switch" in (coord.attrs["task-debug-mode"].get("class") or "")
@@ -147,9 +148,8 @@ def test_coordinate_page_and_template_debug_mode_markup_and_switch_css() -> None
     )
     for removed in ("category-experiments", "category-experiments-toggle",
                     "category-experiments-panel", "category-experiments-summary",
-                    "category-per-item-enabled"):
+                    "category-per-item-enabled", "category-experiment-status"):
         assert removed not in coord.attrs
-    assert "hidden" in coord.attrs["category-experiment-status"]
 
     css = (WEB / "coordinate-editor.css").read_text(encoding="utf-8")
     assert ':where(.coordinate-shell) input:not([type="checkbox"])' in css

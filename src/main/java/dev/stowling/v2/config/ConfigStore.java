@@ -465,6 +465,7 @@ public final class ConfigStore {
             String zonePath = "categoryZones[" + index + "]";
             JsonObject zone = requireObject(zones.get(index), zonePath);
             CategoryStandingMigration.migrate(zone);
+            CategoryOptionsJson.migrateLegacyPerItem(zone);
             requireFields(
                     zone,
                     zonePath,

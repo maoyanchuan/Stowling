@@ -73,7 +73,7 @@ def field(root: Any, key: str) -> Any:
     return root.locator(f'[id$="category-{key}"]')
 
 
-def test_per_item_packing_saves_the_threshold_and_keeps_the_previous_storage_method(
+def test_per_item_packing_is_a_baseline_storage_method_with_threshold_draft(
     editor_page: Any,
 ) -> None:
     page = editor_page
@@ -82,11 +82,9 @@ def test_per_item_packing_saves_the_threshold_and_keeps_the_previous_storage_met
     choose(root, "storageMethod", "mixed")
 
     assert page.locator("#category-experiments").count() == 0
+    assert page.locator("#category-experiment-status").count() == 0
     debug = page.locator("#task-debug-mode")
-    storage_select = root.locator('[data-category-select="storageMethod"]')
-    per_item_option = storage_select.locator('[data-category-value="per-item"]')
-    assert per_item_option.evaluate("node => node.hidden && node.inert")
-    assert "实验性设置" in per_item_option.text_content()
+    assert not debug.is_checked()
     for theme in ("green", "gray"):
         page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
         unchecked_style = debug.evaluate("""node => {
@@ -103,7 +101,12 @@ def test_per_item_packing_saves_the_threshold_and_keeps_the_previous_storage_met
     debug.check()
     checked_bg = debug.evaluate("node => getComputedStyle(node).backgroundColor")
     assert checked_bg != unchecked_style["bg"]
+    debug.uncheck()
+
+    storage_select = root.locator('[data-category-select="storageMethod"]')
+    per_item_option = storage_select.locator('[data-category-value="per-item"]')
     assert not per_item_option.evaluate("node => node.hidden || node.inert")
+    assert "实验性" not in per_item_option.text_content()
 
     choose(root, "storageMethod", "per-item")
     threshold = field(root, "per-item-stacks")
@@ -114,22 +117,17 @@ def test_per_item_packing_saves_the_threshold_and_keeps_the_previous_storage_met
     assert threshold.is_hidden()
     choose(root, "storageMethod", "per-item")
     assert threshold.input_value() == "5"
-    assert page.locator("#category-experiment-status").is_visible()
-
-    debug.uncheck()
-    assert per_item_option.evaluate("node => node.hidden && node.inert")
-    assert threshold.is_hidden()
-    assert page.locator("#category-experiment-status").is_visible()
 
     page.locator('#coordinate-form button[type="submit"]').click()
     page.wait_for_function("window.__editorState.categoryZones.length === 1")
     saved = page.evaluate("window.__editorState.categoryZones[0]")
-    assert saved["categoryOptions"]["storageMethod"] == "mixed"
-    assert saved["categoryOptions"]["perItemPackingSelected"] is True
-    assert saved["categoryOptions"]["perItemPackingEnabled"] is True
+    assert saved["categoryOptions"]["storageMethod"] == "per-item"
+    assert "perItemPackingSelected" not in saved["categoryOptions"]
+    assert "perItemPackingEnabled" not in saved["categoryOptions"]
     assert saved["categoryOptions"]["perItemLooseStacks"] == 5
-    assert saved["bindings"][0]["storagePolicy"]["mode"] == "MIXED"
-    page.locator("#category-experiment-status").wait_for(state="visible")
+    assert saved["bindings"][0]["storagePolicy"]["mode"] == "PER_ITEM_MIXED"
+    assert saved["bindings"][0]["storagePolicy"]["looseSlots"] == 5
+    assert saved["bindings"][0]["storagePolicy"]["allowPartialBoxes"] is True
 
 
 @pytest.mark.parametrize("scope", ["global", "binding"])

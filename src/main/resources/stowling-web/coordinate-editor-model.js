@@ -51,8 +51,16 @@
             recognitionMode: binding.ruleId === "MARKER_CONTAINER_CONTENTS"
                 ? "container-item" : binding.ruleId === "UNSTACKABLE_ITEMS"
                     ? "unstackable" : "marker",
-            storageMethod: {NORMAL: "bulk", MIXED: "mixed", BOX_ONLY: "box"}[policy.mode] || "bulk",
-            bulkStacks: policy.looseSlots ?? Math.floor(54 * (policy.loosePercent ?? 50) / 100),
+            storageMethod: {
+                NORMAL: "bulk",
+                MIXED: "mixed",
+                PER_ITEM_MIXED: "per-item",
+                BOX_ONLY: "box"
+            }[policy.mode] || "bulk",
+            bulkStacks: policy.mode === "PER_ITEM_MIXED"
+                ? Math.floor(54 * (policy.loosePercent ?? 50) / 100)
+                : policy.looseSlots ?? Math.floor(54 * (policy.loosePercent ?? 50) / 100),
+            perItemLooseStacks: policy.mode === "PER_ITEM_MIXED" ? (policy.looseSlots ?? 3) : 3,
             refillLoose: Boolean(policy.refillLoose),
             refillLooseFullBoxes: Boolean(policy.refillLooseFullBoxes),
             noCacheLocation: policy.partialBoxDestinationRef ? "specified" : "inside-box",
@@ -87,8 +95,6 @@
             bulkStacks,
             refillLoose: Boolean(value.refillLoose),
             refillLooseFullBoxes: Boolean(value.refillLooseFullBoxes),
-            perItemPackingEnabled: Boolean(value.perItemPackingEnabled),
-            perItemPackingSelected: Boolean(value.perItemPackingSelected),
             perItemLooseStacks,
             noCacheLocation: value.noCacheLocation || "inside-box",
             cacheDestination: value.cacheDestination || "",
@@ -306,19 +312,30 @@
             });
             result.wholeStorage = result.ruleId === "MARKER_CONTAINER_CONTENTS"
                 && (result.wholeStorage || (options.scopeMode === "single" && separateBounds));
-            result.storagePolicy.mode = {bulk: "NORMAL", mixed: "MIXED", box: "BOX_ONLY"}[
-                options.storageMethod];
+            result.storagePolicy.mode = {
+                bulk: "NORMAL",
+                mixed: "MIXED",
+                "per-item": "PER_ITEM_MIXED",
+                box: "BOX_ONLY"
+            }[options.storageMethod];
             const parsedOptions = optionsPayload(options);
-            result.storagePolicy.looseSlots = parsedOptions.bulkStacks;
+            result.storagePolicy.looseSlots = options.storageMethod === "per-item"
+                ? parsedOptions.perItemLooseStacks : parsedOptions.bulkStacks;
+            if (options.storageMethod === "per-item") {
+                result.storagePolicy.allowPartialBoxes = true;
+            }
             result.storagePolicy.refillLoose = options.storageMethod === "mixed"
                 && parsedOptions.refillLoose;
             result.storagePolicy.refillLooseFullBoxes = result.storagePolicy.refillLoose
                 && parsedOptions.refillLooseFullBoxes;
-            if (options.noCacheLocation === "specified" && !options.cacheDestination) {
+            const hasCacheDestination = ["mixed", "box"].includes(options.storageMethod);
+            if (hasCacheDestination && options.noCacheLocation === "specified"
+                    && !options.cacheDestination) {
                 throw new Error("请选择指定缓存位置。");
             }
             result.storagePolicy.partialBoxDestinationRef =
-                options.noCacheLocation === "specified" ? options.cacheDestination : null;
+                hasCacheDestination && options.noCacheLocation === "specified"
+                    ? options.cacheDestination : null;
             result.ignoredMarkerBlockIds = !unstackable && options.ignoreSupportBlock
                 ? options.supportBlock.split(/[\s,，;；]+/).filter(Boolean) : [];
             if (!unstackable && options.ignoreSupportBlock

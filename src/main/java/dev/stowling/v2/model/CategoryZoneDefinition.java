@@ -63,9 +63,10 @@ public record CategoryZoneDefinition(
                 ? binding.categoryOptions() : globalOptions;
         if (effective == null) return binding;
         StoragePolicy policy = binding.storagePolicy();
-        if ("mixed".equals(effective.storageMethod())
-                && (effective.bulkStacks() != null || effective.refillLoose() != null
-                        || effective.refillLooseFullBoxes() != null)) {
+        if ("per-item".equals(effective.storageMethod())
+                || ("mixed".equals(effective.storageMethod())
+                        && (effective.bulkStacks() != null || effective.refillLoose() != null
+                                || effective.refillLooseFullBoxes() != null))) {
             // Apply saved UI allocation on load, including alpha.282's full-box-only policies.
             policy = effective.storagePolicy(policy);
         }

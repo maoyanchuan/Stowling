@@ -130,6 +130,38 @@ def test_per_item_packing_is_a_baseline_storage_method_with_threshold_draft(
     assert saved["bindings"][0]["storagePolicy"]["allowPartialBoxes"] is True
 
 
+def test_unstackable_packing_switch_is_zone_owned_and_saves_while_hidden(editor_page: Any) -> None:
+    page = editor_page
+    root = page.locator(".category-options").first
+    debug = page.locator("#task-debug-mode")
+    switch = root.locator("#unstackable-packing")
+    row = root.locator("#unstackable-packing-row")
+    status = page.locator("#unstackable-packing-status")
+    debug.check()
+    assert row.is_hidden()
+    choose(root, "recognitionMode", "unstackable")
+    choose(root, "storageMethod", "per-item")
+    field(root, "per-item-stacks").fill("9")
+    assert not switch.is_checked()
+    assert status.is_hidden()
+    assert page.locator(".category-binding-card [id$='unstackable-packing']").count() == 0
+    switch.check()
+    debug.uncheck()
+    assert row.evaluate("node => node.hidden && node.inert")
+    assert status.is_visible()
+    assert "unstackable-per-item-packing" in status.inner_text()
+    page.locator('#coordinate-form button[type="submit"]').click()
+    page.wait_for_function("window.__editorState.categoryZones.length === 1")
+    saved = page.evaluate("window.__editorState.categoryZones[0]")
+    assert saved["categoryOptions"]["unstackablePerItemPacking"] is True
+    assert saved["categoryOptions"]["perItemLooseStacks"] == 9
+    assert saved["bindings"][0]["storagePolicy"]["looseSlots"] == 9
+    debug.check()
+    assert switch.is_checked()
+    switch.uncheck()
+    assert status.is_hidden()
+
+
 @pytest.mark.parametrize("scope", ["global", "binding"])
 @pytest.mark.parametrize("width,theme", [(1440, "green"), (390, "gray")])
 def test_real_editor_rules_keep_drafts_keyboard_navigation_and_saved_state(

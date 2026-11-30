@@ -81,6 +81,46 @@ class PerItemPackingTest {
     }
 
     @Test
+    void dedicatedZoneUsesItsSwitchAndTheEffectiveBindingThresholdAtDelivery() {
+        var area = new AreaBounds(0, 64, 0, 0, 64, 0);
+        var local = options("""
+                {"storageMethod":"per-item","perItemLooseStacks":4}
+                """);
+        var inherited = new CategoryBindingDefinition(UUID.randomUUID(), area, area, "UNSTACKABLE_ITEMS");
+        var override = new CategoryBindingDefinition(UUID.randomUUID(), area, area, "UNSTACKABLE_ITEMS",
+                List.of(), List.of(), null, local.storagePolicy(null), false, "", true, local);
+        for (boolean enabled : List.of(false, true)) {
+            var global = options("""
+                    {"recognitionMode":"unstackable","storageMethod":"per-item",
+                     "perItemLooseStacks":9,"unstackablePerItemPacking":%s}
+                    """.formatted(enabled));
+            var zone = new CategoryZoneDefinition(UUID.randomUUID(), "不可堆叠分类",
+                    List.of(inherited, override), null, global);
+            var execution = UnstackableZoneRouting.forExecution(zone, true);
+            for (var segment : CategoryStandingSubregions.segments(execution, true)) {
+                var policy = CategoryZoneOptions.classificationStoragePolicy(execution.categoryOptions(),
+                        segment.options(), segment.binding().storagePolicy(), true);
+                assertEquals(StorageMode.NORMAL, CategoryZoneOptions.classificationStoragePolicy(
+                        execution.categoryOptions(), segment.options(), segment.binding().storagePolicy(), false).mode());
+                if (!enabled) {
+                    assertEquals(StorageMode.NORMAL, policy.mode());
+                    continue;
+                }
+                assertEquals(StorageMode.PER_ITEM_MIXED, policy.mode());
+                int limit = StoragePackingPlanner.looseLimit(policy, 54, 1);
+                if (segment.binding().optionsEnabled()) {
+                    assertEquals(4, limit);
+                } else {
+                    assertEquals(9, limit);
+                    assertEquals(1, StoragePackingPlanner.looseSpace(policy, 54, 1, 8, 3, 11, 0));
+                    assertEquals(7, StoragePackingPlanner.perItemPackingAmount(8, 8, limit));
+                    assertEquals(0, StoragePackingPlanner.perItemPackingAmount(1, 8, limit));
+                }
+            }
+        }
+    }
+
+    @Test
     void migratesLegacyPerItemFlagsOnLoadAndRejectsRetiredFieldsInStrictValidation() {
         var enabledZone = JsonParser.parseString("""
                 {

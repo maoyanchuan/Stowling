@@ -35,7 +35,8 @@ public final class UnstackableZoneRouting {
         if (options == null) return null;
         return new CategoryZoneOptions(options.scopeMode(), "unstackable", options.storageMethod(),
                 options.noCacheLocation(), options.cacheDestination(), false, "", options.bulkStacks(),
-                false, List.of(), false, false, List.of(), options.unstackableOverflowRef());
+                false, List.of(), false, false, List.of(), options.unstackableOverflowRef(),
+                null, null, options.perItemLooseStacks(), options.unstackablePerItemPacking());
     }
 
     public static boolean eligible(List<ContainerTarget> targets,

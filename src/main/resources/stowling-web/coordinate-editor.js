@@ -18,7 +18,7 @@
      * expansionStep: number, bulkStacks: number, ignoreMarkerPositions: boolean,
      * ignoredMarkerPositions: CoordinateCorner[], ignoreRepeatedBlocks: boolean,
      * multiItemBindingsEnabled: boolean, multiItemBindings: CategoryItemBinding[],
-     * unstackableOverflowRef: string}} CategoryOptions */
+     * unstackableOverflowRef: string, unstackablePerItemPacking?: boolean}} CategoryOptions */
 
     /** @typedef {{key: string, select: HTMLSelectElement, wrap: HTMLElement,
      * trigger: HTMLButtonElement, current: HTMLElement, menu: HTMLElement,
@@ -122,6 +122,9 @@
     const bindingOptions = new WeakMap();
     let standingEditor = null;
     let scanEditor = null;
+    const unstackablePacking = document.querySelector("#unstackable-packing");
+    const unstackablePackingRow = document.querySelector("#unstackable-packing-row");
+    const unstackablePackingStatus = document.querySelector("#unstackable-packing-status");
     const globalCategoryContext = createCategoryOptionsContext(
         document.querySelector(".category-options")
     );
@@ -440,6 +443,9 @@
         const fields = context.fields;
         fields["scope-mode"].value = values.scopeMode;
         fields["recognition-mode"].value = values.recognitionMode;
+        if (context === globalCategoryContext) {
+            unstackablePacking.checked = Boolean(values.unstackablePerItemPacking);
+        }
         fields["unstackable-overflow"].value = values.unstackableOverflowRef || "";
         fields["storage-method"].value = values.storageMethod;
         fields["per-item-stacks"].value = String(values.perItemLooseStacks);
@@ -473,6 +479,8 @@
             ...context.values,
             scopeMode: fields["scope-mode"].value,
             recognitionMode: fields["recognition-mode"].value,
+            ...(context === globalCategoryContext
+                ? {unstackablePerItemPacking: unstackablePacking.checked} : {}),
             unstackableOverflowRef: fields["unstackable-overflow"].value,
             storageMethod: fields["storage-method"].value,
             perItemLooseStacks: fields["per-item-stacks"].valueAsNumber,
@@ -498,9 +506,6 @@
         const fields = context.fields;
         const perItemSelected = fields["storage-method"].value === "per-item";
         fields["per-item-stacks"].disabled = !perItemSelected || context.active === false;
-        const unstackable = globalCategoryContext.fields["recognition-mode"].value === "unstackable";
-        fields["per-item-hint"].textContent = unstackable ? "此储存方式仅用于常规分类"
-            : "只打包超过此组数的散货";
         reveal(fields["per-item-row"], perItemSelected, animate);
         const mixedStorage = fields["storage-method"].value === "mixed";
         fields["bulk-stacks"].disabled = !mixedStorage || context.active === false;
@@ -534,6 +539,16 @@
         const scanning = document.querySelector("#category-setup-mode")?.value === "scan";
         const unstackable = !scanning && globalCategoryContext.fields["recognition-mode"].value
             === "unstackable";
+        if (global) {
+            const visible = unstackable && window.StowlingTaskDebugMode.enabled();
+            unstackablePackingRow.hidden = !visible;
+            unstackablePackingRow.inert = !visible;
+            unstackablePackingStatus.hidden = state.editorKind !== "category-zone"
+                || !unstackable || !unstackablePacking.checked;
+        }
+        context.fields["per-item-hint"].textContent = unstackable && !unstackablePacking.checked
+            ? "当前按散货存放。可在实验性模式中开启本区按组数打包。"
+            : "只打包超过此组数的散货";
         const scopeRow = context.fields["scope-mode"].closest(".category-option-row");
         scopeRow.hidden = scanning;
         scopeRow.inert = scanning;
@@ -1023,6 +1038,7 @@
     /** @param {CategoryBinding} binding @returns {CategoryOptionsContext} */
     function createBindingOptions(binding) {
         const root = globalCategoryContext.root.cloneNode(true);
+        root.querySelector("#unstackable-packing-row").remove();
         const scanStorage = document.querySelector("#category-scan-storage");
         if (scanStorage?.childElementCount) {
             const anchor = root.querySelector("#category-recognition-expand");
@@ -1410,6 +1426,7 @@
     /** @param {Coordinate} coordinate @returns {void} */
     function populateEditor(coordinate) {
         const kind = state.editorKind || coordinate.kind || "point";
+        unstackablePackingStatus.hidden = true;
         nodes.kindPicker.hidden = !state.showKindPicker;
         nodes.title.textContent = `${kindLabel(kind)}编辑`;
         syncKindMenu(kind);
@@ -2557,6 +2574,15 @@
     }
 
     bindCategoryOptions(globalCategoryContext);
+    unstackablePacking.addEventListener("change", () => {
+        updateCategoryOptionState();
+        for (const card of nodes.categoryBindings.children) {
+            updateCategoryOptionState(bindingOptions.get(card), false);
+        }
+    });
+    document.addEventListener("stowling:task-debug-mode-changed", () => {
+        updateCategoryOptionState(globalCategoryContext, false);
+    });
     scanEditor = window.StowlingCoordinateScan.create(nodes.categoryFields, {
         readRegion: () => readRegionFields(nodes.categoryOverall),
         readBindings: readCategoryBindings,

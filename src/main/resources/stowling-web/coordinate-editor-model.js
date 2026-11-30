@@ -366,7 +366,8 @@
                 step: Number(globalOptions.expansionStep || 1)};
         }
         const result = Zone.payload({name, bindings, expansion, overallArea: area(value.overallRegion),
-            categoryOptions: optionsPayload(globalOptions)});
+            categoryOptions: {...optionsPayload(globalOptions),
+                unstackablePerItemPacking: Boolean(globalOptions.unstackablePerItemPacking)}});
         if (scanning) {
             result.scan = {...copy(value.scan), templates: result.bindings.map((binding, index) => {
                 const draft = value.bindings[index];

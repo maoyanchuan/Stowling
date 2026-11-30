@@ -1867,3 +1867,14 @@
 :root body[data-coordinate-editor] .category-binding-summary::after {
     content: none;
 }
+:where(.coordinate-shell) #unstackable-packing-status {
+    display: inline-flex;
+    margin-top: 6px;
+    padding: 2px 6px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+

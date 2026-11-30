@@ -172,6 +172,7 @@ def console(request):
                 for item in state["autoClassify"]:
                     if item["id"] == task_id:
                         item["errorSkipCooldownEnabled"] = bool(body["errorSkipCooldownEnabled"])
+                        item["shulkerRecoveryStandingRangeEnabled"] = body["shulkerRecoveryStandingRangeEnabled"]
                         route.fulfill(json={"revision": state["revision"], "item": item})
                         return
             elif path == "/v1/tasks":
@@ -294,6 +295,36 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
     assert ("PUT", f"/v1/auto-classify-tasks/{classify_id}", True) in writes
     expect(card_classify.locator(".refresh-task-timing")).to_be_visible()
     expect(card_classify.locator(".refresh-task-timing")).to_contain_text("task-error-skip-cooldown")
+
+
+def test_shulker_recovery_standing_range_stays_on_its_classification_card(console):
+    page, state, *_ = console
+    other = {**state["autoClassify"][0], "id": "55555555-5555-5555-5555-555555555556",
+             "name": "分类 B"}
+    state["autoClassify"].append(other)
+    page.goto("http://stowling.test/tasks.html")
+    card = page.locator("#auto-task-list article").filter(has_text="分类 B")
+    card.locator(".pickup-task-expand").click()
+    mode = page.locator("#task-debug-mode")
+    mode.check()
+    menu = card.locator("#auto-experiments-toggle")
+    expect(menu).to_have_attribute("aria-expanded", "false")
+    menu.click()
+    switch = card.locator("#auto-shulker-recovery-standing-range")
+    expect(switch).not_to_be_checked()
+    expect(switch.locator("..")).to_contain_text("实验性设置")
+    switch.check()
+    page.wait_for_function("() => document.querySelector('#auto-task-message').textContent.includes('已自动保存')")
+    assert other["shulkerRecoveryStandingRangeEnabled"] is True
+    assert not state["autoClassify"][0].get("shulkerRecoveryStandingRangeEnabled")
+    expect(card.locator("#auto-experiments-summary")).to_have_text("已开启 1 项")
+    menu.click()
+    mode.uncheck()
+    expect(switch).to_be_hidden()
+    assert card.locator("#auto-experiments-settings").evaluate("el => el.hidden && el.inert")
+    card.locator(".pickup-task-expand").click()
+    page.reload()
+    expect(card.locator(".refresh-task-timing")).to_contain_text("shulker-recovery-standing-range")
 
 
 def test_dashboard_counts_down_resyncs_and_cancels_individually_or_together(console):

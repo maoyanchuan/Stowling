@@ -69,6 +69,7 @@
             overflowDestinationRef: "",
             robotWarehouseMixedBoxes: true,
             errorSkipCooldownEnabled: false,
+            ...(kind === "CLASSIFICATION" ? {shulkerRecoveryStandingRangeEnabled: false} : {}),
             remainderPolicy: remainderPolicy(DEFAULT_REMAINDER_POLICY, kind),
             cleanupDestinationRef: "",
             facilities: {},
@@ -112,6 +113,8 @@
             overflowDestinationRef: String(item?.overflowDestinationRef || ""),
             robotWarehouseMixedBoxes: item?.robotWarehouseMixedBoxes !== false,
             errorSkipCooldownEnabled: item?.errorSkipCooldownEnabled === true,
+            ...(item?.kind === "CLASSIFICATION"
+                ? {shulkerRecoveryStandingRangeEnabled: item.shulkerRecoveryStandingRangeEnabled === true} : {}),
             remainderPolicy: remainderPolicy(item?.remainderPolicy, item?.kind),
             cleanupDestinationRef: item?.cleanupPolicy?.destinationRef === item?.cacheLocationRef
                 ? "" : String(item?.cleanupPolicy?.destinationRef || ""),
@@ -273,6 +276,8 @@
             overflowDestinationRef: draft.overflowDestinationRef || "",
             robotWarehouseMixedBoxes: draft.robotWarehouseMixedBoxes !== false,
             errorSkipCooldownEnabled: draft.errorSkipCooldownEnabled === true,
+            ...(draft.kind === "CLASSIFICATION"
+                ? {shulkerRecoveryStandingRangeEnabled: draft.shulkerRecoveryStandingRangeEnabled === true} : {}),
             remainderPolicy: remainderPolicy(draft.remainderPolicy, draft.kind),
             cleanupPolicy: {...draft.facilities, destinationRef: draft.cleanupDestinationRef || null,
                 resumeMode: "RESTART"},

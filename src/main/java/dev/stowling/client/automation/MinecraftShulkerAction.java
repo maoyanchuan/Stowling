@@ -150,7 +150,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                 return waitFor("正在关闭界面");
             }
             NavigationStatus navigation = resource.broken ? NavigationStatus.ARRIVED
-                    : context.navigation().startInteraction(resource.position, miningArea());
+                    : startRecoveryApproach();
             if (navigation == NavigationStatus.FAILED) {
                 return fail("无法到达潜影盒操作点");
             }
@@ -253,8 +253,14 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                 box.x() + 1, box.y(), box.z() + 1);
     }
 
-    private AreaBounds miningArea() {
-        return miningArea(resource.position);
+    NavigationStatus startRecoveryApproach() {
+        return context.navigation().startInteraction(resource.position, miningArea(resource.position),
+                true, context.workspace().shulkerRecoveryStandingRangeEnabled());
+    }
+
+    boolean withinMiningRange() {
+        return context.navigation().isWithinInteractionRange(resource.position, miningArea(resource.position),
+                true, context.workspace().shulkerRecoveryStandingRangeEnabled());
     }
 
     private TaskModuleResult prepareHand(BlockPos position) {
@@ -320,8 +326,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                 if (!sameBlock(position)) {
                     return fail("潜影盒在开始挖掘前已变化");
                 }
-                if (!context.navigation().isWithinInteractionRange(
-                        resource.position, miningArea())) {
+                if (!withinMiningRange()) {
                     return fail("未贴近潜影盒，未开始挖掘");
                 }
                 if (!hasRecoveryCapacity(minecraft, resource.expected)) {

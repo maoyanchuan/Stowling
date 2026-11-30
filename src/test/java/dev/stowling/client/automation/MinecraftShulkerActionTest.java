@@ -183,6 +183,48 @@ class MinecraftShulkerActionTest {
         assertFalse(stances.stream().anyMatch(feet -> feet.x() == box.x() && feet.z() == box.z()));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"true,true,true", "true,false,false", "false,true,false"})
+    void recoveryUsesTheSameChestTopRangeForApproachAndMining(boolean classification,
+            boolean enabled, boolean acceptsChestTop) {
+        var site = new BlockPosition(219, -24, -21);
+        var workspace = new TaskRunWorkspace();
+        workspace.configureClassificationTask(classification, enabled);
+        var navigation = new NavigationPort() {
+            public NavigationStatus start(BlockPosition pos) { throw new AssertionError(); }
+            public NavigationStatus status(BlockPosition pos) { throw new AssertionError(); }
+            public void cancel() {}
+
+            @Override
+            public NavigationStatus startInteraction(BlockPosition target, AreaBounds area,
+                    boolean avoidPickups, boolean standingRange) {
+                return isWithinInteractionRange(target, area, avoidPickups, standingRange)
+                        ? NavigationStatus.ARRIVED : NavigationStatus.NAVIGATING;
+            }
+
+            @Override
+            public boolean isWithinInteractionRange(BlockPosition target, AreaBounds area,
+                    boolean avoidPickups, boolean standingRange) {
+                assertEquals(site, target);
+                assertEquals(new AreaBounds(218, -24, -22, 220, -24, -20), area);
+                assertTrue(avoidPickups);
+                return standingRange
+                        ? dev.stowling.automation.StandingRange.settled(area, 220.5, -24.125, -19.5,
+                                true, 0, 0)
+                        : area.contains(new BlockPosition(220, -25, -20));
+            }
+        };
+        var ports = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
+        var context = new TaskExecutionContext(navigation, ports.droppedItems(), ports.containerRegions(),
+                ports.containerTransfers(), ports.containerWithdrawals(), ports.categoryZones(),
+                Map.of(), Map.of(), Map.of(), workspace);
+        var resource = new MinecraftShulkerAction.Resource(site, new ItemStack(Items.SHULKER_BOX));
+        var recovery = new MinecraftShulkerAction(null, context, resource, false);
+        assertEquals(acceptsChestTop ? NavigationStatus.ARRIVED : NavigationStatus.NAVIGATING,
+                recovery.startRecoveryApproach());
+        assertEquals(acceptsChestTop, recovery.withinMiningRange());
+    }
+
     @Test
     void miningRequiresAStanceNextToTheBoxOnItsLevel() {
         BlockPosition box = new BlockPosition(5, -43, 32);

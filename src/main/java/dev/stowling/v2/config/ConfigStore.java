@@ -331,6 +331,7 @@ public final class ConfigStore {
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
         allowed.add("errorSkipCooldownEnabled");
+        allowed.add("shulkerRecoveryStandingRangeEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
@@ -355,10 +356,12 @@ public final class ConfigStore {
                     || !mixed.getAsJsonPrimitive().isBoolean())) {
                 throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");
             }
-            var cooldownEnabled = definition.get("errorSkipCooldownEnabled");
-            if (cooldownEnabled != null && (!cooldownEnabled.isJsonPrimitive()
-                    || !cooldownEnabled.getAsJsonPrimitive().isBoolean())) {
-                throw new V2ValidationException("errorSkipCooldownEnabled 必须是布尔值");
+            for (String flag : List.of("errorSkipCooldownEnabled", "shulkerRecoveryStandingRangeEnabled")) {
+                var enabled = definition.get(flag);
+                if (enabled != null && (!enabled.isJsonPrimitive()
+                        || !enabled.getAsJsonPrimitive().isBoolean())) {
+                    throw new V2ValidationException(path + "." + flag + " 必须是布尔值");
+                }
             }
             requireCleanupPolicy(definition.get("cleanupPolicy"));
             requireCachePolicy(definition.get("cachePolicy"));

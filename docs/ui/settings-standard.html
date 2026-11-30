@@ -2770,46 +2770,20 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                 <input id="sample-maximum" class="sample-number"
                     type="number" min="1" max="99999" step="1" value="320">
             </div>
-            <section id="sample-experiments" aria-label="实验性设置">
-                <button id="sample-experiments-expand" type="button"
-                    class="sample-row sample-experiments-toggle cursor-interaction"
-                    aria-expanded="false" aria-controls="sample-experiments-detail">
-                    <span class="sample-setting-copy">
-                        <span class="sample-row-label">实验性设置</span>
-                        <span id="sample-experiments-summary" class="sample-description">
-                            展开查看本任务的实验性设置
-                        </span>
-                    </span>
-                    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
-                        fill="none" stroke="currentColor" stroke-width="1.8"
-                        stroke-linecap="round" stroke-linejoin="round">
-                        <path d="m9 6 6 6-6 6"/>
-                    </svg>
-                </button>
-                <div id="sample-experiments-detail" class="sample-detail" hidden>
-                    <div class="sample-detail-inner">
-                        <p id="sample-experiments-hint" class="sample-description">
-                            请先开启右上角实验性模式；关闭时仅可查看，已有选项值会保留。
-                        </p>
-                        <div id="sample-experiment-option-row" class="sample-row">
-                            <div class="sample-setting-copy">
-                                <label class="sample-debug-title" for="sample-experiment-option">
-                                    <span>实验性选项示例</span>
-                                    <span class="sample-debug-badge">调试选项</span>
-                                </label>
-                                <p class="sample-description" id="sample-experiment-option-description">
-                                    仅展示实验性设置的独立开关与展开交互。
-                                </p>
-                            </div>
-                            <input id="sample-experiment-option" class="sample-switch cursor-interaction"
-                                   type="checkbox" role="switch"
-                                   aria-describedby="sample-experiment-option-description
-                                                     sample-experiments-hint"
-                                   disabled>
-                        </div>
-                    </div>
+            <div id="sample-experiment-option-row" class="sample-row" hidden inert>
+                <div class="sample-setting-copy">
+                    <label class="sample-debug-title" for="sample-experiment-option">
+                        <span>实验性选项示例</span>
+                        <span class="sample-debug-badge">实验性设置</span>
+                    </label>
+                    <p class="sample-description" id="sample-experiment-option-description">
+                        实验性设置；仅在开启右上角实验性模式后显示，关闭后保留已启用状态。
+                    </p>
                 </div>
-            </section>
+                <input id="sample-experiment-option" class="sample-switch cursor-interaction"
+                       type="checkbox" role="switch"
+                       aria-describedby="sample-experiment-option-description">
+            </div>
             </div>
         </div>
         <p id="sample-experiment-active" class="sample-experiment-active" role="status" hidden>
@@ -3717,43 +3691,23 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                                         </div>
                                         <div id="category-bindings"></div>
                                     </div>
-                                    <section id="coordinate-experiments" class="category-experiments"
-                                             aria-label="实验性设置" hidden inert>
-                                        <button id="coordinate-experiments-toggle"
-                                                class="category-group-trigger category-option-row"
-                                                type="button" aria-expanded="false"
-                                                aria-controls="coordinate-experiments-panel">
-                                            <span class="category-option-label">
-                                                实验性设置
-                                                <small id="coordinate-experiments-summary"
-                                                       aria-live="polite">未启用</small>
+                                    <div id="coordinate-experiment-option-row"
+                                         class="category-option-row" hidden inert>
+                                        <label class="category-option-label"
+                                               for="coordinate-experiment-option">
+                                            <span class="category-debug-title">
+                                                <span>坐标实验性选项示例</span>
+                                                <span class="category-debug-badge">实验性设置</span>
                                             </span>
-                                            <svg aria-hidden="true" width="18" height="18"
-                                                 viewBox="0 0 24 24" fill="none"
-                                                 stroke="currentColor" stroke-width="1.8">
-                                                <path d="m9 18 6-6-6-6"/>
-                                            </svg>
-                                        </button>
-                                        <div id="coordinate-experiments-panel"
-                                             class="category-experiments-panel" hidden inert>
-                                            <div class="category-option-sub">
-                                                <label class="category-option-label"
-                                                       for="coordinate-experiment-option">
-                                                    <span class="category-debug-title">
-                                                        <span>坐标实验性选项示例</span>
-                                                        <span class="category-debug-badge">调试选项</span>
-                                                    </span>
-                                                    <small>仅展示坐标页实验性设置的独立开关与展开交互。</small>
-                                                </label>
-                                                <label class="category-option-switch"
-                                                       for="coordinate-experiment-option">
-                                                    <input id="coordinate-experiment-option"
-                                                           type="checkbox" role="switch"
-                                                           aria-label="坐标实验性选项示例">
-                                                </label>
-                                            </div>
-                                        </div>
-                                    </section>
+                                            <small>实验性设置；仅在开启右上角实验性模式后显示，关闭后保留已启用状态。</small>
+                                        </label>
+                                        <label class="category-option-switch"
+                                               for="coordinate-experiment-option">
+                                            <input id="coordinate-experiment-option"
+                                                   type="checkbox" role="switch"
+                                                   aria-label="坐标实验性选项示例">
+                                        </label>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -3820,7 +3774,7 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
         valleyExpanded: false, wulingExpanded: false, strategyExpanded: false,
         strategy: "price", maximum: "320", valleyReserve: "64", wulingReserve: "64",
         priceThreshold: "10", stockThreshold: "640", targetZones: [],
-        debugMode: false, experimentalExampleEnabled: false, experimentsExpanded: false
+        debugMode: false, experimentalExampleEnabled: false
     };
 
     /** @returns {void} */
@@ -3835,22 +3789,12 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
     function renderUI(animate = false) {
         renderRunState();
         root.querySelector("#sample-debug-mode").checked = ui.debugMode;
+        const experimentRow = root.querySelector("#sample-experiment-option-row");
+        experimentRow.hidden = !ui.debugMode;
+        experimentRow.inert = !ui.debugMode;
         const experimentOption = root.querySelector("#sample-experiment-option");
         experimentOption.checked = ui.experimentalExampleEnabled;
-        experimentOption.disabled = !ui.debugMode;
         root.querySelector("#sample-experiment-active").hidden = !ui.experimentalExampleEnabled;
-        const experimentsExpanded = ui.experimentsExpanded;
-        const experiments = root.querySelector("#sample-experiments-expand");
-        experiments.setAttribute("aria-expanded", String(experimentsExpanded));
-        experiments.setAttribute("aria-label",
-            `${experimentsExpanded ? "收起" : "展开"}实验性设置`);
-        experiments.title = ui.experimentalExampleEnabled ? "实验性选项示例（experimental-example）" : "";
-        root.querySelector("#sample-experiments-summary").textContent = ui.experimentalExampleEnabled
-            ? "已开启 1 项" : "未启用实验性设置";
-        root.querySelector("#sample-experiments-hint").textContent = ui.debugMode
-            ? "实验性模式已开启，可以编辑实验选项；关闭后保留已有选项值。"
-            : "请先开启右上角实验性模式；关闭时仅可查看，已有选项值会保留。";
-        reveal(root.querySelector("#sample-experiments-detail"), experimentsExpanded, animate);
 
         collapse.setAttribute("aria-expanded", String(ui.expanded));
         const moduleAction = ui.expanded ? "收起" : "展开";
@@ -3920,12 +3864,6 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
     } catch {
         // Missing or malformed sample data falls back to the visible initial state.
     }
-
-    root.querySelector("#sample-experiments-expand").addEventListener("click", () => {
-        ui.experimentsExpanded = !ui.experimentsExpanded;
-        renderUI(true);
-        remember();
-    });
 
     for (const [id, key] of [["sample-debug-mode", "debugMode"],
         ["sample-experiment-option", "experimentalExampleEnabled"]]) {
@@ -4199,8 +4137,6 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
     } catch {
         // The offline template remains usable without browser storage.
     }
-    let coordinateExperimentsExpanded = false;
-    let experimentResourceId = "";
     const nodes = {
         list: panel.querySelector("#coordinate-list"),
         add: panel.querySelector("#add-coordinate"),
@@ -4222,10 +4158,7 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
         subtitle: panel.querySelector("#editor-subtitle"),
         debugMode: panel.querySelector("#coordinate-debug-mode"),
         experimentStatus: panel.querySelector("#coordinate-experiment-status"),
-        experiments: panel.querySelector("#coordinate-experiments"),
-        experimentsToggle: panel.querySelector("#coordinate-experiments-toggle"),
-        experimentsSummary: panel.querySelector("#coordinate-experiments-summary"),
-        experimentsPanel: panel.querySelector("#coordinate-experiments-panel"),
+        experimentRow: panel.querySelector("#coordinate-experiment-option-row"),
         experimentOption: panel.querySelector("#coordinate-experiment-option"),
         pointFields: Array.from(panel.querySelectorAll("[data-point-field]")),
         pointOptions: panel.querySelector("#point-options"),
@@ -4582,22 +4515,15 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
         };
     }
 
-    /** @param {boolean} [animate] @returns {void} */
-    function showCoordinateExperiments(animate = false) {
+    /** @returns {void} */
+    function showCoordinateExperiments() {
         nodes.debugMode.checked = coordinateExperimentalMode;
         const isCategory = state.editorKind === "category-zone";
         const visible = isCategory && coordinateExperimentalMode;
-        nodes.experiments.hidden = !visible;
-        nodes.experiments.inert = !visible;
-        nodes.experimentsToggle.setAttribute("aria-expanded",
-            String(coordinateExperimentsExpanded));
+        nodes.experimentRow.hidden = !visible;
+        nodes.experimentRow.inert = !visible;
         const active = isCategory && nodes.experimentOption.checked;
-        nodes.experimentsSummary.textContent = active
-            ? "已开启：坐标实验性选项示例" : "未启用";
-        nodes.experimentsToggle.title = active
-            ? "坐标实验性选项示例（coordinate-experimental-example）" : "";
         nodes.experimentStatus.hidden = !active;
-        reveal(nodes.experimentsPanel, coordinateExperimentsExpanded, animate && visible);
     }
 
     /** @param {CategoryOptionsContext} context @param {boolean} animate @returns {void} */
@@ -5503,10 +5429,6 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                 updateCategoryOptionState(bindingOptions.get(card), false);
             }
             categoryScan.load(coordinate.scanDraft);
-        }
-        if (experimentResourceId !== coordinate.id) {
-            coordinateExperimentsExpanded = false;
-            experimentResourceId = coordinate.id;
         }
         showCoordinateExperiments();
         if (kind === "point") {
@@ -6514,10 +6436,6 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             // The offline template remains usable without browser storage.
         }
         showCoordinateExperiments();
-    });
-    nodes.experimentsToggle.addEventListener("click", () => {
-        coordinateExperimentsExpanded = !coordinateExperimentsExpanded;
-        showCoordinateExperiments(true);
     });
     nodes.experimentOption.addEventListener("change", () => {
         showCoordinateExperiments();

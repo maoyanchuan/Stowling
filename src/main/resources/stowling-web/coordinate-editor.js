@@ -122,14 +122,7 @@
     const bindingOptions = new WeakMap();
     let standingEditor = null;
     let scanEditor = null;
-    const categoryExperiments = document.querySelector("#category-experiments");
-    const categoryExperimentsToggle = document.querySelector("#category-experiments-toggle");
-    const categoryExperimentsSummary = document.querySelector("#category-experiments-summary");
-    const categoryExperimentsPanel = document.querySelector("#category-experiments-panel");
-    const perItemPackingEnabled = document.querySelector("#category-per-item-enabled");
     const categoryExperimentStatus = document.querySelector("#category-experiment-status");
-    let categoryExperimentsExpanded = false;
-    let experimentResourceId = "";
     const globalCategoryContext = createCategoryOptionsContext(
         document.querySelector(".category-options")
     );
@@ -445,9 +438,6 @@
         values.bulkStacks = options.bulkStacks ?? 27;
         values.perItemLooseStacks = options.perItemLooseStacks ?? 3;
         context.values = values;
-        if (context === globalCategoryContext) {
-            perItemPackingEnabled.checked = Boolean(values.perItemPackingEnabled);
-        }
         populateCacheOptions(context);
         populateUnstackableOverflow(context, values.unstackableOverflowRef || "");
         const fields = context.fields;
@@ -480,6 +470,26 @@
         updateCategoryOptionState(context, false);
     }
 
+    /** @returns {boolean} */
+    function experimentalModeEnabled() {
+        return Boolean(window.StowlingTaskDebugMode?.enabled());
+    }
+
+    /** @returns {boolean} */
+    function hasPerItemPackingSelected() {
+        if (globalCategoryContext.fields["storage-method"].value === "per-item") {
+            return true;
+        }
+        for (const card of nodes.categoryBindings.children) {
+            const context = bindingOptions.get(card);
+            if (context && context.active !== false
+                    && context.fields["storage-method"].value === "per-item") {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** @param {CategoryOptionsContext} [context] @returns {CategoryOptions} */
     function readCategoryOptions(context = globalCategoryContext) {
         const fields = context.fields;
@@ -491,7 +501,7 @@
             unstackableOverflowRef: fields["unstackable-overflow"].value,
             storageMethod: perItemSelected ? context.values.storageMethod
                 : fields["storage-method"].value,
-            perItemPackingEnabled: context === globalCategoryContext && perItemPackingEnabled.checked,
+            perItemPackingEnabled: context === globalCategoryContext && hasPerItemPackingSelected(),
             perItemPackingSelected: perItemSelected,
             perItemLooseStacks: fields["per-item-stacks"].valueAsNumber,
             noCacheLocation: fields["no-cache-location"].value === "inside-box"
@@ -514,13 +524,24 @@
     /** @param {CategoryOptionsContext} [context] @param {boolean} [animate] @returns {void} */
     function updateCategoryOptionState(context = globalCategoryContext, animate = true) {
         const fields = context.fields;
+        const experimental = experimentalModeEnabled();
+        const storage = context.selects.find(item => item.key === "storageMethod");
+        if (storage) {
+            for (const option of storage.menu.children) {
+                if (option.dataset.categoryValue === "per-item") {
+                    option.hidden = !experimental;
+                    option.inert = !experimental;
+                }
+            }
+            storage.options = Array.from(storage.menu.children).filter(option => !option.hidden);
+        }
         const perItemSelected = fields["storage-method"].value === "per-item";
-        fields["per-item-stacks"].disabled = !perItemSelected || context.active === false;
+        const showPerItem = perItemSelected && experimental;
+        fields["per-item-stacks"].disabled = !showPerItem || context.active === false;
         const unstackable = globalCategoryContext.fields["recognition-mode"].value === "unstackable";
         fields["per-item-hint"].textContent = unstackable ? "此储存方式仅用于常规分类"
-            : perItemPackingEnabled.checked ? "只打包超过此组数的散货"
-                : "在实验性模式下开启对应的实验性设置后生效";
-        reveal(fields["per-item-row"], perItemSelected, animate);
+            : "实验性设置：只打包超过此组数的散货";
+        reveal(fields["per-item-row"], showPerItem, animate);
         const mixedStorage = fields["storage-method"].value === "mixed";
         fields["bulk-stacks"].disabled = !mixedStorage || context.active === false;
         reveal(fields["bulk-ratio-row"], mixedStorage, animate);
@@ -545,6 +566,7 @@
         fields["support-block"].disabled = !ignoreSupport;
         updateCustomRuleState(context, animate);
         updateUnstackableMode(context, animate);
+        updateCategoryExperimentStatus();
     }
 
     /** @param {CategoryOptionsContext} context @param {boolean} animate @returns {void} */
@@ -605,21 +627,12 @@
             || validateCustomRules(context);
     }
 
-    function showCategoryExperiments(animate = false) {
-        const visible = state.editorKind === "category-zone"
-            && window.StowlingTaskDebugMode.enabled();
-        categoryExperiments.hidden = !visible;
-        categoryExperiments.inert = !visible;
-        categoryExperimentsToggle.setAttribute("aria-expanded",
-            String(categoryExperimentsExpanded));
-        const active = perItemPackingEnabled.checked;
-        if (categoryExperimentsSummary) {
-            categoryExperimentsSummary.textContent = active
-                ? "已开启：按同种物品组数打包" : "未启用";
-        }
-        categoryExperimentsToggle.title = active
-            ? "按同种物品组数打包（classification-per-item-loose-packing）" : "";
-        reveal(categoryExperimentsPanel, categoryExperimentsExpanded, animate && visible);
+    /** @returns {void} */
+    function updateCategoryExperimentStatus() {
+        const active = state.editorKind === "category-zone"
+            && globalCategoryContext.fields["recognition-mode"].value !== "unstackable"
+            && hasPerItemPackingSelected();
+        categoryExperimentStatus.hidden = !active;
     }
 
     /** @param {CategoryOptionsContext} context @returns {void} */
@@ -1464,16 +1477,7 @@
                 updateCategoryOptionState(bindingOptions.get(card), false);
             }
         }
-        if (experimentResourceId !== coordinate.id) {
-            categoryExperimentsExpanded = false;
-            experimentResourceId = coordinate.id;
-        }
-        const storedOptions = coordinate.categoryOptions;
-        categoryExperimentStatus.hidden = kind !== "category-zone" || !coordinate.saved
-            || !storedOptions?.perItemPackingEnabled || storedOptions.recognitionMode === "unstackable"
-            || !coordinate.bindings.some(binding => (binding.optionsEnabled
-                ? binding.categoryOptions : storedOptions)?.perItemPackingSelected);
-        showCategoryExperiments();
+        updateCategoryExperimentStatus();
         if (kind === "point") {
             nodes.x.value = String(coordinate.x ?? 0);
             nodes.y.value = String(coordinate.y ?? 64);
@@ -2600,13 +2604,8 @@
     }
 
     bindCategoryOptions(globalCategoryContext);
-    categoryExperimentsToggle.addEventListener("click", () => {
-        categoryExperimentsExpanded = !categoryExperimentsExpanded;
-        showCategoryExperiments(true);
-    });
-    document.addEventListener("stowling:task-debug-mode-changed", () => showCategoryExperiments());
-    perItemPackingEnabled.addEventListener("change", () => {
-        showCategoryExperiments();
+    document.addEventListener("stowling:task-debug-mode-changed", () => {
+        if (state.editorKind !== "category-zone") return;
         updateCategoryOptionState(globalCategoryContext, false);
         for (const card of nodes.categoryBindings.children) {
             updateCategoryOptionState(bindingOptions.get(card), false);
@@ -2617,9 +2616,7 @@
         readBindings: readCategoryBindings,
         writeBindings: renderCategoryBindings,
         readOptions: readCategoryOptions,
-        writeOptions: options => writeCategoryOptions({
-            ...options, perItemPackingEnabled: perItemPackingEnabled.checked
-        }),
+        writeOptions: options => writeCategoryOptions(options),
         validStations: () => !standingEditor || standingEditor.valid(),
         emptyRegion: () => ({first: {x: null, y: null, z: null},
             second: {x: null, y: null, z: null}}),

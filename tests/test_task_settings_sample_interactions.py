@@ -268,74 +268,37 @@ def test_main_menu_animates_both_directions_without_changing_task_or_settings() 
     }
 
 
-def test_experiments_menu_collapses_without_changing_saved_switch_or_run_state() -> None:
-    result = run_sample("""(async () => {
+def test_inline_experiment_is_hidden_without_debug_and_preserves_saved_value() -> None:
+    result = run_sample("""(() => {
         load();
-        const initiallyClosed = node('experiments-detail').hidden;
-        node('debug-mode').checked = true;
-        node('debug-mode').emit('change');
-        node('experiments-expand').emit('click');
-        animations.at(-1).finish();
-        await Promise.resolve();
-        const opened = !node('experiments-detail').hidden;
-        node('debug-mode').checked = true;
-        node('debug-mode').emit('change');
-        node('experiment-option').checked = false;
-        node('experiment-option').emit('change');
-        node('experiments-expand').emit('click');
-        animations.at(-1).finish();
-        await Promise.resolve();
-        node('debug-mode').checked = false;
-        node('debug-mode').emit('change');
-        load();
-        return {initiallyClosed, opened, closed:node('experiments-detail').hidden,
-            batching:node('experiment-option').checked, running:node('enabled').checked,
-            summary:node('experiments-summary').textContent,
-            timings:animations.map(animation => animation.options.duration)};
-    })()""")
-    assert result == {"initiallyClosed": True, "opened": True, "closed": True,
-                      "batching": False, "running": False, "summary": "未启用实验性设置",
-                      "timings": [200, 150]}
-
-
-
-def test_experiments_can_be_viewed_without_debug_but_only_edited_with_debug() -> None:
-    result = run_sample("""(async () => {
-        load();
-        const initiallyVisible = !node('experiments').hidden && !node('experiments').inert;
-        const initiallyDisabled = node('experiment-option').disabled;
-        node('experiments-expand').emit('click');
-        animations.at(-1).finish();
-        await Promise.resolve();
-        const openedWithoutDebug = !node('experiments-detail').hidden;
+        const initiallyHidden = node('experiment-option-row').hidden
+            && node('experiment-option-row').inert;
         node('experiment-option').checked = true;
         node('experiment-option').emit('change');
         const blockedWithoutDebug = !node('experiment-option').checked;
         node('debug-mode').checked = true;
         node('debug-mode').emit('change');
-        const editable = !node('experiment-option').disabled;
+        const shownWithDebug = !node('experiment-option-row').hidden
+            && !node('experiment-option-row').inert;
         node('experiment-option').checked = true;
         node('experiment-option').emit('change');
         node('debug-mode').checked = false;
         node('debug-mode').emit('change');
-        return {initiallyVisible, initiallyDisabled, openedWithoutDebug, blockedWithoutDebug,
-            editable, preserved:node('experiment-option').checked,
-            disabledAgain:node('experiment-option').disabled,
-            stillOpen:!node('experiments-detail').hidden,
-            active:!node('experiment-active').hidden, running:node('enabled').checked};
+        return {initiallyHidden, blockedWithoutDebug, shownWithDebug,
+            hiddenAgain: node('experiment-option-row').hidden && node('experiment-option-row').inert,
+            preserved: node('experiment-option').checked,
+            active: !node('experiment-active').hidden, running: node('enabled').checked};
     })()""")
     assert result == {
-        "initiallyVisible": True, "initiallyDisabled": True, "openedWithoutDebug": True,
-        "blockedWithoutDebug": True, "editable": True, "preserved": True,
-        "disabledAgain": True, "stillOpen": True, "active": True, "running": False,
+        "initiallyHidden": True, "blockedWithoutDebug": True, "shownWithDebug": True,
+        "hiddenAgain": True, "preserved": True, "active": True, "running": False,
     }
 
 
-def test_saved_experiment_stays_locked_and_visible_after_debug_is_disabled_and_reloaded() -> None:
+def test_saved_experiment_stays_hidden_and_active_after_debug_is_disabled_and_reloaded() -> None:
     result = run_sample("""(() => {
         reduced = true;
         load();
-        node('experiments-expand').emit('click');
         node('debug-mode').checked = true;
         node('debug-mode').emit('change');
         node('experiment-option').checked = true;
@@ -347,13 +310,12 @@ def test_saved_experiment_stays_locked_and_visible_after_debug_is_disabled_and_r
         load();
         const stored = JSON.parse(saved.get('stowling.task-settings-sample.state')).ui;
         node('collapse').emit('click');
-        return {debug:node('debug-mode').checked, enabled:node('experiment-option').checked,
-            disabled:node('experiment-option').disabled,
-            expanded:node('experiments-expand').attributes['aria-expanded'],
-            savedEnabled:stored.experimentalExampleEnabled,
-            active:!node('experiment-active').hidden, running:node('enabled').checked};
+        return {debug: node('debug-mode').checked, enabled: node('experiment-option').checked,
+            rowHidden: node('experiment-option-row').hidden && node('experiment-option-row').inert,
+            savedEnabled: stored.experimentalExampleEnabled,
+            active: !node('experiment-active').hidden, running: node('enabled').checked};
     })()""")
     assert result == {
-        "debug": False, "enabled": True, "disabled": True, "expanded": "true",
+        "debug": False, "enabled": True, "rowHidden": True,
         "savedEnabled": True, "active": True, "running": False,
     }

@@ -283,25 +283,6 @@
         min-height: max(58px, var(--sample-row-height));
     }
 }
-#stowling-settings-standard .sample-experiments-toggle {
-    width: 100%;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--sample-text);
-    font: inherit;
-    text-align: left;
-}
-#stowling-settings-standard .sample-experiments-toggle .sample-description {
-    display: block;
-}
-#stowling-settings-standard .sample-experiments-toggle > svg {
-    flex-shrink: 0;
-    transition: transform 160ms ease-out;
-}
-#stowling-settings-standard .sample-experiments-toggle[aria-expanded="true"] > svg {
-    transform: rotate(90deg);
-}
 @media (prefers-reduced-motion: reduce) {
     #stowling-settings-standard *,
     #stowling-settings-standard *::after {
@@ -332,10 +313,6 @@
     font-weight: 400;
     line-height: 1.4;
     white-space: nowrap;
-}
-#stowling-settings-standard #sample-experiment-option:disabled {
-    cursor: not-allowed;
-    opacity: 0.5;
 }
 #stowling-settings-standard .sample-experiment-active {
     margin: 0 var(--sample-padding) 14px;

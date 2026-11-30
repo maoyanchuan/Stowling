@@ -80,22 +80,13 @@ def test_per_item_packing_saves_the_threshold_and_keeps_the_previous_storage_met
     root = page.locator(".category-options").first
     choose(root, "recognitionMode", "container-item")
     choose(root, "storageMethod", "mixed")
-    choose(root, "storageMethod", "per-item")
-    threshold = field(root, "per-item-stacks")
-    assert threshold.is_visible()
-    assert threshold.input_value() == "3"
-    threshold.fill("5")
-    choose(root, "storageMethod", "mixed")
-    assert threshold.is_hidden()
-    choose(root, "storageMethod", "per-item")
-    assert threshold.input_value() == "5"
 
-    experiments = page.locator("#category-experiments")
-    experiment = page.locator("#category-per-item-enabled")
-    summary = page.locator("#category-experiments-summary")
+    assert page.locator("#category-experiments").count() == 0
     debug = page.locator("#task-debug-mode")
-    assert experiments.is_hidden()
-    assert summary.text_content() == "未启用"
+    storage_select = root.locator('[data-category-select="storageMethod"]')
+    per_item_option = storage_select.locator('[data-category-value="per-item"]')
+    assert per_item_option.evaluate("node => node.hidden && node.inert")
+    assert "实验性设置" in per_item_option.text_content()
     for theme in ("green", "gray"):
         page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
         unchecked_style = debug.evaluate("""node => {
@@ -112,15 +103,23 @@ def test_per_item_packing_saves_the_threshold_and_keeps_the_previous_storage_met
     debug.check()
     checked_bg = debug.evaluate("node => getComputedStyle(node).backgroundColor")
     assert checked_bg != unchecked_style["bg"]
-    assert experiments.is_visible()
-    assert experiment.is_hidden()
-    page.locator("#category-experiments-toggle").click()
-    assert not experiment.is_checked()
-    experiment.check()
-    assert summary.inner_text() == "已开启：按同种物品组数打包"
+    assert not per_item_option.evaluate("node => node.hidden || node.inert")
+
+    choose(root, "storageMethod", "per-item")
+    threshold = field(root, "per-item-stacks")
+    assert threshold.is_visible()
+    assert threshold.input_value() == "3"
+    threshold.fill("5")
+    choose(root, "storageMethod", "mixed")
+    assert threshold.is_hidden()
+    choose(root, "storageMethod", "per-item")
+    assert threshold.input_value() == "5"
+    assert page.locator("#category-experiment-status").is_visible()
+
     debug.uncheck()
-    assert experiments.is_hidden()
-    assert experiment.is_checked()
+    assert per_item_option.evaluate("node => node.hidden && node.inert")
+    assert threshold.is_hidden()
+    assert page.locator("#category-experiment-status").is_visible()
 
     page.locator('#coordinate-form button[type="submit"]').click()
     page.wait_for_function("window.__editorState.categoryZones.length === 1")

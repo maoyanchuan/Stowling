@@ -656,7 +656,7 @@
                                                             aria-hidden="true" tabindex="-1">
                                                         <option value="bulk">散货储存</option>
                                                         <option value="mixed">散货盒子混合储存</option>
-                                                        <option value="per-item">按同种物品组数打包</option>
+                                                        <option value="per-item">按同种物品组数打包（实验性设置）</option>
                                                         <option value="box">纯盒储存</option>
                                                     </select>
                                                     <button id="category-storage-method-trigger"
@@ -698,8 +698,14 @@
                                                         </button>
                                                         <button class="category-select-option" type="button"
                                                                 role="option" data-category-value="per-item"
-                                                                aria-selected="false" tabindex="-1">
-                                                            <span>按同种物品组数打包<small>只打包单种物品超出保留组数的部分</small></span>
+                                                                aria-selected="false" tabindex="-1" hidden inert>
+                                                            <span>
+                                                                <span class="category-debug-title">
+                                                                    <span>按同种物品组数打包</span>
+                                                                    <span class="category-debug-badge">实验性设置</span>
+                                                                </span>
+                                                                <small>只打包单种物品超出保留组数的部分</small>
+                                                            </span>
                                                             <svg aria-hidden="true" width="18" height="18"
                                                                  viewBox="0 0 24 24" fill="none"
                                                                  stroke="currentColor" stroke-width="2">
@@ -723,8 +729,11 @@
                                                  data-collapsed="true" hidden>
                                                 <label class="category-option-label"
                                                        for="category-per-item-stacks">
-                                                    每种物品保留散货
-                                                    <small id="category-per-item-hint">只打包超过此组数的散货</small>
+                                                    <span class="category-debug-title">
+                                                        <span>每种物品保留散货</span>
+                                                        <span class="category-debug-badge">实验性设置</span>
+                                                    </span>
+                                                    <small id="category-per-item-hint">实验性设置：只打包超过此组数的散货</small>
                                                 </label>
                                                 <div class="category-bulk-ratio">
                                                     <input id="category-per-item-stacks" type="number"
@@ -1045,44 +1054,6 @@
                                             </div>
                                             <div id="category-bindings"></div>
                                         </div>
-                                        <section id="category-experiments"
-                                                 class="category-experiments"
-                                                 aria-label="实验性设置" hidden inert>
-                                            <button id="category-experiments-toggle"
-                                                    class="category-group-trigger category-option-row"
-                                                    type="button" aria-expanded="false"
-                                                    aria-controls="category-experiments-panel">
-                                                <span class="category-option-label">
-                                                    实验性设置
-                                                    <small id="category-experiments-summary"
-                                                           aria-live="polite">未启用</small>
-                                                </span>
-                                                <svg aria-hidden="true" width="18" height="18"
-                                                     viewBox="0 0 24 24" fill="none"
-                                                     stroke="currentColor" stroke-width="1.8">
-                                                    <path d="m9 18 6-6-6-6"/>
-                                                </svg>
-                                            </button>
-                                            <div id="category-experiments-panel"
-                                                 class="category-experiments-panel" hidden inert>
-                                                <div class="category-option-sub">
-                                                    <label class="category-option-label"
-                                                           for="category-per-item-enabled">
-                                                        <span class="category-debug-title">
-                                                            <span>按同种物品组数打包</span>
-                                                            <span class="category-debug-badge">调试选项</span>
-                                                        </span>
-                                                        <small>仅应用于本分类区内选用此储存方式的目标</small>
-                                                    </label>
-                                                    <label class="category-option-switch"
-                                                           for="category-per-item-enabled">
-                                                        <input id="category-per-item-enabled"
-                                                               type="checkbox" role="switch"
-                                                               aria-label="按同种物品组数打包">
-                                                    </label>
-                                                </div>
-                                            </div>
-                                        </section>
                                     </div>
                                 </div>
                             </div>

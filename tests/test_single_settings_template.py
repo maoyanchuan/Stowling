@@ -261,33 +261,28 @@ def test_preview_details_and_log_actions_handle_empty_states(template_page: Any)
     assert page.locator("#template-queue-list").inner_text() == "暂无运行任务"
 
 
-def test_selling_experiment_requires_debug_to_edit_but_allows_reading(template_page: Any) -> None:
+def test_selling_experiment_is_hidden_until_debug_mode_is_enabled(template_page: Any) -> None:
     page = template_page
-    menu = page.locator("#sample-experiments")
-    expand = page.locator("#sample-experiments-expand")
+    assert page.locator("#sample-experiments").count() == 0
+    row = page.locator("#sample-experiment-option-row")
     option = page.locator("#sample-experiment-option")
     debug = page.locator("#sample-debug-mode")
-    assert menu.is_visible()
-    assert expand.get_attribute("aria-expanded") == "false"
-    expand.click()
-    assert page.locator("#sample-experiment-option-row").is_visible()
-    assert option.is_disabled()
-    page.locator('label[for="sample-experiment-option"]').click()
-    assert not option.is_checked()
+    assert row.evaluate("node => node.hidden && node.inert")
     debug.check()
+    assert row.is_visible()
+    assert "实验性设置" in row.inner_text()
     assert option.is_enabled()
     option.check()
     debug.uncheck()
-    assert option.is_disabled()
+    assert row.evaluate("node => node.hidden && node.inert")
     assert option.is_checked()
-    assert expand.get_attribute("aria-expanded") == "true"
     page.locator("#sample-collapse").click()
     active = page.locator("#sample-experiment-active")
     assert active.is_visible()
     assert "experimental-example" in active.inner_text()
     page.reload()
     assert not debug.is_checked()
-    assert option.is_disabled()
+    assert row.evaluate("node => node.hidden && node.inert")
     assert option.is_checked()
     assert active.is_visible()
 
@@ -298,17 +293,16 @@ def test_coordinate_template_experimental_mode_is_independent_from_task_tab(
     page = template_page
     task_debug = page.locator("#sample-debug-mode")
     coord_debug = page.locator("#coordinate-debug-mode")
-    experiments = page.locator("#coordinate-experiments")
-    toggle = page.locator("#coordinate-experiments-toggle")
+    assert page.locator("#coordinate-experiments").count() == 0
+    row = page.locator("#coordinate-experiment-option-row")
     option = page.locator("#coordinate-experiment-option")
-    summary = page.locator("#coordinate-experiments-summary")
     status = page.locator("#coordinate-experiment-status")
 
     assert page.locator('label[for="sample-debug-mode"] span').inner_text() == "实验性模式"
     page.get_by_role("tab", name="坐标", exact=True).click()
     assert page.locator('label[for="coordinate-debug-mode"] span').inner_text() == "实验性模式"
     assert not coord_debug.is_checked()
-    assert experiments.evaluate("node => node.hidden && node.inert")
+    assert row.evaluate("node => node.hidden && node.inert")
     assert status.is_hidden()
     for theme in ("green", "gray"):
         page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
@@ -321,14 +315,11 @@ def test_coordinate_template_experimental_mode_is_independent_from_task_tab(
         assert metrics == {"width": 42, "height": 24, "borderTopWidth": "0px"}
 
     coord_debug.check()
-    assert experiments.is_visible()
-    assert toggle.get_attribute("aria-expanded") == "false"
-    assert summary.inner_text() == "未启用"
-    toggle.click()
+    assert row.is_visible()
+    assert "实验性设置" in row.inner_text()
     assert option.is_visible()
     assert not option.is_checked()
     option.check()
-    assert summary.inner_text() == "已开启：坐标实验性选项示例"
     assert status.is_visible()
     assert "coordinate-experimental-example" in status.inner_text()
 
@@ -338,7 +329,7 @@ def test_coordinate_template_experimental_mode_is_independent_from_task_tab(
     page.get_by_role("tab", name="坐标", exact=True).click()
     assert coord_debug.is_checked()
     coord_debug.uncheck()
-    assert experiments.evaluate("node => node.hidden && node.inert")
+    assert row.evaluate("node => node.hidden && node.inert")
     assert option.is_checked()
     assert status.is_visible()
     page.get_by_role("tab", name="任务", exact=True).click()
@@ -346,10 +337,10 @@ def test_coordinate_template_experimental_mode_is_independent_from_task_tab(
 
     page.get_by_role("tab", name="坐标", exact=True).click()
     coord_debug.check()
-    assert experiments.is_visible()
-    assert toggle.get_attribute("aria-expanded") == "true"
+    assert row.is_visible()
+    assert option.is_checked()
     page.locator('[data-coordinate-id="home"]').click()
-    assert experiments.evaluate("node => node.hidden && node.inert")
+    assert row.evaluate("node => node.hidden && node.inert")
     assert status.is_hidden()
 
 

@@ -36,7 +36,7 @@
         active: false,
         expanded: false,
         phase: {collection: false, pickup: false, packing: false,
-            classification: false, followUp: false, warehouse: false, experiments: false}
+            classification: false, followUp: false, warehouse: false}
     };
     const elements = {
         list: document.querySelector("#auto-task-list"),
@@ -86,10 +86,6 @@
         warehouseEnabled: document.querySelector("#robot-warehouse-enabled"),
         warehouse: document.querySelector("#robot-warehouse-location"),
         warehouseMixed: document.querySelector("#robot-warehouse-mixed-boxes"),
-        experimentsRoot: document.querySelector("#auto-experiments-settings"),
-        experimentsHeader: document.querySelector("#auto-experiments-toggle"),
-        experimentsBody: document.querySelector("#auto-experiments-body"),
-        experimentsSummary: document.querySelector("#auto-experiments-summary"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
         warehouseBody: document.querySelector("#robot-warehouse-body")
@@ -406,9 +402,14 @@
             row.listening.addEventListener("change", () => {
                 void setListening(item.id, row.listening.checked);
             });
+            const experimentStatus = Stowling.element("p", "refresh-task-timing field-message");
+            experimentStatus.setAttribute("role", "status");
+            experimentStatus.hidden = true;
+            row.experimentStatus = experimentStatus;
             header.append(row.listening);
             card.append(header, body);
             if (standard) card.append(status);
+            card.append(experimentStatus);
             elements.list.append(card);
             rows.set(item.id, row);
         }
@@ -456,10 +457,8 @@
         const classification = kind === "CLASSIFICATION";
         const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
         const packing = elements.cacheEnabled.closest("section");
-        packing.hidden = classification;
-        packing.inert = classification;
-        elements.experimentsRoot.hidden = classification || !showExperiments;
-        elements.experimentsRoot.inert = classification || !showExperiments;
+        packing.hidden = classification || !showExperiments;
+        packing.inert = classification || !showExperiments;
         const overflowPackingRow = elements.overflowPacking.closest("label");
         overflowPackingRow.hidden = !classification;
         overflowPackingRow.inert = !classification;
@@ -487,7 +486,6 @@
             ? "不创建任务" : elements.followUp.value
                 ? `任务完成 ${elements.followUpDelay.value} 秒后创建` : "请选择后续任务";
         elements.collectHeader.closest(".auto-config-section").hidden = classification;
-        elements.packingHeader.closest(".auto-config-section").hidden = classification;
 
         elements.classifyHeader.closest(".auto-config-section").hidden = pickup;
         elements.warehouseEnabled.closest(".auto-config-section").hidden = pickup;
@@ -535,6 +533,11 @@
             row.status.textContent = pending ? "正在切换任务状态"
                 : active ? classification ? "排队或运行中" : "监听中"
                     : selected && state.dirty ? "未保存修改" : "已保存";
+            const packingActive = !classification && (selected
+                ? elements.cacheEnabled.checked : Boolean(item.cachePolicy?.enabled));
+            row.experimentStatus.textContent = packingActive
+                ? "已启用实验性设置：打包缓存（cachePolicy.enabled）" : "";
+            row.experimentStatus.hidden = !packingActive;
         }
         const phaseStates = [
             ["collection", elements.collectHeader, elements.collectBody],
@@ -542,8 +545,7 @@
             ["packing", elements.packingHeader, elements.packingBody],
             ["classification", elements.classifyHeader, elements.classifyBody],
             ["followUp", elements.followUpHeader, elements.followUpBody],
-            ["warehouse", elements.warehouseHeader, elements.warehouseBody],
-            ["experiments", elements.experimentsHeader, elements.experimentsBody]
+            ["warehouse", elements.warehouseHeader, elements.warehouseBody]
         ];
         for (const [phase, header, body] of phaseStates) {
             if (!header || !body) {
@@ -558,12 +560,12 @@
             header.setAttribute("aria-expanded", String(expanded));
             const labels = {collection: "缓存", pickup: "掉落物拾取点", packing: "打包缓存",
                 classification: "后台分类", followUp: "任务结束后创建任务",
-                warehouse: "机器人仓库", experiments: "实验性"};
+                warehouse: "机器人仓库"};
             header.setAttribute("aria-label",
                 `${expanded ? "收起" : "展开"}${labels[phase]}设置`);
             void window.StowlingSettings.reveal(body, expanded);
             header.closest(".auto-config-section").dataset.enabled = String(enabled);
-            if (phase === "collection" || phase === "experiments") continue;
+            if (phase === "collection") continue;
             for (const control of body.querySelectorAll("input, select, textarea, button")) {
                 if (!enabled && !phaseDisabledControls.has(control)) {
                     phaseDisabledControls.set(control, control.disabled);
@@ -576,13 +578,6 @@
         }
         elements.followUpDelay.disabled = !elements.followUpEnabled.checked
             || !elements.followUp.value;
-        const activeExperiments = [];
-        if (!classification && elements.cacheEnabled.checked) {
-            activeExperiments.push("打包缓存（cachePolicy.enabled）");
-        }
-        elements.experimentsSummary.textContent = activeExperiments.length
-            ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";
-        elements.experimentsHeader.title = activeExperiments.join("；");
         selectView?.refresh(true);
     }
 
@@ -617,7 +612,6 @@
         state.phase.classification = false;
         state.phase.followUp = false;
         state.phase.warehouse = false;
-        state.phase.experiments = false;
         syncForm();
         renderList();
         showMessage(item ? "已保存" : "配置完整后自动保存");
@@ -628,10 +622,6 @@
      * @returns {boolean}
      */
     function phaseEnabled(phase) {
-        if (phase === "experiments") {
-            return state.draft.kind !== "CLASSIFICATION"
-                && window.StowlingTaskDebugMode?.enabled() === true;
-        }
         if (phase === "pickup") return elements.collectEnabled.checked;
         if (phase === "packing") return elements.cacheEnabled.checked;
         if (phase === "classification") return elements.classifyEnabled.checked;
@@ -837,10 +827,8 @@
     elements.collectHeader.addEventListener("click", () => togglePhase("collection"));
     elements.pickupHeader.addEventListener("click", () => togglePhase("pickup"));
     elements.packingHeader.addEventListener("click", () => togglePhase("packing"));
-    elements.experimentsHeader.addEventListener("click", () => togglePhase("experiments"));
-    elements.experimentsBody.addEventListener("invalid", (event) => {
-        state.phase.experiments = true;
-        if (elements.packingBody.contains(event.target)) state.phase.packing = true;
+    elements.packingBody.addEventListener("invalid", () => {
+        state.phase.packing = true;
         updateControls();
     }, true);
 

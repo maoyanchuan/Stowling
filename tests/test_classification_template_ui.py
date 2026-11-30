@@ -29,8 +29,9 @@ def test_standing_range_baseline_has_no_switch_badge_or_empty_experiment_menu(
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").is_hidden()
-        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert")
+        assert page.locator("#auto-experiments-settings").count() == 0
+        assert page.locator("#auto-packing-settings").is_hidden()
+        assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
         assert page.locator("#auto-standing-range").count() == 0
         assert page.locator("#auto-standing-range-active").count() == 0
         assert "classification-standing-range" not in page.locator("#auto-task-list").inner_text()
@@ -48,7 +49,8 @@ def test_merged_standing_has_no_experimental_controls_or_badges(classification_p
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").is_hidden()
+        assert page.locator("#auto-experiments-settings").count() == 0
+        assert page.locator("#auto-packing-settings").is_hidden()
         assert page.locator("#auto-standing-subregions").count() == 0
         assert page.locator("#auto-standing-active").count() == 0
 
@@ -70,8 +72,9 @@ def test_continuous_access_baseline_has_no_switch_badge_or_empty_menu(
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").is_hidden()
-        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert")
+        assert page.locator("#auto-experiments-settings").count() == 0
+        assert page.locator("#auto-packing-settings").is_hidden()
+        assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
         assert page.locator("#auto-continuous-container-access").count() == 0
         assert "classification-continuous-container-access" not in page.locator(
             "#auto-task-list"
@@ -105,8 +108,9 @@ def test_tight_container_approach_baseline_has_no_switch_badge_or_empty_menu(
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").is_hidden()
-        assert page.locator("#auto-experiments-settings").evaluate("el => el.inert")
+        assert page.locator("#auto-experiments-settings").count() == 0
+        assert page.locator("#auto-packing-settings").is_hidden()
+        assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
         assert page.locator("#auto-tight-container-approach").count() == 0
         assert "classification-container-approach-tight-goal" not in page.locator(
             "#auto-task-list"
@@ -265,9 +269,10 @@ def test_total_overflow_packing_is_regular_and_keeps_saved_values(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    menu = page.locator("#auto-experiments-settings")
+    assert page.locator("#auto-experiments-settings").count() == 0
+    packing = page.locator("#auto-packing-settings")
     toggle = page.locator("#auto-overflow-packing-enabled")
-    assert menu.is_hidden()
+    assert packing.is_hidden()
     assert not toggle.is_checked()
     assert page.locator("#auto-overflow-storage-settings").locator(toggle).count() == 1
     assert page.locator(".auto-experiment-status").count() == 0
@@ -275,7 +280,7 @@ def test_total_overflow_packing_is_regular_and_keeps_saved_values(
         window.StowlingTaskDebugMode = {enabled: () => true};
         document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
     }""")
-    assert menu.is_hidden() and menu.evaluate("node => node.inert")
+    assert packing.is_hidden() and packing.evaluate("node => node.inert")
     assert toggle.is_hidden() and toggle.is_disabled()
     total_enabled = page.locator("#auto-overflow-storage-enabled")
     total_enabled.check()

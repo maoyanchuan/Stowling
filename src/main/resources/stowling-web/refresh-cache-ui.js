@@ -128,10 +128,6 @@
     const categoryStorage = Settings.switchControl(id("refresh-category-storage-only"));
     const experimentControls = Object.fromEntries(experiments.map(([key, , control]) =>
         [key, Settings.switchControl(id(control))]));
-    const experimentMenu = id("refresh-experiments-settings");
-    const experimentToggle = id("refresh-experiments-toggle");
-    const experimentBody = id("refresh-experiments-body");
-    let experimentsExpanded = false;
     let selection = [];
     const kinds = [...form.querySelectorAll("[data-refresh-kind]")]
         .map((input) => Settings.switchControl(input));
@@ -177,13 +173,11 @@
             : layout ? "只刷新各绑定组储存区内已启用类型的容器，不打开识别区箱子。"
                 : "按选择顺序逐区刷新，各选区内就近开箱。";
         const debug = Boolean(window.StowlingTaskDebugMode?.enabled());
-        experimentMenu.hidden = !debug;
-        experimentMenu.inert = !debug;
-        experimentToggle.setAttribute("aria-expanded", String(experimentsExpanded));
-        void Settings.reveal(experimentBody, debug && experimentsExpanded);
-        const enabledExperiments = experiments.filter(([key]) => experimentControls[key].checked);
-        id("refresh-experiments-summary").textContent = enabledExperiments.length
-            ? "已开启：" + enabledExperiments.map(([, label]) => label).join("、") : "未启用";
+        for (const [, , control] of experiments) {
+            const row = id(control).closest("label");
+            row.hidden = !debug;
+            row.inert = !debug;
+        }
         for (const option of target.options) {
             option.dataset.selectionOrder = String(selection.indexOf(option.value));
         }
@@ -227,7 +221,7 @@
             toggle.setAttribute("aria-busy", String(pendingSwitch?.id === taskId));
             toggle.title = blocked ? invalid ? "请选择有效选区"
                 : category && !enabled ? "请先开启分类区仅刷新储存容器"
-                    : "请在实验性设置中开启多选区按选择顺序刷新"
+                    : "请开启实验性模式并启用多选区按选择顺序刷新"
                 : dirty ? "修改保存后可切换任务"
                 : state.checked ? "停止任务" : "启动任务";
             status.textContent = dirty ? "未保存修改" : state.label;
@@ -379,7 +373,6 @@
                 schedule: task ? schedules[task.id] : undefined};
             row.body.append(form);
             kindDisclosure.setExpanded(false);
-            experimentsExpanded = false;
             fillForm(task);
         }
         controls();
@@ -617,10 +610,6 @@
     target.addEventListener("input", () => {
         selection = selectionOrder(selection,
             Array.from(target.selectedOptions, option => option.value));
-    });
-    experimentToggle.addEventListener("click", () => {
-        experimentsExpanded = !experimentsExpanded;
-        controls();
     });
     document.addEventListener("stowling:task-debug-mode-changed", controls);
     form.addEventListener("input", () => {

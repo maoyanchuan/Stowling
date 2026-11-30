@@ -141,7 +141,7 @@ def test_cache_submenus_have_named_switches_and_experimental_packing() -> None:
         assert f'id="{field}"' in pickup
         assert f'id="{field}"' not in packing
     assert "打包缓存" in packing
-    assert "实验性" in packing
+    assert "实验性设置" in packing
     assert "默认关闭" in packing
     assert 'id="auto-cache-packing-enabled"' in packing
     assert 'id="auto-cache-mode"' in packing
@@ -660,27 +660,18 @@ function input(target) {
     assert.equal(delay.disabled, false);
     assert.equal(scheduled, 4);
 
-    const experimentsRoot = element("#auto-experiments-settings");
-    const experimentsHeader = element("#auto-experiments-toggle");
-    const experimentsBody = element("#auto-experiments-body");
-    assert.equal(experimentsRoot.hidden, true);
-    assert.equal(experimentsRoot.inert, true);
-    assert.equal(experimentsBody.hidden, true);
-    experimentsHeader.dispatchEvent(new Event("click"));
-    assert.equal(experimentsBody.hidden, true);
-    let debugMode = true;
-    window.StowlingTaskDebugMode = {enabled: () => debugMode};
-    document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
-    assert.equal(experimentsRoot.hidden, false);
-    assert.equal(experimentsRoot.inert, false);
-    const scheduledBeforeExpand = scheduled;
-    experimentsHeader.dispatchEvent(new Event("click"));
-    assert.equal(experimentsBody.hidden, false);
-    assert.equal(scheduled, scheduledBeforeExpand);
     const packing = element("#auto-cache-packing-enabled");
+    const packingSection = packing.closest("section");
     const packingHeader = element("#auto-packing-toggle");
     const packingBody = element("#auto-packing-body");
     const threshold = element("#auto-cache-threshold");
+    assert.equal(packingSection.hidden, true);
+    assert.equal(packingSection.inert, true);
+    let debugMode = true;
+    window.StowlingTaskDebugMode = {enabled: () => debugMode};
+    document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
+    assert.equal(packingSection.hidden, false);
+    assert.equal(packingSection.inert, false);
     packingBody.controls = [threshold];
     threshold.value = "65";
     packing.checked = true;
@@ -699,42 +690,33 @@ function input(target) {
     input(packing);
     assert.equal(packingBody.hidden, false);
     assert.equal(threshold.value, "65");
-    const scheduledBeforeCollapse = scheduled;
-    experimentsHeader.dispatchEvent(new Event("click"));
-    assert.equal(experimentsBody.hidden, true);
-    assert.equal(packing.checked, true);
-    assert.equal(threshold.value, "65");
-    assert.equal(scheduled, scheduledBeforeCollapse);
-    experimentsHeader.dispatchEvent(new Event("click"));
-    assert.equal(experimentsBody.hidden, false);
-    assert.equal(packingBody.hidden, false);
-    assert.equal(scheduled, scheduledBeforeCollapse);
+    const scheduledBeforeHide = scheduled;
     debugMode = false;
     document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
-    assert.equal(experimentsRoot.hidden, true);
-    assert.equal(experimentsRoot.inert, true);
-    assert.equal(experimentsBody.hidden, true);
+    assert.equal(packingSection.hidden, true);
+    assert.equal(packingSection.inert, true);
     assert.equal(packing.checked, true);
     assert.equal(threshold.value, "65");
-    assert.equal(scheduled, scheduledBeforeCollapse);
+    assert.equal(scheduled, scheduledBeforeHide);
     debugMode = true;
     document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
-    assert.equal(experimentsRoot.hidden, false);
-    assert.equal(experimentsBody.hidden, false);
+    assert.equal(packingSection.hidden, false);
+    assert.equal(packingSection.inert, false);
+    assert.equal(packingBody.hidden, false);
     assert.equal(packing.checked, true);
     assert.equal(threshold.value, "65");
-    assert.equal(scheduled, scheduledBeforeCollapse);
+    assert.equal(scheduled, scheduledBeforeHide);
     window.confirm = () => true;
     element("#new-classification-task").dispatchEvent(new Event("click"));
-    assert.equal(experimentsRoot.hidden, true);
-    assert.equal(experimentsRoot.inert, true);
+    assert.equal(packingSection.hidden, true);
+    assert.equal(packingSection.inert, true);
     debugMode = false;
     document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
-    assert.equal(experimentsRoot.hidden, true);
+    assert.equal(packingSection.hidden, true);
     debugMode = true;
     document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
-    assert.equal(experimentsRoot.hidden, true);
-    assert.equal(experimentsRoot.inert, true);
+    assert.equal(packingSection.hidden, true);
+    assert.equal(packingSection.inert, true);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     subprocess.run(

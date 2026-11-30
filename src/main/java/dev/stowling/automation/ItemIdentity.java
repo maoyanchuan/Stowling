@@ -22,7 +22,9 @@ public final class ItemIdentity {
 
     public static String classificationCategory(String key, boolean independentClassification) {
         int alternative = independentClassification ? key.indexOf('~') : -1;
-        return alternative < 0 ? category(key) : key.substring(alternative + 1, key.indexOf('@'));
+        if (alternative < 0) return category(key);
+        int end = key.indexOf('@');
+        return end == alternative + 1 ? base(key) : key.substring(alternative + 1, end);
     }
 
     public static boolean isBox(String key) {
@@ -40,7 +42,12 @@ public final class ItemIdentity {
     }
 
     public static boolean isEmptyBox(String key) {
-        return isBox(key) && key.indexOf('@') < 0;
+        return isEmptyBox(key, false);
+    }
+
+    public static boolean isEmptyBox(String key, boolean useNamedEmptyBoxes) {
+        // An empty alternative category records a physically empty, individually named box.
+        return isBox(key) && (key.indexOf('@') < 0 || useNamedEmptyBoxes && key.contains("~@"));
     }
 
     public static String boxContentsCategory(Set<String> itemIds) {

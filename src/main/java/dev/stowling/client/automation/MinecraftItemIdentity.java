@@ -53,7 +53,7 @@ public final class MinecraftItemIdentity {
             String category = box ? boxCategory(stack) : excludedByCustomName(stack, false)
                     ? ItemIdentity.NAMED_ITEM_CATEGORY : "";
             // Retain both task types' routing categories on the exact inventory key.
-            String alternative = box ? boxCategory(stack, true)
+            String alternative = box ? boxCategory(stack, true, true)
                     : stack.getMaxStackSize() == 1 && !category.isEmpty() ? base : category;
             return variant.base() + "#s" + SESSION + "-" + Long.toString(NEXT_ID.incrementAndGet(), 36)
                     + (alternative.equals(category) ? "" : "~" + alternative)
@@ -111,11 +111,17 @@ public final class MinecraftItemIdentity {
     }
 
     static String boxCategory(ItemStack stack, boolean independentClassification) {
+        return boxCategory(stack, independentClassification, false);
+    }
+
+    static String boxCategory(ItemStack stack, boolean independentClassification, boolean useNamedEmptyBoxes) {
         if (!isBox(stack)) return "";
         if (excludedByCustomName(stack, independentClassification)) return ItemIdentity.NAMED_ITEM_CATEGORY;
         Set<String> categories = contents(stack).nonEmptyItemCopyStream()
                 .map(item -> category(item, independentClassification)).collect(Collectors.toSet());
-        if (categories.isEmpty() && stack.has(DataComponents.CUSTOM_NAME)) return base(stack);
+        if (categories.isEmpty() && !useNamedEmptyBoxes && stack.has(DataComponents.CUSTOM_NAME)) {
+            return base(stack);
+        }
         return ItemIdentity.boxContentsCategory(categories);
     }
 

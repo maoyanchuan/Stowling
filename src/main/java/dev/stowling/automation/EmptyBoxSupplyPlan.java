@@ -13,7 +13,12 @@ public final class EmptyBoxSupplyPlan {
     }
 
     public static int emptyCount(Map<String, Integer> contents) {
-        return contents.entrySet().stream().filter(entry -> ItemIdentity.isEmptyBox(entry.getKey()))
+        return emptyCount(contents, false);
+    }
+
+    public static int emptyCount(Map<String, Integer> contents, boolean useNamedEmptyBoxes) {
+        return contents.entrySet().stream()
+                .filter(entry -> ItemIdentity.isEmptyBox(entry.getKey(), useNamedEmptyBoxes))
                 .mapToInt(Map.Entry::getValue).sum();
     }
 
@@ -31,11 +36,16 @@ public final class EmptyBoxSupplyPlan {
 
     public static Map<String, Integer> surplus(Map<String, Integer> contents,
             int retained, int capacity) {
+        return surplus(contents, retained, capacity, false);
+    }
+
+    public static Map<String, Integer> surplus(Map<String, Integer> contents,
+            int retained, int capacity, boolean useNamedEmptyBoxes) {
         Map<String, Integer> result = new LinkedHashMap<>();
         int keep = Math.max(0, retained);
         int room = Math.max(0, capacity);
         for (var entry : contents.entrySet()) {
-            if (!ItemIdentity.isEmptyBox(entry.getKey())) continue;
+            if (!ItemIdentity.isEmptyBox(entry.getKey(), useNamedEmptyBoxes)) continue;
             int reserve = Math.min(keep, entry.getValue());
             keep -= reserve;
             int move = Math.min(room, entry.getValue() - reserve);

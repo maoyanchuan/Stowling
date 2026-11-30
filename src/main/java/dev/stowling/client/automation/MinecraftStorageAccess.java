@@ -90,7 +90,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
 
     static MinecraftStorageAccess returnEmptyBoxes(Minecraft minecraft, TaskExecutionContext context,
             ContainerTarget destination, Map<String, Integer> requested) {
-        if (requested.entrySet().stream().anyMatch(entry -> !ItemIdentity.isEmptyBox(entry.getKey())
+        if (requested.entrySet().stream().anyMatch(entry -> !context.workspace().isEmptyBox(entry.getKey())
                 || entry.getValue() <= 0)) {
             throw new IllegalArgumentException("空盒归还只能存入空潜影盒");
         }
@@ -357,7 +357,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
             candidate = findMove(menu, pendingMoves);
         }
         pendingConfirmation = new StorageTransferBatchConfirmation(pendingBefore, pendingMoves,
-                withdraw, emptyBoxSupply, emptyBoxReturn);
+                withdraw, emptyBoxSupply, emptyBoxReturn, context.workspace().protectOnlyNamedLooseItems());
         settle = 0;
         return TaskModuleResult.waiting("正在批量" + (withdraw ? "取出" : "存入"));
     }

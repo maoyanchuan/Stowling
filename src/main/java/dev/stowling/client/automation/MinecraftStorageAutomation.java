@@ -219,7 +219,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 .map(Map::keySet).orElse(Set.of());
         if (context.workspace().unstackableClassification()) {
             boolean hasFilledBox = present.stream().anyMatch(key ->
-                    ItemIdentity.isBox(key) && !ItemIdentity.isEmptyBox(key));
+                    ItemIdentity.isBox(key) && !context.workspace().isEmptyBox(key));
             return hasFilledBox && !context.workspace().remainingCacheCategories(cache).isEmpty()
                     ? Optional.of(new CacheBoxBatch(context, cache)) : Optional.empty();
         }
@@ -227,7 +227,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         List<String> ordered = new ArrayList<>(context.workspace().classificationItemOrder(keys));
         keys.stream().filter(key -> !ordered.contains(key)).forEach(ordered::add);
         for (String key : ordered) {
-            if (ItemIdentity.isEmptyBox(key)
+            if (context.workspace().isEmptyBox(key)
                     || context.workspace().isMixedClassificationBox(key)) continue;
             String category = context.workspace().classificationCategory(key);
             if (context.workspace().classificationTask() && ItemIdentity.isBox(key)
@@ -239,10 +239,10 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 return Optional.of(new CachePackingBatch(context, cache, category, destination));
             }
         }
-        return keys.stream().anyMatch(key -> ItemIdentity.isBox(key) && !ItemIdentity.isEmptyBox(key))
+        return keys.stream().anyMatch(key -> ItemIdentity.isBox(key) && !context.workspace().isEmptyBox(key))
                 || present.stream().anyMatch(context.workspace()::isMixedClassificationBox)
                 || context.workspace().hasExactClassifications() && present.stream()
-                        .anyMatch(key -> ItemIdentity.isBox(key) && !ItemIdentity.isEmptyBox(key))
+                        .anyMatch(key -> ItemIdentity.isBox(key) && !context.workspace().isEmptyBox(key))
                 ? Optional.of(new CacheBoxBatch(context, cache)) : Optional.empty();
     }
 
@@ -557,13 +557,6 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 0, Map.of(), List.of(), Map.of(), Set.of());
     }
 
-    private static Map<String, Integer> emptyBoxCounts(List<ItemStack> stacks) {
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        stacks.stream().filter(MinecraftStorageAutomation::isEmptyBox).forEach(stack ->
-                counts.merge(MinecraftItemIdentity.key(stack), stack.getCount(), Integer::sum));
-        return counts;
-    }
-
     private CacheSnapshot recordCacheContents(TaskExecutionContext context, ContainerTarget target,
             List<ItemStack> stacks) {
         List<ItemStack> occupied = stacks.stream().filter(stack -> !stack.isEmpty()).toList();
@@ -642,12 +635,16 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
     static String reusableBoxCategory(ItemStack stack, boolean independentClassification,
             boolean protectOnlyNamedLoose) {
-        if (independentClassification && protectOnlyNamedLoose && stack.has(DataComponents.CUSTOM_NAME)) {
-            // A drained named box is cargo of its own box type, never a donor for loose stock.
-            return insideCount(stack) == 0 ? "" : MinecraftItemIdentity.boxCategory(stack, true);
+        if (independentClassification && protectOnlyNamedLoose) {
+            return MinecraftItemIdentity.boxCategory(stack, true, true);
         }
         return MinecraftItemIdentity.boxCategory(stack,
                 independentClassification && !stack.has(DataComponents.CUSTOM_NAME));
+    }
+
+    static boolean routesAsNamedBox(ItemStack stack, boolean classifyByType, boolean useNamedEmptyBoxes) {
+        return MinecraftItemIdentity.excludedByCustomName(stack, classifyByType || useNamedEmptyBoxes)
+                || !useNamedEmptyBoxes && stack.has(DataComponents.CUSTOM_NAME) && insideCount(stack) == 0;
     }
 
     private Optional<List<ItemStack>> confirmedStorageContents(TaskExecutionContext context,
@@ -739,7 +736,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         final String classificationBoxCategory(ItemStack stack) {
-            return MinecraftItemIdentity.boxCategory(stack, context.workspace().classificationTask());
+            return MinecraftItemIdentity.boxCategory(stack, context.workspace().classificationTask(),
+                    context.workspace().protectOnlyNamedLooseItems());
         }
 
         final String storageBoxCategory(ItemStack stack) {
@@ -751,9 +749,24 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             return context.workspace().isMixedClassificationBox(key);
         }
 
+        final boolean isEmptyBox(ItemStack stack) {
+            return MinecraftItemIdentity.isBox(stack)
+                    && context.workspace().isEmptyBox(MinecraftItemIdentity.key(stack));
+        }
+
+        final ItemStack ownedEmptyBox(Map<String, Integer> owned) {
+            return inventoryStacks().stream().filter(this::isEmptyBox)
+                    .filter(stack -> owned.getOrDefault(MinecraftItemIdentity.key(stack), 0) > 0)
+                    .findFirst().orElse(ItemStack.EMPTY);
+        }
+
+        final int emptyCount(Map<String, Integer> counts) {
+            return EmptyBoxSupplyPlan.emptyCount(counts, context.workspace().protectOnlyNamedLooseItems());
+        }
+
         final boolean readyForBoxStorage(ItemStack stack) {
             return MinecraftItemIdentity.full(stack) || context.workspace().classificationTask()
-                    && stack.has(DataComponents.CUSTOM_NAME) && insideCount(stack) == 0;
+                    && stack.has(DataComponents.CUSTOM_NAME) && insideCount(stack) == 0 && !isEmptyBox(stack);
         }
 
         final boolean cleanupAvailable() {
@@ -907,14 +920,14 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             }
             ContainerTarget supply = supplies.get(index);
             if (context.workspace().cacheContents(supply)
-                    .map(items -> items.keySet().stream().noneMatch(ItemIdentity::isEmptyBox))
+                    .map(items -> items.keySet().stream().noneMatch(context.workspace()::isEmptyBox))
                     .orElse(false)) {
                 withdrawEmptyBox(index + 1, after);
                 return;
             }
             read(supply, contents -> {
                 ItemStack emptyBox = contents.stream()
-                        .filter(MinecraftStorageAutomation::isEmptyBox)
+                        .filter(this::isEmptyBox)
                         .findFirst().map(ItemStack::copy).orElse(ItemStack.EMPTY);
                 if (emptyBox.isEmpty()) {
                     withdrawEmptyBox(index + 1, after);
@@ -1044,7 +1057,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             Map<String, Integer> carried = owned();
             if (carried.isEmpty()) return StoragePackingPlanner.BOX_SLOTS;
             return ShulkerTransferPlanner.remainingBatchSlots(carried, inventoryStackSizes(),
-                    StoragePackingPlanner.BOX_SLOTS);
+                    StoragePackingPlanner.BOX_SLOTS, context.workspace().protectOnlyNamedLooseItems());
         }
 
         final List<ContainerTarget> emptyBoxReturns(ContainerTarget preferred) {
@@ -1061,7 +1074,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 sources.clear();
                 var caches = classificationCaches(context);
                 int existing = caches.stream().mapToInt(target -> context.workspace()
-                        .cacheContents(target).map(EmptyBoxSupplyPlan::emptyCount).orElse(0)).sum();
+                        .cacheContents(target).map(this::emptyCount).orElse(0)).sum();
                 sources.addAll(EmptyBoxSupplyPlan.classificationReturns(caches,
                         emptyBoxWarehouse(context), policy.enabled(), existing,
                         policy.retainedLimit()));
@@ -1084,7 +1097,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private void returnEmptyBoxBatch(List<ContainerTarget> destinations, int index,
                 Runnable after) {
-            if (EmptyBoxSupplyPlan.emptyCount(owned()) == 0) {
+            if (emptyCount(owned()) == 0) {
                 after.run();
                 return;
             }
@@ -1099,19 +1112,19 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             if (policy != null && policy.enabled() && classificationCaches(context).stream()
                     .anyMatch(cache -> sameContainer(cache, target))) {
                 int cached = classificationCaches(context).stream().mapToInt(cache -> context
-                        .workspace().cacheContents(cache).map(EmptyBoxSupplyPlan::emptyCount)
+                        .workspace().cacheContents(cache).map(this::emptyCount)
                         .orElse(0)).sum();
                 maximum = Math.max(0, policy.retainedLimit() - cached);
             }
-            var batch = EmptyBoxSupplyPlan.returnBatch(owned(), maximum);
+            var batch = EmptyBoxSupplyPlan.surplus(owned(), 0, maximum, context.workspace().protectOnlyNamedLooseItems());
             if (batch.isEmpty()) {
                 returnEmptyBoxBatch(candidates, index + 1, after);
                 return;
             }
-            int before = EmptyBoxSupplyPlan.emptyCount(owned());
+            int before = emptyCount(owned());
             var access = MinecraftStorageAccess.returnEmptyBoxes(minecraft, context, target, batch);
             Runnable confirmed = () -> {
-                boolean progress = EmptyBoxSupplyPlan.emptyCount(owned()) < before;
+                boolean progress = emptyCount(owned()) < before;
                 if (progress) refreshCacheSnapshot(access);
                 boolean complete = access.remaining().values().stream().allMatch(count -> count == 0);
                 returnEmptyBoxBatch(candidates, progress && complete ? 0 : index + 1, after);
@@ -2487,7 +2500,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private void finishCategoryLoad() {
             boolean cargo = owned().keySet().stream().anyMatch(key ->
-                    !ItemIdentity.isEmptyBox(key) && category.equals(classificationCategory(key)));
+                    !context.workspace().isEmptyBox(key) && category.equals(classificationCategory(key)));
             if (!cargo) context.workspace().deferCacheCategory(category);
             int tail = Math.max(0, sum(rawOwned()) - looseDeficit - existingBoxSpace);
             if (tail > 0 && ownedEmptyBox(owned()).isEmpty() && cleanupAvailable()) {
@@ -2588,7 +2601,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private void gatherOtherCategories(int index) {
             if (index >= sources.size() || remainingBatchSlots() == 0) {
                 if (EmptyBoxSupplyPlan.canReturnUnusedBoxes(owned(),
-                        inventoryStacks().stream().filter(MinecraftStorageAutomation::isEmptyBox)
+                        inventoryStacks().stream().filter(this::isEmptyBox)
                                 .map(MinecraftItemIdentity::key)
                                 .collect(java.util.stream.Collectors.toSet()))) {
                     returnEmptyBoxes(emptyBoxReturnsForSources(sources), () -> {});
@@ -2906,7 +2919,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 }
                 if (isEmptyBox(box)) {
                     long emptyCount = inventoryStacks().stream()
-                            .filter(MinecraftStorageAutomation::isEmptyBox)
+                            .filter(this::isEmptyBox)
                             .mapToInt(stack -> Math.min(stack.getCount(), owned().getOrDefault(
                                     MinecraftItemIdentity.key(stack), 0))).sum();
                     boolean packingNeeded = context.workspace().acceptedItemsByContainer()
@@ -3160,7 +3173,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 else inspectTarget();
             } else if (!cacheStaging && context.workspace().isClassificationStorage(target)
                     && EmptyBoxSupplyPlan.canReturnUnusedBoxes(owned(), inventoryStacks().stream()
-                            .filter(MinecraftStorageAutomation::isEmptyBox)
+                            .filter(this::isEmptyBox)
                             .map(MinecraftItemIdentity::key)
                             .collect(java.util.stream.Collectors.toSet()))) {
                 returnEmptyBoxes(() -> {});
@@ -3780,11 +3793,6 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         private void storeRemainder() {
-            if (context.workspace().protectOnlyNamedLooseItems()
-                    && box.has(DataComponents.CUSTOM_NAME) && insideCount(box) == 0) {
-                // Recovery already owns this box. Deliver it under its box type in the next selection.
-                return;
-            }
             if (isEmptyBox(box)) {
                 if (madeProgress && !singlePass) read(target, this::inspect);
                 return;
@@ -3961,7 +3969,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                                 .noneMatch(configuration.emptyBoxContainers()::contains))
                         .filter(target -> context.workspace().cacheContents(target)
                                 .map(items -> items.keySet().stream().anyMatch(key ->
-                                        !ItemIdentity.isEmptyBox(key)))
+                                        !context.workspace().isEmptyBox(key)))
                                 .orElse(true)).toList();
             }
             sources = new ContainerVisitPlan(caches);
@@ -4016,8 +4024,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     return;
                 }
                 if (packingToTotalOverflow() && !MinecraftItemIdentity.full(box)
-                        && (!box.has(DataComponents.CUSTOM_NAME)
-                                || context.workspace().protectOnlyNamedLooseItems() && insideCount(box) > 0)) {
+                        && !MinecraftItemIdentity.excludedByCustomName(box,
+                                context.workspace().protectOnlyNamedLooseItems())) {
                     Set<String> contents = MinecraftItemIdentity.contents(box)
                             .nonEmptyItemCopyStream().map(MinecraftItemIdentity::key)
                             .map(ItemIdentity::exact)
@@ -4496,14 +4504,15 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private boolean containsFittingBox(List<ItemStack> contents, String key, int stackSize) {
             return containsFittingStorageBox(contents, key, stackSize,
-                    !cleanupOnly && context.workspace().classificationTask(),
+                    (!cleanupOnly || context.workspace().protectOnlyNamedLooseItems())
+                            && context.workspace().classificationTask(),
                     context.workspace().protectOnlyNamedLooseItems());
         }
 
         private boolean routesAsNamedBox(ItemStack stack) {
-            return MinecraftItemIdentity.excludedByCustomName(stack,
-                    !cleanupOnly && context.workspace().classificationTask())
-                    || stack.has(DataComponents.CUSTOM_NAME) && insideCount(stack) == 0;
+            return MinecraftStorageAutomation.routesAsNamedBox(stack,
+                    !cleanupOnly && context.workspace().classificationTask(),
+                    context.workspace().protectOnlyNamedLooseItems());
         }
 
         private boolean eligibleBox(ItemStack stack) {
@@ -4645,12 +4654,19 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             });
         }
 
+        private Map<String, Integer> emptyBoxCounts(List<ItemStack> stacks) {
+            Map<String, Integer> counts = new LinkedHashMap<>();
+            stacks.stream().filter(this::isEmptyBox).forEach(stack ->
+                    counts.merge(MinecraftItemIdentity.key(stack), stack.getCount(), Integer::sum));
+            return counts;
+        }
+
         private void settleCache(int index, int remainingKeep) {
             if (index >= caches.size()) return;
             var cache = caches.get(index);
             read(cache, contents -> {
                 var snapshot = recordCacheContents(context, cache, contents);
-                int count = EmptyBoxSupplyPlan.emptyCount(snapshot.counts());
+                int count = emptyCount(snapshot.counts());
                 int keep = Math.min(remainingKeep, count);
                 if (count <= keep) {
                     settleCache(index + 1, remainingKeep - keep);
@@ -4663,11 +4679,10 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 }
                 var access = MinecraftStorageAccess.collect(minecraft, context, cache, current ->
                         EmptyBoxSupplyPlan.surplus(emptyBoxCounts(current),
-                                keep, capacity));
+                                keep, capacity, context.workspace().protectOnlyNamedLooseItems()));
                 int before = count;
                 steps.add(new Step(access, () -> {
-                    int after = EmptyBoxSupplyPlan.emptyCount(
-                            emptyBoxCounts(access.contents()));
+                    int after = emptyCount(emptyBoxCounts(access.contents()));
                     if (after >= before) {
                         throw new IllegalStateException("缓存空盒取出未确认，停止归还");
                     }
@@ -4724,7 +4739,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private void resolveDestinations() {
             if (context.workspace().cleanupPolicy().emptyBoxWarehouse() != null
-                    && owned().keySet().stream().anyMatch(ItemIdentity::isEmptyBox)) {
+                    && owned().keySet().stream().anyMatch(context.workspace()::isEmptyBox)) {
                 returnEmptyBoxes(this::resolveDestinations);
                 return;
             }
@@ -4765,7 +4780,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             Map<String, Integer> items = owned();
             if (target.entrances().stream()
                     .anyMatch(context.workspace().partialBoxStoragePositions()::contains)
-                    && items.keySet().stream().anyMatch(ItemIdentity::isEmptyBox)) {
+                    && items.keySet().stream().anyMatch(context.workspace()::isEmptyBox)) {
                 returnEmptyBoxes(() -> depositAll(index));
                 return;
             }
@@ -4887,19 +4902,6 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 .map(stack -> new ShulkerTransferPlanner.Slot(
                         MinecraftItemIdentity.key(stack), stack.getCount(), stack.getMaxStackSize()))
                 .toList();
-    }
-
-    private static boolean isEmptyBox(ItemStack stack) {
-        return MinecraftItemIdentity.isBox(stack)
-                && !stack.has(DataComponents.CUSTOM_NAME)
-                && MinecraftItemIdentity.contents(stack).nonEmptyItemCopyStream().findAny()
-                        .isEmpty();
-    }
-
-    private ItemStack ownedEmptyBox(Map<String, Integer> owned) {
-        return inventoryStacks().stream().filter(MinecraftStorageAutomation::isEmptyBox)
-                .filter(stack -> owned.getOrDefault(MinecraftItemIdentity.key(stack), 0) > 0)
-                .findFirst().orElse(ItemStack.EMPTY);
     }
 
     private static BlockPos position(BlockPosition position) {

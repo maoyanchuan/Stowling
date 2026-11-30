@@ -56,6 +56,10 @@ public final class TaskRunWorkspace {
         return protectOnlyNamedLooseItems;
     }
 
+    public synchronized boolean isEmptyBox(String key) {
+        return ItemIdentity.isEmptyBox(key, protectOnlyNamedLooseItems);
+    }
+
     public synchronized boolean classificationTask() {
         return classificationTask;
     }
@@ -465,7 +469,7 @@ public final class TaskRunWorkspace {
         boolean exactItems = usable.stream().anyMatch(key -> key.startsWith("="));
         return items == null || items.keySet().stream()
                 .anyMatch(key -> (exactItems
-                            ? ItemIdentity.isBox(key) && !ItemIdentity.isEmptyBox(key)
+                            ? ItemIdentity.isBox(key) && !isEmptyBox(key)
                             : isMixedClassificationBox(key))
                         || matchesClassificationItem(key, usable));
     }

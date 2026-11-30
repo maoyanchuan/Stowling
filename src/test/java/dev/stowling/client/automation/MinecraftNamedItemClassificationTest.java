@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.stowling.automation.ClassificationBatchPolicy;
 import dev.stowling.automation.ClassificationRemainderPlan;
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.EmptyBoxSupplyPlan;
 import dev.stowling.automation.ItemIdentity;
+import dev.stowling.automation.ShulkerTransferPlanner;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.StorageMode;
 import dev.stowling.v2.model.StoragePolicy;
@@ -170,6 +172,61 @@ class MinecraftNamedItemClassificationTest {
                         MinecraftStorageAutomation.reusableBoxCategory(empty, independent, active));
             }
         }
+    }
+
+    @Test
+    void namedWaterBucketAndPickaxeUseTheirOrdinaryCategoriesWhileEmptyBucketsStayProtected() {
+        var water = new ItemStack(Items.WATER_BUCKET);
+        var pickaxe = new ItemStack(Items.DIAMOND_PICKAXE);
+        var emptyBucket = named(new ItemStack(Items.BUCKET), "Reserved");
+        var workspace = new TaskRunWorkspace();
+        workspace.configureClassificationTask(true, true);
+        for (ItemStack stack : List.of(water, pickaxe)) {
+            String ordinary = MinecraftItemIdentity.key(stack);
+            ItemStack renamed = named(stack.copy(), "Personal");
+            String key = MinecraftItemIdentity.key(renamed);
+            assertTrue(workspace.matchesClassificationItem(key, Set.of(ordinary)));
+            assertEquals(Set.of(ordinary, key), MinecraftStorageAutomation.unstackableKeys(
+                    Stream.of(stack, renamed, emptyBucket), true));
+        }
+        assertTrue(ItemIdentity.isNamedLooseSelector(MinecraftItemIdentity.key(emptyBucket)));
+        assertFalse(workspace.matchesClassificationItem(MinecraftItemIdentity.key(emptyBucket),
+                Set.of("minecraft:bucket")));
+    }
+
+    @Test
+    void namedEmptyBoxesJoinSupplyAndSettlementInsteadOfOverflowOnlyForTheEnabledTask() {
+        var plain = box(List.of());
+        var yellow = named(new ItemStack(Items.DYED_SHULKER_BOX.yellow()), "黄盒");
+        var lime = named(new ItemStack(Items.DYED_SHULKER_BOX.lime()), "绿盒");
+        var loaded = named(box(List.of(named(new ItemStack(Items.STONE), "Reserved"))), "货盒");
+        String yellowKey = MinecraftItemIdentity.key(yellow);
+        String limeKey = MinecraftItemIdentity.key(lime);
+        String loadedKey = MinecraftItemIdentity.key(loaded);
+        var namedStock = Map.of(yellowKey, 1, limeKey, 1);
+        var stock = Map.of(yellowKey, 1, limeKey, 1, loadedKey, 1);
+        for (boolean independent : List.of(false, true)) {
+            for (boolean enabled : List.of(false, true)) {
+                var workspace = new TaskRunWorkspace();
+                workspace.configureClassificationTask(independent, enabled);
+                boolean active = workspace.protectOnlyNamedLooseItems();
+                assertTrue(workspace.isEmptyBox(MinecraftItemIdentity.key(plain)));
+                assertFalse(workspace.isEmptyBox(loadedKey));
+                for (ItemStack empty : List.of(yellow, lime)) {
+                    assertEquals(active, workspace.isEmptyBox(MinecraftItemIdentity.key(empty)));
+                    assertEquals(!active, MinecraftStorageAutomation.routesAsNamedBox(empty, independent, active));
+                }
+                assertEquals(active ? 2 : 0, EmptyBoxSupplyPlan.emptyCount(stock, active));
+                assertEquals(active ? namedStock : Map.of(), EmptyBoxSupplyPlan.surplus(stock, 0, 2, active));
+                assertEquals(active ? 1 : 0, EmptyBoxSupplyPlan.surplus(stock, 1, 2, active).size());
+                assertEquals(active ? 26 : 24, ShulkerTransferPlanner.remainingBatchSlots(stock, Map.of(), 27, active));
+            }
+        }
+        var before = new StorageTransferBatchConfirmation.Before(1, 0, 0);
+        var receipt = new StorageTransferBatchConfirmation(Map.of(yellowKey, before, limeKey, before),
+                namedStock, false, false, true, true);
+        assertEquals(namedStock, receipt.acceptedServerPlayerSnapshot(key -> 0, key -> 0, true, true)
+                .orElseThrow());
     }
 
     @Test

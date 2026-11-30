@@ -193,7 +193,7 @@
                 document.createElement("input"), `开始任务：${task.name}`);
             run.setAttribute("aria-describedby", status.id);
             run.addEventListener("change", () => void queueMoveTask(task.id, run.checked));
-            const experimentStatus = Stowling.element("p", "refresh-task-timing field-message");
+            const experimentStatus = Stowling.element("p", "task-experiment-active field-message");
             experimentStatus.setAttribute("role", "status");
             experimentStatus.hidden = true;
             header.append(title, button, run);

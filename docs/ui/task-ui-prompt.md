@@ -14,8 +14,10 @@
 4. 本提示词：业务语义和不可遗漏的交互要求。
 5. `docs/ui/shared/settings-theme.css`、`settings-controls.css`、
    `settings-controls.js`：模板共用配色、控件和交互实现。
-6. `src/main/resources/stowling-web/workbench.css`、`settings-ui.js`
-   及本次涉及的页面、脚本和样式。
+6. 任务页：`src/main/resources/stowling-web/tasks.html`、`styles.css`、`workbench.css`、
+   `pickup-task-settings.css`、`settings-ui.js` 及本次涉及的脚本；
+   坐标页：`coordinates.html`、`coordinate-editor.css`、`coordinate-editor.js`、
+   `coordinate-editor-model.js` 及相关脚本。
 
 模板保存在仓库中，可以离线打开。不要依赖聊天附件、临时截图或本机预览端口。
 已有测试只能证明其实际覆盖的行为，不能据此宣称界面已与模板视觉一致。
@@ -383,6 +385,9 @@
 没有实验项的任务、坐标点与区域不渲染多余入口、不新增空菜单。
 已启用的实验项在子菜单收起、任务收起或右上角“实验性模式”关闭时，仍须能在卡片或标题区查看生效状态与改动标识
 （任务模板使用 `experimental-example`，坐标模板使用 `coordinate-experimental-example`）。
+正式任务页各任务卡片的实验性子菜单、选项行、`.task-debug-badge` 徽标与 `.task-experiment-active` 卡片生效提示
+必须使用统一结构与样式类，保持标题 16px/400（`--text`）、说明 14px（`--muted`）、开关 56px × 32px、
+卡片生效提示 12px（`--muted`），不得受 `styles.css` 遗留 `form label` 或 `workbench.css` 旧样式污染。
 沿用浅绿／深灰主题、设置行对齐和 200／150ms reveal 动画，不添加另一套实验面板外观。
 
 ## 标题栏与开关语义

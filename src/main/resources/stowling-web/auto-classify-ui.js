@@ -409,7 +409,7 @@
             row.listening.addEventListener("change", () => {
                 void setListening(item.id, row.listening.checked);
             });
-            const experimentStatus = Stowling.element("p", "refresh-task-timing field-message");
+            const experimentStatus = Stowling.element("p", "task-experiment-active field-message");
             experimentStatus.setAttribute("role", "status");
             experimentStatus.hidden = true;
             row.experimentStatus = experimentStatus;

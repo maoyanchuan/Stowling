@@ -147,7 +147,7 @@
             listening.addEventListener("change", () => {
                 void setListening(task.id, listening.checked);
             });
-            const experimentStatus = S.element("p", "refresh-task-timing field-message");
+            const experimentStatus = S.element("p", "task-experiment-active field-message");
             experimentStatus.setAttribute("role", "status");
             experimentStatus.hidden = true;
             header.append(title, button, listening);

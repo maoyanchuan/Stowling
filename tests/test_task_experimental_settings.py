@@ -96,6 +96,12 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert "hidden" in page.attrs["material-experiments-body"]
     assert "inert" in page.attrs["material-experiments-body"]
     assert "material-experiments-body" in page.parents["material-error-skip-cooldown-row"]
+    for row in ("refresh-multi-area-sequence-row", "refresh-food-safe-pause-row",
+                "refresh-error-skip-cooldown-row", "material-error-skip-cooldown-row",
+                "auto-eat-error-skip-cooldown-row", "move-error-skip-cooldown-row",
+                "auto-error-skip-cooldown-row"):
+        assert "task-experiment-row" in (page.attrs[row].get("class") or "").split()
+    assert "auto-experimental-tag" not in tasks_html
     assert tasks_html.count("实验性设置") >= 10
 
 

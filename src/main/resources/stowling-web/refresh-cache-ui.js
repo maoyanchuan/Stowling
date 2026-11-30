@@ -329,7 +329,7 @@
             toggle.addEventListener("change", () => void setRunning(task.id, toggle.checked));
             header.append(title, edit, toggle);
             body.append(nextLabel);
-            const experimentStatus = S.element("p", "refresh-task-timing field-message");
+            const experimentStatus = S.element("p", "task-experiment-active field-message");
             experimentStatus.setAttribute("role", "status");
             card.append(header, body, status, experimentStatus);
             if (current?.task?.id === task.id) body.append(form);

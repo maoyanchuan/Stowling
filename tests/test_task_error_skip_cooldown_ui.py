@@ -35,6 +35,9 @@ def console(request):
         move_b = "33333333-3333-3333-3333-333333333333"
         eat_id = "44444444-4444-4444-4444-444444444444"
         classify_id = "55555555-5555-5555-5555-555555555555"
+        pickup_id = "66666666-6666-6666-6666-666666666666"
+        refresh_id = "77777777-7777-7777-7777-777777777777"
+        material_id = "88888888-8888-8888-8888-888888888888"
         state = {
             "revision": "1",
             "tasks": [
@@ -74,6 +77,55 @@ def console(request):
                         "kind": "ACTION",
                         "moduleId": "MOVE_TO_COORDINATE",
                         "parameters": {"targetRef": f"coordinate:{coord_id}"},
+                        "steps": [],
+                        "otherwise": [],
+                    }],
+                },
+                {
+                    "id": refresh_id,
+                    "name": "刷新缓存",
+                    "priority": "NORMAL",
+                    "repeatWhenIdle": False,
+                    "interruptionMode": "DEFAULT",
+                    "interruptionTaskRef": None,
+                    "defaultInterruptionFlow": False,
+                    "requeueAfterInterruption": False,
+                    "folderId": None,
+                    "errorSkipCooldownEnabled": False,
+                    "steps": [{
+                        "id": "77777777-7777-7777-7777-777777777701",
+                        "kind": "ACTION",
+                        "moduleId": "REFRESH_CONTAINER_CACHE",
+                        "parameters": {
+                            "targetRefs": f'["region:{region_id}"]',
+                            "chests": "true",
+                            "barrels": "true",
+                            "shulkerBoxes": "true",
+                            "otherContainers": "false",
+                        },
+                        "steps": [],
+                        "otherwise": [],
+                    }],
+                },
+                {
+                    "id": material_id,
+                    "name": "自动收集材料",
+                    "priority": "NORMAL",
+                    "repeatWhenIdle": False,
+                    "interruptionMode": "DEFAULT",
+                    "interruptionTaskRef": None,
+                    "defaultInterruptionFlow": False,
+                    "requeueAfterInterruption": False,
+                    "folderId": None,
+                    "errorSkipCooldownEnabled": False,
+                    "steps": [{
+                        "id": "88888888-8888-8888-8888-888888888801",
+                        "kind": "ACTION",
+                        "moduleId": "COLLECT_SCHEMATIC_MATERIALS",
+                        "parameters": {
+                            "targetRef": f"region:{region_id}",
+                            "materials": '{"minecraft:stone": 64}',
+                        },
                         "steps": [],
                         "otherwise": [],
                     }],
@@ -125,7 +177,35 @@ def console(request):
                                         "overflowPackingEnabled": False},
                     "robotWarehouseMixedBoxes": True,
                     "errorSkipCooldownEnabled": False,
-                }
+                },
+                {
+                    "id": pickup_id,
+                    "name": "掉落物拾取",
+                    "enabled": False,
+                    "collectionEnabled": True,
+                    "classificationEnabled": False,
+                    "detection": {"coordinateRef": f"coordinate:{coord_id}", "radius": 8, "intervalSeconds": 1},
+                    "cacheLocationRef": f"region:{region_id}",
+                    "classificationAreas": [],
+                    "collectionPriority": "NORMAL",
+                    "classificationPriority": "BACKGROUND",
+                    "collectionTaskRef": f"task:{pickup_id}",
+                    "classificationTaskRef": None,
+                    "interruptionTaskRef": f"task:{pickup_id}",
+                    "triggerIds": [],
+                    "overflowEnabled": False,
+                    "cleanupPolicy": {"destinationRef": None, "resumeMode": "RESTART"},
+                    "overflowDestinationRef": None,
+                    "cachePolicy": {"enabled": False, "mode": "PACK_FIRST", "thresholdPercent": 80},
+                    "kind": "PICKUP",
+                    "followUpTaskRef": None,
+                    "followUpDelaySeconds": 30,
+                    "followUpEnabled": False,
+                    "remainderPolicy": {"unclassifiableEnabled": False, "overflowEnabled": False,
+                                        "overflowPackingEnabled": False},
+                    "robotWarehouseMixedBoxes": True,
+                    "errorSkipCooldownEnabled": False,
+                },
             ],
         }
         writes = []
@@ -213,12 +293,72 @@ def console(request):
                                     "modules": [], "categoryZones": [], "queue": []})
 
         page.route("http://stowling.test/**", route_request)
-        yield page, state, writes, cooldowns, theme, move_a, move_b, eat_id, classify_id
+        yield (
+            page, state, writes, cooldowns, theme,
+            move_a, move_b, eat_id, classify_id, pickup_id, refresh_id, material_id,
+        )
         browser.close()
 
 
+def assert_experiment_row_matches_template(page, toggle_selector: str, title_selector: str,
+                                           row_selector: str, switch_selector: str,
+                                           active_locator) -> None:
+    metrics = page.evaluate("""({toggleSelector, titleSelector, rowSelector, switchSelector}) => {
+        const rootText = getComputedStyle(document.body).color;
+        const toggleTitle = document.querySelector(titleSelector);
+        const toggleSummary = document.querySelector(toggleSelector + ' small, '
+            + toggleSelector + ' .settings-description');
+        const row = document.querySelector(rowSelector);
+        const rowTitle = row.querySelector('.task-debug-title > :first-child');
+        const badge = row.querySelector('.task-debug-badge');
+        const desc = row.querySelector('.settings-description');
+        const sw = document.querySelector(switchSelector);
+        const swBox = sw.getBoundingClientRect();
+        return {
+            rootText,
+            toggleTitleSize: getComputedStyle(toggleTitle).fontSize,
+            toggleTitleWeight: getComputedStyle(toggleTitle).fontWeight,
+            toggleTitleColor: getComputedStyle(toggleTitle).color,
+            toggleSummarySize: getComputedStyle(toggleSummary).fontSize,
+            rowTitleSize: getComputedStyle(rowTitle).fontSize,
+            rowTitleWeight: getComputedStyle(rowTitle).fontWeight,
+            rowTitleColor: getComputedStyle(rowTitle).color,
+            badgeSize: getComputedStyle(badge).fontSize,
+            badgeWeight: getComputedStyle(badge).fontWeight,
+            descSize: getComputedStyle(desc).fontSize,
+            descWeight: getComputedStyle(desc).fontWeight,
+            switchWidth: Math.round(swBox.width),
+            switchHeight: Math.round(swBox.height),
+        };
+    }""", {
+        "toggleSelector": toggle_selector,
+        "titleSelector": title_selector,
+        "rowSelector": row_selector,
+        "switchSelector": switch_selector,
+    })
+    assert metrics["toggleTitleSize"] == "16px"
+    assert metrics["toggleTitleWeight"] == "400"
+    assert metrics["toggleTitleColor"] == metrics["rootText"]
+    assert metrics["toggleSummarySize"] == "14px"
+    assert metrics["rowTitleSize"] == "16px"
+    assert metrics["rowTitleWeight"] == "400"
+    assert metrics["rowTitleColor"] == metrics["rootText"]
+    assert metrics["badgeSize"] == "12px"
+    assert metrics["badgeWeight"] == "400"
+    assert metrics["descSize"] == "14px"
+    assert metrics["descWeight"] == "400"
+    assert metrics["switchWidth"] == 56
+    assert metrics["switchHeight"] == 32
+    if active_locator is not None:
+        active_style = active_locator.evaluate("""el => ({
+            fontSize: getComputedStyle(el).fontSize,
+            fontWeight: getComputedStyle(el).fontWeight,
+        })""")
+        assert active_style == {"fontSize": "12px", "fontWeight": "400"}
+
+
 def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
-    page, state, writes, _, theme, move_a, move_b, eat_id, classify_id = console
+    page, state, writes, _, theme, move_a, move_b, eat_id, classify_id, pickup_id, refresh_id, material_id = console
     page.goto("http://stowling.test/tasks.html")
     expect(page.locator("html")).to_have_attribute("data-theme", theme)
     assert page.locator("#runtime-experiments").count() == 0
@@ -247,10 +387,15 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
     expect(switch).not_to_be_checked()
 
     switch.check()
-    expect(card_a.locator(".refresh-task-timing")).to_be_visible()
-    expect(card_a.locator(".refresh-task-timing")).to_contain_text("task-error-skip-cooldown")
-    expect(card_b.locator(".refresh-task-timing")).to_be_hidden()
-    expect(card_eat.locator(".refresh-task-timing")).to_be_hidden()
+    expect(card_a.locator(".task-experiment-active")).to_be_visible()
+    expect(card_a.locator(".task-experiment-active")).to_contain_text("task-error-skip-cooldown")
+    expect(card_b.locator(".task-experiment-active")).to_be_hidden()
+    expect(card_eat.locator(".task-experiment-active")).to_be_hidden()
+    assert_experiment_row_matches_template(
+        page, "#move-experiments-toggle", "#move-experiments-title",
+        "#move-error-skip-cooldown-row", "#move-error-skip-cooldown",
+        card_a.locator(".task-experiment-active"),
+    )
 
     # Wait for autosave PUT on move_a only.
     page.wait_for_function("() => document.querySelector('#move-task-message').textContent.includes('已自动保存')")
@@ -264,15 +409,15 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
     mode.uncheck()
     expect(menu).to_be_hidden()
     assert menu.evaluate("el => el.inert")
-    expect(card_a.locator(".refresh-task-timing")).to_be_visible()
-    expect(card_b.locator(".refresh-task-timing")).to_be_hidden()
+    expect(card_a.locator(".task-experiment-active")).to_be_visible()
+    expect(card_b.locator(".task-experiment-active")).to_be_hidden()
 
     # Reload preserves per-task state.
     page.reload()
-    expect(page.locator(f'#move-task-list article[data-task-id="{move_a}"] .refresh-task-timing')).to_be_visible()
-    expect(page.locator(f'#move-task-list article[data-task-id="{move_b}"] .refresh-task-timing')).to_be_hidden()
+    expect(page.locator(f'#move-task-list article[data-task-id="{move_a}"] .task-experiment-active')).to_be_visible()
+    expect(page.locator(f'#move-task-list article[data-task-id="{move_b}"] .task-experiment-active')).to_be_hidden()
 
-    # Auto-eat card also has its own bottom experimental submenu.
+    # Auto-eat card also has its own bottom experimental submenu with template typography.
     mode.check()
     card_eat.locator(".pickup-task-expand").click()
     eat_menu = page.locator("#auto-eat-experiments-settings")
@@ -281,19 +426,75 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
     page.locator("#auto-eat-error-skip-cooldown").check()
     page.wait_for_function("() => document.querySelector('#auto-eat-message').textContent.includes('已自动保存')")
     assert ("PUT", f"/v1/auto-eat-tasks/{eat_id}", True) in writes
-    expect(card_eat.locator(".refresh-task-timing")).to_be_visible()
-    expect(card_eat.locator(".refresh-task-timing")).to_contain_text("task-error-skip-cooldown")
+    expect(card_eat.locator(".task-experiment-active")).to_be_visible()
+    expect(card_eat.locator(".task-experiment-active")).to_contain_text("task-error-skip-cooldown")
+    assert_experiment_row_matches_template(
+        page, "#auto-eat-experiments-toggle", "#auto-eat-experiments-title",
+        "#auto-eat-error-skip-cooldown-row", "#auto-eat-error-skip-cooldown",
+        card_eat.locator(".task-experiment-active"),
+    )
 
-    # Classification card also hosts the switch inside its bottom experimental submenu.
-    card_classify = page.locator("#auto-task-list article").first
+    # Classification card hosts the switch inside its bottom experimental submenu with template typography.
+    card_classify = page.locator(f'#auto-task-list article[data-task-id="{classify_id}"]')
     card_classify.locator(".pickup-task-expand").click()
     expect(page.locator("#auto-experiments-settings")).to_be_visible()
     page.locator("#auto-experiments-toggle").click()
     page.locator("#auto-error-skip-cooldown").check()
     page.wait_for_function("() => document.querySelector('#auto-task-message').textContent.includes('已自动保存')")
     assert ("PUT", f"/v1/auto-classify-tasks/{classify_id}", True) in writes
-    expect(card_classify.locator(".refresh-task-timing")).to_be_visible()
-    expect(card_classify.locator(".refresh-task-timing")).to_contain_text("task-error-skip-cooldown")
+    expect(card_classify.locator(".task-experiment-active")).to_be_visible()
+    expect(card_classify.locator(".task-experiment-active")).to_contain_text("task-error-skip-cooldown")
+    assert_experiment_row_matches_template(
+        page, "#auto-experiments-toggle", "#auto-experiments-title",
+        "#auto-error-skip-cooldown-row", "#auto-error-skip-cooldown",
+        card_classify.locator(".task-experiment-active"),
+    )
+
+    # Pickup card keeps both error-skip-cooldown and packing cache aligned with template typography.
+    card_pickup = page.locator(f'#auto-task-list article[data-task-id="{pickup_id}"]')
+    card_pickup.locator(".pickup-task-expand").click()
+    page.locator("#auto-experiments-toggle").click()
+    expect(page.locator("#auto-packing-settings")).to_be_visible()
+    packing_metrics = page.evaluate("""() => {
+        const title = document.querySelector('#auto-packing-title');
+        const badge = document.querySelector('#auto-packing-toggle .task-debug-badge');
+        return {
+            titleSize: getComputedStyle(title).fontSize,
+            titleWeight: getComputedStyle(title).fontWeight,
+            badgeSize: getComputedStyle(badge).fontSize,
+            badgeWeight: getComputedStyle(badge).fontWeight,
+        };
+    }""")
+    assert packing_metrics == {
+        "titleSize": "16px", "titleWeight": "400",
+        "badgeSize": "12px", "badgeWeight": "400",
+    }
+
+    # Refresh-cache card experimental submenu matches template typography.
+    card_refresh = page.locator("#refresh-cache-list article").first
+    card_refresh.locator(".pickup-task-expand").click()
+    page.locator("#refresh-experiments-toggle").click()
+    page.locator("#refresh-error-skip-cooldown").check()
+    page.wait_for_function("() => document.querySelector('#refresh-cache-message').textContent.includes('已自动保存')")
+    assert ("PUT", f"/v1/tasks/{refresh_id}", True) in writes
+    assert_experiment_row_matches_template(
+        page, "#refresh-experiments-toggle", "#refresh-experiments-title",
+        "#refresh-error-skip-cooldown-row", "#refresh-error-skip-cooldown",
+        card_refresh.locator(".task-experiment-active"),
+    )
+
+    # Material-collection card experimental submenu also matches template typography and switch size.
+    card_material = page.locator("#material-task-list article").first
+    card_material.locator(".move-task-summary").click()
+    page.locator("#material-experiments-toggle").click()
+    page.locator("#material-error-skip-cooldown").check()
+    page.wait_for_function("() => document.querySelector('#material-save-status').textContent.includes('已自动保存')")
+    assert ("PUT", f"/v1/tasks/{material_id}", True) in writes
+    assert_experiment_row_matches_template(
+        page, "#material-experiments-toggle", "#material-experiments-title",
+        "#material-error-skip-cooldown-row", "#material-error-skip-cooldown",
+        card_material.locator(".task-experiment-active"),
+    )
 
 
 def test_dashboard_counts_down_resyncs_and_cancels_individually_or_together(console):

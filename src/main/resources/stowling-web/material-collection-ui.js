@@ -301,7 +301,7 @@
             run.title = "加入队列";
             run.setAttribute("aria-label", `运行：${task.name}`);
             run.addEventListener("click", () => void runTask(task.id));
-            const experimentStatus = S.element("p", "refresh-task-timing field-message");
+            const experimentStatus = S.element("p", "task-experiment-active field-message");
             experimentStatus.setAttribute("role", "status");
             experimentStatus.hidden = true;
             head.append(summary, run);

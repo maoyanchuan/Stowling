@@ -128,10 +128,6 @@ body[data-page="tasks"] .pickup-task-module::before {
 }
 
 /* Overflow rows use the approved template's arrow and control spacing in both layouts. */
-body[data-page="tasks"] #auto-overflow-packing-row {
-    font: inherit;
-}
-
 body[data-page="tasks"] #auto-remainder-settings .settings-option-header {
     gap: 16px;
 }
@@ -269,7 +265,17 @@ body[data-page]
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
         .auto-eat-task-form, .refresh-cache-task-form)
-    :is(.move-field > span:first-child, .auto-phase-toggle, .settings-copy > strong) {
+    :is(label.move-field, label.settings-row) {
+    color: var(--text);
+    font: inherit;
+}
+
+body[data-page]
+    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
+        .auto-eat-task-form, .refresh-cache-task-form)
+    :is(.move-field > span:first-child, .settings-row > .settings-copy,
+        .auto-phase-toggle, .settings-copy > strong,
+        .task-debug-title, .task-debug-title > :first-child) {
     min-width: 0;
     color: var(--text);
     font-size: 16px;
@@ -278,7 +284,8 @@ body[data-page]
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form) .move-field > span:first-child {
+    .auto-eat-task-form, .refresh-cache-task-form)
+    :is(.move-field > span:first-child, .settings-row > .settings-copy) {
     flex: 1;
 }
 
@@ -291,8 +298,10 @@ body[data-page]
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form) .auto-phase-toggle > strong {
+    .auto-eat-task-form, .refresh-cache-task-form)
+    .auto-phase-toggle > :is(strong, .task-debug-title) {
     flex: 1;
+    min-width: 0;
     font-size: inherit;
     font-weight: 400;
 }
@@ -618,12 +627,14 @@ body[data-page] .task-select-option:focus-visible {
 
     body[data-page] :is(.auto-eat-task-form, .refresh-cache-task-form)
         :is(.auto-eat-switch-row, .refresh-cache-switch-row),
-    body[data-page] .refresh-cache-task-form .move-field.refresh-cache-switch-row {
+    body[data-page] .refresh-cache-task-form .move-field.refresh-cache-switch-row,
+    body[data-page="tasks"] .task-experiment-row {
         flex-wrap: nowrap;
     }
 
     body[data-page] :is(.auto-eat-task-form, .refresh-cache-task-form)
-        :is(.auto-eat-switch-row, .refresh-cache-switch-row) > span:first-child {
+        :is(.auto-eat-switch-row, .refresh-cache-switch-row) > span:first-child,
+    body[data-page="tasks"] .task-experiment-row > span:first-child {
         flex-basis: auto;
         width: auto;
     }
@@ -648,21 +659,110 @@ body[data-page] .task-select-option:focus-visible {
     }
 }
 
-:is(.pickup-task-module, .move-saved-task) .refresh-task-timing {
+.refresh-cache-task-module .refresh-task-timing {
     margin: 0;
     padding: 14px 20px 0;
     font-size: 14px;
     overflow-wrap: anywhere;
 }
 
-:is(.pickup-task-module, .move-saved-task) > .refresh-task-timing {
+.refresh-cache-task-module > .refresh-task-timing {
     padding-bottom: 14px;
 }
 
+:is(.pickup-task-module, .move-saved-task) > .task-experiment-active {
+    margin: 0;
+    padding: 10px 20px 14px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+body[data-page="tasks"] .task-experiments-section {
+    border: 0;
+    font-size: 16px;
+}
+
+body[data-page="tasks"] .task-experiments-section > .settings-row,
+body[data-page="tasks"] .task-experiments-section .task-experiment-row {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 82px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    color: var(--text);
+    background: transparent;
+    font-size: 16px;
+    font-weight: 400;
+}
+
+body[data-page="tasks"] .task-experiments-section > .settings-row::before,
+body[data-page="tasks"] .task-experiments-section .task-experiment-row::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 4px -12px;
+    border-radius: 10px;
+    background: var(--theme-hover, #34363c);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 140ms ease-out;
+}
+
+@media (hover: hover) {
+    body[data-page="tasks"] .task-experiments-section > .settings-row:hover::before,
+    body[data-page="tasks"] .task-experiments-section .task-experiment-row:hover::before {
+        opacity: 1;
+    }
+}
+
+body[data-page="tasks"] .task-experiments-section
+    :is(.settings-copy, .settings-copy > strong, .task-debug-title, .task-debug-title > :first-child) {
+    min-width: 0;
+    color: var(--text);
+    font-size: 16px;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+}
+
+body[data-page="tasks"] .task-experiments-section .settings-copy {
+    flex: 1;
+}
+
+body[data-page="tasks"] .task-experiments-section .settings-description {
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.6;
+}
+
+body[data-page="tasks"] .task-experiments-section > .settings-detail {
+    padding: 2px 0 18px 20px;
+}
+
+body[data-page="tasks"] .task-experiments-section input.settings-switch {
+    flex: 0 0 56px;
+    width: 56px;
+    min-width: 56px;
+    height: 32px;
+    min-height: 32px;
+    background-size: 28px 32px;
+    background-image:
+        radial-gradient(circle, var(--theme-switch-thumb, #f6f6f8) 0 11px, transparent 11.5px);
+}
+
 @media (max-width: 480px) {
-    :is(.refresh-cache-task-form, .auto-task-form[data-kind="CLASSIFICATION"])
-        .task-settings-inner {
-        padding-left: 0;
+    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
+        .auto-eat-task-form, .refresh-cache-task-form) .task-settings-inner,
+    body[data-page="tasks"] .task-experiments-section > .settings-detail {
+        padding-left: 10px;
     }
 }
 

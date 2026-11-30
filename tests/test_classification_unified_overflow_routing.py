@@ -15,7 +15,7 @@ def test_classification_uses_flat_routing_settings_with_either_debug_preference(
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
 
-    assert page.locator("#auto-experiments-settings").count() == 0
+    assert page.locator("#auto-experiments-settings").evaluate("el => el.hidden && el.inert")
     assert page.locator("#auto-packing-settings").is_hidden()
     page.evaluate("""() => {
         window.StowlingTaskDebugMode = {enabled: () => true};

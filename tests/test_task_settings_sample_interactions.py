@@ -268,30 +268,45 @@ def test_main_menu_animates_both_directions_without_changing_task_or_settings() 
     }
 
 
-def test_inline_experiment_is_hidden_without_debug_and_preserves_saved_value() -> None:
-    result = run_sample("""(() => {
+def test_bottom_experiment_submenu_is_hidden_without_debug_and_animates_when_expanded() -> None:
+    result = run_sample("""(async () => {
         load();
-        const initiallyHidden = node('experiment-option-row').hidden
-            && node('experiment-option-row').inert;
+        const initiallyHidden = node('experiments').hidden && node('experiments').inert;
+        const initiallyClosed = node('experiments-detail').hidden;
+        node('experiments-expand').emit('click');
+        const blockedExpandWithoutDebug = node('experiments-detail').hidden;
         node('experiment-option').checked = true;
         node('experiment-option').emit('change');
         const blockedWithoutDebug = !node('experiment-option').checked;
         node('debug-mode').checked = true;
         node('debug-mode').emit('change');
-        const shownWithDebug = !node('experiment-option-row').hidden
-            && !node('experiment-option-row').inert;
+        const shownCollapsedWithDebug = !node('experiments').hidden
+            && !node('experiments').inert && node('experiments-detail').hidden;
+        node('experiments-expand').emit('click');
+        animations.at(-1).finish();
+        await Promise.resolve();
+        const opened = !node('experiments-detail').hidden;
         node('experiment-option').checked = true;
         node('experiment-option').emit('change');
+        const summaryActive = node('experiments-summary').textContent;
+        node('experiments-expand').emit('click');
+        animations.at(-1).finish();
+        await Promise.resolve();
+        const closed = node('experiments-detail').hidden;
         node('debug-mode').checked = false;
         node('debug-mode').emit('change');
-        return {initiallyHidden, blockedWithoutDebug, shownWithDebug,
-            hiddenAgain: node('experiment-option-row').hidden && node('experiment-option-row').inert,
+        return {initiallyHidden, initiallyClosed, blockedExpandWithoutDebug, blockedWithoutDebug,
+            shownCollapsedWithDebug, opened, summaryActive, closed,
+            hiddenAgain: node('experiments').hidden && node('experiments').inert,
             preserved: node('experiment-option').checked,
-            active: !node('experiment-active').hidden, running: node('enabled').checked};
+            active: !node('experiment-active').hidden, running: node('enabled').checked,
+            timings: animations.map(animation => animation.options.duration)};
     })()""")
     assert result == {
-        "initiallyHidden": True, "blockedWithoutDebug": True, "shownWithDebug": True,
-        "hiddenAgain": True, "preserved": True, "active": True, "running": False,
+        "initiallyHidden": True, "initiallyClosed": True, "blockedExpandWithoutDebug": True,
+        "blockedWithoutDebug": True, "shownCollapsedWithDebug": True, "opened": True,
+        "summaryActive": "已开启 1 项", "closed": True, "hiddenAgain": True,
+        "preserved": True, "active": True, "running": False, "timings": [200, 150],
     }
 
 
@@ -301,6 +316,7 @@ def test_saved_experiment_stays_hidden_and_active_after_debug_is_disabled_and_re
         load();
         node('debug-mode').checked = true;
         node('debug-mode').emit('change');
+        node('experiments-expand').emit('click');
         node('experiment-option').checked = true;
         node('experiment-option').emit('change');
         node('debug-mode').checked = false;
@@ -311,11 +327,13 @@ def test_saved_experiment_stays_hidden_and_active_after_debug_is_disabled_and_re
         const stored = JSON.parse(saved.get('stowling.task-settings-sample.state')).ui;
         node('collapse').emit('click');
         return {debug: node('debug-mode').checked, enabled: node('experiment-option').checked,
-            rowHidden: node('experiment-option-row').hidden && node('experiment-option-row').inert,
+            menuHidden: node('experiments').hidden && node('experiments').inert,
+            detailHidden: node('experiments-detail').hidden,
             savedEnabled: stored.experimentalExampleEnabled,
+            savedExpanded: stored.experimentsExpanded,
             active: !node('experiment-active').hidden, running: node('enabled').checked};
     })()""")
     assert result == {
-        "debug": False, "enabled": True, "rowHidden": True,
-        "savedEnabled": True, "active": True, "running": False,
+        "debug": False, "enabled": True, "menuHidden": True, "detailHidden": True,
+        "savedEnabled": True, "savedExpanded": True, "active": True, "running": False,
     }

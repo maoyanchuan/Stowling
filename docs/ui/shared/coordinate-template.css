@@ -106,6 +106,25 @@
     overflow-wrap: anywhere;
 }
 
+:where(#template-coordinates-panel) .category-experiments {
+    position: relative;
+    display: grid;
+    gap: 0;
+    padding: 4px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--theme-subtle, var(--panel-solid));
+}
+
+:where(#template-coordinates-panel) .category-experiments-panel {
+    min-width: 0;
+    min-height: 0;
+}
+
+:where(#template-coordinates-panel) .category-experiments-panel .category-option-sub {
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+
 :where(#template-coordinates-panel) .category-debug-title {
     display: flex;
     align-items: center;

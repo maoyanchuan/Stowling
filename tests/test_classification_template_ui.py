@@ -29,7 +29,10 @@ def test_standing_range_baseline_has_no_switch_badge_or_empty_experiment_menu(
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").count() == 0
+        assert page.locator("#auto-experiments-settings").evaluate(
+            "el => el.hidden && el.inert"
+        ) is (not shown)
+        assert page.locator("#auto-experiments-body").is_hidden()
         assert page.locator("#auto-packing-settings").is_hidden()
         assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
         assert page.locator("#auto-standing-range").count() == 0
@@ -49,7 +52,9 @@ def test_merged_standing_has_no_experimental_controls_or_badges(classification_p
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").count() == 0
+        assert page.locator("#auto-experiments-settings").evaluate(
+            "el => el.hidden && el.inert"
+        ) is (not shown)
         assert page.locator("#auto-packing-settings").is_hidden()
         assert page.locator("#auto-standing-subregions").count() == 0
         assert page.locator("#auto-standing-active").count() == 0
@@ -72,7 +77,9 @@ def test_continuous_access_baseline_has_no_switch_badge_or_empty_menu(
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").count() == 0
+        assert page.locator("#auto-experiments-settings").evaluate(
+            "el => el.hidden && el.inert"
+        ) is (not shown)
         assert page.locator("#auto-packing-settings").is_hidden()
         assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
         assert page.locator("#auto-continuous-container-access").count() == 0
@@ -108,7 +115,9 @@ def test_tight_container_approach_baseline_has_no_switch_badge_or_empty_menu(
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
         }""", shown)
-        assert page.locator("#auto-experiments-settings").count() == 0
+        assert page.locator("#auto-experiments-settings").evaluate(
+            "el => el.hidden && el.inert"
+        ) is (not shown)
         assert page.locator("#auto-packing-settings").is_hidden()
         assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
         assert page.locator("#auto-tight-container-approach").count() == 0
@@ -233,27 +242,42 @@ def open_settings(page: Any) -> None:
 def test_placement_entity_switch_persists_with_experiments_hidden(classification_page: Any) -> None:
     page = classification_page
     open_settings(page)
+    menu = page.locator("#auto-experiments-settings")
+    header = page.locator("#auto-experiments-toggle")
+    body = page.locator("#auto-experiments-body")
     row = page.locator("#auto-placement-entities-row")
     toggle = row.get_by_role("switch")
-    assert row.is_hidden() and row.evaluate("node => node.inert")
+    assert menu.is_hidden() and menu.evaluate("node => node.inert")
+    assert body.is_hidden()
 
     def show_experiments(shown: bool) -> None:
         page.evaluate("""shown => {
             window.StowlingTaskDebugMode = {enabled: () => shown};
             document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
         }""", shown)
+        settle(page)
 
     show_experiments(True)
+    assert menu.is_visible()
+    assert header.get_attribute("aria-expanded") == "false"
+    assert body.is_hidden()
+    header.click()
+    settle(page)
+    assert header.get_attribute("aria-expanded") == "true"
+    assert row.is_visible()
     assert toggle.is_visible() and not toggle.is_checked()
     toggle.press("Space")
     page.wait_for_function("backend.item.avoidEntitiesOnShulkerPlacement === true")
+    assert "已开启 1 项" in page.locator("#auto-experiments-summary").inner_text()
     show_experiments(False)
-    assert row.is_hidden() and row.evaluate("node => node.inert")
+    assert menu.is_hidden() and menu.evaluate("node => node.inert")
+    assert body.is_hidden()
     open_settings(page)  # Collapse the saved task.
     assert "avoidEntitiesOnShulkerPlacement" in page.locator("#auto-task-list").inner_text()
     open_settings(page)
     show_experiments(True)
-    assert toggle.is_checked()
+    assert menu.is_visible()
+    assert toggle.is_visible() and toggle.is_checked()
     toggle.press("Space")
     page.wait_for_function("backend.item.avoidEntitiesOnShulkerPlacement === false")
 
@@ -297,7 +321,7 @@ def test_total_overflow_packing_is_regular_and_keeps_saved_values(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    assert page.locator("#auto-experiments-settings").count() == 0
+    assert page.locator("#auto-experiments-settings").evaluate("el => el.hidden && el.inert")
     packing = page.locator("#auto-packing-settings")
     toggle = page.locator("#auto-overflow-packing-enabled")
     assert packing.is_hidden()

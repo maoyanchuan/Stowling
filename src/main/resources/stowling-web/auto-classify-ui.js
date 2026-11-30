@@ -36,7 +36,7 @@
         active: false,
         expanded: false,
         phase: {collection: false, pickup: false, packing: false,
-            classification: false, followUp: false, warehouse: false}
+            classification: false, followUp: false, warehouse: false, experiments: false}
     };
     const elements = {
         list: document.querySelector("#auto-task-list"),
@@ -86,6 +86,10 @@
         warehouseEnabled: document.querySelector("#robot-warehouse-enabled"),
         warehouse: document.querySelector("#robot-warehouse-location"),
         warehouseMixed: document.querySelector("#robot-warehouse-mixed-boxes"),
+        experimentsRoot: document.querySelector("#auto-experiments-settings"),
+        experimentsHeader: document.querySelector("#auto-experiments-toggle"),
+        experimentsBody: document.querySelector("#auto-experiments-body"),
+        experimentsSummary: document.querySelector("#auto-experiments-summary"),
         placementEntities: document.querySelector("#auto-placement-entities"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
@@ -459,12 +463,14 @@
         const pickup = kind === "PICKUP";
         const classification = kind === "CLASSIFICATION";
         const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
+        elements.experimentsRoot.hidden = !showExperiments;
+        elements.experimentsRoot.inert = !showExperiments;
         const placementRow = elements.placementEntities.closest("label");
-        placementRow.hidden = !classification || !showExperiments;
-        placementRow.inert = placementRow.hidden;
+        placementRow.hidden = !classification;
+        placementRow.inert = !classification;
         const packing = elements.cacheEnabled.closest("section");
-        packing.hidden = classification || !showExperiments;
-        packing.inert = classification || !showExperiments;
+        packing.hidden = classification;
+        packing.inert = classification;
         const overflowPackingRow = elements.overflowPacking.closest("label");
         overflowPackingRow.hidden = !classification;
         overflowPackingRow.inert = !classification;
@@ -541,7 +547,8 @@
                     : selected && state.dirty ? "未保存修改" : "已保存";
             const packingActive = !classification && (selected
                 ? elements.cacheEnabled.checked : Boolean(item.cachePolicy?.enabled));
-            const placementActive = classification && item.avoidEntitiesOnShulkerPlacement === true;
+            const placementActive = classification && (selected
+                ? elements.placementEntities.checked : item.avoidEntitiesOnShulkerPlacement === true);
             row.experimentStatus.textContent = placementActive
                 ? "已启用实验性设置：放置潜影盒时避让实体（avoidEntitiesOnShulkerPlacement）" : packingActive
                 ? "已启用实验性设置：打包缓存（cachePolicy.enabled）" : "";
@@ -553,7 +560,8 @@
             ["packing", elements.packingHeader, elements.packingBody],
             ["classification", elements.classifyHeader, elements.classifyBody],
             ["followUp", elements.followUpHeader, elements.followUpBody],
-            ["warehouse", elements.warehouseHeader, elements.warehouseBody]
+            ["warehouse", elements.warehouseHeader, elements.warehouseBody],
+            ["experiments", elements.experimentsHeader, elements.experimentsBody]
         ];
         for (const [phase, header, body] of phaseStates) {
             if (!header || !body) {
@@ -568,12 +576,12 @@
             header.setAttribute("aria-expanded", String(expanded));
             const labels = {collection: "缓存", pickup: "掉落物拾取点", packing: "打包缓存",
                 classification: "后台分类", followUp: "任务结束后创建任务",
-                warehouse: "机器人仓库"};
+                warehouse: "机器人仓库", experiments: "实验性"};
             header.setAttribute("aria-label",
                 `${expanded ? "收起" : "展开"}${labels[phase]}设置`);
             void window.StowlingSettings.reveal(body, expanded);
             header.closest(".auto-config-section").dataset.enabled = String(enabled);
-            if (phase === "collection") continue;
+            if (phase === "collection" || phase === "experiments") continue;
             for (const control of body.querySelectorAll("input, select, textarea, button")) {
                 if (!enabled && !phaseDisabledControls.has(control)) {
                     phaseDisabledControls.set(control, control.disabled);
@@ -586,6 +594,16 @@
         }
         elements.followUpDelay.disabled = !elements.followUpEnabled.checked
             || !elements.followUp.value;
+        const activeExperiments = [];
+        if (classification && elements.placementEntities.checked) {
+            activeExperiments.push("放置潜影盒时避让实体（avoidEntitiesOnShulkerPlacement）");
+        }
+        if (!classification && elements.cacheEnabled.checked) {
+            activeExperiments.push("打包缓存（cachePolicy.enabled）");
+        }
+        elements.experimentsSummary.textContent = activeExperiments.length
+            ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";
+        elements.experimentsHeader.title = activeExperiments.join("；");
         selectView?.refresh(true);
     }
 
@@ -620,6 +638,7 @@
         state.phase.classification = false;
         state.phase.followUp = false;
         state.phase.warehouse = false;
+        state.phase.experiments = false;
         syncForm();
         renderList();
         showMessage(item ? "已保存" : "配置完整后自动保存");
@@ -630,6 +649,9 @@
      * @returns {boolean}
      */
     function phaseEnabled(phase) {
+        if (phase === "experiments") {
+            return window.StowlingTaskDebugMode?.enabled() === true;
+        }
         if (phase === "pickup") return elements.collectEnabled.checked;
         if (phase === "packing") return elements.cacheEnabled.checked;
         if (phase === "classification") return elements.classifyEnabled.checked;
@@ -835,8 +857,10 @@
     elements.collectHeader.addEventListener("click", () => togglePhase("collection"));
     elements.pickupHeader.addEventListener("click", () => togglePhase("pickup"));
     elements.packingHeader.addEventListener("click", () => togglePhase("packing"));
-    elements.packingBody.addEventListener("invalid", () => {
-        state.phase.packing = true;
+    elements.experimentsHeader.addEventListener("click", () => togglePhase("experiments"));
+    elements.experimentsBody.addEventListener("invalid", (event) => {
+        state.phase.experiments = true;
+        if (elements.packingBody.contains(event.target)) state.phase.packing = true;
         updateControls();
     }, true);
 

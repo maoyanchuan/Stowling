@@ -556,9 +556,8 @@ def test_refresh_category_storage_is_a_normal_setting_and_retains_its_value(
     run = page.locator("#refresh-cache-list .pickup-task-header input")
     assert switch.is_visible()
     assert not switch.is_checked()
-    assert page.locator("#refresh-experiments-settings").count() == 0
-    for row in ("#refresh-multi-area-sequence-row", "#refresh-food-safe-pause-row"):
-        assert page.locator(row).evaluate("node => node.hidden && node.inert")
+    assert page.locator("#refresh-experiments-settings").evaluate("node => node.hidden && node.inert")
+    assert page.locator("#refresh-experiments-body").is_hidden()
     assert page.locator("#refresh-reuse-safe-hand, #refresh-nearby-route").count() == 0
     assert switch.evaluate("node => !node.closest('[hidden], [inert]')")
     assert switch.evaluate("node => Boolean(node.closest('#refresh-cache-form'))")
@@ -600,6 +599,10 @@ def test_refresh_category_storage_is_a_normal_setting_and_retains_its_value(
     page.locator("#task-debug-mode").check()
     settle_refresh(page)
     assert switch.is_visible() and switch.is_checked()
+    assert page.locator("#refresh-experiments-settings").is_visible()
+    assert page.locator("#refresh-experiments-body").is_hidden()
+    page.locator("#refresh-experiments-toggle").click()
+    settle_refresh(page)
     assert page.locator("#refresh-multi-area-sequence-row").is_visible()
     assert page.locator("#refresh-food-safe-pause-row").is_visible()
     page.locator("#task-debug-mode").uncheck()
@@ -642,9 +645,8 @@ def test_refresh_saving_old_tasks_drops_retired_execution_flags(
     assert "reuseSafeHandEnabled" not in saved and "nearbyRouteEnabled" not in saved
     assert json.loads(saved["targetRefs"]) == ["region:stock"]
     assert saved["chests"] == saved["barrels"] == saved["shulkerBoxes"] == "true"
-    assert page.locator("#refresh-experiments-settings").count() == 0
-    for row in ("#refresh-multi-area-sequence-row", "#refresh-food-safe-pause-row"):
-        assert page.locator(row).evaluate("node => node.hidden && node.inert")
+    assert page.locator("#refresh-experiments-settings").evaluate("node => node.hidden && node.inert")
+    assert page.locator("#refresh-experiments-body").is_hidden()
 
 
 @pytest.mark.parametrize("theme,width", [
@@ -672,6 +674,12 @@ def test_refresh_multi_selection_and_independent_food_pause_survive_hidden_menu(
     assert "主仓选区 → 区域 · 备用仓选区" in page.locator("#refresh-target-order").inner_text()
     page.locator("#task-debug-mode").check()
     settle_refresh(page)
+    exp_menu = page.locator("#refresh-experiments-settings")
+    exp_toggle = page.locator("#refresh-experiments-toggle")
+    exp_body = page.locator("#refresh-experiments-body")
+    assert exp_menu.is_visible() and exp_body.is_hidden()
+    exp_toggle.click()
+    settle_refresh(page)
     multi_row = page.locator("#refresh-multi-area-sequence-row")
     food_row = page.locator("#refresh-food-safe-pause-row")
     assert multi_row.is_visible() and food_row.is_visible()
@@ -689,9 +697,9 @@ def test_refresh_multi_selection_and_independent_food_pause_survive_hidden_menu(
     page.wait_for_function("backend.tasks[0].steps[0].parameters.foodPauseResumeEnabled === 'true'")
     settle_refresh(page)
     page.locator("#task-debug-mode").uncheck()
-    assert page.locator("#refresh-experiments-settings").count() == 0
-    for row in ("#refresh-multi-area-sequence-row", "#refresh-food-safe-pause-row"):
-        assert page.locator(row).evaluate("node => node.hidden && node.inert")
+    settle_refresh(page)
+    assert exp_menu.evaluate("node => node.hidden && node.inert")
+    assert exp_body.is_hidden()
     writes = page.evaluate("backend.requests.filter(item => item.method !== 'GET').length")
     page.locator("#refresh-cache-list .pickup-task-expand").click()
     settle_refresh(page)

@@ -38,21 +38,31 @@ def markup(path: Path) -> SettingsMarkup:
     return parsed
 
 
-def test_bottom_experiment_menus_are_removed_and_inline_controls_are_hidden_by_default() -> None:
+def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     tasks_html = (WEB / "tasks.html").read_text(encoding="utf-8")
     page = markup(WEB / "tasks.html")
-    for removed in ("auto-experiments-settings", "auto-experiments-toggle", "auto-experiments-body",
-                    "refresh-experiments-settings", "refresh-experiments-toggle",
-                    "refresh-experiments-body"):
-        assert removed not in page.attrs
-    assert "auto-task-fields" in page.parents["auto-packing-settings"]
-    assert "hidden" in page.attrs["auto-packing-settings"]
-    assert "inert" in page.attrs["auto-packing-settings"]
+    assert page.order.index("auto-cleanup-settings") < page.order.index(
+        "auto-experiments-settings"
+    ) < page.order.index("delete-auto-task")
+    assert "hidden" in page.attrs["auto-experiments-settings"]
+    assert "inert" in page.attrs["auto-experiments-settings"]
+    assert page.attrs["auto-experiments-toggle"]["aria-expanded"] == "false"
+    assert "hidden" in page.attrs["auto-experiments-body"]
+    assert "inert" in page.attrs["auto-experiments-body"]
+    assert "auto-experiments-body" in page.parents["auto-placement-entities-row"]
+    assert "auto-experiments-body" in page.parents["auto-packing-settings"]
+
+    assert page.order.index("refresh-interval-field") < page.order.index(
+        "refresh-experiments-settings"
+    ) < page.order.index("delete-refresh-task")
+    assert "hidden" in page.attrs["refresh-experiments-settings"]
+    assert "inert" in page.attrs["refresh-experiments-settings"]
+    assert page.attrs["refresh-experiments-toggle"]["aria-expanded"] == "false"
+    assert "hidden" in page.attrs["refresh-experiments-body"]
+    assert "inert" in page.attrs["refresh-experiments-body"]
     for row in ("refresh-multi-area-sequence-row", "refresh-food-safe-pause-row"):
-        assert "refresh-cache-form" in page.parents[row]
-        assert "hidden" in page.attrs[row]
-        assert "inert" in page.attrs[row]
-    assert tasks_html.count("实验性设置") >= 3
+        assert "refresh-experiments-body" in page.parents[row]
+    assert tasks_html.count("实验性设置") >= 4
 
 
 def test_merged_classification_controls_are_removed() -> None:
@@ -98,35 +108,39 @@ def test_merged_eating_guard_has_no_experimental_controls() -> None:
     assert page.order.index("auto-eat-prefer-inventory") < page.order.index("delete-auto-eat")
 
 
-def test_classification_experiments_are_removed_and_pickup_packing_stays_inline_hidden() -> None:
+def test_classification_experiments_are_in_bottom_submenu_and_merged_ones_removed() -> None:
     page = markup(WEB / "tasks.html")
     for removed in ("auto-classification-baseline", "auto-full-handoff", "auto-partial-demand",
-                    "auto-empty-settlement", "auto-same-category-batching",
-                    "auto-experiments-settings"):
+                    "auto-empty-settlement", "auto-same-category-batching"):
         assert removed not in page.attrs
+    assert "auto-experiments-body" in page.parents["auto-placement-entities"]
     for control in ("auto-cache-packing-enabled", "auto-cache-mode", "auto-cache-threshold"):
         assert page.order.count(control) == 1
         assert "auto-packing-settings" in page.parents[control]
+        assert "auto-experiments-body" in page.parents[control]
     for control in ("auto-detection-point", "auto-cache-location",
-                    "robot-warehouse-enabled", "auto-follow-up-enabled"):
-        assert "auto-packing-settings" not in page.parents[control]
+                    "robot-warehouse-enabled", "auto-follow-up-enabled",
+                    "auto-overflow-packing-enabled"):
+        assert "auto-experiments-settings" not in page.parents[control]
 
 
-def test_runnable_template_hides_inline_experiment_until_top_right_mode_is_enabled() -> None:
+def test_runnable_template_hides_bottom_experiment_submenu_until_top_right_mode_is_enabled() -> None:
     template_html = (ROOT / "docs/ui/settings-standard.html").read_text(encoding="utf-8")
     page = markup(ROOT / "docs/ui/settings-standard.html")
-    assert "sample-experiments" not in page.attrs
-    assert "sample-experiments-expand" not in page.attrs
-    assert "sample-experiments-detail" not in page.attrs
-    assert page.order.index("sample-maximum") < page.order.index("sample-experiment-option-row")
+    assert page.order.index("sample-maximum") < page.order.index("sample-experiments")
+    assert "hidden" in page.attrs["sample-experiments"]
+    assert "inert" in page.attrs["sample-experiments"]
+    assert page.attrs["sample-experiments-expand"]["aria-expanded"] == "false"
+    assert page.attrs["sample-experiments-expand"]["aria-controls"] == "sample-experiments-detail"
+    assert "hidden" in page.attrs["sample-experiments-detail"]
+    assert "inert" in page.attrs["sample-experiments-detail"]
+    assert "sample-experiments-detail" in page.parents["sample-experiment-option-row"]
     assert "sample-experiment-option-row" in page.parents["sample-experiment-option"]
-    assert "template-saved-list" in page.parents["sample-experiment-option-row"]
-    assert "hidden" in page.attrs["sample-experiment-option-row"]
-    assert "inert" in page.attrs["sample-experiment-option-row"]
+    assert "template-saved-list" in page.parents["sample-experiments"]
     assert "disabled" not in page.attrs["sample-experiment-option"]
     assert "checked" not in page.attrs["sample-experiment-option"]
     assert "hidden" in page.attrs["sample-experiment-active"]
-    assert "sample-experiment-option-row" not in page.parents["sample-enabled"]
+    assert "sample-experiments" not in page.parents["sample-enabled"]
     assert "实验性设置" in template_html
 
 
@@ -159,10 +173,11 @@ def test_coordinate_page_and_template_debug_mode_markup_and_switch_css() -> None
     assert "<span>调试模式</span>" not in template_html
     template = markup(ROOT / "docs/ui/settings-standard.html")
     assert template.attrs["coordinate-debug-mode"]["role"] == "switch"
-    for removed in ("coordinate-experiments", "coordinate-experiments-toggle",
-                    "coordinate-experiments-panel", "coordinate-experiments-summary"):
-        assert removed not in template.attrs
-    assert "hidden" in template.attrs["coordinate-experiment-option-row"]
-    assert "inert" in template.attrs["coordinate-experiment-option-row"]
+    assert "hidden" in template.attrs["coordinate-experiments"]
+    assert "inert" in template.attrs["coordinate-experiments"]
+    assert template.attrs["coordinate-experiments-toggle"]["aria-expanded"] == "false"
+    assert "hidden" in template.attrs["coordinate-experiments-panel"]
+    assert "inert" in template.attrs["coordinate-experiments-panel"]
+    assert "coordinate-experiments-panel" in template.parents["coordinate-experiment-option-row"]
     assert "coordinate-experiment-option-row" in template.parents["coordinate-experiment-option"]
     assert "hidden" in template.attrs["coordinate-experiment-status"]

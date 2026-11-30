@@ -251,6 +251,10 @@ public final class TaskFlowExecutor {
             action = null;
             return failAt(failed, result.message());
         }
+        if (result.state() == TaskModuleState.SKIPPED) {
+            action = null;
+            return result;
+        }
         if (result.state() != TaskModuleState.SUCCEEDED) {
             return result;
         }

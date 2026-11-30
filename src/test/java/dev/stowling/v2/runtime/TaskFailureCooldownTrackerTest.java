@@ -22,7 +22,7 @@ class TaskFailureCooldownTrackerTest {
             assertTrue(tracker.activeSnapshots(now).isEmpty());
         }
         assertEquals(1, tracker.recordFailure(other, "B", "other", now).consecutiveFailures());
-        tracker.recordSuccess(task);
+        tracker.clear(task);
         assertEquals(1, tracker.recordFailure(task, "A", "again", now).consecutiveFailures());
         tracker.clear(task);
         assertEquals(other, tracker.activeSnapshots(now).getFirst().taskId());

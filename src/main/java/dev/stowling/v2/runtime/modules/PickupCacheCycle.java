@@ -163,8 +163,12 @@ final class PickupCacheCycle implements TaskModuleExecutor {
     private TaskModuleResult finish(String message, boolean failed) {
         context.navigation().cancel();
         context.containerTransfers().finishPickupCacheDeposit();
-        if (failed && !context.workspace().errorSkipCooldownEnabled()) {
-            context.workspace().retainPickupCargoOnFailure();
+        if (failed) {
+            if (!context.workspace().errorSkipCooldownEnabled()) {
+                context.workspace().retainPickupCargoOnFailure();
+            } else if (allCachesFull()) {
+                context.workspace().recordFullPickupCaches(fullCaches);
+            }
         }
         terminal = failed ? TaskModuleResult.failed(message) : TaskModuleResult.succeeded(message);
         return terminal;

@@ -294,8 +294,7 @@ final class TaskTriggerManager {
         runtime.failureBlocked = true;
         runtime.waitingForRun = false;
         runtime.state = TaskTriggerState.COOLDOWN;
-        runtime.message = (runtime.nextAt == null ? "" : "本次已跳过 · ")
-                + "报错冷却中（剩余 " + cooldown.remainingSeconds() + " 秒，连续失败 "
+        runtime.message = "报错冷却中（剩余 " + cooldown.remainingSeconds() + " 秒，连续失败 "
                 + cooldown.consecutiveFailures() + " 次）";
         return true;
     }
@@ -305,7 +304,7 @@ final class TaskTriggerManager {
         boolean onlineAtPreviousTick = runtime.onlineAtPreviousTick;
         runtime.onlineAtPreviousTick = online;
         UUID targetId = runtime.configuration.target.id();
-        if (runtime.waitingForRun && !host.taskPending(targetId)) {
+        if (runtime.waitingForRun && !host.taskPending(targetId) && !blockForFailure(runtime)) {
             runtime.waitingForRun = false;
             runtime.state = TaskTriggerState.IDLE;
             runtime.message = "等待下次定时刷新";
@@ -398,10 +397,7 @@ final class TaskTriggerManager {
         }
         TaskTriggerDefinition trigger = runtime.configuration.trigger;
         try {
-            if (blockForFailure(runtime)) {
-                runtime.cacheEventPending = false;
-                return;
-            }
+            if (runtime.failureBlocked || blockForFailure(runtime)) return;
             if (host.taskPending(runtime.configuration.target.id())) {
                 runtime.waitingForRun = true;
                 runtime.state = TaskTriggerState.RUNNING;
@@ -433,13 +429,15 @@ final class TaskTriggerManager {
                 case FOOD_LEVEL_AT_OR_BELOW -> foodLevelCondition(runtime);
                 case CACHE_UPDATED, SCHEDULED -> ConditionResult.miss();
             };
-            if (condition.error() != null) {
-                setError(runtime, condition.error());
+            if (condition.outcome() == ConditionOutcome.ERROR) {
+                setError(runtime, condition.message());
                 return;
             }
-            if (!condition.matched()) {
-                runtime.state = TaskTriggerState.IDLE;
-                runtime.message = idleMessage(trigger);
+            if (condition.outcome() != ConditionOutcome.HIT) {
+                runtime.state = condition.outcome() == ConditionOutcome.WAITING
+                        && !host.errorSkipCooldownEnabled(trigger.targetTaskId())
+                        ? TaskTriggerState.ERROR : TaskTriggerState.IDLE;
+                runtime.message = condition.message() == null ? idleMessage(trigger) : condition.message();
                 return;
             }
             if (blockForFailure(runtime)) return;
@@ -468,7 +466,7 @@ final class TaskTriggerManager {
         }
         if (coordinate.dimension() != null
                 && !navigation.isInDimension(coordinate.dimension())) {
-            return ConditionResult.error("等待进入坐标所在维度");
+            return ConditionResult.waiting("等待进入坐标所在维度");
         }
         BlockPosition center = new BlockPosition(
                 coordinate.x(),
@@ -492,14 +490,14 @@ final class TaskTriggerManager {
         TaskTriggerDefinition trigger = runtime.configuration.trigger;
         FoodStatus food = foodConsumption.observe();
         if (!food.connected()) {
-            return ConditionResult.error("无法读取当前饱食度");
+            return ConditionResult.waiting("无法读取当前饱食度");
         }
         if (food.foodLevel() > trigger.foodLevelThreshold()) {
             return ConditionResult.miss();
         }
         if (trigger.requiredProtectedFood() != null
                 && !host.hasProtectedFood(trigger.requiredProtectedFood())) {
-            return ConditionResult.error("等待背包保留食物 " + trigger.requiredProtectedFood());
+            return ConditionResult.waiting("等待背包保留食物 " + trigger.requiredProtectedFood());
         }
         return ConditionResult.hit();
     }
@@ -550,17 +548,23 @@ final class TaskTriggerManager {
                 : message;
     }
 
-    private record ConditionResult(boolean matched, String error) {
+    private enum ConditionOutcome { HIT, MISS, WAITING, ERROR }
+
+    private record ConditionResult(ConditionOutcome outcome, String message) {
         private static ConditionResult hit() {
-            return new ConditionResult(true, null);
+            return new ConditionResult(ConditionOutcome.HIT, null);
         }
 
         private static ConditionResult miss() {
-            return new ConditionResult(false, null);
+            return new ConditionResult(ConditionOutcome.MISS, null);
+        }
+
+        private static ConditionResult waiting(String message) {
+            return new ConditionResult(ConditionOutcome.WAITING, message);
         }
 
         private static ConditionResult error(String message) {
-            return new ConditionResult(false, message);
+            return new ConditionResult(ConditionOutcome.ERROR, message);
         }
     }
 

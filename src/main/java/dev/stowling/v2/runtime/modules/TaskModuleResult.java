@@ -26,4 +26,8 @@ public record TaskModuleResult(
     public static TaskModuleResult failed(String message) {
         return new TaskModuleResult(TaskModuleState.FAILED, message);
     }
+
+    public static TaskModuleResult skipped(String message) {
+        return new TaskModuleResult(TaskModuleState.SKIPPED, message);
+    }
 }

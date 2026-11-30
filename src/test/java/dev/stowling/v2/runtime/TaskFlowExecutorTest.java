@@ -33,6 +33,19 @@ import org.junit.jupiter.api.Test;
 
 class TaskFlowExecutorTest {
     @Test
+    void skippedRecoveryStopsBeforeAnyDependentStepAndCanHandOffToCleanup() {
+        var flow = flow(new TaskRunWorkspace(), Map.of(
+                "RECOVER", (context, step) -> action(() -> TaskModuleResult.skipped("盒子丢失")),
+                "DELIVER", (context, step) -> { throw new AssertionError("缺少盒子不能继续投递"); }),
+                List.of(actionStep("RECOVER"), actionStep("DELIVER")));
+
+        assertEquals(TaskModuleState.SKIPPED, flow.tick().state());
+        assertEquals(0, flow.completedTopLevelSteps());
+        flow.requestStop();
+        assertTrue(flow.safeToStop());
+        assertEquals(TaskModuleState.SUCCEEDED, flow.tickWhileStopping().state());
+    }
+    @Test
     void foodPausePreservesNestedRepeatAndWaitsUntilAfterArrivalAndTransfer() {
         var workspace = new TaskRunWorkspace();
         workspace.setCacheHasMore(true);

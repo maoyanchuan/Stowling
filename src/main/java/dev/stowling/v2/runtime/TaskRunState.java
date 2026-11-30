@@ -7,6 +7,7 @@ public enum TaskRunState {
     INTERRUPTING,
     INTERRUPTION_FAILED,
     SUCCEEDED,
+    SKIPPED,
     FAILED,
     PREEMPTED,
     CANCELLED

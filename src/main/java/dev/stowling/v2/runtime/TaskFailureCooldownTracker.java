@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 final class TaskFailureCooldownTracker {
@@ -22,12 +23,12 @@ final class TaskFailureCooldownTracker {
         return entry;
     }
 
-    void recordSuccess(UUID taskId) {
-        clear(taskId);
-    }
-
     void clear(UUID taskId) {
         failures.remove(taskId);
+    }
+
+    void retainTasks(Set<UUID> enabled) {
+        failures.keySet().retainAll(enabled);
     }
 
     void clearAll() {

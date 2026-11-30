@@ -35,6 +35,7 @@
         ["INTERRUPTION_FAILED", "中断收尾失败"],
         ["SUCCEEDED", "已完成"],
         ["FAILED", "失败"],
+        ["SKIPPED", "已跳过"],
         ["PREEMPTED", "已中断"],
         ["CANCELLED", "已取消"],
         ["COOLDOWN", "冷却中"],

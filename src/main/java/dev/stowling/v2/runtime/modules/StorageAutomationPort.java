@@ -2,6 +2,7 @@ package dev.stowling.v2.runtime.modules;
 
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.DroppedItem;
+import dev.stowling.automation.PickupReceipt;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.TaskStep;
@@ -160,6 +161,10 @@ public interface StorageAutomationPort {
     }
 
     default boolean isRecoveryDrop(DroppedItem item) {
+        return false;
+    }
+
+    default boolean confirmRecoveryPickup(UUID owner, PickupReceipt receipt) {
         return false;
     }
 }

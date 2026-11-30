@@ -89,36 +89,60 @@ class TaskTriggerManagerTest {
     }
 
     @Test
-    void scheduledAndCacheEventsSkipCoolingTasksWithoutLosingTheNextSchedule() {
+    void scheduledFailureShowsCooldownImmediatelyAndSkipsOnlyDueOccurrences() {
         var task = task(UUID.randomUUID());
         var host = new FakeHost();
         host.online = true;
         host.experiment = true;
         var clock = new MutableClock("2026-11-21T19:59:59Z");
-        host.cooldown = new TaskFailureCooldownSnapshot(task.id(), task.name(), 1, 60, 52,
-                clock.instant().plusSeconds(52), "failed");
         var schedule = new TaskSchedule(TaskSchedule.Mode.DAILY, "04:00", "Asia/Shanghai", null, null);
         var trigger = TaskTriggerDefinition.scheduled(UUID.randomUUID(), "Daily", task.id(), schedule);
         var manager = scheduledManager(task, trigger, clock, host);
         manager.tick();
         clock.set("2026-11-21T20:00:00Z");
         manager.tick();
+        assertEquals(1, host.startCount);
+        host.cooldown = new TaskFailureCooldownSnapshot(task.id(), task.name(), 1, 60, 60,
+                clock.instant().plusSeconds(60), "failed");
+        manager.tick();
         assertEquals(TaskTriggerState.COOLDOWN, manager.snapshots().getFirst().state());
         assertEquals(Instant.parse("2026-11-22T20:00:00Z"), manager.snapshots().getFirst().nextAt());
-        assertEquals(0, host.startCount);
+        host.cooldown = null;
+        clock.set("2026-11-21T20:01:00Z");
+        manager.tick();
+        assertEquals(TaskTriggerState.IDLE, manager.snapshots().getFirst().state());
+        clock.set("2026-11-22T20:00:00Z");
+        host.cooldown = new TaskFailureCooldownSnapshot(task.id(), task.name(), 2, 180, 52,
+                clock.instant().plusSeconds(52), "failed again");
+        manager.tick();
+        manager.tick();
+        assertEquals(1, host.startCount);
+        assertEquals(TaskTriggerState.COOLDOWN, manager.snapshots().getFirst().state());
+        assertEquals(Instant.parse("2026-11-23T20:00:00Z"), manager.snapshots().getFirst().nextAt());
+    }
 
+    @Test
+    void cacheEventsDuringFailureCooldownDispatchOnceAfterExpiryWithoutAnotherUpdate() {
+        var task = task(UUID.randomUUID());
+        var host = new FakeHost();
+        host.experiment = true;
+        host.cooldown = new TaskFailureCooldownSnapshot(task.id(), task.name(), 1, 60, 52,
+                Instant.now().plusSeconds(52), "failed");
         UUID region = UUID.randomUUID();
         var cache = TaskTriggerDefinition.cacheUpdated(UUID.randomUUID(), "Cache", task.id(),
                 TaskPriority.NORMAL, 1, 0, region);
+        var manager = new TaskTriggerManager(new FakeDroppedItems(), new FakeFood(20),
+                new NoopNavigation(), host);
         manager.refresh(config(task, cache, List.of(new RegionDefinition(region, "R", 0, 0, 0, 1, 1, 1))));
         manager.cacheUpdated(region);
         manager.tick();
         assertEquals(TaskTriggerState.COOLDOWN, manager.snapshots().getFirst().state());
         assertEquals(0, host.startCount);
+        manager.cacheUpdated(region);
+        manager.tick();
         host.cooldown = null;
         manager.tick();
-        assertEquals(0, host.startCount);
-        manager.cacheUpdated(region);
+        assertEquals(1, host.startCount);
         manager.tick();
         assertEquals(1, host.startCount);
     }
@@ -355,7 +379,7 @@ class TaskTriggerManagerTest {
     }
 
     @Test
-    void reportsChangedTriggerErrorsAndBlocksOnlyWhileTheExperimentIsEnabled() {
+    void foodPrerequisitesWaitWithoutReportingAndCooldownOnlyBlocksWhenEnabled() {
         var task = task(UUID.randomUUID());
         var host = new FakeHost();
         var food = new FakeFood(15);
@@ -365,19 +389,19 @@ class TaskTriggerManagerTest {
         var manager = new TaskTriggerManager(new FakeDroppedItems(), food, new NoopNavigation(), host);
         manager.refresh(config(task, trigger));
         manager.tick();
+        assertEquals(TaskTriggerState.ERROR, manager.snapshots().getFirst().state());
         assertEquals(0, host.errors.size());
         host.experiment = true;
         manager.tick();
         manager.tick();
-        assertEquals(1, host.errors.size());
+        assertEquals(TaskTriggerState.IDLE, manager.snapshots().getFirst().state());
+        assertEquals("等待背包保留食物 minecraft:bread", manager.snapshots().getFirst().message());
         food.status = new FoodStatus(false, 0, 0);
         manager.tick();
-        assertEquals(2, host.errors.size());
-        food.status = new FoodStatus(true, 20, 0);
-        manager.tick();
+        assertEquals(TaskTriggerState.IDLE, manager.snapshots().getFirst().state());
+        assertEquals("无法读取当前饱食度", manager.snapshots().getFirst().message());
+        assertEquals(0, host.errors.size());
         food.status = new FoodStatus(true, 15, 0);
-        manager.tick();
-        assertEquals(3, host.errors.size());
         host.protectedFood = "minecraft:bread";
         host.cooldown = new TaskFailureCooldownSnapshot(task.id(), task.name(), 2, 180, 45,
                 Instant.now().plusSeconds(45), "failed");
@@ -388,6 +412,33 @@ class TaskTriggerManagerTest {
         host.experiment = false;
         manager.tick();
         assertEquals(1, host.startCount);
+    }
+
+    @Test
+    void distinguishesWaitingForDimensionFromMissingTriggerCoordinates() {
+        UUID coordinateId = UUID.randomUUID();
+        var task = task(coordinateId);
+        var point = new CoordinatePoint(coordinateId, "Drops", 0, 64, 0, "minecraft:the_nether", 4);
+        var trigger = TaskTriggerDefinition.droppedItems(UUID.randomUUID(), "Drops", task.id(),
+                TaskPriority.NORMAL, 1, 0, point.id(), null);
+        var host = new FakeHost();
+        host.experiment = true;
+        var navigation = new NoopNavigation();
+        navigation.inDimension = false;
+        var manager = new TaskTriggerManager(new FakeDroppedItems(), new FakeFood(20), navigation, host);
+        manager.refresh(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point), List.of(task),
+                List.of(), List.of(), List.of(trigger)));
+        manager.tick();
+        assertEquals(TaskTriggerState.IDLE, manager.snapshots().getFirst().state());
+        assertEquals("等待进入坐标所在维度", manager.snapshots().getFirst().message());
+        assertTrue(host.errors.isEmpty());
+
+        manager.refresh(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(task),
+                List.of(), List.of(), List.of(trigger)));
+        manager.tick();
+        manager.tick();
+        assertEquals(TaskTriggerState.ERROR, manager.snapshots().getFirst().state());
+        assertEquals(List.of("触发坐标不存在"), host.errors);
     }
 
     private static TaskDefinition task(UUID coordinateId) {
@@ -574,6 +625,13 @@ class TaskTriggerManagerTest {
     }
 
     private static final class NoopNavigation implements NavigationPort {
+        private boolean inDimension = true;
+
+        @Override
+        public boolean isInDimension(String dimension) {
+            return inDimension;
+        }
+
         @Override
         public NavigationStatus start(BlockPosition target) {
             return NavigationStatus.NAVIGATING;

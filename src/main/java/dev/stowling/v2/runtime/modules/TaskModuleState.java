@@ -4,5 +4,6 @@ public enum TaskModuleState {
     RUNNING,
     WAITING,
     SUCCEEDED,
+    SKIPPED,
     FAILED
 }

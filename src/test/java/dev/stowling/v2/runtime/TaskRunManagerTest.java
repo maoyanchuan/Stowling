@@ -411,12 +411,7 @@ class TaskRunManagerTest {
     void automaticFollowUpSkipsCoolingTaskAndNaturalRetryKeepsFailureCount() {
         UUID point = UUID.randomUUID();
         var repeatDisabled = task("Repeat", TaskPriority.BACKGROUND, true, step(point));
-        var repeat = new TaskDefinition(repeatDisabled.id(), repeatDisabled.name(),
-                repeatDisabled.priority(), repeatDisabled.repeatWhenIdle(), repeatDisabled.steps(),
-                repeatDisabled.interruptionMode(), repeatDisabled.interruptionTaskRef(),
-                repeatDisabled.defaultInterruptionFlow(), repeatDisabled.requeueAfterInterruption(),
-                repeatDisabled.folderId(), repeatDisabled.cleanupPolicy(),
-                repeatDisabled.autoEatOptions(), true);
+        var repeat = enableCooldown(repeatDisabled);
         var source = task(TaskStep.createTask(UUID.randomUUID(), Map.of(
                 ConfigValidator.TASK_REF, "task:" + repeat.id(),
                 ConfigValidator.CREATE_AFTER_SUCCESS, "true")));
@@ -428,7 +423,7 @@ class TaskRunManagerTest {
         var manager = new TaskRunManager(navigation, TaskModuleRuntimeRegistry.unavailablePorts(navigation),
                 dev.stowling.automation.WorldObservation::disconnected, clock);
         manager.refreshTriggers(config);
-        manager.startOnce(repeat, config);
+        manager.start(repeat, config, null);
         manager.tick();
         manager.tick();
         manager.startOnce(source, config);
@@ -438,28 +433,32 @@ class TaskRunManagerTest {
         assertEquals(1, manager.runs().stream().filter(run -> run.taskId().equals(repeat.id())).count());
 
         clock.advance(Duration.ofSeconds(60));
-        manager.start(repeat, config, null); // Expired cooldown still remembers the first failure.
         manager.tick();
         manager.tick();
         assertEquals(180, manager.failureCooldowns().getFirst().cooldownSeconds());
         clock.advance(Duration.ofSeconds(180));
-        for (int tick = 0; tick < 3602; tick++) manager.tick();
+        manager.tick();
+        manager.tick();
         assertEquals(300, manager.failureCooldowns().getFirst().cooldownSeconds());
         manager.refreshTriggers(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point),
                 List.of(repeatDisabled, source)));
         assertTrue(manager.failureCooldowns().isEmpty());
         assertTrue(manager.queued().isEmpty());
+        manager.refreshTriggers(config);
+        assertTrue(manager.failureCooldowns().isEmpty());
+        clock.advance(Duration.ofHours(1));
+        manager.tick();
+        assertTrue(manager.status().isEmpty());
+        manager.startOnce(source, config);
+        for (int tick = 0; tick < 4; tick++) manager.tick();
+        assertEquals(60, manager.failureCooldowns().getFirst().cooldownSeconds());
     }
 
     @Test
     void failureRetryUsesItsOwnCooldownAndManualStartsOverrideTheDelayedRepeat() {
         UUID point = UUID.randomUUID();
         var baseRepeat = task("Repeat", TaskPriority.BACKGROUND, true, step(point));
-        var repeat = new TaskDefinition(baseRepeat.id(), baseRepeat.name(), baseRepeat.priority(),
-                baseRepeat.repeatWhenIdle(), baseRepeat.steps(), baseRepeat.interruptionMode(),
-                baseRepeat.interruptionTaskRef(), baseRepeat.defaultInterruptionFlow(),
-                baseRepeat.requeueAfterInterruption(), baseRepeat.folderId(),
-                baseRepeat.cleanupPolicy(), baseRepeat.autoEatOptions(), true);
+        var repeat = enableCooldown(baseRepeat);
         var manager = new TaskRunManager(new RecordingNavigation());
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), List.of(repeat));
         manager.refreshTriggers(config);
@@ -469,8 +468,10 @@ class TaskRunManagerTest {
         assertEquals(60, manager.failureCooldowns().getFirst().cooldownSeconds());
         assertEquals("DANGER", manager.anomalies().getFirst().severity());
         assertFalse(manager.busy());
-        assertEquals(1, manager.queued().size());
-        assertEquals("报错冷却中，等待下次重试", manager.queued().getFirst().message());
+        assertTrue(manager.status().isEmpty());
+        assertTrue(manager.queued().isEmpty());
+        assertFalse(manager.hasPendingTask(repeat.id()));
+        assertFalse(manager.playerInventory().busy());
         manager.clearFailureCooldown(repeat.id());
         manager.tick();
         assertTrue(manager.busy());
@@ -487,6 +488,58 @@ class TaskRunManagerTest {
         manager.tick();
         manager.tick();
         assertTrue(manager.queued().isEmpty());
+    }
+
+    @Test
+    void manualStartResetsFailuresOnEitherSideOfExpiry() {
+        for (int seconds : List.of(59, 60, 61)) {
+            UUID point = UUID.randomUUID();
+            var task = enableCooldown(task(step(point)));
+            var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), List.of(task));
+            var clock = new MutableClock();
+            var nav = new RecordingNavigation();
+            var manager = new TaskRunManager(nav, TaskModuleRuntimeRegistry.unavailablePorts(nav),
+                    dev.stowling.automation.WorldObservation::disconnected, clock);
+            manager.refreshTriggers(config);
+            manager.startOnce(task, config);
+            manager.tick();
+            manager.tick();
+            clock.advance(Duration.ofSeconds(seconds));
+            manager.startOnce(task, config);
+            manager.tick();
+            manager.tick();
+            assertEquals(1, manager.failureCooldowns().getFirst().consecutiveFailures());
+        }
+    }
+
+    @Test
+    void queuedRunFreezesCurrentSwitchAtStartAndDeletionClearsOnlyThatTask() {
+        UUID point = UUID.randomUUID();
+        var blocker = enableCooldown(task(step(point)));
+        var queued = task(step(point));
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point),
+                List.of(blocker, queued));
+        var manager = new TaskRunManager(new RecordingNavigation());
+        manager.refreshTriggers(config);
+        manager.startOnce(blocker, config);
+        manager.startOnce(queued, config);
+        var enabled = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point),
+                List.of(blocker, enableCooldown(queued)));
+        manager.refreshTriggers(enabled);
+        for (int tick = 0; tick < 4; tick++) manager.tick();
+        assertEquals(2, manager.failureCooldowns().size());
+        manager.refreshTriggers(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point),
+                List.of(blocker)));
+        manager.refreshTriggers(enabled);
+        assertEquals(List.of(blocker.id()), manager.failureCooldowns().stream()
+                .map(TaskFailureCooldownSnapshot::taskId).toList());
+    }
+
+    private static TaskDefinition enableCooldown(TaskDefinition task) {
+        return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
+                task.steps(), task.interruptionMode(), task.interruptionTaskRef(),
+                task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
+                task.cleanupPolicy(), task.autoEatOptions(), true);
     }
 
     @Test

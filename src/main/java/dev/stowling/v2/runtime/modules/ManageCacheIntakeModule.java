@@ -49,10 +49,16 @@ final class ManageCacheIntakeModule implements TaskModuleExecutor {
             if (result.state() == TaskModuleState.SUCCEEDED) {
                 closeSortingAccount();
                 classification = null;
+                if (stopping && context.workspace().errorSkipCooldownEnabled()) {
+                    return TaskModuleResult.succeeded("缓存处理已安全停止");
+                }
                 context.workspace().invalidateCacheCapacity(caches);
                 phase = 3;
                 action = context.storageAutomation().storeCacheIntake(context, caches, false);
-            } else if (result.state() == TaskModuleState.FAILED) {
+            } else if (result.state() == TaskModuleState.FAILED || result.state() == TaskModuleState.SKIPPED) {
+                if (context.workspace().errorSkipCooldownEnabled() && !classification.safeToStop()) {
+                    classification.cancel();
+                }
                 closeSortingAccount();
                 terminal = result;
             }
@@ -66,7 +72,7 @@ final class ManageCacheIntakeModule implements TaskModuleExecutor {
             action = context.storageAutomation().scanCacheContents(context, unread);
         }
         TaskModuleResult result = action.tick();
-        if (result.state() == TaskModuleState.FAILED) {
+        if (result.state() == TaskModuleState.FAILED || result.state() == TaskModuleState.SKIPPED) {
             terminal = result;
             return result;
         }
@@ -112,11 +118,7 @@ final class ManageCacheIntakeModule implements TaskModuleExecutor {
     private void beginClassification() {
         var task = context.workspace().task(ResourceReference.parse(classificationRef).uuid());
         if (task == null) throw new IllegalStateException("缓存分类任务不存在");
-        sortingWorkspace = new TaskRunWorkspace();
-        sortingWorkspace.inventoryAccount().setRecoveryInputTask(
-                context.workspace().inventoryAccount().recoveryInputTask());
-        sortingWorkspace.configureCleanup(context.workspace().cleanupPolicy());
-        sortingWorkspace.setDiagnostics(context.workspace().diagnostics());
+        sortingWorkspace = context.workspace().beginInlineClassification();
         TaskExecutionContext sorting = new TaskExecutionContext(context.navigation(),
                 context.droppedItems(), context.containerRegions(), context.containerTransfers(),
                 context.containerWithdrawals(), context.containerInspections(),
@@ -155,6 +157,7 @@ final class ManageCacheIntakeModule implements TaskModuleExecutor {
         context.inventory().transferManaged(sortingWorkspace.inventoryAccount(),
                 context.workspace().inventoryAccount());
         context.inventory().closeAccount(sortingWorkspace.inventoryAccount());
+        context.workspace().endInlineClassification();
         sortingWorkspace = null;
     }
 
@@ -174,6 +177,9 @@ final class ManageCacheIntakeModule implements TaskModuleExecutor {
     @Override
     public void cancel() {
         requestStop();
+        if (classification != null && context.workspace().errorSkipCooldownEnabled()) {
+            classification.cancel();
+        }
         if (action != null) action.cancel();
         if (safeToStop()) closeSortingAccount();
     }

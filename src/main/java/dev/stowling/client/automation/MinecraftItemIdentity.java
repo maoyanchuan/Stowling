@@ -139,12 +139,7 @@ public final class MinecraftItemIdentity {
 
     /** Recovery compares decoded components and quantities, independent of JSON key order. */
     public static boolean sameRecoveredBox(ItemStack expected, ItemStack actual) {
-        if (!isBox(expected) || !isBox(actual)) return false;
-        ItemStack expectedShell = expected.copyWithCount(1);
-        ItemStack actualShell = actual.copyWithCount(1);
-        expectedShell.remove(DataComponents.CONTAINER);
-        actualShell.remove(DataComponents.CONTAINER);
-        if (!ItemStack.isSameItemSameComponents(expectedShell, actualShell)) return false;
+        if (!sameBoxShell(expected, actual)) return false;
         List<ItemStack> remaining = new ArrayList<>(contents(actual).nonEmptyItemCopyStream()
                 .toList());
         for (ItemStack wanted : contents(expected).nonEmptyItemCopyStream().toList()) {
@@ -159,6 +154,15 @@ public final class MinecraftItemIdentity {
             if (count != 0) return false;
         }
         return remaining.stream().allMatch(ItemStack::isEmpty);
+    }
+
+    static boolean sameBoxShell(ItemStack expected, ItemStack actual) {
+        if (!isBox(expected) || !isBox(actual)) return false;
+        ItemStack expectedShell = expected.copyWithCount(1);
+        ItemStack actualShell = actual.copyWithCount(1);
+        expectedShell.remove(DataComponents.CONTAINER);
+        actualShell.remove(DataComponents.CONTAINER);
+        return ItemStack.isSameItemSameComponents(expectedShell, actualShell);
     }
 
     public static boolean full(ItemStack stack) {

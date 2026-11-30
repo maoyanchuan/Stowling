@@ -2,11 +2,13 @@ package dev.stowling.client.automation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import dev.stowling.automation.NavigationPort;
@@ -14,11 +16,14 @@ import dev.stowling.automation.NavigationStatus;
 import dev.stowling.v2.runtime.TaskAnomalyLog;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
+import dev.stowling.v2.runtime.modules.TaskModuleState;
 import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.animal.cow.Cow;
 import net.minecraft.world.entity.decoration.ArmorStand;
@@ -68,7 +73,9 @@ class MinecraftShulkerActionTest {
         box.broken = false;
         for (int i = 0; i < 100; i++) assertFalse(action.observeMissingDrop(false));
         box.broken = true;
-        for (int i = 0; i < 79; i++) assertFalse(action.observeMissingDrop(false));
+        for (int i = 0; i < 79; i++) {
+            assertEquals(TaskModuleState.WAITING, action.waitForMissingDrop().state());
+        }
         for (int i = 0; i < 100; i++) assertFalse(action.observeMissingDrop(true));
         for (int i = 0; i < 79; i++) assertFalse(action.observeMissingDrop(false));
         assertFalse(box.dropLost);
@@ -77,10 +84,12 @@ class MinecraftShulkerActionTest {
         resources.put(workspace.inventoryAccount().ownerId(), box);
         assertFalse(MinecraftStorageAutomation.finishResolvedRecovery(resources, workspace,
                 () -> { throw new AssertionError("仍需回收"); }));
-        assertTrue(action.observeMissingDrop(false));
+        assertEquals(TaskModuleState.SKIPPED, action.waitForMissingDrop().state());
+        assertEquals(TaskModuleState.SKIPPED, action.tick().state());
         assertTrue(box.dropLost);
         var record = anomalies.list().getFirst();
         assertEquals("DANGER", record.severity());
+        assertEquals(1, record.occurrences());
         assertEquals("3, 64, 2", record.location());
         workspace.recordWithdrawn("minecraft:stone", 3);
         assertTrue(MinecraftStorageAutomation.finishResolvedRecovery(resources, workspace, () -> {
@@ -89,6 +98,41 @@ class MinecraftShulkerActionTest {
             workspace.consumeDeposit("managed", workspace.managedItems(), Map.of());
         }));
         assertFalse(workspace.hasManagedItems());
+        assertTrue(MinecraftStorageAutomation.finishResolvedRecovery(resources, workspace,
+                () -> assertTrue(resources.isEmpty())));
+    }
+
+    @Test
+    void offhandReceiptDistinguishesAPickupFromMovingAPreexistingBox() {
+        var box = new ItemStack(Items.SHULKER_BOX);
+        var resource = new MinecraftShulkerAction.Resource(new BlockPosition(2, 64, 2), box);
+        var before = new MinecraftShulkerAction.RecoveryInventory(List.of(box.copy()), ItemStack.EMPTY);
+        before.begin(resource, Set.of());
+        var moved = new MinecraftShulkerAction.RecoveryInventory(List.of(), box);
+        assertNull(moved.acquiredKey(resource));
+        var pickedUp = new MinecraftShulkerAction.RecoveryInventory(List.of(box.copy()), box);
+        String key = MinecraftItemIdentity.key(box);
+        assertEquals(key, pickedUp.acquiredKey(resource));
+        assertTrue(pickedUp.onlyOffhandIncreased(resource, key));
+        var mainPickup = new MinecraftShulkerAction.RecoveryInventory(List.of(box, box.copy()), ItemStack.EMPTY);
+        assertEquals(key, mainPickup.acquiredKey(resource));
+        assertFalse(mainPickup.onlyOffhandIncreased(resource, key));
+    }
+
+    @Test
+    void changedContentsRequireBothLocalEntityEvidenceAndAnExactInventoryIncrease() {
+        var expected = new ItemStack(Items.SHULKER_BOX);
+        var edited = expected.copy();
+        edited.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(List.of(new ItemStack(Items.STONE))));
+        var resource = new MinecraftShulkerAction.Resource(new BlockPosition(2, 64, 2), expected);
+        var before = new MinecraftShulkerAction.RecoveryInventory(List.of(edited), ItemStack.EMPTY);
+        before.begin(resource, Set.of());
+        var pickedUp = new MinecraftShulkerAction.RecoveryInventory(List.of(edited, edited.copy()), ItemStack.EMPTY);
+        assertTrue(MinecraftItemIdentity.sameBoxShell(expected, edited));
+        assertNull(pickedUp.acquiredKey(resource));
+        resource.localPickupKey = MinecraftItemIdentity.key(edited);
+        assertNull(before.acquiredKey(resource));
+        assertEquals(resource.localPickupKey, pickedUp.acquiredKey(resource));
     }
 
     @Test

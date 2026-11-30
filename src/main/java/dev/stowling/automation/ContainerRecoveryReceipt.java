@@ -43,6 +43,10 @@ public final class ContainerRecoveryReceipt {
                 && (trackedDrop == null || trackedDrop.equals(id));
     }
 
+    public boolean increased(String key, int count) {
+        return !confirmed && before != null && count > before.getOrDefault(key, 0);
+    }
+
     public void trackDrop(UUID id) {
         if (acceptsDrop(id)) trackedDrop = id;
     }

@@ -4,6 +4,7 @@ import dev.stowling.automation.ClassificationOverflowCapacity;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerVisitPlan;
 import dev.stowling.automation.DroppedItem;
+import dev.stowling.automation.PickupReceipt;
 import dev.stowling.automation.EmptyBoxSupplyPlan;
 import dev.stowling.automation.ItemIdentity;
 import dev.stowling.automation.ShulkerTransferPlanner;
@@ -139,6 +140,13 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     public boolean isRecoveryDrop(DroppedItem item) {
         return resources.values().stream().anyMatch(resource -> resource.placed
                 && MinecraftShulkerAction.isRecoveryDrop(minecraft, resource, item));
+    }
+
+    @Override
+    public boolean confirmRecoveryPickup(UUID owner, PickupReceipt receipt) {
+        var resource = resources.get(owner);
+        return resource != null && MinecraftShulkerAction.confirmRecoveryPickup(minecraft,
+                resource, receipt);
     }
 
     @Override
@@ -809,16 +817,20 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     }
                     return TaskModuleResult.waiting("正在确认储存流程");
                 }
-                if (result.state() == TaskModuleState.FAILED) {
-                    if (this instanceof Cleanup cleanup && current.action instanceof MinecraftShulkerAction
-                            && context.workspace().errorSkipCooldownEnabled()
-                            && resources.get(owner()).dropLost) {
-                        cleanup.recoveryFailure = result;
-                        Runnable afterRecovery = current.after;
+                if (result.state() == TaskModuleState.SKIPPED) {
+                    if (current.action instanceof MinecraftShulkerAction) resources.remove(owner());
+                    if (this instanceof Cleanup cleanup) {
+                        cleanup.skippedRecovery = result;
+                        Runnable settleRemaining = current.after;
                         current = null;
-                        afterRecovery.run();
-                        return TaskModuleResult.waiting("已跳过丢失的潜影盒，继续存回其余物品");
+                        settleRemaining.run();
+                        return TaskModuleResult.waiting("已结束单盒回收，继续存回其余物品");
                     }
+                    closeContainerSession();
+                    terminal = result;
+                    return result;
+                }
+                if (result.state() == TaskModuleState.FAILED) {
                     if (current.failed != null && current.action.safeToStop()) {
                         Runnable failed = current.failed;
                         current = null;
@@ -1162,7 +1174,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             }
             Runnable breakBox = () -> {
                 if (!MinecraftShulkerAction.hasRecoveryCapacity(minecraft, resource.expected)
-                        && !MinecraftShulkerAction.canConfirmRecovery(minecraft, resource)) {
+                        && !MinecraftShulkerAction.canResumeWithoutSpace(minecraft, resource,
+                                context.workspace().errorSkipCooldownEnabled())) {
                     makeRecoverySpace(resource, 0, after);
                     return;
                 }
@@ -3905,9 +3918,14 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             }
             if (cacheLocation == null && owned().isEmpty()) return;
             if (remainderKind == null || boxedOnly) warehouseScope = robotWarehouseScope();
-            destinations = boxedOnly || remainderKind != null
+            var configuredDestinations = boxedOnly || remainderKind != null
                     ? robotWarehouseContainers(context, destination)
                     : overflowContainers(destination);
+            destinations = context.workspace().pickupCleanupTargets(configuredDestinations);
+            if (!configuredDestinations.isEmpty() && destinations.isEmpty()) {
+                skipMessage = "溢出目标均为本轮已确认满的缓存，余物保留在背包";
+                return;
+            }
             if (destination != null && destinations.isEmpty()) {
                 if (dev.stowling.v2.model.UnstackableZoneRouting.KIND.equals(remainderKind)) {
                     throw new IllegalStateException("不可堆叠溢出区没有可用容器，余物保留来源");
@@ -4673,11 +4691,11 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     }
 
     private final class Cleanup extends Session {
-        private TaskModuleResult recoveryFailure;
+        private TaskModuleResult skippedRecovery;
 
         @Override
         TaskModuleResult completionResult() {
-            return recoveryFailure != null ? recoveryFailure : super.completionResult();
+            return skippedRecovery != null ? skippedRecovery : super.completionResult();
         }
 
         private List<ContainerTarget> targets;
@@ -4713,12 +4731,16 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         private void resolveDestinations() {
+            if (skippedRecovery != null && owned().isEmpty()) return;
             if (context.workspace().cleanupPolicy().emptyBoxWarehouse() != null
                     && owned().keySet().stream().anyMatch(context.workspace()::isEmptyBox)) {
                 returnEmptyBoxes(this::resolveDestinations);
                 return;
             }
             List<ContainerTarget> destinations = taskCleanupContainers(context, configuration);
+            if (context.workspace().cleanupPolicy().destinationRef() != null) {
+                destinations = context.workspace().pickupCleanupTargets(destinations);
+            }
             if (routing.overflowPackingEnabled() && routing.overflowDestination() != null) {
                 packedOverflowTargets = robotWarehouseContainers(context,
                         routing.overflowDestination());
@@ -4727,6 +4749,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     .sorted(Comparator.comparingDouble(target -> distance(target.position())))
                     .toList();
             if (targets.isEmpty() && !routing.enabled()) {
+                if (context.workspace().retainPickupCargoIfOnlyFullTargets()) return;
                 throw new IllegalStateException("任务未配置可用的中断存放位置，请配置后重试");
             }
             depositAll(0);
@@ -4740,6 +4763,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 Supplier<TaskModuleExecutor> next = fallbacks.pollFirst();
                 if (next != null) {
                     settleWith(next.get(), index);
+                    return;
+                }
+                if (lastFailure.isEmpty() && context.workspace().retainPickupCargoIfOnlyFullTargets()) {
                     return;
                 }
                 throw new IllegalStateException("任务指定存放位置未能接收剩余 " + sum(owned())

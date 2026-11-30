@@ -32,6 +32,7 @@ public final class TaskRunWorkspace {
     private java.time.Clock anomalyClock = java.time.Clock.systemUTC();
 
     private boolean errorSkipCooldownEnabled;
+    private UUID inlineRecoveryOwner;
 
     public synchronized void configureErrorSkipCooldown(boolean enabled) {
         errorSkipCooldownEnabled = enabled;
@@ -39,6 +40,28 @@ public final class TaskRunWorkspace {
 
     public synchronized boolean errorSkipCooldownEnabled() {
         return errorSkipCooldownEnabled;
+    }
+
+    synchronized TaskRunWorkspace beginInlineClassification() {
+        TaskRunWorkspace sorting = new TaskRunWorkspace();
+        sorting.inventoryAccount().setRecoveryInputTask(inventoryAccount.recoveryInputTask());
+        sorting.configureCleanup(cleanupPolicy);
+        sorting.setDiagnostics(diagnostics);
+        if (errorSkipCooldownEnabled) {
+            sorting.configureErrorSkipCooldown(true);
+            sorting.configureAnomalies(anomalies, anomalyTaskId, anomalyTaskName, anomalyRunId,
+                    anomalyDimension, anomalyClock);
+            inlineRecoveryOwner = sorting.inventoryAccount().ownerId();
+        }
+        return sorting;
+    }
+
+    public synchronized UUID currentRecoveryOwner() {
+        return inlineRecoveryOwner == null ? inventoryAccount.ownerId() : inlineRecoveryOwner;
+    }
+
+    synchronized void endInlineClassification() {
+        inlineRecoveryOwner = null;
     }
 
     /** Identifies an independent classification run, never a persisted execution switch. */
@@ -143,6 +166,27 @@ public final class TaskRunWorkspace {
     }
 
     private boolean retainPickupCargo;
+    private final Set<BlockPosition> fullPickupCacheEntrances = new LinkedHashSet<>();
+    private boolean onlyFullPickupCleanupTargets;
+
+    synchronized void recordFullPickupCaches(Set<ContainerTarget> fullCaches) {
+        fullCaches.forEach(target -> fullPickupCacheEntrances.addAll(target.entrances()));
+        onlyFullPickupCleanupTargets = true;
+    }
+
+    /** Applied to each configured destination, including overflow, in this run's cleanup. */
+    public synchronized List<ContainerTarget> pickupCleanupTargets(List<ContainerTarget> candidates) {
+        if (fullPickupCacheEntrances.isEmpty()) return candidates;
+        var available = candidates.stream().filter(target -> target.entrances().stream()
+                .noneMatch(fullPickupCacheEntrances::contains)).toList();
+        if (candidates.isEmpty() || !available.isEmpty()) onlyFullPickupCleanupTargets = false;
+        return available;
+    }
+
+    public synchronized boolean retainPickupCargoIfOnlyFullTargets() {
+        if (onlyFullPickupCleanupTargets) retainPickupCargo = true;
+        return onlyFullPickupCleanupTargets;
+    }
 
     public synchronized void retainPickupCargoOnFailure() {
         retainPickupCargo = true;

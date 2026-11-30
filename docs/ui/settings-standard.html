@@ -2509,7 +2509,7 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                 </div>
                 <div class="template-heading-actions">
                     <label class="sample-debug-mode" for="sample-debug-mode">
-                        <span>调试模式</span>
+                        <span>实验性模式</span>
                         <input id="sample-debug-mode" class="sample-switch cursor-interaction"
                                type="checkbox" role="switch">
                     </label>
@@ -2789,7 +2789,7 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                 <div id="sample-experiments-detail" class="sample-detail" hidden>
                     <div class="sample-detail-inner">
                         <p id="sample-experiments-hint" class="sample-description">
-                            请先开启右上角调试模式；关闭时仅可查看，已有选项值会保留。
+                            请先开启右上角实验性模式；关闭时仅可查看，已有选项值会保留。
                         </p>
                         <div id="sample-experiment-option-row" class="sample-row">
                             <div class="sample-setting-copy">
@@ -2899,7 +2899,7 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                                   role="status" hidden>已启用 · coordinate-experimental-example（坐标实验性选项示例）</span>
                         </div>
                         <label class="coordinate-debug-mode" for="coordinate-debug-mode">
-                            <span>调试模式</span>
+                            <span>实验性模式</span>
                             <input id="coordinate-debug-mode"
                                    class="coordinate-debug-switch cursor-interaction"
                                    type="checkbox" role="switch">
@@ -3848,8 +3848,8 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
         root.querySelector("#sample-experiments-summary").textContent = ui.experimentalExampleEnabled
             ? "已开启 1 项" : "未启用实验性设置";
         root.querySelector("#sample-experiments-hint").textContent = ui.debugMode
-            ? "调试模式已开启，可以编辑实验选项；关闭后保留已有选项值。"
-            : "请先开启右上角调试模式；关闭时仅可查看，已有选项值会保留。";
+            ? "实验性模式已开启，可以编辑实验选项；关闭后保留已有选项值。"
+            : "请先开启右上角实验性模式；关闭时仅可查看，已有选项值会保留。";
         reveal(root.querySelector("#sample-experiments-detail"), experimentsExpanded, animate);
 
         collapse.setAttribute("aria-expanded", String(ui.expanded));
@@ -3937,21 +3937,8 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             ui[key] = event.target.checked;
             renderUI();
             remember();
-            if (key === "debugMode") {
-                document.dispatchEvent(new CustomEvent("stowling:template-debug-mode-change", {
-                    detail: {enabled: ui.debugMode}
-                }));
-            }
         });
     }
-
-    document.addEventListener("stowling:template-debug-mode-change", (event) => {
-        const next = Boolean(event.detail?.enabled);
-        if (ui.debugMode === next) return;
-        ui.debugMode = next;
-        renderUI();
-        remember();
-    });
 
     /** @param {boolean} open @param {boolean} [focus] @param {boolean} [animate] @returns {void} */
     function setMenuOpen(open, focus = false, animate = true) {
@@ -4205,7 +4192,13 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
     const bindingOptions = new WeakMap();
     let standingEditor = null;
     let categoryScan = null;
-    let coordinateDebugMode = Boolean(document.getElementById("sample-debug-mode")?.checked);
+    const coordinateExperimentalKey = "stowling.coordinate-template.experimentalMode";
+    let coordinateExperimentalMode = false;
+    try {
+        coordinateExperimentalMode = window.localStorage.getItem(coordinateExperimentalKey) === "true";
+    } catch {
+        // The offline template remains usable without browser storage.
+    }
     let coordinateExperimentsExpanded = false;
     let experimentResourceId = "";
     const nodes = {
@@ -4591,9 +4584,9 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
 
     /** @param {boolean} [animate] @returns {void} */
     function showCoordinateExperiments(animate = false) {
-        nodes.debugMode.checked = coordinateDebugMode;
+        nodes.debugMode.checked = coordinateExperimentalMode;
         const isCategory = state.editorKind === "category-zone";
-        const visible = isCategory && coordinateDebugMode;
+        const visible = isCategory && coordinateExperimentalMode;
         nodes.experiments.hidden = !visible;
         nodes.experiments.inert = !visible;
         nodes.experimentsToggle.setAttribute("aria-expanded",
@@ -6513,16 +6506,13 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
     });
     bindCategoryOptions(globalCategoryContext);
     nodes.debugMode.addEventListener("change", () => {
-        coordinateDebugMode = nodes.debugMode.checked;
-        showCoordinateExperiments();
-        document.dispatchEvent(new CustomEvent("stowling:template-debug-mode-change", {
-            detail: {enabled: coordinateDebugMode}
-        }));
-    });
-    document.addEventListener("stowling:template-debug-mode-change", event => {
-        const next = Boolean(event.detail?.enabled);
-        if (coordinateDebugMode === next) return;
-        coordinateDebugMode = next;
+        coordinateExperimentalMode = nodes.debugMode.checked;
+        try {
+            window.localStorage.setItem(coordinateExperimentalKey,
+                String(coordinateExperimentalMode));
+        } catch {
+            // The offline template remains usable without browser storage.
+        }
         showCoordinateExperiments();
     });
     nodes.experimentsToggle.addEventListener("click", () => {

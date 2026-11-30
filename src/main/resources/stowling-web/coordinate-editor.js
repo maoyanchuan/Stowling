@@ -519,7 +519,7 @@
         const unstackable = globalCategoryContext.fields["recognition-mode"].value === "unstackable";
         fields["per-item-hint"].textContent = unstackable ? "此储存方式仅用于常规分类"
             : perItemPackingEnabled.checked ? "只打包超过此组数的散货"
-                : "在调试模式下开启对应的实验性设置后生效";
+                : "在实验性模式下开启对应的实验性设置后生效";
         reveal(fields["per-item-row"], perItemSelected, animate);
         const mixedStorage = fields["storage-method"].value === "mixed";
         fields["bulk-stacks"].disabled = !mixedStorage || context.active === false;

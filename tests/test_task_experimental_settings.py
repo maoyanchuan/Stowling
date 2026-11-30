@@ -126,9 +126,19 @@ def test_runnable_template_places_experiments_last_with_an_independent_disclosur
 
 
 def test_coordinate_page_and_template_debug_mode_markup_and_switch_css() -> None:
+    tasks_html = (WEB / "tasks.html").read_text(encoding="utf-8")
+    assert "<span>实验性模式</span>" in tasks_html
+    assert "<span>调试模式</span>" not in tasks_html
+
+    coord_html = (WEB / "coordinates.html").read_text(encoding="utf-8")
+    assert "<span>实验性模式</span>" in coord_html
+    assert "<span>调试模式</span>" not in coord_html
     coord = markup(WEB / "coordinates.html")
     assert coord.attrs["task-debug-mode"]["role"] == "switch"
     assert "settings-switch" in (coord.attrs["task-debug-mode"].get("class") or "")
+    assert coord.attrs["task-debug-mode"].get("data-storage-key") == (
+        "stowling.coordinateExperimentalMode"
+    )
     assert coord.order.index("category-bindings") < coord.order.index("category-experiments")
     assert coord.order.index("category-experiments") < coord.order.index("delete-coordinate")
     assert "hidden" in coord.attrs["category-experiments"]
@@ -141,6 +151,9 @@ def test_coordinate_page_and_template_debug_mode_markup_and_switch_css() -> None
     css = (WEB / "coordinate-editor.css").read_text(encoding="utf-8")
     assert ':where(.coordinate-shell) input:not([type="checkbox"])' in css
 
+    template_html = (ROOT / "docs/ui/settings-standard.html").read_text(encoding="utf-8")
+    assert template_html.count("<span>实验性模式</span>") == 2
+    assert "<span>调试模式</span>" not in template_html
     template = markup(ROOT / "docs/ui/settings-standard.html")
     assert template.attrs["coordinate-debug-mode"]["role"] == "switch"
     assert template.order.index("category-bindings") < template.order.index("coordinate-experiments")

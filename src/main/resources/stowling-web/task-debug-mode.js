@@ -1,9 +1,9 @@
 (() => {
     "use strict";
 
-    const storageKey = "stowling.taskDebugMode";
     const toggle = document.querySelector("#task-debug-mode");
     if (!toggle) return;
+    const storageKey = toggle.dataset?.storageKey || "stowling.taskDebugMode";
     let active = false;
     try {
         active = window.localStorage.getItem(storageKey) === "true";

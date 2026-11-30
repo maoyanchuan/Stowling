@@ -292,7 +292,7 @@ def test_selling_experiment_requires_debug_to_edit_but_allows_reading(template_p
     assert active.is_visible()
 
 
-def test_coordinate_template_debug_mode_matches_task_switch_and_syncs_across_tabs(
+def test_coordinate_template_experimental_mode_is_independent_from_task_tab(
     template_page: Any,
 ) -> None:
     page = template_page
@@ -304,7 +304,9 @@ def test_coordinate_template_debug_mode_matches_task_switch_and_syncs_across_tab
     summary = page.locator("#coordinate-experiments-summary")
     status = page.locator("#coordinate-experiment-status")
 
+    assert page.locator('label[for="sample-debug-mode"] span').inner_text() == "实验性模式"
     page.get_by_role("tab", name="坐标", exact=True).click()
+    assert page.locator('label[for="coordinate-debug-mode"] span').inner_text() == "实验性模式"
     assert not coord_debug.is_checked()
     assert experiments.evaluate("node => node.hidden && node.inert")
     assert status.is_hidden()
@@ -331,14 +333,18 @@ def test_coordinate_template_debug_mode_matches_task_switch_and_syncs_across_tab
     assert "coordinate-experimental-example" in status.inner_text()
 
     page.get_by_role("tab", name="任务", exact=True).click()
-    assert task_debug.is_checked()
-    task_debug.uncheck()
+    assert not task_debug.is_checked()
+    task_debug.check()
     page.get_by_role("tab", name="坐标", exact=True).click()
-    assert not coord_debug.is_checked()
+    assert coord_debug.is_checked()
+    coord_debug.uncheck()
     assert experiments.evaluate("node => node.hidden && node.inert")
     assert option.is_checked()
     assert status.is_visible()
+    page.get_by_role("tab", name="任务", exact=True).click()
+    assert task_debug.is_checked()
 
+    page.get_by_role("tab", name="坐标", exact=True).click()
     coord_debug.check()
     assert experiments.is_visible()
     assert toggle.get_attribute("aria-expanded") == "true"

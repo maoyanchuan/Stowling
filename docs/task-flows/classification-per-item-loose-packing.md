@@ -3,7 +3,7 @@
 标识 `classification-per-item-loose-packing`，状态 **待验证**。
 
 - 分类区底部“实验性设置”中的“按同种物品组数打包”保存到全局
-  `categoryOptions.perItemPackingEnabled`，默认关闭。坐标页和任务页共用浏览器的调试显示偏好。
+  `categoryOptions.perItemPackingEnabled`，默认关闭。坐标页和任务页分别维护各自的“实验性模式”显示偏好。
 - 储存方式选“按同种物品组数打包”后，展开“每种物品保留散货”，接受 1 至 54 的整数，默认 3。
   分类区和独立绑定组分别保存方式选择 `perItemPackingSelected` 和组数 `perItemLooseStacks`。
   启用独立设置的绑定组使用自己的储存配置，其余继承分类区配置。切换方式保留组数。

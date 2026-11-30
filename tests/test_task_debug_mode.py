@@ -13,10 +13,12 @@ NODE = shutil.which("node")
 RUNNER = r"""
 const fs = require("node:fs");
 const vm = require("node:vm");
-const [file, initial, unavailable] = process.argv.slice(1);
-const stored = new Map(initial === "absent" ? [] : [["stowling.taskDebugMode", initial]]);
+const [file, initial, unavailable, storageKey = ""] = process.argv.slice(1);
+const key = storageKey || "stowling.taskDebugMode";
+const stored = new Map(initial === "absent" ? [] : [[key, initial]]);
+if (storageKey) stored.set("stowling.taskDebugMode", "true");
 const events = [];
-const toggle = {checked: false, listeners: {},
+const toggle = {checked: false, dataset: storageKey ? {storageKey} : {}, listeners: {},
     /** @param {string} type @param {Function} callback @returns {void} */
     addEventListener(type, callback) { this.listeners[type] = callback; }};
 globalThis.window = {localStorage: {
@@ -45,7 +47,7 @@ for (const enabled of [true, false, true]) {
     states.push(window.StowlingTaskDebugMode.enabled());
 }
 process.stdout.write(JSON.stringify({states, events,
-    stored: stored.get("stowling.taskDebugMode")}));
+    stored: stored.get(key), taskStored: stored.get("stowling.taskDebugMode")}));
 """
 
 
@@ -65,5 +67,18 @@ def test_debug_mode_defaults_off_and_survives_storage_failure(
     assert result["events"] == ["stowling:task-debug-mode-changed"] * 3
     if not unavailable:
         assert result["stored"] == "true"
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is required")
+def test_coordinate_experimental_mode_uses_independent_storage_key() -> None:
+    completed = subprocess.run(
+        [NODE, "-e", RUNNER, str(WEB / "task-debug-mode.js"), "absent", "false",
+         "stowling.coordinateExperimentalMode"],
+        check=True, capture_output=True, encoding="utf-8",
+    )
+    result: dict[str, Any] = json.loads(completed.stdout)
+    assert result["states"] == [False, True, False, True]
+    assert result["stored"] == "true"
+    assert result["taskStored"] == "true"
 
 

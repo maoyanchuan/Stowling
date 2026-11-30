@@ -8,7 +8,7 @@
 - 2026 年 11 月 30 日，用户确认验证无误并同意合并；[分类区按物品保留散货](classification-per-item-loose-packing.md)
   已作为常规储存方式（`storageMethod = "per-item"`、`StorageMode.PER_ITEM_MIXED`）并入分类主基线。
 - 移除实验性限制、标注、标题区生效标识及旧字段 `perItemPackingEnabled`／`perItemPackingSelected`，
-  旧配置在读取时统一迁移并清理，不影响不可堆叠区、拾取与旧组合任务。
+  旧配置在读取时统一迁移并清理。不可堆叠分类区也直接按有效绑定的储存方式投递，每件算一组。
 
 ## 已并入主流程：改名的不可堆叠物品参与分类
 

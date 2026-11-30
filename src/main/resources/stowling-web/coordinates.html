@@ -180,9 +180,6 @@
                             <div>
                                 <h2 id="editor-title">坐标编辑</h2>
                                 <p id="editor-subtitle">编辑当前坐标的基本信息</p>
-                                <span id="unstackable-packing-status" role="status" hidden>
-                                    已开启 · unstackable-per-item-packing（不可堆叠区按同种物品组数打包）
-                                </span>
                             </div>
                             <label class="coordinate-debug-mode" for="task-debug-mode">
                                 <span>实验性模式</span>
@@ -720,24 +717,12 @@
                                                     </div>
                                                 </div>
                                             </div>
-                                            <div id="unstackable-packing-row" class="category-option-row" hidden inert>
-                                                <label class="category-option-label" for="unstackable-packing">
-                                                    不可堆叠区按同种物品组数打包
-                                                    <small>实验性设置 · 对本区选择此储存方式的绑定组生效</small>
-                                                </label>
-                                                <div class="category-option-actions">
-                                                    <label class="category-option-switch" for="unstackable-packing">
-                                                        <input id="unstackable-packing" type="checkbox" role="switch"
-                                                               aria-label="不可堆叠区按同种物品组数打包">
-                                                    </label>
-                                                </div>
-                                            </div>
                                             <div id="category-per-item-row" class="category-option-sub"
                                                  data-collapsed="true" hidden>
                                                 <label class="category-option-label"
                                                        for="category-per-item-stacks">
                                                     每种物品保留散货
-                                                    <small id="category-per-item-hint">只打包超过此组数的散货</small>
+                                                    <small>只打包超过此组数的散货</small>
                                                 </label>
                                                 <div class="category-bulk-ratio">
                                                     <input id="category-per-item-stacks" type="number"

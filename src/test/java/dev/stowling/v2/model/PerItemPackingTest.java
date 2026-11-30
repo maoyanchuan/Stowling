@@ -30,7 +30,7 @@ class PerItemPackingTest {
         assertTrue(policy.allowPartialBoxes());
         assertFalse(policy.refillLoose());
         assertEquals(policy, CategoryZoneOptions.classificationStoragePolicy(
-                zone, zone, policy, true));
+                zone, policy, true));
         for (int size : new int[]{16, 64}) {
             int limit = StoragePackingPlanner.looseLimit(policy, 54, size);
             assertEquals(3 * size, limit);
@@ -50,12 +50,9 @@ class PerItemPackingTest {
     }
 
     @Test
-    void isolatesUnstackableZonesNonClassificationConsumersAndOtherBindings() {
+    void isolatesNonClassificationConsumersAndOtherBindings() {
         var perItem = options("""
                 {"storageMethod":"per-item","perItemLooseStacks":5}
-                """);
-        var unstackable = options("""
-                {"recognitionMode":"unstackable","storageMethod":"per-item","perItemLooseStacks":5}
                 """);
         var mixed = options("""
                 {"storageMethod":"mixed"}
@@ -65,13 +62,11 @@ class PerItemPackingTest {
         assertEquals(StorageMode.PER_ITEM_MIXED, perItemPolicy.mode());
         assertEquals(5, perItemPolicy.looseSlots());
         assertEquals(StorageMode.NORMAL, CategoryZoneOptions.classificationStoragePolicy(
-                perItem, perItem, perItemPolicy, false).mode());
-        assertEquals(StorageMode.NORMAL, CategoryZoneOptions.classificationStoragePolicy(
-                unstackable, unstackable, perItemPolicy, true).mode());
+                perItem, perItemPolicy, false).mode());
         assertSame(BASELINE, CategoryZoneOptions.classificationStoragePolicy(
-                perItem, mixed, BASELINE, true));
+                mixed, BASELINE, true));
         assertEquals(5, CategoryZoneOptions.classificationStoragePolicy(
-                mixed, perItem, BASELINE, true).looseSlots());
+                perItem, BASELINE, true).looseSlots());
         var binding = new CategoryBindingDefinition(
                 UUID.randomUUID(),
                 new AreaBounds(0, 64, 0, 0, 64, 0),
@@ -81,7 +76,7 @@ class PerItemPackingTest {
     }
 
     @Test
-    void dedicatedZoneUsesItsSwitchAndTheEffectiveBindingThresholdAtDelivery() {
+    void dedicatedZoneUsesTheEffectiveBindingThresholdAtDelivery() {
         var area = new AreaBounds(0, 64, 0, 0, 64, 0);
         var local = options("""
                 {"storageMethod":"per-item","perItemLooseStacks":4}
@@ -89,34 +84,43 @@ class PerItemPackingTest {
         var inherited = new CategoryBindingDefinition(UUID.randomUUID(), area, area, "UNSTACKABLE_ITEMS");
         var override = new CategoryBindingDefinition(UUID.randomUUID(), area, area, "UNSTACKABLE_ITEMS",
                 List.of(), List.of(), null, local.storagePolicy(null), false, "", true, local);
-        for (boolean enabled : List.of(false, true)) {
-            var global = options("""
-                    {"recognitionMode":"unstackable","storageMethod":"per-item",
-                     "perItemLooseStacks":9,"unstackablePerItemPacking":%s}
-                    """.formatted(enabled));
-            var zone = new CategoryZoneDefinition(UUID.randomUUID(), "不可堆叠分类",
-                    List.of(inherited, override), null, global);
-            var execution = UnstackableZoneRouting.forExecution(zone, true);
-            for (var segment : CategoryStandingSubregions.segments(execution, true)) {
-                var policy = CategoryZoneOptions.classificationStoragePolicy(execution.categoryOptions(),
-                        segment.options(), segment.binding().storagePolicy(), true);
-                assertEquals(StorageMode.NORMAL, CategoryZoneOptions.classificationStoragePolicy(
-                        execution.categoryOptions(), segment.options(), segment.binding().storagePolicy(), false).mode());
-                if (!enabled) {
-                    assertEquals(StorageMode.NORMAL, policy.mode());
-                    continue;
-                }
-                assertEquals(StorageMode.PER_ITEM_MIXED, policy.mode());
-                int limit = StoragePackingPlanner.looseLimit(policy, 54, 1);
-                if (segment.binding().optionsEnabled()) {
-                    assertEquals(4, limit);
-                } else {
-                    assertEquals(9, limit);
-                    assertEquals(1, StoragePackingPlanner.looseSpace(policy, 54, 1, 8, 3, 11, 0));
-                    assertEquals(7, StoragePackingPlanner.perItemPackingAmount(8, 8, limit));
-                    assertEquals(0, StoragePackingPlanner.perItemPackingAmount(1, 8, limit));
-                }
+        var global = options("""
+                {"recognitionMode":"unstackable","storageMethod":"per-item","perItemLooseStacks":9}
+                """);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "不可堆叠分类",
+                List.of(inherited, override), null, global);
+        var execution = UnstackableZoneRouting.forExecution(zone, true);
+        var segments = CategoryStandingSubregions.segments(execution, true);
+        assertEquals(2, segments.size());
+        for (var segment : segments) {
+            var policy = CategoryZoneOptions.classificationStoragePolicy(segment.options(),
+                    segment.binding().storagePolicy(), true);
+            assertEquals(StorageMode.PER_ITEM_MIXED, policy.mode());
+            int limit = StoragePackingPlanner.looseLimit(policy, 54, 1);
+            if (segment.binding().optionsEnabled()) {
+                assertEquals(4, limit);
+            } else {
+                assertEquals(9, limit);
+                assertEquals(2, StoragePackingPlanner.looseSpace(policy, 54, 1, 7, 3, 10, 0));
+                assertEquals(8, StoragePackingPlanner.perItemPackingAmount(10, 7, limit));
+                assertEquals(0, StoragePackingPlanner.perItemPackingAmount(2, 7, limit));
             }
+        }
+    }
+
+    @Test
+    void migratingTheRetiredUnstackableSwitchPreservesTheSelectedMethodAndQuota() {
+        for (boolean enabled : List.of(false, true)) {
+            var zone = JsonParser.parseString("""
+                    {"categoryOptions":{"recognitionMode":"unstackable","storageMethod":"per-item",
+                      "perItemLooseStacks":9,"unstackablePerItemPacking":%s}}
+                    """.formatted(enabled)).getAsJsonObject();
+            var saved = zone.getAsJsonObject("categoryOptions");
+            assertThrows(V2ValidationException.class, () -> CategoryOptionsJson.validate(saved));
+            CategoryOptionsJson.migrateLegacyPerItem(zone);
+            var migrated = options(saved.toString());
+            assertEquals("per-item", migrated.storageMethod());
+            assertEquals(9, migrated.perItemLooseStacks());
         }
     }
 

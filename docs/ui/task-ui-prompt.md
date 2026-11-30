@@ -198,8 +198,7 @@
   “每种物品保留散货”（1 至 54，默认 3），保存到 `categoryOptions.storageMethod = "per-item"`、
   `categoryOptions.perItemLooseStacks` 及 `storagePolicy`（`PER_ITEM_MIXED`）。
   旧版 `perItemPackingEnabled`／`perItemPackingSelected` 字段仅在读取旧配置时迁移并清理。
-  不可堆叠分类区另设“不可堆叠区按同种物品组数打包”实验性设置，默认关闭。
-  整区共用一个入口，绑定组仍可独立选储存方式和组数。启用后标题区显示 `unstackable-per-item-packing`。
+  不可堆叠区共用此储存方式和组数输入，独立分类任务直接按每件一组执行。
   完整规则见 [分类区按物品保留散货](../task-flows/classification-per-item-loose-packing.md)。
 - 每个绑定组默认关闭“独立设置”，使用上方全局配置；组内识别区和储存区仍可编辑。
 - 开关旁的标签始终为“独立设置”；开关开启表示使用该组配置，关闭表示使用全局配置。

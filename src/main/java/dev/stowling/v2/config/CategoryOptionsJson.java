@@ -16,10 +16,10 @@ public final class CategoryOptionsJson {
                 "bulkStacks", "ignoreMarkerPositions",
                 "ignoredMarkerPositions", "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
                 "multiItemBindings", "unstackableOverflowRef",
-                "refillLoose", "refillLooseFullBoxes", "perItemLooseStacks", "unstackablePerItemPacking"));
+                "refillLoose", "refillLooseFullBoxes", "perItemLooseStacks"));
         for (String key : Set.of("ignoreSupportBlock", "ignoreMarkerPositions",
                 "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
-                "refillLoose", "refillLooseFullBoxes", "unstackablePerItemPacking")) {
+                "refillLoose", "refillLooseFullBoxes")) {
             primitive(options.get(key), "boolean");
         }
         for (String key : Set.of("scopeMode", "recognitionMode", "storageMethod",
@@ -75,6 +75,7 @@ public final class CategoryOptionsJson {
     }
 
     private static void migrateOptions(JsonObject options, boolean zoneEnabled) {
+        consumeLegacyBoolean(options, "unstackablePerItemPacking");
         boolean selected = consumeLegacyBoolean(options, "perItemPackingSelected");
         if (options != null && zoneEnabled && selected) {
             options.addProperty("storageMethod", "per-item");

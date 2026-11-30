@@ -22,8 +22,7 @@ public record CategoryZoneOptions(
         String unstackableOverflowRef,
         Boolean refillLoose,
         Boolean refillLooseFullBoxes,
-        Integer perItemLooseStacks,
-        boolean unstackablePerItemPacking
+        Integer perItemLooseStacks
 ) {
     public static final int DEFAULT_PER_ITEM_LOOSE_STACKS = 3;
 
@@ -36,7 +35,7 @@ public record CategoryZoneOptions(
         this(scopeMode, recognitionMode, storageMethod, noCacheLocation, cacheDestination,
                 ignoreSupportBlock, supportBlock, bulkStacks, ignoreMarkerPositions,
                 ignoredMarkerPositions, ignoreRepeatedBlocks, multiItemBindingsEnabled,
-                multiItemBindings, unstackableOverflowRef, refillLoose, refillLooseFullBoxes, null, false);
+                multiItemBindings, unstackableOverflowRef, refillLoose, refillLooseFullBoxes, null);
     }
 
     public CategoryZoneOptions(String scopeMode, String recognitionMode, String storageMethod,
@@ -106,16 +105,14 @@ public record CategoryZoneOptions(
         }
     }
 
-    public static StoragePolicy classificationStoragePolicy(CategoryZoneOptions zoneOptions,
-            CategoryZoneOptions effectiveOptions, StoragePolicy baseline, boolean classification) {
+    public static StoragePolicy classificationStoragePolicy(CategoryZoneOptions effectiveOptions,
+            StoragePolicy baseline, boolean classification) {
         boolean perItem = (effectiveOptions != null && "per-item".equals(effectiveOptions.storageMethod()))
                 || (baseline != null && baseline.mode() == StorageMode.PER_ITEM_MIXED);
         if (!perItem) {
             return baseline;
         }
-        if (!classification || (zoneOptions != null
-                && "unstackable".equals(zoneOptions.recognitionMode())
-                && !zoneOptions.unstackablePerItemPacking())) {
+        if (!classification) {
             if (baseline == null || baseline.mode() != StorageMode.PER_ITEM_MIXED) {
                 return baseline;
             }

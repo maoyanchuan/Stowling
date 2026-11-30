@@ -43,7 +43,8 @@
     const experimentsSummary = byId("material-experiments-summary");
     const experimentsSettings = Settings.bindDisclosure(experimentsRoot,
         experimentsToggle, experimentsBody);
-    const errorSkipCooldown = Settings.switchControl(byId("material-error-skip-cooldown"));
+    const errorSettings = Settings.taskErrorSettings(
+        byId("material-error-skip"), byId("material-failure-cooldown"));
     const previewStatus = byId("material-preview-status");
     const saveStatus = byId("material-save-status");
     const preview = byId("material-preview");
@@ -87,21 +88,20 @@
         const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
         experimentsRoot.hidden = !showExperiments;
         experimentsRoot.inert = !showExperiments;
-        experimentsSummary.textContent = errorSkipCooldown.checked
-            ? "已开启 1 项" : "未启用实验性设置";
-        experimentsToggle.title = errorSkipCooldown.checked
-            ? "报错跳过本次与阶梯冷却（task-error-skip-cooldown）" : "";
+        const labels = Settings.taskErrorLabels(errorSettings.read());
+        experimentsSummary.textContent = labels.length
+            ? `已开启 ${labels.length} 项` : "未启用实验性设置";
+        experimentsToggle.title = labels.join("、");
         for (const [id, {button, body, state, run, experimentStatus}] of taskRows) {
             const selected = current?.id === id;
             const saved = rows.find((task) => task.id === id);
             button.disabled = disabled;
             run.disabled = disabled || (selected && current.dirty);
             state.textContent = selected && current.dirty ? "未保存修改" : "已保存";
-            const cooldownActive = selected
-                ? errorSkipCooldown.checked : Boolean(saved?.errorSkipCooldownEnabled);
-            experimentStatus.textContent = cooldownActive
-                ? "已启用实验性设置：报错跳过本次与阶梯冷却（task-error-skip-cooldown）" : "";
-            experimentStatus.hidden = !cooldownActive;
+            const active = selected ? labels : Settings.taskErrorLabels(saved);
+            experimentStatus.textContent = active.length
+                ? "已启用实验性设置：" + active.join("、") : "";
+            experimentStatus.hidden = !active.length;
             disclose(button, body, selected && current.expanded);
         }
     }
@@ -229,7 +229,7 @@
             ? iceInsteadOfWater.checked : params.skipLava.toLowerCase() === "true";
         skipShulkerBoxes.checked = params?.collectShulkerBoxes?.toLowerCase() === "false";
         skipMinecarts.checked = params?.collectMinecarts?.toLowerCase() === "false";
-        errorSkipCooldown.checked = Boolean(task?.errorSkipCooldownEnabled);
+        errorSettings.load(task?.id ?? null, task);
         boxedSettings.refresh();
         previewStatus.textContent = task ? "可上传新投影替换材料清单"
             : "选择投影文件后自动解析材料";
@@ -441,7 +441,7 @@
                 }
             }],
             cleanupPolicy: {...cleanup, destinationRef: cleanup.destinationRef || targetRef},
-            errorSkipCooldownEnabled: errorSkipCooldown.checked
+            ...errorSettings.read()
         };
         busy = true;
         controls();

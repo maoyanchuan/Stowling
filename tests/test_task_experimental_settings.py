@@ -60,9 +60,9 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert "hidden" in page.attrs["refresh-experiments-body"]
     assert "inert" in page.attrs["refresh-experiments-body"]
     for row in ("refresh-multi-area-sequence-row", "refresh-food-safe-pause-row",
-                "refresh-error-skip-cooldown-row"):
+                "refresh-error-skip-row"):
         assert "refresh-experiments-body" in page.parents[row]
-    assert "auto-experiments-body" in page.parents["auto-error-skip-cooldown-row"]
+    assert "auto-experiments-body" in page.parents["auto-error-skip-row"]
 
     assert "runtime-experiments" not in page.attrs
     assert "runtime-experiment-badge" not in page.attrs
@@ -75,7 +75,7 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert page.attrs["auto-eat-experiments-toggle"]["aria-expanded"] == "false"
     assert "hidden" in page.attrs["auto-eat-experiments-body"]
     assert "inert" in page.attrs["auto-eat-experiments-body"]
-    assert "auto-eat-experiments-body" in page.parents["auto-eat-error-skip-cooldown-row"]
+    assert "auto-eat-experiments-body" in page.parents["auto-eat-error-skip-row"]
 
     assert page.order.index("move-priority") < page.order.index(
         "move-experiments-settings"
@@ -85,7 +85,7 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert page.attrs["move-experiments-toggle"]["aria-expanded"] == "false"
     assert "hidden" in page.attrs["move-experiments-body"]
     assert "inert" in page.attrs["move-experiments-body"]
-    assert "move-experiments-body" in page.parents["move-error-skip-cooldown-row"]
+    assert "move-experiments-body" in page.parents["move-error-skip-row"]
 
     assert page.order.index("material-storage-settings") < page.order.index(
         "material-experiments-settings"
@@ -95,12 +95,17 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert page.attrs["material-experiments-toggle"]["aria-expanded"] == "false"
     assert "hidden" in page.attrs["material-experiments-body"]
     assert "inert" in page.attrs["material-experiments-body"]
-    assert "material-experiments-body" in page.parents["material-error-skip-cooldown-row"]
+    assert "material-experiments-body" in page.parents["material-error-skip-row"]
     for row in ("refresh-multi-area-sequence-row", "refresh-food-safe-pause-row",
-                "refresh-error-skip-cooldown-row", "material-error-skip-cooldown-row",
-                "auto-eat-error-skip-cooldown-row", "move-error-skip-cooldown-row",
-                "auto-error-skip-cooldown-row"):
+                "refresh-error-skip-row", "material-error-skip-row",
+                "auto-eat-error-skip-row", "move-error-skip-row",
+                "auto-error-skip-row"):
         assert "task-experiment-row" in (page.attrs[row].get("class") or "").split()
+    for prefix in ("refresh", "material", "auto-eat", "move", "auto"):
+        for option in ("error-skip", "failure-cooldown"):
+            row = f"{prefix}-{option}-row"
+            assert f"{prefix}-experiments-body" in page.parents[row]
+            assert "task-experiment-row" in page.attrs[row]["class"].split()
     assert "auto-experimental-tag" not in tasks_html
     assert tasks_html.count("实验性设置") >= 10
 

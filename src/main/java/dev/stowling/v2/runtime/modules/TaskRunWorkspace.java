@@ -31,15 +31,15 @@ public final class TaskRunWorkspace {
     private String anomalyDimension = "";
     private java.time.Clock anomalyClock = java.time.Clock.systemUTC();
 
-    private boolean errorSkipCooldownEnabled;
+    private boolean errorSkipEnabled;
     private UUID inlineRecoveryOwner;
 
-    public synchronized void configureErrorSkipCooldown(boolean enabled) {
-        errorSkipCooldownEnabled = enabled;
+    public synchronized void configureErrorSkip(boolean enabled) {
+        errorSkipEnabled = enabled;
     }
 
-    public synchronized boolean errorSkipCooldownEnabled() {
-        return errorSkipCooldownEnabled;
+    public synchronized boolean errorSkipEnabled() {
+        return errorSkipEnabled;
     }
 
     synchronized TaskRunWorkspace beginInlineClassification() {
@@ -47,12 +47,10 @@ public final class TaskRunWorkspace {
         sorting.inventoryAccount().setRecoveryInputTask(inventoryAccount.recoveryInputTask());
         sorting.configureCleanup(cleanupPolicy);
         sorting.setDiagnostics(diagnostics);
-        if (errorSkipCooldownEnabled) {
-            sorting.configureErrorSkipCooldown(true);
-            sorting.configureAnomalies(anomalies, anomalyTaskId, anomalyTaskName, anomalyRunId,
-                    anomalyDimension, anomalyClock);
-            inlineRecoveryOwner = sorting.inventoryAccount().ownerId();
-        }
+        sorting.configureErrorSkip(errorSkipEnabled);
+        sorting.configureAnomalies(anomalies, anomalyTaskId, anomalyTaskName, anomalyRunId,
+                anomalyDimension, anomalyClock);
+        inlineRecoveryOwner = sorting.inventoryAccount().ownerId();
         return sorting;
     }
 
@@ -112,9 +110,16 @@ public final class TaskRunWorkspace {
 
     public synchronized void recordAnomaly(BlockPosition position, String stage, String reason,
             String severity) {
-        if ((!classificationTask && !errorSkipCooldownEnabled) || anomalies == null) return;
+        if ((!classificationTask && !errorSkipEnabled) || anomalies == null) return;
         anomalies.record(anomalyTaskId, anomalyTaskName, anomalyRunId, position, anomalyDimension,
-                stage, reason, anomalyClock.instant(), severity, errorSkipCooldownEnabled);
+                stage, reason, anomalyClock.instant(), severity, errorSkipEnabled);
+    }
+
+    public synchronized void recordLostShulker(BlockPosition position, String reason) {
+        if (anomalies != null) {
+            anomalies.record(anomalyTaskId, anomalyTaskName, anomalyRunId, position, anomalyDimension,
+                    "潜影盒回收", reason, anomalyClock.instant(), "DANGER");
+        }
     }
 
     public synchronized void endClassificationDelivery() {

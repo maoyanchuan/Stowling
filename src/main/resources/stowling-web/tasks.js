@@ -57,7 +57,6 @@
         moveExperimentsToggle: document.querySelector("#move-experiments-toggle"),
         moveExperimentsBody: document.querySelector("#move-experiments-body"),
         moveExperimentsSummary: document.querySelector("#move-experiments-summary"),
-        moveErrorSkipCooldown: document.querySelector("#move-error-skip-cooldown"),
         moveMessage: document.querySelector("#move-task-message"),
         moveResourcesMessage: document.querySelector("#move-resources-message"),
         newMove: document.querySelector("#new-move-task"),
@@ -78,6 +77,8 @@
         runDetails: document.querySelector("#task-run-details")
     };
 
+    const errorSettings = window.StowlingSettings.taskErrorSettings(
+        document.querySelector("#move-error-skip"), document.querySelector("#move-failure-cooldown"));
     const moveRows = new Map();
     const moveSelect = window.StowlingTaskSelect?.create(elements.moveForm);
     const moveSave = Autosave.create(elements.moveForm, saveMoveTask,
@@ -303,7 +304,7 @@
     function syncMoveForm() {
         const draft = state.moveDraft;
         elements.movePriority.value = draft.priority;
-        elements.moveErrorSkipCooldown.checked = draft.errorSkipCooldownEnabled === true;
+        errorSettings.load(draft.id, draft);
         renderMoveCoordinates();
         updateMoveTarget();
         updateMoveControls();
@@ -317,7 +318,7 @@
             ...state.moveDraft,
             priority: elements.movePriority.value,
             coordinateId: elements.moveCoordinate.value,
-            errorSkipCooldownEnabled: elements.moveErrorSkipCooldown.checked
+            ...errorSettings.read()
         };
     }
 
@@ -360,11 +361,10 @@
             `${moveExpExpanded ? "收起" : "展开"}实验性设置`);
         elements.moveExperimentsBody.inert = !moveExpExpanded;
         void window.StowlingSettings.reveal(elements.moveExperimentsBody, moveExpExpanded);
-        const moveCooldownEnabled = elements.moveErrorSkipCooldown.checked;
-        elements.moveExperimentsSummary.textContent = moveCooldownEnabled
-            ? "已开启 1 项" : "未启用实验性设置";
-        elements.moveExperimentsToggle.title = moveCooldownEnabled
-            ? "报错跳过本次与阶梯冷却（task-error-skip-cooldown）" : "";
+        const labels = window.StowlingSettings.taskErrorLabels(errorSettings.read());
+        elements.moveExperimentsSummary.textContent = labels.length
+            ? `已开启 ${labels.length} 项` : "未启用实验性设置";
+        elements.moveExperimentsToggle.title = labels.join("、");
         for (const [id, row] of moveRows) {
             const unsaved = state.moveDraft.id === id && state.moveDirty;
             const selected = state.moveDraft.id === id;
@@ -385,11 +385,10 @@
                 ? (pending ? "正在开始任务" : "正在关闭任务")
                 : runs.length ? runStateLabel(runs[0].state) : "未运行";
             if (unsaved) row.status.textContent += " · 未保存修改";
-            const cooldownActive = selected
-                ? moveCooldownEnabled : Boolean(task?.errorSkipCooldownEnabled);
-            row.experimentStatus.textContent = cooldownActive
-                ? "已启用实验性设置：报错跳过本次与阶梯冷却（task-error-skip-cooldown）" : "";
-            row.experimentStatus.hidden = !cooldownActive;
+            const active = selected ? labels : window.StowlingSettings.taskErrorLabels(task);
+            row.experimentStatus.textContent = active.length
+                ? "已启用实验性设置：" + active.join("、") : "";
+            row.experimentStatus.hidden = !active.length;
         }
         elements.moveCoordinate.disabled = state.moveDraft.source !== "saved"
             || state.coordinates.length === 0;

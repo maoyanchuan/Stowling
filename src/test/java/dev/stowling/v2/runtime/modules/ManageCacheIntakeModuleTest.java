@@ -82,7 +82,7 @@ class ManageCacheIntakeModuleTest {
     }
 
     @Test
-    void inlineLostBoxUsesTheOuterExperimentAndHandsBackOtherCargoBeforeSkipping() {
+    void inlineLostBoxAlwaysUsesItsRecoveryOwnerAndHandsBackOtherCargoBeforeSkipping() {
         for (boolean enabled : List.of(false, true)) {
             var scenario = new Scenario(100, true);
             var log = new TaskAnomalyLog();
@@ -90,34 +90,32 @@ class ManageCacheIntakeModuleTest {
             UUID runId = scenario.workspace.inventoryAccount().ownerId();
             scenario.workspace.configureAnomalies(log, taskId, "Pickup", runId, "overworld",
                     java.time.Clock.systemUTC());
-            scenario.workspace.configureErrorSkipCooldown(enabled);
+            scenario.workspace.configureErrorSkip(enabled);
             var module = scenario.startBoxRecovery();
             UUID child = scenario.sorting.inventoryAccount().ownerId();
             assertNotEquals(runId, child);
-            assertEquals(enabled ? child : runId, scenario.workspace.currentRecoveryOwner());
-            assertEquals(enabled, scenario.sorting.errorSkipCooldownEnabled());
+            assertEquals(child, scenario.workspace.currentRecoveryOwner());
+            assertEquals(enabled, scenario.sorting.errorSkipEnabled());
 
             scenario.sorting.inventoryAccount().recordWithdrawn(STONE, 3);
-            scenario.sorting.recordAnomaly(CACHE.position(), "回收", "丢盒", "DANGER");
-            scenario.recoveryResult = enabled ? TaskModuleResult.skipped("丢盒") : TaskModuleResult.failed("回收超时");
+            scenario.sorting.recordLostShulker(CACHE.position(), "丢盒");
+            scenario.recoveryResult = TaskModuleResult.skipped("丢盒");
             assertEquals(scenario.recoveryResult.state(), module.tick().state());
             assertEquals(Map.of(BOX, 1, STONE, 3), scenario.workspace.managedItems());
             assertTrue(scenario.sorting.managedItems().isEmpty());
             assertEquals(List.of(child, runId), scenario.adoption);
             assertEquals(runId, scenario.workspace.currentRecoveryOwner());
-            assertEquals(enabled ? 1 : 0, log.list().size());
-            if (enabled) {
-                assertEquals(taskId, log.list().getFirst().taskId());
-                assertEquals(runId, log.list().getFirst().runId());
-                assertEquals("DANGER", log.list().getFirst().severity());
-            }
+            assertEquals(1, log.list().size());
+            assertEquals(taskId, log.list().getFirst().taskId());
+            assertEquals(runId, log.list().getFirst().runId());
+            assertEquals("DANGER", log.list().getFirst().severity());
         }
     }
 
     @Test
     void cancellingAnInflightInlineRecoveryReturnsItsOwnerAndTemporaryResources() {
         var scenario = new Scenario(100, true);
-        scenario.workspace.configureErrorSkipCooldown(true);
+        scenario.workspace.configureErrorSkip(true);
         var module = scenario.startBoxRecovery();
         UUID child = scenario.workspace.currentRecoveryOwner();
         UUID parent = scenario.workspace.inventoryAccount().ownerId();

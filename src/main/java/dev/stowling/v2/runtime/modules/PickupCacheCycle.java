@@ -62,7 +62,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
                     .orElse(null);
             if (target == null) {
                 if (allCachesFull()) return failFullCaches();
-                return finish(context.workspace().errorSkipCooldownEnabled()
+                return finish(context.workspace().errorSkipEnabled()
                         ? "缓存容量不足或容器不可用，已停止拾取，准备收尾"
                         : "缓存容量不足或容器不可用，未存物品保留在背包，已停止继续拾取", true);
             }
@@ -110,7 +110,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
     }
 
     private TaskModuleResult failFullCaches() {
-        return finish(context.workspace().errorSkipCooldownEnabled()
+        return finish(context.workspace().errorSkipEnabled()
                 ? "所有缓存均已满，已停止拾取，准备收尾"
                 : "所有缓存均已满，已停止继续拾取；未存物品保留在背包", true);
     }
@@ -154,7 +154,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
             target = null;
         }
         if (result.state() == ContainerTransferState.FAILED) {
-            return finish(result.message() + (context.workspace().errorSkipCooldownEnabled()
+            return finish(result.message() + (context.workspace().errorSkipEnabled()
                     ? "；已停止拾取，准备收尾" : "；已停止继续拾取，余物保留在背包"), true);
         }
         return TaskModuleResult.running("本批存入已确认，继续核对新增拾取与剩余未锁定物品");
@@ -164,7 +164,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
         context.navigation().cancel();
         context.containerTransfers().finishPickupCacheDeposit();
         if (failed) {
-            if (!context.workspace().errorSkipCooldownEnabled()) {
+            if (!context.workspace().errorSkipEnabled()) {
                 context.workspace().retainPickupCargoOnFailure();
             } else if (allCachesFull()) {
                 context.workspace().recordFullPickupCaches(fullCaches);

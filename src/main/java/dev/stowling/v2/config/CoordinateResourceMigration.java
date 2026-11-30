@@ -33,7 +33,7 @@ public final class CoordinateResourceMigration {
                 task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
                 steps(task.steps(), points), task.interruptionMode(), task.interruptionTaskRef(),
                 task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
-                task.cleanupPolicy(), task.autoEatOptions(), task.errorSkipCooldownEnabled()))
+                task.cleanupPolicy(), task.autoEatOptions(), task.errorSkipEnabled(), task.failureCooldownEnabled()))
                 .toList();
         var migrated = new StorageAutomationSettings(settings.cleanupEnabled(), List.of(),
                 List.of(), null, temporary.stream().distinct().toList(),

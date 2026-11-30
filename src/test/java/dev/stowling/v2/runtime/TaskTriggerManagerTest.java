@@ -93,7 +93,7 @@ class TaskTriggerManagerTest {
         var task = task(UUID.randomUUID());
         var host = new FakeHost();
         host.online = true;
-        host.experiment = true;
+        host.cooldownEnabled = true;
         var clock = new MutableClock("2026-11-21T19:59:59Z");
         var schedule = new TaskSchedule(TaskSchedule.Mode.DAILY, "04:00", "Asia/Shanghai", null, null);
         var trigger = TaskTriggerDefinition.scheduled(UUID.randomUUID(), "Daily", task.id(), schedule);
@@ -125,7 +125,7 @@ class TaskTriggerManagerTest {
     void cacheEventsDuringFailureCooldownDispatchOnceAfterExpiryWithoutAnotherUpdate() {
         var task = task(UUID.randomUUID());
         var host = new FakeHost();
-        host.experiment = true;
+        host.cooldownEnabled = true;
         host.cooldown = new TaskFailureCooldownSnapshot(task.id(), task.name(), 1, 60, 52,
                 Instant.now().plusSeconds(52), "failed");
         UUID region = UUID.randomUUID();
@@ -391,7 +391,7 @@ class TaskTriggerManagerTest {
         manager.tick();
         assertEquals(TaskTriggerState.ERROR, manager.snapshots().getFirst().state());
         assertEquals(0, host.errors.size());
-        host.experiment = true;
+        host.skipEnabled = true;
         manager.tick();
         manager.tick();
         assertEquals(TaskTriggerState.IDLE, manager.snapshots().getFirst().state());
@@ -403,13 +403,15 @@ class TaskTriggerManagerTest {
         assertEquals(0, host.errors.size());
         food.status = new FoodStatus(true, 15, 0);
         host.protectedFood = "minecraft:bread";
+        host.skipEnabled = false;
+        host.cooldownEnabled = true;
         host.cooldown = new TaskFailureCooldownSnapshot(task.id(), task.name(), 2, 180, 45,
                 Instant.now().plusSeconds(45), "failed");
         manager.tick();
         assertEquals(TaskTriggerState.COOLDOWN, manager.snapshots().getFirst().state());
         assertTrue(manager.snapshots().getFirst().message().contains("剩余 45 秒，连续失败 2 次"));
         assertEquals(0, host.startCount);
-        host.experiment = false;
+        host.cooldownEnabled = false;
         manager.tick();
         assertEquals(1, host.startCount);
     }
@@ -422,7 +424,7 @@ class TaskTriggerManagerTest {
         var trigger = TaskTriggerDefinition.droppedItems(UUID.randomUUID(), "Drops", task.id(),
                 TaskPriority.NORMAL, 1, 0, point.id(), null);
         var host = new FakeHost();
-        host.experiment = true;
+        host.skipEnabled = true;
         var navigation = new NoopNavigation();
         navigation.inDimension = false;
         var manager = new TaskTriggerManager(new FakeDroppedItems(), new FakeFood(20), navigation, host);
@@ -557,13 +559,19 @@ class TaskTriggerManagerTest {
     }
 
     private static final class FakeHost implements TaskTriggerManager.Host {
-        private boolean experiment;
+        private boolean skipEnabled;
+        private boolean cooldownEnabled;
         private TaskFailureCooldownSnapshot cooldown;
         private final List<String> errors = new java.util.ArrayList<>();
 
         @Override
-        public boolean errorSkipCooldownEnabled(UUID taskId) {
-            return experiment;
+        public boolean failureCooldownEnabled(UUID taskId) {
+            return cooldownEnabled;
+        }
+
+        @Override
+        public boolean errorSkipEnabled(UUID taskId) {
+            return skipEnabled;
         }
 
         @Override

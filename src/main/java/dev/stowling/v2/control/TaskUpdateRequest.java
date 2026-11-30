@@ -21,7 +21,8 @@ public record TaskUpdateRequest(
         UUID folderId,
         TaskCleanupPolicy cleanupPolicy,
         TaskSchedule schedule,
-        boolean errorSkipCooldownEnabled
+        boolean errorSkipEnabled,
+        boolean failureCooldownEnabled
 ) {
     public TaskUpdateRequest(String revision, String name, TaskPriority priority,
             boolean repeatWhenIdle, List<TaskStepRequest> steps,
@@ -30,7 +31,7 @@ public record TaskUpdateRequest(
             TaskCleanupPolicy cleanupPolicy, TaskSchedule schedule) {
         this(revision, name, priority, repeatWhenIdle, steps, interruptionMode,
                 interruptionTaskRef, defaultInterruptionFlow, requeueAfterInterruption, folderId,
-                cleanupPolicy, schedule, false);
+                cleanupPolicy, schedule, false, false);
     }
 
     public TaskUpdateRequest(String revision, String name, TaskPriority priority,
@@ -40,7 +41,7 @@ public record TaskUpdateRequest(
             TaskCleanupPolicy cleanupPolicy) {
         this(revision, name, priority, repeatWhenIdle, steps, interruptionMode,
                 interruptionTaskRef, defaultInterruptionFlow, requeueAfterInterruption, folderId,
-                cleanupPolicy, null, false);
+                cleanupPolicy, null, false, false);
     }
 
     public TaskUpdateRequest(

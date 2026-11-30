@@ -41,6 +41,42 @@ class ConfigStoreTest {
     Path directory;
 
     @Test
+    void oldTaskLocalErrorSwitchMigratesBothValuesAndPreservesExplicitChoices() throws Exception {
+        for (boolean previous : List.of(false, true)) {
+            var json = new Gson().toJsonTree(overflowPackingConfiguration(true, false)).getAsJsonObject();
+            var definition = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
+            definition.remove("errorSkipEnabled");
+            definition.remove("failureCooldownEnabled");
+            definition.addProperty("errorSkipCooldownEnabled", previous);
+            UUID moveId = UUID.randomUUID();
+            var point = json.getAsJsonArray("coordinates").get(0).getAsJsonObject().get("id").getAsString();
+            var move = new Gson().toJsonTree(new TaskDefinition(moveId, "Move", List.of(
+                    TaskStep.action(UUID.randomUUID(), "MOVE_TO_COORDINATE",
+                            Map.of("targetRef", "coordinate:" + point))))).getAsJsonObject();
+            move.remove("errorSkipEnabled");
+            move.remove("failureCooldownEnabled");
+            move.addProperty("errorSkipCooldownEnabled", previous);
+            json.getAsJsonArray("tasks").add(move);
+            var path = directory.resolve("task-errors.json");
+            var store = new ConfigStore(path);
+            for (boolean explicit : List.of(false, true)) {
+                if (explicit) definition.addProperty("failureCooldownEnabled", !previous);
+                Files.writeString(path, json.toString());
+                var loaded = store.read();
+                var task = loaded.config().autoClassifyTasks().getFirst();
+                var restoredMove = loaded.config().tasks().stream().filter(t -> t.id().equals(moveId))
+                        .findFirst().orElseThrow();
+                assertEquals(previous, restoredMove.errorSkipEnabled());
+                assertEquals(previous, restoredMove.failureCooldownEnabled());
+                assertEquals(previous, task.errorSkipEnabled());
+                assertEquals(explicit ? !previous : previous, task.failureCooldownEnabled());
+                store.save(loaded.revision(), loaded.config());
+                assertFalse(Files.readString(path).contains("errorSkipCooldownEnabled"));
+            }
+        }
+    }
+
+    @Test
     void retiredClassificationSwitchesMigrateToOneBaseline() throws Exception {
         var json = new Gson().toJsonTree(overflowPackingConfiguration(true, false))
                 .getAsJsonObject();

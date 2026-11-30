@@ -51,7 +51,8 @@ def console(request):
                     "defaultInterruptionFlow": False,
                     "requeueAfterInterruption": False,
                     "folderId": None,
-                    "errorSkipCooldownEnabled": False,
+                    "errorSkipEnabled": False,
+                    "failureCooldownEnabled": False,
                     "steps": [{
                         "id": "22222222-2222-2222-2222-222222222201",
                         "kind": "ACTION",
@@ -71,7 +72,8 @@ def console(request):
                     "defaultInterruptionFlow": False,
                     "requeueAfterInterruption": False,
                     "folderId": None,
-                    "errorSkipCooldownEnabled": False,
+                    "errorSkipEnabled": False,
+                    "failureCooldownEnabled": False,
                     "steps": [{
                         "id": "33333333-3333-3333-3333-333333333301",
                         "kind": "ACTION",
@@ -91,7 +93,8 @@ def console(request):
                     "defaultInterruptionFlow": False,
                     "requeueAfterInterruption": False,
                     "folderId": None,
-                    "errorSkipCooldownEnabled": False,
+                    "errorSkipEnabled": False,
+                    "failureCooldownEnabled": False,
                     "steps": [{
                         "id": "77777777-7777-7777-7777-777777777701",
                         "kind": "ACTION",
@@ -117,7 +120,8 @@ def console(request):
                     "defaultInterruptionFlow": False,
                     "requeueAfterInterruption": False,
                     "folderId": None,
-                    "errorSkipCooldownEnabled": False,
+                    "errorSkipEnabled": False,
+                    "failureCooldownEnabled": False,
                     "steps": [{
                         "id": "88888888-8888-8888-8888-888888888801",
                         "kind": "ACTION",
@@ -145,7 +149,8 @@ def console(request):
                         "autoRefill": False,
                         "refillCount": 64,
                         "preferInventory": True,
-                        "errorSkipCooldownEnabled": False,
+                        "errorSkipEnabled": False,
+                        "failureCooldownEnabled": False,
                     },
                 }
             ],
@@ -176,7 +181,8 @@ def console(request):
                     "remainderPolicy": {"unclassifiableEnabled": False, "overflowEnabled": False,
                                         "overflowPackingEnabled": False},
                     "robotWarehouseMixedBoxes": True,
-                    "errorSkipCooldownEnabled": False,
+                    "errorSkipEnabled": False,
+                    "failureCooldownEnabled": False,
                 },
                 {
                     "id": pickup_id,
@@ -204,7 +210,8 @@ def console(request):
                     "remainderPolicy": {"unclassifiableEnabled": False, "overflowEnabled": False,
                                         "overflowPackingEnabled": False},
                     "robotWarehouseMixedBoxes": True,
-                    "errorSkipCooldownEnabled": False,
+                    "errorSkipEnabled": False,
+                    "failureCooldownEnabled": False,
                 },
             ],
         }
@@ -247,11 +254,12 @@ def console(request):
             elif path.startswith("/v1/auto-classify-tasks/") and method == "PUT":
                 task_id = path.split("/")[-1]
                 body = route.request.post_data_json
-                writes.append((method, path, body["errorSkipCooldownEnabled"]))
+                writes.append((method, path, body["errorSkipEnabled"], body["failureCooldownEnabled"]))
                 state["revision"] = str(int(state["revision"]) + 1)
                 for item in state["autoClassify"]:
                     if item["id"] == task_id:
-                        item["errorSkipCooldownEnabled"] = bool(body["errorSkipCooldownEnabled"])
+                        item["errorSkipEnabled"] = bool(body["errorSkipEnabled"])
+                        item["failureCooldownEnabled"] = bool(body["failureCooldownEnabled"])
                         route.fulfill(json={"revision": state["revision"], "item": item})
                         return
             elif path == "/v1/tasks":
@@ -260,11 +268,12 @@ def console(request):
             elif path.startswith("/v1/tasks/") and method == "PUT":
                 task_id = path.split("/")[-1]
                 body = route.request.post_data_json
-                writes.append((method, path, body["errorSkipCooldownEnabled"]))
+                writes.append((method, path, body["errorSkipEnabled"], body["failureCooldownEnabled"]))
                 state["revision"] = str(int(state["revision"]) + 1)
                 for task in state["tasks"]:
                     if task["id"] == task_id:
-                        task["errorSkipCooldownEnabled"] = bool(body["errorSkipCooldownEnabled"])
+                        task["errorSkipEnabled"] = bool(body["errorSkipEnabled"])
+                        task["failureCooldownEnabled"] = bool(body["failureCooldownEnabled"])
                 route.fulfill(json={"revision": state["revision"], "taskId": task_id,
                                     "tasks": state["tasks"], "schedules": {}, "enabledSchedules": []})
             elif path == "/v1/auto-eat-tasks":
@@ -272,11 +281,12 @@ def console(request):
             elif path.startswith("/v1/auto-eat-tasks/") and method == "PUT":
                 task_id = path.split("/")[-1]
                 body = route.request.post_data_json
-                writes.append((method, path, body["errorSkipCooldownEnabled"]))
+                writes.append((method, path, body["errorSkipEnabled"], body["failureCooldownEnabled"]))
                 state["revision"] = str(int(state["revision"]) + 1)
                 for item in state["autoEat"]:
                     if item["id"] == task_id:
-                        item["settings"]["errorSkipCooldownEnabled"] = bool(body["errorSkipCooldownEnabled"])
+                        item["settings"]["errorSkipEnabled"] = bool(body["errorSkipEnabled"])
+                        item["settings"]["failureCooldownEnabled"] = bool(body["failureCooldownEnabled"])
                 route.fulfill(json={"revision": state["revision"], "taskId": task_id,
                                     "items": state["autoEat"]})
             elif path == "/v1/task-anomalies" or path.startswith("/v1/task-cooldowns"):
@@ -305,6 +315,11 @@ def assert_experiment_row_matches_template(page, toggle_selector: str, title_sel
                                            active_locator) -> None:
     metrics = page.evaluate("""({toggleSelector, titleSelector, rowSelector, switchSelector}) => {
         const rootText = getComputedStyle(document.body).color;
+        const muted = document.createElement("span");
+        muted.style.color = "var(--muted)";
+        document.body.append(muted);
+        const mutedColor = getComputedStyle(muted).color;
+        muted.remove();
         const toggleTitle = document.querySelector(titleSelector);
         const toggleSummary = document.querySelector(toggleSelector + ' small, '
             + toggleSelector + ' .settings-description');
@@ -315,7 +330,7 @@ def assert_experiment_row_matches_template(page, toggle_selector: str, title_sel
         const sw = document.querySelector(switchSelector);
         const swBox = sw.getBoundingClientRect();
         return {
-            rootText,
+            rootText, mutedColor,
             toggleTitleSize: getComputedStyle(toggleTitle).fontSize,
             toggleTitleWeight: getComputedStyle(toggleTitle).fontWeight,
             toggleTitleColor: getComputedStyle(toggleTitle).color,
@@ -325,6 +340,7 @@ def assert_experiment_row_matches_template(page, toggle_selector: str, title_sel
             rowTitleColor: getComputedStyle(rowTitle).color,
             badgeSize: getComputedStyle(badge).fontSize,
             badgeWeight: getComputedStyle(badge).fontWeight,
+            descColor: getComputedStyle(desc).color,
             descSize: getComputedStyle(desc).fontSize,
             descWeight: getComputedStyle(desc).fontWeight,
             switchWidth: Math.round(swBox.width),
@@ -345,16 +361,18 @@ def assert_experiment_row_matches_template(page, toggle_selector: str, title_sel
     assert metrics["rowTitleColor"] == metrics["rootText"]
     assert metrics["badgeSize"] == "12px"
     assert metrics["badgeWeight"] == "400"
+    assert metrics["descColor"] == metrics["mutedColor"]
     assert metrics["descSize"] == "14px"
     assert metrics["descWeight"] == "400"
     assert metrics["switchWidth"] == 56
     assert metrics["switchHeight"] == 32
     if active_locator is not None:
         active_style = active_locator.evaluate("""el => ({
+            color: getComputedStyle(el).color,
             fontSize: getComputedStyle(el).fontSize,
             fontWeight: getComputedStyle(el).fontWeight,
         })""")
-        assert active_style == {"fontSize": "12px", "fontWeight": "400"}
+        assert active_style == {"fontSize": "12px", "fontWeight": "400", "color": metrics["mutedColor"]}
 
 
 def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
@@ -371,7 +389,7 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
 
     menu = page.locator("#move-experiments-settings")
     toggle_btn = page.locator("#move-experiments-toggle")
-    switch = page.locator("#move-error-skip-cooldown")
+    switch = page.locator("#move-error-skip")
     expect(menu).to_be_hidden()
     assert menu.evaluate("el => el.hidden && el.inert")
 
@@ -388,20 +406,37 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
 
     switch.check()
     expect(card_a.locator(".task-experiment-active")).to_be_visible()
-    expect(card_a.locator(".task-experiment-active")).to_contain_text("task-error-skip-cooldown")
+    expect(card_a.locator(".task-experiment-active")).to_contain_text("task-error-skip")
     expect(card_b.locator(".task-experiment-active")).to_be_hidden()
     expect(card_eat.locator(".task-experiment-active")).to_be_hidden()
     assert_experiment_row_matches_template(
         page, "#move-experiments-toggle", "#move-experiments-title",
-        "#move-error-skip-cooldown-row", "#move-error-skip-cooldown",
+        "#move-error-skip-row", "#move-error-skip",
         card_a.locator(".task-experiment-active"),
     )
 
     # Wait for autosave PUT on move_a only.
     page.wait_for_function("() => document.querySelector('#move-task-message').textContent.includes('已自动保存')")
-    assert ("PUT", f"/v1/tasks/{move_a}", True) in writes
-    assert state["tasks"][0]["errorSkipCooldownEnabled"] is True
-    assert state["tasks"][1]["errorSkipCooldownEnabled"] is False
+    assert ("PUT", f"/v1/tasks/{move_a}", True, False) in writes
+    assert state["tasks"][0]["errorSkipEnabled"] is True
+    assert state["tasks"][1]["errorSkipEnabled"] is False
+
+    cooldown = page.locator("#move-failure-cooldown")
+    expect(cooldown).not_to_be_checked()
+    cooldown.focus()
+    cooldown.press("Space")
+    expect(card_a.locator(".task-experiment-active")).to_contain_text("task-failure-cooldown")
+    page.wait_for_function("() => document.querySelector('#move-task-message').textContent.includes('已自动保存')")
+    assert ("PUT", f"/v1/tasks/{move_a}", True, True) in writes
+    switch.uncheck()
+    page.wait_for_function("() => document.querySelector('#move-task-message').textContent.includes('已自动保存')")
+    assert ("PUT", f"/v1/tasks/{move_a}", False, True) in writes
+    expect(card_a.locator(".task-experiment-active")).not_to_contain_text("task-error-skip")
+    assert state["tasks"][1]["failureCooldownEnabled"] is False
+    assert_experiment_row_matches_template(
+        page, "#move-experiments-toggle", "#move-experiments-title",
+        "#move-failure-cooldown-row", "#move-failure-cooldown", card_a.locator(".task-experiment-active"),
+    )
 
     # Active indicator stays visible on card A when collapsed and experimental mode is OFF.
     toggle_btn.click()
@@ -412,10 +447,25 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
     expect(card_a.locator(".task-experiment-active")).to_be_visible()
     expect(card_b.locator(".task-experiment-active")).to_be_hidden()
 
+    cooldown.evaluate("control => control.focus()")
+    expect(cooldown).not_to_be_focused()
+
     # Reload preserves per-task state.
     page.reload()
     expect(page.locator(f'#move-task-list article[data-task-id="{move_a}"] .task-experiment-active')).to_be_visible()
     expect(page.locator(f'#move-task-list article[data-task-id="{move_b}"] .task-experiment-active')).to_be_hidden()
+
+    mode.check()
+    card_a.locator(".pickup-task-expand").click()
+    toggle_btn.click()
+    expect(switch).not_to_be_checked()
+    expect(cooldown).to_be_checked()
+    previous_input = cooldown.element_handle()
+    card_b.locator(".pickup-task-expand").click()
+    toggle_btn.click()
+    expect(switch).not_to_be_checked()
+    expect(cooldown).not_to_be_checked()
+    assert previous_input.evaluate("node => !node.isConnected")
 
     # Auto-eat card also has its own bottom experimental submenu with template typography.
     mode.check()
@@ -423,14 +473,14 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
     eat_menu = page.locator("#auto-eat-experiments-settings")
     expect(eat_menu).to_be_visible()
     page.locator("#auto-eat-experiments-toggle").click()
-    page.locator("#auto-eat-error-skip-cooldown").check()
+    page.locator("#auto-eat-error-skip").check()
     page.wait_for_function("() => document.querySelector('#auto-eat-message').textContent.includes('已自动保存')")
-    assert ("PUT", f"/v1/auto-eat-tasks/{eat_id}", True) in writes
+    assert ("PUT", f"/v1/auto-eat-tasks/{eat_id}", True, False) in writes
     expect(card_eat.locator(".task-experiment-active")).to_be_visible()
-    expect(card_eat.locator(".task-experiment-active")).to_contain_text("task-error-skip-cooldown")
+    expect(card_eat.locator(".task-experiment-active")).to_contain_text("task-error-skip")
     assert_experiment_row_matches_template(
         page, "#auto-eat-experiments-toggle", "#auto-eat-experiments-title",
-        "#auto-eat-error-skip-cooldown-row", "#auto-eat-error-skip-cooldown",
+        "#auto-eat-error-skip-row", "#auto-eat-error-skip",
         card_eat.locator(".task-experiment-active"),
     )
 
@@ -439,18 +489,18 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
     card_classify.locator(".pickup-task-expand").click()
     expect(page.locator("#auto-experiments-settings")).to_be_visible()
     page.locator("#auto-experiments-toggle").click()
-    page.locator("#auto-error-skip-cooldown").check()
+    page.locator("#auto-error-skip").check()
     page.wait_for_function("() => document.querySelector('#auto-task-message').textContent.includes('已自动保存')")
-    assert ("PUT", f"/v1/auto-classify-tasks/{classify_id}", True) in writes
+    assert ("PUT", f"/v1/auto-classify-tasks/{classify_id}", True, False) in writes
     expect(card_classify.locator(".task-experiment-active")).to_be_visible()
-    expect(card_classify.locator(".task-experiment-active")).to_contain_text("task-error-skip-cooldown")
+    expect(card_classify.locator(".task-experiment-active")).to_contain_text("task-error-skip")
     assert_experiment_row_matches_template(
         page, "#auto-experiments-toggle", "#auto-experiments-title",
-        "#auto-error-skip-cooldown-row", "#auto-error-skip-cooldown",
+        "#auto-error-skip-row", "#auto-error-skip",
         card_classify.locator(".task-experiment-active"),
     )
 
-    # Pickup card keeps both error-skip-cooldown and packing cache aligned with template typography.
+    # Pickup card keeps both error-skip and packing cache aligned with template typography.
     card_pickup = page.locator(f'#auto-task-list article[data-task-id="{pickup_id}"]')
     card_pickup.locator(".pickup-task-expand").click()
     page.locator("#auto-experiments-toggle").click()
@@ -474,12 +524,12 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
     card_refresh = page.locator("#refresh-cache-list article").first
     card_refresh.locator(".pickup-task-expand").click()
     page.locator("#refresh-experiments-toggle").click()
-    page.locator("#refresh-error-skip-cooldown").check()
+    page.locator("#refresh-error-skip").check()
     page.wait_for_function("() => document.querySelector('#refresh-cache-message').textContent.includes('已自动保存')")
-    assert ("PUT", f"/v1/tasks/{refresh_id}", True) in writes
+    assert ("PUT", f"/v1/tasks/{refresh_id}", True, False) in writes
     assert_experiment_row_matches_template(
         page, "#refresh-experiments-toggle", "#refresh-experiments-title",
-        "#refresh-error-skip-cooldown-row", "#refresh-error-skip-cooldown",
+        "#refresh-error-skip-row", "#refresh-error-skip",
         card_refresh.locator(".task-experiment-active"),
     )
 
@@ -487,12 +537,12 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
     card_material = page.locator("#material-task-list article").first
     card_material.locator(".move-task-summary").click()
     page.locator("#material-experiments-toggle").click()
-    page.locator("#material-error-skip-cooldown").check()
+    page.locator("#material-error-skip").check()
     page.wait_for_function("() => document.querySelector('#material-save-status').textContent.includes('已自动保存')")
-    assert ("PUT", f"/v1/tasks/{material_id}", True) in writes
+    assert ("PUT", f"/v1/tasks/{material_id}", True, False) in writes
     assert_experiment_row_matches_template(
         page, "#material-experiments-toggle", "#material-experiments-title",
-        "#material-error-skip-cooldown-row", "#material-error-skip-cooldown",
+        "#material-error-skip-row", "#material-error-skip",
         card_material.locator(".task-experiment-active"),
     )
 

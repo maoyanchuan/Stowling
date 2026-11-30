@@ -90,11 +90,12 @@
         experimentsHeader: document.querySelector("#auto-experiments-toggle"),
         experimentsBody: document.querySelector("#auto-experiments-body"),
         experimentsSummary: document.querySelector("#auto-experiments-summary"),
-        errorSkipCooldown: document.querySelector("#auto-error-skip-cooldown"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
         warehouseBody: document.querySelector("#robot-warehouse-body")
     };
+    const errorSettings = window.StowlingSettings.taskErrorSettings(
+        document.querySelector("#auto-error-skip"), document.querySelector("#auto-failure-cooldown"));
     const rows = new Map();
     for (const content of elements.form.querySelectorAll(
         ".auto-phase-body:not(#auto-collect-body), .settings-detail")) {
@@ -261,7 +262,7 @@
             draft.overflowDestinationRef, "请选择机器人仓库区域");
         Picker.group(elements.warehouse, undefined, "regions", false);
         elements.warehouseMixed.checked = draft.robotWarehouseMixedBoxes;
-        elements.errorSkipCooldown.checked = draft.errorSkipCooldownEnabled === true;
+        errorSettings.load(draft.id, draft);
         const available = [...state.regularTasks, ...state.items]
             .filter(task => task.id !== draft.id)
             .map(task => ({id: "task:" + task.id, name: task.name}));
@@ -318,7 +319,7 @@
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
             overflowDestinationRef: elements.warehouse.value,
             robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
-            errorSkipCooldownEnabled: elements.errorSkipCooldown.checked,
+            ...errorSettings.read(),
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
@@ -544,15 +545,11 @@
                     : selected && state.dirty ? "未保存修改" : "已保存";
             const packingActive = !classification && (selected
                 ? elements.cacheEnabled.checked : Boolean(item.cachePolicy?.enabled));
-            const cooldownActive = selected
-                ? elements.errorSkipCooldown.checked : item.errorSkipCooldownEnabled === true;
             const activeLabels = [];
             if (packingActive) {
                 activeLabels.push("打包缓存（cachePolicy.enabled）");
             }
-            if (cooldownActive) {
-                activeLabels.push("报错跳过本次与阶梯冷却（task-error-skip-cooldown）");
-            }
+            activeLabels.push(...window.StowlingSettings.taskErrorLabels(selected ? errorSettings.read() : item));
             row.experimentStatus.textContent = activeLabels.length
                 ? "已启用实验性设置：" + activeLabels.join("、") : "";
             row.experimentStatus.hidden = !activeLabels.length;
@@ -601,9 +598,7 @@
         if (!classification && elements.cacheEnabled.checked) {
             activeExperiments.push("打包缓存（cachePolicy.enabled）");
         }
-        if (elements.errorSkipCooldown.checked) {
-            activeExperiments.push("报错跳过本次与阶梯冷却（task-error-skip-cooldown）");
-        }
+        activeExperiments.push(...window.StowlingSettings.taskErrorLabels(errorSettings.read()));
         elements.experimentsSummary.textContent = activeExperiments.length
             ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";
         elements.experimentsHeader.title = activeExperiments.join("；");

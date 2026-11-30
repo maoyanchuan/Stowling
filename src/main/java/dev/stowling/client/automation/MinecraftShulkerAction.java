@@ -71,7 +71,6 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         boolean broken;
         boolean dropLost;
         int inventoryBefore;
-        BlockPosition dropPosition;
         int dropEntityId = -1;
         ItemStack offhandBefore = ItemStack.EMPTY;
         String localPickupKey;
@@ -333,7 +332,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                     return fail("背包没有空位回收潜影盒，尚未开始挖掘");
                 }
                 if (!resource.receipt.begun()) {
-                    RecoveryInventory inventory = recoveryInventory();
+                    RecoveryInventory inventory = RecoveryInventory.read(minecraft);
                     inventory.begin(resource, nearbyDrops(minecraft, resource).stream()
                             .map(ItemEntity::getUUID).collect(java.util.stream.Collectors.toSet()));
                 }
@@ -355,7 +354,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                 return waitFor("正在挖掘本次登记的潜影盒");
             }
         }
-        RecoveryInventory inventory = recoveryInventory();
+        RecoveryInventory inventory = RecoveryInventory.read(minecraft);
         String acquired = inventory.acquiredKey(resource);
         if (acquired != null) {
             missingDropTicks = 0;
@@ -375,26 +374,16 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             return fail("缺少潜影盒挖掘前的回收快照，已保留收尾记录");
         }
         if (resource.localPickupKey != null) return waitFor("已收到本机拾取回执，等待背包同步");
-        boolean skipMissing = context.workspace().errorSkipCooldownEnabled();
-        if (!skipMissing && !hasRecoveryCapacity(minecraft, resource.expected)) {
+        ItemEntity drop = findRecoveryDrop(minecraft, resource);
+        if (drop == null) return waitForMissingDrop();
+        observeMissingDrop(true);
+        if (!hasRecoveryCapacity(minecraft, resource.expected)) {
             return fail("背包没有空位拾取已挖掉的潜影盒，请腾出一格后重试收尾");
         }
-        ItemEntity drop = findRecoveryDrop(minecraft, resource, skipMissing);
-        if (skipMissing) {
-            if (drop == null) return waitForMissingDrop();
-            observeMissingDrop(true);
-            if (!hasRecoveryCapacity(minecraft, resource.expected)) {
-                return fail("背包没有空位拾取已挖掉的潜影盒，请腾出一格后重试收尾");
-            }
-        }
-        if (drop != null) {
-            resource.receipt.trackDrop(drop.getUUID());
-            resource.dropEntityId = drop.getId();
-            resource.dropPosition = new BlockPosition(drop.blockPosition().getX(),
-                    drop.blockPosition().getY(), drop.blockPosition().getZ());
-        }
-        BlockPosition observed = resource.dropPosition == null ? resource.position
-                : resource.dropPosition;
+        resource.receipt.trackDrop(drop.getUUID());
+        resource.dropEntityId = drop.getId();
+        BlockPosition observed = new BlockPosition(drop.blockPosition().getX(),
+                drop.blockPosition().getY(), drop.blockPosition().getZ());
         if (!ContainerRecoveryPathPlan.withinArea(resource.position, observed,
                 minecraft.level.getMinY(), minecraft.level.getMaxY())) {
             return fail("潜影盒掉落物已离开安全回收范围，已停止追踪；放盒点="
@@ -440,16 +429,14 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     }
 
     boolean observeMissingDrop(boolean dropVisible) {
-        if (!context.workspace().errorSkipCooldownEnabled() || !resource.broken
-                || !resource.receipt.begun() || dropVisible) {
+        if (!resource.broken || !resource.receipt.begun() || dropVisible) {
             missingDropTicks = 0;
             return false;
         }
         if (terminal != null) return true;
         if (++missingDropTicks < MISSING_DROP_TICKS) return false;
         resource.dropLost = true;
-        context.workspace().recordAnomaly(resource.position, "潜影盒回收",
-                LOST_DROP_REASON + "，已跳过本次回收", "DANGER");
+        context.workspace().recordLostShulker(resource.position, LOST_DROP_REASON + "，已跳过本次回收");
         context.navigation().cancel();
         terminal = TaskModuleResult.skipped(LOST_DROP_REASON);
         return true;
@@ -490,9 +477,9 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     }
 
     record RecoveryInventory(List<ItemStack> main, ItemStack offhand) {
-        static RecoveryInventory read(Minecraft minecraft, boolean includeOffhand) {
+        static RecoveryInventory read(Minecraft minecraft) {
             return new RecoveryInventory(minecraft.player.getInventory().getNonEquipmentItems(),
-                    includeOffhand ? minecraft.player.getOffhandItem() : ItemStack.EMPTY);
+                    minecraft.player.getOffhandItem());
         }
 
         private Stream<ItemStack> boxes() {
@@ -532,10 +519,6 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         }
     }
 
-    private RecoveryInventory recoveryInventory() {
-        return RecoveryInventory.read(minecraft, context.workspace().errorSkipCooldownEnabled());
-    }
-
     static boolean hasRecoveryCapacity(Minecraft minecraft, ItemStack box) {
         if (minecraft.player == null) return false;
         return minecraft.player.getInventory().getNonEquipmentItems().stream()
@@ -543,26 +526,23 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                         && stack.getCount() < stack.getMaxStackSize());
     }
 
-    static boolean canResumeWithoutSpace(Minecraft minecraft, Resource resource, boolean skipMissing) {
+    static boolean canResumeWithoutSpace(Minecraft minecraft, Resource resource) {
         if (minecraft.player == null || !resource.receipt.begun()) return false;
         return resource.localPickupKey != null
-                || RecoveryInventory.read(minecraft, skipMissing).acquiredKey(resource) != null
-                || skipMissing && resource.broken && findRecoveryDrop(minecraft, resource, true) == null;
+                || RecoveryInventory.read(minecraft).acquiredKey(resource) != null
+                || resource.broken && findRecoveryDrop(minecraft, resource) == null;
     }
 
-    private static ItemEntity findRecoveryDrop(Minecraft minecraft, Resource resource,
-            boolean observeOrigin) {
+    private static ItemEntity findRecoveryDrop(Minecraft minecraft, Resource resource) {
         if (minecraft.level.getEntity(resource.dropEntityId) instanceof ItemEntity tracked
                 && resource.receipt.tracksDrop(tracked.getUUID()) && tracked.isAlive()
                 && !tracked.isRemoved()) return tracked;
         List<ItemEntity> fresh = nearbyDrops(minecraft, resource).stream()
                 .filter(entity -> resource.receipt.acceptsDrop(entity.getUUID())).toList();
-        if (observeOrigin) {
-            var atSite = fresh.stream().filter(entity -> entity.blockPosition().equals(blockPos(resource.position)))
-                    .filter(entity -> MinecraftItemIdentity.sameBoxShell(resource.expected, entity.getItem()))
-                    .toList();
-            if (atSite.size() == 1) return atSite.getFirst();
-        }
+        var atSite = fresh.stream().filter(entity -> entity.blockPosition().equals(blockPos(resource.position)))
+                .filter(entity -> MinecraftItemIdentity.sameBoxShell(resource.expected, entity.getItem()))
+                .toList();
+        if (atSite.size() == 1) return atSite.getFirst();
         return fresh.stream().filter(entity -> MinecraftItemIdentity.sameRecoveredBox(
                 resource.expected, entity.getItem()))
                 .min(Comparator.comparingDouble(entity -> entity.distanceToSqr(
@@ -578,7 +558,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             return false;
         }
         if (!resource.receipt.tracksDrop(pickup.entityId())) {
-            var candidate = findRecoveryDrop(minecraft, resource, true);
+            var candidate = findRecoveryDrop(minecraft, resource);
             if (candidate == null || !candidate.getUUID().equals(pickup.entityId())) return false;
             resource.receipt.trackDrop(pickup.entityId());
         }
@@ -599,8 +579,6 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                     }
                     resource.receipt.trackDrop(entity.getUUID());
                     resource.dropEntityId = entity.getId();
-                    resource.dropPosition = new BlockPosition(entity.blockPosition().getX(),
-                            entity.blockPosition().getY(), entity.blockPosition().getZ());
                     return true;
                 });
     }

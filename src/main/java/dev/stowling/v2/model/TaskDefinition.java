@@ -19,7 +19,8 @@ public record TaskDefinition(
         UUID folderId,
         TaskCleanupPolicy cleanupPolicy,
         AutoEatOptions autoEatOptions,
-        boolean errorSkipCooldownEnabled
+        boolean errorSkipEnabled,
+        boolean failureCooldownEnabled
 ) {
     public TaskDefinition(
             UUID id, String name, TaskPriority priority, boolean repeatWhenIdle,
@@ -30,7 +31,7 @@ public record TaskDefinition(
     ) {
         this(id, name, priority, repeatWhenIdle, steps, interruptionMode, interruptionTaskRef,
                 defaultInterruptionFlow, requeueAfterInterruption, folderId, cleanupPolicy,
-                autoEatOptions, false);
+                autoEatOptions, false, false);
     }
 
     public TaskDefinition(
@@ -41,7 +42,7 @@ public record TaskDefinition(
     ) {
         this(id, name, priority, repeatWhenIdle, steps, interruptionMode, interruptionTaskRef,
                 defaultInterruptionFlow, requeueAfterInterruption, folderId, cleanupPolicy,
-                null, false);
+                null, false, false);
     }
 
     public TaskDefinition(

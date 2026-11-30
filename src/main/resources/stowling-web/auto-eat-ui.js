@@ -24,7 +24,8 @@
     const experimentsToggle = $("auto-eat-experiments-toggle");
     const experimentsBody = $("auto-eat-experiments-body");
     const experimentsSummary = $("auto-eat-experiments-summary");
-    const errorSkipCooldown = Settings.switchControl($("auto-eat-error-skip-cooldown"));
+    const errorSettings = Settings.taskErrorSettings(
+        $("auto-eat-error-skip"), $("auto-eat-failure-cooldown"));
     const coordinate = $("auto-eat-coordinate");
     const message = $("auto-eat-message");
     const selects = window.StowlingTaskSelect.create(form);
@@ -78,10 +79,10 @@
         experimentsToggle.setAttribute("aria-label",
             `${expExpanded ? "收起" : "展开"}实验性设置`);
         disclose(experimentsToggle, experimentsBody, expExpanded);
-        experimentsSummary.textContent = errorSkipCooldown.checked
-            ? "已开启 1 项" : "未启用实验性设置";
-        experimentsToggle.title = errorSkipCooldown.checked
-            ? "报错跳过本次与阶梯冷却（task-error-skip-cooldown）" : "";
+        const labels = Settings.taskErrorLabels(errorSettings.read());
+        experimentsSummary.textContent = labels.length
+            ? `已开启 ${labels.length} 项` : "未启用实验性设置";
+        experimentsToggle.title = labels.join("、");
         for (const [id, row] of rows) {
             const selected = editor?.id === id;
             row.button.disabled = disabled;
@@ -95,11 +96,10 @@
             row.status.textContent = selected && editor.dirty
                 ? "未保存修改"
                 : row.enabled ? "监听中" : "已暂停";
-            const cooldownActive = selected
-                ? errorSkipCooldown.checked : row.errorSkipCooldownEnabled;
-            row.experimentStatus.textContent = cooldownActive
-                ? "已启用实验性设置：报错跳过本次与阶梯冷却（task-error-skip-cooldown）" : "";
-            row.experimentStatus.hidden = !cooldownActive;
+            const active = selected ? labels : Settings.taskErrorLabels(row.settings);
+            row.experimentStatus.textContent = active.length
+                ? "已启用实验性设置：" + active.join("、") : "";
+            row.experimentStatus.hidden = !active.length;
         }
         updateSource();
     }
@@ -154,8 +154,7 @@
             row.append(header, body, state, experimentStatus);
             list.append(row);
             rows.set(task.id, {button, body, status: state, listening, experimentStatus,
-                name: settings.name, enabled: settings.enabled,
-                errorSkipCooldownEnabled: Boolean(settings.errorSkipCooldownEnabled)});
+                name: settings.name, enabled: settings.enabled, settings});
         }
         updateControls();
         notifyTaskCount();
@@ -239,7 +238,7 @@
         source.checked = settings?.autoRefill ?? Boolean(settings?.coordinateId);
         refillCount.value = settings?.refillCount ?? 64;
         preferInventory.checked = settings?.preferInventory ?? true;
-        errorSkipCooldown.checked = Boolean(settings?.errorSkipCooldownEnabled);
+        errorSettings.load(editor.id, settings);
         refillExpanded = source.checked;
         coordinate.replaceChildren(new Option("请选择食物箱所在方块", ""));
         for (const point of coordinates) {
@@ -355,7 +354,7 @@
                 autoRefill: source.checked,
                 refillCount: refillCount.valueAsNumber,
                 preferInventory: preferInventory.checked,
-                errorSkipCooldownEnabled: errorSkipCooldown.checked
+                ...errorSettings.read()
             });
             if (!body.foodItemId || !form.checkValidity()) {
                 showMessage("请填写有效的食物和进食设置", true);

@@ -49,14 +49,15 @@ final class ManageCacheIntakeModule implements TaskModuleExecutor {
             if (result.state() == TaskModuleState.SUCCEEDED) {
                 closeSortingAccount();
                 classification = null;
-                if (stopping && context.workspace().errorSkipCooldownEnabled()) {
+                if (stopping && context.workspace().errorSkipEnabled()) {
                     return TaskModuleResult.succeeded("缓存处理已安全停止");
                 }
                 context.workspace().invalidateCacheCapacity(caches);
                 phase = 3;
                 action = context.storageAutomation().storeCacheIntake(context, caches, false);
             } else if (result.state() == TaskModuleState.FAILED || result.state() == TaskModuleState.SKIPPED) {
-                if (context.workspace().errorSkipCooldownEnabled() && !classification.safeToStop()) {
+                if ((result.state() == TaskModuleState.SKIPPED || context.workspace().errorSkipEnabled())
+                        && !classification.safeToStop()) {
                     classification.cancel();
                 }
                 closeSortingAccount();
@@ -177,7 +178,7 @@ final class ManageCacheIntakeModule implements TaskModuleExecutor {
     @Override
     public void cancel() {
         requestStop();
-        if (classification != null && context.workspace().errorSkipCooldownEnabled()) {
+        if (classification != null && context.workspace().errorSkipEnabled()) {
             classification.cancel();
         }
         if (action != null) action.cancel();

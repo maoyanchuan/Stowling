@@ -19,19 +19,20 @@ public record AutoEatTask(UUID id, Settings settings) {
     public record Settings(String name, String foodItemId, UUID coordinateId,
             int foodLevelThreshold, int intervalSeconds, boolean enabled,
             TaskPriority priority, boolean autoRefill, int refillCount, boolean preferInventory,
-            boolean errorSkipCooldownEnabled) {
+            boolean errorSkipEnabled,
+            boolean failureCooldownEnabled) {
         public Settings(String name, String foodItemId, UUID coordinateId,
                 int foodLevelThreshold, int intervalSeconds, boolean enabled,
                 TaskPriority priority, boolean autoRefill, int refillCount, boolean preferInventory) {
             this(name, foodItemId, coordinateId, foodLevelThreshold, intervalSeconds, enabled,
-                    priority, autoRefill, refillCount, preferInventory, false);
+                    priority, autoRefill, refillCount, preferInventory, false, false);
         }
 
         public Settings(String name, String foodItemId, UUID coordinateId,
                 int foodLevelThreshold, int intervalSeconds, boolean enabled) {
             this(name, foodItemId, coordinateId, foodLevelThreshold, intervalSeconds, enabled,
                     TaskPriority.URGENT, coordinateId != null,
-                    AutoEatOptions.DEFAULT_REFILL_COUNT, true, false);
+                    AutoEatOptions.DEFAULT_REFILL_COUNT, true, false, false);
         }
 
         public Settings {
@@ -55,7 +56,8 @@ public record AutoEatTask(UUID id, Settings settings) {
                             refillCount, preferInventory),
                     null, null, false, false, null, null,
                     new AutoEatOptions(autoRefill, coordinateId, refillCount, preferInventory),
-                    errorSkipCooldownEnabled);
+                    errorSkipEnabled,
+                    failureCooldownEnabled);
         }
 
         TaskTriggerDefinition trigger(TaskDefinition task, boolean listening) {
@@ -99,7 +101,7 @@ public record AutoEatTask(UUID id, Settings settings) {
                     eat.parameters().get(ConfigValidator.FOOD_ITEM_ID), options.coordinateId(),
                     trigger.foodLevelThreshold(), trigger.intervalTicks() / 20, trigger.enabled(),
                     task.priority(), options.autoRefill(), options.refillCount(),
-                    options.preferInventory(), task.errorSkipCooldownEnabled()));
+                    options.preferInventory(), task.errorSkipEnabled(), task.failureCooldownEnabled()));
         }
         UUID coordinate = null;
         if (meals.steps().size() == 2) {
@@ -120,6 +122,7 @@ public record AutoEatTask(UUID id, Settings settings) {
                 eat.parameters().get(ConfigValidator.FOOD_ITEM_ID), coordinate,
                 trigger.foodLevelThreshold(), trigger.intervalTicks() / 20, trigger.enabled(),
                 task.priority(), coordinate != null, AutoEatOptions.DEFAULT_REFILL_COUNT, true,
-                task.errorSkipCooldownEnabled()));
+                task.errorSkipEnabled(),
+                task.failureCooldownEnabled()));
     }
 }

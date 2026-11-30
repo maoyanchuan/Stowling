@@ -684,7 +684,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         UUID owner = workspace.inventoryAccount().ownerId();
         var resource = resources.get(owner);
         if (resource != null && !resource.receipt.confirmed()
-                && !(workspace.errorSkipCooldownEnabled() && resource.dropLost)) return false;
+                && !resource.dropLost) return false;
         resources.remove(owner);
         after.run();
         return true;
@@ -1174,8 +1174,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             }
             Runnable breakBox = () -> {
                 if (!MinecraftShulkerAction.hasRecoveryCapacity(minecraft, resource.expected)
-                        && !MinecraftShulkerAction.canResumeWithoutSpace(minecraft, resource,
-                                context.workspace().errorSkipCooldownEnabled())) {
+                        && !MinecraftShulkerAction.canResumeWithoutSpace(minecraft, resource)) {
                     makeRecoverySpace(resource, 0, after);
                     return;
                 }

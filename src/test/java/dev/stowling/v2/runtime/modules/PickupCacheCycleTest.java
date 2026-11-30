@@ -126,7 +126,7 @@ class PickupCacheCycleTest {
     @Test
     void experimentalCleanupLeavesTheBatchWhenAllDestinationsAreTheFullPickupCaches() {
         Scenario scenario = new Scenario(11);
-        scenario.workspace.configureErrorSkipCooldown(true);
+        scenario.workspace.configureErrorSkip(true);
         scenario.capacity.put(NEAR, 0);
         scenario.capacity.put(FAR, 0);
 
@@ -145,7 +145,7 @@ class PickupCacheCycleTest {
     @Test
     void overlappingOverflowKeepsOnlyTheIndependentDestinationAndItsFailuresAreActionable() {
         Scenario scenario = new Scenario(11);
-        scenario.workspace.configureErrorSkipCooldown(true);
+        scenario.workspace.configureErrorSkip(true);
         scenario.capacity.put(NEAR, 0);
         scenario.capacity.put(FAR, 0);
         assertEquals(TaskModuleState.FAILED, scenario.run().state());

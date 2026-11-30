@@ -162,6 +162,8 @@ globalThis.window = {
         create() { return {/** @returns {void} */ refresh() {}}; }
     },
     StowlingSettings: {
+        taskErrorSettings: () => ({load() {}, read: () => ({errorSkipEnabled: false, failureCooldownEnabled: false})}),
+        taskErrorLabels: () => [],
         /** @param {Element} input @returns {Element} */
         switchControl(input) { return input; },
         /** @returns {object} */

@@ -447,6 +447,8 @@ globalThis.window = {
         }
     },
     StowlingSettings: {
+        taskErrorSettings: () => ({load() {}, read: () => ({errorSkipEnabled: false, failureCooldownEnabled: false})}),
+        taskErrorLabels: () => [],
         reveal: (body, expanded) => { body.hidden = !expanded; },
         switchControl: (control) => control,
         disclosure: () => ({root: new Element(), summary: new Element()})
@@ -593,6 +595,8 @@ globalThis.window = {
         handleError: (error) => { throw error; }
     },
     StowlingSettings: {
+        taskErrorSettings: () => ({load() {}, read: () => ({errorSkipEnabled: false, failureCooldownEnabled: false})}),
+        taskErrorLabels: () => [],
         reveal: (body, expanded) => { body.hidden = !expanded; },
         disclosure: () => ({root: new Element(), summary: new Element()})
     },

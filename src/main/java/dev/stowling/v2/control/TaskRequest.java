@@ -20,7 +20,8 @@ public record TaskRequest(
         UUID folderId,
         TaskCleanupPolicy cleanupPolicy,
         TaskSchedule schedule,
-        boolean errorSkipCooldownEnabled
+        boolean errorSkipEnabled,
+        boolean failureCooldownEnabled
 ) {
     public TaskRequest(String name, TaskPriority priority,
             boolean repeatWhenIdle, List<TaskStepRequest> steps,
@@ -29,7 +30,7 @@ public record TaskRequest(
             TaskCleanupPolicy cleanupPolicy, TaskSchedule schedule) {
         this(name, priority, repeatWhenIdle, steps, interruptionMode,
                 interruptionTaskRef, defaultInterruptionFlow, requeueAfterInterruption, folderId,
-                cleanupPolicy, schedule, false);
+                cleanupPolicy, schedule, false, false);
     }
 
     public TaskRequest(String name, TaskPriority priority,
@@ -39,7 +40,7 @@ public record TaskRequest(
             TaskCleanupPolicy cleanupPolicy) {
         this(name, priority, repeatWhenIdle, steps, interruptionMode,
                 interruptionTaskRef, defaultInterruptionFlow, requeueAfterInterruption, folderId,
-                cleanupPolicy, null, false);
+                cleanupPolicy, null, false, false);
     }
 
     public TaskRequest(

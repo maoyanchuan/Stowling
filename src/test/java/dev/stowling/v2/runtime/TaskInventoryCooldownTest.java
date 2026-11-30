@@ -114,7 +114,7 @@ class TaskInventoryCooldownTest {
             combined = new AutoClassifyDefinition(UUID.randomUUID(), "Combined", true, true, true,
                     pointRef, 2, cacheRef, List.of(new AutoClassifyAreaDefinition("category-zone:" + zone.id())),
                     TaskPriority.NORMAL, false, null, null, null, null, AutoClassifyDefinition.Kind.COMBINED,
-                    null, null, null, null, null, null, true);
+                    null, null, null, null, null, null, false, true);
             pickup = new TaskDefinition(UUID.randomUUID(), "Independent pickup",
                     TaskFlowTemplates.pickupToCache(pointRef, cacheRef, Map.of()));
             var tasks = new ArrayList<>(AutoClassifyTaskFactory.tasks(combined, List.of()));

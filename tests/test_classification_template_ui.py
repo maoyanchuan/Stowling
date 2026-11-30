@@ -248,7 +248,8 @@ def test_named_loose_protection_baseline_has_no_experimental_control(classificat
     }""")
     page.locator("#auto-experiments-toggle").click()
     settle(page)
-    assert page.locator("#auto-error-skip-cooldown-row").is_visible()
+    assert page.locator("#auto-error-skip-row").is_visible()
+    assert page.locator("#auto-failure-cooldown-row").is_visible()
     assert page.locator("#auto-named-loose-protection").count() == 0
     assert "protectOnlyNamedLooseItems" not in page.locator("#auto-task-list").inner_text()
 

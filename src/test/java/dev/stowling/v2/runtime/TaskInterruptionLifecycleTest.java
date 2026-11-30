@@ -756,7 +756,7 @@ class TaskInterruptionLifecycleTest {
                 baseBackground.interruptionMode(), baseBackground.interruptionTaskRef(),
                 baseBackground.defaultInterruptionFlow(), baseBackground.requeueAfterInterruption(),
                 baseBackground.folderId(), baseBackground.cleanupPolicy(),
-                baseBackground.autoEatOptions(), true);
+                baseBackground.autoEatOptions(), true, false);
         var next = task("Urgent", TaskPriority.URGENT, TaskInterruptionMode.NONE, actionStep(NOOP));
         var config = config(List.of(), List.of(background, next));
         manager.refreshTriggers(config);
@@ -786,7 +786,7 @@ class TaskInterruptionLifecycleTest {
             var manager = new TaskRunManager(navigation, registry(navigation));
             var repeat = new TaskDefinition(UUID.randomUUID(), "Repeat", TaskPriority.BACKGROUND,
                     true, List.of(actionStep(SLOW)), TaskInterruptionMode.NONE, null,
-                    false, false, null, null, null, true);
+                    false, false, null, null, null, true, true);
             var run = manager.start(repeat, List.of());
             manager.tick();
             if (force) manager.forceStop(run.runId());
@@ -812,7 +812,7 @@ class TaskInterruptionLifecycleTest {
                 false, List.of(TaskStep.createTask(UUID.randomUUID(), Map.of("taskRef", "task:" + next.id(),
                     "afterSuccess", "true")), actionStep(ADD_MANAGED), actionStep("LOST_TEST_BOX"),
                     actionStep(SLOW)), TaskInterruptionMode.CUSTOM, "task:" + cleanup.id(), false,
-                false, null, null, null, true);
+                false, null, null, null, false, false);
         var config = config(List.of(), List.of(task, next, cleanup));
         manager.refreshTriggers(config);
         var run = manager.startOnce(task, config);
@@ -837,8 +837,7 @@ class TaskInterruptionLifecycleTest {
                 return new TestAction(context) {
                     @Override
                     public TaskModuleResult start() {
-                        context.workspace().recordAnomaly(new BlockPosition(1, 2, 3),
-                                "潜影盒回收", "丢盒", "DANGER");
+                        context.workspace().recordLostShulker(new BlockPosition(1, 2, 3), "丢盒");
                         context.workspace().consumeManaged("minecraft:iron_ingot", 1);
                         return TaskModuleResult.skipped("已存回其余物品");
                     }
@@ -856,7 +855,7 @@ class TaskInterruptionLifecycleTest {
         var source = new TaskDefinition(UUID.randomUUID(), "Final settlement", TaskPriority.NORMAL,
                 false, List.of(actionStep(ADD_MANAGED), TaskStep.createTask(UUID.randomUUID(),
                         Map.of("taskRef", "task:" + next.id(), "afterSuccess", "true"))),
-                TaskInterruptionMode.NONE, null, false, false, null, null, null, true);
+                TaskInterruptionMode.NONE, null, false, false, null, null, null, false, false);
         var config = config(List.of(), List.of(source, next));
         manager.refreshTriggers(config);
         var run = manager.startOnce(source, config);
@@ -878,7 +877,7 @@ class TaskInterruptionLifecycleTest {
         var task = new TaskDefinition(UUID.randomUUID(), "Recover box", TaskPriority.NORMAL,
                 false, List.of(actionStep(ADD_MANAGED), actionStep("LOST_TEST_BOX")),
                 TaskInterruptionMode.CUSTOM, "task:" + cleanup.id(), false, false,
-                null, null, null, true);
+                null, null, null, true, true);
         var config = config(List.of(unreachable), List.of(task, cleanup));
         manager.refreshTriggers(config);
         var run = manager.startOnce(task, config);
@@ -1517,7 +1516,7 @@ class TaskInterruptionLifecycleTest {
                     case "LOST_TEST_BOX" -> new TestAction(context) {
                         @Override
                         public TaskModuleResult start() {
-                            context.workspace().recordAnomaly(new BlockPosition(1, 2, 3), "回收", "丢盒", "DANGER");
+                            context.workspace().recordLostShulker(new BlockPosition(1, 2, 3), "丢盒");
                             return TaskModuleResult.skipped("丢盒");
                         }
                     };

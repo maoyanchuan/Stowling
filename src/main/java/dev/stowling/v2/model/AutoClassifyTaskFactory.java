@@ -128,7 +128,7 @@ public final class AutoClassifyTaskFactory {
             result.add(new TaskDefinition(definition.id(), definition.name(),
                     definition.collectionPriority(), false, collectionSteps,
                     TaskInterruptionMode.CUSTOM, interruptionRef, false, false, null,
-                    definition.cleanupPolicy(), null, definition.errorSkipCooldownEnabled()));
+                    definition.cleanupPolicy(), null, definition.errorSkipEnabled(), definition.failureCooldownEnabled()));
         }
         if (definition.kind() != Kind.PICKUP) {
             boolean combined = definition.kind() == Kind.COMBINED;
@@ -136,13 +136,15 @@ public final class AutoClassifyTaskFactory {
                     combined ? classificationName : definition.name(), TaskPriority.BACKGROUND,
                     false, classificationSteps, TaskInterruptionMode.CUSTOM, interruptionRef,
                     false, combined, null, definition.cleanupPolicy(), null,
-                    definition.errorSkipCooldownEnabled()));
+                    definition.errorSkipEnabled(),
+                    definition.failureCooldownEnabled()));
         }
         result.add(new TaskDefinition(definition.interruptionTaskId(), interruptionName,
                 TaskPriority.NORMAL, false, TaskFlowTemplates.interruption(
                         definition.cacheLocationRef()), TaskInterruptionMode.NONE, null,
                 false, false, null, definition.cleanupPolicy(), null,
-                definition.errorSkipCooldownEnabled()));
+                definition.errorSkipEnabled(),
+                definition.failureCooldownEnabled()));
         return List.copyOf(result);
     }
 

@@ -85,7 +85,7 @@ public final class ConfigStore {
             }
             JsonObject root = parsed.getAsJsonObject();
             requireSchema(root);
-            // Retired global switch migrated to per-task errorSkipCooldownEnabled fields.
+            // Ignore the retired global switch. Only task-local values migrate.
             root.remove("errorSkipCooldownEnabled");
             requireFields(
                     root,
@@ -122,6 +122,7 @@ public final class ConfigStore {
             for (int index = 0; index < tasks.size(); index++) {
                 String path = "tasks[" + index + "]";
                 JsonObject taskObject = requireObject(tasks.get(index), path);
+                migrateErrorSettings(taskObject, path);
                 requireCleanupPolicy(taskObject.get("cleanupPolicy"));
                 requireAutoEatOptions(taskObject.get("autoEatOptions"));
                 requireFields(
@@ -139,21 +140,30 @@ public final class ConfigStore {
                                 "defaultInterruptionFlow",
                                 "requeueAfterInterruption",
                                 "folderId",
-                                "cleanupPolicy", "autoEatOptions", "errorSkipCooldownEnabled"
+                                "cleanupPolicy", "autoEatOptions", "errorSkipEnabled", "failureCooldownEnabled"
                         ),
                         Set.of("id", "name", "steps")
                 );
-                JsonElement cooldownEnabled = taskObject.get("errorSkipCooldownEnabled");
-                if (cooldownEnabled != null && (!cooldownEnabled.isJsonPrimitive()
-                        || !cooldownEnabled.getAsJsonPrimitive().isBoolean())) {
-                    throw new V2ValidationException(path + ".errorSkipCooldownEnabled 必须是布尔值");
-                }
                 requireStepObjects(taskObject.get("steps"), path + ".steps");
             }
             return GSON.fromJson(root, AppConfig.class);
         } catch (JsonParseException exception) {
             throw new V2ValidationException(
                     V2ValidationException.diagnosticMessage(exception), exception);
+        }
+    }
+
+    private static void migrateErrorSettings(JsonObject task, String path) {
+        for (String key : List.of("errorSkipCooldownEnabled", "errorSkipEnabled", "failureCooldownEnabled")) {
+            var value = task.get(key);
+            if (value != null && (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())) {
+                throw new V2ValidationException(path + "." + key + " 必须是布尔值");
+            }
+        }
+        var legacy = task.remove("errorSkipCooldownEnabled");
+        if (legacy != null) {
+            if (!task.has("errorSkipEnabled")) task.add("errorSkipEnabled", legacy);
+            if (!task.has("failureCooldownEnabled")) task.add("failureCooldownEnabled", legacy);
         }
     }
 
@@ -330,7 +340,8 @@ public final class ConfigStore {
         allowed.add("cachePolicy");
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
-        allowed.add("errorSkipCooldownEnabled");
+        allowed.add("errorSkipEnabled");
+        allowed.add("failureCooldownEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
@@ -349,16 +360,12 @@ public final class ConfigStore {
                 definition.remove(retired);
             }
 
+            migrateErrorSettings(definition, path);
             requireFields(definition, path, allowed, fields);
             var mixed = definition.get("robotWarehouseMixedBoxes");
             if (mixed != null && (!mixed.isJsonPrimitive()
                     || !mixed.getAsJsonPrimitive().isBoolean())) {
                 throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");
-            }
-            var cooldownEnabled = definition.get("errorSkipCooldownEnabled");
-            if (cooldownEnabled != null && (!cooldownEnabled.isJsonPrimitive()
-                    || !cooldownEnabled.getAsJsonPrimitive().isBoolean())) {
-                throw new V2ValidationException("errorSkipCooldownEnabled 必须是布尔值");
             }
             requireCleanupPolicy(definition.get("cleanupPolicy"));
             requireCachePolicy(definition.get("cachePolicy"));

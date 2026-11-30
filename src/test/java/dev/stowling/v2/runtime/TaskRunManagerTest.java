@@ -535,11 +535,32 @@ class TaskRunManagerTest {
                 .map(TaskFailureCooldownSnapshot::taskId).toList());
     }
 
+    @Test
+    void finishedFailuresUseSkipForReportingAndCooldownForScheduling() {
+        for (boolean skip : List.of(false, true)) {
+            for (boolean cooldown : List.of(false, true)) {
+                var point = UUID.randomUUID();
+                var base = task(step(point));
+                var task = new TaskDefinition(base.id(), base.name(), base.priority(), false, base.steps(),
+                        base.interruptionMode(), null, false, false, null, null, null, skip, cooldown);
+                var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), List.of(task));
+                var manager = new TaskRunManager(new RecordingNavigation(NavigationStatus.FAILED));
+                manager.refreshTriggers(config);
+                manager.startOnce(task, config);
+                manager.tick();
+                manager.tick();
+                assertEquals(TaskRunState.FAILED, manager.runs().getFirst().state());
+                assertEquals(cooldown, !manager.failureCooldowns().isEmpty());
+                assertEquals(skip, !manager.anomalies().isEmpty());
+            }
+        }
+    }
+
     private static TaskDefinition enableCooldown(TaskDefinition task) {
         return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
                 task.steps(), task.interruptionMode(), task.interruptionTaskRef(),
                 task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
-                task.cleanupPolicy(), task.autoEatOptions(), true);
+                task.cleanupPolicy(), task.autoEatOptions(), true, true);
     }
 
     @Test

@@ -28,7 +28,8 @@ public record AutoClassifyDefinition(
         Boolean followUpEnabled,
         ClassificationRemainderPolicy remainderPolicy,
         Boolean robotWarehouseMixedBoxes,
-        boolean errorSkipCooldownEnabled
+        boolean errorSkipEnabled,
+        boolean failureCooldownEnabled
 ) {
 
     public AutoClassifyDefinition(
@@ -60,7 +61,7 @@ public record AutoClassifyDefinition(
                 classificationAreas, collectionPriority, overflowEnabled, cleanupPolicy,
                 unstackableRegionRef, overflowDestinationRef, cachePolicy, kind,
                 followUpTaskRef, detectionIntervalSeconds, followUpDelaySeconds, followUpEnabled,
-                remainderPolicy, robotWarehouseMixedBoxes, false);
+                remainderPolicy, robotWarehouseMixedBoxes, false, false);
     }
 
     public AutoClassifyDefinition(

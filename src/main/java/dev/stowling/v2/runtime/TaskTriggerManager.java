@@ -38,7 +38,11 @@ final class TaskTriggerManager {
 
         boolean taskPending(UUID taskId);
 
-        default boolean errorSkipCooldownEnabled(UUID taskId) {
+        default boolean failureCooldownEnabled(UUID taskId) {
+            return false;
+        }
+
+        default boolean errorSkipEnabled(UUID taskId) {
             return false;
         }
 
@@ -197,7 +201,7 @@ final class TaskTriggerManager {
         for (TriggerRuntime trigger : triggers.values()) {
             UUID targetId = trigger.configuration.target.id();
             if (trigger.state != TaskTriggerState.ERROR
-                    || !host.errorSkipCooldownEnabled(targetId)) {
+                    || !host.errorSkipEnabled(targetId)) {
                 trigger.lastReportedError = null;
             }
             if (trigger.failureBlocked) {
@@ -275,7 +279,7 @@ final class TaskTriggerManager {
 
     private void setError(TriggerRuntime runtime, String reason) {
         var config = runtime.configuration;
-        if (host.errorSkipCooldownEnabled(config.target.id())
+        if (host.errorSkipEnabled(config.target.id())
                 && (runtime.state != TaskTriggerState.ERROR
                         || !reason.equals(runtime.lastReportedError))) {
             host.recordTriggerAnomaly(config.target.id(), config.target.name(), config.trigger.name(), reason);
@@ -287,7 +291,7 @@ final class TaskTriggerManager {
 
     private boolean blockForFailure(TriggerRuntime runtime) {
         UUID targetId = runtime.configuration.target.id();
-        if (!host.errorSkipCooldownEnabled(targetId)) return false;
+        if (!host.failureCooldownEnabled(targetId)) return false;
         var failure = host.failureCooldown(targetId);
         if (failure.isEmpty()) return false;
         var cooldown = failure.get();
@@ -435,7 +439,7 @@ final class TaskTriggerManager {
             }
             if (condition.outcome() != ConditionOutcome.HIT) {
                 runtime.state = condition.outcome() == ConditionOutcome.WAITING
-                        && !host.errorSkipCooldownEnabled(trigger.targetTaskId())
+                        && !host.errorSkipEnabled(trigger.targetTaskId())
                         ? TaskTriggerState.ERROR : TaskTriggerState.IDLE;
                 runtime.message = condition.message() == null ? idleMessage(trigger) : condition.message();
                 return;

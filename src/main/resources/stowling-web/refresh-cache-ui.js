@@ -128,7 +128,8 @@
     const categoryStorage = Settings.switchControl(id("refresh-category-storage-only"));
     const experimentControls = Object.fromEntries(experiments.map(([key, , control]) =>
         [key, Settings.switchControl(id(control))]));
-    const errorSkipCooldown = Settings.switchControl(id("refresh-error-skip-cooldown"));
+    const errorSettings = Settings.taskErrorSettings(
+        id("refresh-error-skip"), id("refresh-failure-cooldown"));
     const experimentMenu = id("refresh-experiments-settings");
     const experimentToggle = id("refresh-experiments-toggle");
     const experimentBody = id("refresh-experiments-body");
@@ -185,7 +186,7 @@
         void Settings.reveal(experimentBody, expanded);
         const enabledExperiments = [
             ...experiments.filter(([key]) => experimentControls[key].checked).map(([, label]) => label),
-            ...(errorSkipCooldown.checked ? ["报错跳过本次与阶梯冷却"] : [])
+            ...Settings.taskErrorLabels(errorSettings.read())
         ];
         id("refresh-experiments-summary").textContent = enabledExperiments.length
             ? "已开启：" + enabledExperiments.join("、") : "未启用";
@@ -240,9 +241,7 @@
                 ...experiments.filter(([key]) => selected
                     ? experimentControls[key].checked : taskSettings[key])
                     .map(([, label, code]) => label + "（" + code + "）"),
-                ...((selected ? errorSkipCooldown.checked
-                    : Boolean(savedTask?.errorSkipCooldownEnabled))
-                    ? ["报错跳过本次与阶梯冷却（task-error-skip-cooldown）"] : [])
+                ...Settings.taskErrorLabels(selected ? errorSettings.read() : savedTask)
             ];
             experimentStatus.textContent = active.join("、");
             experimentStatus.hidden = !active.length;
@@ -366,7 +365,7 @@
         for (const input of kinds) input.checked = draft.kinds[input.dataset.refreshKind];
         categoryStorage.checked = draft.categoryStorageOnlyEnabled;
         for (const [key] of experiments) experimentControls[key].checked = draft[key];
-        errorSkipCooldown.checked = Boolean(task?.errorSkipCooldownEnabled);
+        errorSettings.load(task?.id ?? null, task);
         mode.value = schedule?.mode || "MANUAL";
         time.value = schedule?.time || "04:00";
         const minutes = schedule?.intervalMinutes || 60;
@@ -487,7 +486,7 @@
                 throw new Error("请输入有效的正整数时间间隔");
             }
             const payload = {
-                errorSkipCooldownEnabled: errorSkipCooldown.checked,
+                ...errorSettings.read(),
                 schedule: schedulePayload({
                     mode: mode.value,
                     time: time.value,

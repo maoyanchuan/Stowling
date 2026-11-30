@@ -67,9 +67,6 @@ class MinecraftShulkerActionTest {
                 new ItemStack(Items.SHULKER_BOX));
         var action = new MinecraftShulkerAction(null, context, box, false);
         box.receipt.begin(Map.of(), Set.of(), Set.of());
-        box.broken = true;
-        for (int i = 0; i < 100; i++) assertFalse(action.observeMissingDrop(false));
-        workspace.configureErrorSkipCooldown(true);
         box.broken = false;
         for (int i = 0; i < 100; i++) assertFalse(action.observeMissingDrop(false));
         box.broken = true;

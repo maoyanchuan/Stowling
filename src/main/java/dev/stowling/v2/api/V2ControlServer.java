@@ -484,7 +484,8 @@ public final class V2ControlServer implements AutoCloseable {
                                 "folderId",
                                 "cleanupPolicy",
                                 "schedule",
-                                "errorSkipCooldownEnabled"
+                                "errorSkipEnabled",
+                                "failureCooldownEnabled"
                         ),
                         Set.of("steps")
                 );
@@ -817,7 +818,8 @@ public final class V2ControlServer implements AutoCloseable {
                                 "folderId",
                                 "cleanupPolicy",
                                 "schedule",
-                                "errorSkipCooldownEnabled"
+                                "errorSkipEnabled",
+                                "failureCooldownEnabled"
                         ),
                         Set.of("revision", "steps")
                 );
@@ -835,7 +837,8 @@ public final class V2ControlServer implements AutoCloseable {
                                 optionalUuid(json, "folderId"),
                                 cleanupPolicy(json),
                                 taskSchedule(json),
-                                optionalBoolean(json, "errorSkipCooldownEnabled")
+                                optionalBoolean(json, "errorSkipEnabled"),
+                                optionalBoolean(json, "failureCooldownEnabled")
                         )));
             } else if ("DELETE".equals(method)) {
                 sendJson(exchange, 200, service.deleteTask(id, revision(body)));
@@ -995,7 +998,8 @@ public final class V2ControlServer implements AutoCloseable {
                 optionalUuid(json, "folderId"),
                 cleanupPolicy(json),
                 taskSchedule(json),
-                optionalBoolean(json, "errorSkipCooldownEnabled")
+                optionalBoolean(json, "errorSkipEnabled"),
+                optionalBoolean(json, "failureCooldownEnabled")
         );
     }
 
@@ -1016,7 +1020,7 @@ public final class V2ControlServer implements AutoCloseable {
                 "intervalSeconds");
         requireFieldsAny(json, Set.of("revision", "name", "foodItemId", "coordinateId",
                 "foodLevelThreshold", "intervalSeconds", "enabled", "priority", "autoRefill",
-                "refillCount", "preferInventory", "errorSkipCooldownEnabled"), required);
+                "refillCount", "preferInventory", "errorSkipEnabled", "failureCooldownEnabled"), required);
         UUID coordinate = optionalUuid(json, "coordinateId");
         Boolean autoRefill = optionalBooleanValue(json, "autoRefill");
         Integer refillCount = optionalInteger(json, "refillCount");
@@ -1029,7 +1033,8 @@ public final class V2ControlServer implements AutoCloseable {
                 refillCount == null
                         ? dev.stowling.v2.model.AutoEatOptions.DEFAULT_REFILL_COUNT : refillCount,
                 preferInventory == null || preferInventory,
-                optionalBoolean(json, "errorSkipCooldownEnabled"));
+                optionalBoolean(json, "errorSkipEnabled"),
+                optionalBoolean(json, "failureCooldownEnabled"));
     }
 
     private static AutoClassifyTaskRequest autoClassifyRequest(
@@ -1055,7 +1060,8 @@ public final class V2ControlServer implements AutoCloseable {
                 optionalBooleanValue(json, "followUpEnabled"),
                 remainderPolicy(json),
                 optionalBooleanValue(json, "robotWarehouseMixedBoxes"),
-                optionalBooleanValue(json, "errorSkipCooldownEnabled")
+                optionalBooleanValue(json, "errorSkipEnabled"),
+                optionalBooleanValue(json, "failureCooldownEnabled")
         );
     }
 
@@ -1083,7 +1089,8 @@ public final class V2ControlServer implements AutoCloseable {
                 optionalBooleanValue(json, "followUpEnabled"),
                 remainderPolicy(json),
                 optionalBooleanValue(json, "robotWarehouseMixedBoxes"),
-                optionalBooleanValue(json, "errorSkipCooldownEnabled")
+                optionalBooleanValue(json, "errorSkipEnabled"),
+                optionalBooleanValue(json, "failureCooldownEnabled")
         );
     }
 
@@ -1170,7 +1177,8 @@ public final class V2ControlServer implements AutoCloseable {
                 "cachePolicy",
                 "remainderPolicy",
                 "robotWarehouseMixedBoxes",
-                "errorSkipCooldownEnabled",
+                "errorSkipEnabled",
+                "failureCooldownEnabled",
 
                 "kind",
                 "followUpTaskRef",

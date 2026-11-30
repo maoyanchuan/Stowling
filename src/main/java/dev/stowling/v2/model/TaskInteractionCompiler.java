@@ -54,7 +54,8 @@ public final class TaskInteractionCompiler {
                 task.folderId(),
                 task.cleanupPolicy(),
                 task.autoEatOptions(),
-                task.errorSkipCooldownEnabled()
+                task.errorSkipEnabled(),
+                task.failureCooldownEnabled()
         );
     }
 

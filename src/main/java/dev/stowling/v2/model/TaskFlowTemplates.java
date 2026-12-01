@@ -189,6 +189,7 @@ public final class TaskFlowTemplates {
         Map<String, String> collect = new LinkedHashMap<>(collectParameters);
         collect.remove(ConfigValidator.CONTAINER_TYPES);
         collect.remove(ConfigValidator.MAX_VOLUME);
+        collect.remove(ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK);
         collect.remove("cacheIntakeMode");
         collect.remove("cacheThresholdPercent");
         collect.remove("classificationTaskRef");
@@ -219,12 +220,7 @@ public final class TaskFlowTemplates {
         TaskStep deposit = TaskStep.action(
                 UUID.randomUUID(),
                 ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
-                Map.of(
-                        ConfigValidator.TARGET_REF,
-                        ResourceReference.output("container").encode(),
-                        ConfigValidator.ITEM_SOURCE, "collected",
-                        ConfigValidator.RETRY_ON_FAILURE, "true"
-                )
+                cacheDepositParameters("collected", collectParameters)
         );
         TaskStep depositCollected = TaskStep.repeat(
                 UUID.randomUUID(),
@@ -312,10 +308,8 @@ public final class TaskFlowTemplates {
                 ConfigValidator.SELECT_CONTAINER,
                 Map.of(RESET_CACHE_HAS_MORE, "true")
         );
-        Map<String, String> depositParameters = new LinkedHashMap<>();
-        depositParameters.put(ConfigValidator.TARGET_REF, ResourceReference.output("container").encode());
-        depositParameters.put(ConfigValidator.ITEM_SOURCE, returnManagedRemainders ? "managed" : "collected");
-        depositParameters.put(ConfigValidator.RETRY_ON_FAILURE, "true");
+        Map<String, String> depositParameters = cacheDepositParameters(
+                returnManagedRemainders ? "managed" : "collected", collectParameters);
         if (returnManagedRemainders) depositParameters.put(ConfigValidator.CACHE_RETURN, "true");
         TaskStep reconcileDeposit = TaskStep.action(UUID.randomUUID(),
                 ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS, depositParameters);
@@ -492,7 +486,21 @@ public final class TaskFlowTemplates {
         return List.of(scanStep, processMarkers, save);
     }
 
+    private static Map<String, String> cacheDepositParameters(String source,
+            Map<String, String> collectionParameters) {
+        Map<String, String> parameters = new LinkedHashMap<>();
+        parameters.put(ConfigValidator.TARGET_REF, ResourceReference.output("container").encode());
+        parameters.put(ConfigValidator.ITEM_SOURCE, source);
+        parameters.put(ConfigValidator.RETRY_ON_FAILURE, "true");
+        copyIfPresent(collectionParameters, parameters, ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK);
+        return parameters;
+    }
+
     public static List<TaskStep> interruption(String regionRef) {
+        return interruption(regionRef, Map.of());
+    }
+
+    static List<TaskStep> interruption(String regionRef, Map<String, String> collectionParameters) {
         TaskStep scan = TaskStep.action(
                 UUID.randomUUID(),
                 ConfigValidator.SCAN_CONTAINERS_IN_REGION,
@@ -514,12 +522,7 @@ public final class TaskFlowTemplates {
         TaskStep deposit = TaskStep.action(
                 UUID.randomUUID(),
                 ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
-                Map.of(
-                        ConfigValidator.TARGET_REF,
-                        ResourceReference.output("container").encode(),
-                        ConfigValidator.ITEM_SOURCE, "managed",
-                        ConfigValidator.RETRY_ON_FAILURE, "true"
-                )
+                cacheDepositParameters("managed", collectionParameters)
         );
         TaskStep depositManaged = TaskStep.repeat(
                 UUID.randomUUID(),

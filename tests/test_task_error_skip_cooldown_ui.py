@@ -188,6 +188,7 @@ def console(request):
                     "robotWarehouseMixedBoxes": True,
                     "errorSkipEnabled": False,
                     "failureCooldownEnabled": False,
+                    "pickupFullInventoryOpenFallbackEnabled": False,
                 },
                 {
                     "id": pickup_id,
@@ -217,6 +218,7 @@ def console(request):
                     "robotWarehouseMixedBoxes": True,
                     "errorSkipEnabled": False,
                     "failureCooldownEnabled": False,
+                    "pickupFullInventoryOpenFallbackEnabled": False,
                 },
             ],
         }
@@ -265,6 +267,10 @@ def console(request):
                     if item["id"] == task_id:
                         item["errorSkipEnabled"] = bool(body["errorSkipEnabled"])
                         item["failureCooldownEnabled"] = bool(body["failureCooldownEnabled"])
+                        item["pickupFullInventoryOpenFallbackEnabled"] = (
+                            item["kind"] != "CLASSIFICATION"
+                            and bool(body.get("pickupFullInventoryOpenFallbackEnabled"))
+                        )
                         route.fulfill(json={"revision": state["revision"], "item": item})
                         return
             elif path == "/v1/tasks":
@@ -517,11 +523,25 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
         "#auto-error-skip-row", "#auto-error-skip",
         card_classify.locator(".task-experiment-active"),
     )
+    expect(page.locator("#auto-pickup-full-inventory-open-fallback-row")).to_be_hidden()
 
-    # Pickup card keeps both error-skip and packing cache aligned with template typography.
+    # Pickup card hosts the full-inventory open fallback switch with template typography and persists it per task.
     card_pickup = page.locator(f'#auto-task-list article[data-task-id="{pickup_id}"]')
     card_pickup.locator(".pickup-task-expand").click()
     page.locator("#auto-experiments-toggle").click()
+    expect(page.locator("#auto-pickup-full-inventory-open-fallback-row")).to_be_visible()
+    fallback_switch = page.locator("#auto-pickup-full-inventory-open-fallback")
+    expect(fallback_switch).not_to_be_checked()
+    fallback_switch.check()
+    page.wait_for_function("() => document.querySelector('#auto-task-message').textContent.includes('已自动保存')")
+    expect(card_pickup.locator(".task-experiment-active")).to_be_visible()
+    expect(card_pickup.locator(".task-experiment-active")).to_contain_text("pickup-full-inventory-open-fallback")
+    expect(card_classify.locator(".task-experiment-active")).not_to_contain_text("pickup-full-inventory-open-fallback")
+    assert_experiment_row_matches_template(
+        page, "#auto-experiments-toggle", "#auto-experiments-title",
+        "#auto-pickup-full-inventory-open-fallback-row", "#auto-pickup-full-inventory-open-fallback",
+        card_pickup.locator(".task-experiment-active"),
+    )
     expect(page.locator("#auto-packing-settings")).to_be_visible()
     packing_metrics = page.evaluate("""() => {
         const title = document.querySelector('#auto-packing-title');

@@ -43,6 +43,9 @@ public final class AutoClassifyTaskFactory {
                 definition.interruptionTaskId()
         ).encode();
         Map<String, String> collectionParameters = new LinkedHashMap<>();
+        if (definition.kind() != Kind.CLASSIFICATION && definition.pickupFullInventoryOpenFallbackEnabled()) {
+            collectionParameters.put(ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK, "true");
+        }
         if (definition.pickupRadius() == null) {
             collectionParameters.put(ConfigValidator.DEFAULT_PICKUP_RADIUS,
                     Integer.toString(AutoClassifyDefinition.DEFAULT_PICKUP_RADIUS));
@@ -141,7 +144,7 @@ public final class AutoClassifyTaskFactory {
         }
         result.add(new TaskDefinition(definition.interruptionTaskId(), interruptionName,
                 TaskPriority.NORMAL, false, TaskFlowTemplates.interruption(
-                        definition.cacheLocationRef()), TaskInterruptionMode.NONE, null,
+                        definition.cacheLocationRef(), collectionParameters), TaskInterruptionMode.NONE, null,
                 false, false, null, definition.cleanupPolicy(), null,
                 definition.errorSkipEnabled(),
                 definition.failureCooldownEnabled()));

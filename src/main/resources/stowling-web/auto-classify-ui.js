@@ -90,12 +90,24 @@
         experimentsHeader: document.querySelector("#auto-experiments-toggle"),
         experimentsBody: document.querySelector("#auto-experiments-body"),
         experimentsSummary: document.querySelector("#auto-experiments-summary"),
+        pickupOpenFallbackRow: document.querySelector("#auto-pickup-full-inventory-open-fallback-row"),
+        pickupOpenFallback: document.querySelector("#auto-pickup-full-inventory-open-fallback"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
         warehouseBody: document.querySelector("#robot-warehouse-body")
     };
     const errorSettings = window.StowlingSettings.taskErrorSettings(
         document.querySelector("#auto-error-skip"), document.querySelector("#auto-failure-cooldown"));
+    let pickupOpenFallbackOwner;
+    function loadPickupOpenFallback(id, enabled) {
+        if (pickupOpenFallbackOwner !== undefined && pickupOpenFallbackOwner !== id) {
+            const next = elements.pickupOpenFallback.cloneNode(false);
+            elements.pickupOpenFallback.replaceWith(next);
+            elements.pickupOpenFallback = next;
+        }
+        pickupOpenFallbackOwner = id;
+        elements.pickupOpenFallback.checked = enabled === true;
+    }
     const rows = new Map();
     for (const content of elements.form.querySelectorAll(
         ".auto-phase-body:not(#auto-collect-body), .settings-detail")) {
@@ -263,6 +275,8 @@
         Picker.group(elements.warehouse, undefined, "regions", false);
         elements.warehouseMixed.checked = draft.robotWarehouseMixedBoxes;
         errorSettings.load(draft.id, draft);
+        loadPickupOpenFallback(draft.id, draft.kind !== "CLASSIFICATION"
+            && draft.pickupFullInventoryOpenFallbackEnabled === true);
         const available = [...state.regularTasks, ...state.items]
             .filter(task => task.id !== draft.id)
             .map(task => ({id: "task:" + task.id, name: task.name}));
@@ -320,6 +334,8 @@
             overflowDestinationRef: elements.warehouse.value,
             robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
             ...errorSettings.read(),
+            pickupFullInventoryOpenFallbackEnabled: kind !== "CLASSIFICATION"
+                && elements.pickupOpenFallback.checked,
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
@@ -469,6 +485,8 @@
         const packing = elements.cacheEnabled.closest("section");
         packing.hidden = classification;
         packing.inert = classification;
+        elements.pickupOpenFallbackRow.hidden = classification;
+        elements.pickupOpenFallbackRow.inert = classification;
         const overflowPackingRow = elements.overflowPacking.closest("label");
         overflowPackingRow.hidden = !classification;
         overflowPackingRow.inert = !classification;
@@ -545,9 +563,15 @@
                     : selected && state.dirty ? "未保存修改" : "已保存";
             const packingActive = !classification && (selected
                 ? elements.cacheEnabled.checked : Boolean(item.cachePolicy?.enabled));
+            const openFallbackActive = !classification && (selected
+                ? elements.pickupOpenFallback.checked
+                : Boolean(item.pickupFullInventoryOpenFallbackEnabled));
             const activeLabels = [];
             if (packingActive) {
                 activeLabels.push("打包缓存（cachePolicy.enabled）");
+            }
+            if (openFallbackActive) {
+                activeLabels.push("满包无安全手直开容器（pickup-full-inventory-open-fallback）");
             }
             activeLabels.push(...window.StowlingSettings.taskErrorLabels(selected ? errorSettings.read() : item));
             row.experimentStatus.textContent = activeLabels.length
@@ -597,6 +621,9 @@
         const activeExperiments = [];
         if (!classification && elements.cacheEnabled.checked) {
             activeExperiments.push("打包缓存（cachePolicy.enabled）");
+        }
+        if (!classification && elements.pickupOpenFallback.checked) {
+            activeExperiments.push("满包无安全手直开容器（pickup-full-inventory-open-fallback）");
         }
         activeExperiments.push(...window.StowlingSettings.taskErrorLabels(errorSettings.read()));
         elements.experimentsSummary.textContent = activeExperiments.length

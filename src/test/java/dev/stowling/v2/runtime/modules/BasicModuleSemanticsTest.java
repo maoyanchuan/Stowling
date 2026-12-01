@@ -2402,6 +2402,47 @@ class BasicModuleSemanticsTest {
     }
 
     @Test
+    void collectedAndInterruptionDepositsPassTheirOwnOpenPolicyToThePort() {
+        for (String source : List.of("collected", "managed")) {
+            for (boolean enabled : List.of(true, false)) {
+                var workspace = new TaskRunWorkspace();
+                var cache = target(1, 64, 1, "minecraft:chest");
+                workspace.setContainerScan(ContainerScanResult.success(List.of(cache)));
+                workspace.selectNextContainer().orElseThrow();
+                workspace.recordCollected("minecraft:redstone", 64);
+                var calls = new ArrayList<String>();
+                var transfers = new RecordingTransfers() {
+                    @Override
+                    public ContainerTransferResult startCollectedCacheDeposit(ContainerTarget target,
+                            Map<String, Integer> items, boolean fallback) {
+                        calls.add("collected");
+                        assertEquals(enabled, fallback);
+                        return super.startDeposit(target, items);
+                    }
+
+                    @Override
+                    public ContainerTransferResult startDeposit(ContainerTarget target,
+                            Map<String, Integer> items, boolean tightApproach, boolean fallback) {
+                        calls.add("managed");
+                        assertFalse(tightApproach);
+                        assertEquals(enabled, fallback);
+                        return super.startDeposit(target, items);
+                    }
+                };
+                var context = context(new ForbiddenNavigation(), transfers, new FailedWithdrawals(),
+                        new FoodPort(), workspace);
+                var parameters = new java.util.LinkedHashMap<>(Map.of(
+                        ConfigValidator.TARGET_REF, "output:container", ConfigValidator.ITEM_SOURCE, source));
+                if (enabled) parameters.put(ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK, "true");
+                var step = TaskStep.action(UUID.randomUUID(), TaskModuleIds.DEPOSIT_ITEMS_TO_CONTAINERS,
+                        parameters);
+                assertEquals(TaskModuleState.SUCCEEDED, new DepositItemsActionModule(context, step).start().state());
+                assertEquals(List.of(source), calls);
+            }
+        }
+    }
+
+    @Test
     void cacheFallbackDepositKeepsTheWholeCarriedLedger() {
         String itemId = "minecraft:iron_ingot";
         ContainerTarget cache = target(1, 64, 1, "cache");
@@ -3209,7 +3250,7 @@ class BasicModuleSemanticsTest {
         }
     }
 
-    private static final class RecordingTransfers implements ContainerTransferPort {
+    private static class RecordingTransfers implements ContainerTransferPort {
         private Map<String, Integer> requested = Map.of();
 
         @Override

@@ -94,7 +94,9 @@ public final class TaskFlowExecutor {
         try {
             return tickStoppingAction();
         } catch (RuntimeException exception) {
-            return failureFor(exception);
+            TaskModuleResult failure = failureFor(exception);
+            action = null;
+            return failure;
         }
     }
 
@@ -466,7 +468,7 @@ public final class TaskFlowExecutor {
     private TaskModuleResult failureFor(RuntimeException exception) {
         Frame frame = action == null ? frames.peek() : action.frame;
         if (frame != null) traced(frame, () -> {
-            TaskTrace.event("ERROR", "module.exception", exception.getClass().getSimpleName(),
+            TaskTrace.event("ERROR", "module.exception", TaskTraceValues.describeFailure(exception),
                     0, false);
             return null;
         });

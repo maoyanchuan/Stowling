@@ -357,6 +357,7 @@ public final class ConfigStore {
         allowed.add("robotWarehouseMixedBoxes");
         allowed.add("errorSkipEnabled");
         allowed.add("failureCooldownEnabled");
+        allowed.add("pickupFullInventoryOpenFallbackEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
@@ -377,10 +378,12 @@ public final class ConfigStore {
 
             migrateErrorSettings(definition, path);
             requireFields(definition, path, allowed, fields);
-            var mixed = definition.get("robotWarehouseMixedBoxes");
-            if (mixed != null && (!mixed.isJsonPrimitive()
-                    || !mixed.getAsJsonPrimitive().isBoolean())) {
-                throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");
+            for (String key : List.of("robotWarehouseMixedBoxes",
+                    "pickupFullInventoryOpenFallbackEnabled")) {
+                JsonElement flag = definition.get(key);
+                if (flag != null && (!flag.isJsonPrimitive() || !flag.getAsJsonPrimitive().isBoolean())) {
+                    throw new V2ValidationException(key + " 必须是布尔值");
+                }
             }
             requireCleanupPolicy(definition.get("cleanupPolicy"));
             requireCachePolicy(definition.get("cachePolicy"));

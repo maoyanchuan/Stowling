@@ -63,6 +63,17 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
                 "refresh-error-skip-row"):
         assert "refresh-experiments-body" in page.parents[row]
     assert "auto-experiments-body" in page.parents["auto-error-skip-row"]
+    assert "auto-experiments-body" in page.parents["auto-pickup-full-inventory-open-fallback-row"]
+    assert "task-experiment-row" in (
+        page.attrs["auto-pickup-full-inventory-open-fallback-row"].get("class") or ""
+    ).split()
+    assert "hidden" in page.attrs["auto-pickup-full-inventory-open-fallback-row"]
+    assert "inert" in page.attrs["auto-pickup-full-inventory-open-fallback-row"]
+    assert page.attrs["auto-pickup-full-inventory-open-fallback"]["role"] == "switch"
+    assert "checked" not in page.attrs["auto-pickup-full-inventory-open-fallback"]
+    assert page.attrs["auto-pickup-full-inventory-open-fallback"]["aria-describedby"] == (
+        "auto-pickup-full-inventory-open-fallback-help"
+    )
 
     assert "runtime-experiments" not in page.attrs
     assert "runtime-experiment-badge" not in page.attrs

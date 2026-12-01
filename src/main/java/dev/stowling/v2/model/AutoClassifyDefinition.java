@@ -29,8 +29,44 @@ public record AutoClassifyDefinition(
         ClassificationRemainderPolicy remainderPolicy,
         Boolean robotWarehouseMixedBoxes,
         boolean errorSkipEnabled,
-        boolean failureCooldownEnabled
+        boolean failureCooldownEnabled,
+        boolean pickupFullInventoryOpenFallbackEnabled
 ) {
+
+    public AutoClassifyDefinition(
+            UUID id,
+            String name,
+            boolean enabled,
+            boolean collectionEnabled,
+            boolean classificationEnabled,
+            String detectionCoordinateRef,
+            Integer pickupRadius,
+            String cacheLocationRef,
+            List<AutoClassifyAreaDefinition> classificationAreas,
+            TaskPriority collectionPriority,
+            boolean overflowEnabled,
+            TaskCleanupPolicy cleanupPolicy,
+            String unstackableRegionRef, // Read legacy settings before converting them to layout refs.
+            String overflowDestinationRef,
+            CacheIntakePolicy cachePolicy,
+            Kind kind,
+            String followUpTaskRef,
+            Integer detectionIntervalSeconds,
+            Integer followUpDelaySeconds,
+            Boolean followUpEnabled,
+            ClassificationRemainderPolicy remainderPolicy,
+            Boolean robotWarehouseMixedBoxes,
+            boolean errorSkipEnabled,
+            boolean failureCooldownEnabled
+    ) {
+        this(id, name, enabled, collectionEnabled,
+                classificationEnabled, detectionCoordinateRef, pickupRadius, cacheLocationRef,
+                classificationAreas, collectionPriority, overflowEnabled, cleanupPolicy,
+                unstackableRegionRef, overflowDestinationRef, cachePolicy, kind,
+                followUpTaskRef, detectionIntervalSeconds, followUpDelaySeconds, followUpEnabled,
+                remainderPolicy, robotWarehouseMixedBoxes,
+                errorSkipEnabled, failureCooldownEnabled, false);
+    }
 
     public AutoClassifyDefinition(
             UUID id,
@@ -293,6 +329,7 @@ public record AutoClassifyDefinition(
                     remainderPolicy.overflowEnabled(), remainderPolicy.overflowDestinationRef(),
                     remainderPolicy.overflowPackingEnabled());
             enabled = false;
+            pickupFullInventoryOpenFallbackEnabled = false;
             pickupRadius = null;
             cachePolicy = CacheIntakePolicy.DEFAULT;
         }

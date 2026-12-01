@@ -48,6 +48,52 @@ import org.junit.jupiter.api.io.TempDir;
 
 class V2ControlServerTest {
     @Test
+    void pickupOpenFallbackIsCreatedUpdatedAndClearedForClassification() throws Exception {
+        var file = directory.resolve("pickup-open-api.json");
+        var store = new ConfigStore(file);
+        var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 0, 64, 0);
+        var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 1, 64, 0);
+        var markers = new AreaBounds(4, 64, 0, 4, 64, 0);
+        var storage = new AreaBounds(4, 64, 1, 4, 64, 1);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Storage", List.of(
+                new CategoryBindingDefinition(UUID.randomUUID(), markers, storage, "DIRECT_BLOCK_ID")));
+        store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                List.of(point), List.of(), List.of(cache), List.of(zone)));
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        String field = "pickupFullInventoryOpenFallbackEnabled";
+        String endpoint = "/v1/auto-classify-tasks";
+        try (var fixture = new Fixture(service)) {
+            for (String kind : List.of("PICKUP", "CLASSIFICATION")) {
+                boolean pickup = kind.equals("PICKUP");
+                var body = JsonParser.parseString("""
+                        {"kind":"%s","detection":{"coordinateRef":"coordinate:%s"},
+                         "cacheLocationRef":"region:%s","classificationAreas":[{"categoryZoneRef":"category-zone:%s"}]}
+                        """.formatted(kind, point.id(), cache.id(), zone.id())).getAsJsonObject();
+                body.addProperty(field, true);
+                var created = fixture.send(endpoint, "POST", body.toString());
+                assertEquals(201, created.statusCode(), created.body());
+                var response = object(created);
+                var item = response.getAsJsonObject("item");
+                String path = endpoint + "/" + item.get("id").getAsString();
+                assertEquals(pickup, item.get(field).getAsBoolean());
+                body.remove(field);
+                body.add("revision", response.get("revision"));
+                var preserved = fixture.send(path, "PUT", body.toString());
+                assertEquals(200, preserved.statusCode(), preserved.body());
+                assertEquals(pickup, object(preserved).getAsJsonObject("item").get(field).getAsBoolean());
+
+                body.add("revision", object(preserved).get("revision"));
+                body.addProperty(field, !pickup);
+                var updated = fixture.send(path, "PUT", body.toString());
+                assertEquals(200, updated.statusCode(), updated.body());
+                assertFalse(object(updated).getAsJsonObject("item").get(field).getAsBoolean());
+            }
+            assertTrue(new ConfigStore(file).read().config().autoClassifyTasks().stream()
+                    .noneMatch(task -> task.pickupFullInventoryOpenFallbackEnabled()));
+        }
+    }
+
+    @Test
     void perTaskErrorSkipCooldownAndCooldownEndpointsValidatePersistAndClear() throws Exception {
         var file = directory.resolve("stowling.json");
         // Retired global errorSkipCooldownEnabled in legacy config must load cleanly without enabling tasks.

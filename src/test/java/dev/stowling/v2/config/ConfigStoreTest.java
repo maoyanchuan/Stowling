@@ -43,6 +43,52 @@ class ConfigStoreTest {
     Path directory;
 
     @Test
+    void fullInventoryOpenSettingRoundTripsAndControlsSavedReturnSteps() throws Exception {
+        var path = directory.resolve("pickup-open.json");
+        var store = new ConfigStore(path);
+        var json = new Gson().toJsonTree(automaticConfiguration(false)).getAsJsonObject();
+        var definition = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
+        String field = "pickupFullInventoryOpenFallbackEnabled";
+        definition.remove(field);
+        Files.writeString(path, json.toString());
+        assertFalse(store.read().config().autoClassifyTasks().getFirst().pickupFullInventoryOpenFallbackEnabled());
+        for (boolean enabled : List.of(true, false)) {
+            definition.addProperty(field, enabled);
+            Files.writeString(path, json.toString());
+            var snapshot = store.read();
+            var owner = snapshot.config().autoClassifyTasks().getFirst();
+            assertEquals(enabled, owner.pickupFullInventoryOpenFallbackEnabled());
+            var cleanup = snapshot.config().tasks().stream()
+                    .filter(task -> task.id().equals(owner.interruptionTaskId())).findFirst().orElseThrow();
+            var deposit = cleanup.steps().get(1).steps().getLast();
+            assertEquals(enabled ? "true" : null,
+                    deposit.parameters().get(ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK));
+            store.save(snapshot.revision(), snapshot.config());
+            assertEquals(snapshot.config(), new ConfigStore(path).read().config());
+            json = JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+            definition = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
+        }
+    }
+
+    @Test
+    void classificationNormalizesThePickupOpenSettingButStillValidatesItsJsonType() throws Exception {
+        var path = directory.resolve("classification-open.json");
+        var json = new Gson().toJsonTree(overflowPackingConfiguration(true, false)).getAsJsonObject();
+        var definition = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
+        String field = "pickupFullInventoryOpenFallbackEnabled";
+        definition.addProperty(field, true);
+        Files.writeString(path, json.toString());
+        var store = new ConfigStore(path);
+        assertFalse(store.read().config().autoClassifyTasks().getFirst().pickupFullInventoryOpenFallbackEnabled());
+        for (String invalid : List.of("null", "1", "\"true\"")) {
+            definition.add(field, JsonParser.parseString(invalid));
+            Files.writeString(path, json.toString());
+            var failure = assertThrows(V2ValidationException.class, store::read);
+            assertEquals(field + " 必须是布尔值", failure.getMessage());
+        }
+    }
+
+    @Test
     void oldTaskLocalErrorSwitchMigratesBothValuesAndPreservesExplicitChoices() throws Exception {
         for (boolean previous : List.of(false, true)) {
             var json = new Gson().toJsonTree(overflowPackingConfiguration(true, false)).getAsJsonObject();

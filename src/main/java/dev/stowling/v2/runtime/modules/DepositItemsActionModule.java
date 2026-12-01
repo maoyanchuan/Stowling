@@ -15,6 +15,7 @@ import java.util.Set;
 
 final class DepositItemsActionModule implements TaskModuleExecutor {
     private final TaskExecutionContext context;
+    private final boolean allowFullInventoryOpenFallback;
     private final ContainerTarget target;
     private final ResourceReference targetReference;
     private final String itemSource;
@@ -31,6 +32,8 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
             TaskStep step
     ) {
         this.context = context;
+        allowFullInventoryOpenFallback = TaskModuleSupport.booleanParameter(step,
+                ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK, false);
         this.targetReference = targetReference(step);
         this.target = target(context, targetReference);
         this.itemSource = itemSource(step);
@@ -87,9 +90,10 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         }
         inFlight = true;
         return handle(isCacheDeposit()
-                ? context.containerTransfers().startCollectedCacheDeposit(target, requested)
+                ? context.containerTransfers().startCollectedCacheDeposit(target, requested,
+                        allowFullInventoryOpenFallback)
                 : context.containerTransfers().startDeposit(target, requested,
-                        context.workspace().classificationTask()));
+                        context.workspace().classificationTask(), allowFullInventoryOpenFallback));
     }
 
     @Override

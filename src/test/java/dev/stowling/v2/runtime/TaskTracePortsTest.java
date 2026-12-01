@@ -84,9 +84,9 @@ class TaskTracePortsTest {
     }
 
     @Test
-    void delegateFailuresKeepTheirIdentityAndDoNotLogArbitraryExceptionMessages() {
+    void delegateFailuresKeepTheirIdentityAndLogTheReasonWithCredentialsRedacted() {
         TaskDiagnosticLog log = new TaskDiagnosticLog();
-        RuntimeException failure = new IllegalStateException("Bearer private-token");
+        RuntimeException failure = new IllegalStateException("open failed, Bearer private-token");
         NavigationPort port = TaskTracePorts.wrap(NavigationPort.class, new Navigation() {
             @Override
             public NavigationStatus start(BlockPosition target) {
@@ -98,7 +98,9 @@ class TaskTracePortsTest {
                         port.start(new BlockPosition(1, 2, 3))));
 
         assertSame(failure, caught);
-        assertEquals("IllegalStateException", log.read(0, 10).events().getLast().details());
+        assertEquals("IllegalStateException: open failed, Bearer [redacted]",
+                log.read(0, 10).events().getLast().details());
+        assertEquals("IllegalStateException", TaskTraceValues.describeFailure(new IllegalStateException(" ")));
         String redacted = TaskTraceValues.describe(Map.of("Authorization", "Bearer private-token",
                 "customName", "private player name", "minecraft:stone", 64));
         assertTrue(redacted.contains("minecraft:stone"));

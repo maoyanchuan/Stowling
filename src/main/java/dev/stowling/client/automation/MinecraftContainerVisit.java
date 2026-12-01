@@ -8,10 +8,13 @@ import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -33,6 +36,7 @@ final class MinecraftContainerVisit {
     private final boolean restoreHandOnOpen;
     private final boolean reusePosition;
     private final boolean tightApproach;
+    private final boolean allowFullInventoryOpenFallback;
 
     MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target) {
         this(minecraft, navigation, target, true);
@@ -40,35 +44,40 @@ final class MinecraftContainerVisit {
 
     MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target,
             boolean avoidPickups) {
-        this(minecraft, navigation, target, avoidPickups,
-                new MinecraftContainerOpenHand(minecraft), true, false, false);
+        this(minecraft, navigation, target, avoidPickups, false);
     }
 
     MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target,
             boolean avoidPickups, boolean tightApproach) {
-        this(minecraft, navigation, target, avoidPickups,
-                new MinecraftContainerOpenHand(minecraft), true, false, tightApproach);
+        this(minecraft, navigation, target, avoidPickups, tightApproach, false);
+    }
+
+    MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target,
+            boolean avoidPickups, boolean tightApproach, boolean allowFullInventoryOpenFallback) {
+        this(minecraft, navigation, target, avoidPickups, new MinecraftContainerOpenHand(minecraft),
+                true, false, tightApproach, allowFullInventoryOpenFallback);
     }
 
     MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target,
             MinecraftContainerOpenHand hand) {
-        this(minecraft, navigation, target, true, hand, false, false, false);
+        this(minecraft, navigation, target, hand, true, false);
     }
 
     MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target,
             MinecraftContainerOpenHand hand, boolean retainHand, boolean reusePosition) {
-        this(minecraft, navigation, target, true, hand, !retainHand, reusePosition, false);
+        this(minecraft, navigation, target, hand, retainHand, reusePosition, false);
     }
 
     MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target,
             MinecraftContainerOpenHand hand, boolean retainHand, boolean reusePosition,
             boolean tightApproach) {
-        this(minecraft, navigation, target, true, hand, !retainHand, reusePosition, tightApproach);
+        this(minecraft, navigation, target, true, hand, !retainHand, reusePosition, tightApproach, false);
     }
 
-    private MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation,
+    MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation,
             ContainerTarget target, boolean avoidPickups, MinecraftContainerOpenHand hand,
-            boolean restoreHandOnOpen, boolean reusePosition, boolean tightApproach) {
+            boolean restoreHandOnOpen, boolean reusePosition, boolean tightApproach,
+            boolean allowFullInventoryOpenFallback) {
         this.minecraft = minecraft;
         this.navigation = dev.stowling.v2.runtime.TaskTracePorts.wrap(NavigationPort.class,
                 navigation);
@@ -78,6 +87,7 @@ final class MinecraftContainerVisit {
         this.restoreHandOnOpen = restoreHandOnOpen;
         this.reusePosition = reusePosition;
         this.tightApproach = tightApproach;
+        this.allowFullInventoryOpenFallback = allowFullInventoryOpenFallback;
         entrances = new ArrayList<>(target.entrances());
         approach = new ContainerApproach(this.navigation, target.standingArea(), entrances,
                 avoidPickups, reusePosition, target.classificationStanding(), tightApproach);
@@ -132,15 +142,47 @@ final class MinecraftContainerVisit {
             hand.restore();
             return TaskModuleResult.failed("最终站位够不到容器 " + reached);
         }
-        if (!hand.prepare()) return TaskModuleResult.waiting("正在切换安全手持槽位以打开容器");
+        return openWhenPrepared(reached, minecraft.player::isSecondaryUseActive,
+                () -> BuiltInRegistries.BLOCK.getKey(minecraft.level.getBlockState(position).getBlock())
+                        .toString(),
+                () -> useItemOn(position));
+    }
+
+    TaskModuleResult openWhenPrepared(BlockPosition reached, BooleanSupplier sneaking,
+            Supplier<String> blockType, Runnable useItemOn) {
+        MinecraftContainerOpenHand.Preparation preparation;
+        try {
+            preparation = hand.prepare(allowFullInventoryOpenFallback);
+        } catch (RuntimeException failure) {
+            cancelNavigation();
+            String message = failure.getMessage();
+            return TaskModuleResult.failed(message == null || message.isBlank()
+                    ? failure.getClass().getSimpleName() : message);
+        }
+        if (preparation == MinecraftContainerOpenHand.Preparation.SWITCHING) {
+            return TaskModuleResult.waiting("正在切换安全手持槽位以打开容器");
+        }
+        if (preparation == MinecraftContainerOpenHand.Preparation.FULL_INVENTORY) {
+            if (!target.type().equals(blockType.get())) {
+                cancelNavigation();
+                return TaskModuleResult.failed("目标方块已不是预期容器，已停止满包直接开箱 " + reached);
+            }
+            if (sneaking.getAsBoolean()) {
+                return TaskModuleResult.waiting("等待解除潜行后安全打开容器");
+            }
+        }
         openRequested = reached;
+        useItemOn.run();
+        return TaskModuleResult.waiting("等待容器打开 " + openRequested);
+    }
+
+    private void useItemOn(BlockPos position) {
         dev.stowling.v2.runtime.TaskTrace.event("CALL", "game.useItemOn",
                 "openContainer=" + openRequested, 0, false);
         var interaction = minecraft.gameMode.useItemOn(minecraft.player, InteractionHand.MAIN_HAND,
                 new BlockHitResult(Vec3.atCenterOf(position), Direction.UP, position, false));
         dev.stowling.v2.runtime.TaskTrace.event("RETURN", "game.useItemOn",
                 dev.stowling.v2.runtime.TaskTraceValues.describe(interaction), 0, false);
-        return TaskModuleResult.waiting("等待容器打开 " + openRequested);
     }
 
     boolean requestedOpen() {

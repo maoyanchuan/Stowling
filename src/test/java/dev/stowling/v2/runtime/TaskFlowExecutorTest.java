@@ -351,8 +351,10 @@ class TaskFlowExecutorTest {
     }
 
     @Test
-    void stoppingTickExceptionRetainsUnsafeActionUntilCancelled() {
+    void stoppingTickExceptionTracesTheCauseAndReleasesTheFailedAction() {
         TaskRunWorkspace workspace = new TaskRunWorkspace();
+        var log = new TaskDiagnosticLog();
+        workspace.setDiagnostics(log);
         AtomicInteger requestStops = new AtomicInteger();
         AtomicInteger cancels = new AtomicInteger();
         TaskFlowExecutor flow = flow(workspace, Map.of(
@@ -369,11 +371,13 @@ class TaskFlowExecutorTest {
 
         assertEquals(TaskModuleState.FAILED, result.state());
         assertEquals(1, requestStops.get());
-        assertFalse(flow.safeToStop());
-        assertTrue(result.message().contains("第 1 步（UNSAFE_TICK）"));
-        flow.cancel();
-        assertEquals(1, cancels.get());
         assertTrue(flow.safeToStop());
+        assertTrue(result.message().contains("第 1 步（UNSAFE_TICK）"));
+        assertTrue(result.message().contains("tick boom"));
+        assertTrue(log.read(0, 100).events().stream().anyMatch(event ->
+                event.operation().equals("module.exception") && event.step().equals("1")
+                        && event.details().equals("IllegalStateException: tick boom")));
+        assertEquals(TaskModuleState.SUCCEEDED, flow.tickWhileStopping().state());
     }
 
     @Test

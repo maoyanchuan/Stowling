@@ -134,6 +134,11 @@ class MinecraftStorageSessionTest {
         }
 
         @Override
+        public boolean fullWithoutSafeSlot() {
+            return false;
+        }
+
+        @Override
         public boolean locked(int index) {
             return false;
         }

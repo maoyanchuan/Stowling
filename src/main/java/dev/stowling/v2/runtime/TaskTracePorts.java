@@ -75,7 +75,7 @@ public final class TaskTracePorts {
                 }
                 return result;
             } catch (Throwable failure) {
-                TaskTrace.event("ERROR", operation, failure.getClass().getSimpleName(),
+                TaskTrace.event("ERROR", operation, TaskTraceValues.describeFailure(failure),
                         (System.nanoTime() - started) / 1_000_000, false);
                 throw failure;
             }

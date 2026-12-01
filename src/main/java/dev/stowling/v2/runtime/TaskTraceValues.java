@@ -16,6 +16,12 @@ public final class TaskTraceValues {
     private TaskTraceValues() {
     }
 
+    static String describeFailure(Throwable failure) {
+        String type = failure.getClass().getSimpleName();
+        String message = failure.getMessage();
+        return message == null || message.isBlank() ? type : type + ": " + message;
+    }
+
     public static String describe(Object value) {
         String text = summarize(value);
         return text.length() <= 1200 ? text : text.substring(0, 1200) + "…";

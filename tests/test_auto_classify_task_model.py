@@ -1063,3 +1063,38 @@ def test_merged_tight_container_approach_is_removed_from_drafts_and_payloads(
     })()""".replace("KIND", json.dumps(kind)).replace("LEGACY", json.dumps(legacy)))
     assert result == [False, False, False]
 
+
+@pytest.mark.parametrize("kind,expected", [
+    ("PICKUP", True),
+    ("COMBINED", True),
+    ("CLASSIFICATION", False),
+])
+def test_pickup_full_inventory_open_fallback_defaults_off_and_only_applies_to_pickup_tasks(
+    kind: str, expected: bool,
+) -> None:
+    result = _run("""(() => {
+        const model = window.StowlingAutoClassifyTaskModel;
+        const fresh = model.newDraft(KIND);
+        const loaded = model.draftFromTask({
+            kind: KIND,
+            cacheLocationRef: "region:source",
+            detection: {coordinateRef: "coordinate:point"},
+            collectionEnabled: KIND !== "CLASSIFICATION",
+            classificationEnabled: KIND !== "PICKUP",
+            collectionPriority: "NORMAL",
+            classificationAreas: KIND === "PICKUP" ? [] : [{categoryZoneRef: "category-zone:zone"}],
+            pickupFullInventoryOpenFallbackEnabled: true,
+        });
+        const saved = model.payload(
+            {...loaded, pickupFullInventoryOpenFallbackEnabled: true},
+            {coordinates: [{id: "point"}], regions: [{id: "source"}],
+                categoryZones: [{id: "zone"}]},
+        );
+        return {
+            fresh: fresh.pickupFullInventoryOpenFallbackEnabled,
+            loaded: loaded.pickupFullInventoryOpenFallbackEnabled,
+            saved: saved.pickupFullInventoryOpenFallbackEnabled,
+        };
+    })()""".replace("KIND", json.dumps(kind)))
+    assert result == {"fresh": False, "loaded": expected, "saved": expected}
+

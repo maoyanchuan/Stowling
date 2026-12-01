@@ -14,6 +14,7 @@ import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.PlayerInventorySnapshot;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskFlowTemplates;
@@ -233,6 +234,33 @@ class PickupCacheCycleTest {
         assertFalse(scenario.open);
     }
 
+    @Test
+    void openingFailureDuringStopReleasesTheBatchAndPreservesCargo() {
+        var scenario = new Scenario(8);
+        scenario.confirmationTicks = 2;
+        for (int tick = 0; tick < 60 && scenario.pending == null; tick++) scenario.tick();
+        assertFalse(scenario.cycle.safeToStop());
+        scenario.cycle.requestStop();
+        scenario.openFailure = "打开容器需要一个空背包槽位或镐，避免误放任务物品";
+        var result = scenario.tick();
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertTrue(result.message().contains(scenario.openFailure));
+        assertTrue(scenario.cycle.safeToStop());
+        assertFalse(scenario.open);
+        assertEquals(Map.of(DISC, 4), scenario.workspace.managedItems());
+        assertEquals(List.of(false), scenario.fallbacks);
+    }
+
+    @Test
+    void onlyTheOptedInPickupPassesTheFallbackToEachBatch() {
+        var enabled = new Scenario(5, Map.of(ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK, "true"));
+        var ordinary = new Scenario(5);
+        assertEquals(TaskModuleState.SUCCEEDED, enabled.run().state());
+        assertEquals(TaskModuleState.SUCCEEDED, ordinary.run().state());
+        assertEquals(List.of(true, true), enabled.fallbacks);
+        assertEquals(List.of(false, false), ordinary.fallbacks);
+    }
+
     private static final class Scenario
             implements NavigationPort, DroppedItemObserverPort, ContainerTransferPort {
         private final UUID taskId = UUID.randomUUID();
@@ -258,7 +286,14 @@ class PickupCacheCycleTest {
         private ContainerTarget opened;
         private Map<String, Integer> pending;
 
+        private final List<Boolean> fallbacks = new ArrayList<>();
+        private String openFailure;
+
         private Scenario(int remaining) {
+            this(remaining, Map.of());
+        }
+
+        private Scenario(int remaining, Map<String, String> parameters) {
             this.remaining = remaining;
             inventory = new PlayerInventoryManager(this::playerInventorySnapshot);
             inventory.configureProtection(PlayerInventorySnapshot.locks(Set.of(0, 1)), ignored -> {});
@@ -279,7 +314,7 @@ class PickupCacheCycleTest {
                     Map.of(point.id(), point), Map.of(region.id(), region), Map.of(), workspace,
                     inventory);
             var step = TaskFlowTemplates.pickupToCache("coordinate:" + point.id(),
-                    "region:" + region.id(), Map.of()).getFirst();
+                    "region:" + region.id(), parameters).getFirst();
             cycle = (PickupCacheCycle) ports.create(step, context);
         }
 
@@ -378,7 +413,8 @@ class PickupCacheCycleTest {
 
         @Override
         public ContainerTransferResult startPickupCacheDeposit(ContainerTarget target,
-                Map<String, Integer> cargo) {
+                Map<String, Integer> cargo, boolean allowFullInventoryOpenFallback) {
+            fallbacks.add(allowFullInventoryOpenFallback);
             assertTrue(pending == null, "never reset an unconfirmed batch");
             if (!open || !target.equals(opened)) {
                 opens++;
@@ -397,6 +433,11 @@ class PickupCacheCycleTest {
 
         @Override
         public ContainerTransferResult pollDeposit() {
+            if (openFailure != null) {
+                var failed = ContainerTransferResult.failed(openFailure, pending);
+                pending = null;
+                return failed;
+            }
             if (--confirmationRemaining > 0) {
                 return ContainerTransferResult.pending("server confirmation", pending);
             }

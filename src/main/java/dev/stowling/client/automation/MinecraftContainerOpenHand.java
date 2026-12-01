@@ -29,24 +29,33 @@ final class MinecraftContainerOpenHand {
         this.reusePrepared = reusePrepared;
     }
 
+    enum Preparation { READY, SWITCHING, FULL_INVENTORY }
+
     boolean prepare() {
+        return prepare(false) == Preparation.READY;
+    }
+
+    Preparation prepare(boolean allowFullInventoryOpenFallback) {
         if (original >= 0) {
-            if (!(reusePrepared && prepared) && ++settling < 4) return false;
+            if (!(reusePrepared && prepared) && ++settling < 4) return Preparation.SWITCHING;
             if (!access.selectedSafe()) {
                 throw new IllegalStateException("安全手持槽位尚未同步，已停止打开容器");
             }
             prepared = true;
-            return true;
+            return Preparation.READY;
         }
         original = access.selected();
         int chosen = ContainerOpenHandPlan.select(original, access.safeSlots());
         if (chosen < 0) {
             original = -1;
+            if (allowFullInventoryOpenFallback && access.fullWithoutSafeSlot()) {
+                return Preparation.FULL_INVENTORY;
+            }
             throw new IllegalStateException("打开容器需要一个空背包槽位或镐，避免误放任务物品");
         }
         if (chosen == original) {
             prepared = true;
-            return true;
+            return Preparation.READY;
         }
         if (chosen < 9) {
             access.select(chosen);
@@ -57,10 +66,10 @@ final class MinecraftContainerOpenHand {
                         .findFirst().orElseThrow();
                 access.select(target);
             }
-            swapped = chosen;
             access.swap(chosen);
+            swapped = chosen;
         }
-        return false;
+        return Preparation.SWITCHING;
     }
 
     void restore() {
@@ -81,6 +90,8 @@ final class MinecraftContainerOpenHand {
         int selected();
 
         boolean selectedSafe();
+
+        boolean fullWithoutSafeSlot();
 
         boolean locked(int index);
 
@@ -107,6 +118,12 @@ final class MinecraftContainerOpenHand {
         @Override
         public boolean selectedSafe() {
             return safe(minecraft.player.getMainHandItem());
+        }
+
+        @Override
+        public boolean fullWithoutSafeSlot() {
+            return minecraft.player.getInventory().getNonEquipmentItems().stream()
+                    .noneMatch(ClientHand::safe);
         }
 
         @Override

@@ -15,6 +15,48 @@ import org.junit.jupiter.api.Test;
 
 class AutoClassifyTaskFactoryTest {
     @Test
+    void onlyPickupCacheOpensAndTheirInterruptionDepositsReceiveTheTaskSetting() {
+        var area = new AutoClassifyAreaDefinition("category-zone:" + UUID.randomUUID());
+        for (var kind : AutoClassifyDefinition.Kind.values()) {
+            for (boolean enabled : List.of(true, false)) {
+                var definition = new AutoClassifyDefinition(UUID.randomUUID(), "Task", false, true,
+                        true, "coordinate:" + UUID.randomUUID(), null, "region:" + UUID.randomUUID(),
+                        List.of(area), TaskPriority.NORMAL, false, null, null, null, null, kind,
+                        null, null, null, null, null, null, false, false, enabled);
+                var tasks = AutoClassifyTaskFactory.tasks(definition, List.of());
+                boolean applies = enabled && kind != AutoClassifyDefinition.Kind.CLASSIFICATION;
+                assertEquals(applies, definition.pickupFullInventoryOpenFallbackEnabled());
+                var deposit = ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS;
+                var expected = switch (kind) {
+                    case PICKUP -> List.of(ConfigValidator.COLLECT_DROPPED_ITEMS);
+                    case COMBINED -> List.of(deposit, deposit);
+                    case CLASSIFICATION -> List.<String>of();
+                };
+                assertEquals(applies ? expected : List.of(), fallbackModules(tasks.getFirst().steps()));
+                if (kind == AutoClassifyDefinition.Kind.COMBINED) {
+                    assertEquals(List.of(), fallbackModules(tasks.get(1).steps()));
+                }
+                assertEquals(applies ? List.of(deposit) : List.of(),
+                        fallbackModules(tasks.getLast().steps()));
+            }
+        }
+    }
+
+    private static List<String> fallbackModules(List<TaskStep> steps) {
+        List<String> result = new ArrayList<>();
+        for (var step : steps) {
+            String value = step.parameters().get(ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK);
+            if (value != null) {
+                assertEquals("true", value);
+                result.add(step.moduleId());
+            }
+            result.addAll(fallbackModules(step.steps()));
+            result.addAll(fallbackModules(step.otherwise()));
+        }
+        return result;
+    }
+
+    @Test
     void migratesUnstackableOnlyTaskToWarehouseLayout() {
         var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 0, 64, 0);
         var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 1, 64, 1);

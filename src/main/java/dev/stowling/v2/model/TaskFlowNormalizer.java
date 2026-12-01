@@ -67,8 +67,7 @@ public final class TaskFlowNormalizer {
                     definition.followUpEnabled(), definition.remainderPolicy(),
                     definition.robotWarehouseMixedBoxes(),
                     definition.errorSkipEnabled(),
-                    definition.failureCooldownEnabled(), definition.pickupFullInventoryOpenFallbackEnabled(),
-                    definition.shulkerSiteRecoveryCheckEnabled());
+                    definition.failureCooldownEnabled(), definition.pickupFullInventoryOpenFallbackEnabled());
             definitions.add(updated);
             migrated.put(updated.classificationTaskId(), updated);
         }

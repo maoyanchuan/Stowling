@@ -30,9 +30,9 @@ class MinecraftShulkerSiteRecoveryTest {
     }
 
     @Test
-    void disabledUsesOriginalDistanceAndFallbackWithoutInspectingRecoverySpace() {
+    void nonClassificationTasksUseDistanceAndFallbackWithoutInspectingRecoverySpace() {
         Function<BlockPosition, RecoveryAccess> noChecks = site -> {
-            throw new AssertionError("Disabled recovery check inspected " + site);
+            throw new AssertionError("Non-classification task inspected recovery space at " + site);
         };
         assertEquals(DISTANT, select(List.of(CARDINAL, DISTANT, DIAGONAL), null, false, noChecks));
         assertEquals(DIAGONAL, select(List.of(), DIAGONAL, false, noChecks));
@@ -64,7 +64,7 @@ class MinecraftShulkerSiteRecoveryTest {
     }
 
     @Test
-    void settledReachableCardinalSiteTakesPriorityOverOpenSitesWithBetterDistanceScores() {
+    void standaloneClassificationPrefersCurrentCardinalStandOverSitesWithBetterDistanceScores() {
         var openStands = List.of(DIAGONAL.offset(0, 0, -1), DISTANT.offset(-1, 0, 0));
         Function<BlockPosition, RecoveryAccess> access = site -> {
             boolean settled = !site.equals(DISTANT);
@@ -82,7 +82,7 @@ class MinecraftShulkerSiteRecoveryTest {
     }
 
     @Test
-    void rejectsCandidatesAndFallbackWithOnlyDiagonalOpenings() {
+    void standaloneClassificationRejectsCandidatesAndFallbackWithOnlyDiagonalOpenings() {
         var fallback = new BlockPosition(1, 64, 1);
         var onlyOpening = new BlockPosition(0, 64, 0);
         var error = assertThrows(IllegalStateException.class,
@@ -92,9 +92,9 @@ class MinecraftShulkerSiteRecoveryTest {
     }
 
     private static BlockPosition select(List<BlockPosition> sites, BlockPosition fallback,
-            boolean enabled, Function<BlockPosition, RecoveryAccess> access) {
+            boolean classificationTask, Function<BlockPosition, RecoveryAccess> access) {
         return MinecraftStorageAutomation.selectPackingSite(sites, () -> Optional.ofNullable(fallback),
-                enabled, access, site -> site.x(), () -> "原选址错误");
+                classificationTask, access, site -> site.x(), () -> "原选址错误");
     }
 
     @Test

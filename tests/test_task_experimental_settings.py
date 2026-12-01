@@ -74,17 +74,6 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert page.attrs["auto-pickup-full-inventory-open-fallback"]["aria-describedby"] == (
         "auto-pickup-full-inventory-open-fallback-help"
     )
-    assert "auto-experiments-body" in page.parents["auto-shulker-site-recovery-check-row"]
-    assert "task-experiment-row" in (
-        page.attrs["auto-shulker-site-recovery-check-row"].get("class") or ""
-    ).split()
-    assert "hidden" in page.attrs["auto-shulker-site-recovery-check-row"]
-    assert "inert" in page.attrs["auto-shulker-site-recovery-check-row"]
-    assert page.attrs["auto-shulker-site-recovery-check"]["role"] == "switch"
-    assert "checked" not in page.attrs["auto-shulker-site-recovery-check"]
-    assert page.attrs["auto-shulker-site-recovery-check"]["aria-describedby"] == (
-        "auto-shulker-site-recovery-check-help"
-    )
 
     assert "runtime-experiments" not in page.attrs
     assert "runtime-experiment-badge" not in page.attrs
@@ -102,7 +91,8 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     for removed in ("move-experiments-settings", "move-experiments-toggle",
                     "move-experiments-body", "move-error-skip-row", "move-error-skip",
                     "move-failure-cooldown-row", "move-failure-cooldown",
-                    "material-failure-cooldown-row", "material-failure-cooldown"):
+                    "material-failure-cooldown-row", "material-failure-cooldown",
+                    "auto-shulker-site-recovery-check-row", "auto-shulker-site-recovery-check"):
         assert removed not in page.attrs
     assert page.order.index("move-priority") < page.order.index("delete-move-task")
 

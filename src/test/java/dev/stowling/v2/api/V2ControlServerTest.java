@@ -48,61 +48,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 class V2ControlServerTest {
     @Test
-    void shulkerRecoveryCheckRoundTripsIndependentlyForEachClassificationTask() throws Exception {
-        var store = new ConfigStore(directory.resolve("recovery-api.json"));
-        var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 0, 64, 0);
-        var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 1, 64, 0);
-        var markers = new AreaBounds(4, 64, 0, 4, 64, 0);
-        var storage = markers.shift(0, 0, 1);
-        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Storage", List.of(
-                new CategoryBindingDefinition(UUID.randomUUID(), markers, storage, "DIRECT_BLOCK_ID")));
-        store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
-                List.of(point), List.of(), List.of(cache), List.of(zone)));
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
-        String field = "shulkerSiteRecoveryCheckEnabled";
-        String endpoint = "/v1/auto-classify-tasks";
-        try (var fixture = new Fixture(service)) {
-            var body = JsonParser.parseString("""
-                    {"detection":{"coordinateRef":"coordinate:%s"},"cacheLocationRef":"region:%s",
-                     "classificationAreas":[{"categoryZoneRef":"category-zone:%s"}]}
-                    """.formatted(point.id(), cache.id(), zone.id())).getAsJsonObject();
-            body.addProperty("kind", "CLASSIFICATION");
-            body.addProperty(field, true);
-            var created = fixture.send(endpoint, "POST", body.toString());
-            assertEquals(201, created.statusCode(), created.body());
-            var enabled = object(created).getAsJsonObject("item");
-            assertTrue(enabled.get(field).getAsBoolean());
-            String path = endpoint + "/" + enabled.get("id").getAsString();
-            body.remove(field);
-            for (String kind : List.of("CLASSIFICATION", "PICKUP", "COMBINED")) {
-                body.addProperty("kind", kind);
-                if (!kind.equals("CLASSIFICATION")) body.addProperty(field, true);
-                var other = fixture.send(endpoint, "POST", body.toString());
-                assertEquals(201, other.statusCode(), other.body());
-                assertFalse(object(other).getAsJsonObject("item").get(field).getAsBoolean());
-            }
-            var saved = store.read();
-            assertEquals(List.of(true, false, false, false), saved.config().autoClassifyTasks().stream()
-                    .map(task -> task.shulkerSiteRecoveryCheckEnabled()).toList());
-            body.addProperty("kind", "CLASSIFICATION");
-            body.addProperty("revision", saved.revision());
-            body.remove(field);
-            var preserved = fixture.send(path, "PUT", body.toString());
-            assertEquals(200, preserved.statusCode(), preserved.body());
-            assertTrue(object(preserved).getAsJsonObject("item").get(field).getAsBoolean());
-            body.add("revision", object(preserved).get("revision"));
-            for (String invalid : List.of("null", "\"false\"")) {
-                body.add(field, JsonParser.parseString(invalid));
-                assertEquals(400, fixture.send(path, "PUT", body.toString()).statusCode());
-            }
-            body.addProperty(field, false);
-            var disabled = fixture.send(path, "PUT", body.toString());
-            assertEquals(200, disabled.statusCode(), disabled.body());
-            assertFalse(object(disabled).getAsJsonObject("item").get(field).getAsBoolean());
-        }
-    }
-
-    @Test
     void pickupOpenFallbackIsCreatedUpdatedAndClearedForClassification() throws Exception {
         var file = directory.resolve("pickup-open-api.json");
         var store = new ConfigStore(file);
@@ -487,6 +432,7 @@ class V2ControlServerTest {
             assertFalse(item.has("continuousContainerAccessEnabled"));
             assertFalse(item.has("standingRangeEnabled"));
             assertFalse(item.has("shulkerRecoveryStandingRangeEnabled"));
+            assertFalse(item.has("shulkerSiteRecoveryCheckEnabled"));
             assertFalse(item.has("tightContainerApproachEnabled"));
             assertFalse(item.has("mixedLooseRefillEnabled"));
             assertFalse(item.has("namedUnstackablesEnabled"));
@@ -500,6 +446,7 @@ class V2ControlServerTest {
             String taskPath = "/v1/auto-classify-tasks/" + item.get("id").getAsString();
             var updated = fixture.send(taskPath, "PUT", patch.toString());
             assertEquals(200, updated.statusCode());
+            assertFalse(object(updated).getAsJsonObject("item").has("shulkerSiteRecoveryCheckEnabled"));
             assertFalse(object(updated).getAsJsonObject("item").has("protectOnlyNamedLooseItems"));
             assertFalse(object(updated).getAsJsonObject("item")
                     .has("continuousContainerAccessEnabled"));
@@ -507,10 +454,13 @@ class V2ControlServerTest {
                     .has("tightContainerApproachEnabled"));
             assertFalse(object(updated).getAsJsonObject("item")
                     .has("mixedLooseRefillEnabled"));
+            patch.add("revision", object(updated).get("revision"));
             for (boolean retired : List.of(false, true)) {
+                patch.addProperty("shulkerSiteRecoveryCheckEnabled", retired);
+                assertEquals(400, fixture.send(taskPath, "PUT", patch.toString()).statusCode());
                 for (String field : List.of("continuousContainerAccessEnabled",
                         "standingRangeEnabled", "shulkerRecoveryStandingRangeEnabled",
-                        "tightContainerApproachEnabled",
+                        "shulkerSiteRecoveryCheckEnabled", "tightContainerApproachEnabled",
                         "mixedLooseRefillEnabled", "namedUnstackablesEnabled",
                         "avoidEntitiesOnShulkerPlacement", "protectOnlyNamedLooseItems")) {
                     task.addProperty(field, retired);

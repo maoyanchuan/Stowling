@@ -27,40 +27,8 @@ public record AutoClassifyTaskRequest(
         Boolean robotWarehouseMixedBoxes,
         Boolean errorSkipEnabled,
         Boolean failureCooldownEnabled,
-        Boolean pickupFullInventoryOpenFallbackEnabled,
-        Boolean shulkerSiteRecoveryCheckEnabled
+        Boolean pickupFullInventoryOpenFallbackEnabled
 ) {
-
-    public AutoClassifyTaskRequest(
-            String name,
-            Boolean enabled,
-            Boolean collectionEnabled,
-            Boolean classificationEnabled,
-            AutoClassifyDetectionRequest detection,
-            String cacheLocationRef,
-            List<AutoClassifyAreaRequest> classificationAreas,
-            TaskPriority collectionPriority,
-            Boolean overflowEnabled,
-            TaskCleanupPolicy cleanupPolicy,
-            String overflowDestinationRef,
-            dev.stowling.v2.model.CacheIntakePolicy cachePolicy,
-            Kind kind,
-            String followUpTaskRef,
-            Integer followUpDelaySeconds,
-            Boolean followUpEnabled,
-            dev.stowling.v2.model.ClassificationRemainderPolicy remainderPolicy,
-            Boolean robotWarehouseMixedBoxes,
-            Boolean errorSkipEnabled,
-            Boolean failureCooldownEnabled,
-            Boolean pickupFullInventoryOpenFallbackEnabled
-    ) {
-        this(name, enabled, collectionEnabled, classificationEnabled,
-                detection, cacheLocationRef, classificationAreas, collectionPriority,
-                overflowEnabled, cleanupPolicy, overflowDestinationRef, cachePolicy,
-                kind, followUpTaskRef, followUpDelaySeconds, followUpEnabled,
-                remainderPolicy, robotWarehouseMixedBoxes,
-                errorSkipEnabled, failureCooldownEnabled, pickupFullInventoryOpenFallbackEnabled, null);
-    }
 
     public AutoClassifyTaskRequest(
             String name,

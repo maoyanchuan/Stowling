@@ -4850,7 +4850,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 return Optional.of(fallback);
             }
             return Optional.empty();
-        }, context.shulkerSiteRecoveryCheckEnabled(),
+        }, classificationTask,
                 site -> MinecraftShulkerAction.recoveryAccess(minecraft, site, searchArea.contains(site)
                         ? hazards : MinecraftPickupSafety.hazards(minecraft.player, site)),
                 candidate -> distance(candidate) + squared(candidate, target.position()),
@@ -4867,7 +4867,6 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             Supplier<Optional<BlockPosition>> fallback, boolean checkRecovery,
             Function<BlockPosition, RecoveryAccess> access, ToDoubleFunction<BlockPosition> distance,
             Supplier<String> unavailable) {
-        // classification-shulker-site-recovery-check
         if (!checkRecovery) {
             return candidates.stream().min(Comparator.comparingDouble(distance)).or(fallback)
                     .orElseThrow(() -> new IllegalStateException(unavailable.get()));

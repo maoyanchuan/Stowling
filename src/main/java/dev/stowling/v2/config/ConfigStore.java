@@ -358,14 +358,13 @@ public final class ConfigStore {
         allowed.add("errorSkipEnabled");
         allowed.add("failureCooldownEnabled");
         allowed.add("pickupFullInventoryOpenFallbackEnabled");
-        allowed.add("shulkerSiteRecoveryCheckEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
             JsonObject definition = requireObject(definitions.get(index), path);
             for (String retired : List.of(
                     "standingSubregionsEnabled", "standingRangeEnabled", "shulkerRecoveryStandingRangeEnabled",
-                    "tightContainerApproachEnabled", "mixedLooseRefillEnabled",
+                    "shulkerSiteRecoveryCheckEnabled", "tightContainerApproachEnabled", "mixedLooseRefillEnabled",
                     "foodPauseResumeEnabled", "unifiedOverflowRoutingEnabled",
                     "namedUnstackablesEnabled", "avoidEntitiesOnShulkerPlacement", "protectOnlyNamedLooseItems",
                     "unstackableZoneRoutingEnabled", "continuousContainerAccessEnabled",
@@ -380,7 +379,7 @@ public final class ConfigStore {
             migrateErrorSettings(definition, path);
             requireFields(definition, path, allowed, fields);
             for (String key : List.of("robotWarehouseMixedBoxes",
-                    "pickupFullInventoryOpenFallbackEnabled", "shulkerSiteRecoveryCheckEnabled")) {
+                    "pickupFullInventoryOpenFallbackEnabled")) {
                 JsonElement flag = definition.get(key);
                 if (flag != null && (!flag.isJsonPrimitive() || !flag.getAsJsonPrimitive().isBoolean())) {
                     throw new V2ValidationException(key + " 必须是布尔值");

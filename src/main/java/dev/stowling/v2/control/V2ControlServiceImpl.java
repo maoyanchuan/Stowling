@@ -992,8 +992,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.followUpEnabled(), request.remainderPolicy(),
                 request.robotWarehouseMixedBoxes(),
                 request.errorSkipEnabled(),
-                request.failureCooldownEnabled(), request.pickupFullInventoryOpenFallbackEnabled(),
-                request.shulkerSiteRecoveryCheckEnabled()
+                request.failureCooldownEnabled(), request.pickupFullInventoryOpenFallbackEnabled()
         );
         List<TaskDefinition> tasks = new ArrayList<>(current.config().tasks());
         tasks.addAll(AutoClassifyTaskFactory.tasks(
@@ -1097,10 +1096,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         : request.failureCooldownEnabled(),
                 request.pickupFullInventoryOpenFallbackEnabled() == null
                         ? existing.pickupFullInventoryOpenFallbackEnabled()
-                        : request.pickupFullInventoryOpenFallbackEnabled(),
-                request.shulkerSiteRecoveryCheckEnabled() == null
-                        ? existing.shulkerSiteRecoveryCheckEnabled()
-                        : request.shulkerSiteRecoveryCheckEnabled()
+                        : request.pickupFullInventoryOpenFallbackEnabled()
         );
         Set<UUID> oldTaskIds = AutoClassifyTaskFactory.ownedTaskIds(
                 List.of(existing)
@@ -1770,8 +1766,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
             Boolean robotWarehouseMixedBoxes,
             Boolean errorSkipEnabled,
             Boolean failureCooldownEnabled,
-            Boolean pickupFullInventoryOpenFallbackEnabled,
-            Boolean shulkerSiteRecoveryCheckEnabled
+            Boolean pickupFullInventoryOpenFallbackEnabled
     ) {
         if (kind != Kind.CLASSIFICATION && (detection == null
                 || detection.coordinateRef() == null || detection.coordinateRef().isBlank())) {
@@ -1801,8 +1796,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 followUpEnabled, remainderPolicy, robotWarehouseMixedBoxes,
                 Boolean.TRUE.equals(errorSkipEnabled),
                 Boolean.TRUE.equals(failureCooldownEnabled),
-                Boolean.TRUE.equals(pickupFullInventoryOpenFallbackEnabled),
-                Boolean.TRUE.equals(shulkerSiteRecoveryCheckEnabled)
+                Boolean.TRUE.equals(pickupFullInventoryOpenFallbackEnabled)
         );
     }
 
@@ -1828,8 +1822,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definition.followUpEnabled(), definition.remainderPolicy(),
                 definition.robotWarehouseMixedBoxes(),
                 definition.errorSkipEnabled(),
-                definition.failureCooldownEnabled(), definition.pickupFullInventoryOpenFallbackEnabled(),
-                definition.shulkerSiteRecoveryCheckEnabled()
+                definition.failureCooldownEnabled(), definition.pickupFullInventoryOpenFallbackEnabled()
         );
     }
 
@@ -1871,8 +1864,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definition.followUpDelaySeconds(), definition.followUpEnabled(),
                 definition.remainderPolicy(), definition.robotWarehouseMixedBoxes(),
                 definition.errorSkipEnabled(),
-                definition.failureCooldownEnabled(), definition.pickupFullInventoryOpenFallbackEnabled(),
-                definition.shulkerSiteRecoveryCheckEnabled()
+                definition.failureCooldownEnabled(), definition.pickupFullInventoryOpenFallbackEnabled()
         );
     }
 

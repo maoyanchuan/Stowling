@@ -71,7 +71,6 @@
             errorSkipEnabled: false,
             failureCooldownEnabled: false,
             pickupFullInventoryOpenFallbackEnabled: false,
-            shulkerSiteRecoveryCheckEnabled: false,
             remainderPolicy: remainderPolicy(DEFAULT_REMAINDER_POLICY, kind),
             cleanupDestinationRef: "",
             facilities: {},
@@ -118,8 +117,6 @@
             failureCooldownEnabled: item?.failureCooldownEnabled === true,
             pickupFullInventoryOpenFallbackEnabled: item?.kind !== "CLASSIFICATION"
                 && item?.pickupFullInventoryOpenFallbackEnabled === true,
-            shulkerSiteRecoveryCheckEnabled: item?.kind === "CLASSIFICATION"
-                && item?.shulkerSiteRecoveryCheckEnabled === true,
             remainderPolicy: remainderPolicy(item?.remainderPolicy, item?.kind),
             cleanupDestinationRef: item?.cleanupPolicy?.destinationRef === item?.cacheLocationRef
                 ? "" : String(item?.cleanupPolicy?.destinationRef || ""),
@@ -284,8 +281,6 @@
             failureCooldownEnabled: draft.failureCooldownEnabled === true,
             pickupFullInventoryOpenFallbackEnabled: draft.kind !== "CLASSIFICATION"
                 && draft.pickupFullInventoryOpenFallbackEnabled === true,
-            shulkerSiteRecoveryCheckEnabled: draft.kind === "CLASSIFICATION"
-                && draft.shulkerSiteRecoveryCheckEnabled === true,
             remainderPolicy: remainderPolicy(draft.remainderPolicy, draft.kind),
             cleanupPolicy: {...draft.facilities, destinationRef: draft.cleanupDestinationRef || null,
                 resumeMode: "RESTART"},

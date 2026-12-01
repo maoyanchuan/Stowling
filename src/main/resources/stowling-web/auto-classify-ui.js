@@ -92,8 +92,6 @@
         experimentsSummary: document.querySelector("#auto-experiments-summary"),
         pickupOpenFallbackRow: document.querySelector("#auto-pickup-full-inventory-open-fallback-row"),
         pickupOpenFallback: document.querySelector("#auto-pickup-full-inventory-open-fallback"),
-        shulkerSiteRecoveryCheckRow: document.querySelector("#auto-shulker-site-recovery-check-row"),
-        shulkerSiteRecoveryCheck: document.querySelector("#auto-shulker-site-recovery-check"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
         warehouseBody: document.querySelector("#robot-warehouse-body")
@@ -109,16 +107,6 @@
         }
         pickupOpenFallbackOwner = id;
         elements.pickupOpenFallback.checked = enabled === true;
-    }
-    let shulkerSiteRecoveryCheckOwner;
-    function loadShulkerSiteRecoveryCheck(id, enabled) {
-        if (shulkerSiteRecoveryCheckOwner !== undefined && shulkerSiteRecoveryCheckOwner !== id) {
-            const next = elements.shulkerSiteRecoveryCheck.cloneNode(false);
-            elements.shulkerSiteRecoveryCheck.replaceWith(next);
-            elements.shulkerSiteRecoveryCheck = next;
-        }
-        shulkerSiteRecoveryCheckOwner = id;
-        elements.shulkerSiteRecoveryCheck.checked = enabled === true;
     }
     const rows = new Map();
     for (const content of elements.form.querySelectorAll(
@@ -289,8 +277,6 @@
         errorSettings.load(draft.id, draft);
         loadPickupOpenFallback(draft.id, draft.kind !== "CLASSIFICATION"
             && draft.pickupFullInventoryOpenFallbackEnabled === true);
-        loadShulkerSiteRecoveryCheck(draft.id, draft.kind === "CLASSIFICATION"
-            && draft.shulkerSiteRecoveryCheckEnabled === true);
         const available = [...state.regularTasks, ...state.items]
             .filter(task => task.id !== draft.id)
             .map(task => ({id: "task:" + task.id, name: task.name}));
@@ -350,8 +336,6 @@
             ...errorSettings.read(),
             pickupFullInventoryOpenFallbackEnabled: kind !== "CLASSIFICATION"
                 && elements.pickupOpenFallback.checked,
-            shulkerSiteRecoveryCheckEnabled: kind === "CLASSIFICATION"
-                && elements.shulkerSiteRecoveryCheck.checked,
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
@@ -503,8 +487,6 @@
         packing.inert = classification;
         elements.pickupOpenFallbackRow.hidden = classification;
         elements.pickupOpenFallbackRow.inert = classification;
-        elements.shulkerSiteRecoveryCheckRow.hidden = !classification;
-        elements.shulkerSiteRecoveryCheckRow.inert = !classification;
         const overflowPackingRow = elements.overflowPacking.closest("label");
         overflowPackingRow.hidden = !classification;
         overflowPackingRow.inert = !classification;
@@ -584,18 +566,12 @@
             const openFallbackActive = !classification && (selected
                 ? elements.pickupOpenFallback.checked
                 : Boolean(item.pickupFullInventoryOpenFallbackEnabled));
-            const siteRecoveryActive = classification && (selected
-                ? elements.shulkerSiteRecoveryCheck.checked
-                : Boolean(item.shulkerSiteRecoveryCheckEnabled));
             const activeLabels = [];
             if (packingActive) {
                 activeLabels.push("打包缓存（cachePolicy.enabled）");
             }
             if (openFallbackActive) {
                 activeLabels.push("满包无安全手直开容器（pickup-full-inventory-open-fallback）");
-            }
-            if (siteRecoveryActive) {
-                activeLabels.push("放盒同层回收校验（classification-shulker-site-recovery-check）");
             }
             activeLabels.push(...window.StowlingSettings.taskErrorLabels(selected ? errorSettings.read() : item));
             row.experimentStatus.textContent = activeLabels.length
@@ -648,9 +624,6 @@
         }
         if (!classification && elements.pickupOpenFallback.checked) {
             activeExperiments.push("满包无安全手直开容器（pickup-full-inventory-open-fallback）");
-        }
-        if (classification && elements.shulkerSiteRecoveryCheck.checked) {
-            activeExperiments.push("放盒同层回收校验（classification-shulker-site-recovery-check）");
         }
         activeExperiments.push(...window.StowlingSettings.taskErrorLabels(errorSettings.read()));
         elements.experimentsSummary.textContent = activeExperiments.length

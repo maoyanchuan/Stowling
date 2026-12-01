@@ -39,36 +39,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ConfigStoreTest {
-    @Test
-    void recoveryCheckDefaultsOffAndRoundTripsOnlyForStandaloneClassification() throws Exception {
-        var path = directory.resolve("recovery-check.json");
-        var store = new ConfigStore(path);
-        String field = "shulkerSiteRecoveryCheckEnabled";
-        for (var config : List.of(overflowPackingConfiguration(true, false), automaticConfiguration(false))) {
-            var json = new Gson().toJsonTree(config).getAsJsonObject();
-            var owner = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
-            owner.remove(field);
-            Files.writeString(path, json.toString());
-            assertFalse(store.read().config().autoClassifyTasks().getFirst().shulkerSiteRecoveryCheckEnabled());
-            for (boolean enabled : List.of(true, false)) {
-                owner.addProperty(field, enabled);
-                Files.writeString(path, json.toString());
-                var loaded = store.read();
-                var definition = loaded.config().autoClassifyTasks().getFirst();
-                boolean expected = enabled && definition.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION;
-                assertEquals(expected, definition.shulkerSiteRecoveryCheckEnabled());
-                store.save(loaded.revision(), loaded.config());
-                var saved = JsonParser.parseString(Files.readString(path)).getAsJsonObject();
-                assertEquals(expected, saved.getAsJsonArray("autoClassifyTasks").get(0)
-                        .getAsJsonObject().get(field).getAsBoolean());
-                assertEquals(loaded.config(), new ConfigStore(path).read().config());
-            }
-            owner.addProperty(field, "true");
-            Files.writeString(path, json.toString());
-            assertEquals(field + " 必须是布尔值", assertThrows(V2ValidationException.class, store::read).getMessage());
-        }
-    }
-
     @TempDir
     Path directory;
 
@@ -296,6 +266,7 @@ class ConfigStoreTest {
             var definition = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
             definition.add("protectOnlyNamedLooseItems", JsonParser.parseString(legacy));
             definition.add("shulkerRecoveryStandingRangeEnabled", JsonParser.parseString(legacy));
+            definition.add("shulkerSiteRecoveryCheckEnabled", JsonParser.parseString(legacy));
             definition.add("namedUnstackablesEnabled", JsonParser.parseString(legacy));
             definition.add("avoidEntitiesOnShulkerPlacement", JsonParser.parseString(legacy));
             Files.writeString(path, json.toString());
@@ -304,6 +275,7 @@ class ConfigStoreTest {
             store.save(loaded.revision(), loaded.config());
             assertFalse(Files.readString(path).contains("protectOnlyNamedLooseItems"));
             assertFalse(Files.readString(path).contains("shulkerRecoveryStandingRangeEnabled"));
+            assertFalse(Files.readString(path).contains("shulkerSiteRecoveryCheckEnabled"));
             assertFalse(Files.readString(path).contains("namedUnstackablesEnabled"));
             assertFalse(Files.readString(path).contains("avoidEntitiesOnShulkerPlacement"));
         }

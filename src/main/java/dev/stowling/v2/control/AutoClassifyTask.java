@@ -35,47 +35,8 @@ public record AutoClassifyTask(
         Boolean robotWarehouseMixedBoxes,
         boolean errorSkipEnabled,
         boolean failureCooldownEnabled,
-        boolean pickupFullInventoryOpenFallbackEnabled,
-        boolean shulkerSiteRecoveryCheckEnabled
+        boolean pickupFullInventoryOpenFallbackEnabled
 ) {
-
-    public AutoClassifyTask(
-            UUID id,
-            String name,
-            boolean enabled,
-            boolean collectionEnabled,
-            boolean classificationEnabled,
-            AutoClassifyDetection detection,
-            String cacheLocationRef,
-            List<AutoClassifyAreaDefinition> classificationAreas,
-            TaskPriority collectionPriority,
-            TaskPriority classificationPriority,
-            String collectionTaskRef,
-            String classificationTaskRef,
-            String interruptionTaskRef,
-            List<UUID> triggerIds,
-            boolean overflowEnabled,
-            TaskCleanupPolicy cleanupPolicy,
-            String overflowDestinationRef,
-            dev.stowling.v2.model.CacheIntakePolicy cachePolicy,
-            Kind kind,
-            String followUpTaskRef,
-            Integer followUpDelaySeconds,
-            boolean followUpEnabled,
-            dev.stowling.v2.model.ClassificationRemainderPolicy remainderPolicy,
-            Boolean robotWarehouseMixedBoxes,
-            boolean errorSkipEnabled,
-            boolean failureCooldownEnabled,
-            boolean pickupFullInventoryOpenFallbackEnabled
-    ) {
-        this(id, name, enabled, collectionEnabled,
-                classificationEnabled, detection, cacheLocationRef, classificationAreas,
-                collectionPriority, classificationPriority, collectionTaskRef, classificationTaskRef,
-                interruptionTaskRef, triggerIds, overflowEnabled, cleanupPolicy,
-                overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
-                followUpDelaySeconds, followUpEnabled, remainderPolicy, robotWarehouseMixedBoxes,
-                errorSkipEnabled, failureCooldownEnabled, pickupFullInventoryOpenFallbackEnabled, false);
-    }
 
     public AutoClassifyTask(
             UUID id,

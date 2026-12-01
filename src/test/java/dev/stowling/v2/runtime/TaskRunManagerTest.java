@@ -41,10 +41,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class TaskRunManagerTest {
-    @Test
-    void recoveryCheckUsesTheStartingTaskSettingsThroughInterruptionCleanup() {
+    @ParameterizedTest
+    @EnumSource(AutoClassifyDefinition.Kind.class)
+    void onlyStandaloneClassificationKeepsClassificationWorkspaceThroughCleanup(AutoClassifyDefinition.Kind kind) {
         var point = UUID.randomUUID();
         var navigation = new RecordingNavigation(NavigationStatus.ARRIVED, NavigationStatus.ARRIVED);
         var ports = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
@@ -53,7 +56,7 @@ class TaskRunManagerTest {
         ports.setStorageAutomation(new StorageAutomationPort() {
             @Override
             public TaskModuleExecutor settleEmptyBoxes(TaskExecutionContext context) {
-                normal.add(context.shulkerSiteRecoveryCheckEnabled());
+                normal.add(context.workspace().classificationTask());
                 return ports.create(step(point), context);
             }
 
@@ -64,7 +67,7 @@ class TaskRunManagerTest {
 
             @Override
             public TaskModuleExecutor cleanup(TaskExecutionContext context) {
-                cleanup.add(context.shulkerSiteRecoveryCheckEnabled());
+                cleanup.add(context.workspace().classificationTask());
                 return ports.create(step(point), context);
             }
 
@@ -75,13 +78,13 @@ class TaskRunManagerTest {
             }
         });
         var manager = new TaskRunManager(navigation, ports);
-        var owner = new AutoClassifyDefinition(UUID.randomUUID(), "Sort", false, false, true,
-                null, null, "region:" + UUID.randomUUID(),
+        var owner = new AutoClassifyDefinition(UUID.randomUUID(), kind.name(), false, true, true,
+                "coordinate:" + point, null, "region:" + UUID.randomUUID(),
                 List.of(new AutoClassifyAreaDefinition("category-zone:" + UUID.randomUUID())),
-                TaskPriority.NORMAL, false, null, null, null, null, AutoClassifyDefinition.Kind.CLASSIFICATION,
-                null, null, null, null, null, null, false, false, false, true);
+                TaskPriority.NORMAL, false, null, null, null, null, kind, null);
         var action = TaskStep.action(UUID.randomUUID(), EmptyBoxWarehousePolicy.SETTLE_MODULE, Map.of());
-        var task = new TaskDefinition(owner.id(), owner.name(), List.of(action));
+        var taskId = kind == AutoClassifyDefinition.Kind.PICKUP ? owner.id() : owner.classificationTaskId();
+        var task = new TaskDefinition(taskId, owner.name(), List.of(action));
         var other = new TaskDefinition(UUID.randomUUID(), "Other task", List.of(action));
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), List.of(task, other),
                 List.of(), List.of(), List.of(), List.of(), List.of(owner));
@@ -95,7 +98,7 @@ class TaskRunManagerTest {
             assertEquals(TaskRunState.CANCELLED, manager.runs().stream()
                     .filter(snapshot -> snapshot.runId().equals(run.runId())).findFirst().orElseThrow().state());
         }
-        assertEquals(List.of(true, false), normal);
+        assertEquals(List.of(kind == AutoClassifyDefinition.Kind.CLASSIFICATION, false), normal);
         assertEquals(normal, cleanup);
     }
 

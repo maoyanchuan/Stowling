@@ -1099,13 +1099,9 @@ def test_pickup_full_inventory_open_fallback_defaults_off_and_only_applies_to_pi
     assert result == {"fresh": False, "loaded": expected, "saved": expected}
 
 
-@pytest.mark.parametrize("kind,expected", [
-    ("CLASSIFICATION", True),
-    ("PICKUP", False),
-    ("COMBINED", False),
-])
-def test_shulker_site_recovery_check_defaults_off_and_only_applies_to_classification_tasks(
-    kind: str, expected: bool,
+@pytest.mark.parametrize("kind", ["CLASSIFICATION", "PICKUP", "COMBINED"])
+def test_retired_shulker_site_recovery_check_field_is_omitted_from_model_and_payload(
+    kind: str,
 ) -> None:
     result = _run("""(() => {
         const model = window.StowlingAutoClassifyTaskModel;
@@ -1126,10 +1122,10 @@ def test_shulker_site_recovery_check_defaults_off_and_only_applies_to_classifica
                 categoryZones: [{id: "zone"}]},
         );
         return {
-            fresh: fresh.shulkerSiteRecoveryCheckEnabled,
-            loaded: loaded.shulkerSiteRecoveryCheckEnabled,
-            saved: saved.shulkerSiteRecoveryCheckEnabled,
+            fresh: "shulkerSiteRecoveryCheckEnabled" in fresh,
+            loaded: "shulkerSiteRecoveryCheckEnabled" in loaded,
+            saved: "shulkerSiteRecoveryCheckEnabled" in saved,
         };
     })()""".replace("KIND", json.dumps(kind)))
-    assert result == {"fresh": False, "loaded": expected, "saved": expected}
+    assert result == {"fresh": False, "loaded": False, "saved": False}
 

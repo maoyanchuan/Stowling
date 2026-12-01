@@ -73,6 +73,7 @@
         let appliedSnapshot = null;
         let appliedFingerprint = "";
         let placedForScan = null;
+        let lastConfirmEmpty = false;
         const canvas = window.StowlingScanCanvas.create(root, changeBlocks);
         const annotations = window.StowlingScanAnnotations.create(root, () => {
             syncGroups();
@@ -206,6 +207,31 @@
             return !active || mode.value !== "scan" || Boolean(applied && fresh() && !pending);
         }
 
+        /** @returns {{reason: string, tone: string}} */
+        function saveBlockReason() {
+            if (canSave()) return {reason: "", tone: ""};
+            if (pending) return {reason: "正在读取并核对游戏选区，请稍候。", tone: ""};
+            if (!currentRegion()) {
+                return {reason: "请先填写总选区的 6 个整数坐标，再点击下方「开始扫描」。", tone: ""};
+            }
+            if (!draft) {
+                return {reason: "请先点击下方「开始扫描」，确认母版并应用后再保存。", tone: ""};
+            }
+            if (!fresh()) {
+                return {reason: "总选区已改变，旧扫描已过期，请点击下方「重新扫描」并确认母版。",
+                    tone: ""};
+            }
+            const allFailed = Boolean(draft.slices?.length)
+                && draft.slices.every(slice => Boolean(slice.reason));
+            if (lastConfirmEmpty || allFailed) {
+                return {reason: `当前 0 / ${draft.sliceCount} 片有效，无法保存；`
+                    + "请向下查看扫描面板的差异原因，校正母版或在实验性设置中允许跳过空展示位。",
+                tone: "error"};
+            }
+            return {reason: "当前母版尚未应用，请点击下方「确认母版并应用」完成核对后再保存。",
+                tone: ""};
+        }
+
         /** @param {boolean} scanning @returns {void} */
         function syncStoragePlacement(scanning) {
             if (!scanStorage) return;
@@ -272,6 +298,7 @@
             }));
             return JSON.stringify({
                 area: regionKey(currentRegion()),
+                skipEmptyMarkerGroups: Boolean(globalOptions?.scanSkipEmptyMarkerGroups),
                 blocks: normalizedBlocks,
                 groups: normalizedGroups
             });
@@ -393,20 +420,29 @@
             }
             if (!pending) {
                 const good = draft?.slices?.filter(slice => !slice.reason).length || 0;
+                const skippedGroups = (draft?.slices || []).reduce(
+                    (sum, slice) => sum + (slice.skippedTemplateIds?.length || 0), 0
+                );
                 status.textContent = !currentRegion() ? "请填写总选区的 6 个整数坐标。"
                     : draft && !valid ? "总选区已改变，旧扫描已过期，请重新扫描。"
                         : !draft ? "填写总选区后开始扫描。需保持游戏世界与完整选区已加载。"
-                            : applied ? `已应用：${good} / ${draft.sliceCount} 片有效。异常片留空，可保存。`
+                            : applied ? (skippedGroups > 0
+                                ? `已应用：${good} / ${draft.sliceCount} 片有效`
+                                    + `（已跳过 ${skippedGroups} 个空展示位）。可保存。`
+                                : `已应用：${good} / ${draft.sliceCount} 片有效。异常片留空，可保存。`)
                                 : "母版待确认。摆放方块校正几何，在绑定区域和站位中校正范围与脚下方块；"
                                     + "确认时重新读取每片现场标记。";
             }
-            helpers.setSaveEnabled(canSave());
+            const blocked = saveBlockReason();
+            helpers.setSaveEnabled(canSave(), blocked.reason, blocked.tone);
+            helpers.syncExperiments?.();
         }
 
         /** @returns {void} */
         function changed() {
             if (pending) { generation++; pending = false; }
             applied = false;
+            lastConfirmEmpty = false;
             appliedFingerprint = "";
             if (draft) draft.slices = [];
             helpers.changed();
@@ -515,6 +551,7 @@
             const requestId = ++generation;
             let failure = "";
             pending = true;
+            lastConfirmEmpty = false;
             status.textContent = confirming ? "正在按最终母版逐片核对…" : "正在读取游戏选区…";
             update(false);
             try {
@@ -528,6 +565,7 @@
                 scanOptions = copy(request.categoryOptions);
                 helpers.writeOptions(request.categoryOptions);
                 applied = confirming && result.bindings.length > 0;
+                lastConfirmEmpty = confirming && result.bindings.length === 0;
                 appliedFingerprint = applied ? verificationFingerprint() : "";
                 if (applied) appliedSnapshot = {scan: copy(draft),
                     bindings: copy(groups), options: copy(request.categoryOptions)};
@@ -559,6 +597,7 @@
             draft = null;
             expanded = false;
             applied = false;
+            lastConfirmEmpty = false;
             scanOptions = helpers.readOptions();
             appliedSnapshot = null;
             appliedFingerprint = "";
@@ -618,10 +657,11 @@
                         || event.target === layer) return;
                 const inStorage = Boolean(event.target.closest("#category-scan-storage"));
                 const inDetails = Boolean(event.target.closest("#category-details"));
-                if (!inStorage && !inDetails) return;
+                const inExperiments = Boolean(event.target.closest("#coordinate-experiments"));
+                if (!inStorage && !inDetails && !inExperiments) return;
                 if (inDetails) syncGroups();
                 if (draft) scanOptions = helpers.readOptions();
-                if (inStorage && !draft) {
+                if ((inStorage || inExperiments) && !draft) {
                     helpers.changed();
                     return;
                 }

@@ -118,8 +118,16 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
                 var bounds = slab(area, axis, step, i);
                 var origin = new dev.stowling.domain.BlockPosition(
                         bounds.minX(), bounds.minY(), bounds.minZ());
-                if (slices.get(i).index() != i || !slices.get(i).origin().equals(origin)) {
+                var slice = slices.get(i);
+                if (slice.index() != i || !slice.origin().equals(origin)) {
                     throw new IllegalArgumentException("扫描片位置或顺序无效");
+                }
+                var skipped = slice.skippedTemplateIds();
+                if (!ids.containsAll(skipped) || new HashSet<>(skipped).size() != skipped.size()) {
+                    throw new IllegalArgumentException("扫描片跳过的母版组不存在或重复");
+                }
+                if (slice.reason().isEmpty() ? skipped.size() == templates.size() : !skipped.isEmpty()) {
+                    throw new IllegalArgumentException("扫描片核对结果与跳过的母版组不一致");
                 }
             }
         }

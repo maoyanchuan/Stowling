@@ -76,10 +76,22 @@ public final class CategoryScanJson {
             CategoryOptionsJson.primitive(block.get("upper"), "boolean");
         }
         for (var entry : array(scan, "slices", 256)) {
-            var slice = required(entry, Set.of("index", "origin", "reason"));
+            var slice = CategoryOptionsJson.object(entry, Set.of("index", "origin", "reason", "skippedTemplateIds"));
             number(slice, "index");
+            if (!present(slice.get("origin"))) fail();
             CategoryOptionsJson.position(slice.get("origin"), false);
             text(slice, "reason");
+            if (present(slice.get("skippedTemplateIds"))) {
+                for (var id : array(slice, "skippedTemplateIds", 256)) {
+                    if (!present(id)) fail();
+                    CategoryOptionsJson.primitive(id, "string");
+                    try {
+                        java.util.UUID.fromString(id.getAsString());
+                    } catch (IllegalArgumentException exception) {
+                        throw new V2ValidationException("扫描片跳过的母版组标识无效", exception);
+                    }
+                }
+            }
         }
         for (var entry : array(scan, "templates", 256)) {
             var binding = CategoryOptionsJson.object(entry, Set.of("id", "name", "markerArea",

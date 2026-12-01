@@ -16,10 +16,10 @@ public final class CategoryOptionsJson {
                 "bulkStacks", "ignoreMarkerPositions",
                 "ignoredMarkerPositions", "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
                 "multiItemBindings", "unstackableOverflowRef",
-                "refillLoose", "refillLooseFullBoxes", "perItemLooseStacks"));
+                "refillLoose", "refillLooseFullBoxes", "perItemLooseStacks", "scanSkipEmptyMarkerGroups"));
         for (String key : Set.of("ignoreSupportBlock", "ignoreMarkerPositions",
                 "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
-                "refillLoose", "refillLooseFullBoxes")) {
+                "refillLoose", "refillLooseFullBoxes", "scanSkipEmptyMarkerGroups")) {
             primitive(options.get(key), "boolean");
         }
         for (String key : Set.of("scopeMode", "recognitionMode", "storageMethod",

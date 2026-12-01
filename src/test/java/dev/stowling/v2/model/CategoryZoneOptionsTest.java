@@ -1,15 +1,31 @@
 package dev.stowling.v2.model;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.Gson;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class CategoryZoneOptionsTest {
+    @Test
+    void scanSkipEmptyMarkerGroupsDefaultsOffAndRoundTripsWhenEnabled() {
+        var gson = new Gson();
+        var options = bulkOptions(27);
+        assertFalse(options.scanSkipEmptyMarkerGroups());
+        var json = gson.toJsonTree(options).getAsJsonObject();
+        json.remove("scanSkipEmptyMarkerGroups");
+        assertEquals(options, gson.fromJson(json, CategoryZoneOptions.class));
+        json.addProperty("scanSkipEmptyMarkerGroups", true);
+        var enabled = gson.fromJson(json, CategoryZoneOptions.class);
+        assertTrue(enabled.scanSkipEmptyMarkerGroups());
+        assertEquals(json, gson.toJsonTree(enabled));
+    }
+
     @Test
     void explicitMixedReservePacksOnlyTheTwoExcessItemsAndOneIncomingItem() {
         var previous = new StoragePolicy(StorageMode.MIXED, 50, false, null, false, 27, null);

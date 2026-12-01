@@ -2,13 +2,22 @@ package dev.stowling.v2.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
+import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AppConfig;
+import dev.stowling.v2.model.AreaBounds;
+import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
+import dev.stowling.v2.model.CategoryZoneOptions;
+import dev.stowling.v2.scan.CategoryScanBlock;
+import dev.stowling.v2.scan.CategoryScanDefinition;
 import dev.stowling.v2.scan.CategoryScanEngine;
 import dev.stowling.v2.scan.CategoryScanEngineTest;
+import dev.stowling.v2.scan.CategoryScanSlice;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -64,6 +73,59 @@ class CategoryScanPersistenceTest {
         assertEquals(List.of(1, 3, 4, 5, 6, 7, 8, 9), restored.bindings().stream()
                 .map(binding -> binding.storageArea().minX()).toList());
         assertEquals(restored.bindings(), CategoryScanEngine.savedBindings(restored.scan()));
+    }
+
+    @Test
+    void roundTripPreservesSkippedTemplateAndEnabledOptionAlongsideLegacySlice() throws Exception {
+        var gson = new Gson();
+        var optionsJson = JsonParser.parseString("{\"scanSkipEmptyMarkerGroups\":true}");
+        CategoryOptionsJson.validate(optionsJson);
+        var options = gson.fromJson(optionsJson, CategoryZoneOptions.class);
+        var area = new AreaBounds(0, 64, 0, 1, 65, 2);
+        var templates = List.of(0, 2).stream().map(z -> new CategoryBindingDefinition(UUID.randomUUID(),
+                new AreaBounds(0, 65, z, 0, 65, z), new AreaBounds(0, 64, z, 0, 64, z),
+                "DIRECT_BLOCK_ID")).toList();
+        var blocks = List.of(0, 2).stream().map(z -> new CategoryScanBlock(new BlockPosition(0, 64, z),
+                "minecraft:barrel", "barrel", "east", null, 0, false)).toList();
+        var slices = List.of(new CategoryScanSlice(0, new BlockPosition(0, 64, 0), ""),
+                new CategoryScanSlice(1, new BlockPosition(1, 64, 0), "", List.of(templates.getLast().id())));
+        var scan = new CategoryScanDefinition(area, "minecraft:overworld", "X", 1, 0, 2,
+                templates, blocks, slices);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Partial scan",
+                CategoryScanEngine.savedBindings(scan), null, options, area, scan);
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(),
+                List.of(), List.of(zone));
+        var json = gson.toJsonTree(config).getAsJsonObject();
+        var scanJson = json.getAsJsonArray("categoryZones").get(0).getAsJsonObject().getAsJsonObject("scan");
+        scanJson.getAsJsonArray("slices").get(0).getAsJsonObject().remove("skippedTemplateIds");
+        CategoryScanJson.validate(scanJson);
+
+        var path = directory.resolve("partial-scan.json");
+        Files.writeString(path, json.toString());
+        var store = new ConfigStore(path);
+        var saved = store.read();
+        store.save(saved.revision(), saved.config());
+        var restored = new ConfigStore(path).read().config().categoryZones().getFirst();
+        assertTrue(restored.categoryOptions().scanSkipEmptyMarkerGroups());
+        assertEquals(zone, restored);
+    }
+
+    @Test
+    void skippedTemplateIdsMustBeAnArrayOfAtMost256UuidStrings() {
+        var result = CategoryScanEngine.preview(CategoryScanEngineTest.world(-1, -1),
+                CategoryScanEngineTest.OPTIONS);
+        var scan = new Gson().toJsonTree(result.scan()).getAsJsonObject();
+        var slice = scan.getAsJsonArray("slices").get(0).getAsJsonObject();
+        for (String invalid : List.of("{}", "[\"invalid\"]", "[1]", "[null]")) {
+            slice.add("skippedTemplateIds", JsonParser.parseString(invalid));
+            assertThrows(V2ValidationException.class, () -> CategoryScanJson.validate(scan));
+        }
+        var ids = new JsonArray();
+        slice.add("skippedTemplateIds", ids);
+        for (int i = 0; i < 256; i++) ids.add(new UUID(0, i).toString());
+        CategoryScanJson.validate(scan);
+        ids.add(new UUID(0, 256).toString());
+        assertThrows(V2ValidationException.class, () -> CategoryScanJson.validate(scan));
     }
 
     @Test

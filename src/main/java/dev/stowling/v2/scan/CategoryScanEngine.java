@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /** Pure geometry inference and atomic slice validation, independent of Minecraft and HTTP. */
 public final class CategoryScanEngine {
@@ -243,7 +244,7 @@ public final class CategoryScanEngine {
             }
         }
         if (positions.isEmpty()) throw new IllegalArgumentException(
-                "储存容器 " + container.position() + " 的相邻候选位置均越出当前单片或被储存箱体占用，"
+                "储存容器 " + formatPosition(container.position()) + " 的相邻候选位置均越出当前单片或被储存箱体占用，"
                         + "请核对总选区与分片布局");
         List<CategoryScanAssignment.Choice> result = new ArrayList<>();
         for (var anchor : positions) {
@@ -367,6 +368,7 @@ public final class CategoryScanEngine {
         if (!sameArea(world.area(), scan.area()) || !world.dimension().equals(scan.dimension())) {
             throw new IllegalArgumentException("总选区或游戏维度已改变，请重新扫描");
         }
+        boolean skipEmptyMarkerGroups = global != null && global.scanSkipEmptyMarkerGroups();
         var expected = storageBlocks(scan);
         if (expected.isEmpty()) throw new IllegalArgumentException("母版中必须保留储存容器");
         for (var template : scan.templates()) {
@@ -379,7 +381,7 @@ public final class CategoryScanEngine {
         for (var block : expected) {
             if (scan.templates().stream().filter(template ->
                     template.storageArea().contains(block.bounds())).count() != 1) {
-                throw new IllegalArgumentException("母版容器 " + block.position()
+                throw new IllegalArgumentException("母版容器 " + formatPosition(block.position())
                         + " 必须且只能属于一个完整储存范围");
             }
         }
@@ -407,7 +409,7 @@ public final class CategoryScanEngine {
                 var storage = shift(template.storageArea(), scan.axis(), scan.delta(index));
                 var targets = shifted.stream().filter(block -> storage.contains(block.bounds())).toList();
                 if (targets.isEmpty()) {
-                    failures.put(index, "组「" + template.name() + "」的储存范围没有容器：" + storage);
+                    failures.put(index, "组「" + template.name() + "」的储存范围没有容器：" + formatBounds(storage));
                     break;
                 }
                 var options = template.optionsEnabled() ? template.categoryOptions() : global;
@@ -435,24 +437,28 @@ public final class CategoryScanEngine {
         List<CategoryBindingDefinition> bindings = new ArrayList<>();
         List<CategoryScanSlice> slices = new ArrayList<>();
         for (int index = 0; index < scan.sliceCount(); index++) {
-            String reason = failures.get(index);
-            if (reason == null) {
-                var checks = planned.get(index).stream().map(value -> byId.get(value.binding().id()))
-                        .toList();
-                trace.accept("SLICE_MARKERS", Map.of("slice", index, "groups", checks.stream()
-                        .map(check -> Map.of("templateId", owners.get(check.binding().id()),
-                                "markerArea", check.binding().markerArea(),
-                                "storageArea", check.binding().storageArea(),
-                                "markers", check.markers())).toList()));
-                reason = markerFailure(checks, owners, index, trace);
-                if (reason == null) {
-                    // Append only after every group passed. No partial slice survives an error.
-                    bindings.addAll(checks.stream().map(CategoryZoneClassifier.Scan::binding).toList());
-                }
-            }
             var slab = CategoryScanDefinition.slab(scan.area(), scan.axis(), scan.step(), index);
-            slices.add(new CategoryScanSlice(index, new BlockPosition(
-                    slab.minX(), slab.minY(), slab.minZ()), reason));
+            var origin = new BlockPosition(slab.minX(), slab.minY(), slab.minZ());
+            String reason = failures.get(index);
+            if (reason != null) {
+                slices.add(new CategoryScanSlice(index, origin, reason));
+                continue;
+            }
+            var checks = planned.get(index).stream().map(value -> byId.get(value.binding().id()))
+                    .toList();
+            trace.accept("SLICE_MARKERS", Map.of("slice", index, "groups", checks.stream()
+                    .map(check -> Map.of("templateId", owners.get(check.binding().id()),
+                            "markerArea", check.binding().markerArea(),
+                            "storageArea", check.binding().storageArea(),
+                            "markers", check.markers())).toList()));
+            var slice = verifyMarkers(checks, owners, index, origin, scan.templates().size(),
+                    skipEmptyMarkerGroups, trace);
+            slices.add(slice);
+            if (slice.reason().isEmpty()) {
+                checks.stream().map(CategoryZoneClassifier.Scan::binding)
+                        .filter(binding -> !slice.skippedTemplateIds().contains(owners.get(binding.id())))
+                        .forEach(bindings::add);
+            }
         }
         return new CategoryScanResult(new CategoryScanDefinition(scan.area(), scan.dimension(),
                 scan.axis(), scan.step(), scan.templateIndex(), scan.sliceCount(), scan.templates(),
@@ -460,35 +466,62 @@ public final class CategoryScanEngine {
                 scan.attachmentSlots(), scan.unassignedStations()), bindings);
     }
 
-    private static String markerFailure(List<CategoryZoneClassifier.Scan> scans,
-            Map<UUID, UUID> owners, int index, java.util.function.BiConsumer<String, Object> trace) {
+    private static CategoryScanSlice verifyMarkers(List<CategoryZoneClassifier.Scan> scans,
+            Map<UUID, UUID> owners, int index, BlockPosition origin, int totalGroups,
+            boolean skipEmptyMarkerGroups, java.util.function.BiConsumer<String, Object> trace) {
         for (var scan : scans) {
             for (var marker : scan.markers()) {
                 if (scans.stream().anyMatch(other ->
                         !owners.get(other.binding().id()).equals(owners.get(scan.binding().id()))
                                 && other.markers().contains(marker))) {
-                    return "展示物 " + marker.position() + " 同时落入多个组，无法可靠归属";
+                    return new CategoryScanSlice(index, origin, "展示物 " + formatPosition(marker.position())
+                            + " 同时落入多个组，无法可靠归属");
                 }
             }
         }
         var result = CategoryZoneClassifier.resolvePrepared(scans, RULES, null, false);
         trace.accept("SLICE_CATEGORIES", Map.of("slice", index, "succeeded", result.succeeded(),
                 "message", result.message(), "categories", result.categories()));
-        if (!result.succeeded()) return result.message();
+        if (!result.succeeded()) {
+            // Classifier diagnostics can include both the recognition origin and a conflicting marker.
+            String reason = result.message().replaceAll("BlockPosition\\[x=(-?\\d+), y=(-?\\d+), z=(-?\\d+)\\]",
+                    "($1, $2, $3)");
+            return new CategoryScanSlice(index, origin, reason);
+        }
+        var classified = new HashSet<ContainerTarget>();
+        result.categories().values().forEach(classified::addAll);
+        var missing = new LinkedHashMap<UUID, CategoryBindingDefinition>();
         for (var scan : scans) {
-            var target = scan.containers().getFirst();
-            if (result.categories().values().stream().noneMatch(values -> values.contains(target))) {
-                return "组「" + scan.binding().name() + "」的候选展示位 "
-                        + scan.binding().markerArea() + " 没有有效标记";
+            if (!classified.contains(scan.containers().getFirst())) {
+                missing.putIfAbsent(owners.get(scan.binding().id()), scan.binding());
             }
         }
-        return null;
+        if (!skipEmptyMarkerGroups && !missing.isEmpty()) {
+            var first = missing.firstEntry().getValue();
+            String summary = missing.size() == 1 ? " 没有有效标记" : " 等 " + missing.size() + " 个组没有有效标记";
+            return new CategoryScanSlice(index, origin, "组「" + first.name() + "」的候选展示位 "
+                    + formatBounds(first.markerArea()) + summary);
+        }
+        if (missing.size() == totalGroups) {
+            return new CategoryScanSlice(index, origin, "本片全部 " + totalGroups + " 个组的候选展示位均没有有效标记");
+        }
+        return new CategoryScanSlice(index, origin, "", List.copyOf(missing.keySet()));
+    }
+
+    private static String formatPosition(BlockPosition position) {
+        return "(" + position.x() + ", " + position.y() + ", " + position.z() + ")";
+    }
+
+    private static String formatBounds(AreaBounds bounds) {
+        var min = new BlockPosition(bounds.minX(), bounds.minY(), bounds.minZ());
+        var max = new BlockPosition(bounds.maxX(), bounds.maxY(), bounds.maxZ());
+        return min.equals(max) ? formatPosition(min) : formatPosition(min) + " → " + formatPosition(max);
     }
 
     private static String difference(List<CategoryScanBlock> expected, List<CategoryScanBlock> actual) {
         for (var block : expected) {
             if (actual.stream().noneMatch(value -> shapeKey(value).equals(shapeKey(block)))) {
-                return "容器 " + block.position() + " 预期 " + (block.partner() == null ? "单格容器" : "双箱")
+                return "容器 " + formatPosition(block.position()) + " 预期 " + (block.partner() == null ? "单格容器" : "双箱")
                         + "（" + block.blockId() + "，朝向 " + block.facing()
                         + "），现场缺失、箱体组合或位置不同";
             }
@@ -496,17 +529,28 @@ public final class CategoryScanEngine {
         if (actual.size() != expected.size()) {
             var extra = actual.stream().filter(block -> expected.stream().noneMatch(value ->
                     shapeKey(value).equals(shapeKey(block)))).findFirst().orElse(actual.getFirst());
-            return "存在母版之外的储存容器：" + extra.position();
+            return "存在母版之外的储存容器：" + formatPosition(extra.position());
         }
         return null;
     }
 
     /** Reconstruct saved effective bindings without filling skipped slices or consulting the world. */
     public static List<CategoryBindingDefinition> savedBindings(CategoryScanDefinition scan) {
+        return savedTargets(scan).map(target -> {
+            var binding = runtimeBinding(target.template(), target.block(), scan, target.sliceIndex());
+            if (!scan.area().contains(binding.markerArea()) || !scan.area().contains(binding.storageArea())) {
+                throw new IllegalArgumentException("有效扫描片越出总选区");
+            }
+            return binding;
+        }).toList();
+    }
+
+    private record SavedTarget(int sliceIndex, CategoryBindingDefinition template, CategoryScanBlock block) {}
+
+    private static Stream<SavedTarget> savedTargets(CategoryScanDefinition scan) {
         if (scan.slices().size() != scan.sliceCount()) {
             throw new IllegalArgumentException("扫描结果尚未核对");
         }
-        List<CategoryBindingDefinition> result = new ArrayList<>();
         var containers = storageBlocks(scan);
         if (containers.isEmpty()) throw new IllegalArgumentException("扫描母版没有储存容器");
         var corridors = corridorFloors(scan);
@@ -518,23 +562,13 @@ public final class CategoryScanEngine {
                 throw new IllegalArgumentException("扫描母版的容器归属不完整或重叠");
             }
         }
-        for (var slice : scan.slices()) {
-            if (!slice.reason().isEmpty()) continue;
-            for (var template : scan.templates()) {
-                for (var block : scan.blocks()) {
-                    if (block.container() && template.storageArea().contains(block.bounds())) {
-                        var binding = runtimeBinding(template, block.shift(scan.axis(),
-                                scan.delta(slice.index())), scan, slice.index());
-                        if (!scan.area().contains(binding.markerArea())
-                                || !scan.area().contains(binding.storageArea())) {
-                            throw new IllegalArgumentException("有效扫描片越出总选区");
-                        }
-                        result.add(binding);
-                    }
-                }
-            }
-        }
-        return List.copyOf(result);
+        return scan.slices().stream().filter(slice -> slice.reason().isEmpty())
+                .flatMap(slice -> scan.templates().stream()
+                        .filter(template -> !slice.skippedTemplateIds().contains(template.id()))
+                        .flatMap(template -> containers.stream()
+                                .filter(block -> template.storageArea().contains(block.bounds()))
+                                .map(block -> new SavedTarget(slice.index(), template,
+                                        block.shift(scan.axis(), scan.delta(slice.index()))))));
     }
 
     /**
@@ -550,6 +584,9 @@ public final class CategoryScanEngine {
             CategoryZoneOptions nextOptions
     ) {
         if (previous == null || previous.slices().size() != previous.sliceCount()) return null;
+        boolean previouslySkippedEmpty = previousOptions != null && previousOptions.scanSkipEmptyMarkerGroups();
+        boolean nextSkipsEmpty = nextOptions != null && nextOptions.scanSkipEmptyMarkerGroups();
+        if (previouslySkippedEmpty != nextSkipsEmpty) return null;
         if (!sameArea(previous.area(), requested.area())
                 || !previous.dimension().equals(requested.dimension())
                 || !previous.axis().equals(requested.axis())
@@ -653,17 +690,20 @@ public final class CategoryScanEngine {
     }
 
     public static CategoryBindingDefinition templateFor(CategoryScanDefinition scan, UUID bindingId) {
-        var saved = savedBindings(scan);
-        for (int i = 0; i < saved.size(); i++) {
-            if (saved.get(i).id().equals(bindingId)) return templateFor(scan, i);
-        }
-        throw new IllegalArgumentException("扫描绑定不属于已保存的有效片");
+        return savedTargets(scan)
+                .filter(target -> bindingId(target.template(), target.sliceIndex(), target.block()).equals(bindingId))
+                .map(SavedTarget::template).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("扫描绑定不属于已保存的有效片"));
+    }
+
+    private static UUID bindingId(CategoryBindingDefinition template, int index, CategoryScanBlock target) {
+        String key = template.id() + ":scan:" + index + ":" + target.position();
+        return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
     }
 
     private static CategoryBindingDefinition runtimeBinding(CategoryBindingDefinition template,
             CategoryScanBlock target, CategoryScanDefinition scan, int index) {
         int delta = scan.delta(index);
-        String key = template.id() + ":scan:" + index + ":" + target.position();
         var storage = target.bounds();
         var markers = shift(template.markerArea(), scan.axis(), delta);
         var plan = template.standingPlan().shift(scan.axis().equals("X") ? delta : 0,
@@ -672,7 +712,7 @@ public final class CategoryScanEngine {
             for (var point : plan.points()) {
                 if (point.usesSubregions() && overlaps(point.storageArea(), storage)
                         && !point.storageArea().contains(storage)) {
-                    throw new IllegalArgumentException("站位子区切开了完整容器：" + target.position());
+                    throw new IllegalArgumentException("站位子区切开了完整容器：" + formatPosition(target.position()));
                 }
             }
             var points = plan.points().stream()
@@ -686,7 +726,7 @@ public final class CategoryScanEngine {
         // A scanned group may cover several containers. Each effective binding has one physical
         // container, so the existing column matcher maps all of this group's candidates together.
         return new CategoryBindingDefinition(
-                UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)),
+                bindingId(template, index, target),
                 markers, storage, template.ruleId(), template.ignoredMarkerBlockIds(),
                 template.containerOverrides().stream().map(override -> {
                     var position = override.storagePosition();

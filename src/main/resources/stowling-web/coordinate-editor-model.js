@@ -72,6 +72,7 @@
             ignoreRepeatedBlocks: false,
             multiItemBindingsEnabled: false,
             multiItemBindings: [],
+            scanSkipEmptyMarkerGroups: false,
             expansionDirection: zone.expansion?.direction || "AUTO",
             expansionStep: zone.expansion?.step || 1
         };
@@ -104,7 +105,8 @@
             ignoredMarkerPositions: copy(value.ignoredMarkerPositions || []),
             ignoreRepeatedBlocks: Boolean(value.ignoreRepeatedBlocks),
             multiItemBindingsEnabled: Boolean(value.multiItemBindingsEnabled),
-            multiItemBindings: copy(value.multiItemBindings || [])};
+            multiItemBindings: copy(value.multiItemBindings || []),
+            scanSkipEmptyMarkerGroups: Boolean(value.scanSkipEmptyMarkerGroups)};
     }
 
     /** @param {object} options @returns {void} */

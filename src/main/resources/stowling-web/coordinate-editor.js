@@ -72,6 +72,13 @@
         content: document.querySelector("#editor-content"),
         title: document.querySelector("#editor-title"),
         subtitle: document.querySelector("#editor-subtitle"),
+        experimentStatus: document.querySelector("#coordinate-experiment-status"),
+        experiments: document.querySelector("#coordinate-experiments"),
+        experimentsToggle: document.querySelector("#coordinate-experiments-toggle"),
+        experimentsSummary: document.querySelector("#coordinate-experiments-summary"),
+        experimentsPanel: document.querySelector("#coordinate-experiments-panel"),
+        scanSkipEmpty: document.querySelector("#category-scan-skip-empty"),
+        categorySetupMode: document.querySelector("#category-setup-mode"),
         pointFields: Array.from(document.querySelectorAll("[data-point-field]")),
         pointOptions: document.querySelector("#point-options"),
         regionFields: document.querySelector("#region-fields"),
@@ -122,6 +129,7 @@
     const bindingOptions = new WeakMap();
     let standingEditor = null;
     let scanEditor = null;
+    let coordinateExperimentsExpanded = false;
     const globalCategoryContext = createCategoryOptionsContext(
         document.querySelector(".category-options")
     );
@@ -411,8 +419,36 @@
             ignoredMarkerPositions: [],
             ignoreRepeatedBlocks: false,
             multiItemBindingsEnabled: false,
-            multiItemBindings: []
+            multiItemBindings: [],
+            scanSkipEmptyMarkerGroups: false
         };
+    }
+
+    /** @returns {void} */
+    function syncCoordinateExperiments() {
+        if (!nodes.experiments || !nodes.scanSkipEmpty) return;
+        const inScanMode = state.editorKind === "category-zone"
+            && nodes.categorySetupMode?.value === "scan";
+        const debugMode = Boolean(window.StowlingTaskDebugMode?.enabled());
+        const enabled = Boolean(nodes.scanSkipEmpty.checked);
+        const showStatus = inScanMode && enabled;
+        if (nodes.experimentStatus) {
+            nodes.experimentStatus.hidden = !showStatus;
+            nodes.experimentStatus.textContent = showStatus
+                ? "已启用 · scan-skip-empty-marker-groups（允许扫描跳过空展示位）" : "";
+        }
+        const showMenu = inScanMode && debugMode;
+        nodes.experiments.hidden = !showMenu;
+        nodes.experiments.inert = !showMenu;
+        if (nodes.experimentsSummary) {
+            nodes.experimentsSummary.textContent = enabled ? "已启用 1 项" : "未启用";
+        }
+        const open = showMenu && coordinateExperimentsExpanded;
+        nodes.experimentsToggle?.setAttribute("aria-expanded", String(open));
+        if (nodes.experimentsPanel) {
+            nodes.experimentsPanel.hidden = !open;
+            nodes.experimentsPanel.inert = !open;
+        }
     }
 
     /** @param {HTMLElement} card @param {boolean} open @returns {void} */
@@ -463,6 +499,10 @@
         context.bindingsExpanded = false;
         context.repeatsExpanded = false;
         context.recognitionExpanded = false;
+        if (context === globalCategoryContext && nodes.scanSkipEmpty) {
+            nodes.scanSkipEmpty.checked = Boolean(values.scanSkipEmptyMarkerGroups);
+            syncCoordinateExperiments();
+        }
         updateCategoryOptionState(context, false);
     }
 
@@ -490,6 +530,8 @@
             bulkStacks: fields["bulk-stacks"].valueAsNumber,
             refillLoose: fields["refill-loose"].checked,
             refillLooseFullBoxes: fields["refill-full"].checked,
+            scanSkipEmptyMarkerGroups: context === globalCategoryContext
+                ? Boolean(nodes.scanSkipEmpty?.checked) : false
         };
     }
 
@@ -1400,13 +1442,19 @@
         dirty = false;
         state.editorKind = kind;
         syncKindMenu(kind);
-        if (coordinate) populateEditor(coordinate);
+        if (coordinate) {
+            if (!coordinate.saved) {
+                setStatus(`已创建${kindLabel(kind)}草稿，请保存${kindLabel(kind)}。`, "success");
+            }
+            populateEditor(coordinate);
+        }
         setKindMenuOpen(false, true);
     }
 
     /** @param {Coordinate} coordinate @returns {void} */
     function populateEditor(coordinate) {
         const kind = state.editorKind || coordinate.kind || "point";
+        coordinateExperimentsExpanded = false;
         nodes.kindPicker.hidden = !state.showKindPicker;
         nodes.title.textContent = `${kindLabel(kind)}编辑`;
         syncKindMenu(kind);
@@ -1444,6 +1492,7 @@
         nodes.duplicate.textContent = `复制${kindLabel(kind)}`;
         nodes.remove.textContent = `删除${kindLabel(kind)}`;
         scanEditor?.load(coordinate, kind);
+        syncCoordinateExperiments();
     }
 
     /** @param {Coordinate} coordinate @returns {string} */
@@ -1984,11 +2033,14 @@
         void persistPlacement(moved);
     }
 
-    /** @param {string} message @param {string} [tone] @returns {void} */
-    function setStatus(message, tone = "") {
+    /** @param {string} message @param {string} [tone] @param {boolean} [scanBlocked]
+     * @returns {void} */
+    function setStatus(message, tone = "", scanBlocked = false) {
         nodes.status.textContent = message;
         if (tone) nodes.status.dataset.tone = tone;
         else delete nodes.status.dataset.tone;
+        if (scanBlocked) nodes.status.dataset.scanBlocked = "true";
+        else delete nodes.status.dataset.scanBlocked;
     }
 
     /** @returns {void} */
@@ -2581,9 +2633,28 @@
             }
         },
         reveal,
-        setSaveEnabled: enabled => {
-            nodes.form.querySelector("button[type=submit]").disabled = !enabled;
+        syncExperiments: () => syncCoordinateExperiments(),
+        setSaveEnabled: (enabled, reason = "", tone = "") => {
+            const submit = nodes.form.querySelector("button[type=submit]");
+            submit.disabled = !enabled;
+            if (!enabled && reason) {
+                submit.title = reason;
+                setStatus(reason, tone, true);
+            } else {
+                submit.removeAttribute("title");
+                if (nodes.status.dataset.scanBlocked === "true") setStatus("");
+            }
         }
+    });
+    nodes.experimentsToggle?.addEventListener("click", () => {
+        coordinateExperimentsExpanded = !coordinateExperimentsExpanded;
+        syncCoordinateExperiments();
+    });
+    nodes.scanSkipEmpty?.addEventListener("change", () => {
+        syncCoordinateExperiments();
+    });
+    document.addEventListener("stowling:task-debug-mode-changed", () => {
+        syncCoordinateExperiments();
     });
     document.addEventListener("pointerdown", event => {
         if (kindMenuOpen && !nodes.kindWrap.contains(event.target)) setKindMenuOpen(false);

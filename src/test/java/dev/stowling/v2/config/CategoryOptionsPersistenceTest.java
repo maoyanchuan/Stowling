@@ -65,6 +65,18 @@ class CategoryOptionsPersistenceTest {
     }
 
     @Test
+    void validatesOptionalScanSkipEmptyMarkerGroupsAsBoolean() {
+        CategoryOptionsJson.validate(JsonParser.parseString("{}"));
+        for (String value : List.of("true", "false", "null")) {
+            CategoryOptionsJson.validate(JsonParser.parseString("{\"scanSkipEmptyMarkerGroups\":" + value + "}"));
+        }
+        for (String value : List.of("\"true\"", "1")) {
+            var options = JsonParser.parseString("{\"scanSkipEmptyMarkerGroups\":" + value + "}");
+            assertThrows(V2ValidationException.class, () -> CategoryOptionsJson.validate(options));
+        }
+    }
+
+    @Test
     void legacyOptionsDefaultToDisabledEmptyRulesAndRejectMalformedNewFields() {
         var legacy = new Gson().fromJson("{}", CategoryZoneOptions.class);
         assertFalse(legacy.ignoreMarkerPositions());

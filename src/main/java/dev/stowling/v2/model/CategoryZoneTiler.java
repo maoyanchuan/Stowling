@@ -109,7 +109,8 @@ public final class CategoryZoneTiler {
         if (zone.scan() != null) {
             long slices = zone.scan().slices().stream().filter(slice -> slice.reason().isEmpty()).count();
             long containers = dev.stowling.v2.scan.CategoryScanEngine.storageBlocks(zone.scan()).size();
-            if (slices * containers == zone.bindings().size()) {
+            if (slices * containers == zone.bindings().size() && zone.scan().slices().stream()
+                    .allMatch(slice -> slice.skippedTemplateIds().isEmpty())) {
                 return dev.stowling.v2.scan.CategoryScanEngine.templateFor(zone.scan(), index);
             }
             return dev.stowling.v2.scan.CategoryScanEngine.templateFor(zone.scan(),

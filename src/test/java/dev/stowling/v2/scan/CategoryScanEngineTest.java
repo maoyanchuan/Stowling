@@ -2,6 +2,7 @@ package dev.stowling.v2.scan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -666,6 +667,157 @@ public class CategoryScanEngineTest {
         var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Scanned", result.bindings(),
                 null, OPTIONS, AREA, result.scan());
         assertEquals(result.scan().templates().getFirst(), CategoryZoneTiler.templateFor(zone, 2));
+    }
+
+    @Test
+    void defaultScanFailsPartialSlicesAndCountsDistinctMissingGroups() {
+        var scan = twoGroupScan();
+        var result = CategoryScanEngine.evaluate(twoGroupWorld(scan), scan, OPTIONS);
+        assertEquals(List.of("",
+                "组「A」的候选展示位 (1, 65, 0) → (1, 66, 0) 没有有效标记",
+                "组「A」的候选展示位 (2, 65, 0) → (2, 66, 0) 等 2 个组没有有效标记",
+                "组「B」的候选展示位 (3, 65, 3) 没有有效标记"),
+                result.scan().slices().stream().map(CategoryScanSlice::reason).toList());
+        assertTrue(result.scan().slices().stream().allMatch(slice -> slice.skippedTemplateIds().isEmpty()));
+        assertEquals(List.of(0, 0, 0), result.bindings().stream().map(b -> b.storageArea().minX()).toList());
+    }
+
+    @Test
+    void skippingEmptyGroupsPreservesBindingOrderAndTemplateOwnershipAcrossPartialSlices() {
+        var scan = twoGroupScan();
+        var world = twoGroupWorld(scan);
+        var result = CategoryScanEngine.evaluate(world, scan, SKIP_EMPTY);
+        var slices = result.scan().slices();
+        var firstId = scan.templates().getFirst().id();
+        var secondId = scan.templates().getLast().id();
+        assertEquals(List.of(List.of(), List.of(firstId), List.of(), List.of(secondId)),
+                slices.stream().map(CategoryScanSlice::skippedTemplateIds).toList());
+        assertEquals(List.of("", "", "本片全部 2 个组的候选展示位均没有有效标记", ""),
+                slices.stream().map(CategoryScanSlice::reason).toList());
+        assertEquals(List.of(0, 0, 0, 1, 3, 3), result.bindings().stream()
+                .map(b -> b.storageArea().minX()).toList());
+        assertEquals(List.of(0, 1, 3, 3, 0, 1), result.bindings().stream()
+                .map(b -> b.storageArea().minZ()).toList());
+        var gson = new Gson();
+        var restored = gson.fromJson(gson.toJson(result.scan()), CategoryScanDefinition.class);
+        assertEquals(result.bindings(), CategoryScanEngine.savedBindings(restored));
+        var zone = new CategoryZoneDefinition(new UUID(0, 3), "扫描", result.bindings(),
+                null, SKIP_EMPTY, scan.area(), restored);
+        for (int i = 0; i < zone.bindings().size(); i++) {
+            var expected = zone.bindings().get(i).storageArea().minZ() == 3 ? secondId : firstId;
+            assertEquals(expected, CategoryZoneTiler.templateFor(zone, i).id());
+        }
+        var defaultZone = CategoryScanEngine.evaluate(world, twoGroupScan(), OPTIONS);
+        assertEquals(result.bindings().subList(0, 3), defaultZone.bindings());
+        assertTrue(defaultZone.scan().slices().get(1).skippedTemplateIds().isEmpty());
+        assertTrue(defaultZone.scan().slices().get(1).reason().contains("没有有效标记"));
+    }
+
+    @Test
+    void savedSliceRejectsUnknownDuplicateOrInconsistentSkippedGroups() {
+        var scan = twoGroupScan();
+        var verified = CategoryScanEngine.evaluate(twoGroupWorld(scan), scan, SKIP_EMPTY).scan();
+        var first = scan.templates().getFirst().id();
+        var second = scan.templates().getLast().id();
+        var origin = verified.slices().getFirst().origin();
+        for (var invalid : List.of(new CategoryScanSlice(0, origin, "", List.of(new UUID(0, 4))),
+                new CategoryScanSlice(0, origin, "", List.of(first, first)),
+                new CategoryScanSlice(0, origin, "", List.of(first, second)),
+                new CategoryScanSlice(0, origin, "失败", List.of(first)))) {
+            var slices = new ArrayList<>(verified.slices());
+            slices.set(0, invalid);
+            assertThrows(IllegalArgumentException.class, () -> new CategoryScanDefinition(scan.area(),
+                    scan.dimension(), scan.axis(), scan.step(), scan.templateIndex(), scan.sliceCount(),
+                    scan.templates(), scan.blocks(), slices));
+        }
+    }
+
+    @Test
+    void togglingSkipRequiresWorldVerificationWhilePolicyAndNameChangesReusePartialSlices() {
+        var scan = twoGroupScan();
+        var world = twoGroupWorld(scan);
+        var baseline = CategoryScanEngine.evaluate(world, scan, OPTIONS).scan();
+        var verified = CategoryScanEngine.evaluate(world, scan, SKIP_EMPTY).scan();
+        assertNull(CategoryScanEngine.reuseVerifiedSlices(baseline, OPTIONS, scan,
+                verified.templates(), SKIP_EMPTY));
+        assertNull(CategoryScanEngine.reuseVerifiedSlices(verified, SKIP_EMPTY, scan,
+                baseline.templates(), OPTIONS));
+
+        var mixed = new CategoryZoneOptions("single", "marker", "mixed", "inside-box", "",
+                false, "", 18, false, List.of(), false, false, List.of(), "", true, false, null, true);
+        var edited = verified.templates().stream().map(t -> new CategoryBindingDefinition(t.id(),
+                t.markerArea(), t.storageArea(), t.ruleId(), t.ignoredMarkerBlockIds(), t.containerOverrides(),
+                t.standingArea(), mixed.storagePolicy(t.storagePolicy()), false, "新" + t.name())).toList();
+        var requested = verified.withTemplates(edited);
+        var reused = CategoryScanEngine.reuseVerifiedSlices(verified, SKIP_EMPTY, requested, edited, mixed);
+        assertEquals(verified.slices(), reused.scan().slices());
+        assertEquals(CategoryScanEngine.evaluate(world, requested, mixed).bindings(), reused.bindings());
+        assertEquals(List.of("新A", "新A", "新B", "新B", "新A", "新A"),
+                reused.bindings().stream().map(CategoryBindingDefinition::name).toList());
+        assertTrue(reused.bindings().stream().allMatch(b -> b.storagePolicy().equals(edited.getFirst().storagePolicy())));
+    }
+
+    @Test
+    void skippingEmptyGroupsStillRejectsMissingContainersAndAmbiguousMarkers() {
+        var scan = twoGroupScan();
+        var world = twoGroupWorld(scan);
+        var blocks = world.blocks().stream().filter(b -> !b.position().equals(new BlockPosition(1, 64, 0)))
+                .toList();
+        var markers = new ArrayList<>(world.markers());
+        markers.add(new CategoryMarker(new BlockPosition(3, 66, 0), "minecraft:dirt"));
+        var changed = new CategoryScanSnapshot(scan.area(), scan.dimension(), blocks, markers);
+        var result = CategoryScanEngine.evaluate(changed, scan, SKIP_EMPTY);
+        assertTrue(result.scan().slices().get(1).reason().contains("容器 (1, 64, 0)"));
+        var classifierFailure = result.scan().slices().get(3).reason();
+        assertTrue(classifierFailure.contains("多个物品"));
+        assertFalse(classifierFailure.contains("BlockPosition["));
+        assertEquals(List.of(0, 0, 0), result.bindings().stream().map(b -> b.storageArea().minX()).toList());
+        assertTrue(result.scan().slices().stream().allMatch(slice -> slice.skippedTemplateIds().isEmpty()));
+
+        var a = scan.templates().getFirst();
+        var b = scan.templates().getLast();
+        var overlap = scan.withTemplates(List.of(a, binding(b, a.markerArea(), b.storageArea())));
+        var conflict = CategoryScanEngine.evaluate(world, overlap, SKIP_EMPTY);
+        assertEquals("展示物 (3, 65, 0) 同时落入多个组，无法可靠归属", conflict.scan().slices().get(3).reason());
+        assertTrue(conflict.bindings().isEmpty());
+        assertTrue(conflict.scan().slices().stream().allMatch(slice -> slice.skippedTemplateIds().isEmpty()));
+
+        var emptyArea = new AreaBounds(0, 64, 2, 0, 64, 2);
+        var extra = new CategoryBindingDefinition(new UUID(0, 4), emptyArea, emptyArea, a.ruleId());
+        var noStorage = CategoryScanEngine.evaluate(world, scan.withTemplates(List.of(a, b, extra)), SKIP_EMPTY);
+        assertTrue(noStorage.bindings().isEmpty());
+        assertTrue(noStorage.scan().slices().stream().allMatch(slice -> slice.skippedTemplateIds().isEmpty()
+                && slice.reason().contains("储存范围没有容器：(" + slice.index() + ", 64, 2)")));
+    }
+
+    private static final CategoryZoneOptions SKIP_EMPTY = new CategoryZoneOptions("single", "marker",
+            "bulk", "inside-box", "", false, "", 27, false, List.of(), false, false, List.of(),
+            "", null, null, null, true);
+
+    private static CategoryScanDefinition twoGroupScan() {
+        var area = new AreaBounds(0, 64, 0, 3, 66, 3);
+        var first = new CategoryBindingDefinition(new UUID(0, 1), new AreaBounds(0, 66, 0, 0, 65, 0),
+                new AreaBounds(0, 64, 0, 0, 64, 1), "DIRECT_BLOCK_ID", List.of(), List.of(),
+                null, null, false, "A");
+        var second = new CategoryBindingDefinition(new UUID(0, 2), new AreaBounds(0, 65, 3, 0, 65, 3),
+                new AreaBounds(0, 64, 3, 0, 64, 3), "DIRECT_BLOCK_ID", List.of(), List.of(),
+                null, null, false, "B");
+        var blocks = List.of(0, 1, 3).stream().map(z -> new CategoryScanBlock(new BlockPosition(0, 64, z),
+                "minecraft:barrel", "barrel", "east", null, 0, false)).toList();
+        return new CategoryScanDefinition(area, "minecraft:overworld", "X", 1, 0, 4,
+                List.of(first, second), blocks, List.of());
+    }
+
+    private static CategoryScanSnapshot twoGroupWorld(CategoryScanDefinition scan) {
+        var blocks = new ArrayList<CategoryScanBlock>();
+        for (int i = 0; i < scan.sliceCount(); i++) {
+            for (var block : scan.blocks()) blocks.add(block.shift(scan.axis(), scan.delta(i)));
+        }
+        var markers = List.of(new CategoryMarker(new BlockPosition(0, 65, 0), "minecraft:stone"),
+                new CategoryMarker(new BlockPosition(0, 65, 3), "minecraft:iron_ingot"),
+                new CategoryMarker(new BlockPosition(1, 65, 3), "minecraft:iron_ingot"),
+                new CategoryMarker(new BlockPosition(3, 65, 0), "minecraft:stone"));
+        return new CategoryScanSnapshot(scan.area(), scan.dimension(), blocks, markers);
     }
 
     @Test

@@ -1030,7 +1030,8 @@ public final class V2ControlServer implements AutoCloseable {
                 optionalBooleanValue(json, "robotWarehouseMixedBoxes"),
                 optionalBooleanValue(json, "errorSkipEnabled"),
                 optionalBooleanValue(json, "failureCooldownEnabled"),
-                optionalBooleanValue(json, "pickupFullInventoryOpenFallbackEnabled")
+                optionalBooleanValue(json, "pickupFullInventoryOpenFallbackEnabled"),
+                booleanIfPresent(json, "shulkerSiteRecoveryCheckEnabled")
         );
     }
 
@@ -1060,7 +1061,8 @@ public final class V2ControlServer implements AutoCloseable {
                 optionalBooleanValue(json, "robotWarehouseMixedBoxes"),
                 optionalBooleanValue(json, "errorSkipEnabled"),
                 optionalBooleanValue(json, "failureCooldownEnabled"),
-                optionalBooleanValue(json, "pickupFullInventoryOpenFallbackEnabled")
+                optionalBooleanValue(json, "pickupFullInventoryOpenFallbackEnabled"),
+                booleanIfPresent(json, "shulkerSiteRecoveryCheckEnabled")
         );
     }
 
@@ -1150,6 +1152,7 @@ public final class V2ControlServer implements AutoCloseable {
                 "errorSkipEnabled",
                 "failureCooldownEnabled",
                 "pickupFullInventoryOpenFallbackEnabled",
+                "shulkerSiteRecoveryCheckEnabled",
                 "kind",
                 "followUpTaskRef",
                 "followUpDelaySeconds",
@@ -1733,6 +1736,10 @@ public final class V2ControlServer implements AutoCloseable {
             throw invalid(key + " must be a boolean");
         }
         return value.getAsBoolean();
+    }
+
+    private static Boolean booleanIfPresent(JsonObject json, String key) {
+        return json.has(key) ? requiredBoolean(json, key) : null;
     }
 
     private static Boolean optionalBooleanValue(JsonObject json, String key) {

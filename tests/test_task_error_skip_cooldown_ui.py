@@ -189,6 +189,7 @@ def console(request):
                     "errorSkipEnabled": False,
                     "failureCooldownEnabled": False,
                     "pickupFullInventoryOpenFallbackEnabled": False,
+                    "shulkerSiteRecoveryCheckEnabled": False,
                 },
                 {
                     "id": pickup_id,
@@ -219,6 +220,7 @@ def console(request):
                     "errorSkipEnabled": False,
                     "failureCooldownEnabled": False,
                     "pickupFullInventoryOpenFallbackEnabled": False,
+                    "shulkerSiteRecoveryCheckEnabled": False,
                 },
             ],
         }
@@ -270,6 +272,10 @@ def console(request):
                         item["pickupFullInventoryOpenFallbackEnabled"] = (
                             item["kind"] != "CLASSIFICATION"
                             and bool(body.get("pickupFullInventoryOpenFallbackEnabled"))
+                        )
+                        item["shulkerSiteRecoveryCheckEnabled"] = (
+                            item["kind"] == "CLASSIFICATION"
+                            and bool(body.get("shulkerSiteRecoveryCheckEnabled"))
                         )
                         route.fulfill(json={"revision": state["revision"], "item": item})
                         return
@@ -524,11 +530,25 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
         card_classify.locator(".task-experiment-active"),
     )
     expect(page.locator("#auto-pickup-full-inventory-open-fallback-row")).to_be_hidden()
+    expect(page.locator("#auto-shulker-site-recovery-check-row")).to_be_visible()
+    site_recovery_switch = page.locator("#auto-shulker-site-recovery-check")
+    expect(site_recovery_switch).not_to_be_checked()
+    site_recovery_switch.check()
+    page.wait_for_function("() => document.querySelector('#auto-task-message').textContent.includes('已自动保存')")
+    expect(card_classify.locator(".task-experiment-active")).to_contain_text(
+        "classification-shulker-site-recovery-check"
+    )
+    assert_experiment_row_matches_template(
+        page, "#auto-experiments-toggle", "#auto-experiments-title",
+        "#auto-shulker-site-recovery-check-row", "#auto-shulker-site-recovery-check",
+        card_classify.locator(".task-experiment-active"),
+    )
 
     # Pickup card hosts the full-inventory open fallback switch with template typography and persists it per task.
     card_pickup = page.locator(f'#auto-task-list article[data-task-id="{pickup_id}"]')
     card_pickup.locator(".pickup-task-expand").click()
     page.locator("#auto-experiments-toggle").click()
+    expect(page.locator("#auto-shulker-site-recovery-check-row")).to_be_hidden()
     expect(page.locator("#auto-pickup-full-inventory-open-fallback-row")).to_be_visible()
     fallback_switch = page.locator("#auto-pickup-full-inventory-open-fallback")
     expect(fallback_switch).not_to_be_checked()
@@ -536,6 +556,9 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
     page.wait_for_function("() => document.querySelector('#auto-task-message').textContent.includes('已自动保存')")
     expect(card_pickup.locator(".task-experiment-active")).to_be_visible()
     expect(card_pickup.locator(".task-experiment-active")).to_contain_text("pickup-full-inventory-open-fallback")
+    expect(card_pickup.locator(".task-experiment-active")).not_to_contain_text(
+        "classification-shulker-site-recovery-check"
+    )
     expect(card_classify.locator(".task-experiment-active")).not_to_contain_text("pickup-full-inventory-open-fallback")
     assert_experiment_row_matches_template(
         page, "#auto-experiments-toggle", "#auto-experiments-title",

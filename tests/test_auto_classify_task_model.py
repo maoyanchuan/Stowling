@@ -1098,3 +1098,38 @@ def test_pickup_full_inventory_open_fallback_defaults_off_and_only_applies_to_pi
     })()""".replace("KIND", json.dumps(kind)))
     assert result == {"fresh": False, "loaded": expected, "saved": expected}
 
+
+@pytest.mark.parametrize("kind,expected", [
+    ("CLASSIFICATION", True),
+    ("PICKUP", False),
+    ("COMBINED", False),
+])
+def test_shulker_site_recovery_check_defaults_off_and_only_applies_to_classification_tasks(
+    kind: str, expected: bool,
+) -> None:
+    result = _run("""(() => {
+        const model = window.StowlingAutoClassifyTaskModel;
+        const fresh = model.newDraft(KIND);
+        const loaded = model.draftFromTask({
+            kind: KIND,
+            cacheLocationRef: "region:source",
+            detection: {coordinateRef: "coordinate:point"},
+            collectionEnabled: KIND !== "CLASSIFICATION",
+            classificationEnabled: KIND !== "PICKUP",
+            collectionPriority: "NORMAL",
+            classificationAreas: KIND === "PICKUP" ? [] : [{categoryZoneRef: "category-zone:zone"}],
+            shulkerSiteRecoveryCheckEnabled: true,
+        });
+        const saved = model.payload(
+            {...loaded, shulkerSiteRecoveryCheckEnabled: true},
+            {coordinates: [{id: "point"}], regions: [{id: "source"}],
+                categoryZones: [{id: "zone"}]},
+        );
+        return {
+            fresh: fresh.shulkerSiteRecoveryCheckEnabled,
+            loaded: loaded.shulkerSiteRecoveryCheckEnabled,
+            saved: saved.shulkerSiteRecoveryCheckEnabled,
+        };
+    })()""".replace("KIND", json.dumps(kind)))
+    assert result == {"fresh": False, "loaded": expected, "saved": expected}
+

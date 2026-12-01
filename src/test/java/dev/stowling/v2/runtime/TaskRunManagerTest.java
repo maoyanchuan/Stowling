@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.domain.BlockPosition;
@@ -17,12 +18,16 @@ import dev.stowling.v2.model.AutoClassifyDefinition;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CoordinatePoint;
+import dev.stowling.v2.model.EmptyBoxWarehousePolicy;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.StorageMode;
 import dev.stowling.v2.model.StoragePolicy;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStep;
+import dev.stowling.v2.runtime.modules.StorageAutomationPort;
+import dev.stowling.v2.runtime.modules.TaskExecutionContext;
+import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
 import java.time.Clock;
 import java.time.Duration;
@@ -38,6 +43,62 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class TaskRunManagerTest {
+    @Test
+    void recoveryCheckUsesTheStartingTaskSettingsThroughInterruptionCleanup() {
+        var point = UUID.randomUUID();
+        var navigation = new RecordingNavigation(NavigationStatus.ARRIVED, NavigationStatus.ARRIVED);
+        var ports = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
+        List<Boolean> normal = new ArrayList<>();
+        List<Boolean> cleanup = new ArrayList<>();
+        ports.setStorageAutomation(new StorageAutomationPort() {
+            @Override
+            public TaskModuleExecutor settleEmptyBoxes(TaskExecutionContext context) {
+                normal.add(context.shulkerSiteRecoveryCheckEnabled());
+                return ports.create(step(point), context);
+            }
+
+            @Override
+            public boolean hasTemporaryResources(UUID runId) {
+                return normal.size() > cleanup.size();
+            }
+
+            @Override
+            public TaskModuleExecutor cleanup(TaskExecutionContext context) {
+                cleanup.add(context.shulkerSiteRecoveryCheckEnabled());
+                return ports.create(step(point), context);
+            }
+
+            @Override
+            public TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
+                    Map<String, Integer> items) {
+                throw new AssertionError("Unexpected deposit");
+            }
+        });
+        var manager = new TaskRunManager(navigation, ports);
+        var owner = new AutoClassifyDefinition(UUID.randomUUID(), "Sort", false, false, true,
+                null, null, "region:" + UUID.randomUUID(),
+                List.of(new AutoClassifyAreaDefinition("category-zone:" + UUID.randomUUID())),
+                TaskPriority.NORMAL, false, null, null, null, null, AutoClassifyDefinition.Kind.CLASSIFICATION,
+                null, null, null, null, null, null, false, false, false, true);
+        var action = TaskStep.action(UUID.randomUUID(), EmptyBoxWarehousePolicy.SETTLE_MODULE, Map.of());
+        var task = new TaskDefinition(owner.id(), owner.name(), List.of(action));
+        var other = new TaskDefinition(UUID.randomUUID(), "Other task", List.of(action));
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), List.of(task, other),
+                List.of(), List.of(), List.of(), List.of(), List.of(owner));
+        var withoutOwner = new AppConfig(config.schemaVersion(), config.coordinates(), config.tasks());
+        for (var current : List.of(task, other)) {
+            var run = manager.startOnce(current, config);
+            manager.tick();
+            manager.refreshTriggers(withoutOwner);
+            manager.cancel(run.runId());
+            for (int tick = 0; tick < 8; tick++) manager.tick();
+            assertEquals(TaskRunState.CANCELLED, manager.runs().stream()
+                    .filter(snapshot -> snapshot.runId().equals(run.runId())).findFirst().orElseThrow().state());
+        }
+        assertEquals(List.of(true, false), normal);
+        assertEquals(normal, cleanup);
+    }
+
     @Test
     void pickupDiagnosticsIncludeItsUserSettingsAndThePreparedCacheRegion() {
         var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 5, -43, 32);

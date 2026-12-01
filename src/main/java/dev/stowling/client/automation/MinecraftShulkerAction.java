@@ -6,6 +6,8 @@ import dev.stowling.automation.ContainerRecoveryPathPlan;
 import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.PickupReceipt;
+import dev.stowling.automation.StandingRange;
+import dev.stowling.client.automation.MinecraftStorageAutomation.RecoveryAccess;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.runtime.TaskTrace;
@@ -20,6 +22,7 @@ import java.util.List;
 import java.util.SequencedMap;
 import java.util.Set;
 import java.util.Comparator;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -28,6 +31,7 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.decoration.painting.Painting;
 import net.minecraft.world.entity.player.Player;
@@ -44,6 +48,8 @@ import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 /** Only operates on the one registered box; never asks pathfinding to mine storage blocks. */
 final class MinecraftShulkerAction implements TaskModuleExecutor {
@@ -254,6 +260,50 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     static AreaBounds miningArea(BlockPosition box) {
         return new AreaBounds(box.x() - 1, box.y(), box.z() - 1,
                 box.x() + 1, box.y(), box.z() + 1);
+    }
+
+    // validSite already excludes a player overlapping the proposed box.
+    static RecoveryAccess recoveryAccess(Minecraft minecraft, BlockPosition site, List<AABB> hazards) {
+        var player = minecraft.player;
+        var area = miningArea(site);
+        var velocity = player.getDeltaMovement();
+        boolean settled = StandingRange.settled(area, player.getX(), player.getY(), player.getZ(),
+                player.onGround(), velocity.x, velocity.z)
+                && MinecraftPickupSafety.safe(player.getBoundingBox(), hazards);
+        BlockPos box = blockPos(site);
+        boolean inReach = settled && player.isWithinBlockInteractionRange(box.below(), 0.0D)
+                && player.isWithinBlockInteractionRange(box, 0.0D);
+        return recoveryAccess(site, settled, inReach, stand -> {
+            if (!minecraft.level.hasChunkAt(blockPos(stand))) return false;
+            AABB body = player.getDimensions(Pose.STANDING)
+                    .makeBoundingBox(stand.x() + 0.5, stand.y(), stand.z() + 0.5);
+            return canStandForRecovery(area, body,
+                    minecraft.level.getBlockCollisions(player, body.inflate(0, 1, 0)),
+                    standing -> minecraft.level.noBlockCollision(player, standing), hazards);
+        });
+    }
+
+    static RecoveryAccess recoveryAccess(BlockPosition site, boolean settled, boolean inReach,
+            Predicate<BlockPosition> canStand) {
+        if (settled) return inReach ? RecoveryAccess.FROM_HERE : RecoveryAccess.OPEN;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if ((dx != 0 || dz != 0) && canStand.test(site.offset(dx, 0, dz))) {
+                    return RecoveryAccess.OPEN;
+                }
+            }
+        }
+        return RecoveryAccess.BLOCKED;
+    }
+
+    static boolean canStandForRecovery(AreaBounds area, AABB body, Iterable<VoxelShape> collisions,
+            Predicate<AABB> clearBody, List<AABB> hazards) {
+        // Sweep down over the allowed foot heights using the player's actual footprint.
+        AABB start = body.move(0, StandingRange.maxFeetY(area) - body.minY, 0);
+        double drop = Shapes.collide(Direction.Axis.Y, start, collisions, area.minY() - 1.0 - start.minY);
+        AABB standing = start.move(0, drop, 0);
+        return standing.minY >= StandingRange.minFeetY(area)
+                && clearBody.test(standing) && MinecraftPickupSafety.safe(standing, hazards);
     }
 
     NavigationStatus startRecoveryApproach() {

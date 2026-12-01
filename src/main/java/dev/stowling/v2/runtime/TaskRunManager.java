@@ -1735,7 +1735,8 @@ public final class TaskRunManager {
                 workspace,
                 registry.inventory(),
                 registry.storageAutomation(),
-                prepared.warehouses
+                prepared.warehouses,
+                prepared.taskSettings != null && prepared.taskSettings.shulkerSiteRecoveryCheckEnabled()
         );
     }
 

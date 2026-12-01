@@ -52,7 +52,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.ToDoubleFunction;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -4838,22 +4840,47 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 }
             }
         }
-        if (candidates.isEmpty() && configuration.fallbackPackingPosition() != null) {
-            BlockPosition fallback = configuration.fallbackPackingPosition();
-            if (!reserved(context, fallback)
+        BlockPosition fallback = configuration.fallbackPackingPosition();
+        var searchArea = new AreaBounds(minX, minY, minZ, maxX, maxY, maxZ);
+        return selectPackingSite(candidates, () -> {
+            if (fallback != null && !reserved(context, fallback)
                     && MinecraftPickupSafety.safePackingSite(fallback,
                             MinecraftPickupSafety.hazards(minecraft.player, fallback))
                     && MinecraftShulkerAction.validSite(minecraft, position(fallback), classificationTask)) {
-                return fallback;
+                return Optional.of(fallback);
             }
-        }
-        return candidates.stream().min(Comparator.comparingDouble(candidate ->
-                distance(candidate) + squared(candidate, target.position())))
-                .orElseThrow(() -> new IllegalStateException("附近没有可用打包位置，请指定单片打包区域"
+            return Optional.empty();
+        }, context.shulkerSiteRecoveryCheckEnabled(),
+                site -> MinecraftShulkerAction.recoveryAccess(minecraft, site, searchArea.contains(site)
+                        ? hazards : MinecraftPickupSafety.hazards(minecraft.player, site)),
+                candidate -> distance(candidate) + squared(candidate, target.position()),
+                () -> "附近没有可用打包位置，请指定单片打包区域"
                         + "；目标=" + target.position() + "；打包区域=" + allowed
                         + "。需要避开掉落物拾取范围，留出放盒和开盖空间，"
                         + "且下方为不可右键交互的坚固方块"
-                        + (classificationTask ? "。放盒和开盖空间还须避开展示框、画、盔甲架及其他活体" : "")));
+                        + (classificationTask ? "。放盒和开盖空间还须避开展示框、画、盔甲架及其他活体" : ""));
+    }
+
+    enum RecoveryAccess { BLOCKED, OPEN, FROM_HERE }
+
+    static BlockPosition selectPackingSite(List<BlockPosition> candidates,
+            Supplier<Optional<BlockPosition>> fallback, boolean checkRecovery,
+            Function<BlockPosition, RecoveryAccess> access, ToDoubleFunction<BlockPosition> distance,
+            Supplier<String> unavailable) {
+        // classification-shulker-site-recovery-check
+        if (!checkRecovery) {
+            return candidates.stream().min(Comparator.comparingDouble(distance)).or(fallback)
+                    .orElseThrow(() -> new IllegalStateException(unavailable.get()));
+        }
+        record Candidate(BlockPosition site, RecoveryAccess access) {}
+        return candidates.stream().map(site -> new Candidate(site, access.apply(site)))
+                .filter(candidate -> candidate.access() != RecoveryAccess.BLOCKED)
+                .min(Comparator.comparing((Candidate candidate) -> candidate.access() != RecoveryAccess.FROM_HERE)
+                        .thenComparingDouble(candidate -> distance.applyAsDouble(candidate.site())))
+                .map(Candidate::site)
+                .or(() -> fallback.get().filter(site -> access.apply(site) != RecoveryAccess.BLOCKED))
+                .orElseThrow(() -> new IllegalStateException(unavailable.get()
+                        + "。放盒点同层 3×3 内至少需要一个可站立的回收空间"));
     }
 
     private boolean reserved(TaskExecutionContext context, BlockPosition position) {

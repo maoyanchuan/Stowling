@@ -34,7 +34,8 @@ public record TaskExecutionContext(
         TaskRunWorkspace workspace,
         PlayerInventoryManager inventory,
         StorageAutomationPort storageAutomation,
-        Map<UUID, CoordinateCatalog.Warehouse> warehouses
+        Map<UUID, CoordinateCatalog.Warehouse> warehouses,
+        boolean shulkerSiteRecoveryCheckEnabled
 ) {
     public TaskExecutionContext {
         navigation = Objects.requireNonNull(navigation, "navigation");
@@ -98,6 +99,22 @@ public record TaskExecutionContext(
             storageAutomation = TaskTracePorts.wrap(
                     StorageAutomationPort.class, storageAutomation);
         }
+    }
+
+    public TaskExecutionContext(
+            NavigationPort navigation, DroppedItemObserverPort droppedItems,
+            ContainerRegionPort containerRegions, ContainerTransferPort containerTransfers,
+            ContainerWithdrawalPort containerWithdrawals,
+            ContainerInspectionPort containerInspections, CategoryMarkerCachePort categoryMarkerCache,
+            FoodConsumptionPort foodConsumption, CategoryZonePort categoryZonesPort,
+            Map<UUID, CoordinatePoint> coordinates, Map<UUID, RegionDefinition> regions,
+            Map<UUID, CategoryZoneDefinition> categoryZones, TaskRunWorkspace workspace,
+            PlayerInventoryManager inventory, StorageAutomationPort storageAutomation,
+            Map<UUID, CoordinateCatalog.Warehouse> warehouses) {
+        this(navigation, droppedItems, containerRegions, containerTransfers, containerWithdrawals,
+                containerInspections, categoryMarkerCache, foodConsumption, categoryZonesPort,
+                coordinates, regions, categoryZones, workspace, inventory, storageAutomation,
+                warehouses, false);
     }
 
     public TaskExecutionContext(

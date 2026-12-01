@@ -1321,10 +1321,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
     public synchronized TaskListResponse createTask(TaskRequest request) {
         V2ConfigSnapshot current = configs.read();
         List<TaskStep> taskSteps = steps(request.steps());
-        boolean moveTask = isStandaloneManualTask(
-                taskSteps, request.repeatWhenIdle(), ConfigValidator.MOVE_TO_COORDINATE);
-        boolean materialTask = isStandaloneManualTask(
-                taskSteps, request.repeatWhenIdle(), MaterialRequirements.MODULE);
         String name = request.name() == null
                 ? newTaskName(current.config(), taskTypeName(taskSteps), List.of())
                 : request.name();
@@ -1341,18 +1337,19 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.folderId(),
                 request.cleanupPolicy(),
                 null,
-                !moveTask && request.errorSkipEnabled(),
-                !moveTask && !materialTask && request.failureCooldownEnabled()
+                request.errorSkipEnabled(),
+                request.failureCooldownEnabled()
         );
+        var triggers = updateSchedule(current.config(), task, request.schedule());
         List<TaskDefinition> tasks = new ArrayList<>(current.config().tasks());
-        tasks.add(task);
+        tasks.add(task.normalizeErrorSettings(triggers));
         AppConfig updated = new AppConfig(
                 AppConfig.CURRENT_SCHEMA_VERSION,
                 current.config().coordinates(),
                 tasks,
                 current.config().regions(),
                 current.config().categoryZones(),
-                updateSchedule(current.config(), task, request.schedule()),
+                triggers,
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
@@ -1378,10 +1375,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
         requireRevision(current, request.revision());
         TaskDefinition existing = requireTask(current.config(), id);
         List<TaskStep> taskSteps = steps(request.steps());
-        boolean moveTask = isStandaloneManualTask(
-                taskSteps, request.repeatWhenIdle(), ConfigValidator.MOVE_TO_COORDINATE);
-        boolean materialTask = isStandaloneManualTask(
-                taskSteps, request.repeatWhenIdle(), MaterialRequirements.MODULE);
         TaskDefinition updatedTask = new TaskDefinition(
                 existing.id(),
                 request.name() == null ? existing.name() : request.name(),
@@ -1395,11 +1388,13 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.folderId(),
                 request.cleanupPolicy() == null ? existing.cleanupPolicy() : request.cleanupPolicy(),
                 existing.autoEatOptions(),
-                !moveTask && request.errorSkipEnabled(),
-                !moveTask && !materialTask && request.failureCooldownEnabled()
+                request.errorSkipEnabled(),
+                request.failureCooldownEnabled()
         );
+        var triggers = updateSchedule(current.config(), updatedTask, request.schedule());
+        TaskDefinition normalizedTask = updatedTask.normalizeErrorSettings(triggers);
         List<TaskDefinition> tasks = current.config().tasks().stream()
-                .map(task -> task.id().equals(id) ? updatedTask : task)
+                .map(task -> task.id().equals(id) ? normalizedTask : task)
                 .toList();
         AppConfig updated = new AppConfig(
                 AppConfig.CURRENT_SCHEMA_VERSION,
@@ -1407,7 +1402,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 tasks,
                 current.config().regions(),
                 current.config().categoryZones(),
-                updateSchedule(current.config(), updatedTask, request.schedule()),
+                triggers,
                 current.config().taskFolders(),
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
@@ -1878,21 +1873,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
     private static boolean overflowEnabled(Boolean enabled, String destination, boolean previous) {
         return enabled == null ? previous || destination != null && !destination.isBlank()
                 : enabled;
-    }
-
-    private static boolean isStandaloneManualTask(
-            List<TaskStep> steps,
-            boolean repeatWhenIdle,
-            String moduleId
-    ) {
-        if (repeatWhenIdle || steps.size() != 1) {
-            return false;
-        }
-        TaskStep step = steps.getFirst();
-        return step.kind() == TaskStepKind.ACTION
-                && moduleId.equals(step.moduleId())
-                && step.steps().isEmpty()
-                && step.otherwise().isEmpty();
     }
 
     private static String taskTypeName(List<TaskStep> steps) {

@@ -24,6 +24,7 @@ import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
+import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.runtime.TaskRunManager;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
 import dev.stowling.v2.runtime.modules.StandardTaskModuleFactories;
@@ -159,6 +160,54 @@ class V2ControlServerTest {
             var empty = object(fixture.send(cooldowns, "DELETE", null, true));
             assertEquals(0, empty.getAsJsonArray("cooldowns").size());
             assertEquals(1, empty.getAsJsonArray("items").size());
+        }
+    }
+
+    @Test
+    void updatingRefreshToManualMoveOrMaterialsWritesOnlyApplicableErrorSettings() throws Exception {
+        var file = directory.resolve("update-task.json");
+        var store = new ConfigStore(file);
+        var point = new CoordinatePoint(UUID.randomUUID(), "Point", 0, 64, 0);
+        var region = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 2, 64, 2);
+        store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                List.of(point), List.of(), List.of(region)));
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        try (var fixture = new Fixture(service)) {
+            var created = fixture.send("/v1/tasks", "POST", """
+                    {"steps":[{"moduleId":"REFRESH_CONTAINER_CACHE","parameters":{"targetRef":"region:%s"}}],
+                     "errorSkipEnabled":true,"failureCooldownEnabled":true}
+                    """.formatted(region.id()), true);
+            assertEquals(201, created.statusCode(), created.body());
+            var refresh = object(created);
+            var taskId = refresh.get("taskId").getAsString();
+            String path = "/v1/tasks/" + taskId;
+            var savedRefresh = JsonParser.parseString(Files.readString(file)).getAsJsonObject()
+                    .getAsJsonArray("tasks").get(0).getAsJsonObject();
+            assertTrue(savedRefresh.get("errorSkipEnabled").getAsBoolean());
+            assertTrue(savedRefresh.get("failureCooldownEnabled").getAsBoolean());
+
+            var move = fixture.send(path, "PUT", """
+                    {"revision":"%s","steps":[{"moduleId":" MOVE_TO_COORDINATE ",
+                     "parameters":{"targetRef":"coordinate:%s"}}],"errorSkipEnabled":true,"failureCooldownEnabled":true}
+                    """.formatted(refresh.get("revision").getAsString(), point.id()), true);
+            assertEquals(200, move.statusCode(), move.body());
+            var savedMove = JsonParser.parseString(Files.readString(file)).getAsJsonObject()
+                    .getAsJsonArray("tasks").get(0).getAsJsonObject();
+            assertEquals(taskId, savedMove.get("id").getAsString());
+            assertFalse(savedMove.get("errorSkipEnabled").getAsBoolean());
+            assertFalse(savedMove.get("failureCooldownEnabled").getAsBoolean());
+
+            var material = fixture.send(path, "PUT", """
+                    {"revision":"%s","steps":[{"moduleId":" COLLECT_SCHEMATIC_MATERIALS ",
+                     "parameters":{"targetRef":"region:%s","materials":"{\\"minecraft:stone\\":64}"}}],
+                     "errorSkipEnabled":true,"failureCooldownEnabled":true}
+                    """.formatted(object(move).get("revision").getAsString(), region.id()), true);
+            assertEquals(200, material.statusCode(), material.body());
+            var savedMaterial = JsonParser.parseString(Files.readString(file)).getAsJsonObject()
+                    .getAsJsonArray("tasks").get(0).getAsJsonObject();
+            assertEquals(taskId, savedMaterial.get("id").getAsString());
+            assertTrue(savedMaterial.get("errorSkipEnabled").getAsBoolean());
+            assertFalse(savedMaterial.get("failureCooldownEnabled").getAsBoolean());
         }
     }
 

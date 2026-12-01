@@ -1,5 +1,6 @@
 package dev.stowling.v2.model;
 
+import dev.stowling.v2.config.ConfigValidator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -168,6 +169,27 @@ public record TaskDefinition(
             List<TaskStep> steps
     ) {
         this(id, name, priority, false, steps);
+    }
+
+    public TaskDefinition normalizeErrorSettings(List<TaskTriggerDefinition> triggers) {
+        if ((!errorSkipEnabled && !failureCooldownEnabled) || repeatWhenIdle || steps.size() != 1) {
+            return this;
+        }
+        TaskStep step = steps.getFirst();
+        boolean move = ConfigValidator.MOVE_TO_COORDINATE.equals(step.moduleId());
+        if ((!move && !MaterialRequirements.MODULE.equals(step.moduleId()))
+                || step.kind() != TaskStepKind.ACTION || !step.steps().isEmpty() || !step.otherwise().isEmpty()
+                || triggers.stream().anyMatch(trigger -> id.equals(trigger.targetTaskId()))) {
+            return this;
+        }
+        boolean skip = errorSkipEnabled
+                && (!move || interruptionMode == TaskInterruptionMode.CUSTOM || defaultInterruptionFlow);
+        if (skip == errorSkipEnabled && !failureCooldownEnabled) {
+            return this;
+        }
+        return new TaskDefinition(id, name, priority, repeatWhenIdle, steps, interruptionMode,
+                interruptionTaskRef, defaultInterruptionFlow, requeueAfterInterruption, folderId,
+                cleanupPolicy, autoEatOptions, skip, false);
     }
 
     private static void validateSteps(

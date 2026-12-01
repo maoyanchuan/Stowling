@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AppConfig;
@@ -28,6 +29,7 @@ import dev.stowling.v2.model.StoragePolicy;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStep;
+import dev.stowling.v2.model.TaskTriggerDefinition;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -107,6 +109,103 @@ class ConfigStoreTest {
                 assertFalse(Files.readString(path).contains("errorSkipCooldownEnabled"));
             }
         }
+    }
+
+    @Test
+    void splitErrorSettingsUseTrimmedActionsOnReadAndDirectSave() throws Exception {
+        var point = new CoordinatePoint(UUID.randomUUID(), "Point", 0, 64, 0);
+        var region = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 2, 64, 2);
+        var gson = new Gson();
+        var json = gson.toJsonTree(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                List.of(point), List.of(), List.of(region))).getAsJsonObject();
+        var tasks = json.getAsJsonArray("tasks");
+        tasks.add(actionWithErrorSettings("Move", " MOVE_TO_COORDINATE ",
+                Map.of("targetRef", "coordinate:" + point.id())));
+        tasks.add(actionWithErrorSettings("Materials", " COLLECT_SCHEMATIC_MATERIALS ",
+                Map.of("targetRef", "region:" + region.id(), "materials", "{\"minecraft:stone\":64}")));
+        tasks.add(actionWithErrorSettings("Refresh", "REFRESH_CONTAINER_CACHE",
+                Map.of("targetRef", "region:" + region.id())));
+
+        Path file = directory.resolve("split-settings.json");
+        Files.writeString(file, json.toString());
+        var store = new ConfigStore(file);
+        var first = store.read();
+        var loaded = first.config().tasks();
+        assertFalse(loaded.get(0).errorSkipEnabled());
+        assertFalse(loaded.get(0).failureCooldownEnabled());
+        assertTrue(loaded.get(1).errorSkipEnabled());
+        assertFalse(loaded.get(1).failureCooldownEnabled());
+        assertTrue(loaded.get(2).errorSkipEnabled());
+        assertTrue(loaded.get(2).failureCooldownEnabled());
+
+        // Supply the original enabled flags to exercise save independently of read.
+        store.save(first.revision(), gson.fromJson(json, AppConfig.class));
+        var written = JsonParser.parseString(Files.readString(file)).getAsJsonObject()
+                .getAsJsonArray("tasks");
+        for (int i = 0; i < loaded.size(); i++) {
+            var task = written.get(i).getAsJsonObject();
+            assertEquals(loaded.get(i).errorSkipEnabled(), task.get("errorSkipEnabled").getAsBoolean());
+            assertEquals(loaded.get(i).failureCooldownEnabled(), task.get("failureCooldownEnabled").getAsBoolean());
+        }
+        assertEquals(first.config(), new ConfigStore(file).read().config());
+    }
+
+    @Test
+    void moveErrorSettingsAccountForTriggersAndInterruptionFlows() throws Exception {
+        var point = new CoordinatePoint(UUID.randomUUID(), "Point", 0, 64, 0);
+        var target = Map.of("targetRef", "coordinate:" + point.id());
+        var triggered = actionWithErrorSettings("Triggered", "MOVE_TO_COORDINATE", target);
+        var trigger = TaskTriggerDefinition.droppedItems(UUID.randomUUID(), "Dropped items",
+                UUID.fromString(triggered.get("id").getAsString()), TaskPriority.NORMAL,
+                20, 20, point.id(), null);
+        var flow = actionWithErrorSettings("Default flow", "MOVE_TO_COORDINATE", target);
+        flow.addProperty("interruptionMode", "NONE");
+        flow.addProperty("defaultInterruptionFlow", true);
+        var custom = actionWithErrorSettings("Custom", "MOVE_TO_COORDINATE", target);
+        custom.addProperty("interruptionMode", "CUSTOM");
+        custom.addProperty("interruptionTaskRef", "task:" + flow.get("id").getAsString());
+        var json = new Gson().toJsonTree(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                List.of(point), List.of(), List.of(), List.of(), List.of(trigger))).getAsJsonObject();
+        var tasks = json.getAsJsonArray("tasks");
+        tasks.add(triggered);
+        tasks.add(flow);
+        tasks.add(custom);
+        var file = directory.resolve("move-interruptions.json");
+        Files.writeString(file, json.toString());
+        var loaded = new ConfigStore(file).read().config().tasks();
+        assertTrue(loaded.get(0).errorSkipEnabled());
+        assertTrue(loaded.get(0).failureCooldownEnabled());
+        assertTrue(loaded.get(1).errorSkipEnabled());
+        assertFalse(loaded.get(1).failureCooldownEnabled());
+        assertTrue(loaded.get(2).errorSkipEnabled());
+        assertFalse(loaded.get(2).failureCooldownEnabled());
+    }
+
+    @Test
+    void rejectsNonBooleanRepeatWhenIdleAtTheTaskPath() throws Exception {
+        var point = new CoordinatePoint(UUID.randomUUID(), "Point", 0, 64, 0);
+        var json = new Gson().toJsonTree(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                List.of(point), List.of())).getAsJsonObject();
+        var task = actionWithErrorSettings("Repeat", "MOVE_TO_COORDINATE",
+                Map.of("targetRef", "coordinate:" + point.id()));
+        task.addProperty("priority", "BACKGROUND");
+        json.getAsJsonArray("tasks").add(task);
+        var file = directory.resolve("repeat.json");
+        var store = new ConfigStore(file);
+        for (String value : List.of("\"true\"", "1", "null")) {
+            task.add("repeatWhenIdle", JsonParser.parseString(value));
+            Files.writeString(file, json.toString());
+            var error = assertThrows(V2ValidationException.class, store::read);
+            assertEquals("tasks[0].repeatWhenIdle 必须是布尔值", error.getMessage());
+        }
+    }
+
+    private static JsonObject actionWithErrorSettings(String name, String moduleId,
+            Map<String, String> parameters) {
+        return new Gson().toJsonTree(Map.of("id", UUID.randomUUID(), "name", name,
+                "steps", List.of(Map.of("id", UUID.randomUUID(), "kind", "ACTION",
+                        "moduleId", moduleId, "parameters", parameters)),
+                "errorSkipEnabled", true, "failureCooldownEnabled", true)).getAsJsonObject();
     }
 
     @Test

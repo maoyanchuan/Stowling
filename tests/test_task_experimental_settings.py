@@ -77,15 +77,12 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert "inert" in page.attrs["auto-eat-experiments-body"]
     assert "auto-eat-experiments-body" in page.parents["auto-eat-error-skip-row"]
 
-    assert page.order.index("move-priority") < page.order.index(
-        "move-experiments-settings"
-    ) < page.order.index("delete-move-task")
-    assert "hidden" in page.attrs["move-experiments-settings"]
-    assert "inert" in page.attrs["move-experiments-settings"]
-    assert page.attrs["move-experiments-toggle"]["aria-expanded"] == "false"
-    assert "hidden" in page.attrs["move-experiments-body"]
-    assert "inert" in page.attrs["move-experiments-body"]
-    assert "move-experiments-body" in page.parents["move-error-skip-row"]
+    for removed in ("move-experiments-settings", "move-experiments-toggle",
+                    "move-experiments-body", "move-error-skip-row", "move-error-skip",
+                    "move-failure-cooldown-row", "move-failure-cooldown",
+                    "material-failure-cooldown-row", "material-failure-cooldown"):
+        assert removed not in page.attrs
+    assert page.order.index("move-priority") < page.order.index("delete-move-task")
 
     assert page.order.index("material-storage-settings") < page.order.index(
         "material-experiments-settings"
@@ -98,10 +95,9 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert "material-experiments-body" in page.parents["material-error-skip-row"]
     for row in ("refresh-multi-area-sequence-row", "refresh-food-safe-pause-row",
                 "refresh-error-skip-row", "material-error-skip-row",
-                "auto-eat-error-skip-row", "move-error-skip-row",
-                "auto-error-skip-row"):
+                "auto-eat-error-skip-row", "auto-error-skip-row"):
         assert "task-experiment-row" in (page.attrs[row].get("class") or "").split()
-    for prefix in ("refresh", "material", "auto-eat", "move", "auto"):
+    for prefix in ("refresh", "auto-eat", "auto"):
         for option in ("error-skip", "failure-cooldown"):
             row = f"{prefix}-{option}-row"
             assert f"{prefix}-experiments-body" in page.parents[row]

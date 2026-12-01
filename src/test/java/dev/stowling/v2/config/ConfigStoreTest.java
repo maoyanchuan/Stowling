@@ -49,25 +49,58 @@ class ConfigStoreTest {
             definition.remove("failureCooldownEnabled");
             definition.addProperty("errorSkipCooldownEnabled", previous);
             UUID moveId = UUID.randomUUID();
+            UUID materialId = UUID.randomUUID();
+            UUID refreshId = UUID.randomUUID();
             var point = json.getAsJsonArray("coordinates").get(0).getAsJsonObject().get("id").getAsString();
+            var region = json.getAsJsonArray("regions").get(0).getAsJsonObject().get("id").getAsString();
             var move = new Gson().toJsonTree(new TaskDefinition(moveId, "Move", List.of(
                     TaskStep.action(UUID.randomUUID(), "MOVE_TO_COORDINATE",
                             Map.of("targetRef", "coordinate:" + point))))).getAsJsonObject();
             move.remove("errorSkipEnabled");
             move.remove("failureCooldownEnabled");
             move.addProperty("errorSkipCooldownEnabled", previous);
+            var material = new Gson().toJsonTree(new TaskDefinition(materialId, "Material", List.of(
+                    TaskStep.action(UUID.randomUUID(), "COLLECT_SCHEMATIC_MATERIALS",
+                            Map.of("targetRef", "region:" + region, "materials", "{\"minecraft:stone\":64}")))))
+                    .getAsJsonObject();
+            material.remove("errorSkipEnabled");
+            material.remove("failureCooldownEnabled");
+            material.addProperty("errorSkipCooldownEnabled", previous);
+            var refresh = new Gson().toJsonTree(new TaskDefinition(refreshId, "Refresh", List.of(
+                    TaskStep.action(UUID.randomUUID(), "REFRESH_CONTAINER_CACHE",
+                            Map.of("targetRefs", "[\"region:" + region + "\"]",
+                                    "chests", "true", "barrels", "true", "shulkerBoxes", "true",
+                                    "otherContainers", "false"))))).getAsJsonObject();
+            refresh.remove("errorSkipEnabled");
+            refresh.remove("failureCooldownEnabled");
+            refresh.addProperty("errorSkipCooldownEnabled", previous);
             json.getAsJsonArray("tasks").add(move);
+            json.getAsJsonArray("tasks").add(material);
+            json.getAsJsonArray("tasks").add(refresh);
             var path = directory.resolve("task-errors.json");
             var store = new ConfigStore(path);
             for (boolean explicit : List.of(false, true)) {
-                if (explicit) definition.addProperty("failureCooldownEnabled", !previous);
+                if (explicit) {
+                    definition.addProperty("failureCooldownEnabled", !previous);
+                    move.addProperty("errorSkipEnabled", true);
+                    move.addProperty("failureCooldownEnabled", true);
+                    material.addProperty("failureCooldownEnabled", true);
+                }
                 Files.writeString(path, json.toString());
                 var loaded = store.read();
                 var task = loaded.config().autoClassifyTasks().getFirst();
                 var restoredMove = loaded.config().tasks().stream().filter(t -> t.id().equals(moveId))
                         .findFirst().orElseThrow();
-                assertEquals(previous, restoredMove.errorSkipEnabled());
-                assertEquals(previous, restoredMove.failureCooldownEnabled());
+                var restoredMaterial = loaded.config().tasks().stream().filter(t -> t.id().equals(materialId))
+                        .findFirst().orElseThrow();
+                var restoredRefresh = loaded.config().tasks().stream().filter(t -> t.id().equals(refreshId))
+                        .findFirst().orElseThrow();
+                assertFalse(restoredMove.errorSkipEnabled());
+                assertFalse(restoredMove.failureCooldownEnabled());
+                assertEquals(previous, restoredMaterial.errorSkipEnabled());
+                assertFalse(restoredMaterial.failureCooldownEnabled());
+                assertEquals(previous, restoredRefresh.errorSkipEnabled());
+                assertEquals(previous, restoredRefresh.failureCooldownEnabled());
                 assertEquals(previous, task.errorSkipEnabled());
                 assertEquals(explicit ? !previous : previous, task.failureCooldownEnabled());
                 store.save(loaded.revision(), loaded.config());

@@ -32,11 +32,11 @@ def console(request):
         region_id = "11111111-1111-1111-1111-111111111112"
         zone_id = "11111111-1111-1111-1111-111111111113"
         move_a = "22222222-2222-2222-2222-222222222222"
-        move_b = "33333333-3333-3333-3333-333333333333"
+        refresh_b = "33333333-3333-3333-3333-333333333333"
         eat_id = "44444444-4444-4444-4444-444444444444"
         classify_id = "55555555-5555-5555-5555-555555555555"
         pickup_id = "66666666-6666-6666-6666-666666666666"
-        refresh_id = "77777777-7777-7777-7777-777777777777"
+        refresh_a = "77777777-7777-7777-7777-777777777777"
         material_id = "88888888-8888-8888-8888-888888888888"
         state = {
             "revision": "1",
@@ -63,29 +63,8 @@ def console(request):
                     }],
                 },
                 {
-                    "id": move_b,
-                    "name": "移动到坐标 B",
-                    "priority": "NORMAL",
-                    "repeatWhenIdle": False,
-                    "interruptionMode": "DEFAULT",
-                    "interruptionTaskRef": None,
-                    "defaultInterruptionFlow": False,
-                    "requeueAfterInterruption": False,
-                    "folderId": None,
-                    "errorSkipEnabled": False,
-                    "failureCooldownEnabled": False,
-                    "steps": [{
-                        "id": "33333333-3333-3333-3333-333333333301",
-                        "kind": "ACTION",
-                        "moduleId": "MOVE_TO_COORDINATE",
-                        "parameters": {"targetRef": f"coordinate:{coord_id}"},
-                        "steps": [],
-                        "otherwise": [],
-                    }],
-                },
-                {
-                    "id": refresh_id,
-                    "name": "刷新缓存",
+                    "id": refresh_a,
+                    "name": "刷新缓存 A",
                     "priority": "NORMAL",
                     "repeatWhenIdle": False,
                     "interruptionMode": "DEFAULT",
@@ -97,6 +76,33 @@ def console(request):
                     "failureCooldownEnabled": False,
                     "steps": [{
                         "id": "77777777-7777-7777-7777-777777777701",
+                        "kind": "ACTION",
+                        "moduleId": "REFRESH_CONTAINER_CACHE",
+                        "parameters": {
+                            "targetRefs": f'["region:{region_id}"]',
+                            "chests": "true",
+                            "barrels": "true",
+                            "shulkerBoxes": "true",
+                            "otherContainers": "false",
+                        },
+                        "steps": [],
+                        "otherwise": [],
+                    }],
+                },
+                {
+                    "id": refresh_b,
+                    "name": "刷新缓存 B",
+                    "priority": "NORMAL",
+                    "repeatWhenIdle": False,
+                    "interruptionMode": "DEFAULT",
+                    "interruptionTaskRef": None,
+                    "defaultInterruptionFlow": False,
+                    "requeueAfterInterruption": False,
+                    "folderId": None,
+                    "errorSkipEnabled": False,
+                    "failureCooldownEnabled": False,
+                    "steps": [{
+                        "id": "33333333-3333-3333-3333-333333333301",
                         "kind": "ACTION",
                         "moduleId": "REFRESH_CONTAINER_CACHE",
                         "parameters": {
@@ -305,7 +311,7 @@ def console(request):
         page.route("http://stowling.test/**", route_request)
         yield (
             page, state, writes, cooldowns, theme,
-            move_a, move_b, eat_id, classify_id, pickup_id, refresh_id, material_id,
+            move_a, refresh_a, refresh_b, eat_id, classify_id, pickup_id, material_id,
         )
         browser.close()
 
@@ -376,24 +382,37 @@ def assert_experiment_row_matches_template(page, toggle_selector: str, title_sel
 
 
 def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
-    page, state, writes, _, theme, move_a, move_b, eat_id, classify_id, pickup_id, refresh_id, material_id = console
+    page, state, writes, _, theme, move_a, refresh_a, refresh_b, eat_id, classify_id, pickup_id, material_id = console
     page.goto("http://stowling.test/tasks.html")
     expect(page.locator("html")).to_have_attribute("data-theme", theme)
     assert page.locator("#runtime-experiments").count() == 0
     assert page.locator("#runtime-experiment-badge").count() == 0
+    assert page.locator("#move-experiments-settings").count() == 0
+    assert page.locator("#move-error-skip").count() == 0
+    assert page.locator("#move-failure-cooldown").count() == 0
+    assert page.locator("#material-failure-cooldown").count() == 0
 
-    card_a = page.locator(f'#move-task-list article[data-task-id="{move_a}"]')
-    card_b = page.locator(f'#move-task-list article[data-task-id="{move_b}"]')
+    card_move = page.locator(f'#move-task-list article[data-task-id="{move_a}"]')
+    card_a = page.locator("#refresh-cache-list article", has_text="刷新缓存 A")
+    card_b = page.locator("#refresh-cache-list article", has_text="刷新缓存 B")
     card_eat = page.locator(f'#auto-eat-list article[data-task-id="{eat_id}"]')
+
+    # Pure manual, no-cleanup move task has no experimental submenu or active status badge.
+    card_move.locator(".pickup-task-expand").click()
+    mode = page.locator("#task-debug-mode")
+    mode.check()
+    assert card_move.locator(".task-experiments-section").count() == 0
+    assert card_move.locator(".task-experiment-active").count() == 0
+    mode.uncheck()
+
     card_a.locator(".pickup-task-expand").click()
 
-    menu = page.locator("#move-experiments-settings")
-    toggle_btn = page.locator("#move-experiments-toggle")
-    switch = page.locator("#move-error-skip")
+    menu = page.locator("#refresh-experiments-settings")
+    toggle_btn = page.locator("#refresh-experiments-toggle")
+    switch = page.locator("#refresh-error-skip")
     expect(menu).to_be_hidden()
     assert menu.evaluate("el => el.hidden && el.inert")
 
-    mode = page.locator("#task-debug-mode")
     mode.check()
     expect(menu).to_be_visible()
     expect(toggle_btn).to_have_attribute("aria-expanded", "false")
@@ -410,32 +429,32 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
     expect(card_b.locator(".task-experiment-active")).to_be_hidden()
     expect(card_eat.locator(".task-experiment-active")).to_be_hidden()
     assert_experiment_row_matches_template(
-        page, "#move-experiments-toggle", "#move-experiments-title",
-        "#move-error-skip-row", "#move-error-skip",
+        page, "#refresh-experiments-toggle", "#refresh-experiments-title",
+        "#refresh-error-skip-row", "#refresh-error-skip",
         card_a.locator(".task-experiment-active"),
     )
 
-    # Wait for autosave PUT on move_a only.
-    page.wait_for_function("() => document.querySelector('#move-task-message').textContent.includes('已自动保存')")
-    assert ("PUT", f"/v1/tasks/{move_a}", True, False) in writes
-    assert state["tasks"][0]["errorSkipEnabled"] is True
-    assert state["tasks"][1]["errorSkipEnabled"] is False
+    # Wait for autosave PUT on refresh_a only.
+    page.wait_for_function("() => document.querySelector('#refresh-cache-message').textContent.includes('已自动保存')")
+    assert ("PUT", f"/v1/tasks/{refresh_a}", True, False) in writes
+    assert state["tasks"][1]["errorSkipEnabled"] is True
+    assert state["tasks"][2]["errorSkipEnabled"] is False
 
-    cooldown = page.locator("#move-failure-cooldown")
+    cooldown = page.locator("#refresh-failure-cooldown")
     expect(cooldown).not_to_be_checked()
     cooldown.focus()
     cooldown.press("Space")
     expect(card_a.locator(".task-experiment-active")).to_contain_text("task-failure-cooldown")
-    page.wait_for_function("() => document.querySelector('#move-task-message').textContent.includes('已自动保存')")
-    assert ("PUT", f"/v1/tasks/{move_a}", True, True) in writes
+    page.wait_for_function("() => document.querySelector('#refresh-cache-message').textContent.includes('已自动保存')")
+    assert ("PUT", f"/v1/tasks/{refresh_a}", True, True) in writes
     switch.uncheck()
-    page.wait_for_function("() => document.querySelector('#move-task-message').textContent.includes('已自动保存')")
-    assert ("PUT", f"/v1/tasks/{move_a}", False, True) in writes
+    page.wait_for_function("() => document.querySelector('#refresh-cache-message').textContent.includes('已自动保存')")
+    assert ("PUT", f"/v1/tasks/{refresh_a}", False, True) in writes
     expect(card_a.locator(".task-experiment-active")).not_to_contain_text("task-error-skip")
-    assert state["tasks"][1]["failureCooldownEnabled"] is False
+    assert state["tasks"][2]["failureCooldownEnabled"] is False
     assert_experiment_row_matches_template(
-        page, "#move-experiments-toggle", "#move-experiments-title",
-        "#move-failure-cooldown-row", "#move-failure-cooldown", card_a.locator(".task-experiment-active"),
+        page, "#refresh-experiments-toggle", "#refresh-experiments-title",
+        "#refresh-failure-cooldown-row", "#refresh-failure-cooldown", card_a.locator(".task-experiment-active"),
     )
 
     # Active indicator stays visible on card A when collapsed and experimental mode is OFF.
@@ -452,8 +471,8 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
 
     # Reload preserves per-task state.
     page.reload()
-    expect(page.locator(f'#move-task-list article[data-task-id="{move_a}"] .task-experiment-active')).to_be_visible()
-    expect(page.locator(f'#move-task-list article[data-task-id="{move_b}"] .task-experiment-active')).to_be_hidden()
+    expect(page.locator("#refresh-cache-list article", has_text="刷新缓存 A").locator(".task-experiment-active")).to_be_visible()
+    expect(page.locator("#refresh-cache-list article", has_text="刷新缓存 B").locator(".task-experiment-active")).to_be_hidden()
 
     mode.check()
     card_a.locator(".pickup-task-expand").click()
@@ -520,23 +539,11 @@ def test_per_task_switch_lives_inside_task_card_and_isolates_tasks(console):
         "badgeSize": "12px", "badgeWeight": "400",
     }
 
-    # Refresh-cache card experimental submenu matches template typography.
-    card_refresh = page.locator("#refresh-cache-list article").first
-    card_refresh.locator(".pickup-task-expand").click()
-    page.locator("#refresh-experiments-toggle").click()
-    page.locator("#refresh-error-skip").check()
-    page.wait_for_function("() => document.querySelector('#refresh-cache-message').textContent.includes('已自动保存')")
-    assert ("PUT", f"/v1/tasks/{refresh_id}", True, False) in writes
-    assert_experiment_row_matches_template(
-        page, "#refresh-experiments-toggle", "#refresh-experiments-title",
-        "#refresh-error-skip-row", "#refresh-error-skip",
-        card_refresh.locator(".task-experiment-active"),
-    )
-
-    # Material-collection card experimental submenu also matches template typography and switch size.
+    # Material-collection card keeps error-skip only (no failure cooldown) with template typography.
     card_material = page.locator("#material-task-list article").first
     card_material.locator(".move-task-summary").click()
     page.locator("#material-experiments-toggle").click()
+    assert page.locator("#material-failure-cooldown").count() == 0
     page.locator("#material-error-skip").check()
     page.wait_for_function("() => document.querySelector('#material-save-status').textContent.includes('已自动保存')")
     assert ("PUT", f"/v1/tasks/{material_id}", True, False) in writes

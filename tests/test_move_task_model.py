@@ -113,6 +113,43 @@ def test_new_draft_returns_fixed_shape_without_a_name() -> None:
         "y": "",
         "z": "",
         "coordinateId": "",
+    }
+
+
+def test_movement_tasks_drop_inapplicable_error_and_cooldown_flags() -> None:
+    result = _run(
+        """
+        (() => {
+            const model = window.StowlingMoveTaskModel;
+            const legacy = {
+                id: "move-legacy",
+                name: "移动到坐标",
+                priority: "NORMAL",
+                errorSkipEnabled: true,
+                failureCooldownEnabled: true,
+                steps: [{
+                    id: "step-1",
+                    kind: "ACTION",
+                    moduleId: "MOVE_TO_COORDINATE",
+                    parameters: { x: "1", y: "64", z: "2" },
+                    steps: [],
+                    otherwise: [],
+                }],
+            };
+            const draft = model.draftFromTask(legacy);
+            const saved = model.createTask(draft, [], legacy);
+            return {
+                draftHasSkip: "errorSkipEnabled" in draft,
+                draftHasCooldown: "failureCooldownEnabled" in draft,
+                errorSkipEnabled: saved.errorSkipEnabled,
+                failureCooldownEnabled: saved.failureCooldownEnabled,
+            };
+        })()
+        """
+    )
+    assert result == {
+        "draftHasSkip": False,
+        "draftHasCooldown": False,
         "errorSkipEnabled": False,
         "failureCooldownEnabled": False,
     }

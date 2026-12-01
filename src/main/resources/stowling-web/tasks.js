@@ -33,7 +33,6 @@
         coordinates: [],
         moveDraft: Move.newDraft(),
         moveFormOpen: false,
-        moveExperimentsExpanded: false,
         moveDraftActive: false,
         moveResourcesReady: false,
         moveLoading: false,
@@ -53,10 +52,6 @@
         moveCoordinate: document.querySelector("#move-saved-coordinate"),
         moveNote: document.querySelector("#move-target-note"),
         movePriority: document.querySelector("#move-priority"),
-        moveExperimentsRoot: document.querySelector("#move-experiments-settings"),
-        moveExperimentsToggle: document.querySelector("#move-experiments-toggle"),
-        moveExperimentsBody: document.querySelector("#move-experiments-body"),
-        moveExperimentsSummary: document.querySelector("#move-experiments-summary"),
         moveMessage: document.querySelector("#move-task-message"),
         moveResourcesMessage: document.querySelector("#move-resources-message"),
         newMove: document.querySelector("#new-move-task"),
@@ -77,8 +72,6 @@
         runDetails: document.querySelector("#task-run-details")
     };
 
-    const errorSettings = window.StowlingSettings.taskErrorSettings(
-        document.querySelector("#move-error-skip"), document.querySelector("#move-failure-cooldown"));
     const moveRows = new Map();
     const moveSelect = window.StowlingTaskSelect?.create(elements.moveForm);
     const moveSave = Autosave.create(elements.moveForm, saveMoveTask,
@@ -194,13 +187,10 @@
                 document.createElement("input"), `开始任务：${task.name}`);
             run.setAttribute("aria-describedby", status.id);
             run.addEventListener("change", () => void queueMoveTask(task.id, run.checked));
-            const experimentStatus = Stowling.element("p", "task-experiment-active field-message");
-            experimentStatus.setAttribute("role", "status");
-            experimentStatus.hidden = true;
             header.append(title, button, run);
-            card.append(header, body, status, experimentStatus);
+            card.append(header, body, status);
             elements.moveList.append(card);
-            moveRows.set(task.id, { button, body, status, run, experimentStatus });
+            moveRows.set(task.id, { button, body, status, run });
         }
         updateMoveControls();
     }
@@ -275,7 +265,6 @@
         state.moveDirty = false;
         state.moveDraftActive = !task;
         state.moveFormOpen = true;
-        state.moveExperimentsExpanded = false;
         showMoveMessage(task ? "已保存" : "选择目标后自动保存");
         syncMoveForm();
         renderMoveTaskList();
@@ -304,7 +293,6 @@
     function syncMoveForm() {
         const draft = state.moveDraft;
         elements.movePriority.value = draft.priority;
-        errorSettings.load(draft.id, draft);
         renderMoveCoordinates();
         updateMoveTarget();
         updateMoveControls();
@@ -317,8 +305,7 @@
         state.moveDraft = {
             ...state.moveDraft,
             priority: elements.movePriority.value,
-            coordinateId: elements.moveCoordinate.value,
-            ...errorSettings.read()
+            coordinateId: elements.moveCoordinate.value
         };
     }
 
@@ -351,24 +338,8 @@
         elements.refreshMove.disabled = state.moveBusy || state.moveLoading
             || !Stowling.isConnected();
         elements.moveDraftToggle.disabled = disabled;
-        const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
-        elements.moveExperimentsRoot.hidden = !showExperiments;
-        elements.moveExperimentsRoot.inert = !showExperiments;
-        const moveExpExpanded = showExperiments && state.moveExperimentsExpanded;
-        elements.moveExperimentsToggle.disabled = disabled || !showExperiments;
-        elements.moveExperimentsToggle.setAttribute("aria-expanded", String(moveExpExpanded));
-        elements.moveExperimentsToggle.setAttribute("aria-label",
-            `${moveExpExpanded ? "收起" : "展开"}实验性设置`);
-        elements.moveExperimentsBody.inert = !moveExpExpanded;
-        void window.StowlingSettings.reveal(elements.moveExperimentsBody, moveExpExpanded);
-        const labels = window.StowlingSettings.taskErrorLabels(errorSettings.read());
-        elements.moveExperimentsSummary.textContent = labels.length
-            ? `已开启 ${labels.length} 项` : "未启用实验性设置";
-        elements.moveExperimentsToggle.title = labels.join("、");
         for (const [id, row] of moveRows) {
             const unsaved = state.moveDraft.id === id && state.moveDirty;
-            const selected = state.moveDraft.id === id;
-            const task = state.moveTasks.find((item) => item.id === id);
             const runs = moveTaskRuns(id);
             const pending = state.movePendingRuns.get(id);
             const running = runs.length > 0;
@@ -385,10 +356,6 @@
                 ? (pending ? "正在开始任务" : "正在关闭任务")
                 : runs.length ? runStateLabel(runs[0].state) : "未运行";
             if (unsaved) row.status.textContent += " · 未保存修改";
-            const active = selected ? labels : window.StowlingSettings.taskErrorLabels(task);
-            row.experimentStatus.textContent = active.length
-                ? "已启用实验性设置：" + active.join("、") : "";
-            row.experimentStatus.hidden = !active.length;
         }
         elements.moveCoordinate.disabled = state.moveDraft.source !== "saved"
             || state.coordinates.length === 0;
@@ -1176,12 +1143,6 @@
             elements.runDetails.close();
         }
     });
-    elements.moveExperimentsToggle.addEventListener("click", () => {
-        if (window.StowlingTaskDebugMode?.enabled() !== true) return;
-        state.moveExperimentsExpanded = !state.moveExperimentsExpanded;
-        updateMoveControls();
-    });
-    document.addEventListener("stowling:task-debug-mode-changed", updateMoveControls);
     renderQueue();
     renderMonitorLogs();
     syncMoveForm();

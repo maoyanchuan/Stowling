@@ -149,9 +149,7 @@
             x: "",
             y: "",
             z: "",
-            coordinateId: "",
-            errorSkipEnabled: false,
-            failureCooldownEnabled: false
+            coordinateId: ""
         };
     }
 
@@ -174,9 +172,7 @@
             x: saved ? "" : String(parameters.x || ""),
             y: saved ? "" : String(parameters.y || ""),
             z: saved ? "" : String(parameters.z || ""),
-            coordinateId: saved ? coordinateId : "",
-            errorSkipEnabled: Boolean(normalized.errorSkipEnabled),
-            failureCooldownEnabled: Boolean(normalized.failureCooldownEnabled)
+            coordinateId: saved ? coordinateId : ""
         };
     }
 
@@ -321,8 +317,8 @@
             ...(originalTask?.cleanupPolicy ? {cleanupPolicy: {
                 destinationRef: null, resumeMode: "RESTART"
             }} : {}),
-            errorSkipEnabled: Boolean(draft.errorSkipEnabled),
-            failureCooldownEnabled: Boolean(draft.failureCooldownEnabled),
+            errorSkipEnabled: false,
+            failureCooldownEnabled: false,
             steps: [step]
         });
         const task = Model.normalizeTask({...Model.payloadTask(candidate), id: candidate.id});

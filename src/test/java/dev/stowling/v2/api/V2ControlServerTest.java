@@ -77,14 +77,41 @@ class V2ControlServerTest {
             }
             var coordResponse = object(fixture.send("/v1/coordinates", "POST", coordinate("P", 0, 64, 0), true));
             String coordId = coordResponse.getAsJsonArray("coordinates").get(0).getAsJsonObject().get("id").getAsString();
+            String regionBody = """
+                    {"name":"R","firstX":0,"firstY":64,"firstZ":0,"secondX":1,"secondY":64,"secondZ":1}
+                    """;
+            var regionResp = object(fixture.send("/v1/regions", "POST", regionBody, true));
+            String regionId = regionResp.getAsJsonArray("regions").get(0).getAsJsonObject().get("id").getAsString();
             String moveStep = """
                     {"steps":[{"kind":"ACTION","moduleId":"MOVE_TO_COORDINATE","parameters":{"targetRef":"coordinate:%s"}}],"errorSkipEnabled":true,"failureCooldownEnabled":true}
                     """.formatted(coordId);
-            var createdTask = object(fixture.send("/v1/tasks", "POST", moveStep, true));
+            var createdMove = object(fixture.send("/v1/tasks", "POST", moveStep, true));
+            String moveId = createdMove.get("taskId").getAsString();
+            var savedMove = new ConfigStore(file).read().config().tasks().stream()
+                    .filter(task -> task.id().toString().equals(moveId))
+                    .findFirst().orElseThrow();
+            assertFalse(savedMove.errorSkipEnabled());
+            assertFalse(savedMove.failureCooldownEnabled());
+            String materialStep = """
+                    {"steps":[{"kind":"ACTION","moduleId":"COLLECT_SCHEMATIC_MATERIALS","parameters":{"targetRef":"region:%s","materials":"{\\"minecraft:stone\\":64}"}}],"errorSkipEnabled":true,"failureCooldownEnabled":true}
+                    """.formatted(regionId);
+            var createdMaterial = object(fixture.send("/v1/tasks", "POST", materialStep, true));
+            String materialId = createdMaterial.get("taskId").getAsString();
+            var savedMaterial = new ConfigStore(file).read().config().tasks().stream()
+                    .filter(task -> task.id().toString().equals(materialId))
+                    .findFirst().orElseThrow();
+            assertTrue(savedMaterial.errorSkipEnabled());
+            assertFalse(savedMaterial.failureCooldownEnabled());
+            String refreshStep = """
+                    {"steps":[{"kind":"ACTION","moduleId":"REFRESH_CONTAINER_CACHE","parameters":{"targetRefs":"[\\"region:%s\\"]","chests":"true","barrels":"true","shulkerBoxes":"true","otherContainers":"false"}}],"errorSkipEnabled":true,"failureCooldownEnabled":true}
+                    """.formatted(regionId);
+            var createdTask = object(fixture.send("/v1/tasks", "POST", refreshStep, true));
             String createdId = createdTask.get("taskId").getAsString();
-            assertTrue(new ConfigStore(file).read().config().tasks().stream()
+            var savedRefresh = new ConfigStore(file).read().config().tasks().stream()
                     .filter(task -> task.id().toString().equals(createdId))
-                    .findFirst().orElseThrow().errorSkipEnabled());
+                    .findFirst().orElseThrow();
+            assertTrue(savedRefresh.errorSkipEnabled());
+            assertTrue(savedRefresh.failureCooldownEnabled());
             String revision = createdTask.get("revision").getAsString();
             var createdEat = object(fixture.send("/v1/auto-eat-tasks", "POST", """
                     {"revision":"%s","foodItemId":"minecraft:bread","foodLevelThreshold":18,"intervalSeconds":30,"autoRefill":false,"errorSkipEnabled":true,"failureCooldownEnabled":false}
@@ -95,11 +122,6 @@ class V2ControlServerTest {
             assertTrue(new ConfigStore(file).read().config().tasks().stream()
                     .filter(task -> task.id().toString().equals(eatId))
                     .findFirst().orElseThrow().errorSkipEnabled());
-            String regionBody = """
-                    {"name":"R","firstX":0,"firstY":64,"firstZ":0,"secondX":1,"secondY":64,"secondZ":1}
-                    """;
-            var regionResp = object(fixture.send("/v1/regions", "POST", regionBody, true));
-            String regionId = regionResp.getAsJsonArray("regions").get(0).getAsJsonObject().get("id").getAsString();
             String pickupBody = """
                     {"kind":"PICKUP","cacheLocationRef":"region:%s","classificationAreas":[],"detection":{"coordinateRef":"coordinate:%s"},"errorSkipEnabled":false,"failureCooldownEnabled":true}
                     """.formatted(regionId, coordId);

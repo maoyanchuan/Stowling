@@ -161,10 +161,46 @@ public final class ConfigStore {
             }
         }
         var legacy = task.remove("errorSkipCooldownEnabled");
+        if (isStandaloneManualTask(task, ConfigValidator.MOVE_TO_COORDINATE)) {
+            task.remove("errorSkipEnabled");
+            task.remove("failureCooldownEnabled");
+            return;
+        }
+        boolean material = isStandaloneManualTask(task, dev.stowling.v2.model.MaterialRequirements.MODULE);
         if (legacy != null) {
             if (!task.has("errorSkipEnabled")) task.add("errorSkipEnabled", legacy);
-            if (!task.has("failureCooldownEnabled")) task.add("failureCooldownEnabled", legacy);
+            if (!material && !task.has("failureCooldownEnabled")) task.add("failureCooldownEnabled", legacy);
         }
+        if (material) {
+            task.remove("failureCooldownEnabled");
+        }
+    }
+
+    private static boolean isStandaloneManualTask(JsonObject task, String moduleId) {
+        var repeat = task.get("repeatWhenIdle");
+        if (repeat != null && repeat.isJsonPrimitive() && repeat.getAsJsonPrimitive().isBoolean()
+                && repeat.getAsBoolean()) {
+            return false;
+        }
+        var steps = task.get("steps");
+        if (steps == null || !steps.isJsonArray() || steps.getAsJsonArray().size() != 1) {
+            return false;
+        }
+        var step = steps.getAsJsonArray().get(0);
+        if (!step.isJsonObject()) {
+            return false;
+        }
+        JsonObject object = step.getAsJsonObject();
+        var id = object.get("moduleId");
+        if (id == null || !id.isJsonPrimitive() || !moduleId.equals(id.getAsString())) {
+            return false;
+        }
+        return emptyStepArray(object.get("steps")) && emptyStepArray(object.get("otherwise"));
+    }
+
+    private static boolean emptyStepArray(JsonElement value) {
+        return value == null || value.isJsonNull()
+                || (value.isJsonArray() && value.getAsJsonArray().isEmpty());
     }
 
     private static void requireSchema(JsonObject root) {

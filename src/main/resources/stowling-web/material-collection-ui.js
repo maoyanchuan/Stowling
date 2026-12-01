@@ -43,8 +43,7 @@
     const experimentsSummary = byId("material-experiments-summary");
     const experimentsSettings = Settings.bindDisclosure(experimentsRoot,
         experimentsToggle, experimentsBody);
-    const errorSettings = Settings.taskErrorSettings(
-        byId("material-error-skip"), byId("material-failure-cooldown"));
+    const errorSettings = Settings.taskErrorSettings(byId("material-error-skip"));
     const previewStatus = byId("material-preview-status");
     const saveStatus = byId("material-save-status");
     const preview = byId("material-preview");
@@ -88,7 +87,7 @@
         const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
         experimentsRoot.hidden = !showExperiments;
         experimentsRoot.inert = !showExperiments;
-        const labels = Settings.taskErrorLabels(errorSettings.read());
+        const labels = Settings.taskErrorLabels(errorSettings.read(), {cooldown: false});
         experimentsSummary.textContent = labels.length
             ? `已开启 ${labels.length} 项` : "未启用实验性设置";
         experimentsToggle.title = labels.join("、");
@@ -98,7 +97,8 @@
             button.disabled = disabled;
             run.disabled = disabled || (selected && current.dirty);
             state.textContent = selected && current.dirty ? "未保存修改" : "已保存";
-            const active = selected ? labels : Settings.taskErrorLabels(saved);
+            const active = selected ? labels
+                : Settings.taskErrorLabels(saved, {cooldown: false});
             experimentStatus.textContent = active.length
                 ? "已启用实验性设置：" + active.join("、") : "";
             experimentStatus.hidden = !active.length;

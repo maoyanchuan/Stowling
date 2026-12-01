@@ -56,11 +56,8 @@ public final class StowlingRuntime implements AutoCloseable {
         Files.createDirectories(configDirectory);
         var configuration = StartupConfiguration.load(configDirectory);
         int port = Integer.getInteger("stowling.http.port", DEFAULT_CONTROL_PORT);
-        Path tokenFile = configDirectory.resolve("stowling-api.token");
         if (!configuration.issues().isEmpty()) {
-            V2ControlServer server = V2ControlServer.recoveryWithTokenFile(
-                    configuration.issues(), tokenFile, port
-            );
+            V2ControlServer server = V2ControlServer.recovery(configuration.issues(), port);
             server.start();
             Stowling.LOGGER.warn("Stowling configuration requires repair. Open the console "
                     + "on loopback port {} for details.", port);
@@ -146,7 +143,7 @@ public final class StowlingRuntime implements AutoCloseable {
         ).withCategoryScanner(new dev.stowling.client.automation.MinecraftCategoryScan(
                 minecraft, scheduler)::read, versions);
 
-        V2ControlServer server = V2ControlServer.loopbackWithTokenFile(service, tokenFile, port);
+        V2ControlServer server = V2ControlServer.loopback(service, port);
         var baritoneCleanup = new BaritoneClientCleanup(
                 BaritoneAPI.getProvider().getPrimaryBaritone());
         StowlingRuntime runtime = new StowlingRuntime(taskRuns, List.of(

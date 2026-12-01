@@ -1,4 +1,8 @@
 from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,17 +19,22 @@ def between(source: str, start: str, end: str) -> str:
     return source[content_start:source.index(end, content_start)]
 
 
-def test_configuration_notice_appears_inside_the_authenticated_console() -> None:
+def test_configuration_notice_appears_inside_the_connected_console() -> None:
     common = read("common.js")
-    authentication = between(common, "async function connectToken(", "function clearAuthentication")
+    connection = between(common, "async function connectConsole()", "function onConnected(")
 
-    assert authentication.index("await request(\"/v1/status\")") < authentication.index(
+    assert connection.index('await request("/v1/status")') < connection.index(
         "renderConfigurationStatus(status)"
     )
-    assert "workspace.querySelector(\"#app-nav\")?.after(panel)" in common
+    assert 'workspace.querySelector("#app-nav")?.after(panel)' in common
     assert "configurationNotice" in common
-    assert "if (!configurationUnavailable)" in authentication
+    assert "if (!configurationUnavailable)" in connection
+    assert "Authorization" not in common
+    assert "stowling-api.token" not in common
+    assert "sessionStorage" not in common
     assert 'id="app-nav"' in read("index.html")
+    assert 'id="connection-shell"' in read("index.html")
+    assert 'id="auth-shell"' not in read("index.html")
 
 
 def test_coordinate_editor_exposes_template_point_fields_and_optional_values() -> None:
@@ -35,7 +44,8 @@ def test_coordinate_editor_exposes_template_point_fields_and_optional_values() -
         assert f'id="{field}"' in html
     assert 'src="/coordinate-editor.js"' in html
     assert 'src="/coordinates.js"' not in html
-    assert 'id="auth-shell"' in html
+    assert 'id="connection-shell"' in html
+    assert 'id="auth-shell"' not in html
 
 
 def test_region_editor_accepts_two_three_dimensional_corners() -> None:
@@ -781,3 +791,153 @@ def test_lightweight_animations_respect_reduced_motion_and_hidden_content() -> N
     assert ".task-welcome[hidden]" in styles
     assert ".coordinate-point-editor[hidden]" in styles
     assert ".search-empty[hidden]" in styles
+
+
+def test_console_auto_connects_without_token_and_retries_on_failure() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required")
+    for page in ("index.html", "coordinates.html", "tasks.html", "backpack.html",
+                 "storage.html", "category-zones.html"):
+        html = read(page)
+        assert 'id="connection-shell"' in html
+        assert 'id="auth-shell"' not in html
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const commonSource = fs.readFileSync(process.argv[1], "utf8");
+
+function makeNode(tag, id = "") {
+    const classes = new Set();
+    const node = {
+        tagName: tag,
+        id,
+        className: "",
+        textContent: "",
+        dataset: {},
+        attributes: {},
+        listeners: {},
+        children: [],
+        classList: {
+            add(name) { classes.add(name); },
+            remove(name) { classes.delete(name); },
+            contains(name) { return classes.has(name); },
+            toggle(name, force) {
+                if (force) classes.add(name);
+                else classes.delete(name);
+            },
+        },
+        setAttribute(name, value) { this.attributes[name] = String(value); },
+        addEventListener(type, handler) { this.listeners[type] = handler; },
+        append(...items) { this.children.push(...items); },
+        replaceChildren(...items) { this.children = [...items]; },
+        querySelector(selector) {
+            if (selector.startsWith("#")) {
+                const target = selector.slice(1);
+                for (const child of this.children) {
+                    if (child.id === target) return child;
+                    const found = child.querySelector?.(selector);
+                    if (found) return found;
+                }
+            }
+            return null;
+        },
+        remove() {},
+        after() {},
+    };
+    return node;
+}
+
+async function runScenario(responses) {
+    const shell = makeNode("div", "connection-shell");
+    const workspace = makeNode("div", "workspace");
+    workspace.setAttribute("aria-hidden", "true");
+    const nav = makeNode("nav", "app-nav");
+    const label = makeNode("span", "connection-label");
+    const dot = makeNode("span", "connection-dot");
+    const toast = makeNode("div", "toast-region");
+    const nodes = new Map([
+        ["#connection-shell", shell],
+        ["#workspace", workspace],
+        ["#app-nav", nav],
+        ["#connection-label", label],
+        ["#connection-dot", dot],
+        ["#toast-region", toast],
+    ]);
+    const calls = [];
+    const document = {
+        documentElement: {dataset: {theme: "green"}},
+        body: {dataset: {}, prepend() {}},
+        createElement: (tag) => makeNode(tag),
+        querySelector(selector) {
+            if (nodes.has(selector)) return nodes.get(selector);
+            return shell.querySelector(selector);
+        },
+    };
+    const window = {
+        addEventListener() {},
+        setTimeout() { return 1; },
+        clearTimeout() {},
+    };
+    const fetch = async (path, options) => {
+        calls.push({path, headers: Object.fromEntries(options.headers.entries())});
+        const next = responses.shift();
+        if (next instanceof Error) throw next;
+        return {
+            ok: next.status >= 200 && next.status < 300,
+            status: next.status,
+            text: async () => JSON.stringify(next.body),
+        };
+    };
+    const context = vm.createContext({
+        window, document, fetch, Headers, AbortController, Event, Promise, Map, Set, Object, String, Error,
+    });
+    vm.runInContext(commonSource, context);
+    let connectedRuns = 0;
+    window.Stowling.onConnected(() => { connectedRuns += 1; });
+    window.Stowling.mountPage("dashboard");
+    await new Promise((resolve) => setImmediate(resolve));
+    return {
+        Stowling: window.Stowling,
+        shell,
+        workspace,
+        label,
+        calls,
+        connectedRuns: () => connectedRuns,
+    };
+}
+
+(async () => {
+    const direct = await runScenario([{status: 200, body: {state: "IDLE"}}]);
+    assert.equal(direct.calls.length, 1);
+    assert.equal(direct.calls[0].path, "/v1/status");
+    assert.equal(direct.calls[0].headers.authorization, undefined);
+    assert.equal(direct.Stowling.isConnected(), true);
+    assert.equal(direct.workspace.attributes["aria-hidden"], "false");
+    assert.equal(direct.shell.classList.contains("connected"), true);
+    assert.equal(direct.label.textContent, "已连接");
+    assert.equal(direct.connectedRuns(), 1);
+
+    const retry = await runScenario([
+        new Error("offline"),
+        {status: 200, body: {state: "IDLE"}},
+    ]);
+    assert.equal(retry.Stowling.isConnected(), false);
+    assert.equal(retry.workspace.attributes["aria-hidden"], "true");
+    assert.equal(retry.label.textContent, "未连接");
+    const button = retry.shell.querySelector("#reconnect-button");
+    assert.ok(button);
+    button.listeners.click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(retry.Stowling.isConnected(), true);
+    assert.equal(retry.workspace.attributes["aria-hidden"], "false");
+    assert.equal(retry.shell.classList.contains("connected"), true);
+    assert.equal(retry.connectedRuns(), 1);
+})().catch((error) => {
+    console.error(error);
+    process.exit(1);
+});
+"""
+    subprocess.run([node, "-e", script, str(WEB / "common.js")], check=True)
+

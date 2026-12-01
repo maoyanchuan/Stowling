@@ -174,7 +174,7 @@ main {
     backdrop-filter: blur(18px);
 }
 
-.auth-panel {
+.connection-panel {
     margin-top: 0.4rem;
 }
 
@@ -200,15 +200,6 @@ main {
     color: var(--muted);
     font-size: 0.9rem;
     line-height: 1.65;
-}
-
-.loopback-tag {
-    padding: 0.25rem 0.55rem;
-    border: 1px solid var(--line);
-    border-radius: 99px;
-    color: var(--muted);
-    font-family: "Cascadia Code", Consolas, monospace;
-    font-size: 0.72rem;
 }
 
 form label {
@@ -1357,7 +1348,7 @@ select[aria-invalid="true"] {
     }
 }
 
-.auth-shell.connected {
+.connection-shell.connected {
     display: none;
 }
 

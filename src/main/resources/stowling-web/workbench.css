@@ -152,7 +152,7 @@ body[data-page] :is(.danger-action, .config-errors, .error) {
     color: var(--danger);
 }
 
-body[data-page] :is(.panel, .editor-card, .coordinate-create-form, .auth-panel) {
+body[data-page] :is(.panel, .editor-card, .coordinate-create-form, .connection-panel) {
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--panel);
@@ -898,7 +898,7 @@ body[data-page="tasks"] .task-card-header input.settings-switch[aria-busy="true"
     cursor: progress;
 }
 
-body[data-page] :is(.metric, .task-run-group, .auth-steps) {
+body[data-page] :is(.metric, .task-run-group) {
     background: var(--theme-surface, #232427);
 }
 

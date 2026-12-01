@@ -472,7 +472,7 @@ def move_page() -> Iterator[Any]:
                 }
             };
             document.querySelector("#workspace").setAttribute("aria-hidden", "false");
-            document.querySelector("#auth-shell").hidden = true;
+            document.querySelector("#connection-shell").hidden = true;
             window.setInterval = () => 0;
         """)
         for name in (

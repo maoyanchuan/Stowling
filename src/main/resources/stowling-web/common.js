@@ -1,7 +1,6 @@
 (() => {
     "use strict";
 
-    const TOKEN_KEY = "stowling.control.token";
     const THEME_KEY = "stowling.theme";
     const NAV_ITEMS = Object.freeze([
         { page: "dashboard", href: "/index.html", label: "状态概览" },
@@ -13,7 +12,6 @@
     const connectedHandlers = new Set();
     const itemIcons = new Map();
 
-    let authToken = "";
     let connected = false;
     let connectBusy = false;
     let configurationUnavailable = false;
@@ -57,14 +55,10 @@
      * @returns {Promise<unknown>}
      */
     async function request(path, options = {}) {
-        if (!authToken) {
-            throw new ApiError("请先验证访问令牌", 401);
-        }
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), 12000);
         const headers = new Headers(options.headers || {});
         headers.set("Accept", "application/json");
-        headers.set("Authorization", `Bearer ${authToken}`);
         try {
             const response = await fetch(path, {
                 ...options,
@@ -101,7 +95,7 @@
             if (error?.name === "AbortError") {
                 throw new ApiError("请求超时，请确认游戏仍在运行");
             }
-            throw new ApiError("无法连接 Stowling，请确认本地服务正在运行");
+            throw new ApiError("无法连接 Stowling，请确认服务正在运行");
         } finally {
             window.clearTimeout(timeout);
         }
@@ -128,7 +122,6 @@
     function statusMessage(status) {
         const messages = new Map([
             [400, "请求未通过校验"],
-            [401, "令牌无效或已失效，请重新输入"],
             [403, "当前请求没有访问权限"],
             [404, "请求的资源不存在"],
             [405, "服务器不接受此操作"],
@@ -174,11 +167,6 @@
      * @returns {void}
      */
     function handleError(error, context) {
-        if (error instanceof ApiError && error.status === 401) {
-            clearAuthentication();
-            showToast(`${context}：${error.message}`, true);
-            return;
-        }
         const message = error instanceof Error ? error.message : "未知错误";
         showToast(`${context}：${message}`, true);
     }
@@ -240,59 +228,47 @@
     }
 
     /**
+     * @param {string} message
      * @returns {void}
      */
-    function mountAuthPanel() {
-        const host = document.querySelector("#auth-shell");
+    function showConnectionLoading(message = "正在载入控制台…") {
+        const host = document.querySelector("#connection-shell");
         if (!host) {
             return;
         }
-        host.classList.add("auth-shell");
-        const panel = element("section", "panel auth-panel");
-        panel.setAttribute("aria-labelledby", "auth-title");
-        const heading = element("div", "panel-heading");
-        const headingText = element("div");
-        headingText.append(element("h2", "", "连接到 Stowling"));
-        headingText.querySelector("h2").id = "auth-title";
-        heading.append(headingText, element("span", "loopback-tag", "127.0.0.1"));
-        const description = element(
-            "p",
-            "muted",
-            "输入游戏实例中 config/stowling-api.token 的内容。令牌仅保存在当前标签页的"
-                + "会话存储中。"
-        );
-        const form = element("form", "token-form");
-        form.id = "auth-form";
-        const label = element("label", "", "访问令牌（Bearer Token）");
-        label.htmlFor = "token-input";
-        const controls = element("div", "inline-control");
-        const input = document.createElement("input");
-        input.id = "token-input";
-        input.type = "password";
-        input.autocomplete = "off";
-        input.spellcheck = false;
-        input.placeholder = "粘贴访问令牌";
-        input.required = true;
-        const connect = element("button", "primary", "验证并连接");
-        connect.id = "connect-button";
-        connect.type = "submit";
-        const clear = element("button", "secondary", "清除令牌");
-        clear.id = "clear-token-button";
-        clear.type = "button";
-        controls.append(input, connect, clear);
-        form.append(label, controls);
-        panel.append(heading, description, form);
-        host.replaceChildren(panel);
+        host.classList.add("connection-shell");
+        host.classList.remove("connected");
+        const loading = element("p", "route-loading", message);
+        loading.setAttribute("role", "status");
+        host.replaceChildren(loading);
+    }
 
-        form.addEventListener("submit", (event) => {
-            event.preventDefault();
-            void connectToken(input.value);
+    /**
+     * @param {string} message
+     * @returns {void}
+     */
+    function showConnectionFailure(message) {
+        const host = document.querySelector("#connection-shell");
+        if (!host) {
+            return;
+        }
+        host.classList.add("connection-shell");
+        host.classList.remove("connected");
+        const panel = element("section", "panel connection-panel");
+        panel.setAttribute("aria-labelledby", "connection-title");
+        const heading = element("div", "panel-heading");
+        const title = element("h2", "", "无法连接到 Stowling");
+        title.id = "connection-title";
+        heading.append(title);
+        const description = element("p", "muted", message);
+        const reconnect = element("button", "primary", "重新连接");
+        reconnect.id = "reconnect-button";
+        reconnect.type = "button";
+        reconnect.addEventListener("click", () => {
+            void connectConsole();
         });
-        clear.addEventListener("click", () => {
-            clearAuthentication();
-            showToast("访问令牌已清除");
-            input.focus();
-        });
+        panel.append(heading, description, reconnect);
+        host.replaceChildren(panel);
     }
 
     /**
@@ -338,83 +314,39 @@
     }
 
     /**
-     * @param {string} candidate
-     * @param {boolean} restored
      * @returns {Promise<void>}
      */
-    async function connectToken(candidate, restored = false) {
+    async function connectConsole() {
         if (connectBusy) {
             return;
         }
-        const token = candidate.trim();
-        const input = document.querySelector("#token-input");
-        const button = document.querySelector("#connect-button");
-        if (!token) {
-            showToast("请输入访问令牌", true);
-            input?.focus();
-            return;
-        }
         connectBusy = true;
-        if (button) {
-            button.disabled = true;
-            button.textContent = "正在验证…";
-        }
+        setConnectionState("正在连接…");
+        showConnectionLoading("正在连接 Stowling…");
         try {
-            const previousToken = authToken;
-            authToken = token;
-            let status;
-            try {
-                status = await request("/v1/status");
-            } catch (error) {
-                authToken = previousToken;
-                throw error;
-            }
-            sessionStorage.setItem(TOKEN_KEY, token);
+            const status = await request("/v1/status");
             connected = true;
             renderConfigurationStatus(status);
             setConnectionState("已连接");
             document.querySelector("#workspace")?.setAttribute("aria-hidden", "false");
-            document.querySelector("#auth-shell")?.classList.add("connected");
-            if (input) {
-                input.value = "";
-            }
+            document.querySelector("#connection-shell")?.classList.add("connected");
             if (!configurationUnavailable) {
                 for (const handler of connectedHandlers) {
                     await handler();
                 }
             }
-            if (!restored) {
-                showToast("连接成功");
-            }
         } catch (error) {
             connected = false;
             setConnectionState("未连接");
-            handleError(error, "验证失败");
-            input?.focus();
+            document.querySelector("#workspace")?.setAttribute("aria-hidden", "true");
+            renderConfigurationStatus(null);
+            const message = error instanceof Error
+                ? error.message
+                : "无法连接 Stowling，请确认服务正在运行";
+            showConnectionFailure(message);
+            handleError(error, "连接失败");
         } finally {
             connectBusy = false;
-            if (button) {
-                button.disabled = false;
-                button.textContent = "验证并连接";
-            }
-        }
-    }
-
-    /**
-     * @returns {void}
-     */
-    function clearAuthentication() {
-        authToken = "";
-        connected = false;
-        sessionStorage.removeItem(TOKEN_KEY);
-        setConnectionState("未连接");
-        document.querySelector("#workspace")?.setAttribute("aria-hidden", "true");
-        document.querySelector("#auth-shell")?.classList.remove("connected");
-        renderConfigurationStatus(null);
-        const input = document.querySelector("#token-input");
-        if (input) {
-            input.value = "";
-            input.focus();
         }
     }
 
@@ -508,14 +440,7 @@
         mountTheme();
         mountNavigation();
         window.addEventListener("hashchange", mountNavigation);
-        mountAuthPanel();
-        setConnectionState("未连接");
-        const token = sessionStorage.getItem(TOKEN_KEY);
-        if (token) {
-            void connectToken(token, true);
-        } else {
-            document.querySelector("#token-input")?.focus();
-        }
+        void connectConsole();
     }
 
     /**
@@ -628,7 +553,6 @@
     window.Stowling = Object.freeze({
         ApiError,
         bindCoordinateInputs,
-        clearAuthentication,
         clone,
         element,
         emptyState,

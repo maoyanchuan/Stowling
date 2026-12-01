@@ -26,8 +26,7 @@ def console(request):
         browser = launch_browser(runtime)
         page = browser.new_page(reduced_motion="reduce")
         theme = request.param
-        page.add_init_script(f"""sessionStorage.setItem("stowling.control.token", "test");
-                                localStorage.setItem("stowling.theme", "{theme}");""")
+        page.add_init_script(f"""localStorage.setItem("stowling.theme", "{theme}");""")
         coord_id = "11111111-1111-1111-1111-111111111111"
         region_id = "11111111-1111-1111-1111-111111111112"
         zone_id = "11111111-1111-1111-1111-111111111113"

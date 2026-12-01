@@ -66,12 +66,10 @@ function openPage(page, blocked = false, header = true) {
         },
         /** @param {string} type @param {Function} handler @returns {void} */
         addEventListener(type, handler) { events[type] = handler; },
+        setTimeout() { return 0; },
+        clearTimeout() {},
     };
-    const sessionStorage = {
-        /** @returns {null} */
-        getItem() { return null; },
-    };
-    const context = vm.createContext({window, document, sessionStorage});
+    const context = vm.createContext({window, document});
     vm.runInContext(themeSource, context);
     const firstPaintTheme = root.dataset.theme;
     vm.runInContext(commonSource, context);

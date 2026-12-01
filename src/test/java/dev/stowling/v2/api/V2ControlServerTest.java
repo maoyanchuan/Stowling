@@ -48,7 +48,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 class V2ControlServerTest {
     @Test
-    void perTaskErrorSkipCooldownAndCooldownEndpointsAuthenticateValidatePersistAndClear() throws Exception {
+    void perTaskErrorSkipCooldownAndCooldownEndpointsValidatePersistAndClear() throws Exception {
         var file = directory.resolve("stowling.json");
         // Retired global errorSkipCooldownEnabled in legacy config must load cleanly without enabling tasks.
         Files.writeString(file, """
@@ -70,23 +70,21 @@ class V2ControlServerTest {
                 null, null, false, true);
         var cDisabled = new TaskDefinition(UUID.randomUUID(), "C", aDisabled.steps());
         try (var fixture = new Fixture(service)) {
-            assertEquals(404, fixture.send("/v1/task-runtime-settings", "GET", null, true).statusCode());
+            assertEquals(404, fixture.send("/v1/task-runtime-settings", "GET", null).statusCode());
             for (String path : List.of("/v1/task-anomalies", cooldowns, cooldowns + "/" + aDisabled.id())) {
-                String method = path.startsWith(cooldowns) ? "DELETE" : "GET";
-                assertEquals(401, fixture.send(path, method, null, false).statusCode());
-                assertEquals(405, fixture.send(path, "PATCH", null, true).statusCode());
+                assertEquals(405, fixture.send(path, "PATCH", null).statusCode());
             }
-            var coordResponse = object(fixture.send("/v1/coordinates", "POST", coordinate("P", 0, 64, 0), true));
+            var coordResponse = object(fixture.send("/v1/coordinates", "POST", coordinate("P", 0, 64, 0)));
             String coordId = coordResponse.getAsJsonArray("coordinates").get(0).getAsJsonObject().get("id").getAsString();
             String regionBody = """
                     {"name":"R","firstX":0,"firstY":64,"firstZ":0,"secondX":1,"secondY":64,"secondZ":1}
                     """;
-            var regionResp = object(fixture.send("/v1/regions", "POST", regionBody, true));
+            var regionResp = object(fixture.send("/v1/regions", "POST", regionBody));
             String regionId = regionResp.getAsJsonArray("regions").get(0).getAsJsonObject().get("id").getAsString();
             String moveStep = """
                     {"steps":[{"kind":"ACTION","moduleId":"MOVE_TO_COORDINATE","parameters":{"targetRef":"coordinate:%s"}}],"errorSkipEnabled":true,"failureCooldownEnabled":true}
                     """.formatted(coordId);
-            var createdMove = object(fixture.send("/v1/tasks", "POST", moveStep, true));
+            var createdMove = object(fixture.send("/v1/tasks", "POST", moveStep));
             String moveId = createdMove.get("taskId").getAsString();
             var savedMove = new ConfigStore(file).read().config().tasks().stream()
                     .filter(task -> task.id().toString().equals(moveId))
@@ -96,7 +94,7 @@ class V2ControlServerTest {
             String materialStep = """
                     {"steps":[{"kind":"ACTION","moduleId":"COLLECT_SCHEMATIC_MATERIALS","parameters":{"targetRef":"region:%s","materials":"{\\"minecraft:stone\\":64}"}}],"errorSkipEnabled":true,"failureCooldownEnabled":true}
                     """.formatted(regionId);
-            var createdMaterial = object(fixture.send("/v1/tasks", "POST", materialStep, true));
+            var createdMaterial = object(fixture.send("/v1/tasks", "POST", materialStep));
             String materialId = createdMaterial.get("taskId").getAsString();
             var savedMaterial = new ConfigStore(file).read().config().tasks().stream()
                     .filter(task -> task.id().toString().equals(materialId))
@@ -106,7 +104,7 @@ class V2ControlServerTest {
             String refreshStep = """
                     {"steps":[{"kind":"ACTION","moduleId":"REFRESH_CONTAINER_CACHE","parameters":{"targetRefs":"[\\"region:%s\\"]","chests":"true","barrels":"true","shulkerBoxes":"true","otherContainers":"false"}}],"errorSkipEnabled":true,"failureCooldownEnabled":true}
                     """.formatted(regionId);
-            var createdTask = object(fixture.send("/v1/tasks", "POST", refreshStep, true));
+            var createdTask = object(fixture.send("/v1/tasks", "POST", refreshStep));
             String createdId = createdTask.get("taskId").getAsString();
             var savedRefresh = new ConfigStore(file).read().config().tasks().stream()
                     .filter(task -> task.id().toString().equals(createdId))
@@ -116,7 +114,7 @@ class V2ControlServerTest {
             String revision = createdTask.get("revision").getAsString();
             var createdEat = object(fixture.send("/v1/auto-eat-tasks", "POST", """
                     {"revision":"%s","foodItemId":"minecraft:bread","foodLevelThreshold":18,"intervalSeconds":30,"autoRefill":false,"errorSkipEnabled":true,"failureCooldownEnabled":false}
-                    """.formatted(revision), true));
+                    """.formatted(revision)));
             String eatId = createdEat.get("taskId").getAsString();
             assertTrue(createdEat.getAsJsonArray("items").get(0).getAsJsonObject()
                     .getAsJsonObject("settings").get("errorSkipEnabled").getAsBoolean());
@@ -126,7 +124,7 @@ class V2ControlServerTest {
             String pickupBody = """
                     {"kind":"PICKUP","cacheLocationRef":"region:%s","classificationAreas":[],"detection":{"coordinateRef":"coordinate:%s"},"errorSkipEnabled":false,"failureCooldownEnabled":true}
                     """.formatted(regionId, coordId);
-            var pickupResp = object(fixture.send("/v1/auto-classify-tasks", "POST", pickupBody, true));
+            var pickupResp = object(fixture.send("/v1/auto-classify-tasks", "POST", pickupBody));
             var pickupTask = pickupResp.getAsJsonObject("item");
             String pickupId = pickupTask.get("id").getAsString();
             assertFalse(pickupTask.get("errorSkipEnabled").getAsBoolean());
@@ -149,15 +147,15 @@ class V2ControlServerTest {
                 runs.startOnce(task, runtimeConfig);
                 runs.tick();
             }
-            var feed = object(fixture.send("/v1/task-anomalies", "GET", null, true));
+            var feed = object(fixture.send("/v1/task-anomalies", "GET", null));
             assertEquals(2, feed.getAsJsonArray("cooldowns").size());
             assertEquals(1, feed.getAsJsonArray("items").size());
-            assertEquals(400, fixture.send(cooldowns + "/invalid", "DELETE", null, true).statusCode());
-            assertEquals(400, fixture.send(cooldowns, "DELETE", "{}", true).statusCode());
-            var remaining = object(fixture.send(cooldowns + "/" + aEnabled.id(), "DELETE", null, true));
+            assertEquals(400, fixture.send(cooldowns + "/invalid", "DELETE", null).statusCode());
+            assertEquals(400, fixture.send(cooldowns, "DELETE", "{}").statusCode());
+            var remaining = object(fixture.send(cooldowns + "/" + aEnabled.id(), "DELETE", null));
             assertEquals(bEnabled.id().toString(), remaining.getAsJsonArray("cooldowns").get(0)
                     .getAsJsonObject().get("taskId").getAsString());
-            var empty = object(fixture.send(cooldowns, "DELETE", null, true));
+            var empty = object(fixture.send(cooldowns, "DELETE", null));
             assertEquals(0, empty.getAsJsonArray("cooldowns").size());
             assertEquals(1, empty.getAsJsonArray("items").size());
         }
@@ -176,7 +174,7 @@ class V2ControlServerTest {
             var created = fixture.send("/v1/tasks", "POST", """
                     {"steps":[{"moduleId":"REFRESH_CONTAINER_CACHE","parameters":{"targetRef":"region:%s"}}],
                      "errorSkipEnabled":true,"failureCooldownEnabled":true}
-                    """.formatted(region.id()), true);
+                    """.formatted(region.id()));
             assertEquals(201, created.statusCode(), created.body());
             var refresh = object(created);
             var taskId = refresh.get("taskId").getAsString();
@@ -189,7 +187,7 @@ class V2ControlServerTest {
             var move = fixture.send(path, "PUT", """
                     {"revision":"%s","steps":[{"moduleId":" MOVE_TO_COORDINATE ",
                      "parameters":{"targetRef":"coordinate:%s"}}],"errorSkipEnabled":true,"failureCooldownEnabled":true}
-                    """.formatted(refresh.get("revision").getAsString(), point.id()), true);
+                    """.formatted(refresh.get("revision").getAsString(), point.id()));
             assertEquals(200, move.statusCode(), move.body());
             var savedMove = JsonParser.parseString(Files.readString(file)).getAsJsonObject()
                     .getAsJsonArray("tasks").get(0).getAsJsonObject();
@@ -201,7 +199,7 @@ class V2ControlServerTest {
                     {"revision":"%s","steps":[{"moduleId":" COLLECT_SCHEMATIC_MATERIALS ",
                      "parameters":{"targetRef":"region:%s","materials":"{\\"minecraft:stone\\":64}"}}],
                      "errorSkipEnabled":true,"failureCooldownEnabled":true}
-                    """.formatted(object(move).get("revision").getAsString(), region.id()), true);
+                    """.formatted(object(move).get("revision").getAsString(), region.id()));
             assertEquals(200, material.statusCode(), material.body());
             var savedMaterial = JsonParser.parseString(Files.readString(file)).getAsJsonObject()
                     .getAsJsonArray("tasks").get(0).getAsJsonObject();
@@ -212,39 +210,37 @@ class V2ControlServerTest {
     }
 
     @Test
-    void scanDiagnosticsAreAuthenticatedRetainFailedReadsAndStayOutOfTaskRuns() throws Exception {
+    void scanDiagnosticsRetainFailedReadsAndStayOutOfTaskRuns() throws Exception {
         var store = new ConfigStore(directory.resolve("scan-diagnostics.json"));
         store.loadOrReset();
         var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()),
                 List::of);
         try (var fixture = new Fixture(service)) {
             String path = "/v1/category-zones/scan-diagnostics";
-            assertEquals(401, fixture.send(path, "GET", null, false).statusCode());
-            assertEquals(405, fixture.send(path, "POST", "{}", true).statusCode());
-            assertEquals(400, fixture.send(path, "GET", "{}", true).statusCode());
+            assertEquals(405, fixture.send(path, "POST", "{}").statusCode());
+            assertEquals(400, fixture.send(path, "GET", "{}").statusCode());
             var request = new JsonObject();
             request.add("area", new Gson().toJsonTree(
                     dev.stowling.v2.scan.CategoryScanEngineTest.AREA));
             assertEquals(400, fixture.send("/v1/category-zones/scan", "POST",
-                    request.toString(), true).statusCode());
-            var history = object(fixture.send(path, "GET", null, true));
+                    request.toString()).statusCode());
+            var history = object(fixture.send(path, "GET", null));
             var summary = history.getAsJsonArray("scans").get(0).getAsJsonObject();
             assertEquals("FAILED", summary.get("state").getAsString());
             String detailPath = path + "/" + summary.get("id").getAsString();
-            assertEquals(401, fixture.send(detailPath, "GET", null, false).statusCode());
-            var detail = object(fixture.send(detailPath, "GET", null, true));
+            var detail = object(fixture.send(detailPath, "GET", null));
             assertEquals(summary.get("id"), detail.getAsJsonObject("summary").get("id"));
-            assertEquals(404, fixture.send(path + "/" + UUID.randomUUID(), "GET", null, true)
+            assertEquals(404, fixture.send(path + "/" + UUID.randomUUID(), "GET", null)
                     .statusCode());
-            assertTrue(object(fixture.send("/v1/task-runs", "GET", null, true))
+            assertTrue(object(fixture.send("/v1/task-runs", "GET", null))
                     .getAsJsonArray("runs").isEmpty());
-            assertTrue(object(fixture.send("/v1/task-runs", "GET", null, true))
+            assertTrue(object(fixture.send("/v1/task-runs", "GET", null))
                     .getAsJsonArray("queue").isEmpty());
         }
     }
 
     @Test
-    void scanRequiresAuthenticationAndSavingRechecksTheWorldWithoutFillingHoles() throws Exception {
+    void savingScansRechecksTheWorldWithoutFillingHoles() throws Exception {
         var store = new ConfigStore(directory.resolve("scanned.json"));
         store.loadOrReset();
         var observed = new java.util.concurrent.atomic.AtomicReference<>(
@@ -264,24 +260,23 @@ class V2ControlServerTest {
                 dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS));
         try (var fixture = new Fixture(service)) {
             String path = "/v1/category-zones/scan";
-            assertEquals(401, fixture.send(path, "POST", request.toString(), false).statusCode());
-            assertEquals(0, reads.get());
-            assertEquals(405, fixture.send(path, "GET", null, true).statusCode());
+            assertEquals(405, fixture.send(path, "GET", null).statusCode());
             var fractional = request.deepCopy();
             fractional.getAsJsonObject("area").addProperty("firstX", 0.5);
-            assertEquals(400, fixture.send(path, "POST", fractional.toString(), true).statusCode());
-            var preview = fixture.send(path, "POST", request.toString(), true);
+            assertEquals(400, fixture.send(path, "POST", fractional.toString()).statusCode());
+            assertEquals(0, reads.get());
+            var preview = fixture.send(path, "POST", request.toString());
             assertEquals(200, preview.statusCode(), preview.body());
             String previewId = object(preview).get("diagnosticId").getAsString();
             var previewLog = object(fixture.send(path + "-diagnostics/" + previewId,
-                    "GET", null, true));
+                    "GET", null));
             assertEquals(previewId, previewLog.getAsJsonObject("summary").get("id").getAsString());
             assertEquals(previewId, previewLog.getAsJsonObject("result")
                     .get("diagnosticId").getAsString());
             assertFalse(previewLog.getAsJsonObject("world").getAsJsonArray("blocks").isEmpty());
             request.add("scan", object(preview).get("scan"));
             observed.set(dev.stowling.v2.scan.CategoryScanEngineTest.world(2, -1));
-            var checked = fixture.send(path, "POST", request.toString(), true);
+            var checked = fixture.send(path, "POST", request.toString());
             assertEquals(200, checked.statusCode(), checked.body());
             assertEquals(9, object(checked).getAsJsonArray("bindings").size());
             var body = new JsonObject();
@@ -307,7 +302,7 @@ class V2ControlServerTest {
                 bindings.add(binding);
             }
             body.add("bindings", bindings);
-            var saved = fixture.send("/v1/category-zones", "POST", body.toString(), true);
+            var saved = fixture.send("/v1/category-zones", "POST", body.toString());
             assertEquals(201, saved.statusCode(), saved.body());
             var zone = object(saved).getAsJsonArray("categoryZones").get(0).getAsJsonObject();
             assertEquals(9, zone.getAsJsonArray("bindings").size());
@@ -320,7 +315,7 @@ class V2ControlServerTest {
             body.add("categoryOptions", mixedOptions);
             body.getAsJsonArray("bindings").get(0).getAsJsonObject().addProperty("name", "混合母版");
             var policyUpdated = fixture.send("/v1/category-zones/" + zone.get("id").getAsString(),
-                    "PUT", body.toString(), true);
+                    "PUT", body.toString());
             assertEquals(200, policyUpdated.statusCode(), policyUpdated.body());
             assertEquals(3, reads.get());
             var savedMixed = new ConfigStore(directory.resolve("scanned.json")).read().config()
@@ -337,22 +332,22 @@ class V2ControlServerTest {
             mixedOptions.addProperty("ignoreRepeatedBlocks", true);
             body.add("categoryOptions", mixedOptions);
             var updated = fixture.send("/v1/category-zones/" + zone.get("id").getAsString(),
-                    "PUT", body.toString(), true);
+                    "PUT", body.toString());
             assertEquals(200, updated.statusCode(), updated.body());
             assertEquals(9, new ConfigStore(directory.resolve("scanned.json")).read().config()
                     .categoryZones().getFirst().bindings().size());
             assertEquals(4, reads.get());
-            var history = object(fixture.send(path + "-diagnostics", "GET", null, true));
+            var history = object(fixture.send(path + "-diagnostics", "GET", null));
             assertEquals(3, history.getAsJsonArray("scans").size());
             assertEquals("SAVE", history.getAsJsonArray("scans").get(0).getAsJsonObject()
                     .get("operation").getAsString());
             assertEquals(404, fixture.send(path + "-diagnostics/" + previewId,
-                    "GET", null, true).statusCode());
+                    "GET", null).statusCode());
         }
     }
 
     @Test
-    void savesMergedClassificationBaselineThroughAuthenticatedApi() throws Exception {
+    void savesMergedClassificationBaselineThroughApi() throws Exception {
         Path file = directory.resolve("unstackable-zone.json");
         var store = new ConfigStore(file);
         var source = new RegionDefinition(UUID.randomUUID(), "Source", 100, 64, 0, 101, 64, 0);
@@ -368,9 +363,7 @@ class V2ControlServerTest {
             options.addProperty("recognitionMode", "unstackable");
             options.addProperty("unstackableOverflowRef", "region:" + overflow.id());
             payload.add("categoryOptions", options);
-            assertEquals(401, fixture.send("/v1/category-zones", "POST",
-                    payload.toString(), false).statusCode());
-            var created = fixture.send("/v1/category-zones", "POST", payload.toString(), true);
+            var created = fixture.send("/v1/category-zones", "POST", payload.toString());
             assertEquals(201, created.statusCode());
             var zone = object(created).getAsJsonArray("categoryZones").get(0).getAsJsonObject();
             assertEquals("region:" + overflow.id(), zone.getAsJsonObject("categoryOptions")
@@ -385,9 +378,7 @@ class V2ControlServerTest {
             task.add("classificationAreas", JsonParser.parseString(
                     "[{\"categoryZoneRef\":\"category-zone:" + zone.get("id").getAsString()
                             + "\"}]"));
-            assertEquals(401, fixture.send("/v1/auto-classify-tasks", "POST",
-                    task.toString(), false).statusCode());
-            var saved = fixture.send("/v1/auto-classify-tasks", "POST", task.toString(), true);
+            var saved = fixture.send("/v1/auto-classify-tasks", "POST", task.toString());
             assertEquals(201, saved.statusCode());
             var item = object(saved).getAsJsonObject("item");
             assertFalse(item.has("unstackableZoneRoutingEnabled"));
@@ -406,7 +397,7 @@ class V2ControlServerTest {
             patch.add("cacheLocationRef", item.get("cacheLocationRef"));
             patch.add("classificationAreas", item.get("classificationAreas"));
             String taskPath = "/v1/auto-classify-tasks/" + item.get("id").getAsString();
-            var updated = fixture.send(taskPath, "PUT", patch.toString(), true);
+            var updated = fixture.send(taskPath, "PUT", patch.toString());
             assertEquals(200, updated.statusCode());
             assertFalse(object(updated).getAsJsonObject("item").has("protectOnlyNamedLooseItems"));
             assertFalse(object(updated).getAsJsonObject("item")
@@ -423,7 +414,7 @@ class V2ControlServerTest {
                         "avoidEntitiesOnShulkerPlacement", "protectOnlyNamedLooseItems")) {
                     task.addProperty(field, retired);
                     assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
-                            task.toString(), true).statusCode());
+                            task.toString()).statusCode());
                     task.remove(field);
                 }
             }
@@ -436,7 +427,7 @@ class V2ControlServerTest {
     @Test
     void acceptsAutoEatPriorityAndRefillOptionsAndRejectsInvalidValues() throws Exception {
         try (var fixture = fixture()) {
-            var response = object(fixture.send("/v1/auto-eat-tasks", "GET", null, true));
+            var response = object(fixture.send("/v1/auto-eat-tasks", "GET", null));
             var payload = new JsonObject();
             payload.add("revision", response.get("revision"));
             payload.addProperty("foodItemId", "minecraft:bread");
@@ -446,9 +437,7 @@ class V2ControlServerTest {
             payload.addProperty("autoRefill", false);
             payload.addProperty("refillCount", 23);
             payload.addProperty("preferInventory", false);
-            assertEquals(401, fixture.send("/v1/auto-eat-tasks", "POST",
-                    payload.toString(), false).statusCode());
-            var created = fixture.send("/v1/auto-eat-tasks", "POST", payload.toString(), true);
+            var created = fixture.send("/v1/auto-eat-tasks", "POST", payload.toString());
             assertEquals(201, created.statusCode());
             response = object(created);
             assertFalse(response.getAsJsonArray("items").get(0).getAsJsonObject()
@@ -463,21 +452,21 @@ class V2ControlServerTest {
             for (int count : List.of(0, 2305)) {
                 payload.addProperty("refillCount", count);
                 assertEquals(400, fixture.send("/v1/auto-eat-tasks", "POST",
-                        payload.toString(), true).statusCode());
+                        payload.toString()).statusCode());
             }
             payload.addProperty("refillCount", 23);
             payload.addProperty("autoRefill", true);
             assertEquals(400, fixture.send("/v1/auto-eat-tasks", "POST",
-                    payload.toString(), true).statusCode());
+                    payload.toString()).statusCode());
             payload.addProperty("autoRefill", false);
             payload.addProperty("priority", "INVALID");
             assertEquals(400, fixture.send("/v1/auto-eat-tasks", "POST",
-                    payload.toString(), true).statusCode());
+                    payload.toString()).statusCode());
         }
     }
 
     @Test
-    void savesClassificationRulesThroughAuthenticatedApiAndRetainsDisabledDrafts() throws Exception {
+    void savesClassificationRulesThroughApiAndRetainsDisabledDrafts() throws Exception {
         try (var fixture = fixture()) {
             var payload = JsonParser.parseString(categoryZone("Rules")).getAsJsonObject();
             var options = JsonParser.parseString("""
@@ -496,9 +485,7 @@ class V2ControlServerTest {
                     .addProperty("itemIds", "unfinished draft");
             binding.addProperty("optionsEnabled", false);
             binding.add("categoryOptions", draft);
-            assertEquals(401, fixture.send("/v1/category-zones", "POST",
-                    payload.toString(), false).statusCode());
-            var created = fixture.send("/v1/category-zones", "POST", payload.toString(), true);
+            var created = fixture.send("/v1/category-zones", "POST", payload.toString());
             assertEquals(201, created.statusCode());
             var response = object(created);
             var zone = response.getAsJsonArray("categoryZones").get(0).getAsJsonObject();
@@ -514,7 +501,7 @@ class V2ControlServerTest {
                     "{\"multiItemBindings\":[{\"unexpected\":1}]}",
                     "{\"ignoreMarkerPositions\":true,\"ignoredMarkerPositions\":[]}")) {
                 payload.add("categoryOptions", JsonParser.parseString(invalid));
-                assertEquals(400, fixture.send(path, "PUT", payload.toString(), true).statusCode());
+                assertEquals(400, fixture.send(path, "PUT", payload.toString()).statusCode());
             }
         }
     }
@@ -527,9 +514,7 @@ class V2ControlServerTest {
                     {"scopeMode":"selection","storageMethod":"mixed","bulkStacks":27}
                     """).getAsJsonObject();
             payload.add("categoryOptions", options);
-            assertEquals(401, fixture.send("/v1/category-zones", "POST",
-                    payload.toString(), false).statusCode());
-            var created = fixture.send("/v1/category-zones", "POST", payload.toString(), true);
+            var created = fixture.send("/v1/category-zones", "POST", payload.toString());
             assertEquals(201, created.statusCode());
             var response = object(created);
             var zone = response.getAsJsonArray("categoryZones").get(0).getAsJsonObject();
@@ -539,7 +524,7 @@ class V2ControlServerTest {
             for (int stacks : List.of(0, 54)) {
                 options.addProperty("bulkStacks", stacks);
                 payload.add("revision", response.get("revision"));
-                var updated = fixture.send(path, "PUT", payload.toString(), true);
+                var updated = fixture.send(path, "PUT", payload.toString());
                 assertEquals(200, updated.statusCode());
                 response = object(updated);
                 zone = response.getAsJsonArray("categoryZones").get(0).getAsJsonObject();
@@ -563,7 +548,7 @@ class V2ControlServerTest {
                     (independent ? local : options)
                             .add("bulkStacks", JsonParser.parseString(invalid));
                     assertEquals(400, fixture.send(path, "PUT",
-                            payload.toString(), true).statusCode());
+                            payload.toString()).statusCode());
                 }
             }
         }
@@ -591,7 +576,7 @@ class V2ControlServerTest {
             var input = payload.getAsJsonArray("bindings").get(0).getAsJsonObject();
             input.addProperty("optionsEnabled", true);
             input.add("categoryOptions", local);
-            var created = fixture.send("/v1/category-zones", "POST", payload.toString(), true);
+            var created = fixture.send("/v1/category-zones", "POST", payload.toString());
             assertEquals(201, created.statusCode());
             var response = object(created);
             var zone = response.getAsJsonArray("categoryZones").get(0).getAsJsonObject();
@@ -603,7 +588,7 @@ class V2ControlServerTest {
             for (boolean enabled : List.of(false, true)) {
                 input.addProperty("optionsEnabled", enabled);
                 payload.add("revision", response.get("revision"));
-                var updated = fixture.send(path, "PUT", payload.toString(), true);
+                var updated = fixture.send(path, "PUT", payload.toString());
                 assertEquals(200, updated.statusCode());
                 response = object(updated);
                 zone = response.getAsJsonArray("categoryZones").get(0).getAsJsonObject();
@@ -635,7 +620,7 @@ class V2ControlServerTest {
             }
             local.addProperty("specifyStanding", false);
             payload.add("revision", response.get("revision"));
-            var disabled = fixture.send(path, "PUT", payload.toString(), true);
+            var disabled = fixture.send(path, "PUT", payload.toString());
             assertEquals(200, disabled.statusCode());
             response = object(disabled);
             binding = response.getAsJsonArray("categoryZones").get(0).getAsJsonObject()
@@ -645,13 +630,12 @@ class V2ControlServerTest {
             assertEquals(4, binding.getAsJsonObject("standingPlan").getAsJsonArray("points")
                     .get(0).getAsJsonObject().getAsJsonObject("position").get("x").getAsInt());
             payload.add("revision", response.get("revision"));
-            assertEquals(401, fixture.send(path, "PUT", payload.toString(), false).statusCode());
             local.addProperty("specifyStanding", true);
             for (String point : List.of("null", "{}", "{\"x\":0.5,\"y\":64,\"z\":0}",
                     "{\"x\":2147483648,\"y\":64,\"z\":0}",
                     "{\"x\":0,\"y\":2147483647,\"z\":0}")) {
                 local.add("standingPosition", JsonParser.parseString(point));
-                assertEquals(400, fixture.send(path, "PUT", payload.toString(), true).statusCode());
+                assertEquals(400, fixture.send(path, "PUT", payload.toString()).statusCode());
             }
         }
     }
@@ -662,7 +646,7 @@ class V2ControlServerTest {
             JsonObject payload = JsonParser.parseString(categoryZone("Named")).getAsJsonObject();
             var binding = payload.getAsJsonArray("bindings").get(0).getAsJsonObject();
             binding.addProperty("name", "石材");
-            var created = fixture.send("/v1/category-zones", "POST", payload.toString(), true);
+            var created = fixture.send("/v1/category-zones", "POST", payload.toString());
             assertEquals(201, created.statusCode());
             var response = object(created);
             var zone = response.getAsJsonArray("categoryZones").get(0).getAsJsonObject();
@@ -672,7 +656,7 @@ class V2ControlServerTest {
 
             binding.addProperty("name", "A1");
             payload.add("revision", response.get("revision"));
-            var updated = fixture.send(path, "PUT", payload.toString(), true);
+            var updated = fixture.send(path, "PUT", payload.toString());
             assertEquals(200, updated.statusCode());
             response = object(updated);
             zone = response.getAsJsonArray("categoryZones").get(0).getAsJsonObject();
@@ -681,12 +665,12 @@ class V2ControlServerTest {
 
             binding.remove("name");
             payload.add("revision", response.get("revision"));
-            var legacy = fixture.send(path, "PUT", payload.toString(), true);
+            var legacy = fixture.send(path, "PUT", payload.toString());
             assertEquals(200, legacy.statusCode());
             zone = object(legacy).getAsJsonArray("categoryZones").get(0).getAsJsonObject();
             assertEquals("A1", zone.getAsJsonArray("bindings").get(0).getAsJsonObject()
                     .get("name").getAsString());
-            var reloaded = fixture.send(path, "GET", null, true);
+            var reloaded = fixture.send(path, "GET", null);
             assertEquals(200, reloaded.statusCode());
             assertEquals("A1", object(reloaded).getAsJsonArray("bindings").get(0).getAsJsonObject()
                     .get("name").getAsString());
@@ -694,58 +678,55 @@ class V2ControlServerTest {
     }
 
     @Test
-    void servesTheCoordinateTemplateAssetsAndKeepsItsDataAuthenticated() throws Exception {
+    void servesTheCoordinateTemplateAssetsAndItsCoordinateResources() throws Exception {
         try (var fixture = fixture()) {
-            var page = fixture.send("/coordinates.html", "GET", null, false);
+            var page = fixture.send("/coordinates.html", "GET", null);
             assertEquals(200, page.statusCode());
             assertTrue(page.body().contains("class=\"coordinate-shell\""));
             assertTrue(page.body().contains("src=\"/coordinate-editor.js\""));
             for (String path : List.of("/coordinate-editor.js", "/coordinate-editor-model.js")) {
-                var asset = fixture.send(path, "GET", null, false);
+                var asset = fixture.send(path, "GET", null);
                 assertEquals(200, asset.statusCode());
                 assertEquals("text/javascript; charset=utf-8",
                         asset.headers().firstValue("Content-Type").orElse(""));
             }
-            var style = fixture.send("/coordinate-editor.css", "GET", null, false);
+            var style = fixture.send("/coordinate-editor.css", "GET", null);
             assertEquals(200, style.statusCode());
             assertEquals("text/css; charset=utf-8",
                     style.headers().firstValue("Content-Type").orElse(""));
-            assertEquals(401,
-                    fixture.send("/v1/coordinate-resources", "GET", null, false).statusCode());
+            assertEquals(200,
+                    fixture.send("/v1/coordinate-resources", "GET", null).statusCode());
         }
     }
 
     @Test
-    void protectsTheCoordinateDirectoryAndFolderWritesWithBearerAuthentication() throws Exception {
+    void readsTheCoordinateDirectoryAndRejectsStaleFolderWrites() throws Exception {
         try (var fixture = fixture()) {
             String path = "/v1/coordinate-resources";
-            assertEquals(401, fixture.send(path, "GET", null, false).statusCode());
-            String revision = object(fixture.send(path, "GET", null, true))
+            String revision = object(fixture.send(path, "GET", null))
                     .get("revision").getAsString();
             String body = """
                     {"revision":"%s","name":"Collection"}
                     """.formatted(revision);
             String folders = "/v1/coordinate-folders";
-            assertEquals(401, fixture.send(folders, "POST", body, false).statusCode());
-            var created = fixture.send(folders, "POST", body, true);
+            var created = fixture.send(folders, "POST", body);
             assertEquals(201, created.statusCode());
             assertEquals("Collection", object(created).getAsJsonObject("catalog")
                     .getAsJsonArray("folders").get(0).getAsJsonObject().get("name").getAsString());
-            assertEquals(409, fixture.send(folders, "POST", body, true).statusCode());
+            assertEquals(409, fixture.send(folders, "POST", body).statusCode());
         }
     }
 
     @Test
-    void validatesSchematicUploadsAfterAuthentication() throws Exception {
+    void validatesSchematicUploads() throws Exception {
         var store = new ConfigStore(directory.resolve("material-collection.json"));
         store.loadOrReset();
         var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()),
                 List::of);
         try (Fixture fixture = new Fixture(service)) {
             String path = "/v1/schematic-materials";
-            assertEquals(401, fixture.send(path, "POST", "invalid", false).statusCode());
-            assertEquals(405, fixture.send(path, "GET", null, true).statusCode());
-            assertEquals(400, fixture.send(path, "POST", "invalid", true).statusCode());
+            assertEquals(405, fixture.send(path, "GET", null).statusCode());
+            assertEquals(400, fixture.send(path, "POST", "invalid").statusCode());
         }
     }
 
@@ -769,7 +750,7 @@ class V2ControlServerTest {
                                 "collectShulkerBoxes", "false", "collectMinecarts", "true"))),
                 "cleanupPolicy", Map.of("destinationRef", target, "resumeMode", "CONTINUE")));
         try (Fixture fixture = new Fixture(new V2ControlServiceImpl(store, runs, List::of))) {
-            var response = fixture.send("/v1/tasks", "POST", body, true);
+            var response = fixture.send("/v1/tasks", "POST", body);
             assertEquals(201, response.statusCode());
             var task = store.read().config().tasks().getFirst();
             assertEquals(requirements, task.steps().getFirst().parameters().get("materials"));
@@ -786,56 +767,52 @@ class V2ControlServerTest {
                             .parameters());
             assertEquals(target, task.cleanupPolicy().destinationRef());
             assertEquals(400, fixture.send("/v1/tasks", "POST",
-                    body.replace("Glass delivery", "Invalid delivery").replace(":65", ":-65"),
-                    true).statusCode());
+                    body.replace("Glass delivery", "Invalid delivery").replace(":65", ":-65")).statusCode());
             assertEquals(400, fixture.send("/v1/tasks", "POST", body
                     .replace("Glass delivery", "Conflicting water options")
-                    .replace("\"skipWaterBuckets\":\"false\"", "\"skipWaterBuckets\":\"true\""),
-                    true).statusCode());
+                    .replace("\"skipWaterBuckets\":\"false\"", "\"skipWaterBuckets\":\"true\"")).statusCode());
             assertEquals(400, fixture.send("/v1/tasks", "POST", body
                     .replace("Glass delivery", "Invalid packing option")
                     .replace("\"singleMaterialBoxes\":\"true\"",
-                            "\"singleMaterialBoxes\":\"invalid\""), true).statusCode());
+                            "\"singleMaterialBoxes\":\"invalid\"")).statusCode());
             for (String option : List.of("collectShulkerBoxes", "collectMinecarts")) {
                 String value = task.steps().getFirst().parameters().get(option);
                 assertEquals(400, fixture.send("/v1/tasks", "POST", body
                         .replace("Glass delivery", "Invalid material option")
                         .replace("\"" + option + "\":\"" + value + "\"",
-                                "\"" + option + "\":\"invalid\""), true).statusCode());
+                                "\"" + option + "\":\"invalid\"")).statusCode());
             }
-            var status = object(fixture.send("/v1/status", "GET", null, true));
+            var status = object(fixture.send("/v1/status", "GET", null));
             assertEquals("IDLE", status.get("state").getAsString());
         }
     }
 
     @Test
-    void servesTheNormalConsoleAndRequiresAuthenticationForInvalidConfigurationDetails()
+    void servesTheNormalConsoleAndReportsInvalidConfigurationDetails()
             throws Exception {
         Path config = directory.resolve("stowling.json");
         Files.writeString(config, """
                 {"schemaVersion":6,"pickupRegions":[]}
                 """);
         var issues = StartupConfiguration.load(directory).issues();
-        Path token = directory.resolve("stowling-api.token");
-        Files.writeString(token, TOKEN);
 
-        var server = V2ControlServer.recoveryWithTokenFile(issues, token, 0);
+        var server = V2ControlServer.recovery(issues, 0);
         try (Fixture fixture = new Fixture(server)) {
+            assertTrue(Files.notExists(directory.resolve("stowling-api.token")));
             for (String path : List.of("/", "/index.html", "/tasks.html")) {
-                var page = fixture.send(path, "GET", null, false);
+                var page = fixture.send(path, "GET", null);
                 assertEquals(200, page.statusCode());
                 assertTrue(page.body().contains("id=\"app-nav\""));
                 assertTrue(!page.body().contains(config.toString()));
             }
-            assertEquals(401, fixture.send("/v1/status", "GET", null, false).statusCode());
-            var response = fixture.send("/v1/status", "GET", null, true);
+            var response = fixture.send("/v1/status", "GET", null);
             assertEquals(200, response.statusCode());
             var status = object(response);
             assertEquals("CONFIG_INVALID", status.get("state").getAsString());
             var issue = status.getAsJsonArray("configurationIssues").get(0).getAsJsonObject();
             assertEquals(config.toString(), issue.get("file").getAsString());
             assertTrue(issue.get("detail").getAsString().contains("schemaVersion 6"));
-            assertEquals(503, fixture.send("/v1/tasks", "POST", "{}", true).statusCode());
+            assertEquals(503, fixture.send("/v1/tasks", "POST", "{}").statusCode());
         }
     }
 
@@ -862,10 +839,10 @@ class V2ControlServerTest {
         var service = new V2ControlServiceImpl(
                 configuration.configs(), new TaskRunManager(new FailedNavigation()), List::of);
         try (Fixture fixture = new Fixture(service)) {
-            var status = object(fixture.send("/v1/status", "GET", null, true));
+            var status = object(fixture.send("/v1/status", "GET", null));
             assertEquals("IDLE", status.get("state").getAsString());
             assertTrue(status.get("configurationNotice").getAsString().contains("已载入"));
-            var response = fixture.send("/v1/category-zones", "GET", null, true);
+            var response = fixture.send("/v1/category-zones", "GET", null);
             assertEquals(200, response.statusCode());
             var zones = object(response).getAsJsonArray("categoryZones");
             assertEquals(2, zones.get(0).getAsJsonObject().getAsJsonArray("bindings").size());
@@ -907,9 +884,7 @@ class V2ControlServerTest {
                 """.formatted(point.id(), region.id(), zone.id(), point.id(), point.id(), point.id(),
                         robotRegion.id());
         try (Fixture fixture = new Fixture(service)) {
-            assertEquals(401, fixture.send("/v1/auto-classify-tasks", "POST", body, false)
-                    .statusCode());
-            var response = fixture.send("/v1/auto-classify-tasks", "POST", body, true);
+            var response = fixture.send("/v1/auto-classify-tasks", "POST", body);
             assertEquals(201, response.statusCode());
             var item = object(response).getAsJsonObject("item");
             assertFalse(item.get("enabled").getAsBoolean());
@@ -927,13 +902,13 @@ class V2ControlServerTest {
             assertFalse(item.get("robotWarehouseMixedBoxes").getAsBoolean());
             assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
                     body.replace("\"robotWarehouseMixedBoxes\":false",
-                            "\"robotWarehouseMixedBoxes\":\"false\""), true).statusCode());
+                            "\"robotWarehouseMixedBoxes\":\"false\"")).statusCode());
             var remainders = item.getAsJsonObject("remainderPolicy");
             assertFalse(remainders.has("robotWarehouseFirstEnabled"));
             assertTrue(remainders.get("overflowPackingEnabled").getAsBoolean());
             assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
                     body.replace("\"overflowPackingEnabled\":true",
-                            "\"overflowPackingEnabled\":\"true\""), true).statusCode());
+                            "\"overflowPackingEnabled\":\"true\"")).statusCode());
             assertTrue(remainders.get("unclassifiableEnabled").getAsBoolean());
             assertEquals("coordinate:" + point.id(),
                     remainders.get("overflowDestinationRef").getAsString());
@@ -942,24 +917,24 @@ class V2ControlServerTest {
                             .loadOrReset().config().autoClassifyTasks().getFirst().remainderPolicy()));
             assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
                     body.replace("\"unclassifiableEnabled\":true",
-                            "\"unclassifiableEnabled\":\"true\""), true).statusCode());
+                            "\"unclassifiableEnabled\":\"true\"")).statusCode());
             assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
                     body.replace("\"unclassifiableDestinationRef\":\"coordinate:" + point.id(),
-                            "\"unclassifiableDestinationRef\":\"region:" + region.id()), true)
+                            "\"unclassifiableDestinationRef\":\"region:" + region.id()))
                     .statusCode());
             assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
-                    body.replace("\"cacheLimit\":9", "\"cacheLimit\":1.5"), true).statusCode());
+                    body.replace("\"cacheLimit\":9", "\"cacheLimit\":1.5")).statusCode());
             assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
-                    body.replace("\"retainInCache\":true", "\"retainInCache\":\"true\""), true)
+                    body.replace("\"retainInCache\":true", "\"retainInCache\":\"true\""))
                     .statusCode());
             assertEquals(65, new ConfigStore(directory.resolve("layout-recognition.json"))
                     .loadOrReset().config().autoClassifyTasks().getFirst()
                     .cachePolicy().thresholdPercent());
             assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
-                    body.replace("\"thresholdPercent\":65", "\"thresholdPercent\":101"), true)
+                    body.replace("\"thresholdPercent\":65", "\"thresholdPercent\":101"))
                     .statusCode());
             assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
-                    body.replace("\"enabled\":true", "\"enabled\":\"true\""), true).statusCode());
+                    body.replace("\"enabled\":true", "\"enabled\":\"true\"")).statusCode());
             var area = item.getAsJsonArray("classificationAreas").get(0).getAsJsonObject();
             assertEquals("category-zone:" + zone.id(), area.get("categoryZoneRef").getAsString());
             assertFalse(area.has("storagePolicy"));
@@ -973,8 +948,7 @@ class V2ControlServerTest {
             update.getAsJsonObject("remainderPolicy").addProperty("unclassifiableEnabled", false);
             update.getAsJsonObject("remainderPolicy").addProperty("overflowEnabled", false);
             String path = "/v1/auto-classify-tasks/" + item.get("id").getAsString();
-            assertEquals(401, fixture.send(path, "PUT", update.toString(), false).statusCode());
-            var updated = fixture.send(path, "PUT", update.toString(), true);
+            var updated = fixture.send(path, "PUT", update.toString());
             assertEquals(200, updated.statusCode());
             assertEquals(update.getAsJsonObject("remainderPolicy"),
                     object(updated).getAsJsonObject("item").getAsJsonObject("remainderPolicy"));
@@ -986,7 +960,7 @@ class V2ControlServerTest {
             update.add("revision", object(updated).get("revision"));
             update.getAsJsonObject("remainderPolicy").addProperty("overflowEnabled", true);
             update.getAsJsonObject("remainderPolicy").addProperty("overflowPackingEnabled", false);
-            assertEquals(200, fixture.send(path, "PUT", update.toString(), true).statusCode());
+            assertEquals(200, fixture.send(path, "PUT", update.toString()).statusCode());
             var packingOff = new ConfigStore(directory.resolve("layout-recognition.json"))
                     .read().config().autoClassifyTasks().getFirst().remainderPolicy();
             assertTrue(packingOff.overflowEnabled());
@@ -995,7 +969,7 @@ class V2ControlServerTest {
     }
 
     @Test
-    void autoEatSavingAndListeningUseSeparateAuthenticatedRoutes() throws Exception {
+    void autoEatSavingAndListeningUseSeparateRoutes() throws Exception {
         var store = new ConfigStore(directory.resolve("auto-eat-listening.json"));
         var revision = store.loadOrReset().revision();
         var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()),
@@ -1005,29 +979,28 @@ class V2ControlServerTest {
                 "foodLevelThreshold":18,"intervalSeconds":2}
                 """.formatted(revision);
         try (Fixture fixture = new Fixture(service)) {
-            var created = fixture.send("/v1/auto-eat-tasks", "POST", body, true);
+            var created = fixture.send("/v1/auto-eat-tasks", "POST", body);
             assertEquals(201, created.statusCode());
             var saved = object(created);
             String path = "/v1/auto-eat-tasks/" + saved.get("taskId").getAsString();
             String savedRevision = saved.get("revision").getAsString();
             String start = new Gson().toJson(Map.of("revision", savedRevision));
-            assertEquals(401, fixture.send(path + "/start", "POST", start, false).statusCode());
-            assertEquals(405, fixture.send(path + "/start", "GET", null, true).statusCode());
+            assertEquals(405, fixture.send(path + "/start", "GET", null).statusCode());
             assertTrue(service.taskRuns().triggers().isEmpty());
 
-            var started = fixture.send(path + "/start", "POST", start, true);
+            var started = fixture.send(path + "/start", "POST", start);
             assertEquals(200, started.statusCode());
             assertEquals(1, service.taskRuns().triggers().size());
-            assertEquals(409, fixture.send(path + "/stop", "POST", start, true).statusCode());
+            assertEquals(409, fixture.send(path + "/stop", "POST", start).statusCode());
             String newRevision = object(started).get("revision").getAsString();
             String stop = new Gson().toJson(Map.of("revision", newRevision));
-            assertEquals(200, fixture.send(path + "/stop", "POST", stop, true).statusCode());
+            assertEquals(200, fixture.send(path + "/stop", "POST", stop).statusCode());
             assertTrue(service.taskRuns().triggers().isEmpty());
         }
     }
 
     @Test
-    void detailedDiagnosticsRequireAuthenticationAndValidateTheirReadCursor() throws Exception {
+    void detailedDiagnosticsValidateTheirReadCursor() throws Exception {
         ConfigStore store = new ConfigStore(directory.resolve("diagnostics.json"));
         store.loadOrReset();
         TaskRunManager runs = new TaskRunManager(new FailedNavigation());
@@ -1037,35 +1010,31 @@ class V2ControlServerTest {
         runs.diagnostics().append(owner, "TASK", "2.2", "DEPOSIT", "RESYNC", "reopen",
                 "target=1,2,3", 1300, false);
         try (Fixture fixture = new Fixture(new V2ControlServiceImpl(store, runs, List::of))) {
-            assertEquals(401, fixture.send("/v1/task-diagnostics", "GET", null, false).statusCode());
-            assertEquals(401, fixture.send("/v1/task-diagnostics/since/0", "GET", null, false)
-                    .statusCode());
-            var full = object(fixture.send("/v1/task-diagnostics", "GET", null, true));
+            var full = object(fixture.send("/v1/task-diagnostics", "GET", null));
             assertEquals(2, full.getAsJsonArray("events").size());
-            var next = object(fixture.send("/v1/task-diagnostics/since/1", "GET", null, true));
+            var next = object(fixture.send("/v1/task-diagnostics/since/1", "GET", null));
             assertEquals(1, next.getAsJsonArray("events").size());
             assertEquals("RESYNC", next.getAsJsonArray("events").get(0).getAsJsonObject()
                     .get("kind").getAsString());
             runs.diagnostics().append(UUID.randomUUID(), "TASK", "1", "MOVE", "STATE", "run",
                     "other-execution", 0, false);
             String runPath = "/v1/task-diagnostics/run/" + owner;
-            assertEquals(401, fixture.send(runPath, "GET", null, false).statusCode());
-            var selected = object(fixture.send(runPath, "GET", null, true));
+            var selected = object(fixture.send(runPath, "GET", null));
             assertEquals(2, selected.getAsJsonArray("events").size());
             assertEquals(owner.toString(), selected.getAsJsonArray("events").get(0)
                     .getAsJsonObject().get("runId").getAsString());
-            assertEquals(400, fixture.send("/v1/task-diagnostics/run/invalid", "GET", null, true)
+            assertEquals(400, fixture.send("/v1/task-diagnostics/run/invalid", "GET", null)
                     .statusCode());
-            assertEquals(405, fixture.send(runPath, "POST", "{}", true).statusCode());
-            assertEquals(400, fixture.send("/v1/task-diagnostics/since/-1", "GET", null, true)
+            assertEquals(405, fixture.send(runPath, "POST", "{}").statusCode());
+            assertEquals(400, fixture.send("/v1/task-diagnostics/since/-1", "GET", null)
                     .statusCode());
-            assertEquals(405, fixture.send("/v1/task-diagnostics", "POST", "{}", true)
+            assertEquals(405, fixture.send("/v1/task-diagnostics", "POST", "{}")
                     .statusCode());
         }
     }
 
     @Test
-    void runConfigurationExportRequiresAuthenticationAndIncludesVersionAndCoordinateSnapshots()
+    void runConfigurationExportIncludesVersionAndCoordinateSnapshots()
             throws Exception {
         ConfigStore store = new ConfigStore(directory.resolve("export.json"));
         store.loadOrReset();
@@ -1081,8 +1050,7 @@ class V2ControlServerTest {
                 List.of(point), List.of(task)), null);
         try (Fixture fixture = new Fixture(new V2ControlServiceImpl(store, runs, List::of))) {
             String path = "/v1/task-diagnostics/run/" + run.runId();
-            assertEquals(401, fixture.send(path, "GET", null, false).statusCode());
-            var response = object(fixture.send(path, "GET", null, true));
+            var response = object(fixture.send(path, "GET", null));
             var context = response.getAsJsonObject("context");
             assertEquals("0.1.0-alpha.302", context.getAsJsonObject("versions")
                     .get("stowling").getAsString());
@@ -1093,11 +1061,11 @@ class V2ControlServerTest {
             assertEquals(run.runId().toString(), context.getAsJsonObject("run")
                     .get("runId").getAsString());
             String otherPath = "/v1/task-diagnostics/run/" + UUID.randomUUID();
-            assertFalse(object(fixture.send(otherPath, "GET", null, true)).has("context"));
+            assertFalse(object(fixture.send(otherPath, "GET", null)).has("context"));
         }
     }
     @Test
-    void backpackAllocationRequiresAuthenticationAndRejectsStaleOrRunningChanges()
+    void backpackAllocationRejectsStaleOrRunningChanges()
             throws Exception {
         ConfigStore store = new ConfigStore(directory.resolve("backpack.json"));
         store.loadOrReset();
@@ -1138,24 +1106,20 @@ class V2ControlServerTest {
         runs.tick();
         try (Fixture fixture = new Fixture(new V2ControlServiceImpl(store, runs, List::of))) {
             for (String asset : List.of("/backpack.html", "/backpack.js", "/backpack-model.js")) {
-                assertEquals(200, fixture.send(asset, "GET", null, false).statusCode());
+                assertEquals(200, fixture.send(asset, "GET", null).statusCode());
             }
-            assertEquals(401, fixture.send("/v1/player-inventory", "GET", null, false).statusCode());
             String iconPath = "/v1/player-inventory/icons/minecraft:stone";
-            assertEquals(401, fixture.send(iconPath, "GET", null, false).statusCode());
-            assertEquals(405, fixture.send(iconPath, "PUT", null, true).statusCode());
-            HttpResponse<String> icon = fixture.send(iconPath, "GET", null, true);
+            assertEquals(405, fixture.send(iconPath, "PUT", null).statusCode());
+            HttpResponse<String> icon = fixture.send(iconPath, "GET", null);
             assertEquals(200, icon.statusCode());
             assertEquals("\"data:image/png;base64,c3RvbmU=\"", icon.body());
-            JsonObject view = object(fixture.send("/v1/player-inventory", "GET", null, true));
+            JsonObject view = object(fixture.send("/v1/player-inventory", "GET", null));
             JsonObject allocation = new JsonObject();
             allocation.addProperty("revision", view.get("revision").getAsString());
             allocation.addProperty("slotIndex", 0);
             allocation.addProperty("locked", true);
-            assertEquals(401, fixture.send("/v1/player-inventory", "PUT",
-                    allocation.toString(), false).statusCode());
             HttpResponse<String> saved = fixture.send("/v1/player-inventory", "PUT",
-                    allocation.toString(), true);
+                    allocation.toString());
             assertEquals(200, saved.statusCode());
             assertEquals(36, object(saved).getAsJsonArray("slots").size());
             assertEquals(0, object(saved).getAsJsonArray("lockedSlots").get(0).getAsInt());
@@ -1163,20 +1127,20 @@ class V2ControlServerTest {
             assertEquals(64, item.get("protectedCount").getAsInt());
             assertEquals(0, item.get("classificationCount").getAsInt());
             assertEquals(409, fixture.send("/v1/player-inventory", "PUT",
-                    allocation.toString(), true).statusCode());
+                    allocation.toString()).statusCode());
             allocation.addProperty("revision", object(saved).get("revision").getAsString());
             allocation.addProperty("slotIndex", -1);
             assertEquals(400, fixture.send("/v1/player-inventory", "PUT",
-                    allocation.toString(), true).statusCode());
+                    allocation.toString()).statusCode());
             allocation.addProperty("slotIndex", 0);
             allocation.addProperty("locked", "true");
             assertEquals(400, fixture.send("/v1/player-inventory", "PUT",
-                    allocation.toString(), true).statusCode());
+                    allocation.toString()).statusCode());
             allocation.addProperty("locked", false);
             runs.start(new TaskDefinition(UUID.randomUUID(), "Busy", List.of(TaskStep.action(
                     UUID.randomUUID(), "SYNC_PLAYER_INVENTORY", Map.of()))), List.of());
             assertEquals(409, fixture.send("/v1/player-inventory", "PUT",
-                    allocation.toString(), true).statusCode());
+                    allocation.toString()).statusCode());
         }
     }
 
@@ -1194,10 +1158,8 @@ class V2ControlServerTest {
                     "secondX":11,"secondY":-36,"secondZ":51,
                     "direction":"Z_POSITIVE","step":2}}
                     """).getAsJsonObject();
-            assertEquals(401, fixture.send("/v1/category-zones", "POST",
-                    payload.toString(), false).statusCode());
             HttpResponse<String> created = fixture.send("/v1/category-zones", "POST",
-                    payload.toString(), true);
+                    payload.toString());
             assertEquals(201, created.statusCode());
             JsonArray bindings = object(created).getAsJsonArray("categoryZones")
                     .get(0).getAsJsonObject().getAsJsonArray("bindings");
@@ -1211,7 +1173,7 @@ class V2ControlServerTest {
             payload.getAsJsonArray("bindings").get(0).getAsJsonObject()
                     .addProperty("wholeStorage", "true");
             assertEquals(400, fixture.send("/v1/category-zones", "POST",
-                    payload.toString(), true).statusCode());
+                    payload.toString()).statusCode());
         }
     }
 
@@ -1225,11 +1187,9 @@ class V2ControlServerTest {
                     """).getAsJsonObject();
             payload.getAsJsonArray("bindings").get(0).getAsJsonObject()
                     .add("storagePolicy", policy);
-            assertEquals(401, fixture.send("/v1/category-zones", "POST",
-                    payload.toString(), false).statusCode());
             assertEquals(201, fixture.send("/v1/category-zones", "POST",
-                    payload.toString(), true).statusCode());
-            JsonObject saved = object(fixture.send("/v1/category-zones", "GET", null, true))
+                    payload.toString()).statusCode());
+            JsonObject saved = object(fixture.send("/v1/category-zones", "GET", null))
                     .getAsJsonArray("categoryZones").get(0).getAsJsonObject()
                     .getAsJsonArray("bindings").get(0).getAsJsonObject()
                     .getAsJsonObject("storagePolicy");
@@ -1259,7 +1219,7 @@ class V2ControlServerTest {
                             {"mode":"MIXED","loosePercent":50,"allowPartialBoxes":true,
                             "refillLoose":true,"refillLooseFullBoxes":true,"looseSlots":27}
                             """));
-            var zoneResp = fixture.send("/v1/category-zones", "POST", zonePayload.toString(), true);
+            var zoneResp = fixture.send("/v1/category-zones", "POST", zonePayload.toString());
             assertEquals(201, zoneResp.statusCode());
             JsonObject savedZone = object(zoneResp).getAsJsonArray("categoryZones")
                     .get(0).getAsJsonObject();
@@ -1272,7 +1232,7 @@ class V2ControlServerTest {
             var regionResp = fixture.send("/v1/regions", "POST", """
                     {"name":"Cache","firstX":0,"firstY":64,"firstZ":0,
                     "secondX":1,"secondY":64,"secondZ":1}
-                    """, true);
+                    """);
             assertEquals(201, regionResp.statusCode());
             String regionId = object(regionResp).getAsJsonArray("regions").get(0)
                     .getAsJsonObject().get("id").getAsString();
@@ -1283,7 +1243,7 @@ class V2ControlServerTest {
                     "classificationAreas":[{"categoryZoneRef":"category-zone:%s"}],
                     "collectionPriority":"NORMAL"}
                     """.formatted(regionId, zoneId);
-            var taskResp = fixture.send("/v1/auto-classify-tasks", "POST", classifyBody, true);
+            var taskResp = fixture.send("/v1/auto-classify-tasks", "POST", classifyBody);
             assertEquals(201, taskResp.statusCode());
             assertFalse(object(taskResp).getAsJsonObject("item")
                     .has("mixedLooseRefillEnabled"));
@@ -1294,49 +1254,44 @@ class V2ControlServerTest {
                     "collectionPriority":"NORMAL",
                     "mixedLooseRefillEnabled":true}
                     """.formatted(regionId, zoneId);
-            assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST", retiredBody, true)
+            assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST", retiredBody)
                     .statusCode());
 
             assertFalse(object(taskResp).getAsJsonObject("item").has("unifiedOverflowRoutingEnabled"));
             assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",
-                    retiredBody.replace("mixedLooseRefillEnabled", "unifiedOverflowRoutingEnabled"),
-                    true).statusCode());
+                    retiredBody.replace("mixedLooseRefillEnabled", "unifiedOverflowRoutingEnabled")).statusCode());
 
-            assertEquals(401, fixture.send("/v1/task-anomalies", "GET", null, false).statusCode());
-            assertEquals(405, fixture.send("/v1/task-anomalies", "POST", "{}", true).statusCode());
-            var emptyList = fixture.send("/v1/task-anomalies", "GET", null, true);
+            assertEquals(405, fixture.send("/v1/task-anomalies", "POST", "{}").statusCode());
+            var emptyList = fixture.send("/v1/task-anomalies", "GET", null);
             assertEquals(200, emptyList.statusCode());
             assertEquals(0, object(emptyList).getAsJsonArray("items").size());
-            assertEquals(200, fixture.send("/v1/task-anomalies", "DELETE", null, true).statusCode());
+            assertEquals(200, fixture.send("/v1/task-anomalies", "DELETE", null).statusCode());
             assertEquals(200, fixture.send("/v1/task-anomalies/" + UUID.randomUUID(),
-                    "DELETE", null, true).statusCode());
+                    "DELETE", null).statusCode());
         }
     }
 
     @Test
-    void warehouseInventoryRequiresAuthenticationAndServesItsBrowserAssets() throws Exception {
+    void servesWarehouseInventoryAndItsBrowserAssets() throws Exception {
         try (Fixture fixture = fixture()) {
-            assertEquals(401, fixture.send(
-                    "/v1/warehouse-inventory", "GET", null, false).statusCode());
             assertEquals(200, fixture.send(
-                    "/v1/warehouse-inventory", "GET", null, true).statusCode());
+                    "/v1/warehouse-inventory", "GET", null).statusCode());
             assertEquals(405, fixture.send(
-                    "/v1/warehouse-inventory", "POST", "{}", true).statusCode());
+                    "/v1/warehouse-inventory", "POST", "{}").statusCode());
             for (String asset : List.of("/storage.html", "/storage.js", "/warehouse-model.js")) {
-                assertEquals(200, fixture.send(asset, "GET", null, false).statusCode());
+                assertEquals(200, fixture.send(asset, "GET", null).statusCode());
             }
         }
     }
-
-    private static final String TOKEN = "test-token-that-is-long-enough-for-file";
 
     @TempDir
     Path directory;
 
     @Test
-    void enforcesAuthenticationSecurityHeadersAndAllowedMethods() throws Exception {
+    void appliesSecurityHeadersAndEnforcesAllowedMethods() throws Exception {
         try (Fixture fixture = fixture()) {
-            HttpResponse<String> page = fixture.send("/", "GET", null, false);
+            assertTrue(Files.notExists(directory.resolve("stowling-api.token")));
+            HttpResponse<String> page = fixture.send("/", "GET", null);
             assertEquals(200, page.statusCode());
             assertTrue(page.headers()
                     .firstValue("Content-Security-Policy")
@@ -1351,8 +1306,7 @@ class V2ControlServerTest {
             HttpResponse<String> triggerModel = fixture.send(
                     "/v2-trigger-model.js",
                     "GET",
-                    null,
-                    false
+                    null
             );
             assertEquals(200, triggerModel.statusCode());
             assertTrue(triggerModel.body().contains(
@@ -1366,55 +1320,26 @@ class V2ControlServerTest {
                 HttpResponse<String> asset = fixture.send(
                         path,
                         "GET",
-                        null,
-                        false
+                        null
                 );
                 assertEquals(200, asset.statusCode(), path);
             }
             HttpResponse<String> autoClassify = fixture.send(
                     "/v1/auto-classify-tasks",
                     "GET",
-                    null,
-                    true
+                    null
             );
             assertEquals(200, autoClassify.statusCode());
             assertTrue(autoClassify.body().contains("\"items\""));
 
-            HttpResponse<String> unauthorized = fixture.send(
-                    "/v1/status",
-                    "GET",
-                    null,
-                    false
-            );
-            assertEquals(401, unauthorized.statusCode());
-            assertEquals(
-                    "Bearer",
-                    unauthorized.headers()
-                            .firstValue("WWW-Authenticate")
-                            .orElse("")
-            );
-            HttpResponse<String> unauthorizedFolders = fixture.send(
-                    "/v1/task-folders",
-                    "GET",
-                    null,
-                    false
-            );
-            assertEquals(401, unauthorizedFolders.statusCode());
-            HttpResponse<String> unauthorizedAutoClassify = fixture.send(
-                    "/v1/auto-classify-tasks",
-                    "POST",
-                    "{}",
-                    false
-            );
-            assertEquals(401, unauthorizedAutoClassify.statusCode());
-            assertEquals(401, fixture.send("/v1/auto-eat-tasks", "POST", "{}", false).statusCode());
-            assertEquals(200, fixture.send("/v1/auto-eat-tasks", "GET", null, true).statusCode());
+            assertEquals(200, fixture.send("/v1/status", "GET", null).statusCode());
+            assertEquals(200, fixture.send("/v1/task-folders", "GET", null).statusCode());
+            assertEquals(200, fixture.send("/v1/auto-eat-tasks", "GET", null).statusCode());
 
             HttpResponse<String> wrongMethod = fixture.send(
                     "/v1/coordinates",
                     "PATCH",
-                    "",
-                    true
+                    ""
             );
             assertEquals(405, wrongMethod.statusCode());
             assertEquals(
@@ -1436,8 +1361,7 @@ class V2ControlServerTest {
                 HttpResponse<String> response = fixture.send(
                         path,
                         "GET",
-                        null,
-                        true
+                        null
                 );
                 assertEquals(200, response.statusCode(), path);
             }
@@ -1445,8 +1369,7 @@ class V2ControlServerTest {
             HttpResponse<String> tasksPage = fixture.send(
                     "/tasks.html",
                     "GET",
-                    null,
-                    false
+                    null
             );
             assertEquals(200, tasksPage.statusCode());
             assertTrue(tasksPage.body().contains("aria-controls=\"auto-eat-draft-body\""));
@@ -1454,13 +1377,12 @@ class V2ControlServerTest {
                     "<div id=\"auto-eat-draft-body\" class=\"pickup-task-body\" hidden>"
             ));
             assertFalse(tasksPage.body().contains("id=\"auto-eat-dialog\""));
-            assertEquals(200, fixture.send("/auto-eat-ui.js", "GET", null, false).statusCode());
+            assertEquals(200, fixture.send("/auto-eat-ui.js", "GET", null).statusCode());
 
             HttpResponse<String> taskMonitorModel = fixture.send(
                     "/task-monitor-model.js",
                     "GET",
-                    null,
-                    false
+                    null
             );
             assertEquals(200, taskMonitorModel.statusCode());
             assertEquals(
@@ -1473,8 +1395,7 @@ class V2ControlServerTest {
             HttpResponse<String> moveTaskModel = fixture.send(
                     "/move-task-model.js",
                     "GET",
-                    null,
-                    false
+                    null
             );
             assertEquals(200, moveTaskModel.statusCode());
             assertEquals(
@@ -1502,8 +1423,7 @@ class V2ControlServerTest {
                 HttpResponse<String> response = fixture.send(
                         path,
                         "GET",
-                        null,
-                        true
+                        null
                 );
                 assertEquals(404, response.statusCode(), path);
             }
@@ -1516,8 +1436,7 @@ class V2ControlServerTest {
             HttpResponse<String> createdFolder = fixture.send(
                     "/v1/task-folders",
                     "POST",
-                    "{\"name\":\"Farm\"}",
-                    true
+                    "{\"name\":\"Farm\"}"
             );
             assertEquals(201, createdFolder.statusCode());
             JsonObject folder = object(createdFolder)
@@ -1537,8 +1456,7 @@ class V2ControlServerTest {
                             {"name":"Harvest","folderId":"%s","steps":[{
                             "moduleId":"MOVE_TO_COORDINATE",
                             "parameters":{"targetRef":"output:container"}}]}
-                            """.formatted(folderId),
-                    true
+                            """.formatted(folderId)
             );
             assertEquals(201, createdTask.statusCode());
             String createdTaskId = object(createdTask)
@@ -1547,8 +1465,7 @@ class V2ControlServerTest {
             HttpResponse<String> listedTasks = fixture.send(
                     "/v1/tasks",
                     "GET",
-                    null,
-                    true
+                    null
             );
             JsonObject task = object(listedTasks).getAsJsonArray("tasks")
                     .get(0)
@@ -1562,8 +1479,7 @@ class V2ControlServerTest {
                     "PUT",
                     """
                             {"revision":"%s","name":"Fields"}
-                            """.formatted(revision),
-                    true
+                            """.formatted(revision)
             );
             assertEquals(200, renamed.statusCode());
             JsonObject renamedFolder = object(renamed)
@@ -1582,16 +1498,14 @@ class V2ControlServerTest {
                             {"revision":"%s"}
                             """.formatted(object(renamed)
                                     .get("revision")
-                                    .getAsString()),
-                    true
+                                    .getAsString())
             );
             assertEquals(200, deleted.statusCode());
             assertEquals(0, object(deleted).getAsJsonArray("folders").size());
             JsonObject remainingTask = object(fixture.send(
                     "/v1/tasks",
                     "GET",
-                    null,
-                    true
+                    null
             )).getAsJsonArray("tasks").get(0).getAsJsonObject();
             assertTrue(remainingTask.has("folderId"));
             assertTrue(remainingTask.get("folderId").isJsonNull());
@@ -1605,8 +1519,7 @@ class V2ControlServerTest {
             JsonArray modules = object(fixture.send(
                     "/v1/task-modules",
                     "GET",
-                    null,
-                    true
+                    null
             )).getAsJsonArray("modules");
             int active = 0;
             boolean unifiedCollect = false;
@@ -1643,14 +1556,12 @@ class V2ControlServerTest {
             JsonObject first = object(fixture.send(
                     "/v1/coordinates",
                     "POST",
-                    coordinate("Home", 1, 64, 2),
-                    true
+                    coordinate("Home", 1, 64, 2)
             ));
             JsonObject second = object(fixture.send(
                     "/v1/coordinates",
                     "POST",
-                    coordinate("Mine", 40, 70, -8),
-                    true
+                    coordinate("Mine", 40, 70, -8)
             ));
             String firstId = first.getAsJsonArray("coordinates")
                     .get(0)
@@ -1671,8 +1582,7 @@ class V2ControlServerTest {
             HttpResponse<String> taskCreated = fixture.send(
                     "/v1/tasks",
                     "POST",
-                    taskBody,
-                    true
+                    taskBody
             );
             assertEquals(201, taskCreated.statusCode());
             JsonObject taskList = object(taskCreated);
@@ -1686,8 +1596,7 @@ class V2ControlServerTest {
             assertEquals(2, object(fixture.send(
                     "/v1/tasks/" + taskId,
                     "GET",
-                    null,
-                    true
+                    null
             )).getAsJsonArray("steps").size());
 
             HttpResponse<String> stale = fixture.send(
@@ -1695,8 +1604,7 @@ class V2ControlServerTest {
                     "PUT",
                     """
                             {"revision":"stale","name":"Changed","x":2,"y":65,"z":3}
-                            """,
-                    true
+                            """
             );
             assertEquals(409, stale.statusCode());
 
@@ -1704,8 +1612,7 @@ class V2ControlServerTest {
             HttpResponse<String> inUse = fixture.send(
                     "/v1/coordinates/" + firstId,
                     "DELETE",
-                    "{\"revision\":\"" + revision + "\"}",
-                    true
+                    "{\"revision\":\"" + revision + "\"}"
             );
             assertEquals(409, inUse.statusCode());
             JsonArray references = object(inUse)
@@ -1718,8 +1625,7 @@ class V2ControlServerTest {
                     "PUT",
                     """
                             {"revision":"%s","name":"Base","x":3,"y":66,"z":4}
-                            """.formatted(revision),
-                    true
+                            """.formatted(revision)
             );
             assertEquals(200, renamed.statusCode());
             revision = object(renamed).get("revision").getAsString();
@@ -1728,8 +1634,7 @@ class V2ControlServerTest {
                     object(fixture.send(
                             "/v1/tasks/" + taskId,
                             "GET",
-                            null,
-                            true
+                            null
                     )).getAsJsonArray("steps")
                             .get(0)
                             .getAsJsonObject()
@@ -1741,8 +1646,7 @@ class V2ControlServerTest {
             HttpResponse<String> taskDeleted = fixture.send(
                     "/v1/tasks/" + taskId,
                     "DELETE",
-                    "{\"revision\":\"" + revision + "\"}",
-                    true
+                    "{\"revision\":\"" + revision + "\"}"
             );
             assertEquals(200, taskDeleted.statusCode());
             revision = object(taskDeleted).get("revision").getAsString();
@@ -1751,8 +1655,7 @@ class V2ControlServerTest {
                     fixture.send(
                             "/v1/coordinates/" + firstId,
                             "DELETE",
-                            "{\"revision\":\"" + revision + "\"}",
-                            true
+                            "{\"revision\":\"" + revision + "\"}"
                     ).statusCode()
             );
         }
@@ -1764,8 +1667,7 @@ class V2ControlServerTest {
             JsonObject coordinates = object(fixture.send(
                     "/v1/coordinates",
                     "POST",
-                    coordinate("Home", 1, 64, 2),
-                    true
+                    coordinate("Home", 1, 64, 2)
             ));
             String coordinateId = coordinates.getAsJsonArray("coordinates")
                     .get(0)
@@ -1781,8 +1683,7 @@ class V2ControlServerTest {
             JsonObject taskList = object(fixture.send(
                     "/v1/tasks",
                     "POST",
-                    body,
-                    true
+                    body
             ));
             JsonObject task = taskList.getAsJsonArray("tasks")
                     .get(0)
@@ -1793,8 +1694,7 @@ class V2ControlServerTest {
             JsonObject run = object(fixture.send(
                     "/v1/tasks/" + task.get("id").getAsString() + "/runs",
                     "POST",
-                    "{\"priority\":\"URGENT\"}",
-                    true
+                    "{\"priority\":\"URGENT\"}"
             ));
             assertEquals("URGENT", run.get("priority").getAsString());
             assertEquals("RUNNING", run.get("state").getAsString());
@@ -1808,8 +1708,7 @@ class V2ControlServerTest {
             JsonObject coordinates = object(fixture.send(
                     "/v1/coordinates",
                     "POST",
-                    coordinate("Drops", 1, 64, 2),
-                    true
+                    coordinate("Drops", 1, 64, 2)
             ));
             String coordinateId = coordinates.getAsJsonArray("coordinates")
                     .get(0)
@@ -1825,8 +1724,7 @@ class V2ControlServerTest {
             HttpResponse<String> created = fixture.send(
                     "/v1/tasks",
                     "POST",
-                    body,
-                    true
+                    body
             );
             assertEquals(201, created.statusCode());
             String taskId = object(created)
@@ -1845,8 +1743,7 @@ class V2ControlServerTest {
             HttpResponse<String> triggerCreated = fixture.send(
                     "/v1/task-triggers",
                     "POST",
-                    triggerBody,
-                    true
+                    triggerBody
             );
             assertEquals(201, triggerCreated.statusCode());
             JsonObject trigger = object(triggerCreated)
@@ -1860,8 +1757,7 @@ class V2ControlServerTest {
             JsonObject runs = object(fixture.send(
                     "/v1/task-runs",
                     "GET",
-                    null,
-                    true
+                    null
             ));
             JsonObject status = runs.getAsJsonArray("triggers")
                     .get(0)
@@ -1878,8 +1774,7 @@ class V2ControlServerTest {
             JsonObject coordinates = object(fixture.send(
                     "/v1/coordinates",
                     "POST",
-                    coordinate("Cache", 1, 64, 2),
-                    true
+                    coordinate("Cache", 1, 64, 2)
             ));
             String coordinateId = coordinates.getAsJsonArray("coordinates")
                     .get(0)
@@ -1892,8 +1787,7 @@ class V2ControlServerTest {
                     """
                             {"name":"Cache area","firstX":0,"firstY":64,
                             "firstZ":0,"secondX":16,"secondY":72,"secondZ":16}
-                            """,
-                    true
+                            """
             ));
             String regionId = regions.getAsJsonArray("regions")
                     .get(0)
@@ -1907,8 +1801,7 @@ class V2ControlServerTest {
                             {"name":"Sort cache","priority":"NORMAL","steps":[
                             {"moduleId":"MOVE_TO_COORDINATE","parameters":{
                             "coordinateId":"%s"}}]}
-                            """.formatted(coordinateId),
-                    true
+                            """.formatted(coordinateId)
             ));
             String taskId = tasks.getAsJsonArray("tasks")
                     .get(0)
@@ -1924,8 +1817,7 @@ class V2ControlServerTest {
                             "type":"CACHE_UPDATED","targetTaskId":"%s",
                             "priority":"URGENT","intervalTicks":20,
                             "cooldownTicks":100,"cacheRegionId":"%s"}
-                            """.formatted(taskId, regionId),
-                    true
+                            """.formatted(taskId, regionId)
             );
 
             assertEquals(201, created.statusCode());
@@ -1951,8 +1843,7 @@ class V2ControlServerTest {
                                     createdBody.get("revision").getAsString(),
                                     taskId,
                                     regionId
-                            ),
-                    true
+                            )
             );
             assertEquals(200, updated.statusCode());
             JsonObject updatedTrigger = object(updated)
@@ -1975,8 +1866,7 @@ class V2ControlServerTest {
                     """
                             {"name":"Home","x":1,"y":64,"z":2,
                             "dimension":"minecraft:overworld","radius":4}
-                            """,
-                    true
+                            """
             );
             assertEquals(201, created.statusCode());
             JsonObject coordinate = object(created)
@@ -1996,8 +1886,7 @@ class V2ControlServerTest {
                     """
                             {"revision":"%s","name":"Home","x":1,"y":64,"z":2,
                             "dimension":null,"radius":null}
-                            """.formatted(object(created).get("revision").getAsString()),
-                    true
+                            """.formatted(object(created).get("revision").getAsString())
             );
             JsonObject updated = object(disabled)
                     .getAsJsonArray("coordinates")
@@ -2017,8 +1906,7 @@ class V2ControlServerTest {
                     """
                             {"name":"Farm","firstX":0,"firstY":64,"firstZ":0,
                             "secondX":10,"secondY":70,"secondZ":10}
-                            """,
-                    true
+                            """
             );
             assertEquals(201, created.statusCode());
             JsonObject createdList = object(created);
@@ -2035,8 +1923,7 @@ class V2ControlServerTest {
                             {"revision":"%s","name":"Field",
                             "firstX":-5,"firstY":60,"firstZ":-5,
                             "secondX":15,"secondY":72,"secondZ":15}
-                            """.formatted(createdList.get("revision").getAsString()),
-                    true
+                            """.formatted(createdList.get("revision").getAsString())
             );
             assertEquals(200, updated.statusCode());
             JsonObject updatedList = object(updated);
@@ -2058,8 +1945,7 @@ class V2ControlServerTest {
                                     {"revision":"%s"}
                                     """.formatted(
                                             updatedList.get("revision").getAsString()
-                                    ),
-                            true
+                                    )
                     ).statusCode()
             );
         }
@@ -2071,8 +1957,7 @@ class V2ControlServerTest {
             JsonObject created = object(fixture.send(
                     "/v1/coordinates",
                     "POST",
-                    coordinate("Home", 0, 64, 0),
-                    true
+                    coordinate("Home", 0, 64, 0)
             ));
             String id = created.getAsJsonArray("coordinates")
                     .get(0)
@@ -2096,17 +1981,17 @@ class V2ControlServerTest {
 
             assertEquals(
                     400,
-                    fixture.send("/v1/tasks", "POST", unknownModule, true)
+                    fixture.send("/v1/tasks", "POST", unknownModule)
                             .statusCode()
             );
             assertEquals(
                     400,
-                    fixture.send("/v1/tasks", "POST", extraParameter, true)
+                    fixture.send("/v1/tasks", "POST", extraParameter)
                             .statusCode()
             );
             assertEquals(
                     400,
-                    fixture.send("/v1/tasks", "POST", missingCoordinate, true)
+                    fixture.send("/v1/tasks", "POST", missingCoordinate)
                             .statusCode()
             );
         }
@@ -2127,8 +2012,7 @@ class V2ControlServerTest {
                     fixture.send(
                             "/v1/coordinates",
                             "POST",
-                            duplicate,
-                            true
+                            duplicate
                     ).statusCode()
             );
             assertEquals(
@@ -2136,8 +2020,7 @@ class V2ControlServerTest {
                     fixture.send(
                             "/v1/coordinates",
                             "POST",
-                            trailing,
-                            true
+                            trailing
                     ).statusCode()
             );
         }
@@ -2149,8 +2032,7 @@ class V2ControlServerTest {
             HttpResponse<String> created = fixture.send(
                     "/v1/category-zones",
                     "POST",
-                    categoryZone("A"),
-                    true
+                    categoryZone("A")
             );
             assertEquals(201, created.statusCode());
             JsonObject createdBody = object(created);
@@ -2187,8 +2069,7 @@ class V2ControlServerTest {
             HttpResponse<String> rules = fixture.send(
                     "/v1/category-rules",
                     "GET",
-                    null,
-                    true
+                    null
             );
             assertEquals(200, rules.statusCode());
             assertEquals(
@@ -2224,8 +2105,7 @@ class V2ControlServerTest {
                             "storageX":4,"storageY":5,"storageZ":6,
                             "mode":"REPLACE",
                             "itemIds":["minecraft:quartz_block"]}]}]}
-                            """.formatted(revision),
-                    true
+                            """.formatted(revision)
             );
             assertEquals(200, updated.statusCode());
             assertEquals(
@@ -2258,8 +2138,7 @@ class V2ControlServerTest {
                             "firstX":0,"firstY":63,"firstZ":17,
                             "secondX":24,"secondY":65,"secondZ":21,
                             "direction":"X_POSITIVE","step":10}}
-                            """,
-                    true
+                            """
             );
 
             assertEquals(201, response.statusCode());
@@ -2290,8 +2169,7 @@ class V2ControlServerTest {
                             {"name":"Output move","steps":[{
                             "moduleId":"MOVE_TO_COORDINATE",
                             "parameters":{"targetRef":"output:container"}}]}
-                            """,
-                    true
+                            """
             );
             assertEquals(201, created.statusCode());
             String taskId = object(created).getAsJsonArray("tasks")
@@ -2302,22 +2180,19 @@ class V2ControlServerTest {
             JsonObject run = object(fixture.send(
                     "/v1/tasks/" + taskId + "/runs",
                     "POST",
-                    "{}",
-                    true
+                    "{}"
             ));
             String runId = run.get("runId").getAsString();
 
             HttpResponse<String> retry = fixture.send(
                     "/v1/task-runs/" + runId + "/retry-interruption",
                     "POST",
-                    "",
-                    true
+                    ""
             );
             HttpResponse<String> skip = fixture.send(
                     "/v1/task-runs/" + runId + "/skip-interruption",
                     "POST",
-                    "",
-                    true
+                    ""
             );
 
             assertEquals(409, retry.statusCode());
@@ -2330,14 +2205,13 @@ class V2ControlServerTest {
             );
 
             String stopPath = "/v1/task-runs/" + runId + "/force-stop";
-            assertEquals(401, fixture.send(stopPath, "POST", null, false).statusCode());
-            assertEquals(405, fixture.send(stopPath, "GET", null, true).statusCode());
-            assertEquals(400, fixture.send(stopPath, "POST", "{}", true).statusCode());
-            var stop = fixture.send(stopPath, "POST", null, true);
+            assertEquals(405, fixture.send(stopPath, "GET", null).statusCode());
+            assertEquals(400, fixture.send(stopPath, "POST", "{}").statusCode());
+            var stop = fixture.send(stopPath, "POST", null);
             assertEquals(202, stop.statusCode());
             assertTrue(object(stop).get("accepted").getAsBoolean());
             assertEquals(404, fixture.send("/v1/task-runs/" + UUID.randomUUID() + "/force-stop",
-                    "POST", null, true).statusCode());
+                    "POST", null).statusCode());
         }
     }
 
@@ -2349,7 +2223,7 @@ class V2ControlServerTest {
                 new TaskRunManager(new FailedNavigation()),
                 List::of
         );
-        return new Fixture(service);
+        return new Fixture(V2ControlServer.loopback(service, 0));
     }
 
     private static String coordinate(
@@ -2405,11 +2279,7 @@ class V2ControlServerTest {
         private final String base;
 
         private Fixture(V2ControlService service) throws IOException {
-            this(new V2ControlServer(
-                    new InetSocketAddress("127.0.0.1", 0),
-                    service,
-                    TOKEN
-            ));
+            this(new V2ControlServer(new InetSocketAddress("127.0.0.1", 0), service));
         }
 
         private Fixture(V2ControlServer server) throws IOException {
@@ -2421,20 +2291,16 @@ class V2ControlServerTest {
         private HttpResponse<String> send(
                 String path,
                 String method,
-                String body,
-                boolean authenticated
+                String body
         ) throws IOException, InterruptedException {
             HttpRequest.Builder request = HttpRequest.newBuilder(
                             URI.create(base + path))
                     .header("Accept", "application/json");
-            if (authenticated) {
-                request.header("Authorization", "Bearer " + TOKEN);
-            }
             if (body != null) {
                 request.header("Content-Type", "application/json");
             }
             switch (method) {
-                case "GET" -> request.GET();
+                case "GET" -> request.method("GET", bodyPublisher(body));
                 case "POST" -> request.POST(bodyPublisher(body));
                 case "PUT" -> request.PUT(bodyPublisher(body));
                 case "DELETE" -> request.method(

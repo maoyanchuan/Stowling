@@ -11,7 +11,6 @@ import com.google.gson.stream.JsonToken;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import dev.stowling.api.BearerTokenStore;
 import dev.stowling.v2.config.StartupConfiguration.Issue;
 import dev.stowling.v2.config.V2RevisionConflictException;
 import dev.stowling.v2.config.V2ValidationException;
@@ -57,9 +56,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -83,52 +79,34 @@ public final class V2ControlServer implements AutoCloseable {
     private final InetSocketAddress address;
     private final V2ControlService service;
     private final List<Issue> configurationIssues;
-    private final byte[] tokenHash;
     private final Map<String, StaticContent> staticContent;
     private HttpServer server;
     private ExecutorService executor;
 
-    public V2ControlServer(
-            InetSocketAddress address,
-            V2ControlService service,
-            String token
-    ) {
-        this(address, Objects.requireNonNull(service, "service"), token, List.of());
+    public V2ControlServer(InetSocketAddress address, V2ControlService service) {
+        this(address, Objects.requireNonNull(service, "service"), List.of());
     }
 
     private V2ControlServer(
             InetSocketAddress address,
             V2ControlService service,
-            String token,
             List<Issue> configurationIssues
     ) {
         this.address = Objects.requireNonNull(address, "address");
         this.service = service;
         this.configurationIssues = List.copyOf(configurationIssues);
-        this.tokenHash = hash(Objects.requireNonNull(token, "token"));
-        if (token.isBlank()) {
-            throw new IllegalArgumentException("token must not be blank");
-        }
         this.staticContent = loadStaticContent();
     }
 
-    public static V2ControlServer loopbackWithTokenFile(
-            V2ControlService service,
-            Path tokenFile,
-            int port
-    ) {
-        String token = new BearerTokenStore(tokenFile).loadOrCreate();
-        return new V2ControlServer(loopback(port), service, token);
+    public static V2ControlServer loopback(V2ControlService service, int port) {
+        return new V2ControlServer(loopback(port), service);
     }
 
-    public static V2ControlServer recoveryWithTokenFile(
-            List<Issue> issues, Path tokenFile, int port
-    ) {
+    public static V2ControlServer recovery(List<Issue> issues, int port) {
         if (issues.isEmpty()) {
             throw new IllegalArgumentException("recovery requires configuration issues");
         }
-        String token = new BearerTokenStore(tokenFile).loadOrCreate();
-        return new V2ControlServer(loopback(port), null, token, issues);
+        return new V2ControlServer(loopback(port), null, issues);
     }
 
     public synchronized void start() throws IOException {
@@ -184,16 +162,6 @@ public final class V2ControlServer implements AutoCloseable {
             StaticContent content = staticContent.get(path);
             if (content != null) {
                 serveStatic(exchange, content);
-                return;
-            }
-            if (!authorized(exchange.getRequestHeaders())) {
-                exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
-                sendError(
-                        exchange,
-                        401,
-                        "unauthorized",
-                        "A valid bearer token is required"
-                );
                 return;
             }
             if (exchange.getRequestURI().getRawQuery() != null
@@ -1926,23 +1894,6 @@ public final class V2ControlServer implements AutoCloseable {
         return output.toByteArray();
     }
 
-    private boolean authorized(Headers headers) {
-        List<String> values = headers.get("Authorization");
-        if (values == null || values.size() != 1) {
-            return false;
-        }
-        String value = values.getFirst();
-        int separator = value.indexOf(' ');
-        if (separator <= 0 || separator != value.lastIndexOf(' ')) {
-            return false;
-        }
-        return "Bearer".equalsIgnoreCase(value.substring(0, separator))
-                && MessageDigest.isEqual(
-                        tokenHash,
-                        hash(value.substring(separator + 1))
-                );
-    }
-
     private static void serveStatic(HttpExchange exchange, StaticContent content)
             throws IOException {
         if (!"GET".equals(exchange.getRequestMethod())
@@ -2024,15 +1975,6 @@ public final class V2ControlServer implements AutoCloseable {
             sendJson(exchange, status, value);
         } catch (IOException | RuntimeException ignored) {
             // The client disconnected or the response was already committed.
-        }
-    }
-
-    private static byte[] hash(String value) {
-        try {
-            return MessageDigest.getInstance("SHA-256")
-                    .digest(value.getBytes(StandardCharsets.UTF_8));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 is unavailable", exception);
         }
     }
 

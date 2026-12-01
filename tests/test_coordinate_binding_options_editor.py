@@ -24,7 +24,7 @@ MOCK_COMMON = """
         handleError(error) { window.__editorError = error.message; },
         mountPage() {
             document.querySelector('#workspace').setAttribute('aria-hidden', 'false');
-            document.querySelector('#auth-shell').hidden = true;
+            document.querySelector('#connection-shell').hidden = true;
             Promise.all(handlers.map(handler => handler())).then(() => {
                 window.__editorConnected = true;
             });

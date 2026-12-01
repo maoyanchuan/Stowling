@@ -10,6 +10,7 @@ import dev.stowling.domain.BlockPosition;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -18,9 +19,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 class MinecraftShulkerSiteRecoveryTest {
-    private static final BlockPosition PIT = new BlockPosition(0, 63, 0);
-    private static final BlockPosition OPEN = new BlockPosition(1, 64, 0);
-    private static final BlockPosition FROM_HERE = new BlockPosition(2, 64, 0);
+    private static final BlockPos PLAYER_FEET = new BlockPos(0, 64, 0);
+    private static final BlockPosition DIAGONAL = new BlockPosition(-1, 64, -1);
+    private static final BlockPosition CARDINAL = new BlockPosition(1, 64, 0);
+    private static final BlockPosition DISTANT = new BlockPosition(-3, 64, 0);
 
     @BeforeAll
     static void initializeRegistries() {
@@ -32,51 +34,67 @@ class MinecraftShulkerSiteRecoveryTest {
         Function<BlockPosition, RecoveryAccess> noChecks = site -> {
             throw new AssertionError("Disabled recovery check inspected " + site);
         };
-        assertEquals(PIT, select(List.of(FROM_HERE, PIT, OPEN), null, false, noChecks));
-        assertEquals(PIT, select(List.of(), PIT, false, noChecks));
+        assertEquals(DISTANT, select(List.of(CARDINAL, DISTANT, DIAGONAL), null, false, noChecks));
+        assertEquals(DIAGONAL, select(List.of(), DIAGONAL, false, noChecks));
         assertEquals("原选址错误", assertThrows(IllegalStateException.class,
                 () -> select(List.of(), null, false, noChecks)).getMessage());
     }
 
     @Test
-    void filtersPitsAndPrefersSettledReachablePositionsWithinTheSearchArea() {
-        assertEquals(RecoveryAccess.BLOCKED, access(PIT, false));
-        assertEquals(RecoveryAccess.OPEN, access(OPEN, false));
-        assertEquals(RecoveryAccess.FROM_HERE, access(FROM_HERE, true));
-        assertEquals(RecoveryAccess.OPEN, access(FROM_HERE, false));
-        assertEquals(FROM_HERE, select(List.of(PIT, OPEN, FROM_HERE), null, true, site -> access(site, true)));
-        assertEquals(OPEN, select(List.of(FROM_HERE, OPEN, PIT), null, true, site -> access(site, false)));
-        assertEquals(OPEN, select(List.of(PIT, OPEN), FROM_HERE, true, site -> access(site, true)));
+    void diagonalOnlyOpeningIsBlockedEvenWhenThePlayerIsSettledThere() {
+        var onlyOpening = DIAGONAL.offset(1, 0, 1);
+        for (boolean settled : List.of(false, true)) {
+            assertEquals(RecoveryAccess.BLOCKED, MinecraftShulkerAction.recoveryAccess(
+                    DIAGONAL, PLAYER_FEET, settled, settled, onlyOpening::equals));
+        }
+        assertEquals(CARDINAL, select(List.of(DIAGONAL), CARDINAL, true, site ->
+                MinecraftShulkerAction.recoveryAccess(site, PLAYER_FEET, true, true, onlyOpening::equals)));
     }
 
     @Test
-    void fallbackMustPassTheSameRecoveryCheck() {
-        assertEquals(OPEN, select(List.of(PIT), OPEN, true, site -> access(site, true)));
+    void anySingleCardinalOpeningWithThinSupportIsOpen() {
+        for (var stand : List.of(DISTANT.offset(1, 0, 0), DISTANT.offset(-1, 0, 0),
+                DISTANT.offset(0, 0, 1), DISTANT.offset(0, 0, -1))) {
+            var support = Shapes.box(stand.x(), stand.y() - 1, stand.z(),
+                    stand.x() + 1, stand.y() - 15.0 / 16.0, stand.z() + 1);
+            assertEquals(RecoveryAccess.OPEN, MinecraftShulkerAction.recoveryAccess(
+                    DISTANT, PLAYER_FEET, false, false, candidate ->
+                            canStand(DISTANT, candidate, List.of(support), List.of())));
+        }
+    }
+
+    @Test
+    void settledReachableCardinalSiteTakesPriorityOverOpenSitesWithBetterDistanceScores() {
+        var openStands = List.of(DIAGONAL.offset(0, 0, -1), DISTANT.offset(-1, 0, 0));
+        Function<BlockPosition, RecoveryAccess> access = site -> {
+            boolean settled = !site.equals(DISTANT);
+            return MinecraftShulkerAction.recoveryAccess(site, PLAYER_FEET, settled, settled, openStands::contains);
+        };
+        assertEquals(RecoveryAccess.OPEN, access.apply(DIAGONAL));
+        assertEquals(RecoveryAccess.OPEN, access.apply(DISTANT));
+        assertEquals(RecoveryAccess.FROM_HERE, access.apply(CARDINAL));
+        assertEquals(CARDINAL, select(List.of(DISTANT, DIAGONAL, CARDINAL), null, true, access));
+        assertEquals(DISTANT, select(List.of(DIAGONAL, DISTANT), CARDINAL, true, access));
+        assertEquals(RecoveryAccess.OPEN, MinecraftShulkerAction.recoveryAccess(
+                CARDINAL, PLAYER_FEET, true, false, openStands::contains));
+        assertEquals(RecoveryAccess.BLOCKED, MinecraftShulkerAction.recoveryAccess(
+                CARDINAL, PLAYER_FEET, false, false, openStands::contains));
+    }
+
+    @Test
+    void rejectsCandidatesAndFallbackWithOnlyDiagonalOpenings() {
+        var fallback = new BlockPosition(1, 64, 1);
+        var onlyOpening = new BlockPosition(0, 64, 0);
         var error = assertThrows(IllegalStateException.class,
-                () -> select(List.of(PIT), PIT, true, site -> access(site, true)));
-        assertTrue(error.getMessage().contains("同层 3×3 内至少需要一个可站立的回收空间"));
+                () -> select(List.of(DIAGONAL), fallback, true, site -> MinecraftShulkerAction.recoveryAccess(
+                        site, PLAYER_FEET, true, true, onlyOpening::equals)));
+        assertEquals("原选址错误。放盒点东南西北四面同层至少需要一个可站立的回收空间", error.getMessage());
     }
 
     private static BlockPosition select(List<BlockPosition> sites, BlockPosition fallback,
             boolean enabled, Function<BlockPosition, RecoveryAccess> access) {
         return MinecraftStorageAutomation.selectPackingSite(sites, () -> Optional.ofNullable(fallback),
                 enabled, access, site -> site.x(), () -> "原选址错误");
-    }
-
-    private static RecoveryAccess access(BlockPosition site, boolean reachable) {
-        return MinecraftShulkerAction.recoveryAccess(site, site.equals(FROM_HERE), reachable,
-                stand -> {
-                    assertEquals(site.y(), stand.y());
-                    assertFalse(site.equals(stand));
-                    // All eight neighbors around the pit are full blocks at the proposed box height.
-                    // The open site has only one supported diagonal stance.
-                    int y = stand.y();
-                    var floor = Shapes.box(stand.x(), y - 1, stand.z(), stand.x() + 1, y, stand.z() + 1);
-                    var wall = Shapes.box(stand.x(), y, stand.z(), stand.x() + 1, y + 1, stand.z() + 1);
-                    var collisions = site.equals(OPEN) && stand.equals(site.offset(1, 0, 1))
-                            ? List.of(floor) : List.of(floor, wall);
-                    return canStand(site, stand, collisions, List.of());
-                });
     }
 
     @Test

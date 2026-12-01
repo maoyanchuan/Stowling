@@ -273,7 +273,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         BlockPos box = blockPos(site);
         boolean inReach = settled && player.isWithinBlockInteractionRange(box.below(), 0.0D)
                 && player.isWithinBlockInteractionRange(box, 0.0D);
-        return recoveryAccess(site, settled, inReach, stand -> {
+        return recoveryAccess(site, player.blockPosition(), settled, inReach, stand -> {
             if (!minecraft.level.hasChunkAt(blockPos(stand))) return false;
             AABB body = player.getDimensions(Pose.STANDING)
                     .makeBoundingBox(stand.x() + 0.5, stand.y(), stand.z() + 0.5);
@@ -283,14 +283,16 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         });
     }
 
-    static RecoveryAccess recoveryAccess(BlockPosition site, boolean settled, boolean inReach,
-            Predicate<BlockPosition> canStand) {
-        if (settled) return inReach ? RecoveryAccess.FROM_HERE : RecoveryAccess.OPEN;
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) {
-                if ((dx != 0 || dz != 0) && canStand.test(site.offset(dx, 0, dz))) {
-                    return RecoveryAccess.OPEN;
-                }
+    static RecoveryAccess recoveryAccess(BlockPosition site, BlockPos playerFeet, boolean settled,
+            boolean inReach, Predicate<BlockPosition> canStand) {
+        boolean settledCardinal = settled
+                && Math.abs(playerFeet.getX() - site.x()) + Math.abs(playerFeet.getZ() - site.z()) == 1;
+        if (settledCardinal) {
+            return inReach ? RecoveryAccess.FROM_HERE : RecoveryAccess.OPEN;
+        }
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            if (canStand.test(site.offset(side.getStepX(), 0, side.getStepZ()))) {
+                return RecoveryAccess.OPEN;
             }
         }
         return RecoveryAccess.BLOCKED;

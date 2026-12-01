@@ -4880,7 +4880,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 .map(Candidate::site)
                 .or(() -> fallback.get().filter(site -> access.apply(site) != RecoveryAccess.BLOCKED))
                 .orElseThrow(() -> new IllegalStateException(unavailable.get()
-                        + "。放盒点同层 3×3 内至少需要一个可站立的回收空间"));
+                        + "。放盒点东南西北四面同层至少需要一个可站立的回收空间"));
     }
 
     private boolean reserved(TaskExecutionContext context, BlockPosition position) {

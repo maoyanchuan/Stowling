@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -130,6 +131,67 @@ class MinecraftShulkerActionTest {
         resource.localPickupKey = MinecraftItemIdentity.key(edited);
         assertNull(before.acquiredKey(resource));
         assertEquals(resource.localPickupKey, pickedUp.acquiredKey(resource));
+    }
+
+    @Test
+    void strippedPickupWaitsForTheFullBoxAndPrefersItOverThePacketKey() {
+        var expected = boxWithContents(Collections.nCopies(27, new ItemStack(Items.REDSTONE, 64)));
+        var stripped = expected.copy();
+        stripped.remove(DataComponents.CONTAINER);
+        var resource = new MinecraftShulkerAction.Resource(new BlockPosition(2, 64, 2), expected);
+        var before = new MinecraftShulkerAction.RecoveryInventory(List.of(), ItemStack.EMPTY);
+        before.begin(resource, Set.of());
+        resource.localPickupKey = MinecraftItemIdentity.key(stripped);
+        assertEquals("minecraft:shulker_box", resource.localPickupKey);
+        assertNull(before.acquiredKey(resource));
+
+        String fullKey = MinecraftItemIdentity.key(expected);
+        var synced = new MinecraftShulkerAction.RecoveryInventory(List.of(expected), ItemStack.EMPTY);
+        assertEquals(fullKey, synced.acquiredKey(resource));
+        var both = new MinecraftShulkerAction.RecoveryInventory(List.of(stripped, expected), ItemStack.EMPTY);
+        assertEquals(fullKey, both.acquiredKey(resource));
+    }
+
+    @Test
+    void strippedPickupOfAnEditedBoxRequiresOneUnambiguousSameShellGain() {
+        var expected = boxWithContents(List.of(new ItemStack(Items.REDSTONE, 64)));
+        var edited = boxWithContents(List.of(new ItemStack(Items.REDSTONE, 63)));
+        var other = boxWithContents(List.of(new ItemStack(Items.STONE)));
+        var resource = new MinecraftShulkerAction.Resource(new BlockPosition(2, 64, 2), expected);
+        var before = new MinecraftShulkerAction.RecoveryInventory(List.of(edited), ItemStack.EMPTY);
+        before.begin(resource, Set.of());
+        var pickedUp = new MinecraftShulkerAction.RecoveryInventory(List.of(edited), edited.copy());
+        assertNull(pickedUp.acquiredKey(resource));
+
+        resource.localPickupKey = "minecraft:shulker_box";
+        var moved = new MinecraftShulkerAction.RecoveryInventory(List.of(), edited);
+        assertNull(moved.acquiredKey(resource));
+        assertEquals(MinecraftItemIdentity.key(edited), pickedUp.acquiredKey(resource));
+        var ambiguous = new MinecraftShulkerAction.RecoveryInventory(List.of(edited, other), edited.copy());
+        assertNull(ambiguous.acquiredKey(resource));
+
+        resource.localPickupKey = MinecraftItemIdentity.key(other);
+        assertEquals(resource.localPickupKey, ambiguous.acquiredKey(resource));
+    }
+
+    @Test
+    void aDropWithStrippedContentsMatchesTheShellOnlyAtTheMiningSite() {
+        var expected = boxWithContents(List.of(new ItemStack(Items.REDSTONE, 64)));
+        var resource = new MinecraftShulkerAction.Resource(new BlockPosition(2, 64, 2), expected);
+        var stripped = expected.copy();
+        stripped.remove(DataComponents.CONTAINER);
+        var site = new BlockPos(2, 64, 2);
+
+        assertFalse(MinecraftItemIdentity.sameRecoveredBox(expected, stripped));
+        assertTrue(MinecraftShulkerAction.sameShellAtSite(resource, site, stripped));
+        assertFalse(MinecraftShulkerAction.sameShellAtSite(resource, site.above(), stripped));
+        assertFalse(MinecraftShulkerAction.sameShellAtSite(resource, site, new ItemStack(Items.DYED_SHULKER_BOX.red())));
+    }
+
+    private static ItemStack boxWithContents(List<ItemStack> contents) {
+        var box = new ItemStack(Items.SHULKER_BOX);
+        box.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(contents));
+        return box;
     }
 
     @Test

@@ -8,9 +8,11 @@ import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.PickupReceipt;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
+import dev.stowling.v2.runtime.TaskTrace;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
+import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -74,6 +76,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         int dropEntityId = -1;
         ItemStack offhandBefore = ItemStack.EMPTY;
         String localPickupKey;
+        TaskRunWorkspace recoveryWorkspace;
 
         Resource(BlockPosition position, ItemStack original) {
             this.position = position;
@@ -110,6 +113,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         this.context = context;
         this.resource = resource;
         this.place = place;
+        if (!place) resource.recoveryWorkspace = context.workspace();
     }
 
     @Override
@@ -498,18 +502,23 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                     .map(MinecraftItemIdentity::key).collect(java.util.stream.Collectors.toSet());
         }
 
+        private Set<String> shellKeys(Resource resource) {
+            return boxes().filter(stack -> MinecraftItemIdentity.sameBoxShell(resource.expected, stack))
+                    .map(MinecraftItemIdentity::key).collect(java.util.stream.Collectors.toSet());
+        }
+
         void begin(Resource resource, Set<java.util.UUID> existingDrops) {
             resource.offhandBefore = offhand.copy();
-            resource.receipt.begin(counts(), compatibleKeys(resource), existingDrops);
+            resource.receipt.begin(counts(), compatibleKeys(resource), shellKeys(resource), existingDrops);
         }
 
         String acquiredKey(Resource resource) {
             var counts = counts();
-            if (resource.localPickupKey != null) {
-                String key = resource.localPickupKey;
-                return resource.receipt.increased(key, counts.getOrDefault(key, 0)) ? key : null;
-            }
-            return resource.receipt.acquiredKey(counts, compatibleKeys(resource)).orElse(null);
+            String compatible = resource.receipt.acquiredKey(counts, compatibleKeys(resource)).orElse(null);
+            String pickupKey = resource.localPickupKey;
+            if (compatible != null || pickupKey == null) return compatible;
+            if (resource.receipt.increased(pickupKey, counts.getOrDefault(pickupKey, 0))) return pickupKey;
+            return resource.receipt.uniqueShellIncrease(counts, shellKeys(resource)).orElse(null);
         }
 
         boolean onlyOffhandIncreased(Resource resource, String acquired) {
@@ -539,15 +548,19 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                 && !tracked.isRemoved()) return tracked;
         List<ItemEntity> fresh = nearbyDrops(minecraft, resource).stream()
                 .filter(entity -> resource.receipt.acceptsDrop(entity.getUUID())).toList();
-        var atSite = fresh.stream().filter(entity -> entity.blockPosition().equals(blockPos(resource.position)))
-                .filter(entity -> MinecraftItemIdentity.sameBoxShell(resource.expected, entity.getItem()))
-                .toList();
+        var atSite = fresh.stream().filter(entity -> sameShellAtSite(resource,
+                entity.blockPosition(), entity.getItem())).toList();
         if (atSite.size() == 1) return atSite.getFirst();
         return fresh.stream().filter(entity -> MinecraftItemIdentity.sameRecoveredBox(
                 resource.expected, entity.getItem()))
                 .min(Comparator.comparingDouble(entity -> entity.distanceToSqr(
                         resource.position.x() + 0.5, resource.position.y() + 0.5,
                         resource.position.z() + 0.5))).orElse(null);
+    }
+
+    static boolean sameShellAtSite(Resource resource, BlockPos position, ItemStack stack) {
+        return position.equals(blockPos(resource.position))
+                && MinecraftItemIdentity.sameBoxShell(resource.expected, stack);
     }
 
     static boolean confirmRecoveryPickup(Minecraft minecraft, Resource resource, PickupReceipt pickup) {
@@ -562,8 +575,17 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             if (candidate == null || !candidate.getUUID().equals(pickup.entityId())) return false;
             resource.receipt.trackDrop(pickup.entityId());
         }
+        if (resource.localPickupKey != null) return true;
         resource.localPickupKey = pickup.itemId();
-        return true;
+        // Packet callbacks run outside the task tick's trace scope.
+        var workspace = resource.recoveryWorkspace;
+        return TaskTrace.within(workspace.diagnostics(), workspace.inventoryAccount().ownerId(),
+                "PICKUP", "", "SHULKER", () -> {
+                    TaskTrace.event("DECISION", "shulker.localPickup", "drop=" + pickup.entityId()
+                            + "; pickupKey=" + pickup.itemId()
+                            + "; expectedKey=" + MinecraftItemIdentity.key(resource.expected));
+                    return true;
+                });
     }
 
     static boolean isRecoveryDrop(Minecraft minecraft, Resource resource, DroppedItem item) {
@@ -571,16 +593,12 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         BlockPos site = new BlockPos(resource.position.x(), resource.position.y(),
                 resource.position.z());
         if (!resource.broken && !minecraft.level.getBlockState(site).isAir()) return false;
-        return nearbyDrops(minecraft, resource).stream()
-                .filter(entity -> entity.getUUID().equals(item.entityId()))
-                .anyMatch(entity -> {
-                    if (!MinecraftItemIdentity.sameRecoveredBox(resource.expected, entity.getItem())) {
-                        return false;
-                    }
-                    resource.receipt.trackDrop(entity.getUUID());
-                    resource.dropEntityId = entity.getId();
-                    return true;
-                });
+        if (resource.receipt.tracksDrop(item.entityId())) return true;
+        ItemEntity drop = findRecoveryDrop(minecraft, resource);
+        if (drop == null || !drop.getUUID().equals(item.entityId())) return false;
+        resource.receipt.trackDrop(item.entityId());
+        resource.dropEntityId = drop.getId();
+        return true;
     }
 
     private static List<ItemEntity> nearbyDrops(Minecraft minecraft, Resource resource) {

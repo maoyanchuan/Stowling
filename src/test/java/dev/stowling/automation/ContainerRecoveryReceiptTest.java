@@ -38,6 +38,8 @@ class ContainerRecoveryReceiptTest {
         assertTrue(receipt.acquiredKey(Map.of("server-encoding", 1),
                 Set.of("server-encoding")).isEmpty());
         assertTrue(receipt.acquiredKey(Map.of("unrelated-box", 1), Set.of()).isEmpty());
+        assertTrue(receipt.uniqueShellIncrease(Map.of("old-encoding", 1, "edited", 1),
+                Set.of("old-encoding", "edited")).isEmpty());
     }
 
     @Test
@@ -51,6 +53,33 @@ class ContainerRecoveryReceiptTest {
 
         assertEquals("matching-box", receipt.acquiredKey(Map.of("matching-box", 1),
                 Set.of("matching-box")).orElseThrow());
+    }
+
+    @Test
+    void shellRecoveryRequiresANetGainAndExactlyOneIncreasedShellKey() {
+        var receipt = new ContainerRecoveryReceipt();
+        receipt.begin(Map.of("expected", 1, "old", 2), Set.of("expected"),
+                Set.of("expected", "old"), Set.of());
+        var shells = Set.of("expected", "old", "edited");
+        assertTrue(receipt.uniqueShellIncrease(Map.of("expected", 1, "old", 1, "edited", 1),
+                shells).isEmpty());
+        assertEquals("edited", receipt.uniqueShellIncrease(
+                Map.of("expected", 1, "old", 2, "edited", 1, "other-color", 1), shells).orElseThrow());
+        assertTrue(receipt.uniqueShellIncrease(Map.of("expected", 1, "old", 3, "edited", 1),
+                shells).isEmpty());
+    }
+
+    @Test
+    void freeingASlotAdjustsTheSameShellBaselineEvenWhenTheContentsDiffer() {
+        var receipt = new ContainerRecoveryReceipt();
+        receipt.begin(Map.of("old", 2, "other-color", 1), Set.of(), Set.of("old"), Set.of());
+        var after = Map.of("old", 1, "edited", 1);
+        var shells = Set.of("old", "edited");
+        receipt.recordRemoval("other-color", 1);
+        assertTrue(receipt.uniqueShellIncrease(after, shells).isEmpty());
+        receipt.recordRemoval("old", 1);
+        assertEquals("edited", receipt.uniqueShellIncrease(after, shells).orElseThrow());
+        assertEquals("old", receipt.uniqueShellIncrease(Map.of("old", 2), Set.of("old")).orElseThrow());
     }
 
     @Test

@@ -180,8 +180,6 @@
                             <div>
                                 <h2 id="editor-title">坐标编辑</h2>
                                 <p id="editor-subtitle">编辑当前坐标的基本信息</p>
-                                <p id="coordinate-experiment-status" class="category-experiment-status"
-                                   aria-live="polite" hidden></p>
                             </div>
                             <label class="coordinate-debug-mode" for="task-debug-mode">
                                 <span>实验性模式</span>
@@ -1045,44 +1043,6 @@
                                             </div>
                                             <div id="category-bindings"></div>
                                         </div>
-                                        <section id="coordinate-experiments" class="category-experiments"
-                                                 aria-label="实验性设置" hidden inert>
-                                            <button id="coordinate-experiments-toggle"
-                                                    class="category-group-trigger category-option-row"
-                                                    type="button" aria-expanded="false"
-                                                    aria-controls="coordinate-experiments-panel">
-                                                <span class="category-option-label">
-                                                    实验性设置
-                                                    <small id="coordinate-experiments-summary"
-                                                           aria-live="polite">未启用</small>
-                                                </span>
-                                                <svg aria-hidden="true" width="18" height="18"
-                                                     viewBox="0 0 24 24" fill="none"
-                                                     stroke="currentColor" stroke-width="1.8">
-                                                    <path d="m9 18 6-6-6-6"/>
-                                                </svg>
-                                            </button>
-                                            <div id="coordinate-experiments-panel"
-                                                 class="category-experiments-panel" hidden inert>
-                                                <div id="category-scan-skip-empty-row"
-                                                     class="category-option-sub">
-                                                    <label class="category-option-label"
-                                                           for="category-scan-skip-empty">
-                                                        <span class="category-debug-title">
-                                                            <span>允许扫描跳过空展示位</span>
-                                                            <span class="category-debug-badge">实验性设置</span>
-                                                        </span>
-                                                        <small>单片中部分组无有效展示物时，仅跳过该空组并保留同片其余有效组；全片均无标记时仍跳过整片。</small>
-                                                    </label>
-                                                    <label class="category-option-switch"
-                                                           for="category-scan-skip-empty">
-                                                        <input id="category-scan-skip-empty"
-                                                               type="checkbox" role="switch"
-                                                               aria-label="允许扫描跳过空展示位">
-                                                    </label>
-                                                </div>
-                                            </div>
-                                        </section>
                                     </div>
                                 </div>
                             </div>

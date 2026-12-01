@@ -16,10 +16,10 @@ public final class CategoryOptionsJson {
                 "bulkStacks", "ignoreMarkerPositions",
                 "ignoredMarkerPositions", "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
                 "multiItemBindings", "unstackableOverflowRef",
-                "refillLoose", "refillLooseFullBoxes", "perItemLooseStacks", "scanSkipEmptyMarkerGroups"));
+                "refillLoose", "refillLooseFullBoxes", "perItemLooseStacks"));
         for (String key : Set.of("ignoreSupportBlock", "ignoreMarkerPositions",
                 "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
-                "refillLoose", "refillLooseFullBoxes", "scanSkipEmptyMarkerGroups")) {
+                "refillLoose", "refillLooseFullBoxes")) {
             primitive(options.get(key), "boolean");
         }
         for (String key : Set.of("scopeMode", "recognitionMode", "storageMethod",
@@ -50,7 +50,7 @@ public final class CategoryOptionsJson {
         }
     }
 
-    /** Migrates retired per-item experimental flags on config load and strips them. */
+    /** Migrates retired per-item packing and scan options when loading a saved zone. */
     public static void migrateLegacyPerItem(JsonObject zone) {
         JsonObject global = optionsObject(zone);
         boolean zoneEnabled = consumeLegacyBoolean(global, "perItemPackingEnabled");
@@ -75,6 +75,7 @@ public final class CategoryOptionsJson {
     }
 
     private static void migrateOptions(JsonObject options, boolean zoneEnabled) {
+        consumeLegacyBoolean(options, "scanSkipEmptyMarkerGroups");
         consumeLegacyBoolean(options, "unstackablePerItemPacking");
         boolean selected = consumeLegacyBoolean(options, "perItemPackingSelected");
         if (options != null && zoneEnabled && selected) {

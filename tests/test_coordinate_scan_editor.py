@@ -113,47 +113,17 @@ def test_logical_display_slot_round_trips_until_its_physical_region_is_redrawn()
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is required")
-def test_scan_skip_empty_marker_groups_defaults_false_and_round_trips() -> None:
+def test_retired_scan_skip_empty_field_is_not_emitted_by_model_payload() -> None:
     result = run_model(SCAN_SETUP + """
-        const initial = model.resources(directory)[0];
-        const defaultPayload = model.payload(initial);
-        initial.categoryOptions.scanSkipEmptyMarkerGroups = true;
-        const enabledPayload = model.payload(initial);
-        const reloaded = model.resources({
-            categoryZones: [{...raw, categoryOptions: enabledPayload.categoryOptions,
-                scan: enabledPayload.scan}]
-        })[0];
+        const value = model.resources(directory)[0];
+        const saved = model.payload(value);
         process.stdout.write(JSON.stringify({
-            defaultOption: initial.originalOptions.scanSkipEmptyMarkerGroups,
-            defaultPayload: defaultPayload.categoryOptions.scanSkipEmptyMarkerGroups,
-            enabledPayload: enabledPayload.categoryOptions.scanSkipEmptyMarkerGroups,
-            reloaded: reloaded.categoryOptions.scanSkipEmptyMarkerGroups
+            hasField: Object.prototype.hasOwnProperty.call(
+                saved.categoryOptions, 'scanSkipEmptyMarkerGroups'
+            )
         }));
     """)
-    assert result == {
-        "defaultOption": False,
-        "defaultPayload": False,
-        "enabledPayload": True,
-        "reloaded": True,
-    }
-
-
-def test_coordinate_experimental_submenu_markup_contract() -> None:
-    from pathlib import Path
-    from test_task_experimental_settings import markup
-
-    html_path = Path(__file__).resolve().parents[1] / "src/main/resources/stowling-web/coordinates.html"
-    parsed = markup(html_path)
-    assert "hidden" in parsed.attrs["coordinate-experiment-status"]
-    assert "hidden" in parsed.attrs["coordinate-experiments"]
-    assert "inert" in parsed.attrs["coordinate-experiments"]
-    assert parsed.attrs["coordinate-experiments-toggle"]["aria-expanded"] == "false"
-    assert "hidden" in parsed.attrs["coordinate-experiments-panel"]
-    assert "inert" in parsed.attrs["coordinate-experiments-panel"]
-    assert "coordinate-experiments-panel" in parsed.parents["category-scan-skip-empty-row"]
-    assert parsed.order.index("category-bindings") < parsed.order.index(
-        "coordinate-experiments"
-    ) < parsed.order.index("editor-status")
+    assert result == {"hasField": False}
 
 
 def install_scan_service(page: Any) -> None:
@@ -599,70 +569,23 @@ def test_disabled_save_button_explains_block_reason_and_zero_valid_slices(
     page.locator("#category-scan-apply").click()
     assert save.is_disabled()
     assert "0 / 10 片有效" in status.inner_text()
+    assert "实验性设置" not in status.inner_text()
     assert status.get_attribute("data-tone") == "error"
     assert save.get_attribute("title") == status.inner_text()
 
 
-def test_scan_skip_empty_experimental_submenu_state_isolation_and_computed_styles(
+def test_applied_scan_with_skipped_empty_groups_shows_summary_without_experimental_switch(
     editor_page: Any,
 ) -> None:
     page = editor_page
     install_scan_service(page)
-    experiments = page.locator("#coordinate-experiments")
-    toggle = page.locator("#coordinate-experiments-toggle")
-    panel = page.locator("#coordinate-experiments-panel")
-    switch = page.locator("#category-scan-skip-empty")
-    badge = page.locator("#category-scan-skip-empty-row .category-debug-badge")
-    indicator = page.locator("#coordinate-experiment-status")
-    debug_mode = page.locator("#task-debug-mode")
     save = page.locator('#coordinate-form button[type="submit"]')
 
-    # Hidden and inert in manual mode and when top-right experimental mode is OFF.
-    assert experiments.is_hidden()
-    assert experiments.evaluate("el => el.inert") is True
-    assert indicator.is_hidden()
+    assert page.locator("#coordinate-experiments").count() == 0
+    assert page.locator("#category-scan-skip-empty").count() == 0
+    assert page.locator("#coordinate-experiment-status").count() == 0
 
     scan_mode(page)
-    assert experiments.is_hidden()
-    assert experiments.evaluate("el => el.inert") is True
-
-    debug_mode.check()
-    assert experiments.is_visible()
-    assert experiments.evaluate("el => el.inert") is False
-    assert toggle.get_attribute("aria-expanded") == "false"
-    assert panel.is_hidden()
-    assert panel.evaluate("el => el.inert") is True
-
-    toggle.click()
-    assert toggle.get_attribute("aria-expanded") == "true"
-    assert panel.is_visible()
-    assert panel.evaluate("el => el.inert") is False
-    assert badge.inner_text().strip() == "实验性设置"
-
-    # Computed style contract for coordinate page switches and labels.
-    assert debug_mode.evaluate(
-        "el => [getComputedStyle(el).width, getComputedStyle(el).height]"
-    ) == ["42px", "24px"]
-    assert switch.evaluate(
-        "el => [getComputedStyle(el).width, getComputedStyle(el).height]"
-    ) == ["56px", "32px"]
-    assert page.locator("#category-scan-skip-empty-row .category-option-label").evaluate(
-        "el => getComputedStyle(el).fontSize"
-    ) == "13px"
-
-    # Apply scan with experimental switch OFF first, then toggle ON and verify re-confirmation.
-    page.locator("#category-scan-start").click()
-    page.locator("#category-scan-apply").click()
-    assert save.is_enabled()
-    assert page.evaluate("window.__scanRequests.at(-1).categoryOptions.scanSkipEmptyMarkerGroups") is False
-
-    switch.check()
-    assert save.is_disabled()
-    assert indicator.is_visible()
-    assert "scan-skip-empty-marker-groups" in indicator.inner_text()
-    assert page.locator("#coordinate-experiments-summary").inner_text() == "已启用 1 项"
-
-    # Mock skippedTemplateIds in confirmation response to verify UI summary and save payload.
     page.evaluate("""() => {
         const previous = window.Stowling.request.bind(window.Stowling);
         window.Stowling.request = async (path, request = {}) => {
@@ -678,31 +601,17 @@ def test_scan_skip_empty_experimental_submenu_state_isolation_and_computed_style
             return previous(path, request);
         };
     }""")
+    page.locator("#category-scan-start").click()
     page.locator("#category-scan-apply").click()
     assert save.is_enabled()
-    assert page.evaluate("window.__scanRequests.at(-1).categoryOptions.scanSkipEmptyMarkerGroups") is True
     assert "已跳过 3 个空展示位" in page.locator("#category-scan-status").inner_text()
-
-    # Turning top-right experimental mode OFF hides menu without resetting state or status indicator.
-    debug_mode.uncheck()
-    assert experiments.is_hidden()
-    assert experiments.evaluate("el => el.inert") is True
-    assert switch.is_checked()
-    assert indicator.is_visible()
+    assert page.evaluate(
+        "'scanSkipEmptyMarkerGroups' in window.__scanRequests.at(-1).categoryOptions"
+    ) is False
 
     page.locator("#coordinate-name").fill("跳过空展示位扫描区")
     save.click()
     page.wait_for_function("window.__savedScan !== undefined")
-    assert page.evaluate("window.__savedScan.categoryOptions.scanSkipEmptyMarkerGroups") is True
-
-    # Switching to manual mode hides the scan-only experimental menu without dropping draft value.
-    debug_mode.check()
-    page.locator("#category-setup-trigger").click()
-    page.locator('#category-setup-menu [data-category-value="manual"]').click()
-    assert experiments.is_hidden()
-    assert experiments.evaluate("el => el.inert") is True
-    assert indicator.is_hidden()
-    scan_mode(page)
-    assert experiments.is_visible()
-    assert switch.is_checked()
-    assert indicator.is_visible()
+    assert page.evaluate(
+        "'scanSkipEmptyMarkerGroups' in window.__savedScan.categoryOptions"
+    ) is False

@@ -225,7 +225,7 @@
                 && draft.slices.every(slice => Boolean(slice.reason));
             if (lastConfirmEmpty || allFailed) {
                 return {reason: `当前 0 / ${draft.sliceCount} 片有效，无法保存；`
-                    + "请向下查看扫描面板的差异原因，校正母版或在实验性设置中允许跳过空展示位。",
+                    + "请向下查看扫描面板的差异原因并校正母版。",
                 tone: "error"};
             }
             return {reason: "当前母版尚未应用，请点击下方「确认母版并应用」完成核对后再保存。",
@@ -298,7 +298,6 @@
             }));
             return JSON.stringify({
                 area: regionKey(currentRegion()),
-                skipEmptyMarkerGroups: Boolean(globalOptions?.scanSkipEmptyMarkerGroups),
                 blocks: normalizedBlocks,
                 groups: normalizedGroups
             });
@@ -435,7 +434,6 @@
             }
             const blocked = saveBlockReason();
             helpers.setSaveEnabled(canSave(), blocked.reason, blocked.tone);
-            helpers.syncExperiments?.();
         }
 
         /** @returns {void} */
@@ -657,11 +655,10 @@
                         || event.target === layer) return;
                 const inStorage = Boolean(event.target.closest("#category-scan-storage"));
                 const inDetails = Boolean(event.target.closest("#category-details"));
-                const inExperiments = Boolean(event.target.closest("#coordinate-experiments"));
-                if (!inStorage && !inDetails && !inExperiments) return;
+                if (!inStorage && !inDetails) return;
                 if (inDetails) syncGroups();
                 if (draft) scanOptions = helpers.readOptions();
-                if ((inStorage || inExperiments) && !draft) {
+                if (inStorage && !draft) {
                     helpers.changed();
                     return;
                 }

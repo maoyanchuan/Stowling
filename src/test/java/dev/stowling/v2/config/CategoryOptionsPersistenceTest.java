@@ -65,15 +65,27 @@ class CategoryOptionsPersistenceTest {
     }
 
     @Test
-    void validatesOptionalScanSkipEmptyMarkerGroupsAsBoolean() {
-        CategoryOptionsJson.validate(JsonParser.parseString("{}"));
+    void retiredScanOptionIsRejectedInRequestsAndConsumedOnlyAsALegacyBoolean() {
+        String key = "scanSkipEmptyMarkerGroups";
+        var zone = JsonParser.parseString("""
+                {"categoryOptions":{}, "bindings":[{"categoryOptions":{}}],
+                 "scan":{"templates":[{"categoryOptions":{}}], "bindings":[{"categoryOptions":{}}]}}
+                """).getAsJsonObject();
+        var scan = zone.getAsJsonObject("scan");
+        var locations = List.of(zone.getAsJsonObject("categoryOptions"),
+                zone.getAsJsonArray("bindings").get(0).getAsJsonObject().getAsJsonObject("categoryOptions"),
+                scan.getAsJsonArray("templates").get(0).getAsJsonObject().getAsJsonObject("categoryOptions"),
+                scan.getAsJsonArray("bindings").get(0).getAsJsonObject().getAsJsonObject("categoryOptions"));
         for (String value : List.of("true", "false", "null")) {
-            CategoryOptionsJson.validate(JsonParser.parseString("{\"scanSkipEmptyMarkerGroups\":" + value + "}"));
+            for (var options : locations) {
+                options.add(key, JsonParser.parseString(value));
+                assertThrows(V2ValidationException.class, () -> CategoryOptionsJson.validate(options));
+            }
+            CategoryOptionsJson.migrateLegacyPerItem(zone);
+            assertTrue(locations.stream().noneMatch(options -> options.has(key)));
         }
-        for (String value : List.of("\"true\"", "1")) {
-            var options = JsonParser.parseString("{\"scanSkipEmptyMarkerGroups\":" + value + "}");
-            assertThrows(V2ValidationException.class, () -> CategoryOptionsJson.validate(options));
-        }
+        zone.getAsJsonObject("categoryOptions").addProperty(key, "true");
+        assertThrows(V2ValidationException.class, () -> CategoryOptionsJson.migrateLegacyPerItem(zone));
     }
 
     @Test

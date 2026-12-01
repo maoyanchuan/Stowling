@@ -193,24 +193,21 @@ def test_coordinate_page_and_template_debug_mode_markup_and_switch_css() -> None
     assert "<span>实验性模式</span>" in coord_html
     assert "<span>调试模式</span>" not in coord_html
     assert "classification-per-item-loose-packing" not in coord_html
-    assert "实验性设置" in coord_html
+    assert "scan-skip-empty-marker-groups" not in coord_html
+    assert "实验性设置" not in coord_html
     coord = markup(WEB / "coordinates.html")
     assert coord.attrs["task-debug-mode"]["role"] == "switch"
     assert "settings-switch" in (coord.attrs["task-debug-mode"].get("class") or "")
     assert coord.attrs["task-debug-mode"].get("data-storage-key") == (
         "stowling.coordinateExperimentalMode"
     )
-    assert "hidden" in coord.attrs["coordinate-experiments"]
-    assert "inert" in coord.attrs["coordinate-experiments"]
-    assert coord.attrs["coordinate-experiments-toggle"]["aria-expanded"] == "false"
-    assert "hidden" in coord.attrs["coordinate-experiments-panel"]
-    assert "inert" in coord.attrs["coordinate-experiments-panel"]
-    assert "coordinate-experiments-panel" in coord.parents["category-scan-skip-empty-row"]
-    assert "category-scan-skip-empty-row" in coord.parents["category-scan-skip-empty"]
-    assert "hidden" in coord.attrs["coordinate-experiment-status"]
     for removed in ("category-experiments", "category-experiments-toggle",
                     "category-experiments-panel", "category-experiments-summary",
-                    "category-per-item-enabled", "category-experiment-status"):
+                    "category-per-item-enabled", "category-experiment-status",
+                    "coordinate-experiments", "coordinate-experiments-toggle",
+                    "coordinate-experiments-panel", "coordinate-experiments-summary",
+                    "coordinate-experiment-status", "category-scan-skip-empty",
+                    "category-scan-skip-empty-row"):
         assert removed not in coord.attrs
 
     css = (WEB / "coordinate-editor.css").read_text(encoding="utf-8")

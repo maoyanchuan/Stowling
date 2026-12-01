@@ -14,6 +14,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -368,7 +369,6 @@ public final class CategoryScanEngine {
         if (!sameArea(world.area(), scan.area()) || !world.dimension().equals(scan.dimension())) {
             throw new IllegalArgumentException("总选区或游戏维度已改变，请重新扫描");
         }
-        boolean skipEmptyMarkerGroups = global != null && global.scanSkipEmptyMarkerGroups();
         var expected = storageBlocks(scan);
         if (expected.isEmpty()) throw new IllegalArgumentException("母版中必须保留储存容器");
         for (var template : scan.templates()) {
@@ -451,8 +451,7 @@ public final class CategoryScanEngine {
                             "markerArea", check.binding().markerArea(),
                             "storageArea", check.binding().storageArea(),
                             "markers", check.markers())).toList()));
-            var slice = verifyMarkers(checks, owners, index, origin, scan.templates().size(),
-                    skipEmptyMarkerGroups, trace);
+            var slice = verifyMarkers(checks, owners, index, origin, scan.templates().size(), trace);
             slices.add(slice);
             if (slice.reason().isEmpty()) {
                 checks.stream().map(CategoryZoneClassifier.Scan::binding)
@@ -468,7 +467,7 @@ public final class CategoryScanEngine {
 
     private static CategoryScanSlice verifyMarkers(List<CategoryZoneClassifier.Scan> scans,
             Map<UUID, UUID> owners, int index, BlockPosition origin, int totalGroups,
-            boolean skipEmptyMarkerGroups, java.util.function.BiConsumer<String, Object> trace) {
+            java.util.function.BiConsumer<String, Object> trace) {
         for (var scan : scans) {
             for (var marker : scan.markers()) {
                 if (scans.stream().anyMatch(other ->
@@ -490,22 +489,21 @@ public final class CategoryScanEngine {
         }
         var classified = new HashSet<ContainerTarget>();
         result.categories().values().forEach(classified::addAll);
-        var missing = new LinkedHashMap<UUID, CategoryBindingDefinition>();
+        var missingTemplateIds = new LinkedHashSet<UUID>();
         for (var scan : scans) {
             if (!classified.contains(scan.containers().getFirst())) {
-                missing.putIfAbsent(owners.get(scan.binding().id()), scan.binding());
+                missingTemplateIds.add(owners.get(scan.binding().id()));
             }
         }
-        if (!skipEmptyMarkerGroups && !missing.isEmpty()) {
-            var first = missing.firstEntry().getValue();
-            String summary = missing.size() == 1 ? " 没有有效标记" : " 等 " + missing.size() + " 个组没有有效标记";
-            return new CategoryScanSlice(index, origin, "组「" + first.name() + "」的候选展示位 "
-                    + formatBounds(first.markerArea()) + summary);
-        }
-        if (missing.size() == totalGroups) {
+        if (missingTemplateIds.size() == totalGroups) {
+            if (totalGroups == 1) {
+                var first = scans.getFirst().binding();
+                return new CategoryScanSlice(index, origin, "组「" + first.name() + "」的候选展示位 "
+                        + formatBounds(first.markerArea()) + " 没有有效标记");
+            }
             return new CategoryScanSlice(index, origin, "本片全部 " + totalGroups + " 个组的候选展示位均没有有效标记");
         }
-        return new CategoryScanSlice(index, origin, "", List.copyOf(missing.keySet()));
+        return new CategoryScanSlice(index, origin, "", List.copyOf(missingTemplateIds));
     }
 
     private static String formatPosition(BlockPosition position) {
@@ -584,9 +582,6 @@ public final class CategoryScanEngine {
             CategoryZoneOptions nextOptions
     ) {
         if (previous == null || previous.slices().size() != previous.sliceCount()) return null;
-        boolean previouslySkippedEmpty = previousOptions != null && previousOptions.scanSkipEmptyMarkerGroups();
-        boolean nextSkipsEmpty = nextOptions != null && nextOptions.scanSkipEmptyMarkerGroups();
-        if (previouslySkippedEmpty != nextSkipsEmpty) return null;
         if (!sameArea(previous.area(), requested.area())
                 || !previous.dimension().equals(requested.dimension())
                 || !previous.axis().equals(requested.axis())

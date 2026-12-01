@@ -22,7 +22,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -37,21 +36,6 @@ final class TaskTriggerManager {
         );
 
         boolean taskPending(UUID taskId);
-
-        default boolean failureCooldownEnabled(UUID taskId) {
-            return false;
-        }
-
-        default boolean errorSkipEnabled(UUID taskId) {
-            return false;
-        }
-
-        default Optional<TaskFailureCooldownSnapshot> failureCooldown(UUID taskId) {
-            return Optional.empty();
-        }
-
-        default void recordTriggerAnomaly(UUID taskId, String taskName, String triggerName, String reason) {}
-
 
         default boolean canRunScheduledTasks() {
             return false;
@@ -199,18 +183,6 @@ final class TaskTriggerManager {
         ticks++;
         Instant now = clock.instant();
         for (TriggerRuntime trigger : triggers.values()) {
-            UUID targetId = trigger.configuration.target.id();
-            if (trigger.state != TaskTriggerState.ERROR
-                    || !host.errorSkipEnabled(targetId)) {
-                trigger.lastReportedError = null;
-            }
-            if (trigger.failureBlocked) {
-                if (blockForFailure(trigger)) continue;
-                trigger.failureBlocked = false;
-                trigger.state = TaskTriggerState.IDLE;
-                trigger.message = idleMessage(trigger.configuration.trigger);
-                trigger.nextCheckTick = ticks;
-            }
             if (trigger.nextAt == null) {
                 synchronize(trigger);
             }
@@ -277,38 +249,12 @@ final class TaskTriggerManager {
         return List.copyOf(result);
     }
 
-    private void setError(TriggerRuntime runtime, String reason) {
-        var config = runtime.configuration;
-        if (host.errorSkipEnabled(config.target.id())
-                && (runtime.state != TaskTriggerState.ERROR
-                        || !reason.equals(runtime.lastReportedError))) {
-            host.recordTriggerAnomaly(config.target.id(), config.target.name(), config.trigger.name(), reason);
-            runtime.lastReportedError = reason;
-        }
-        runtime.state = TaskTriggerState.ERROR;
-        runtime.message = reason;
-    }
-
-    private boolean blockForFailure(TriggerRuntime runtime) {
-        UUID targetId = runtime.configuration.target.id();
-        if (!host.failureCooldownEnabled(targetId)) return false;
-        var failure = host.failureCooldown(targetId);
-        if (failure.isEmpty()) return false;
-        var cooldown = failure.get();
-        runtime.failureBlocked = true;
-        runtime.waitingForRun = false;
-        runtime.state = TaskTriggerState.COOLDOWN;
-        runtime.message = "报错冷却中（剩余 " + cooldown.remainingSeconds() + " 秒，连续失败 "
-                + cooldown.consecutiveFailures() + " 次）";
-        return true;
-    }
-
     private void evaluateSchedule(TriggerRuntime runtime, Instant now) {
         boolean online = host.canRunScheduledTasks();
         boolean onlineAtPreviousTick = runtime.onlineAtPreviousTick;
         runtime.onlineAtPreviousTick = online;
         UUID targetId = runtime.configuration.target.id();
-        if (runtime.waitingForRun && !host.taskPending(targetId) && !blockForFailure(runtime)) {
+        if (runtime.waitingForRun && !host.taskPending(targetId)) {
             runtime.waitingForRun = false;
             runtime.state = TaskTriggerState.IDLE;
             runtime.message = "等待下次定时刷新";
@@ -319,7 +265,6 @@ final class TaskTriggerManager {
         Instant due = runtime.nextAt;
         TaskTriggerDefinition trigger = runtime.configuration.trigger;
         runtime.nextAt = trigger.schedule().nextAfter(now);
-        if (blockForFailure(runtime)) return;
         if (host.taskPending(targetId)) {
             runtime.message = "本次已跳过 · 任务正在排队或执行";
             return;
@@ -336,7 +281,8 @@ final class TaskTriggerManager {
             runtime.state = TaskTriggerState.RUNNING;
             runtime.message = "定时触发 · 已加入后台队列";
         } catch (RuntimeException exception) {
-            setError(runtime, safeMessage(exception));
+            runtime.state = TaskTriggerState.ERROR;
+            runtime.message = safeMessage(exception);
         }
     }
 
@@ -355,7 +301,6 @@ final class TaskTriggerManager {
             }
             return;
         }
-        if (blockForFailure(runtime)) return;
         if (host.taskPending(runtime.configuration.target.id())) {
             runtime.state = TaskTriggerState.RUNNING;
             runtime.message = "目标任务正在排队或执行";
@@ -367,7 +312,6 @@ final class TaskTriggerManager {
 
     private void synchronizeCacheEvent(TriggerRuntime runtime) {
         if (runtime.waitingForRun) {
-            if (blockForFailure(runtime)) return;
             if (host.taskPending(runtime.configuration.target.id())) {
                 runtime.state = TaskTriggerState.RUNNING;
                 runtime.message = "分类任务正在排队或执行";
@@ -401,7 +345,6 @@ final class TaskTriggerManager {
         }
         TaskTriggerDefinition trigger = runtime.configuration.trigger;
         try {
-            if (runtime.failureBlocked || blockForFailure(runtime)) return;
             if (host.taskPending(runtime.configuration.target.id())) {
                 runtime.waitingForRun = true;
                 runtime.state = TaskTriggerState.RUNNING;
@@ -420,7 +363,8 @@ final class TaskTriggerManager {
                     + priorityLabel(trigger.priority())
                     + "分类任务";
         } catch (RuntimeException exception) {
-            setError(runtime, safeMessage(exception));
+            runtime.state = TaskTriggerState.ERROR;
+            runtime.message = safeMessage(exception);
         }
     }
 
@@ -433,18 +377,16 @@ final class TaskTriggerManager {
                 case FOOD_LEVEL_AT_OR_BELOW -> foodLevelCondition(runtime);
                 case CACHE_UPDATED, SCHEDULED -> ConditionResult.miss();
             };
-            if (condition.outcome() == ConditionOutcome.ERROR) {
-                setError(runtime, condition.message());
+            if (condition.error() != null) {
+                runtime.state = TaskTriggerState.ERROR;
+                runtime.message = condition.error();
                 return;
             }
-            if (condition.outcome() != ConditionOutcome.HIT) {
-                runtime.state = condition.outcome() == ConditionOutcome.WAITING
-                        && !host.errorSkipEnabled(trigger.targetTaskId())
-                        ? TaskTriggerState.ERROR : TaskTriggerState.IDLE;
-                runtime.message = condition.message() == null ? idleMessage(trigger) : condition.message();
+            if (!condition.matched()) {
+                runtime.state = TaskTriggerState.IDLE;
+                runtime.message = idleMessage(trigger);
                 return;
             }
-            if (blockForFailure(runtime)) return;
             host.start(
                     runtime.configuration.target,
                     trigger.priority(),
@@ -458,7 +400,8 @@ final class TaskTriggerManager {
                     + runtime.configuration.target.name()
                     + "”";
         } catch (RuntimeException exception) {
-            setError(runtime, safeMessage(exception));
+            runtime.state = TaskTriggerState.ERROR;
+            runtime.message = safeMessage(exception);
         }
     }
 
@@ -470,7 +413,7 @@ final class TaskTriggerManager {
         }
         if (coordinate.dimension() != null
                 && !navigation.isInDimension(coordinate.dimension())) {
-            return ConditionResult.waiting("等待进入坐标所在维度");
+            return ConditionResult.error("等待进入坐标所在维度");
         }
         BlockPosition center = new BlockPosition(
                 coordinate.x(),
@@ -494,14 +437,14 @@ final class TaskTriggerManager {
         TaskTriggerDefinition trigger = runtime.configuration.trigger;
         FoodStatus food = foodConsumption.observe();
         if (!food.connected()) {
-            return ConditionResult.waiting("无法读取当前饱食度");
+            return ConditionResult.error("无法读取当前饱食度");
         }
         if (food.foodLevel() > trigger.foodLevelThreshold()) {
             return ConditionResult.miss();
         }
         if (trigger.requiredProtectedFood() != null
                 && !host.hasProtectedFood(trigger.requiredProtectedFood())) {
-            return ConditionResult.waiting("等待背包保留食物 " + trigger.requiredProtectedFood());
+            return ConditionResult.error("等待背包保留食物 " + trigger.requiredProtectedFood());
         }
         return ConditionResult.hit();
     }
@@ -552,23 +495,17 @@ final class TaskTriggerManager {
                 : message;
     }
 
-    private enum ConditionOutcome { HIT, MISS, WAITING, ERROR }
-
-    private record ConditionResult(ConditionOutcome outcome, String message) {
+    private record ConditionResult(boolean matched, String error) {
         private static ConditionResult hit() {
-            return new ConditionResult(ConditionOutcome.HIT, null);
+            return new ConditionResult(true, null);
         }
 
         private static ConditionResult miss() {
-            return new ConditionResult(ConditionOutcome.MISS, null);
-        }
-
-        private static ConditionResult waiting(String message) {
-            return new ConditionResult(ConditionOutcome.WAITING, message);
+            return new ConditionResult(false, null);
         }
 
         private static ConditionResult error(String message) {
-            return new ConditionResult(ConditionOutcome.ERROR, message);
+            return new ConditionResult(false, message);
         }
     }
 
@@ -598,8 +535,6 @@ final class TaskTriggerManager {
         private TriggerConfiguration configuration;
         private TaskTriggerState state = TaskTriggerState.IDLE;
         private String message;
-        private String lastReportedError;
-        private boolean failureBlocked;
         private boolean waitingForRun;
         private boolean cacheEventPending;
         private long nextCheckTick;

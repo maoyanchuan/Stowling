@@ -96,8 +96,6 @@
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
         warehouseBody: document.querySelector("#robot-warehouse-body")
     };
-    const errorSettings = window.StowlingSettings.taskErrorSettings(
-        document.querySelector("#auto-error-skip"), document.querySelector("#auto-failure-cooldown"));
     let pickupOpenFallbackOwner;
     function loadPickupOpenFallback(id, enabled) {
         if (pickupOpenFallbackOwner !== undefined && pickupOpenFallbackOwner !== id) {
@@ -274,7 +272,6 @@
             draft.overflowDestinationRef, "请选择机器人仓库区域");
         Picker.group(elements.warehouse, undefined, "regions", false);
         elements.warehouseMixed.checked = draft.robotWarehouseMixedBoxes;
-        errorSettings.load(draft.id, draft);
         loadPickupOpenFallback(draft.id, draft.kind !== "CLASSIFICATION"
             && draft.pickupFullInventoryOpenFallbackEnabled === true);
         const available = [...state.regularTasks, ...state.items]
@@ -333,7 +330,6 @@
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
             overflowDestinationRef: elements.warehouse.value,
             robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
-            ...errorSettings.read(),
             pickupFullInventoryOpenFallbackEnabled: kind !== "CLASSIFICATION"
                 && elements.pickupOpenFallback.checked,
             remainderPolicy: {
@@ -479,7 +475,7 @@
         const kind = state.draft.kind;
         const pickup = kind === "PICKUP";
         const classification = kind === "CLASSIFICATION";
-        const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
+        const showExperiments = !classification && window.StowlingTaskDebugMode?.enabled() === true;
         elements.experimentsRoot.hidden = !showExperiments;
         elements.experimentsRoot.inert = !showExperiments;
         const packing = elements.cacheEnabled.closest("section");
@@ -573,7 +569,6 @@
             if (openFallbackActive) {
                 activeLabels.push("满包无安全手直开容器（pickup-full-inventory-open-fallback）");
             }
-            activeLabels.push(...window.StowlingSettings.taskErrorLabels(selected ? errorSettings.read() : item));
             row.experimentStatus.textContent = activeLabels.length
                 ? "已启用实验性设置：" + activeLabels.join("、") : "";
             row.experimentStatus.hidden = !activeLabels.length;
@@ -625,7 +620,6 @@
         if (!classification && elements.pickupOpenFallback.checked) {
             activeExperiments.push("满包无安全手直开容器（pickup-full-inventory-open-fallback）");
         }
-        activeExperiments.push(...window.StowlingSettings.taskErrorLabels(errorSettings.read()));
         elements.experimentsSummary.textContent = activeExperiments.length
             ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";
         elements.experimentsHeader.title = activeExperiments.join("；");
@@ -675,7 +669,8 @@
      */
     function phaseEnabled(phase) {
         if (phase === "experiments") {
-            return window.StowlingTaskDebugMode?.enabled() === true;
+            return state.draft.kind !== "CLASSIFICATION"
+                && window.StowlingTaskDebugMode?.enabled() === true;
         }
         if (phase === "pickup") return elements.collectEnabled.checked;
         if (phase === "packing") return elements.cacheEnabled.checked;

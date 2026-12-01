@@ -68,8 +68,6 @@
             overflowEnabled: false,
             overflowDestinationRef: "",
             robotWarehouseMixedBoxes: true,
-            errorSkipEnabled: false,
-            failureCooldownEnabled: false,
             pickupFullInventoryOpenFallbackEnabled: false,
             remainderPolicy: remainderPolicy(DEFAULT_REMAINDER_POLICY, kind),
             cleanupDestinationRef: "",
@@ -113,8 +111,6 @@
             overflowEnabled: item?.overflowEnabled === true,
             overflowDestinationRef: String(item?.overflowDestinationRef || ""),
             robotWarehouseMixedBoxes: item?.robotWarehouseMixedBoxes !== false,
-            errorSkipEnabled: item?.errorSkipEnabled === true,
-            failureCooldownEnabled: item?.failureCooldownEnabled === true,
             pickupFullInventoryOpenFallbackEnabled: item?.kind !== "CLASSIFICATION"
                 && item?.pickupFullInventoryOpenFallbackEnabled === true,
             remainderPolicy: remainderPolicy(item?.remainderPolicy, item?.kind),
@@ -277,8 +273,6 @@
             overflowEnabled: draft.overflowEnabled === true,
             overflowDestinationRef: draft.overflowDestinationRef || "",
             robotWarehouseMixedBoxes: draft.robotWarehouseMixedBoxes !== false,
-            errorSkipEnabled: draft.errorSkipEnabled === true,
-            failureCooldownEnabled: draft.failureCooldownEnabled === true,
             pickupFullInventoryOpenFallbackEnabled: draft.kind !== "CLASSIFICATION"
                 && draft.pickupFullInventoryOpenFallbackEnabled === true,
             remainderPolicy: remainderPolicy(draft.remainderPolicy, draft.kind),

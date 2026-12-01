@@ -67,7 +67,8 @@ class ConfigValidatorTest {
     @Test
     void refreshRejectsRemovedFlagsInNewRequests() {
         var zone = categoryZone("Storage");
-        for (String field : List.of("reuseSafeHandEnabled", "nearbyRouteEnabled")) {
+        for (String field : List.of("reuseSafeHandEnabled", "nearbyRouteEnabled",
+                "foodPauseResumeEnabled")) {
             var step = TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE,
                     Map.of("targetRef", "category-zone:" + zone.id(), field, "false"));
             assertThrows(V2ValidationException.class, () -> ConfigValidator.requireValidStep(

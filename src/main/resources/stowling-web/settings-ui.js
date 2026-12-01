@@ -191,43 +191,7 @@
         }
     }, true);
 
-    function taskErrorLabels(settings, options = {}) {
-        const labels = [];
-        if (settings?.errorSkipEnabled) labels.push("报错跳过本次（task-error-skip）");
-        if (options.cooldown !== false && settings?.failureCooldownEnabled) {
-            labels.push("阶梯冷却（task-failure-cooldown）");
-        }
-        return labels;
-    }
-
-    function taskErrorSettings(skip, cooldown = null) {
-        let owner;
-        function load(id, settings) {
-            // Editors move between cards. A different task gets its own input nodes.
-            if (owner !== undefined && owner !== id) {
-                const nextSkip = skip.cloneNode(false);
-                skip.replaceWith(nextSkip);
-                skip = nextSkip;
-                if (cooldown) {
-                    const nextCooldown = cooldown.cloneNode(false);
-                    cooldown.replaceWith(nextCooldown);
-                    cooldown = nextCooldown;
-                }
-            }
-            owner = id;
-            skip.checked = settings?.errorSkipEnabled === true;
-            if (cooldown) cooldown.checked = settings?.failureCooldownEnabled === true;
-        }
-        function read() {
-            return {
-                errorSkipEnabled: skip.checked,
-                failureCooldownEnabled: cooldown ? cooldown.checked : false
-            };
-        }
-        return {load, read};
-    }
-
     window.StowlingSettings = Object.freeze({
-        switchControl, disclosure, optionalSection, reveal, bindDisclosure, taskErrorSettings, taskErrorLabels
+        switchControl, disclosure, optionalSection, reveal, bindDisclosure
     });
 })();

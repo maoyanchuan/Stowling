@@ -66,8 +66,7 @@ public final class TaskFlowNormalizer {
                     definition.detectionIntervalSeconds(), definition.followUpDelaySeconds(),
                     definition.followUpEnabled(), definition.remainderPolicy(),
                     definition.robotWarehouseMixedBoxes(),
-                    definition.errorSkipEnabled(),
-                    definition.failureCooldownEnabled(), definition.pickupFullInventoryOpenFallbackEnabled());
+                    definition.pickupFullInventoryOpenFallbackEnabled());
             definitions.add(updated);
             migrated.put(updated.classificationTaskId(), updated);
         }
@@ -209,9 +208,7 @@ public final class TaskFlowNormalizer {
                     task.requeueAfterInterruption(),
                     task.folderId(),
                     task.cleanupPolicy(),
-                    task.autoEatOptions(),
-                    task.errorSkipEnabled(),
-                    task.failureCooldownEnabled()
+                    task.autoEatOptions()
             );
             replacements.put(task.id(), interrupted);
             if (!taskIds.contains(interruptionId)) {
@@ -232,9 +229,7 @@ public final class TaskFlowNormalizer {
                         false,
                         task.folderId(),
                         task.cleanupPolicy(),
-                        null,
-                        task.errorSkipEnabled(),
-                        task.failureCooldownEnabled()
+                        null
                 ));
                 taskIds.add(interruptionId);
             }
@@ -289,7 +284,7 @@ public final class TaskFlowNormalizer {
         return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
                 steps, task.interruptionMode(), task.interruptionTaskRef(),
                 task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
-                task.cleanupPolicy(), task.autoEatOptions(), task.errorSkipEnabled(), task.failureCooldownEnabled());
+                task.cleanupPolicy(), task.autoEatOptions());
     }
 
     private static TaskDefinition inheritLayoutRecognition(
@@ -311,7 +306,7 @@ public final class TaskFlowNormalizer {
                 remapStepIds(steps, definition.derivedId(role)),
                 task.interruptionMode(), task.interruptionTaskRef(),
                 task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
-                task.cleanupPolicy(), task.autoEatOptions(), definition.errorSkipEnabled(), definition.failureCooldownEnabled());
+                task.cleanupPolicy(), task.autoEatOptions());
     }
 
     private static TaskDefinition classificationOverflowBaseline(TaskDefinition task,
@@ -341,7 +336,7 @@ public final class TaskFlowNormalizer {
         return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
                 steps, task.interruptionMode(), task.interruptionTaskRef(),
                 task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
-                task.cleanupPolicy(), task.autoEatOptions(), task.errorSkipEnabled(), task.failureCooldownEnabled());
+                task.cleanupPolicy(), task.autoEatOptions());
     }
 
     private static boolean isClassificationOverflow(TaskStep step) {
@@ -385,7 +380,7 @@ public final class TaskFlowNormalizer {
         return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
                 steps, task.interruptionMode(), task.interruptionTaskRef(),
                 task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
-                task.cleanupPolicy(), task.autoEatOptions(), task.errorSkipEnabled(), task.failureCooldownEnabled());
+                task.cleanupPolicy(), task.autoEatOptions());
     }
 
     private static TaskDefinition applyOwnedTaskSettings(TaskDefinition task,
@@ -397,13 +392,11 @@ public final class TaskFlowNormalizer {
         boolean allowFallback = owner.pickupFullInventoryOpenFallbackEnabled()
                 && !task.id().equals(owner.classificationTaskId());
         var steps = pickupOpenFallbackSteps(task.steps(), allowFallback);
-        if (steps.equals(task.steps()) && owner.cleanupPolicy().equals(task.cleanupPolicy())
-                && owner.errorSkipEnabled() == task.errorSkipEnabled()
-                && owner.failureCooldownEnabled() == task.failureCooldownEnabled()) return task;
+        if (steps.equals(task.steps()) && owner.cleanupPolicy().equals(task.cleanupPolicy())) return task;
         return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
                 steps, task.interruptionMode(), task.interruptionTaskRef(),
                 task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
-                owner.cleanupPolicy(), task.autoEatOptions(), owner.errorSkipEnabled(), owner.failureCooldownEnabled());
+                owner.cleanupPolicy(), task.autoEatOptions());
     }
 
     // The saved definition owns the setting, including when a config edit leaves older generated steps.
@@ -449,7 +442,7 @@ public final class TaskFlowNormalizer {
         return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
                 steps, task.interruptionMode(), task.interruptionTaskRef(),
                 task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
-                task.cleanupPolicy(), task.autoEatOptions(), task.errorSkipEnabled(), task.failureCooldownEnabled());
+                task.cleanupPolicy(), task.autoEatOptions());
     }
 
     private static TaskDefinition upgradeAutoCollection(
@@ -492,7 +485,7 @@ public final class TaskFlowNormalizer {
         return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
                 upgraded, task.interruptionMode(), task.interruptionTaskRef(),
                 task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
-                task.cleanupPolicy(), task.autoEatOptions(), task.errorSkipEnabled(), task.failureCooldownEnabled());
+                task.cleanupPolicy(), task.autoEatOptions());
     }
 
     private static TaskDefinition normalizeTask(TaskDefinition task, boolean autoClassify) {
@@ -512,9 +505,7 @@ public final class TaskFlowNormalizer {
                 task.requeueAfterInterruption(),
                 task.folderId(),
                 task.cleanupPolicy(),
-                task.autoEatOptions(),
-                task.errorSkipEnabled(),
-                task.failureCooldownEnabled()
+                task.autoEatOptions()
         );
     }
 
@@ -793,6 +784,7 @@ public final class TaskFlowNormalizer {
             case ContainerCacheRefresh.MODULE -> {
                 result.remove("reuseSafeHandEnabled");
                 result.remove("nearbyRouteEnabled");
+                result.remove("foodPauseResumeEnabled");
             }
             case ConfigValidator.MOVE_TO_COORDINATE,
                     ConfigValidator.WITHDRAW_FOOD -> {

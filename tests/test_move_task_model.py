@@ -141,8 +141,8 @@ def test_movement_tasks_drop_inapplicable_error_and_cooldown_flags() -> None:
             return {
                 draftHasSkip: "errorSkipEnabled" in draft,
                 draftHasCooldown: "failureCooldownEnabled" in draft,
-                errorSkipEnabled: saved.errorSkipEnabled,
-                failureCooldownEnabled: saved.failureCooldownEnabled,
+                savedHasSkip: "errorSkipEnabled" in saved,
+                savedHasCooldown: "failureCooldownEnabled" in saved,
             };
         })()
         """
@@ -150,8 +150,8 @@ def test_movement_tasks_drop_inapplicable_error_and_cooldown_flags() -> None:
     assert result == {
         "draftHasSkip": False,
         "draftHasCooldown": False,
-        "errorSkipEnabled": False,
-        "failureCooldownEnabled": False,
+        "savedHasSkip": False,
+        "savedHasCooldown": False,
     }
 
 

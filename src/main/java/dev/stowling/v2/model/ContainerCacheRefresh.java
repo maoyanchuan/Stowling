@@ -9,12 +9,11 @@ import java.util.Set;
 public record ContainerCacheRefresh(List<ResourceReference> targets, boolean chests, boolean barrels,
         boolean shulkerBoxes, boolean otherContainers, boolean scanMarkers,
         boolean includeMarkersInInventory, boolean markerOnly, boolean categoryStorageOnlyEnabled,
-        boolean multiAreaEnabled, boolean foodPauseResumeEnabled) {
+        boolean multiAreaEnabled) {
     public static final String MODULE = "REFRESH_CONTAINER_CACHE";
     public static final String TARGET_REF = "targetRef";
     public static final String TARGET_REFS = "targetRefs";
     public static final String MULTI_AREA = "multiAreaEnabled";
-    public static final String FOOD_PAUSE = "foodPauseResumeEnabled";
     public static final String CHESTS = "chests";
     public static final String BARRELS = "barrels";
     public static final String SHULKER_BOXES = "shulkerBoxes";
@@ -25,7 +24,7 @@ public record ContainerCacheRefresh(List<ResourceReference> targets, boolean che
     public static final String CATEGORY_STORAGE_ONLY = "categoryStorageOnlyEnabled";
     public static final Set<String> BOOLEAN_FIELDS = Set.of(CHESTS, BARRELS, SHULKER_BOXES,
             OTHER_CONTAINERS, SCAN_MARKERS, INCLUDE_MARKERS, MARKER_ONLY, CATEGORY_STORAGE_ONLY,
-            MULTI_AREA, FOOD_PAUSE);
+            MULTI_AREA);
 
     public ContainerCacheRefresh {
         targets = List.copyOf(targets).stream().distinct().toList();
@@ -54,16 +53,11 @@ public record ContainerCacheRefresh(List<ResourceReference> targets, boolean che
                 readBoolean(parameters, INCLUDE_MARKERS, false),
                 readBoolean(parameters, MARKER_ONLY, false),
                 readBoolean(parameters, CATEGORY_STORAGE_ONLY, false),
-                readBoolean(parameters, MULTI_AREA, false),
-                readBoolean(parameters, FOOD_PAUSE, false));
+                readBoolean(parameters, MULTI_AREA, false));
     }
 
     public ResourceReference target() {
         return targets.getFirst();
-    }
-
-    public boolean foodPauseResume() {
-        return foodPauseResumeEnabled && !markerOnly;
     }
 
     public static List<ResourceReference> readTargets(Map<String, String> parameters) {

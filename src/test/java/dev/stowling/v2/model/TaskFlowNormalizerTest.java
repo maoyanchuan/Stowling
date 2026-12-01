@@ -17,7 +17,7 @@ class TaskFlowNormalizerTest {
         var second = new ResourceReference(ResourceType.CATEGORY_ZONE, UUID.randomUUID().toString());
         var definition = task(TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE,
                 Map.of("targetRefs", new com.google.gson.Gson().toJson(List.of(first.encode(),
-                        second.encode())), "foodPauseResumeEnabled", "true")));
+                        second.encode())))));
         assertTrue(TaskFlowNormalizer.references(definition, first));
         assertTrue(TaskFlowNormalizer.references(definition, second));
     }
@@ -28,12 +28,15 @@ class TaskFlowNormalizerTest {
             for (String route : List.of("true", "false", "invalid", "")) {
                 var values = Map.of("targetRef", "region:" + UUID.randomUUID(),
                         "categoryStorageOnlyEnabled", "true", "chests", "false",
-                        "reuseSafeHandEnabled", hand, "nearbyRouteEnabled", route);
+                        "reuseSafeHandEnabled", hand, "nearbyRouteEnabled", route,
+                        "foodPauseResumeEnabled", "true");
                 var refresh = TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE,
                         values);
                 var other = TaskStep.action(UUID.randomUUID(), "OTHER_MODULE", values);
                 var branch = TaskStep.conditional(UUID.randomUUID(),
-                        Map.of("condition", "ALWAYS"), List.of(refresh), List.of(refresh));
+                        Map.of("condition", "ALWAYS"),
+                        List.of(TaskStep.action(UUID.randomUUID(), refresh.moduleId(), values)),
+                        List.of(TaskStep.action(UUID.randomUUID(), refresh.moduleId(), values)));
                 var original = task(refresh, branch, other);
                 var normalized = TaskFlowNormalizer.normalize(config(original)).tasks().getFirst();
                 var expected = Map.of("targetRef", values.get("targetRef"),

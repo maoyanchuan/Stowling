@@ -22,7 +22,7 @@ class AutoClassifyTaskFactoryTest {
                 var definition = new AutoClassifyDefinition(UUID.randomUUID(), "Task", false, true,
                         true, "coordinate:" + UUID.randomUUID(), null, "region:" + UUID.randomUUID(),
                         List.of(area), TaskPriority.NORMAL, false, null, null, null, null, kind,
-                        null, null, null, null, null, null, false, false, enabled);
+                        null, null, null, null, null, null, enabled);
                 var tasks = AutoClassifyTaskFactory.tasks(definition, List.of());
                 boolean applies = enabled && kind != AutoClassifyDefinition.Kind.CLASSIFICATION;
                 assertEquals(applies, definition.pickupFullInventoryOpenFallbackEnabled());

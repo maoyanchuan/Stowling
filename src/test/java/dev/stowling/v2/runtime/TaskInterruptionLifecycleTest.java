@@ -725,84 +725,6 @@ class TaskInterruptionLifecycleTest {
     }
 
     @Test
-    void experimentalCleanupFailureReleasesTemporaryOwnerAndRunsNextTask() {
-        var navigation = new RecordingNavigation();
-        var registry = registry(navigation);
-        var released = new ArrayList<UUID>();
-        registry.setStorageAutomation(new dev.stowling.v2.runtime.modules.StorageAutomationPort() {
-            @Override
-            public boolean hasTemporaryResources(UUID owner) {
-                return released.isEmpty();
-            }
-            @Override
-            public void releaseTemporaryResources(UUID owner) {
-                released.add(owner);
-            }
-            @Override
-            public TaskModuleExecutor cleanup(TaskExecutionContext context) {
-                throw new IllegalStateException("cleanup unavailable");
-            }
-            @Override
-            public TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
-                    Map<String, Integer> items) {
-                throw new AssertionError("unused");
-            }
-        });
-        var manager = new TaskRunManager(navigation, registry);
-        var baseBackground = task("Background", TaskPriority.BACKGROUND, TaskInterruptionMode.NONE,
-                actionStep(ADD_MANAGED), actionStep(SLOW));
-        var background = new TaskDefinition(baseBackground.id(), baseBackground.name(),
-                baseBackground.priority(), baseBackground.repeatWhenIdle(), baseBackground.steps(),
-                baseBackground.interruptionMode(), baseBackground.interruptionTaskRef(),
-                baseBackground.defaultInterruptionFlow(), baseBackground.requeueAfterInterruption(),
-                baseBackground.folderId(), baseBackground.cleanupPolicy(),
-                baseBackground.autoEatOptions(), true, false);
-        var next = task("Urgent", TaskPriority.URGENT, TaskInterruptionMode.NONE, actionStep(NOOP));
-        var config = config(List.of(), List.of(background, next));
-        manager.refreshTriggers(config);
-        var run = manager.start(background, config, null);
-        manager.tick();
-        var urgent = manager.start(next, config, null);
-        for (int tick = 0; tick < 8; tick++) manager.tick();
-        assertEquals(List.of(run.runId()), released);
-        assertEquals(TaskRunState.PREEMPTED, runState(manager, run.runId()));
-        assertEquals(TaskRunState.SUCCEEDED, runState(manager, urgent.runId()));
-        assertEquals(1, manager.anomalies().size());
-        var error = manager.anomalies().getFirst();
-        assertEquals("DANGER", error.severity());
-        assertEquals("中断收尾", error.location());
-        assertTrue(error.reason().contains("cleanup unavailable"));
-        assertTrue(error.reason().contains("Urgent"));
-        assertTrue(error.reason().contains("请检查背包"));
-        assertTrue(manager.failureCooldowns().isEmpty());
-        assertFalse(manager.hasPendingTask(background.id()));
-    }
-
-    @Test
-    void cancelledRepeatsReportUnsafeStopWithoutSchedulingAnotherRun() {
-        for (boolean force : List.of(false, true)) {
-            var navigation = new RecordingNavigation();
-            navigation.stopOutcomes(StopOutcome.UNSAFE);
-            var manager = new TaskRunManager(navigation, registry(navigation));
-            var repeat = new TaskDefinition(UUID.randomUUID(), "Repeat", TaskPriority.BACKGROUND,
-                    true, List.of(actionStep(SLOW)), TaskInterruptionMode.NONE, null,
-                    false, false, null, null, null, true, true);
-            var run = manager.start(repeat, List.of());
-            manager.tick();
-            if (force) manager.forceStop(run.runId());
-            else manager.cancel(run.runId());
-            manager.tick();
-            assertEquals(TaskRunState.CANCELLED, runState(manager, run.runId()));
-            assertEquals(1, manager.anomalies().size());
-            assertTrue(manager.failureCooldowns().isEmpty());
-            manager.clearAllFailureCooldowns();
-            manager.tick();
-            assertFalse(manager.hasPendingTask(repeat.id()));
-            assertEquals(1, manager.runs().size());
-        }
-    }
-
-    @Test
     void lostBoxEndsTheRunAfterSettlingRemainingCargoWithoutRunningSuccessSteps() {
         var navigation = new RecordingNavigation();
         var manager = new TaskRunManager(navigation, registry(navigation, factory("LOST_TEST_BOX")));
@@ -812,13 +734,12 @@ class TaskInterruptionLifecycleTest {
                 false, List.of(TaskStep.createTask(UUID.randomUUID(), Map.of("taskRef", "task:" + next.id(),
                     "afterSuccess", "true")), actionStep(ADD_MANAGED), actionStep("LOST_TEST_BOX"),
                     actionStep(SLOW)), TaskInterruptionMode.CUSTOM, "task:" + cleanup.id(), false,
-                false, null, null, null, false, false);
+                false);
         var config = config(List.of(), List.of(task, next, cleanup));
         manager.refreshTriggers(config);
         var run = manager.startOnce(task, config);
         for (int tick = 0; tick < 8; tick++) manager.tick();
         assertEquals(TaskRunState.SKIPPED, runState(manager, run.runId()));
-        assertTrue(manager.failureCooldowns().isEmpty());
         assertEquals(1, manager.anomalies().size());
         assertEquals(1, manager.runs().size());
         assertFalse(manager.runs().getFirst().message().contains("受管物品"));
@@ -855,7 +776,7 @@ class TaskInterruptionLifecycleTest {
         var source = new TaskDefinition(UUID.randomUUID(), "Final settlement", TaskPriority.NORMAL,
                 false, List.of(actionStep(ADD_MANAGED), TaskStep.createTask(UUID.randomUUID(),
                         Map.of("taskRef", "task:" + next.id(), "afterSuccess", "true"))),
-                TaskInterruptionMode.NONE, null, false, false, null, null, null, false, false);
+                TaskInterruptionMode.NONE, null, false, false);
         var config = config(List.of(), List.of(source, next));
         manager.refreshTriggers(config);
         var run = manager.startOnce(source, config);
@@ -863,11 +784,10 @@ class TaskInterruptionLifecycleTest {
         assertEquals(TaskRunState.SKIPPED, runState(manager, run.runId()));
         assertEquals(1, manager.runs().size());
         assertEquals(1, manager.anomalies().size());
-        assertTrue(manager.failureCooldowns().isEmpty());
     }
 
     @Test
-    void failureDuringCleanupAfterALostBoxStillCountsAsATaskFailure() {
+    void failedCleanupAfterALostBoxKeepsTheSlotAndTheRecoveryAnomaly() {
         var navigation = new RecordingNavigation();
         var manager = new TaskRunManager(navigation, registry(navigation, factory("LOST_TEST_BOX")));
         var unreachable = coordinate(UUID.randomUUID());
@@ -876,17 +796,17 @@ class TaskInterruptionLifecycleTest {
                 moveStep(unreachable.id()));
         var task = new TaskDefinition(UUID.randomUUID(), "Recover box", TaskPriority.NORMAL,
                 false, List.of(actionStep(ADD_MANAGED), actionStep("LOST_TEST_BOX")),
-                TaskInterruptionMode.CUSTOM, "task:" + cleanup.id(), false, false,
-                null, null, null, true, true);
+                TaskInterruptionMode.CUSTOM, "task:" + cleanup.id(), false, false);
         var config = config(List.of(unreachable), List.of(task, cleanup));
         manager.refreshTriggers(config);
         var run = manager.startOnce(task, config);
         for (int tick = 0; tick < 8; tick++) manager.tick();
-        assertEquals(TaskRunState.FAILED, runState(manager, run.runId()));
-        assertEquals(1, manager.failureCooldowns().getFirst().consecutiveFailures());
-        assertEquals(2, manager.anomalies().size());
-        assertEquals("中断收尾", manager.anomalies().getFirst().location());
-        assertTrue(manager.anomalies().getFirst().reason().contains("无法前往"));
+        assertEquals(TaskRunState.INTERRUPTION_FAILED, runState(manager, run.runId()));
+        assertTrue(manager.busy());
+        assertEquals(1, manager.anomalies().size());
+        var lostBox = manager.anomalies().getFirst();
+        assertEquals("1, 2, 3", lostBox.location());
+        assertEquals("DANGER", lostBox.severity());
     }
 
     @Test
@@ -943,7 +863,6 @@ class TaskInterruptionLifecycleTest {
         assertTrue(manager.status().orElseThrow().message().contains("原任务停止原因"));
         assertTrue(manager.status().orElseThrow().message().contains("Urgent"));
         assertTrue(manager.anomalies().isEmpty());
-        assertTrue(manager.failureCooldowns().isEmpty());
     }
 
 

@@ -77,76 +77,6 @@ class MinecraftContainerCacheRefreshTest {
                 .map(RegionDefinition::id).distinct().toList());
     }
 
-    @Test
-    void foodPauseWaitsForCacheConfirmationAndResumesRemainingBoxesFromCurrentPosition() {
-        var world = new World();
-        world.loadAll = true;
-        world.memory = "before";
-        var inspection = new Inspection();
-        var refresh = refresh(world, inspection, Map.of("foodPauseResumeEnabled", "true"));
-        refresh.start();
-        refresh.tick();
-        refresh.tick();
-        refresh.tick();
-        var firstSession = inspection.session;
-        refresh.requestPauseAtSafeNode();
-        refresh.tick();
-        assertFalse(refresh.pausedAtSafeNode());
-        assertEquals(0, firstSession.canceled);
-        world.memory = "confirmed";
-        refresh.tick();
-        refresh.tick();
-        assertTrue(refresh.pausedAtSafeNode());
-        assertEquals(List.of(FIRST), firstSession.opened);
-        assertEquals(1, firstSession.canceled);
-        world.reachable = Set.of(LAST);
-        world.memory = null;
-        refresh.resumeFromPause();
-        refresh.tick();
-        assertFalse(refresh.pausedAtSafeNode());
-        assertEquals(2, inspection.sessions);
-        assertEquals(List.of(LAST), inspection.session.opened);
-        assertEquals(TaskModuleState.FAILED, finish(refresh).state());
-        assertEquals(List.of(LAST, BLOCKED), inspection.session.opened);
-        assertEquals(List.of(FIRST), firstSession.opened);
-    }
-
-    @Test
-    void pauseDuringApproachReturnsUnopenedTargetToQueueInsteadOfSkippingIt() {
-        var world = new World();
-        world.loadAll = true;
-        var inspection = new Inspection();
-        inspection.canPauseBeforeOpen = true;
-        var refresh = refresh(world, inspection, Map.of("foodPauseResumeEnabled", "true"));
-        refresh.start();
-        refresh.tick();
-        refresh.tick();
-        refresh.tick();
-        refresh.requestPauseAtSafeNode();
-        refresh.tick();
-        assertTrue(refresh.pausedAtSafeNode());
-        refresh.resumeFromPause();
-        assertEquals(TaskModuleState.FAILED, finish(refresh).state());
-        assertEquals(List.of(FIRST, BLOCKED, LAST), inspection.session.opened);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void pauseHookIsInactiveWhenDisabledAndExplicitStopNeverResumes(boolean enabled) {
-        var world = new World();
-        var inspection = new Inspection();
-        var refresh = refresh(world, inspection,
-                Map.of("foodPauseResumeEnabled", Boolean.toString(enabled)));
-        refresh.start();
-        refresh.tick();
-        refresh.requestPauseAtSafeNode();
-        refresh.tick();
-        assertEquals(enabled, refresh.pausedAtSafeNode());
-        refresh.cancel();
-        assertEquals(TaskModuleState.SUCCEEDED, refresh.tick().state());
-        assertEquals(enabled ? 0 : 1, inspection.sessions);
-    }
-
     @ParameterizedTest
     @ValueSource(strings = {"true", "false", "invalid", ""})
     void baselineCollectsLoadedSlicesAndUsesOneSessionRegardlessOfRetiredFlags(String legacy) {
@@ -571,12 +501,11 @@ class MinecraftContainerCacheRefreshTest {
         private int sessions;
         private Inspection session;
         private RuntimeException pollFailure;
-        private boolean canPauseBeforeOpen;
+
         @Override
         public ContainerInspectionPort openReadSession() {
             sessions++;
             session = new Inspection();
-            session.canPauseBeforeOpen = canPauseBeforeOpen;
             return session;
         }
 
@@ -593,11 +522,6 @@ class MinecraftContainerCacheRefreshTest {
             return BLOCKED.equals(opened.getLast())
                     ? ContainerInspectionResult.failed("cannot open")
                     : ContainerInspectionResult.success("empty", Set.of());
-        }
-
-        @Override
-        public boolean canPauseBeforeOpen() {
-            return canPauseBeforeOpen;
         }
 
         @Override

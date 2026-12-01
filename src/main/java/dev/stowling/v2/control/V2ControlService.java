@@ -212,10 +212,6 @@ public interface V2ControlService {
 
     RunListResponse taskRuns();
 
-    TaskAnomalyListResponse clearFailureCooldown(UUID taskId);
-
-    TaskAnomalyListResponse clearAllFailureCooldowns();
-
     default TaskAnomalyListResponse taskAnomalies() {
         return new TaskAnomalyListResponse(List.of());
     }

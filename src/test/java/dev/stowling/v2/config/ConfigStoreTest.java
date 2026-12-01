@@ -15,6 +15,7 @@ import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.AutoClassifyAreaDefinition;
 import dev.stowling.v2.model.AutoClassifyDefinition;
 import dev.stowling.v2.model.AutoClassifyTaskFactory;
+import dev.stowling.v2.model.AutoEatOptions;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CategoryZoneExpansionAxis;
@@ -27,6 +28,7 @@ import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.StoragePolicy;
 import dev.stowling.v2.model.TaskDefinition;
+import dev.stowling.v2.model.TaskFlowTemplates;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.model.TaskTriggerDefinition;
@@ -89,142 +91,37 @@ class ConfigStoreTest {
     }
 
     @Test
-    void oldTaskLocalErrorSwitchMigratesBothValuesAndPreservesExplicitChoices() throws Exception {
-        for (boolean previous : List.of(false, true)) {
-            var json = new Gson().toJsonTree(overflowPackingConfiguration(true, false)).getAsJsonObject();
-            var definition = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
-            definition.remove("errorSkipEnabled");
-            definition.remove("failureCooldownEnabled");
-            definition.addProperty("errorSkipCooldownEnabled", previous);
-            UUID moveId = UUID.randomUUID();
-            UUID materialId = UUID.randomUUID();
-            UUID refreshId = UUID.randomUUID();
-            var point = json.getAsJsonArray("coordinates").get(0).getAsJsonObject().get("id").getAsString();
-            var region = json.getAsJsonArray("regions").get(0).getAsJsonObject().get("id").getAsString();
-            var move = new Gson().toJsonTree(new TaskDefinition(moveId, "Move", List.of(
-                    TaskStep.action(UUID.randomUUID(), "MOVE_TO_COORDINATE",
-                            Map.of("targetRef", "coordinate:" + point))))).getAsJsonObject();
-            move.remove("errorSkipEnabled");
-            move.remove("failureCooldownEnabled");
-            move.addProperty("errorSkipCooldownEnabled", previous);
-            var material = new Gson().toJsonTree(new TaskDefinition(materialId, "Material", List.of(
-                    TaskStep.action(UUID.randomUUID(), "COLLECT_SCHEMATIC_MATERIALS",
-                            Map.of("targetRef", "region:" + region, "materials", "{\"minecraft:stone\":64}")))))
-                    .getAsJsonObject();
-            material.remove("errorSkipEnabled");
-            material.remove("failureCooldownEnabled");
-            material.addProperty("errorSkipCooldownEnabled", previous);
-            var refresh = new Gson().toJsonTree(new TaskDefinition(refreshId, "Refresh", List.of(
-                    TaskStep.action(UUID.randomUUID(), "REFRESH_CONTAINER_CACHE",
-                            Map.of("targetRefs", "[\"region:" + region + "\"]",
-                                    "chests", "true", "barrels", "true", "shulkerBoxes", "true",
-                                    "otherContainers", "false"))))).getAsJsonObject();
-            refresh.remove("errorSkipEnabled");
-            refresh.remove("failureCooldownEnabled");
-            refresh.addProperty("errorSkipCooldownEnabled", previous);
-            json.getAsJsonArray("tasks").add(move);
-            json.getAsJsonArray("tasks").add(material);
-            json.getAsJsonArray("tasks").add(refresh);
-            var path = directory.resolve("task-errors.json");
-            var store = new ConfigStore(path);
-            for (boolean explicit : List.of(false, true)) {
-                if (explicit) {
-                    definition.addProperty("failureCooldownEnabled", !previous);
-                    move.addProperty("errorSkipEnabled", true);
-                    move.addProperty("failureCooldownEnabled", true);
-                    material.addProperty("failureCooldownEnabled", true);
-                }
-                Files.writeString(path, json.toString());
-                var loaded = store.read();
-                var task = loaded.config().autoClassifyTasks().getFirst();
-                var restoredMove = loaded.config().tasks().stream().filter(t -> t.id().equals(moveId))
-                        .findFirst().orElseThrow();
-                var restoredMaterial = loaded.config().tasks().stream().filter(t -> t.id().equals(materialId))
-                        .findFirst().orElseThrow();
-                var restoredRefresh = loaded.config().tasks().stream().filter(t -> t.id().equals(refreshId))
-                        .findFirst().orElseThrow();
-                assertFalse(restoredMove.errorSkipEnabled());
-                assertFalse(restoredMove.failureCooldownEnabled());
-                assertEquals(previous, restoredMaterial.errorSkipEnabled());
-                assertFalse(restoredMaterial.failureCooldownEnabled());
-                assertEquals(previous, restoredRefresh.errorSkipEnabled());
-                assertEquals(previous, restoredRefresh.failureCooldownEnabled());
-                assertEquals(previous, task.errorSkipEnabled());
-                assertEquals(explicit ? !previous : previous, task.failureCooldownEnabled());
-                store.save(loaded.revision(), loaded.config());
-                assertFalse(Files.readString(path).contains("errorSkipCooldownEnabled"));
+    void retiredErrorSettingsAreDiscardedOnReadAndOmittedOnSave() throws Exception {
+        var path = directory.resolve("retired-error-settings.json");
+        var store = new ConfigStore(path);
+        var gson = new Gson();
+        var json = gson.toJsonTree(automaticConfiguration(true)).getAsJsonObject();
+        var eating = new TaskDefinition(UUID.randomUUID(), "Meal", TaskPriority.URGENT, false,
+                TaskFlowTemplates.scheduledEating(null, "minecraft:bread", 18, 32, true),
+                null, null, false, false, null, null, new AutoEatOptions(false, null, 32, true));
+        json.getAsJsonArray("tasks").add(gson.toJsonTree(eating));
+        Files.writeString(path, json.toString());
+        var expected = store.read().config();
+
+        var retired = List.of("errorSkipEnabled", "failureCooldownEnabled", "errorSkipCooldownEnabled");
+        for (String field : retired) {
+            json.addProperty(field, true);
+            json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject().addProperty(field, false);
+            for (var element : json.getAsJsonArray("tasks")) {
+                var task = element.getAsJsonObject();
+                task.addProperty(field, true);
+                if (task.has("autoEatOptions")) task.getAsJsonObject("autoEatOptions").addProperty(field, true);
             }
         }
-    }
-
-    @Test
-    void splitErrorSettingsUseTrimmedActionsOnReadAndDirectSave() throws Exception {
-        var point = new CoordinatePoint(UUID.randomUUID(), "Point", 0, 64, 0);
-        var region = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 2, 64, 2);
-        var gson = new Gson();
-        var json = gson.toJsonTree(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
-                List.of(point), List.of(), List.of(region))).getAsJsonObject();
-        var tasks = json.getAsJsonArray("tasks");
-        tasks.add(actionWithErrorSettings("Move", " MOVE_TO_COORDINATE ",
-                Map.of("targetRef", "coordinate:" + point.id())));
-        tasks.add(actionWithErrorSettings("Materials", " COLLECT_SCHEMATIC_MATERIALS ",
-                Map.of("targetRef", "region:" + region.id(), "materials", "{\"minecraft:stone\":64}")));
-        tasks.add(actionWithErrorSettings("Refresh", "REFRESH_CONTAINER_CACHE",
-                Map.of("targetRef", "region:" + region.id())));
-
-        Path file = directory.resolve("split-settings.json");
-        Files.writeString(file, json.toString());
-        var store = new ConfigStore(file);
-        var first = store.read();
-        var loaded = first.config().tasks();
-        assertFalse(loaded.get(0).errorSkipEnabled());
-        assertFalse(loaded.get(0).failureCooldownEnabled());
-        assertTrue(loaded.get(1).errorSkipEnabled());
-        assertFalse(loaded.get(1).failureCooldownEnabled());
-        assertTrue(loaded.get(2).errorSkipEnabled());
-        assertTrue(loaded.get(2).failureCooldownEnabled());
-
-        // Supply the original enabled flags to exercise save independently of read.
-        store.save(first.revision(), gson.fromJson(json, AppConfig.class));
-        var written = JsonParser.parseString(Files.readString(file)).getAsJsonObject()
-                .getAsJsonArray("tasks");
-        for (int i = 0; i < loaded.size(); i++) {
-            var task = written.get(i).getAsJsonObject();
-            assertEquals(loaded.get(i).errorSkipEnabled(), task.get("errorSkipEnabled").getAsBoolean());
-            assertEquals(loaded.get(i).failureCooldownEnabled(), task.get("failureCooldownEnabled").getAsBoolean());
-        }
-        assertEquals(first.config(), new ConfigStore(file).read().config());
-    }
-
-    @Test
-    void moveErrorSettingsAccountForTriggersAndInterruptionFlows() throws Exception {
-        var point = new CoordinatePoint(UUID.randomUUID(), "Point", 0, 64, 0);
-        var target = Map.of("targetRef", "coordinate:" + point.id());
-        var triggered = actionWithErrorSettings("Triggered", "MOVE_TO_COORDINATE", target);
-        var trigger = TaskTriggerDefinition.droppedItems(UUID.randomUUID(), "Dropped items",
-                UUID.fromString(triggered.get("id").getAsString()), TaskPriority.NORMAL,
-                20, 20, point.id(), null);
-        var flow = actionWithErrorSettings("Default flow", "MOVE_TO_COORDINATE", target);
-        flow.addProperty("interruptionMode", "NONE");
-        flow.addProperty("defaultInterruptionFlow", true);
-        var custom = actionWithErrorSettings("Custom", "MOVE_TO_COORDINATE", target);
-        custom.addProperty("interruptionMode", "CUSTOM");
-        custom.addProperty("interruptionTaskRef", "task:" + flow.get("id").getAsString());
-        var json = new Gson().toJsonTree(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
-                List.of(point), List.of(), List.of(), List.of(), List.of(trigger))).getAsJsonObject();
-        var tasks = json.getAsJsonArray("tasks");
-        tasks.add(triggered);
-        tasks.add(flow);
-        tasks.add(custom);
-        var file = directory.resolve("move-interruptions.json");
-        Files.writeString(file, json.toString());
-        var loaded = new ConfigStore(file).read().config().tasks();
-        assertTrue(loaded.get(0).errorSkipEnabled());
-        assertTrue(loaded.get(0).failureCooldownEnabled());
-        assertTrue(loaded.get(1).errorSkipEnabled());
-        assertFalse(loaded.get(1).failureCooldownEnabled());
-        assertTrue(loaded.get(2).errorSkipEnabled());
-        assertFalse(loaded.get(2).failureCooldownEnabled());
+        String legacy = json.toString();
+        Files.writeString(path, legacy);
+        var loaded = store.read();
+        assertEquals(expected, loaded.config());
+        assertEquals(legacy, Files.readString(path));
+        store.save(loaded.revision(), loaded.config());
+        String saved = Files.readString(path);
+        for (String field : retired) assertFalse(saved.contains(field));
+        assertEquals(expected, new ConfigStore(path).read().config());
     }
 
     @Test
@@ -232,8 +129,9 @@ class ConfigStoreTest {
         var point = new CoordinatePoint(UUID.randomUUID(), "Point", 0, 64, 0);
         var json = new Gson().toJsonTree(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                 List.of(point), List.of())).getAsJsonObject();
-        var task = actionWithErrorSettings("Repeat", "MOVE_TO_COORDINATE",
-                Map.of("targetRef", "coordinate:" + point.id()));
+        var task = new Gson().toJsonTree(new TaskDefinition(UUID.randomUUID(), "Repeat", List.of(
+                TaskStep.action(UUID.randomUUID(), "MOVE_TO_COORDINATE",
+                        Map.of("targetRef", "coordinate:" + point.id()))))).getAsJsonObject();
         task.addProperty("priority", "BACKGROUND");
         json.getAsJsonArray("tasks").add(task);
         var file = directory.resolve("repeat.json");
@@ -244,14 +142,6 @@ class ConfigStoreTest {
             var error = assertThrows(V2ValidationException.class, store::read);
             assertEquals("tasks[0].repeatWhenIdle 必须是布尔值", error.getMessage());
         }
-    }
-
-    private static JsonObject actionWithErrorSettings(String name, String moduleId,
-            Map<String, String> parameters) {
-        return new Gson().toJsonTree(Map.of("id", UUID.randomUUID(), "name", name,
-                "steps", List.of(Map.of("id", UUID.randomUUID(), "kind", "ACTION",
-                        "moduleId", moduleId, "parameters", parameters)),
-                "errorSkipEnabled", true, "failureCooldownEnabled", true)).getAsJsonObject();
     }
 
     @Test
@@ -455,29 +345,25 @@ class ConfigStoreTest {
     }
 
     @Test
-    void refreshMultiAreaOrderAndIndependentPauseSwitchRoundTrip() throws Exception {
+    void refreshMultiAreaOrderAndSwitchRoundTrip() throws Exception {
         var first = new RegionDefinition(UUID.randomUUID(), "First", 0, 64, 0, 1, 64, 0);
         var second = new RegionDefinition(UUID.randomUUID(), "Second", 8, 64, 0, 9, 64, 0);
         for (boolean multi : List.of(false, true)) {
-            for (boolean food : List.of(false, true)) {
-                var parameters = Map.of("targetRefs", new Gson().toJson(List.of(
-                        "region:" + second.id(), "region:" + first.id())),
-                        "multiAreaEnabled", Boolean.toString(multi),
-                        "foodPauseResumeEnabled", Boolean.toString(food));
-                var task = new TaskDefinition(UUID.randomUUID(), "Refresh", List.of(
-                        TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE,
-                                parameters)));
-                var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
-                        List.of(task), List.of(first, second), List.of());
-                Path path = directory.resolve("refresh-order-" + multi + "-" + food + ".json");
-                Files.writeString(path, new Gson().toJson(config));
-                var store = new ConfigStore(path);
-                var restored = store.read();
-                assertEquals(parameters, restored.config().tasks().getFirst()
-                        .steps().getFirst().parameters());
-                store.save(restored.revision(), restored.config());
-                assertEquals(restored.config(), new ConfigStore(path).read().config());
-            }
+            var parameters = Map.of("targetRefs", new Gson().toJson(List.of(
+                    "region:" + second.id(), "region:" + first.id())),
+                    "multiAreaEnabled", Boolean.toString(multi));
+            var task = new TaskDefinition(UUID.randomUUID(), "Refresh", List.of(
+                    TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE, parameters)));
+            var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
+                    List.of(task), List.of(first, second), List.of());
+            Path path = directory.resolve("refresh-order-" + multi + ".json");
+            Files.writeString(path, new Gson().toJson(config));
+            var store = new ConfigStore(path);
+            var restored = store.read();
+            assertEquals(parameters, restored.config().tasks().getFirst()
+                    .steps().getFirst().parameters());
+            store.save(restored.revision(), restored.config());
+            assertEquals(restored.config(), new ConfigStore(path).read().config());
         }
     }
 
@@ -488,7 +374,8 @@ class ConfigStoreTest {
             for (String legacy : List.of("true", "false", "invalid", "")) {
                 var parameters = Map.of("targetRef", "region:" + region.id(),
                         "categoryStorageOnlyEnabled", Boolean.toString(storageOnly),
-                        "reuseSafeHandEnabled", legacy, "nearbyRouteEnabled", legacy);
+                        "reuseSafeHandEnabled", legacy, "nearbyRouteEnabled", legacy,
+                        "foodPauseResumeEnabled", legacy);
                 var step = TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE,
                         parameters);
                 var task = new TaskDefinition(UUID.randomUUID(), "Refresh", List.of(step));
@@ -507,6 +394,7 @@ class ConfigStoreTest {
                 String saved = Files.readString(path);
                 assertFalse(saved.contains("reuseSafeHandEnabled"));
                 assertFalse(saved.contains("nearbyRouteEnabled"));
+                assertFalse(saved.contains("foodPauseResumeEnabled"));
                 assertEquals(restored.config(), new ConfigStore(path).read().config());
             }
         }

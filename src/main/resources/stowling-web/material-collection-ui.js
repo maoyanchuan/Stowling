@@ -37,13 +37,6 @@
         byId("material-delivery-summary"), byId("material-delivery-options"));
     const unstackableSettings = Settings.bindDisclosure(byId("material-unstackable-settings"),
         byId("material-unstackable-summary"), byId("material-unstackable-options"));
-    const experimentsRoot = byId("material-experiments-settings");
-    const experimentsToggle = byId("material-experiments-toggle");
-    const experimentsBody = byId("material-experiments-body");
-    const experimentsSummary = byId("material-experiments-summary");
-    const experimentsSettings = Settings.bindDisclosure(experimentsRoot,
-        experimentsToggle, experimentsBody);
-    const errorSettings = Settings.taskErrorSettings(byId("material-error-skip"));
     const previewStatus = byId("material-preview-status");
     const saveStatus = byId("material-save-status");
     const preview = byId("material-preview");
@@ -84,24 +77,11 @@
         draft.hidden = !isDraft;
         draftToggle.disabled = disabled;
         disclose(draftToggle, draftBody, isDraft && current.expanded);
-        const showExperiments = window.StowlingTaskDebugMode?.enabled() === true;
-        experimentsRoot.hidden = !showExperiments;
-        experimentsRoot.inert = !showExperiments;
-        const labels = Settings.taskErrorLabels(errorSettings.read(), {cooldown: false});
-        experimentsSummary.textContent = labels.length
-            ? `已开启 ${labels.length} 项` : "未启用实验性设置";
-        experimentsToggle.title = labels.join("、");
-        for (const [id, {button, body, state, run, experimentStatus}] of taskRows) {
+        for (const [id, {button, body, state, run}] of taskRows) {
             const selected = current?.id === id;
-            const saved = rows.find((task) => task.id === id);
             button.disabled = disabled;
             run.disabled = disabled || (selected && current.dirty);
             state.textContent = selected && current.dirty ? "未保存修改" : "已保存";
-            const active = selected ? labels
-                : Settings.taskErrorLabels(saved, {cooldown: false});
-            experimentStatus.textContent = active.length
-                ? "已启用实验性设置：" + active.join("、") : "";
-            experimentStatus.hidden = !active.length;
             disclose(button, body, selected && current.expanded);
         }
     }
@@ -229,7 +209,6 @@
             ? iceInsteadOfWater.checked : params.skipLava.toLowerCase() === "true";
         skipShulkerBoxes.checked = params?.collectShulkerBoxes?.toLowerCase() === "false";
         skipMinecarts.checked = params?.collectMinecarts?.toLowerCase() === "false";
-        errorSettings.load(task?.id ?? null, task);
         boxedSettings.refresh();
         previewStatus.textContent = task ? "可上传新投影替换材料清单"
             : "选择投影文件后自动解析材料";
@@ -252,7 +231,6 @@
             sourceSettings.setExpanded(false);
             deliverySettings.setExpanded(false);
             unstackableSettings.setExpanded(false);
-            experimentsSettings.setExpanded(false);
             fillForm(task);
         }
         controls();
@@ -301,16 +279,13 @@
             run.title = "加入队列";
             run.setAttribute("aria-label", `运行：${task.name}`);
             run.addEventListener("click", () => void runTask(task.id));
-            const experimentStatus = S.element("p", "task-experiment-active field-message");
-            experimentStatus.setAttribute("role", "status");
-            experimentStatus.hidden = true;
             head.append(summary, run);
-            card.append(head, body, experimentStatus);
+            card.append(head, body);
             if (current?.id === task.id) {
                 body.append(form);
             }
             list.append(card);
-            taskRows.set(task.id, {button: summary, body, state, run, experimentStatus});
+            taskRows.set(task.id, {button: summary, body, state, run});
         }
         controls();
         notifyCount();
@@ -440,8 +415,7 @@
                     collectMinecarts: String(!skipMinecarts.checked)
                 }
             }],
-            cleanupPolicy: {...cleanup, destinationRef: cleanup.destinationRef || targetRef},
-            ...errorSettings.read()
+            cleanupPolicy: {...cleanup, destinationRef: cleanup.destinationRef || targetRef}
         };
         busy = true;
         controls();
@@ -553,7 +527,6 @@
         void autosave.flush();
     });
     document.addEventListener("stowling:tasks-changed", () => void load());
-    document.addEventListener("stowling:task-debug-mode-changed", controls);
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
         if (revision === detail.previousRevision) revision = detail.revision;
         if (current?.revision === detail.previousRevision) current.revision = detail.revision;

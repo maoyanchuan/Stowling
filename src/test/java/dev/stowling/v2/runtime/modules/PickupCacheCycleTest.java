@@ -116,49 +116,10 @@ class PickupCacheCycleTest {
         assertEquals(TaskModuleState.FAILED, result.state());
         assertTrue(result.message().contains("所有缓存均已满"));
         assertTrue(scenario.workspace.retainsPickupCargoOnFailure());
-        assertEquals(List.of(NEAR, FAR),
-                scenario.workspace.pickupCleanupTargets(List.of(NEAR, FAR)));
         assertEquals(7, scenario.remaining);
         assertEquals(Map.of(DISC, 4), scenario.workspace.managedItems());
         assertEquals(2, scenario.targets.size());
         assertEquals(1, scenario.scans);
-    }
-
-    @Test
-    void experimentalCleanupLeavesTheBatchWhenAllDestinationsAreTheFullPickupCaches() {
-        Scenario scenario = new Scenario(11);
-        scenario.workspace.configureErrorSkip(true);
-        scenario.capacity.put(NEAR, 0);
-        scenario.capacity.put(FAR, 0);
-
-        var result = scenario.run();
-        assertEquals(TaskModuleState.FAILED, result.state());
-        assertTrue(result.message().contains("准备收尾"));
-        assertFalse(scenario.workspace.retainsPickupCargoOnFailure());
-        assertTrue(scenario.workspace.pickupCleanupTargets(List.of(NEAR, FAR)).isEmpty());
-        assertTrue(scenario.workspace.retainPickupCargoIfOnlyFullTargets());
-        assertTrue(scenario.workspace.retainsPickupCargoOnFailure());
-        assertEquals(2, scenario.targets.size());
-        assertEquals(Set.of(NEAR, FAR), Set.copyOf(scenario.targets));
-        assertEquals(Map.of(DISC, 4), scenario.workspace.managedItems());
-    }
-
-    @Test
-    void overlappingOverflowKeepsOnlyTheIndependentDestinationAndItsFailuresAreActionable() {
-        Scenario scenario = new Scenario(11);
-        scenario.workspace.configureErrorSkip(true);
-        scenario.capacity.put(NEAR, 0);
-        scenario.capacity.put(FAR, 0);
-        assertEquals(TaskModuleState.FAILED, scenario.run().state());
-
-        var otherHalf = new ContainerTarget(new BlockPosition(1, 64, 0), "minecraft:chest",
-                null, null, NEAR.position());
-        var alternate = new ContainerTarget(new BlockPosition(20, 64, 0), "minecraft:barrel");
-        assertTrue(scenario.workspace.pickupCleanupTargets(List.of(NEAR, FAR)).isEmpty());
-        assertEquals(List.of(alternate),
-                scenario.workspace.pickupCleanupTargets(List.of(otherHalf, alternate)));
-        assertFalse(scenario.workspace.retainPickupCargoIfOnlyFullTargets());
-        assertEquals(List.of(NEAR), new TaskRunWorkspace().pickupCleanupTargets(List.of(NEAR)));
     }
 
     @Test

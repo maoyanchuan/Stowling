@@ -173,12 +173,6 @@ public final class TaskFlowExecutor {
 
     public synchronized void requestPauseAtSafeNode() {
         pauseRequested = true;
-        if (action != null) {
-            traced(action.frame, () -> {
-                action.executor.requestPauseAtSafeNode();
-                return null;
-            });
-        }
     }
 
     public synchronized boolean pausedAtSafeNode() {
@@ -186,15 +180,8 @@ public final class TaskFlowExecutor {
     }
 
     public synchronized void resumeFromPause() {
-        boolean wasRequested = pauseRequested || pausedAtSafeNode;
         pauseRequested = false;
         pausedAtSafeNode = false;
-        if (wasRequested && action != null) {
-            traced(action.frame, () -> {
-                action.executor.resumeFromPause();
-                return null;
-            });
-        }
     }
 
     private boolean safePauseNode(Frame frame, TaskStep step) {
@@ -243,11 +230,6 @@ public final class TaskFlowExecutor {
         }
         if (pauseRequested) pausedAtSafeNode = false;
         TaskModuleResult result = invokeAction();
-        if (pauseRequested && (result.state() == TaskModuleState.RUNNING
-                || result.state() == TaskModuleState.WAITING)
-                && traced(frame, () -> action.executor.pausedAtSafeNode())) {
-            pausedAtSafeNode = true;
-        }
         if (result.state() == TaskModuleState.FAILED) {
             ActionState failed = action;
             action = null;

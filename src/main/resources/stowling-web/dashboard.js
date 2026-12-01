@@ -12,9 +12,6 @@
         taskCount: document.querySelector("#task-count"),
         triggerStatus: document.querySelector("#dashboard-trigger-status"),
         triggerCount: document.querySelector("#trigger-count"),
-        cooldowns: document.querySelector("#dashboard-cooldowns"),
-        cooldownCount: document.querySelector("#cooldown-count"),
-        clearAllCooldowns: document.querySelector("#clear-all-cooldowns"),
         anomalies: document.querySelector("#dashboard-anomalies"),
         anomalyCount: document.querySelector("#anomaly-count"),
         clearAllAnomalies: document.querySelector("#clear-all-anomalies"),
@@ -171,7 +168,9 @@
             elements.coordinateCount.textContent = String(coordinateCount);
             elements.taskCount.textContent = String(taskCount);
             renderSummary(status, coordinateCount, taskCount);
-            if (revision === feedRevision) renderFeed(anomalies);
+            if (revision === feedRevision) {
+                renderAnomalies(Array.isArray(anomalies?.items) ? anomalies.items : []);
+            }
             renderTriggerStatuses(
                 Array.isArray(runs?.triggers) ? runs.triggers : []
             );
@@ -266,7 +265,7 @@
                 { method: "DELETE" }
             );
             feedRevision++;
-            renderFeed(response);
+            renderAnomalies(Array.isArray(response?.items) ? response.items : []);
         } catch (error) {
             Stowling.handleError(error, "清除异常记录失败");
         }
@@ -279,7 +278,7 @@
                 method: "DELETE"
             });
             feedRevision++;
-            renderFeed(response);
+            renderAnomalies(Array.isArray(response?.items) ? response.items : []);
         } catch (error) {
             Stowling.handleError(error, "清除全部异常记录失败");
         }
@@ -363,59 +362,6 @@
         }
     }
 
-    function renderFeed(response) {
-        renderAnomalies(response.items);
-        elements.cooldowns.replaceChildren();
-        const now = performance.now();
-        for (const item of response.cooldowns) {
-            const row = Stowling.element("li", "dashboard-row anomaly-row");
-            const heading = Stowling.element("div", "activity-heading");
-            heading.append(Stowling.element("strong", "", item.taskName),
-                Stowling.element("span", "state-tag state-tag--warning", `连续失败 ${item.consecutiveFailures} 次`));
-            const actions = Stowling.element("div", "anomaly-actions");
-            const remaining = Stowling.element("span", "activity-time");
-            remaining.dataset.deadline = String(now + item.remainingSeconds * 1000);
-            const cancel = Stowling.element("button", "text-link dashboard-clear-button", "取消冷却");
-            cancel.type = "button";
-            cancel.addEventListener("click", () => void clearCooldown(item.taskId));
-            actions.append(remaining, cancel);
-            row.append(heading, Stowling.element("p", "activity-message", item.lastReason), actions);
-            elements.cooldowns.append(row);
-        }
-        updateCountdowns();
-    }
-
-    function updateCountdowns() {
-        let count = 0;
-        for (const label of elements.cooldowns.querySelectorAll("[data-deadline]")) {
-            const seconds = Math.ceil((Number(label.dataset.deadline) - performance.now()) / 1000);
-            if (seconds <= 0) {
-                label.closest("li").remove();
-            } else {
-                label.textContent = `剩余 ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-                count++;
-            }
-        }
-        elements.cooldownCount.textContent = String(count);
-        elements.clearAllCooldowns.hidden = count === 0;
-        if (!elements.cooldowns.childElementCount) {
-            elements.cooldowns.append(emptyListState("当前没有处于报错冷却中的任务。"));
-        }
-    }
-
-    async function clearCooldown(taskId) {
-        const path = taskId ? `/v1/task-cooldowns/${encodeURIComponent(taskId)}` : "/v1/task-cooldowns";
-        try {
-            const response = await Stowling.request(path, {method: "DELETE"});
-            feedRevision++;
-            renderFeed(response);
-        } catch (error) {
-            Stowling.handleError(error, "取消报错冷却失败");
-        }
-    }
-
-    elements.clearAllCooldowns.addEventListener("click", () => void clearCooldown());
-    window.setInterval(updateCountdowns, 1000);
     elements.refresh.addEventListener("click", () => void refresh());
     elements.clearAllAnomalies?.addEventListener("click", () => void clearAllAnomalies());
     Stowling.onConnected(() => refresh());

@@ -67,7 +67,7 @@ public final class ConfigStore {
             if (parsed == null) {
                 throw new V2ValidationException("configuration is empty");
             }
-            AppConfig config = normalizeConfig(parsed);
+            AppConfig config = TaskFlowNormalizer.normalize(parsed);
             ConfigValidator.requireValid(config);
             validatedSnapshot = new V2ConfigSnapshot(revision(bytes), config);
             validatedBytes = bytes;
@@ -85,8 +85,7 @@ public final class ConfigStore {
             }
             JsonObject root = parsed.getAsJsonObject();
             requireSchema(root);
-            // Ignore the retired global switch. Only task-local values migrate.
-            root.remove("errorSkipCooldownEnabled");
+            removeRetiredErrorSettings(root);
             requireFields(
                     root,
                     "$",
@@ -123,7 +122,7 @@ public final class ConfigStore {
                 String path = "tasks[" + index + "]";
                 JsonObject taskObject = requireObject(tasks.get(index), path);
                 requireOptionalBoolean(taskObject, "repeatWhenIdle", path);
-                migrateErrorSettings(taskObject, path);
+                removeRetiredErrorSettings(taskObject);
                 requireCleanupPolicy(taskObject.get("cleanupPolicy"));
                 requireAutoEatOptions(taskObject.get("autoEatOptions"));
                 requireFields(
@@ -141,7 +140,7 @@ public final class ConfigStore {
                                 "defaultInterruptionFlow",
                                 "requeueAfterInterruption",
                                 "folderId",
-                                "cleanupPolicy", "autoEatOptions", "errorSkipEnabled", "failureCooldownEnabled"
+                                "cleanupPolicy", "autoEatOptions"
                         ),
                         Set.of("id", "name", "steps")
                 );
@@ -161,25 +160,10 @@ public final class ConfigStore {
         }
     }
 
-    private static void migrateErrorSettings(JsonObject task, String path) {
-        requireOptionalBoolean(task, "errorSkipCooldownEnabled", path);
-        var legacy = task.remove("errorSkipCooldownEnabled");
-        for (String key : List.of("errorSkipEnabled", "failureCooldownEnabled")) {
-            requireOptionalBoolean(task, key, path);
-            if (legacy != null && !task.has(key)) {
-                task.add(key, legacy);
-            }
-        }
-    }
-
-    private static AppConfig normalizeConfig(AppConfig config) {
-        AppConfig normalized = TaskFlowNormalizer.normalize(config);
-        var tasks = normalized.tasks().stream()
-                .map(task -> task.normalizeErrorSettings(normalized.triggers()))
-                .toList();
-        return new AppConfig(normalized.schemaVersion(), normalized.coordinates(), tasks,
-                normalized.regions(), normalized.categoryZones(), normalized.triggers(),
-                normalized.taskFolders(), normalized.autoClassifyTasks(), normalized.coordinateCatalog());
+    private static void removeRetiredErrorSettings(JsonObject object) {
+        object.remove("errorSkipEnabled");
+        object.remove("failureCooldownEnabled");
+        object.remove("errorSkipCooldownEnabled");
     }
 
     private static void requireSchema(JsonObject root) {
@@ -309,6 +293,7 @@ public final class ConfigStore {
         JsonObject options = requireObject(value, "autoEatOptions");
         // All retired values now use the same verified eating interaction baseline.
         options.remove("worldUseGuardEnabled");
+        removeRetiredErrorSettings(options);
         requireFields(options, "autoEatOptions",
                 Set.of("autoRefill", "coordinateId", "refillCount", "preferInventory"),
                 Set.of("autoRefill", "refillCount", "preferInventory"));
@@ -355,8 +340,6 @@ public final class ConfigStore {
         allowed.add("cachePolicy");
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
-        allowed.add("errorSkipEnabled");
-        allowed.add("failureCooldownEnabled");
         allowed.add("pickupFullInventoryOpenFallbackEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
@@ -376,7 +359,7 @@ public final class ConfigStore {
                 definition.remove(retired);
             }
 
-            migrateErrorSettings(definition, path);
+            removeRetiredErrorSettings(definition);
             requireFields(definition, path, allowed, fields);
             for (String key : List.of("robotWarehouseMixedBoxes",
                     "pickupFullInventoryOpenFallbackEnabled")) {
@@ -697,7 +680,7 @@ public final class ConfigStore {
             AppConfig config
     ) {
         Objects.requireNonNull(expectedRevision, "expectedRevision");
-        AppConfig normalized = normalizeConfig(config);
+        AppConfig normalized = TaskFlowNormalizer.normalize(config);
         ConfigValidator.requireValid(normalized);
         if (!read().revision().equals(expectedRevision)) {
             throw new V2RevisionConflictException();

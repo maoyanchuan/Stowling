@@ -40,7 +40,7 @@ assert.equal(draft.categoryStorageOnlyEnabled, false);
 draft.categoryStorageOnlyEnabled = true;
 assert.deepEqual(model.settings(model.parameters(draft)), draft);
 assert.equal(draft.multiAreaEnabled, false);
-assert.equal(draft.foodPauseResumeEnabled, false);
+assert.equal(Object.hasOwn(draft, 'foodPauseResumeEnabled'), false);
 assert.deepEqual(model.settings({targetRef: 'region:old'}).targetRefs, ['region:old']);
 assert.deepEqual(model.selectionOrder(['region:b', 'region:a'], ['region:a', 'region:c']),
     ['region:a', 'region:c']);
@@ -48,7 +48,7 @@ assert.deepEqual(model.selectionOrder(['region:b'], ['region:a', 'region:b']),
     ['region:b', 'region:a']);
 assert.throws(() => model.settings({targetRefs: '{}'}));
 
-for (const key of ['reuseSafeHandEnabled', 'nearbyRouteEnabled']) {
+for (const key of ['reuseSafeHandEnabled', 'nearbyRouteEnabled', 'foodPauseResumeEnabled']) {
     for (const value of ['true', 'false', 'invalid', '']) {
         const normalized = model.settings({...model.parameters(draft), [key]: value});
         assert.equal(Object.hasOwn(normalized, key), false);
@@ -162,8 +162,6 @@ globalThis.window = {
         create() { return {/** @returns {void} */ refresh() {}}; }
     },
     StowlingSettings: {
-        taskErrorSettings: () => ({load() {}, read: () => ({errorSkipEnabled: false, failureCooldownEnabled: false})}),
-        taskErrorLabels: () => [],
         /** @param {Element} input @returns {Element} */
         switchControl(input) { return input; },
         /** @returns {object} */
@@ -606,7 +604,7 @@ def test_refresh_category_storage_is_a_normal_setting_and_retains_its_value(
     page.locator("#refresh-experiments-toggle").click()
     settle_refresh(page)
     assert page.locator("#refresh-multi-area-sequence-row").is_visible()
-    assert page.locator("#refresh-food-safe-pause-row").is_visible()
+    assert page.locator("#refresh-food-safe-pause-row").count() == 0
     page.locator("#task-debug-mode").uncheck()
     page.locator("#refresh-cache-list .pickup-task-expand").click()
     settle_refresh(page)
@@ -634,6 +632,7 @@ def test_refresh_saving_old_tasks_drops_retired_execution_flags(
         const parameters = backend.tasks[0].steps[0].parameters;
         parameters.reuseSafeHandEnabled = legacy;
         parameters.nearbyRouteEnabled = legacy;
+        parameters.foodPauseResumeEnabled = legacy;
         document.dispatchEvent(new CustomEvent('stowling:tasks-changed'));
     }""", legacy)
     settle_refresh(page)
@@ -644,7 +643,9 @@ def test_refresh_saving_old_tasks_drops_retired_execution_flags(
         "backend.tasks[0].steps[0].parameters.categoryStorageOnlyEnabled === 'true'"
     )
     saved = page.evaluate("backend.tasks[0].steps[0].parameters")
-    assert "reuseSafeHandEnabled" not in saved and "nearbyRouteEnabled" not in saved
+    assert "reuseSafeHandEnabled" not in saved
+    assert "nearbyRouteEnabled" not in saved
+    assert "foodPauseResumeEnabled" not in saved
     assert json.loads(saved["targetRefs"]) == ["region:stock"]
     assert saved["chests"] == saved["barrels"] == saved["shulkerBoxes"] == "true"
     assert page.locator("#refresh-experiments-settings").evaluate("node => node.hidden && node.inert")
@@ -654,7 +655,7 @@ def test_refresh_saving_old_tasks_drops_retired_execution_flags(
 @pytest.mark.parametrize("theme,width", [
     ("green", 1000), ("gray", 1000), ("green", 390), ("gray", 390)
 ])
-def test_refresh_multi_selection_and_independent_food_pause_survive_hidden_menu(
+def test_refresh_multi_selection_survives_hidden_menu(
     refresh_page: Any, theme: str, width: int
 ) -> None:
     page = refresh_page
@@ -683,21 +684,15 @@ def test_refresh_multi_selection_and_independent_food_pause_survive_hidden_menu(
     exp_toggle.click()
     settle_refresh(page)
     multi_row = page.locator("#refresh-multi-area-sequence-row")
-    food_row = page.locator("#refresh-food-safe-pause-row")
-    assert multi_row.is_visible() and food_row.is_visible()
+    assert multi_row.is_visible()
+    assert page.locator("#refresh-food-safe-pause-row").count() == 0
     assert "实验性设置" in multi_row.inner_text()
-    assert "实验性设置" in food_row.inner_text()
     multi = page.locator("#refresh-multi-area-sequence")
-    food = page.locator("#refresh-food-safe-pause")
-    assert not multi.is_checked() and not food.is_checked()
+    assert not multi.is_checked()
     multi.check()
     page.wait_for_function("backend.tasks[0].steps[0].parameters.multiAreaEnabled === 'true'")
     settle_refresh(page)
     assert run.is_enabled()
-    food.focus()
-    food.press("Space")
-    page.wait_for_function("backend.tasks[0].steps[0].parameters.foodPauseResumeEnabled === 'true'")
-    settle_refresh(page)
     page.locator("#task-debug-mode").uncheck()
     settle_refresh(page)
     assert exp_menu.evaluate("node => node.hidden && node.inert")
@@ -707,13 +702,13 @@ def test_refresh_multi_selection_and_independent_food_pause_survive_hidden_menu(
     settle_refresh(page)
     badge = page.locator("#refresh-cache-list > article > p")
     assert badge.is_visible()
-    assert "refresh-food-safe-pause" in badge.inner_text()
+    assert "refresh-food-safe-pause" not in badge.inner_text()
     assert "refresh-multi-area-sequence" in badge.inner_text()
     open_refresh(page)
     assert json.loads(page.evaluate("backend.tasks[0].steps[0].parameters.targetRefs")) == [
         "region:stock", "region:reserve"
     ]
-    assert food.is_checked() and multi.is_checked()
+    assert multi.is_checked()
     assert page.evaluate("backend.requests.filter(item => item.method !== 'GET').length") == writes
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert page.evaluate("backend.requests.every(item => !/\\/(start|stop)$/.test(item.path))")
@@ -726,7 +721,7 @@ def test_refresh_reselect_appends_and_resource_refresh_preserves_order_and_delet
     page.evaluate("""() => {
         backend.tasks[0].steps[0].parameters = {
             targetRefs: JSON.stringify(['region:reserve', 'region:stock', 'region:deleted']),
-            multiAreaEnabled: 'true', foodPauseResumeEnabled: 'true'
+            multiAreaEnabled: 'true'
         };
         document.dispatchEvent(new CustomEvent('stowling:tasks-changed'));
     }""")

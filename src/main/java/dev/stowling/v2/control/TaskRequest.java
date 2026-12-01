@@ -19,20 +19,8 @@ public record TaskRequest(
         boolean requeueAfterInterruption,
         UUID folderId,
         TaskCleanupPolicy cleanupPolicy,
-        TaskSchedule schedule,
-        boolean errorSkipEnabled,
-        boolean failureCooldownEnabled
+        TaskSchedule schedule
 ) {
-    public TaskRequest(String name, TaskPriority priority,
-            boolean repeatWhenIdle, List<TaskStepRequest> steps,
-            TaskInterruptionMode interruptionMode, String interruptionTaskRef,
-            boolean defaultInterruptionFlow, boolean requeueAfterInterruption, UUID folderId,
-            TaskCleanupPolicy cleanupPolicy, TaskSchedule schedule) {
-        this(name, priority, repeatWhenIdle, steps, interruptionMode,
-                interruptionTaskRef, defaultInterruptionFlow, requeueAfterInterruption, folderId,
-                cleanupPolicy, schedule, false, false);
-    }
-
     public TaskRequest(String name, TaskPriority priority,
             boolean repeatWhenIdle, List<TaskStepRequest> steps,
             TaskInterruptionMode interruptionMode, String interruptionTaskRef,
@@ -40,7 +28,7 @@ public record TaskRequest(
             TaskCleanupPolicy cleanupPolicy) {
         this(name, priority, repeatWhenIdle, steps, interruptionMode,
                 interruptionTaskRef, defaultInterruptionFlow, requeueAfterInterruption, folderId,
-                cleanupPolicy, null, false, false);
+                cleanupPolicy, null);
     }
 
     public TaskRequest(

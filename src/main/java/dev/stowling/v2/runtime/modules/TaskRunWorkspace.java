@@ -31,23 +31,13 @@ public final class TaskRunWorkspace {
     private String anomalyDimension = "";
     private java.time.Clock anomalyClock = java.time.Clock.systemUTC();
 
-    private boolean errorSkipEnabled;
     private UUID inlineRecoveryOwner;
-
-    public synchronized void configureErrorSkip(boolean enabled) {
-        errorSkipEnabled = enabled;
-    }
-
-    public synchronized boolean errorSkipEnabled() {
-        return errorSkipEnabled;
-    }
 
     synchronized TaskRunWorkspace beginInlineClassification() {
         TaskRunWorkspace sorting = new TaskRunWorkspace();
         sorting.inventoryAccount().setRecoveryInputTask(inventoryAccount.recoveryInputTask());
         sorting.configureCleanup(cleanupPolicy);
         sorting.setDiagnostics(diagnostics);
-        sorting.configureErrorSkip(errorSkipEnabled);
         sorting.configureAnomalies(anomalies, anomalyTaskId, anomalyTaskName, anomalyRunId,
                 anomalyDimension, anomalyClock);
         inlineRecoveryOwner = sorting.inventoryAccount().ownerId();
@@ -105,14 +95,9 @@ public final class TaskRunWorkspace {
     }
 
     public synchronized void recordAnomaly(BlockPosition position, String stage, String reason) {
-        recordAnomaly(position, stage, reason, "WARNING");
-    }
-
-    public synchronized void recordAnomaly(BlockPosition position, String stage, String reason,
-            String severity) {
-        if ((!classificationTask && !errorSkipEnabled) || anomalies == null) return;
+        if (!classificationTask || anomalies == null) return;
         anomalies.record(anomalyTaskId, anomalyTaskName, anomalyRunId, position, anomalyDimension,
-                stage, reason, anomalyClock.instant(), severity, errorSkipEnabled);
+                stage, reason, anomalyClock.instant(), "WARNING", false);
     }
 
     public synchronized void recordLostShulker(BlockPosition position, String reason) {
@@ -171,27 +156,6 @@ public final class TaskRunWorkspace {
     }
 
     private boolean retainPickupCargo;
-    private final Set<BlockPosition> fullPickupCacheEntrances = new LinkedHashSet<>();
-    private boolean onlyFullPickupCleanupTargets;
-
-    synchronized void recordFullPickupCaches(Set<ContainerTarget> fullCaches) {
-        fullCaches.forEach(target -> fullPickupCacheEntrances.addAll(target.entrances()));
-        onlyFullPickupCleanupTargets = true;
-    }
-
-    /** Applied to each configured destination, including overflow, in this run's cleanup. */
-    public synchronized List<ContainerTarget> pickupCleanupTargets(List<ContainerTarget> candidates) {
-        if (fullPickupCacheEntrances.isEmpty()) return candidates;
-        var available = candidates.stream().filter(target -> target.entrances().stream()
-                .noneMatch(fullPickupCacheEntrances::contains)).toList();
-        if (candidates.isEmpty() || !available.isEmpty()) onlyFullPickupCleanupTargets = false;
-        return available;
-    }
-
-    public synchronized boolean retainPickupCargoIfOnlyFullTargets() {
-        if (onlyFullPickupCleanupTargets) retainPickupCargo = true;
-        return onlyFullPickupCleanupTargets;
-    }
 
     public synchronized void retainPickupCargoOnFailure() {
         retainPickupCargo = true;

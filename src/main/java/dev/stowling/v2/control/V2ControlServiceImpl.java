@@ -991,8 +991,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.kind(), request.followUpTaskRef(), request.followUpDelaySeconds(),
                 request.followUpEnabled(), request.remainderPolicy(),
                 request.robotWarehouseMixedBoxes(),
-                request.errorSkipEnabled(),
-                request.failureCooldownEnabled(), request.pickupFullInventoryOpenFallbackEnabled()
+                request.pickupFullInventoryOpenFallbackEnabled()
         );
         List<TaskDefinition> tasks = new ArrayList<>(current.config().tasks());
         tasks.addAll(AutoClassifyTaskFactory.tasks(
@@ -1088,12 +1087,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.robotWarehouseMixedBoxes() == null
                         ? existing.robotWarehouseMixedBoxes()
                         : request.robotWarehouseMixedBoxes(),
-                request.errorSkipEnabled() == null
-                        ? existing.errorSkipEnabled()
-                        : request.errorSkipEnabled(),
-                request.failureCooldownEnabled() == null
-                        ? existing.failureCooldownEnabled()
-                        : request.failureCooldownEnabled(),
                 request.pickupFullInventoryOpenFallbackEnabled() == null
                         ? existing.pickupFullInventoryOpenFallbackEnabled()
                         : request.pickupFullInventoryOpenFallbackEnabled()
@@ -1338,14 +1331,11 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.defaultInterruptionFlow(),
                 request.requeueAfterInterruption(),
                 request.folderId(),
-                request.cleanupPolicy(),
-                null,
-                request.errorSkipEnabled(),
-                request.failureCooldownEnabled()
+                request.cleanupPolicy()
         );
         var triggers = updateSchedule(current.config(), task, request.schedule());
         List<TaskDefinition> tasks = new ArrayList<>(current.config().tasks());
-        tasks.add(task.normalizeErrorSettings(triggers));
+        tasks.add(task);
         AppConfig updated = new AppConfig(
                 AppConfig.CURRENT_SCHEMA_VERSION,
                 current.config().coordinates(),
@@ -1390,14 +1380,11 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.requeueAfterInterruption(),
                 request.folderId(),
                 request.cleanupPolicy() == null ? existing.cleanupPolicy() : request.cleanupPolicy(),
-                existing.autoEatOptions(),
-                request.errorSkipEnabled(),
-                request.failureCooldownEnabled()
+                existing.autoEatOptions()
         );
         var triggers = updateSchedule(current.config(), updatedTask, request.schedule());
-        TaskDefinition normalizedTask = updatedTask.normalizeErrorSettings(triggers);
         List<TaskDefinition> tasks = current.config().tasks().stream()
-                .map(task -> task.id().equals(id) ? normalizedTask : task)
+                .map(task -> task.id().equals(id) ? updatedTask : task)
                 .toList();
         AppConfig updated = new AppConfig(
                 AppConfig.CURRENT_SCHEMA_VERSION,
@@ -1674,20 +1661,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
     }
 
     @Override
-    public TaskAnomalyListResponse clearFailureCooldown(UUID taskId) {
-        runs.clearFailureCooldown(taskId);
-        return taskAnomalies();
-    }
-
-    @Override
-    public TaskAnomalyListResponse clearAllFailureCooldowns() {
-        runs.clearAllFailureCooldowns();
-        return taskAnomalies();
-    }
-
-    @Override
     public TaskAnomalyListResponse taskAnomalies() {
-        return new TaskAnomalyListResponse(runs.anomalies(), runs.failureCooldowns());
+        return new TaskAnomalyListResponse(runs.anomalies());
     }
 
     @Override
@@ -1764,8 +1739,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
             Boolean followUpEnabled,
             dev.stowling.v2.model.ClassificationRemainderPolicy remainderPolicy,
             Boolean robotWarehouseMixedBoxes,
-            Boolean errorSkipEnabled,
-            Boolean failureCooldownEnabled,
             Boolean pickupFullInventoryOpenFallbackEnabled
     ) {
         if (kind != Kind.CLASSIFICATION && (detection == null
@@ -1794,8 +1767,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 cleanupPolicy, null, overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
                 detection == null ? null : detection.intervalSeconds(), followUpDelaySeconds,
                 followUpEnabled, remainderPolicy, robotWarehouseMixedBoxes,
-                Boolean.TRUE.equals(errorSkipEnabled),
-                Boolean.TRUE.equals(failureCooldownEnabled),
                 Boolean.TRUE.equals(pickupFullInventoryOpenFallbackEnabled)
         );
     }
@@ -1821,8 +1792,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definition.detectionIntervalSeconds(), definition.followUpDelaySeconds(),
                 definition.followUpEnabled(), definition.remainderPolicy(),
                 definition.robotWarehouseMixedBoxes(),
-                definition.errorSkipEnabled(),
-                definition.failureCooldownEnabled(), definition.pickupFullInventoryOpenFallbackEnabled()
+                definition.pickupFullInventoryOpenFallbackEnabled()
         );
     }
 
@@ -1863,8 +1833,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definition.cachePolicy(), definition.kind(), definition.followUpTaskRef(),
                 definition.followUpDelaySeconds(), definition.followUpEnabled(),
                 definition.remainderPolicy(), definition.robotWarehouseMixedBoxes(),
-                definition.errorSkipEnabled(),
-                definition.failureCooldownEnabled(), definition.pickupFullInventoryOpenFallbackEnabled()
+                definition.pickupFullInventoryOpenFallbackEnabled()
         );
     }
 
@@ -2067,9 +2036,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 task.requeueAfterInterruption(),
                 folderId,
                 task.cleanupPolicy(),
-                task.autoEatOptions(),
-                task.errorSkipEnabled(),
-                task.failureCooldownEnabled()
+                task.autoEatOptions()
         );
     }
 

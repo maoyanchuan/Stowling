@@ -15,6 +15,7 @@ import dev.stowling.schedule.StopOutcome;
 import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.AutoClassifyDefinition;
 import dev.stowling.v2.model.AutoEatOptions;
+import dev.stowling.v2.model.ContainerCacheRefresh;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskPriority;
@@ -81,6 +82,55 @@ class ClassificationFoodPauseTest {
         assertFalse(fixture.events.contains("move:destination"));
         assertFalse(fixture.events.contains("deposit"));
         assertEquals(1, fixture.cleanups);
+    }
+
+    @Test
+    void higherPriorityAutoEatPreemptsAnActiveCacheRefresh() {
+        var navigation = new TestNavigation();
+        var ports = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
+        var events = new ArrayList<String>();
+        var registry = new TaskModuleRuntimeRegistry(navigation, ports.droppedItems(),
+                ports.containerRegions(), ports.containerTransfers(), ports.containerWithdrawals(),
+                ports.categoryZones(), List.of(
+                        factory(ContainerCacheRefresh.MODULE, context -> new TaskModuleExecutor() {
+                            @Override
+                            public TaskModuleResult start() {
+                                events.add("refresh");
+                                return TaskModuleResult.waiting("reading");
+                            }
+
+                            @Override
+                            public TaskModuleResult tick() {
+                                return TaskModuleResult.waiting("reading");
+                            }
+
+                            @Override
+                            public void cancel() {
+                            }
+                        }),
+                        factory("EAT_FOOD", context -> instant(() -> events.add("meal")))));
+        var manager = new TaskRunManager(navigation, registry);
+        var region = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 8, 64, 0);
+        var refresh = new TaskDefinition(UUID.randomUUID(), "Refresh", List.of(
+                TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE,
+                        Map.of("targetRef", "region:" + region.id()))));
+        var meal = new TaskDefinition(UUID.randomUUID(), "Eat", TaskPriority.URGENT, false,
+                List.of(step("EAT_FOOD")), null, null, false, false, null, null,
+                new AutoEatOptions(false, null, 64, true));
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
+                List.of(refresh, meal), List.of(region), List.of());
+
+        var run = manager.start(refresh, config, null);
+        manager.tick();
+        manager.start(meal, config, null);
+        manager.tick();
+        manager.tick();
+
+        assertEquals(List.of("refresh", "meal"), events);
+        assertEquals(TaskRunState.PREEMPTED, manager.runs().stream()
+                .filter(snapshot -> snapshot.runId().equals(run.runId()))
+                .findFirst().orElseThrow().state());
+        assertTrue(manager.pendingTask(refresh.id()).isEmpty());
     }
 
     @Test

@@ -76,8 +76,6 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
     private int targetIndex;
     private ResourceReference target;
     private String areaName;
-    private boolean pauseRequested;
-    private boolean paused;
 
     MinecraftContainerCacheRefresh(Minecraft minecraft, MinecraftContainerRegionScanner scanner,
             TaskExecutionContext context, ContainerCacheRefresh options) {
@@ -201,19 +199,6 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
         if (!world.available()) {
             cancel();
             return TaskModuleResult.failed("游戏世界已断开或切换，刷新已结束");
-        }
-        if (pauseRequested) {
-            if (inspecting && inspections().canPauseBeforeOpen()) {
-                containers.addFirst(selected);
-                selected = null;
-                inspecting = false;
-            }
-            if (!inspecting && selected == null) {
-                stopTravel();
-                closeReadSession();
-                paused = true;
-                return TaskModuleResult.waiting("已到开箱安全节点，等待进食");
-            }
         }
         if (inspecting) {
             return handleInspection(inspections().pollInspection());
@@ -469,22 +454,6 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
                 : TaskModuleResult.failed(summary + "，" + failures + " 处失败。"
                         + "首个失败位置 " + firstFailure);
         return terminal;
-    }
-
-    @Override
-    public void requestPauseAtSafeNode() {
-        if (options.foodPauseResume()) pauseRequested = true;
-    }
-
-    @Override
-    public boolean pausedAtSafeNode() {
-        return paused;
-    }
-
-    @Override
-    public void resumeFromPause() {
-        pauseRequested = false;
-        paused = false;
     }
 
     @Override

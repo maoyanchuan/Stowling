@@ -33,47 +33,8 @@ public record AutoClassifyTask(
         boolean followUpEnabled,
         dev.stowling.v2.model.ClassificationRemainderPolicy remainderPolicy,
         Boolean robotWarehouseMixedBoxes,
-        boolean errorSkipEnabled,
-        boolean failureCooldownEnabled,
         boolean pickupFullInventoryOpenFallbackEnabled
 ) {
-
-    public AutoClassifyTask(
-            UUID id,
-            String name,
-            boolean enabled,
-            boolean collectionEnabled,
-            boolean classificationEnabled,
-            AutoClassifyDetection detection,
-            String cacheLocationRef,
-            List<AutoClassifyAreaDefinition> classificationAreas,
-            TaskPriority collectionPriority,
-            TaskPriority classificationPriority,
-            String collectionTaskRef,
-            String classificationTaskRef,
-            String interruptionTaskRef,
-            List<UUID> triggerIds,
-            boolean overflowEnabled,
-            TaskCleanupPolicy cleanupPolicy,
-            String overflowDestinationRef,
-            dev.stowling.v2.model.CacheIntakePolicy cachePolicy,
-            Kind kind,
-            String followUpTaskRef,
-            Integer followUpDelaySeconds,
-            boolean followUpEnabled,
-            dev.stowling.v2.model.ClassificationRemainderPolicy remainderPolicy,
-            Boolean robotWarehouseMixedBoxes,
-            boolean errorSkipEnabled,
-            boolean failureCooldownEnabled
-    ) {
-        this(id, name, enabled, collectionEnabled,
-                classificationEnabled, detection, cacheLocationRef, classificationAreas,
-                collectionPriority, classificationPriority, collectionTaskRef, classificationTaskRef,
-                interruptionTaskRef, triggerIds, overflowEnabled, cleanupPolicy,
-                overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
-                followUpDelaySeconds, followUpEnabled, remainderPolicy, robotWarehouseMixedBoxes,
-                errorSkipEnabled, failureCooldownEnabled, false);
-    }
 
     public AutoClassifyTask(
             UUID id,
@@ -106,7 +67,7 @@ public record AutoClassifyTask(
                 collectionPriority, classificationPriority, collectionTaskRef, classificationTaskRef,
                 interruptionTaskRef, triggerIds, overflowEnabled, cleanupPolicy,
                 overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
-                followUpDelaySeconds, followUpEnabled, remainderPolicy, robotWarehouseMixedBoxes, false, false);
+                followUpDelaySeconds, followUpEnabled, remainderPolicy, robotWarehouseMixedBoxes, false);
     }
 
     public AutoClassifyTask(

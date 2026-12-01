@@ -3919,14 +3919,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             }
             if (cacheLocation == null && owned().isEmpty()) return;
             if (remainderKind == null || boxedOnly) warehouseScope = robotWarehouseScope();
-            var configuredDestinations = boxedOnly || remainderKind != null
+            destinations = boxedOnly || remainderKind != null
                     ? robotWarehouseContainers(context, destination)
                     : overflowContainers(destination);
-            destinations = context.workspace().pickupCleanupTargets(configuredDestinations);
-            if (!configuredDestinations.isEmpty() && destinations.isEmpty()) {
-                skipMessage = "溢出目标均为本轮已确认满的缓存，余物保留在背包";
-                return;
-            }
             if (destination != null && destinations.isEmpty()) {
                 if (dev.stowling.v2.model.UnstackableZoneRouting.KIND.equals(remainderKind)) {
                     throw new IllegalStateException("不可堆叠溢出区没有可用容器，余物保留来源");
@@ -4739,9 +4734,6 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 return;
             }
             List<ContainerTarget> destinations = taskCleanupContainers(context, configuration);
-            if (context.workspace().cleanupPolicy().destinationRef() != null) {
-                destinations = context.workspace().pickupCleanupTargets(destinations);
-            }
             if (routing.overflowPackingEnabled() && routing.overflowDestination() != null) {
                 packedOverflowTargets = robotWarehouseContainers(context,
                         routing.overflowDestination());
@@ -4750,7 +4742,6 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     .sorted(Comparator.comparingDouble(target -> distance(target.position())))
                     .toList();
             if (targets.isEmpty() && !routing.enabled()) {
-                if (context.workspace().retainPickupCargoIfOnlyFullTargets()) return;
                 throw new IllegalStateException("任务未配置可用的中断存放位置，请配置后重试");
             }
             depositAll(0);
@@ -4764,9 +4755,6 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 Supplier<TaskModuleExecutor> next = fallbacks.pollFirst();
                 if (next != null) {
                     settleWith(next.get(), index);
-                    return;
-                }
-                if (lastFailure.isEmpty() && context.workspace().retainPickupCargoIfOnlyFullTargets()) {
                     return;
                 }
                 throw new IllegalStateException("任务指定存放位置未能接收剩余 " + sum(owned())

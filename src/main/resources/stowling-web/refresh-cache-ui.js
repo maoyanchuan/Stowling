@@ -3,8 +3,7 @@
 
     const moduleId = "REFRESH_CONTAINER_CACHE";
     const experiments = Object.freeze([
-        ["multiAreaEnabled", "多选区按选择顺序刷新", "refresh-multi-area-sequence"],
-        ["foodPauseResumeEnabled", "进食安全暂停后续刷", "refresh-food-safe-pause"]
+        ["multiAreaEnabled", "多选区按选择顺序刷新", "refresh-multi-area-sequence"]
     ]);
     const runLabels = Object.freeze({
         QUEUED: "排队中",
@@ -128,8 +127,6 @@
     const categoryStorage = Settings.switchControl(id("refresh-category-storage-only"));
     const experimentControls = Object.fromEntries(experiments.map(([key, , control]) =>
         [key, Settings.switchControl(id(control))]));
-    const errorSettings = Settings.taskErrorSettings(
-        id("refresh-error-skip"), id("refresh-failure-cooldown"));
     const experimentMenu = id("refresh-experiments-settings");
     const experimentToggle = id("refresh-experiments-toggle");
     const experimentBody = id("refresh-experiments-body");
@@ -184,10 +181,9 @@
         const expanded = debug && experimentsExpanded;
         experimentToggle.setAttribute("aria-expanded", String(expanded));
         void Settings.reveal(experimentBody, expanded);
-        const enabledExperiments = [
-            ...experiments.filter(([key]) => experimentControls[key].checked).map(([, label]) => label),
-            ...Settings.taskErrorLabels(errorSettings.read())
-        ];
+        const enabledExperiments = experiments
+            .filter(([key]) => experimentControls[key].checked)
+            .map(([, label]) => label);
         id("refresh-experiments-summary").textContent = enabledExperiments.length
             ? "已开启：" + enabledExperiments.join("、") : "未启用";
         for (const option of target.options) {
@@ -237,12 +233,9 @@
                 : dirty ? "修改保存后可切换任务"
                 : state.checked ? "停止任务" : "启动任务";
             status.textContent = dirty ? "未保存修改" : state.label;
-            const active = [
-                ...experiments.filter(([key]) => selected
-                    ? experimentControls[key].checked : taskSettings[key])
-                    .map(([, label, code]) => label + "（" + code + "）"),
-                ...Settings.taskErrorLabels(selected ? errorSettings.read() : savedTask)
-            ];
+            const active = experiments
+                .filter(([key]) => selected ? experimentControls[key].checked : taskSettings[key])
+                .map(([, label, code]) => label + "（" + code + "）");
             experimentStatus.textContent = active.join("、");
             experimentStatus.hidden = !active.length;
             disclose(button, body, selected && current.expanded);
@@ -365,7 +358,6 @@
         for (const input of kinds) input.checked = draft.kinds[input.dataset.refreshKind];
         categoryStorage.checked = draft.categoryStorageOnlyEnabled;
         for (const [key] of experiments) experimentControls[key].checked = draft[key];
-        errorSettings.load(task?.id ?? null, task);
         mode.value = schedule?.mode || "MANUAL";
         time.value = schedule?.time || "04:00";
         const minutes = schedule?.intervalMinutes || 60;
@@ -486,7 +478,6 @@
                 throw new Error("请输入有效的正整数时间间隔");
             }
             const payload = {
-                ...errorSettings.read(),
                 schedule: schedulePayload({
                     mode: mode.value,
                     time: time.value,

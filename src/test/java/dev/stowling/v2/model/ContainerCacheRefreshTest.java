@@ -18,14 +18,12 @@ class ContainerCacheRefreshTest {
         var legacy = ContainerCacheRefresh.from(Map.of("targetRef", first));
         assertEquals(List.of(ResourceReference.parse(first)), legacy.targets());
         assertFalse(legacy.multiAreaEnabled());
-        assertFalse(legacy.foodPauseResume());
         var selected = ContainerCacheRefresh.from(Map.of("targetRef", second,
                 "targetRefs", new com.google.gson.Gson().toJson(List.of(first, second, first)),
-                "multiAreaEnabled", "true", "foodPauseResumeEnabled", "true"));
+                "multiAreaEnabled", "true"));
         assertEquals(List.of(ResourceReference.parse(first), ResourceReference.parse(second)),
                 selected.targets());
         assertTrue(selected.multiAreaEnabled());
-        assertTrue(selected.foodPauseResume());
     }
 
     @Test
@@ -35,16 +33,11 @@ class ContainerCacheRefreshTest {
                     Map.of("targetRefs", encoded)));
         }
         String zone = "category-zone:" + UUID.randomUUID();
-        var marker = ContainerCacheRefresh.from(Map.of("targetRef", zone,
-                "markerOnly", "true", "foodPauseResumeEnabled", "true"));
-        assertFalse(marker.foodPauseResume());
         assertThrows(IllegalArgumentException.class, () -> ContainerCacheRefresh.from(Map.of(
                 "targetRefs", new com.google.gson.Gson().toJson(List.of(zone,
                         "category-zone:" + UUID.randomUUID())), "markerOnly", "true")));
-        for (String key : List.of("multiAreaEnabled", "foodPauseResumeEnabled")) {
-            assertThrows(IllegalArgumentException.class, () -> ContainerCacheRefresh.from(
-                    Map.of("targetRef", zone, key, "invalid")));
-        }
+        assertThrows(IllegalArgumentException.class, () -> ContainerCacheRefresh.from(
+                Map.of("targetRef", zone, "multiAreaEnabled", "invalid")));
     }
 
     @Test

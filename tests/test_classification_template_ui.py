@@ -246,10 +246,10 @@ def test_named_loose_protection_baseline_has_no_experimental_control(classificat
         window.StowlingTaskDebugMode = {enabled: () => true};
         document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
     }""")
-    page.locator("#auto-experiments-toggle").click()
     settle(page)
-    assert page.locator("#auto-error-skip-row").is_visible()
-    assert page.locator("#auto-failure-cooldown-row").is_visible()
+    assert page.locator("#auto-experiments-settings").evaluate("el => el.hidden && el.inert")
+    assert page.locator("#auto-error-skip-row").count() == 0
+    assert page.locator("#auto-failure-cooldown-row").count() == 0
     assert page.locator("#auto-named-loose-protection").count() == 0
     assert "protectOnlyNamedLooseItems" not in page.locator("#auto-task-list").inner_text()
 

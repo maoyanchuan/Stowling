@@ -94,164 +94,32 @@ class V2ControlServerTest {
     }
 
     @Test
-    void perTaskErrorSkipCooldownAndCooldownEndpointsValidatePersistAndClear() throws Exception {
-        var file = directory.resolve("stowling.json");
-        // Retired global errorSkipCooldownEnabled in legacy config must load cleanly without enabling tasks.
-        Files.writeString(file, """
-                {"schemaVersion":%d,"coordinates":[],"tasks":[],"errorSkipCooldownEnabled":true}
-                """.formatted(AppConfig.CURRENT_SCHEMA_VERSION));
+    void creatingAndUpdatingCacheRefreshDiscardTheRetiredFoodPauseParameter() throws Exception {
+        var file = directory.resolve("refresh.json");
         var store = new ConfigStore(file);
-        var runs = new TaskRunManager(new FailedNavigation());
-        var service = new V2ControlServiceImpl(store, runs, List::of);
-        String cooldowns = "/v1/task-cooldowns";
-        var aDisabled = new TaskDefinition(UUID.randomUUID(), "A", List.of(
-                TaskStep.action(UUID.randomUUID(), "UNKNOWN_TEST_ACTION", Map.of())));
-        var aEnabled = new TaskDefinition(aDisabled.id(), aDisabled.name(), aDisabled.priority(),
-                aDisabled.repeatWhenIdle(), aDisabled.steps(), aDisabled.interruptionMode(),
-                aDisabled.interruptionTaskRef(), aDisabled.defaultInterruptionFlow(),
-                aDisabled.requeueAfterInterruption(), aDisabled.folderId(),
-                aDisabled.cleanupPolicy(), aDisabled.autoEatOptions(), true, true);
-        var bEnabled = new TaskDefinition(UUID.randomUUID(), "B", aDisabled.priority(), false,
-                aDisabled.steps(), aDisabled.interruptionMode(), null, false, false, null,
-                null, null, false, true);
-        var cDisabled = new TaskDefinition(UUID.randomUUID(), "C", aDisabled.steps());
-        try (var fixture = new Fixture(service)) {
-            assertEquals(404, fixture.send("/v1/task-runtime-settings", "GET", null).statusCode());
-            for (String path : List.of("/v1/task-anomalies", cooldowns, cooldowns + "/" + aDisabled.id())) {
-                assertEquals(405, fixture.send(path, "PATCH", null).statusCode());
-            }
-            var coordResponse = object(fixture.send("/v1/coordinates", "POST", coordinate("P", 0, 64, 0)));
-            String coordId = coordResponse.getAsJsonArray("coordinates").get(0).getAsJsonObject().get("id").getAsString();
-            String regionBody = """
-                    {"name":"R","firstX":0,"firstY":64,"firstZ":0,"secondX":1,"secondY":64,"secondZ":1}
-                    """;
-            var regionResp = object(fixture.send("/v1/regions", "POST", regionBody));
-            String regionId = regionResp.getAsJsonArray("regions").get(0).getAsJsonObject().get("id").getAsString();
-            String moveStep = """
-                    {"steps":[{"kind":"ACTION","moduleId":"MOVE_TO_COORDINATE","parameters":{"targetRef":"coordinate:%s"}}],"errorSkipEnabled":true,"failureCooldownEnabled":true}
-                    """.formatted(coordId);
-            var createdMove = object(fixture.send("/v1/tasks", "POST", moveStep));
-            String moveId = createdMove.get("taskId").getAsString();
-            var savedMove = new ConfigStore(file).read().config().tasks().stream()
-                    .filter(task -> task.id().toString().equals(moveId))
-                    .findFirst().orElseThrow();
-            assertFalse(savedMove.errorSkipEnabled());
-            assertFalse(savedMove.failureCooldownEnabled());
-            String materialStep = """
-                    {"steps":[{"kind":"ACTION","moduleId":"COLLECT_SCHEMATIC_MATERIALS","parameters":{"targetRef":"region:%s","materials":"{\\"minecraft:stone\\":64}"}}],"errorSkipEnabled":true,"failureCooldownEnabled":true}
-                    """.formatted(regionId);
-            var createdMaterial = object(fixture.send("/v1/tasks", "POST", materialStep));
-            String materialId = createdMaterial.get("taskId").getAsString();
-            var savedMaterial = new ConfigStore(file).read().config().tasks().stream()
-                    .filter(task -> task.id().toString().equals(materialId))
-                    .findFirst().orElseThrow();
-            assertTrue(savedMaterial.errorSkipEnabled());
-            assertFalse(savedMaterial.failureCooldownEnabled());
-            String refreshStep = """
-                    {"steps":[{"kind":"ACTION","moduleId":"REFRESH_CONTAINER_CACHE","parameters":{"targetRefs":"[\\"region:%s\\"]","chests":"true","barrels":"true","shulkerBoxes":"true","otherContainers":"false"}}],"errorSkipEnabled":true,"failureCooldownEnabled":true}
-                    """.formatted(regionId);
-            var createdTask = object(fixture.send("/v1/tasks", "POST", refreshStep));
-            String createdId = createdTask.get("taskId").getAsString();
-            var savedRefresh = new ConfigStore(file).read().config().tasks().stream()
-                    .filter(task -> task.id().toString().equals(createdId))
-                    .findFirst().orElseThrow();
-            assertTrue(savedRefresh.errorSkipEnabled());
-            assertTrue(savedRefresh.failureCooldownEnabled());
-            String revision = createdTask.get("revision").getAsString();
-            var createdEat = object(fixture.send("/v1/auto-eat-tasks", "POST", """
-                    {"revision":"%s","foodItemId":"minecraft:bread","foodLevelThreshold":18,"intervalSeconds":30,"autoRefill":false,"errorSkipEnabled":true,"failureCooldownEnabled":false}
-                    """.formatted(revision)));
-            String eatId = createdEat.get("taskId").getAsString();
-            assertTrue(createdEat.getAsJsonArray("items").get(0).getAsJsonObject()
-                    .getAsJsonObject("settings").get("errorSkipEnabled").getAsBoolean());
-            assertTrue(new ConfigStore(file).read().config().tasks().stream()
-                    .filter(task -> task.id().toString().equals(eatId))
-                    .findFirst().orElseThrow().errorSkipEnabled());
-            String pickupBody = """
-                    {"kind":"PICKUP","cacheLocationRef":"region:%s","classificationAreas":[],"detection":{"coordinateRef":"coordinate:%s"},"errorSkipEnabled":false,"failureCooldownEnabled":true}
-                    """.formatted(regionId, coordId);
-            var pickupResp = object(fixture.send("/v1/auto-classify-tasks", "POST", pickupBody));
-            var pickupTask = pickupResp.getAsJsonObject("item");
-            String pickupId = pickupTask.get("id").getAsString();
-            assertFalse(pickupTask.get("errorSkipEnabled").getAsBoolean());
-            assertTrue(pickupTask.get("failureCooldownEnabled").getAsBoolean());
-            assertTrue(new ConfigStore(file).read().config().tasks().stream()
-                    .filter(task -> task.id().toString().equals(pickupId))
-                    .findFirst().orElseThrow().failureCooldownEnabled());
-
-            // Disabled run keeps its disabled snapshot and does not record cooldowns or anomalies.
-            runs.start(aDisabled, List.of());
-            runs.tick();
-            assertTrue(runs.failureCooldowns().isEmpty());
-            assertTrue(runs.anomalies().isEmpty());
-
-            // A and B cool down. Only A opted into skip diagnostics.
-            var runtimeConfig = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
-                    List.of(aEnabled, bEnabled, cDisabled));
-            runs.refreshTriggers(runtimeConfig);
-            for (var task : List.of(aEnabled, bEnabled, cDisabled)) {
-                runs.startOnce(task, runtimeConfig);
-                runs.tick();
-            }
-            var feed = object(fixture.send("/v1/task-anomalies", "GET", null));
-            assertEquals(2, feed.getAsJsonArray("cooldowns").size());
-            assertEquals(1, feed.getAsJsonArray("items").size());
-            assertEquals(400, fixture.send(cooldowns + "/invalid", "DELETE", null).statusCode());
-            assertEquals(400, fixture.send(cooldowns, "DELETE", "{}").statusCode());
-            var remaining = object(fixture.send(cooldowns + "/" + aEnabled.id(), "DELETE", null));
-            assertEquals(bEnabled.id().toString(), remaining.getAsJsonArray("cooldowns").get(0)
-                    .getAsJsonObject().get("taskId").getAsString());
-            var empty = object(fixture.send(cooldowns, "DELETE", null));
-            assertEquals(0, empty.getAsJsonArray("cooldowns").size());
-            assertEquals(1, empty.getAsJsonArray("items").size());
-        }
-    }
-
-    @Test
-    void updatingRefreshToManualMoveOrMaterialsWritesOnlyApplicableErrorSettings() throws Exception {
-        var file = directory.resolve("update-task.json");
-        var store = new ConfigStore(file);
-        var point = new CoordinatePoint(UUID.randomUUID(), "Point", 0, 64, 0);
         var region = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 2, 64, 2);
         store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
-                List.of(point), List.of(), List.of(region)));
+                List.of(), List.of(), List.of(region)));
         var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
         try (var fixture = new Fixture(service)) {
-            var created = fixture.send("/v1/tasks", "POST", """
-                    {"steps":[{"moduleId":"REFRESH_CONTAINER_CACHE","parameters":{"targetRef":"region:%s"}}],
-                     "errorSkipEnabled":true,"failureCooldownEnabled":true}
-                    """.formatted(region.id()));
+            var request = JsonParser.parseString("""
+                    {"steps":[{"moduleId":"REFRESH_CONTAINER_CACHE","parameters":{
+                      "targetRef":"region:%s","foodPauseResumeEnabled":"true"}}]}
+                    """.formatted(region.id())).getAsJsonObject();
+            var created = fixture.send("/v1/tasks", "POST", request.toString());
             assertEquals(201, created.statusCode(), created.body());
-            var refresh = object(created);
-            var taskId = refresh.get("taskId").getAsString();
-            String path = "/v1/tasks/" + taskId;
-            var savedRefresh = JsonParser.parseString(Files.readString(file)).getAsJsonObject()
-                    .getAsJsonArray("tasks").get(0).getAsJsonObject();
-            assertTrue(savedRefresh.get("errorSkipEnabled").getAsBoolean());
-            assertTrue(savedRefresh.get("failureCooldownEnabled").getAsBoolean());
+            assertFalse(Files.readString(file).contains("foodPauseResumeEnabled"));
 
-            var move = fixture.send(path, "PUT", """
-                    {"revision":"%s","steps":[{"moduleId":" MOVE_TO_COORDINATE ",
-                     "parameters":{"targetRef":"coordinate:%s"}}],"errorSkipEnabled":true,"failureCooldownEnabled":true}
-                    """.formatted(refresh.get("revision").getAsString(), point.id()));
-            assertEquals(200, move.statusCode(), move.body());
-            var savedMove = JsonParser.parseString(Files.readString(file)).getAsJsonObject()
-                    .getAsJsonArray("tasks").get(0).getAsJsonObject();
-            assertEquals(taskId, savedMove.get("id").getAsString());
-            assertFalse(savedMove.get("errorSkipEnabled").getAsBoolean());
-            assertFalse(savedMove.get("failureCooldownEnabled").getAsBoolean());
-
-            var material = fixture.send(path, "PUT", """
-                    {"revision":"%s","steps":[{"moduleId":" COLLECT_SCHEMATIC_MATERIALS ",
-                     "parameters":{"targetRef":"region:%s","materials":"{\\"minecraft:stone\\":64}"}}],
-                     "errorSkipEnabled":true,"failureCooldownEnabled":true}
-                    """.formatted(object(move).get("revision").getAsString(), region.id()));
-            assertEquals(200, material.statusCode(), material.body());
-            var savedMaterial = JsonParser.parseString(Files.readString(file)).getAsJsonObject()
-                    .getAsJsonArray("tasks").get(0).getAsJsonObject();
-            assertEquals(taskId, savedMaterial.get("id").getAsString());
-            assertTrue(savedMaterial.get("errorSkipEnabled").getAsBoolean());
-            assertFalse(savedMaterial.get("failureCooldownEnabled").getAsBoolean());
+            var task = object(created);
+            request.add("revision", task.get("revision"));
+            request.getAsJsonArray("steps").get(0).getAsJsonObject().getAsJsonObject("parameters")
+                    .addProperty("multiAreaEnabled", "true");
+            var updated = fixture.send("/v1/tasks/" + task.get("taskId").getAsString(), "PUT",
+                    request.toString());
+            assertEquals(200, updated.statusCode(), updated.body());
+            assertFalse(Files.readString(file).contains("foodPauseResumeEnabled"));
+            assertEquals(Map.of("targetRef", "region:" + region.id(), "multiAreaEnabled", "true"),
+                    store.read().config().tasks().getFirst().steps().getFirst().parameters());
         }
     }
 

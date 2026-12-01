@@ -83,48 +83,29 @@ class ManageCacheIntakeModuleTest {
 
     @Test
     void inlineLostBoxAlwaysUsesItsRecoveryOwnerAndHandsBackOtherCargoBeforeSkipping() {
-        for (boolean enabled : List.of(false, true)) {
-            var scenario = new Scenario(100, true);
-            var log = new TaskAnomalyLog();
-            UUID taskId = UUID.randomUUID();
-            UUID runId = scenario.workspace.inventoryAccount().ownerId();
-            scenario.workspace.configureAnomalies(log, taskId, "Pickup", runId, "overworld",
-                    java.time.Clock.systemUTC());
-            scenario.workspace.configureErrorSkip(enabled);
-            var module = scenario.startBoxRecovery();
-            UUID child = scenario.sorting.inventoryAccount().ownerId();
-            assertNotEquals(runId, child);
-            assertEquals(child, scenario.workspace.currentRecoveryOwner());
-            assertEquals(enabled, scenario.sorting.errorSkipEnabled());
-
-            scenario.sorting.inventoryAccount().recordWithdrawn(STONE, 3);
-            scenario.sorting.recordLostShulker(CACHE.position(), "丢盒");
-            scenario.recoveryResult = TaskModuleResult.skipped("丢盒");
-            assertEquals(scenario.recoveryResult.state(), module.tick().state());
-            assertEquals(Map.of(BOX, 1, STONE, 3), scenario.workspace.managedItems());
-            assertTrue(scenario.sorting.managedItems().isEmpty());
-            assertEquals(List.of(child, runId), scenario.adoption);
-            assertEquals(runId, scenario.workspace.currentRecoveryOwner());
-            assertEquals(1, log.list().size());
-            assertEquals(taskId, log.list().getFirst().taskId());
-            assertEquals(runId, log.list().getFirst().runId());
-            assertEquals("DANGER", log.list().getFirst().severity());
-        }
-    }
-
-    @Test
-    void cancellingAnInflightInlineRecoveryReturnsItsOwnerAndTemporaryResources() {
         var scenario = new Scenario(100, true);
-        scenario.workspace.configureErrorSkip(true);
+        var log = new TaskAnomalyLog();
+        UUID taskId = UUID.randomUUID();
+        UUID runId = scenario.workspace.inventoryAccount().ownerId();
+        scenario.workspace.configureAnomalies(log, taskId, "Pickup", runId, "overworld",
+                java.time.Clock.systemUTC());
         var module = scenario.startBoxRecovery();
-        UUID child = scenario.workspace.currentRecoveryOwner();
-        UUID parent = scenario.workspace.inventoryAccount().ownerId();
-        assertNotEquals(parent, child);
-        assertFalse(module.safeToStop());
-        module.cancel();
-        assertTrue(scenario.recoveryCancelled);
-        assertEquals(List.of(child, parent), scenario.adoption);
-        assertEquals(parent, scenario.workspace.currentRecoveryOwner());
+        UUID child = scenario.sorting.inventoryAccount().ownerId();
+        assertNotEquals(runId, child);
+        assertEquals(child, scenario.workspace.currentRecoveryOwner());
+
+        scenario.sorting.inventoryAccount().recordWithdrawn(STONE, 3);
+        scenario.sorting.recordLostShulker(CACHE.position(), "丢盒");
+        scenario.recoveryResult = TaskModuleResult.skipped("丢盒");
+        assertEquals(scenario.recoveryResult.state(), module.tick().state());
+        assertEquals(Map.of(BOX, 1, STONE, 3), scenario.workspace.managedItems());
+        assertTrue(scenario.sorting.managedItems().isEmpty());
+        assertEquals(List.of(child, runId), scenario.adoption);
+        assertEquals(runId, scenario.workspace.currentRecoveryOwner());
+        assertEquals(1, log.list().size());
+        assertEquals(taskId, log.list().getFirst().taskId());
+        assertEquals(runId, log.list().getFirst().runId());
+        assertEquals("DANGER", log.list().getFirst().severity());
     }
 
     private static final class Scenario implements StorageAutomationPort, NavigationPort {
@@ -134,7 +115,6 @@ class ManageCacheIntakeModuleTest {
         private boolean blocked;
         private TaskRunWorkspace sorting;
         private TaskModuleResult recoveryResult = TaskModuleResult.waiting("回收中");
-        private boolean recoveryCancelled;
         private List<UUID> adoption;
 
         private Scenario(int occupied, boolean blocked) {
@@ -190,7 +170,7 @@ class ManageCacheIntakeModuleTest {
                 public TaskModuleResult tick() { return recoveryResult; }
                 public boolean safeToStop() { return recoveryResult.state() != TaskModuleState.WAITING; }
                 public void requestStop() {}
-                public void cancel() { recoveryCancelled = true; }
+                public void cancel() {}
             };
         }
 

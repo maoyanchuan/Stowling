@@ -317,8 +317,6 @@
             ...(originalTask?.cleanupPolicy ? {cleanupPolicy: {
                 destinationRef: null, resumeMode: "RESTART"
             }} : {}),
-            errorSkipEnabled: false,
-            failureCooldownEnabled: false,
             steps: [step]
         });
         const task = Model.normalizeTask({...Model.payloadTask(candidate), id: candidate.id});

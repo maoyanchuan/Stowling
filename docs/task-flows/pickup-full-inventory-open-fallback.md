@@ -19,7 +19,7 @@
 - **配置字段**：`pickupFullInventoryOpenFallbackEnabled`（布尔值，默认 `false`）
 - **步骤参数**：`pickupFullInventoryOpenFallback`（仅在开启时写入拾取/组合任务的拾取存缓存及对应返缓存步骤）
 - **开关归属**：按任务实例粒度接入含拾取阶段任务（`PICKUP`、`COMBINED`）卡片底部的「实验性设置」子菜单；纯分类（`CLASSIFICATION`）及其他不含拾取阶段的任务不接入、不渲染控件，后端读取与保存时强制归零为 `false`。
-- **与已有实验关系**：与 `errorSkipEnabled`、`failureCooldownEnabled`、`cachePolicy` 相互独立，可自由组合，不隐含覆盖。
+- **与已有实验关系**：与 `cachePolicy` 相互独立，不隐含覆盖。
 
 | 状态 | 执行差异 |
 | --- | --- |

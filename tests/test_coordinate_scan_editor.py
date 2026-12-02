@@ -615,3 +615,168 @@ def test_applied_scan_with_skipped_empty_groups_shows_summary_without_experiment
     assert page.evaluate(
         "'scanSkipEmptyMarkerGroups' in window.__savedScan.categoryOptions"
     ) is False
+
+
+def test_replacing_scanned_marker_anchor_with_plain_block_keeps_plain_art_and_clears_anchor(
+    editor_page: Any,
+) -> None:
+    page = editor_page
+    install_scan_service(page)
+    page.evaluate("""() => {
+        const scan = window.__scanResult.scan;
+        const pos = {x: 1, y: 64, z: 3};
+        scan.markerAnchors = {[scan.templates[0].id]: [pos]};
+        scan.blocks.push({position: pos, blockId: "minecraft:white_stained_glass",
+            kind: "glass", facing: "north", turns: 0, upper: false});
+    }""")
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    board = page.locator("#category-scan-map")
+    anchor_piece = board.locator('[aria-label*="minecraft:white_stained_glass"]')
+    assert anchor_piece.locator("use").first.get_attribute("href") == "#direct"
+
+    anchor_piece.focus()
+    anchor_piece.press("Delete")
+    board.get_by_role("button", name="方块", exact=True).click()
+    grid = board.locator(".classic-grid")
+    box = grid.bounding_box()
+    assert box is not None
+    cell = box["width"] / 6
+    page.mouse.click(box["x"] + 3.5 * cell, box["y"] + 2.5 * cell)
+
+    placed = board.locator('.classic-board [data-kind="quartz"]')
+    assert placed.count() == 1
+    assert placed.locator("use").first.get_attribute("href") == "#quartz"
+    assert placed.locator(".support-badge").count() == 0
+
+    board.locator(".classic-undo").click()
+    board.locator(".classic-undo").click()
+    restored = board.locator('[aria-label*="minecraft:white_stained_glass"]')
+    assert restored.locator("use").first.get_attribute("href") == "#direct"
+
+    board.locator(".classic-redo").click()
+    board.locator(".classic-redo").click()
+    assert board.locator('.classic-board [data-kind="quartz"]').locator("use").first.get_attribute(
+        "href"
+    ) == "#quartz"
+
+    page.locator("#category-scan-apply").click()
+    submitted = page.evaluate("window.__scanRequests.at(-1).scan")
+    assert submitted["markerAnchors"] == {}
+
+
+def test_moving_scanned_attachment_above_double_chest_keeps_double_chest_artwork(
+    editor_page: Any,
+) -> None:
+    page = editor_page
+    install_scan_service(page)
+    page.evaluate("""() => {
+        const scan = window.__scanResult.scan;
+        scan.blocks.push(
+            {position: {x: 1, y: 64, z: 3}, blockId: "minecraft:quartz_block",
+                kind: "quartz", facing: "north", turns: 0, upper: false},
+            {position: {x: 1, y: 65, z: 3}, displaySupport: {x: 1, y: 64, z: 3},
+                blockId: "minecraft:redstone_wire", kind: "quartz",
+                facing: "north", turns: 0, upper: false}
+        );
+    }""")
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    board = page.locator("#category-scan-map")
+    chest = board.locator('.classic-board [data-kind="chest"]')
+    assert chest.locator("use").first.get_attribute("href") == "#chest"
+
+    attachment = board.locator('[aria-label*="minecraft:redstone_wire"]')
+    assert attachment.locator("use").first.get_attribute("href") == "#checker"
+    attachment.focus()
+    attachment.press("ArrowLeft")
+
+    assert chest.locator("use").first.get_attribute("href") == "#chest"
+    assert chest.locator(".support-badge").count() == 0
+    moved_attachment = board.locator('.classic-board [data-kind="checker"]')
+    assert moved_attachment.count() == 1
+    assert moved_attachment.locator("use").first.get_attribute("href") == "#checker"
+
+    page.locator("#category-scan-apply").click()
+    blocks = page.evaluate("window.__scanRequests.at(-1).scan.blocks")
+    moved_block = next(b for b in blocks if b["blockId"] == "minecraft:redstone_wire")
+    assert moved_block["position"] == {"x": 1, "y": 65, "z": 2}
+    assert moved_block["displaySupport"] is None
+
+
+@pytest.mark.parametrize("width,theme", [(1440, "green"), (390, "gray")])
+def test_canvas_ux_eraser_replace_redo_zoom_inspector_and_station_batch_links(
+    editor_page: Any, width: int, theme: str,
+) -> None:
+    page = editor_page
+    page.set_viewport_size({"width": width, "height": 1100})
+    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+    install_scan_service(page)
+    page.evaluate("""() => {
+        const scan = window.__scanResult.scan;
+        const second = structuredClone(scan.templates[0]);
+        second.id = crypto.randomUUID();
+        second.name = '第二组';
+        second.storageArea.firstZ = second.storageArea.secondZ = 5;
+        second.markerArea.firstZ = second.markerArea.secondZ = 4;
+        scan.templates.push(second);
+        scan.blocks.push({position: {x: 1, y: 65, z: 4}, blockId: "minecraft:oak_slab",
+            kind: "slab", facing: "north", turns: 0, upper: true});
+    }""")
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    board = page.locator("#category-scan-map")
+
+    slab = board.locator('.classic-board [data-kind="slab"]')
+    slab.focus()
+    assert "minecraft:oak_slab" in board.locator(".inspector-block").inner_text()
+    assert "识别：第二组" in board.locator(".inspector-groups").inner_text()
+
+    board.get_by_role("button", name="附着方块", exact=True).click()
+    replace_btn = board.locator(".classic-replace")
+    assert replace_btn.is_visible()
+    replace_btn.click()
+    assert board.locator('.classic-board [data-kind="slab"]').count() == 0
+    assert board.locator('.classic-board [data-kind="checker"]').count() == 1
+
+    board.locator(".classic-undo").click()
+    assert board.locator('.classic-board [data-kind="slab"]').count() == 1
+    assert board.locator(".classic-redo").is_enabled()
+    board.locator(".classic-redo").click()
+    assert board.locator('.classic-board [data-kind="checker"]').count() == 1
+
+    board.locator(".palette-eraser").click()
+    board.locator('.classic-board [data-kind="checker"]').click()
+    assert board.locator('.classic-board [data-kind="checker"]').count() == 0
+
+    zoom_in = board.locator(".classic-zoom-in")
+    zoom_in.click()
+    assert board.locator(".classic-zoom-reset").inner_text() == "125%"
+    board.locator(".classic-zoom-reset").click()
+    assert board.locator(".classic-zoom-reset").inner_text() == "100%"
+
+    board.locator(".classic-show-overlay").check()
+    assert board.locator(".blocks-overlay-box").count() == 4
+    assert board.locator("[data-area]").count() == 0
+    board.locator(".classic-show-overlay").uncheck()
+    assert board.locator(".blocks-overlay-box").count() == 0
+
+    board.get_by_role("button", name="绑定区域", exact=True).click()
+    board.get_by_role("button", name="下一组").click()
+    assert board.locator(".area-group-name").input_value() == "第二组"
+
+    board.get_by_role("button", name="站位", exact=True).click()
+    board.get_by_role("button", name="添加站位").click()
+    mark_cell(page, 2.5, 1.5)
+    board.get_by_role("button", name="全选").click()
+    assert board.locator(".station-links input:checked").count() == 2
+    board.get_by_role("button", name="清空").click()
+    assert board.locator(".station-links input:checked").count() == 0
+    assert board.locator(".classic-inspector").evaluate(
+        "el => getComputedStyle(el).fontSize"
+    ) == "12px"
+    assert board.locator(".slice-modes button[aria-pressed='true']").evaluate(
+        "el => getComputedStyle(el).fontSize"
+    ) == "13px"
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+

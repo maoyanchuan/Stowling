@@ -105,6 +105,12 @@
             <path fill="#d2ccbf" d="M3 23h20V4h2v21H3zM5 8h5v1H5zM16 17h4v1h-4z"/>
             <path fill="#f2eee4" d="M8 11h7v1H8zM6 18h3v1H6z"/>
         </g>
+        <g id="eraser" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round">
+            <path d="m7 20 11.5-11.5a2.1 2.1 0 0 0 0-3l-2-2a2.1 2.1 0 0 0-3 0L3.5 13.5a2.1 2.1 0 0 0 0 3L7 20Z"/>
+            <path d="M10.5 6.5 17 13"/>
+            <path d="M7 20h14"/>
+        </g>
         <pattern id="block-grid" width="26" height="26" patternUnits="userSpaceOnUse">
             <path d="M26 0H0V26" fill="none" stroke="var(--line)" stroke-width="1"/>
         </pattern>
@@ -427,31 +433,48 @@
     </label>
     <figure id="category-scan-map" class="classic-slice" hidden>
         <figcaption>
-            <strong>扫描坐标结果</strong>
+            <div class="classic-title-group">
+                <strong>扫描坐标结果</strong>
+                <span class="classic-stage-pill" aria-hidden="true"></span>
+            </div>
             <span class="classic-stage"></span>
         </figcaption>
-        <div class="classic-size" role="group"
-             aria-label="画布尺寸">
-            <label>列数
-                <input class="classic-columns"
-                       inputmode="numeric" size="4">
-            </label>
-            <label>行数
-                <input class="classic-rows"
-                       inputmode="numeric" size="4">
-            </label>
-            <button type="button" class="classic-resize">
-                调整画布
-            </button>
-        </div>
-        <div class="slice-modes" role="group"
-             aria-label="画布编辑模式">
-            <button type="button" data-canvas-mode="blocks"
-                    aria-pressed="true">摆放方块</button>
-            <button type="button" data-canvas-mode="areas"
-                    aria-pressed="false">绑定区域</button>
-            <button type="button" data-canvas-mode="stations"
-                    aria-pressed="false">站位</button>
+        <div class="classic-toolbar">
+            <div class="slice-modes" role="group"
+                 aria-label="画布编辑模式">
+                <button type="button" data-canvas-mode="blocks"
+                        aria-pressed="true">摆放方块</button>
+                <button type="button" data-canvas-mode="areas"
+                        aria-pressed="false">绑定区域</button>
+                <button type="button" data-canvas-mode="stations"
+                        aria-pressed="false">站位</button>
+            </div>
+            <div class="classic-toolbar-right">
+                <label class="classic-overlay-toggle" title="在摆放方块时叠加显示所有绑定组范围">
+                    <input type="checkbox" class="classic-show-overlay">
+                    <span>显示绑定框</span>
+                </label>
+                <div class="classic-zoom" role="group" aria-label="画布缩放">
+                    <button type="button" class="classic-zoom-out" aria-label="缩小画布" title="缩小画布">−</button>
+                    <button type="button" class="classic-zoom-reset" aria-label="重置缩放" title="重置为 100%">100%</button>
+                    <button type="button" class="classic-zoom-in" aria-label="放大画布" title="放大画布">＋</button>
+                    <button type="button" class="classic-zoom-fit" title="缩放画布以适应当前宽度">适应</button>
+                </div>
+                <div class="classic-size" role="group"
+                     aria-label="画布尺寸">
+                    <label>列数
+                        <input class="classic-columns"
+                               inputmode="numeric" size="4">
+                    </label>
+                    <label>行数
+                        <input class="classic-rows"
+                               inputmode="numeric" size="4">
+                    </label>
+                    <button type="button" class="classic-resize">
+                        调整画布
+                    </button>
+                </div>
+            </div>
         </div>
         <div class="area-toolbar" hidden></div>
         <div class="classic-workspace">
@@ -462,13 +485,22 @@
                    aria-label="区域与站位"></aside>
             <div class="classic-board"></div>
         </div>
+        <div class="classic-inspector" aria-live="polite">
+            <span class="inspector-coord">悬停或点选画布查看坐标与真实方块</span>
+            <span class="inspector-block"></span>
+            <span class="inspector-groups"></span>
+        </div>
         <div class="classic-footer">
             <p class="classic-hint" role="status"></p>
-            <button type="button" class="classic-delete"
-                    disabled>删除方块</button>
-            <button type="button" class="classic-undo">
-                撤销
-            </button>
+            <div class="classic-footer-actions">
+                <button type="button" class="classic-replace" hidden>替换</button>
+                <button type="button" class="classic-delete"
+                        disabled>删除方块</button>
+                <button type="button" class="classic-undo"
+                        title="撤销 (Ctrl+Z)">撤销</button>
+                <button type="button" class="classic-redo"
+                        disabled title="重做 (Ctrl+Y)">重做</button>
+            </div>
         </div>
     </figure>
     <div class="actions category-scan-actions" hidden>

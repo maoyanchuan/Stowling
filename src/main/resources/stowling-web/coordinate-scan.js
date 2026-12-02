@@ -74,7 +74,13 @@
         let appliedFingerprint = "";
         let placedForScan = null;
         let lastConfirmEmpty = false;
-        const canvas = window.StowlingScanCanvas.create(root, changeBlocks);
+        let scanOrigins = new Map();
+        let showBlocksOverlay = false;
+        const overlayToggle = root.querySelector(".classic-show-overlay");
+        const inspectorCoord = root.querySelector(".inspector-coord");
+        const inspectorBlock = root.querySelector(".inspector-block");
+        const inspectorGroups = root.querySelector(".inspector-groups");
+        const canvas = window.StowlingScanCanvas.create(root, changeBlocks, inspectCell);
         const annotations = window.StowlingScanAnnotations.create(root, () => {
             syncGroups();
             return groups.map(viewGroup);
@@ -182,14 +188,123 @@
             synchronizing = false;
         }
 
+        /** @param {string} id @param {object} block @returns {boolean} */
+        function isManualNonDisplay(id, block) {
+            return block.kind !== "direct" && block.kind !== "checker"
+                && scanOrigins.get(id) !== pointKey(block.position);
+        }
+
+        /** @returns {{markerAnchors: object, attachmentSlots: object}} */
+        function effectiveDisplayMaps() {
+            const overridden = new Set();
+            for (const [id, block] of blocks) {
+                if (!isManualNonDisplay(id, block)) continue;
+                overridden.add(pointKey(block.position));
+                if (block.partner) overridden.add(pointKey(block.partner));
+            }
+            const markerAnchors = {};
+            const attachmentSlots = {};
+            for (const [groupId, points] of Object.entries(draft?.markerAnchors || {})) {
+                const kept = (points || []).filter(point => !overridden.has(pointKey(point)));
+                if (kept.length) markerAnchors[groupId] = copy(kept);
+            }
+            for (const [groupId, slot] of Object.entries(draft?.attachmentSlots || {})) {
+                if (!slot || overridden.has(pointKey(slot))) continue;
+                if (markerAnchors[groupId]?.length === 1) attachmentSlots[groupId] = copy(slot);
+            }
+            return {markerAnchors, attachmentSlots};
+        }
+
+        /** @param {object} point @param {object|null} box @returns {boolean} */
+        function pointInRegion(point, box) {
+            if (!box) return false;
+            return ["x", "y", "z"].every(axis => {
+                const lo = Math.min(box.first[axis], box.second[axis]);
+                const hi = Math.max(box.first[axis], box.second[axis]);
+                return point[axis] >= lo && point[axis] <= hi;
+            });
+        }
+
+        /** @param {object|null} info @returns {void} */
+        function inspectCell(info) {
+            if (!inspectorCoord) return;
+            const bounds = mother();
+            if (!info || !bounds) {
+                inspectorCoord.textContent = "悬停或点选画布查看坐标与真实方块";
+                inspectorBlock.textContent = "";
+                inspectorGroups.replaceChildren();
+                return;
+            }
+            const view = viewRegion(bounds);
+            const world = viewPoint({x: plane, y: view.second.y - info.y, z: view.first.z + info.x});
+            inspectorCoord.textContent = `X ${world.x} · Y ${world.y} · Z ${world.z}（列 ${info.x + 1}, 行 ${info.y + 1}）`;
+            const kindNames = {chest: "双箱", single: "小箱子", barrel: "木桶", slab: "半砖",
+                stairs: "楼梯", checker: "附着方块", direct: "展示方块", glass: "玻璃", quartz: "方块"};
+            if (info.piece) {
+                const p = info.piece;
+                const role = p.displayLabel || (p.kind === "slab"
+                    ? (p.upper ? "上半砖" : "下半砖") : kindNames[p.kind] || p.kind);
+                const idText = p.source?.blockId ? ` · ${p.source.blockId}` : "";
+                inspectorBlock.textContent = `${role}${idText}`;
+            } else {
+                inspectorBlock.textContent = "空格";
+            }
+            inspectorGroups.replaceChildren();
+            for (const group of groups) {
+                const name = group.name || "未命名组";
+                if (pointInRegion(world, group.markerRegion)) {
+                    const chip = document.createElement("span");
+                    chip.className = "inspector-chip is-marker";
+                    chip.textContent = `识别：${name}`;
+                    inspectorGroups.append(chip);
+                }
+                if (pointInRegion(world, group.storageRegion)) {
+                    const chip = document.createElement("span");
+                    chip.className = "inspector-chip is-storage";
+                    chip.textContent = `储存：${name}`;
+                    inspectorGroups.append(chip);
+                }
+            }
+        }
+
+        /** @param {object|null} viewed @returns {void} */
+        function renderBlocksOverlay(viewed) {
+            canvas.setOverlay(showBlocksOverlay && viewed ? (overlayLayer, unit) => {
+                const base = {
+                    x: Math.min(viewed.first.x, viewed.second.x),
+                    y: Math.max(viewed.first.y, viewed.second.y),
+                    z: Math.min(viewed.first.z, viewed.second.z)
+                };
+                for (const group of groups) {
+                    const vg = viewGroup(group);
+                    for (const [kind, box] of [["storage", vg.storageRegion], ["marker", vg.markerRegion]]) {
+                        if (!box) continue;
+                        if (base.x < Math.min(box.first.x, box.second.x)
+                                || base.x > Math.max(box.first.x, box.second.x)) continue;
+                        const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+                        rect.setAttribute("class", `blocks-overlay-box is-${kind}`);
+                        rect.setAttribute("x", String((Math.min(box.first.z, box.second.z) - base.z) * unit + 1));
+                        rect.setAttribute("y", String((base.y - Math.max(box.first.y, box.second.y)) * unit + 1));
+                        rect.setAttribute("width", String((Math.abs(box.second.z - box.first.z) + 1) * unit - 2));
+                        rect.setAttribute("height", String((Math.abs(box.second.y - box.first.y) + 1) * unit - 2));
+                        overlayLayer.append(rect);
+                    }
+                }
+            } : null);
+        }
+
         /** @returns {object} */
         function scanPayload() {
             syncGroups();
             if (!draft || groups.some(group => !group.markerRegion || !group.storageRegion)) {
                 throw new Error("请为每个母版组完整绘制识别区和储存区。");
             }
+            const displayMaps = effectiveDisplayMaps();
+            const scanCopy = {...copy(draft), blocks: [...blocks.values()], canvasSize: size,
+                markerAnchors: displayMaps.markerAnchors};
+            if (draft.attachmentSlots) scanCopy.attachmentSlots = displayMaps.attachmentSlots;
             const value = {kind: "category-zone", name: "扫描母版", setupMode: "scan",
-                scan: {...copy(draft), blocks: [...blocks.values()], canvasSize: size},
+                scan: scanCopy,
                 overallRegion: currentRegion(), bindings: groups,
                 categoryOptions: helpers.readOptions()};
             const payload = Model.payload(value);
@@ -296,10 +411,13 @@
                 recognition: normalizedRecognition(
                     group.optionsEnabled ? (group.categoryOptions || globalOptions) : globalOptions)
             }));
+            const displayMaps = effectiveDisplayMaps();
             return JSON.stringify({
                 area: regionKey(currentRegion()),
                 blocks: normalizedBlocks,
-                groups: normalizedGroups
+                groups: normalizedGroups,
+                markerAnchors: displayMaps.markerAnchors,
+                attachmentSlots: draft.attachmentSlots ? displayMaps.attachmentSlots : null
             });
         }
 
@@ -343,15 +461,16 @@
             const emptyCells = new Map();
             visible = new Set();
             if (viewed) {
+                const {markerAnchors, attachmentSlots} = effectiveDisplayMaps();
                 for (const group of groups) {
-                    const points = draft.markerAnchors?.[group.id];
+                    const points = markerAnchors?.[group.id];
                     if (!points) continue;
                     const prior = draft.templates.find(template => template.id === group.id);
-                    if (regionKey(group.markerRegion) !== regionKey(region(prior.markerArea))) {
+                    if (!prior || regionKey(group.markerRegion) !== regionKey(region(prior.markerArea))) {
                         continue;
                     }
                     for (const point of points) displayPoints.add(pointKey(point));
-                    const item = draft.attachmentSlots?.[group.id];
+                    const item = attachmentSlots?.[group.id];
                     if (item && points.length === 1) {
                         for (const [position, icon] of [[points[0], "direct"], [item, "checker"]]) {
                             const key = pointKey(position);
@@ -377,27 +496,30 @@
                     const other = !fromPartner && partner?.x === plane && pointKey(block.partner);
                     emptyCells.delete(key);
                     emptyCells.delete(other);
+                    const isDoubleChest = block.kind === "chest" || Boolean(block.partner);
+                    const manualOverride = isManualNonDisplay(id, block);
                     const layoutIcon = layoutCells.get(key) || layoutCells.get(other);
                     const inSlot = displayPoints.has(key) || displayPoints.has(other);
                     const support = block.displaySupport && pointKey(block.displaySupport);
                     const attached = support && key !== support && other !== support;
                     let displayArt = null;
                     let displayLabel = null;
-                    const isSupport = layoutIcon === "direct" || !layoutIcon
-                        && (!block.partner || !layoutCells.size)
-                        && (supports.has(key) || supports.has(other)) && !attached;
-                    if (layoutIcon === "checker") {
-                        displayArt = "checker";
-                        displayLabel = "附着方块";
-                    } else if (isSupport) {
-                        displayArt = "direct";
-                        displayLabel = "展示方块 · 支撑方块";
-                    } else if (attached || block.kind === "checker") {
-                        displayArt = "checker";
-                        displayLabel = "附着方块";
-                    } else if (inSlot) {
-                        displayArt = "direct";
-                        displayLabel = "展示方块";
+                    const isSupport = !isDoubleChest && !manualOverride && (layoutIcon === "direct"
+                        || !layoutIcon && (supports.has(key) || supports.has(other)) && !attached);
+                    if (!isDoubleChest && !manualOverride) {
+                        if (layoutIcon === "checker") {
+                            displayArt = "checker";
+                            displayLabel = "附着方块";
+                        } else if (isSupport) {
+                            displayArt = "direct";
+                            displayLabel = "展示方块 · 支撑方块";
+                        } else if (attached || block.kind === "checker") {
+                            displayArt = "checker";
+                            displayLabel = "附着方块";
+                        } else if (inSlot) {
+                            displayArt = "direct";
+                            displayLabel = "展示方块";
+                        }
                     }
                     positions[id] = {kind: block.kind === "chest" && partner?.x !== p.x
                         ? "single" : block.kind,
@@ -408,6 +530,7 @@
             }
             canvas.render(scanning ? viewed : null, positions, pending || !valid, !applied,
                 size, emptyCells.values());
+            renderBlocksOverlay(scanning ? viewed : null);
             annotations.render(scanning ? viewed : null, pending || !valid);
             results.replaceChildren();
             for (const slice of draft?.slices || []) {
@@ -485,15 +608,17 @@
                 const ids = {single: "chest", chest: "chest", barrel: "barrel",
                     slab: "quartz_slab", stairs: "quartz_stairs", glass: "glass",
                     direct: "cyan_terracotta", checker: "item_frame", quartz: "quartz_block"};
-                let displaySupport = old?.displaySupport;
-                if (displaySupport) {
-                    displaySupport = Object.fromEntries(["x", "y", "z"].map(axis =>
-                        [axis, displaySupport[axis] + p[axis] - old.position[axis]]));
-                }
+                const moved = Boolean(old && (p.x !== old.position.x
+                    || p.y !== old.position.y || p.z !== old.position.z));
+                const wasAttached = Boolean(old?.displaySupport
+                    && pointKey(old.displaySupport) !== pointKey(old.position));
+                const displaySupport = moved ? null : (old?.displaySupport || null);
+                const resolvedKind = depthPair ? "chest"
+                    : moved && wasAttached ? "checker" : piece.kind;
                 next.set(id, {position: p, partner, displaySupport,
-                    blockId: old?.blockId || "minecraft:" + ids[piece.kind],
-                    kind: depthPair ? "chest" : piece.kind,
-                    facing: piece.kind === "stairs"
+                    blockId: old?.blockId || "minecraft:" + ids[resolvedKind],
+                    kind: resolvedKind,
+                    facing: resolvedKind === "stairs"
                         ? ["north", "east", "south", "west"][piece.turns || 0]
                         : old?.facing || (draft.axis === "X" ? "east" : "north"),
                     turns: piece.turns || 0, upper: Boolean(piece.upper)});
@@ -522,10 +647,13 @@
             draft = copy(scan);
             groups = Model.scanBindings(scan);
             blocks = new Map(scan.blocks.map((block, index) => ["block-" + index, copy(block)]));
+            scanOrigins = new Map(scan.blocks.map((block, index) =>
+                ["block-" + index, pointKey(block.position)]));
             plane = viewRegion(mother()).first.x;
             size = scan.canvasSize || null;
             canvas.reset();
             annotations.reset();
+            inspectCell(null);
             writeGroups();
         }
 
@@ -600,6 +728,8 @@
             appliedSnapshot = null;
             appliedFingerprint = "";
             placedForScan = null;
+            scanOrigins = new Map();
+            inspectCell(null);
             if (active && value.scan) {
                 acceptScan(value.scan);
                 applied = value.scanApplied ?? Boolean(value.scan.slices?.length);
@@ -643,6 +773,15 @@
             helpers.changed();
         });
         toggle.addEventListener("click", () => { expanded = !expanded; update(); });
+        overlayToggle?.addEventListener("input", event => event.stopPropagation());
+        overlayToggle?.addEventListener("change", event => {
+            event.stopPropagation();
+            showBlocksOverlay = overlayToggle.checked;
+            const bounds = mother();
+            const viewed = bounds ? viewRegion(bounds) : null;
+            if (viewed) viewed.first.x = viewed.second.x = plane;
+            renderBlocksOverlay(active && mode.value === "scan" ? viewed : null);
+        });
         layer.addEventListener("change", () => {
             if (!layer.value || !layer.validity.valid) return;
             plane = Number(layer.value);

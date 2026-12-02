@@ -139,7 +139,7 @@
                 for (const [corner, cx, cy] of [["nw", x, y], ["ne", x + w, y],
                     ["sw", x, y + h], ["se", x + w, y + h]]) {
                     g.append(svgNode("rect", {class: "area-handle", "data-corner": corner,
-                        x: cx - 3, y: cy - 3, width: 6, height: 6}));
+                        x: cx - 4, y: cy - 4, width: 8, height: 8, rx: 1.5}));
                 }
                 shapes.append(g);
             } else {
@@ -164,7 +164,9 @@
             }
             if (mode !== "stations") return;
             const base = origin();
+            let stationNumber = 0;
             for (const [key, station] of points) {
+                stationNumber++;
                 const p = station.point.position;
                 if (p.x !== base.x || !Number.isInteger(p.y) || !Number.isInteger(p.z)) continue;
                 const x = (p.z - base.z) * unit + 13;
@@ -173,9 +175,11 @@
                 const g = svgNode("g", {"data-station": key,
                     class: picked ? "active" : "available",
                     transform: `translate(${x} ${y})`});
-                g.append(svgNode("rect", {x: -9, y: -7, width: 18, height: 12, rx: 4}));
-                g.append(svgNode("path", {d: "M-5 -4h3v5h-3zM-5 2h3v2h-3z"
-                    + "M1 -5h3v5H1zM1 1h3v2H1z", fill: "white", "pointer-events": "none"}));
+                g.append(svgNode("rect", {x: -10, y: -8, width: 20, height: 16, rx: 5}));
+                const badge = svgNode("text", {class: "station-index", x: 0, y: 3.5,
+                    "text-anchor": "middle", "pointer-events": "none"});
+                badge.textContent = String(stationNumber);
+                g.append(badge);
                 shapes.append(g);
             }
         }
@@ -190,7 +194,9 @@
             if (!points.has(stationKey)) stationKey = "";
             if (typingName && group) {
                 const choice = side.querySelector(`[data-group-choice="${CSS.escape(group.id)}"]`);
-                if (choice) choice.textContent = group.name || "未命名绑定组";
+                const label = choice?.querySelector(".group-label");
+                if (label) label.textContent = group.name || "未命名绑定组";
+                else if (choice) choice.textContent = group.name || "未命名绑定组";
                 toolbar.querySelector("strong").textContent = group.name || "未命名绑定组";
                 draw(groups);
                 return;
@@ -248,10 +254,17 @@
             });
             side.append(heading, list, actions);
             for (const item of groups) {
-                const entry = button(item.name || "未命名绑定组", () => {
+                const entry = button("", () => {
                     groupId = item.id;
                     refresh();
                 }, groupId === item.id);
+                const dot = html("span");
+                dot.className = "group-dot " + (item.markerRegion && item.storageRegion
+                    ? "is-complete" : "is-incomplete");
+                dot.setAttribute("aria-hidden", "true");
+                const label = html("span", item.name || "未命名绑定组");
+                label.className = "group-label";
+                entry.append(dot, label);
                 entry.dataset.focusKey = "group-" + item.id;
                 entry.dataset.groupChoice = item.id;
                 list.append(entry);
@@ -270,7 +283,27 @@
                 draw(read());
             });
             display.append(all, "显示其他组");
-            toolbar.append(html("strong", group?.name || "未命名绑定组"));
+            const nav = html("div");
+            nav.className = "area-group-nav";
+            const currentIndex = groups.findIndex(g => g.id === groupId);
+            const prev = button("‹", () => {
+                if (groups.length < 2) return;
+                groupId = groups[(currentIndex - 1 + groups.length) % groups.length].id;
+                refresh();
+            });
+            prev.setAttribute("aria-label", "上一组");
+            prev.title = "上一组";
+            prev.disabled = locked || groups.length < 2;
+            const next = button("›", () => {
+                if (groups.length < 2) return;
+                groupId = groups[(currentIndex + 1) % groups.length].id;
+                refresh();
+            });
+            next.setAttribute("aria-label", "下一组");
+            next.title = "下一组";
+            next.disabled = locked || groups.length < 2;
+            nav.append(prev, html("strong", group?.name || "未命名绑定组"), next);
+            toolbar.append(nav);
             if (group) {
                 const name = html("input");
                 name.className = "area-group-name";
@@ -372,9 +405,44 @@
                             samePosition(point.position, next));
                     steps.append(step);
                 }
+                const linksHeader = html("div");
+                linksHeader.className = "station-links-header";
+                const linkActions = html("div");
+                linkActions.className = "station-links-actions";
+                const selectAll = button("全选", () => {
+                    if (!validStations()) return;
+                    const list = read();
+                    for (const g of list) {
+                        g.standingPlan ??= {points: []};
+                        g.standingPlan.enabled = true;
+                        if (!g.standingPlan.points.some(p => pointKey(p) === stationKey)) {
+                            g.standingPlan.points.push({standingId: chosen.point.standingId,
+                                position: {...chosen.point.position}, subregionsEnabled: false});
+                        }
+                    }
+                    const unassigned = readUnassigned().filter(p => pointKey(p) !== stationKey);
+                    write(list, unassigned);
+                });
+                selectAll.disabled = locked || !validStations() || chosen.ids.size === groups.length;
+                const clearAll = button("清空", () => {
+                    if (!validStations()) return;
+                    const list = read();
+                    for (const g of list) {
+                        if (!g.standingPlan?.points) continue;
+                        g.standingPlan.points = g.standingPlan.points.filter(p =>
+                            pointKey(p) !== stationKey);
+                        if (!g.standingPlan.points.length) g.standingPlan.enabled = false;
+                    }
+                    const unassigned = readUnassigned().filter(p => pointKey(p) !== stationKey);
+                    unassigned.push(chosen.point);
+                    write(list, unassigned);
+                });
+                clearAll.disabled = locked || !validStations() || chosen.ids.size === 0;
+                linkActions.append(selectAll, clearAll);
+                linksHeader.append(html("strong", `关联绑定组（${chosen.ids.size}）`), linkActions);
                 const links = html("div");
                 links.className = "station-links";
-                side.append(steps, html("strong", `关联绑定组（${chosen.ids.size}）`), links);
+                side.append(steps, linksHeader, links);
                 for (const item of groups) {
                     const label = html("label");
                     const check = html("input");

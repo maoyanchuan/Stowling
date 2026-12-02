@@ -54,6 +54,52 @@ import org.junit.jupiter.api.Test;
 
 class TaskInterruptionLifecycleTest {
     @Test
+    void clearHistoryRemovesEveryTerminalStateAndRetainsInterruptedRuns() {
+        var navigation = new RecordingNavigation();
+        var manager = new TaskRunManager(navigation, registry(navigation, factory("LOST_TEST_BOX")));
+        var slow = task("Wait", TaskPriority.NORMAL, TaskInterruptionMode.NONE, actionStep(SLOW));
+        var urgent = task("Urgent", TaskPriority.URGENT, TaskInterruptionMode.NONE, actionStep(NOOP));
+        var skipped = task("Recover", TaskPriority.NORMAL, TaskInterruptionMode.NONE, actionStep("LOST_TEST_BOX"));
+        var failed = task("Missing module", TaskPriority.NORMAL, TaskInterruptionMode.NONE, actionStep("UNKNOWN"));
+
+        var preemptedId = manager.start(slow, List.of()).runId();
+        var succeededId = manager.start(urgent, List.of()).runId();
+        manager.tick();
+        manager.tick();
+        var skippedId = manager.start(skipped, List.of()).runId();
+        manager.tick();
+        manager.tick();
+        var failedId = manager.start(failed, List.of()).runId();
+        manager.tick();
+        var cancelledId = manager.start(slow, List.of()).runId();
+        manager.cancel(cancelledId);
+        manager.tick();
+        var terminal = Map.of(preemptedId, TaskRunState.PREEMPTED, succeededId, TaskRunState.SUCCEEDED,
+                skippedId, TaskRunState.SKIPPED, failedId, TaskRunState.FAILED, cancelledId, TaskRunState.CANCELLED);
+        terminal.forEach((id, state) -> assertEquals(state, runState(manager, id)));
+
+        var waitingId = manager.start(slow, List.of()).runId();
+        manager.tick();
+        manager.clearFinishedRuns();
+        assertEquals(1, manager.runs().size());
+        assertEquals(TaskRunState.WAITING, runState(manager, waitingId));
+        for (var id : terminal.keySet()) {
+            var batch = manager.diagnostics().readRun(id);
+            assertTrue(batch.events().isEmpty());
+            assertEquals(null, batch.context());
+        }
+
+        manager.cancel(waitingId);
+        manager.clearFinishedRuns();
+        assertEquals(TaskRunState.INTERRUPTING, runState(manager, waitingId));
+        navigation.stopOutcomes(StopOutcome.UNSAFE);
+        manager.tick();
+        manager.clearFinishedRuns();
+        assertEquals(TaskRunState.INTERRUPTION_FAILED, runState(manager, waitingId));
+        assertTrue(manager.busy());
+    }
+
+    @Test
     void continueModeRetainsConfirmedDeliveryAndDoesNotRepeatCompletedStages() {
         var point = coordinate(UUID.randomUUID());
         String destination = "coordinate:" + point.id();

@@ -322,9 +322,15 @@ public final class V2ControlServer implements AutoCloseable {
             return;
         }
         if ("/v1/task-runs".equals(path)) {
-            requireMethod(method, "GET");
-            requireEmpty(body);
-            sendJson(exchange, 200, service.taskRuns());
+            if ("GET".equals(method)) {
+                requireEmpty(body);
+                sendJson(exchange, 200, service.taskRuns());
+            } else if ("DELETE".equals(method)) {
+                requireEmpty(body);
+                sendJson(exchange, 200, service.clearTaskRunHistory());
+            } else {
+                throw methodNotAllowed("GET, DELETE");
+            }
             return;
         }
         if ("/v1/task-anomalies".equals(path)) {
@@ -575,9 +581,15 @@ public final class V2ControlServer implements AutoCloseable {
             return;
         }
         if ("/v1/category-zones/scan-diagnostics".equals(path)) {
-            requireMethod(method, "GET");
-            requireEmpty(body);
-            sendJson(exchange, 200, service.categoryScanDiagnostics());
+            if ("GET".equals(method)) {
+                requireEmpty(body);
+                sendJson(exchange, 200, service.categoryScanDiagnostics());
+            } else if ("DELETE".equals(method)) {
+                requireEmpty(body);
+                sendJson(exchange, 200, service.clearCategoryScanDiagnostics());
+            } else {
+                throw methodNotAllowed("GET, DELETE");
+            }
             return;
         }
         if (path.startsWith("/v1/category-zones/scan-diagnostics/")) {

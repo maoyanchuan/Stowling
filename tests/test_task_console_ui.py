@@ -77,6 +77,8 @@ def test_log_panel_has_only_export_and_clear_icon_buttons() -> None:
 def test_log_icons_download_one_current_run_file_and_clear_the_buffer() -> None:
     javascript = read("tasks.js")
     export = between(javascript, "async function exportMonitorLogs()", "function downloadLog")
+    clear = between(javascript, "async function clearMonitorLogs()", "async function exportMonitorLogs")
+    render = between(javascript, "function renderMonitorLogs()", "async function clearMonitorLogs")
     assert "Monitor.createLogBuffer(300)" in javascript
     assert "taskLogs.ingest(state.runs, state.queue)" in javascript
     assert "ingestDiagnostics" not in javascript
@@ -89,10 +91,14 @@ def test_log_icons_download_one_current_run_file_and_clear_the_buffer() -> None:
     assert '"text/plain;charset=utf-8"' in export
     assert "URL.createObjectURL(blob)" in javascript
     assert "URL.revokeObjectURL(url)" in javascript
-    clear = between(javascript, 'elements.clearLogs.addEventListener("click",', "});")
+    assert 'elements.clearLogs.addEventListener("click", () => void clearMonitorLogs())' in javascript
+    assert 'Stowling.request("/v1/task-runs", { method: "DELETE" })' in clear
+    assert "window.StowlingScanDiagnostics.clear()" in clear
     assert "taskLogs.clear()" in clear
     assert "renderMonitorLogs()" in clear
-    assert "? elements.logList.scrollHeight : scrollTop" in javascript
+    assert "taskLogs.entries().reverse()" in render
+    assert "scrollTop <= 4" in render
+    assert "elements.logList.scrollTop = 0" in render
     assert "innerHTML" not in javascript
 
 

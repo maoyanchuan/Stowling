@@ -18,6 +18,8 @@
         queue: [],
         runRequestId: 0,
         lastRunResponseId: 0,
+        clearingLogs: false,
+        monitorTimer: 0,
         moveRevision: "",
         moveDraftRevision: "",
         moveOriginal: null,
@@ -605,12 +607,17 @@
     async function loadAll() {
         const requestId = ++state.runRequestId;
         try {
-            const [modules, runs] = await Promise.all([
+            const [modules, runs, diagnostics] = await Promise.all([
                 Stowling.request("/v1/task-modules"),
-                Stowling.request("/v1/task-runs")
+                Stowling.request("/v1/task-runs"),
+                window.StowlingScanDiagnostics?.history().catch(() => null)
             ]);
             state.modules = Array.isArray(modules?.modules) ? modules.modules : [];
             if (requestId <= state.lastRunResponseId) return;
+            if (diagnostics) {
+                state.scans = Array.isArray(diagnostics.scans) ? diagnostics.scans : [];
+                state.scanSession = String(diagnostics.session || "");
+            }
             state.runs = Array.isArray(runs?.runs) ? runs.runs : [];
             state.queue = Array.isArray(runs?.queue) ? runs.queue : [];
             state.triggerStatuses = Array.isArray(runs?.triggers) ? runs.triggers : [];
@@ -622,6 +629,8 @@
             updateMoveControls();
         } catch (error) {
             Stowling.handleError(error, "读取运行状态失败");
+        } finally {
+            scheduleMonitorPoll();
         }
     }
 
@@ -682,6 +691,31 @@
     }
 
     /**
+     * @returns {boolean}
+     */
+    function hasLiveRuns() {
+        return state.queue.length > 0 || state.runs.some(isActiveRun);
+    }
+
+    /**
+     * @returns {void}
+     */
+    function scheduleMonitorPoll() {
+        window.clearTimeout(state.monitorTimer);
+        const delay = hasLiveRuns() ? 1000 : 3000;
+        state.monitorTimer = window.setTimeout(() => {
+            updateMoveControls();
+            if (Stowling.isConnected()) {
+                void loadRuns();
+            } else {
+                elements.monitorMessage.textContent = "未连接 · 等待同步";
+                elements.monitorMessage.classList.add("is-stale");
+                scheduleMonitorPoll();
+            }
+        }, delay);
+    }
+
+    /**
      * @returns {Promise<void>}
      */
     async function loadRuns() {
@@ -716,6 +750,10 @@
             elements.monitorMessage.textContent = "同步失败 · 显示上次状态";
             elements.monitorMessage.classList.add("is-stale");
             Stowling.handleError(error, "读取运行状态失败");
+        } finally {
+            if (typeof scheduleMonitorPoll === "function") {
+                scheduleMonitorPoll();
+            }
         }
     }
 
@@ -931,14 +969,17 @@
      * @returns {void}
      */
     function renderMonitorLogs() {
-        const { scrollTop, scrollHeight, clientHeight } = elements.logList;
-        const followLatest = scrollHeight - clientHeight - scrollTop <= 1;
-        const entries = taskLogs.entries();
+        const { scrollTop, scrollHeight } = elements.logList;
+        const previousCount = elements.logList.querySelectorAll(".rail-log-entry").length;
+        const followLatest = previousCount === 0 || scrollTop <= 4;
+        const entries = taskLogs.entries().reverse();
         elements.logList.replaceChildren();
         elements.logCount.textContent = String(entries.length);
-        elements.clearLogs.disabled = entries.length === 0;
+        elements.clearLogs.disabled = state.clearingLogs || entries.length === 0;
         if (entries.length === 0) {
             elements.logList.append(Stowling.emptyState("暂无任务进度或扫描日志"));
+            elements.logList.scrollTop = 0;
+            return;
         }
         for (const entry of entries) {
             const row = Stowling.element("article", "rail-log-entry");
@@ -980,7 +1021,59 @@
             }
             elements.logList.append(row);
         }
-        elements.logList.scrollTop = followLatest ? elements.logList.scrollHeight : scrollTop;
+        if (followLatest) {
+            elements.logList.scrollTop = 0;
+        } else {
+            const addedHeight = elements.logList.scrollHeight - scrollHeight;
+            elements.logList.scrollTop = Math.max(0, scrollTop + addedHeight);
+        }
+    }
+
+    /**
+     * @returns {Promise<void>}
+     */
+    async function clearMonitorLogs() {
+        if (state.clearingLogs || !Stowling.isConnected()) return;
+        state.clearingLogs = true;
+        elements.clearLogs.disabled = true;
+        const requestId = ++state.runRequestId;
+        try {
+            const [runtime, diagnostics] = await Promise.all([
+                Stowling.request("/v1/task-runs", { method: "DELETE" }),
+                window.StowlingScanDiagnostics.clear()
+            ]);
+            state.lastRunResponseId = Math.max(
+                state.lastRunResponseId,
+                state.runRequestId,
+                requestId
+            );
+            state.runs = Array.isArray(runtime?.runs) ? runtime.runs : [];
+            state.queue = Array.isArray(runtime?.queue) ? runtime.queue : [];
+            state.triggerStatuses = Array.isArray(runtime?.triggers) ? runtime.triggers : [];
+            state.scans = Array.isArray(diagnostics?.scans) ? diagnostics.scans : [];
+            if (diagnostics?.session !== undefined) {
+                state.scanSession = String(diagnostics.session || "");
+            }
+            state.scanLogRevision = `${state.scanSession}:${state.scans.map(scan => scan.id).join(",")}`;
+            taskLogs.ingest(state.runs, state.queue);
+            taskLogs.ingestScans({ session: state.scanSession, scans: state.scans });
+            taskLogs.clear();
+            renderRuntime();
+            renderQueue();
+            elements.exportLogs.disabled = Monitor.exportRuns(state.runs).length === 0
+                && state.scans.length === 0;
+            renderMonitorLogs();
+            updateMoveControls();
+        } catch (error) {
+            Stowling.handleError(error, "清空任务进度失败");
+            renderMonitorLogs();
+        } finally {
+            state.clearingLogs = false;
+            elements.clearLogs.disabled = taskLogs.entries().length === 0;
+            if (typeof scheduleMonitorPoll === "function") {
+                scheduleMonitorPoll();
+            }
+        }
     }
 
     /**
@@ -1180,10 +1273,11 @@
     });
     elements.refreshRuns.addEventListener("click", () => void loadRuns());
     elements.exportLogs.addEventListener("click", exportMonitorLogs);
-    elements.clearLogs.addEventListener("click", () => {
-        state.lastRunResponseId = state.runRequestId;
-        taskLogs.clear();
-        renderMonitorLogs();
+    elements.clearLogs.addEventListener("click", () => void clearMonitorLogs());
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && Stowling.isConnected()) {
+            void loadRuns();
+        }
     });
     elements.showRunDetails.addEventListener("click", () => {
         renderRuntime();
@@ -1206,14 +1300,6 @@
     Stowling.onConnected(async () => {
         await Promise.all([loadAll(), loadMoveResources()]);
     });
-    window.setInterval(() => {
-        updateMoveControls();
-        if (Stowling.isConnected()) {
-            void loadRuns();
-        } else {
-            elements.monitorMessage.textContent = "未连接 · 等待同步";
-            elements.monitorMessage.classList.add("is-stale");
-        }
-    }, 3000);
+    scheduleMonitorPoll();
     Stowling.mountPage("tasks");
 })();

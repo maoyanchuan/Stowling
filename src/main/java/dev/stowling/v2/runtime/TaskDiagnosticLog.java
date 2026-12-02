@@ -7,6 +7,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /** Runtime-owned history survives browser refreshes and records events between monitor polls. */
@@ -20,7 +21,7 @@ public final class TaskDiagnosticLog {
     );
     private final String session = UUID.randomUUID().toString();
     private final Deque<Event> events = new ArrayDeque<>();
-    private final Map<String, Repetition> repetitions = new LinkedHashMap<>();
+    private final Map<RepetitionKey, Repetition> repetitions = new LinkedHashMap<>();
     private final Map<UUID, TaskDiagnosticContext> contexts = new LinkedHashMap<>();
     private final Clock clock;
     private final int capacity;
@@ -47,7 +48,7 @@ public final class TaskDiagnosticLog {
         details = CREDENTIAL.matcher(BEARER.matcher(details).replaceAll("Bearer [redacted]"))
                 .replaceAll("$1[redacted]");
         if (details.length() > 4000) details = details.substring(0, 4000) + "…";
-        String key = runId + ":" + phase + ":" + step + ":" + kind + ":" + operation;
+        var key = new RepetitionKey(runId, phase, step, kind, operation);
         Repetition prior = repetitions.get(key);
         int repeated = prior == null ? 0 : prior.repeated;
         if (repeatable && prior != null && prior.details.equals(details)
@@ -62,6 +63,12 @@ public final class TaskDiagnosticLog {
         events.addLast(new Event(++sequence, now, runId, phase, step, module, kind, operation,
                 details, Math.max(0, elapsedMillis), repeated));
         while (events.size() > capacity) events.removeFirst();
+    }
+
+    synchronized void removeRuns(Set<UUID> runIds) {
+        events.removeIf(event -> runIds.contains(event.runId()));
+        contexts.keySet().removeAll(runIds);
+        repetitions.keySet().removeIf(key -> runIds.contains(key.runId()));
     }
 
     public synchronized Batch read(long after, int limit) {
@@ -101,6 +108,9 @@ public final class TaskDiagnosticLog {
         public Batch {
             events = List.copyOf(events);
         }
+    }
+
+    private record RepetitionKey(UUID runId, String phase, String step, String kind, String operation) {
     }
 
     private static final class Repetition {

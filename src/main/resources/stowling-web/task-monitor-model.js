@@ -553,12 +553,35 @@
         let serial = 0;
 
         /**
+         * @param {string} left
+         * @param {string} right
+         * @returns {number}
+         */
+        function compareTimes(left, right) {
+            const leftMs = Date.parse(left);
+            const rightMs = Date.parse(right);
+            if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+                return leftMs - rightMs;
+            }
+            return asText(left).localeCompare(asText(right));
+        }
+
+        /**
+         * @param {object} snapshot
+         * @param {string} fallback
+         * @returns {string}
+         */
+        function snapshotTime(snapshot, fallback) {
+            return asText(snapshot.updatedAt) || asText(snapshot.startedAt) || fallback;
+        }
+
+        /**
          * @param {object} entry
          * @returns {void}
          */
         function append(entry) {
             records.push(entry);
-            records.sort((left, right) => Date.parse(left.time) - Date.parse(right.time));
+            records.sort((left, right) => compareTimes(left.time, right.time));
             if (records.length > maximum) {
                 records.splice(0, records.length - maximum);
             }
@@ -641,7 +664,11 @@
                     continue;
                 }
                 baseline.set(key, fingerprint);
-                append(makeRunEntry(item.runId, item.snapshot, time));
+                append(makeRunEntry(
+                    item.runId,
+                    item.snapshot,
+                    snapshotTime(item.snapshot, time)
+                ));
                 added += 1;
             }
 

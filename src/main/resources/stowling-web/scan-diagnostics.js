@@ -26,6 +26,11 @@
         return window.Stowling.request(PATH);
     }
 
+    /** @returns {Promise<object>} */
+    async function clear() {
+        return window.Stowling.request(PATH, {method: "DELETE"});
+    }
+
     /** @param {string} id @returns {Promise<object>} */
     async function detail(id) {
         return window.Stowling.request(`${PATH}/${encodeURIComponent(id)}`);
@@ -148,5 +153,5 @@
         return {refresh};
     }
 
-    window.StowlingScanDiagnostics = Object.freeze({history, download, output, label, mount});
+    window.StowlingScanDiagnostics = Object.freeze({history, clear, download, output, label, mount});
 })();

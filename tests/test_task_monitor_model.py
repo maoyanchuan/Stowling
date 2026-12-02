@@ -135,52 +135,258 @@ def test_task_progress_stays_cleared_when_older_poll_responses_arrive() -> None:
     tasks = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
     load_start = tasks.index("    async function loadRuns()")
     load_end = tasks.index("\n    }", load_start) + len("\n    }")
-    clear_marker = '    elements.clearLogs.addEventListener("click", '
-    clear_start = tasks.index(clear_marker) + len(clear_marker)
-    clear_end = tasks.index("\n    });", clear_start) + len("\n    }")
+    clear_start = tasks.index("    async function clearMonitorLogs()")
+    clear_end = tasks.index("\n    }", clear_start) + len("\n    }")
     load_runs = tasks[load_start:load_end]
     clear_logs = tasks[clear_start:clear_end]
     result = _run_model(
         f"""
         (async () => {{
-            const taskLogs = window.StowlingTaskMonitorModel.createLogBuffer(10);
-            const state = {{ runRequestId: 0, lastRunResponseId: 0 }};
-            const pending = [];
-            const Stowling = {{ request: () => new Promise(resolve => pending.push(resolve)) }};
+            const Monitor = window.StowlingTaskMonitorModel;
+            const taskLogs = Monitor.createLogBuffer(10);
+            const state = {{
+                runRequestId: 0, lastRunResponseId: 0, clearingLogs: false,
+                runs: [], queue: [], triggerStatuses: [], scans: [], scanSession: "",
+                scanLogRevision: ""
+            }};
+            const elements = {{
+                clearLogs: {{ disabled: false }},
+                exportLogs: {{ disabled: false }},
+                monitorMessage: {{ textContent: "", classList: {{ add() {{}}, remove() {{}} }} }}
+            }};
+            const pendingGets = [];
+            const deleteCalls = [];
+            const Stowling = {{
+                isConnected: () => true,
+                handleError: error => {{ throw error; }},
+                request: (path, options = {{}}) => {{
+                    if (options.method === "DELETE") {{
+                        deleteCalls.push(path);
+                        return Promise.resolve({{
+                            runs: [{{ runId: "active", taskName: "任务", state: "RUNNING", completedSteps: 1 }}],
+                            queue: [], triggers: []
+                        }});
+                    }}
+                    return new Promise(resolve => pendingGets.push(resolve));
+                }}
+            }};
+            window.StowlingScanDiagnostics = {{
+                history: () => Promise.resolve({{ session: "s1", scans: [] }}),
+                clear: () => {{
+                    deleteCalls.push("/v1/category-zones/scan-diagnostics");
+                    return Promise.resolve({{ session: "s1", scans: [] }});
+                }}
+            }};
             const renderRuntime = () => {{}};
             const renderQueue = () => {{}};
             const showMonitorSync = () => {{}};
             const renderMonitorLogs = () => {{}};
+            const updateMoveControls = () => {{}};
+            const scheduleMonitorPoll = () => {{}};
             const appendMonitorLogs = () => taskLogs.ingest(state.runs, state.queue);
             {load_runs}
-            const clearLogs = {clear_logs};
+            {clear_logs}
 
-            const history = {{ runId: "archived", taskName: "旧任务", state: "SUCCEEDED" }};
+            const history = {{
+                runId: "archived", taskName: "旧任务", state: "SUCCEEDED",
+                updatedAt: "2026-12-02T16:08:00Z"
+            }};
             const run = {{
-                runId: "active", taskName: "任务", state: "RUNNING", completedSteps: 1
+                runId: "active", taskName: "任务", state: "RUNNING", completedSteps: 1,
+                updatedAt: "2026-12-02T16:09:00Z"
             }};
             const initial = loadRuns();
-            pending.shift()({{ runs: [history, run] }});
+            pendingGets.shift()({{ runs: [history, run] }});
             await initial;
 
             const beforeClear = loadRuns();
-            clearLogs();
-            pending.shift()({{ runs: [history, {{ ...run, message: "清空前的迟到记录" }}] }});
+            await clearMonitorLogs();
+            pendingGets.shift()({{ runs: [history, {{ ...run, message: "清空前的迟到记录" }}] }});
             await beforeClear;
             const afterClear = taskLogs.entries().length;
 
             const older = loadRuns();
             const newer = loadRuns();
-            pending.pop()({{ runs: [history, {{ ...run, completedSteps: 2 }}] }});
+            pendingGets.pop()({{ runs: [{{ ...run, completedSteps: 2 }}] }});
             await newer;
-            pending.shift()({{ runs: [history, run] }});
+            pendingGets.shift()({{ runs: [history, run] }});
             await older;
             const steps = taskLogs.entries().map(entry => entry.completedSteps);
-            return {{ afterClear, steps }};
+            return {{ afterClear, steps, deleteCalls }};
         }})()
         """
     )
-    assert result == {"afterClear": 0, "steps": [2]}
+    assert result == {
+        "afterClear": 0,
+        "steps": [2],
+        "deleteCalls": ["/v1/task-runs", "/v1/category-zones/scan-diagnostics"],
+    }
+
+
+def test_log_buffer_prefers_backend_run_timestamps_and_sorts_chronologically() -> None:
+    result = _run_model(
+        """
+        (() => {
+            const buffer = window.StowlingTaskMonitorModel.createLogBuffer(10);
+            buffer.ingest(
+                [
+                    {
+                        runId: "run-new",
+                        taskName: "分类",
+                        state: "SUCCEEDED",
+                        completedSteps: 12,
+                        totalSteps: 12,
+                        startedAt: "2026-12-02T16:10:22Z",
+                        updatedAt: "2026-12-02T16:11:54Z"
+                    },
+                    {
+                        runId: "run-old",
+                        taskName: "掉落物拾取",
+                        state: "FAILED",
+                        completedSteps: 0,
+                        totalSteps: 2,
+                        startedAt: "2026-12-02T16:08:10Z",
+                        updatedAt: "2026-12-02T16:08:15Z"
+                    },
+                    {
+                        runId: "run-started-only",
+                        taskName: "移动",
+                        state: "RUNNING",
+                        startedAt: "2026-12-02T16:09:00Z"
+                    }
+                ],
+                [],
+                [],
+                "2026-12-02T16:12:00Z"
+            );
+            return buffer.entries().map(entry => ({
+                taskName: entry.taskName,
+                time: entry.time
+            }));
+        })()
+        """
+    )
+    assert result == [
+        {"taskName": "掉落物拾取", "time": "2026-12-02T16:08:15Z"},
+        {"taskName": "移动", "time": "2026-12-02T16:09:00Z"},
+        {"taskName": "分类", "time": "2026-12-02T16:11:54Z"},
+    ]
+
+
+def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll() -> None:
+    tasks = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
+    render_start = tasks.index("    function renderMonitorLogs()")
+    render_end = tasks.index("\n    }", render_start) + len("\n    }")
+    render_fn = tasks[render_start:render_end]
+    result = _run_model(
+        f"""
+        (() => {{
+            const taskLogs = window.StowlingTaskMonitorModel.createLogBuffer(10);
+            const state = {{ clearingLogs: false, scans: [] }};
+            function makeNode(tag, className = "", text = "") {{
+                return {{
+                    tag, className, textContent: text, children: [],
+                    classList: {{ toggle() {{}} }},
+                    append(...items) {{ this.children.push(...items); }},
+                    replaceChildren(...items) {{ this.children = [...items]; }},
+                    querySelectorAll(selector) {{
+                        const cls = selector.replace(/^\\./, "");
+                        return this.children.filter(item => item.className === cls);
+                    }},
+                    get scrollHeight() {{ return this.children.length * 60; }},
+                    scrollTop: 0
+                }};
+            }}
+            const logList = makeNode("div", "rail-log-list");
+            const elements = {{
+                logList,
+                logCount: {{ textContent: "" }},
+                clearLogs: {{ disabled: false }}
+            }};
+            const Stowling = {{
+                element: makeNode,
+                emptyState: text => makeNode("div", "empty-state", text),
+                handleError: () => {{}}
+            }};
+            const runStateLabel = s => s;
+            const runStateMessage = entry => entry.message || "";
+            {render_fn}
+
+            taskLogs.ingest([
+                {{ runId: "r1", taskName: "旧任务", state: "SUCCEEDED", updatedAt: "2026-12-02T16:08:00Z" }},
+                {{ runId: "r2", taskName: "较新任务", state: "SUCCEEDED", updatedAt: "2026-12-02T16:09:00Z" }}
+            ]);
+            renderMonitorLogs();
+            const initialOrder = logList.children.map(row => row.children[1].textContent);
+            const initialScroll = logList.scrollTop;
+
+            // Near top with subpixel DPI offset (e.g. 2.5px): stay pinned to top when new log arrives
+            logList.scrollTop = 2.5;
+            taskLogs.ingest([
+                {{ runId: "r3", taskName: "最新任务", state: "RUNNING", updatedAt: "2026-12-02T16:10:00Z" }}
+            ]);
+            renderMonitorLogs();
+            const pinnedOrder = logList.children.map(row => row.children[1].textContent);
+            const pinnedScroll = logList.scrollTop;
+
+            // Scrolled down reading older entries: keep reading offset when newer row prepends at top
+            logList.scrollTop = 50;
+            taskLogs.ingest([
+                {{ runId: "r4", taskName: "刚刚完成", state: "SUCCEEDED", updatedAt: "2026-12-02T16:11:00Z" }}
+            ]);
+            renderMonitorLogs();
+            const readingOrder = logList.children.map(row => row.children[1].textContent);
+            const readingScroll = logList.scrollTop;
+
+            return {{ initialOrder, initialScroll, pinnedOrder, pinnedScroll, readingOrder, readingScroll }};
+        }})()
+        """
+    )
+    assert result == {
+        "initialOrder": ["较新任务", "旧任务"],
+        "initialScroll": 0,
+        "pinnedOrder": ["最新任务", "较新任务", "旧任务"],
+        "pinnedScroll": 0,
+        "readingOrder": ["刚刚完成", "最新任务", "较新任务", "旧任务"],
+        "readingScroll": 110,
+    }
+
+
+def test_monitor_polling_accelerates_while_runs_are_live_and_slows_when_idle() -> None:
+    tasks = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
+    live_start = tasks.index("    function hasLiveRuns()")
+    live_end = tasks.index("    /**\n     * @returns {Promise<void>}\n     */\n    async function loadRuns()", live_start)
+    helpers = tasks[live_start:live_end]
+    result = _run_model(
+        f"""
+        (() => {{
+            const state = {{ runs: [], queue: [], monitorTimer: 0 }};
+            const delays = [];
+            const isActiveRun = run => ["RUNNING", "WAITING", "INTERRUPTING", "INTERRUPTION_FAILED"].includes(run.state);
+            const Stowling = {{ isConnected: () => true }};
+            const elements = {{ monitorMessage: {{ textContent: "", classList: {{ add() {{}} }} }} }};
+            const updateMoveControls = () => {{}};
+            const loadRuns = () => Promise.resolve();
+            window.clearTimeout = () => {{}};
+            window.setTimeout = (_fn, delay) => {{
+                delays.push(delay);
+                return delays.length;
+            }};
+            {helpers}
+
+            scheduleMonitorPoll();
+            state.runs = [{{ runId: "r1", state: "RUNNING" }}];
+            scheduleMonitorPoll();
+            state.runs = [{{ runId: "r1", state: "SUCCEEDED" }}];
+            state.queue = [{{ runId: "r2", state: "QUEUED" }}];
+            scheduleMonitorPoll();
+            state.queue = [];
+            scheduleMonitorPoll();
+            return delays;
+        }})()
+        """
+    )
+    assert result == [3000, 1000, 1000, 3000]
 
 
 def test_run_exports_are_separate_and_compact_without_losing_errors() -> None:

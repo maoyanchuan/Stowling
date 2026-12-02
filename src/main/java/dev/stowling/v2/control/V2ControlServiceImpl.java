@@ -90,6 +90,11 @@ public final class V2ControlServiceImpl implements V2ControlService {
     }
 
     @Override
+    public dev.stowling.v2.scan.CategoryScanDiagnosticLog.History clearCategoryScanDiagnostics() {
+        return scanDiagnostics.clear();
+    }
+
+    @Override
     public dev.stowling.v2.scan.CategoryScanDiagnosticLog.Entry categoryScanDiagnostic(UUID id) {
         return scanDiagnostics.get(id);
     }
@@ -1724,6 +1729,14 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 runs.queued(),
                 runs.triggerStatuses()
         );
+    }
+
+    @Override
+    public RunListResponse clearTaskRunHistory() {
+        synchronized (runs) {
+            runs.clearFinishedRuns();
+            return taskRuns();
+        }
     }
 
     @Override

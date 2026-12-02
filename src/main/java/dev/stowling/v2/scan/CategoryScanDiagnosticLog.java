@@ -59,6 +59,11 @@ public final class CategoryScanDiagnosticLog {
         return new History(session, CAPACITY, entries.reversed().stream().map(Entry::summary).toList());
     }
 
+    public synchronized History clear() {
+        entries.clear();
+        return history();
+    }
+
     public synchronized Entry get(UUID id) {
         return entries.stream().filter(entry -> entry.summary().id().equals(id)).findFirst()
                 .orElseThrow(() -> new dev.stowling.v2.control.V2NotFoundException(

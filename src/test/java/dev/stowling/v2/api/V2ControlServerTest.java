@@ -2,6 +2,8 @@ package dev.stowling.v2.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.Gson;
@@ -30,7 +32,9 @@ import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
 import dev.stowling.v2.runtime.modules.StandardTaskModuleFactories;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskDefinition;
+import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStep;
+import dev.stowling.v2.model.TaskTriggerDefinition;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -150,6 +154,84 @@ class V2ControlServerTest {
                     .getAsJsonArray("runs").isEmpty());
             assertTrue(object(fixture.send("/v1/task-runs", "GET", null))
                     .getAsJsonArray("queue").isEmpty());
+
+            assertEquals(400, fixture.send(path, "DELETE", "{}").statusCode());
+            assertEquals(history, object(fixture.send(path, "GET", null)));
+            var deleted = fixture.send(path, "DELETE", null);
+            assertEquals(200, deleted.statusCode(), deleted.body());
+            history.add("scans", new JsonArray());
+            assertEquals(history, object(deleted));
+            assertEquals(history, object(fixture.send(path, "GET", null)));
+            assertEquals(404, fixture.send(detailPath, "GET", null).statusCode());
+
+            assertEquals(400, fixture.send("/v1/category-zones/scan", "POST",
+                    request.toString()).statusCode());
+            var after = object(fixture.send(path, "GET", null));
+            assertEquals(history.get("session"), after.get("session"));
+            assertEquals(1, after.getAsJsonArray("scans").size());
+            var newScan = after.getAsJsonArray("scans").get(0).getAsJsonObject();
+            assertFalse(summary.get("id").equals(newScan.get("id")));
+            assertEquals(200, fixture.send(path + "/" + newScan.get("id").getAsString(),
+                    "GET", null).statusCode());
+        }
+    }
+
+    @Test
+    void deleteTaskRunsRemovesFinishedDiagnosticsAndPreservesLiveRunsAndTriggers() throws Exception {
+        var manager = new TaskRunManager(new FailedNavigation());
+        var point = new CoordinatePoint(UUID.randomUUID(), "Target", 0, 64, 0);
+        var steps = List.of(TaskStep.action(UUID.randomUUID(), "MOVE_TO_COORDINATE",
+                Map.of("targetRef", "coordinate:" + point.id())));
+        var first = new TaskDefinition(UUID.randomUUID(), "First", steps);
+        var second = new TaskDefinition(UUID.randomUUID(), "Second", steps);
+        var trigger = TaskTriggerDefinition.droppedItems(UUID.randomUUID(), "Drops", first.id(),
+                TaskPriority.NORMAL, 20, 100, point.id(), "minecraft:stone");
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point),
+                List.of(first, second), List.of(), List.of(), List.of(trigger));
+        var store = new ConfigStore(directory.resolve("clear-runs.json"));
+        store.save(store.loadOrReset().revision(), config);
+        var service = new V2ControlServiceImpl(store, manager, List::of);
+
+        var finished = manager.startOnce(first, config).runId();
+        manager.tick();
+        manager.tick();
+        var active = manager.startOnce(first, config).runId();
+        var queued = manager.startOnce(second, config).runId();
+        var log = manager.diagnostics();
+        log.append(queued, "TASK", "", "RUN", "STATE", "QUEUED", "queued", 0, false);
+        var activeBefore = log.readRun(active);
+        var queuedBefore = log.readRun(queued);
+        assertNotNull(log.readRun(finished).context());
+        assertFalse(log.readRun(finished).events().isEmpty());
+        assertNotNull(activeBefore.context());
+
+        try (var fixture = new Fixture(service)) {
+            String path = "/v1/task-runs";
+            var expected = object(fixture.send(path, "GET", null));
+            assertEquals(3, expected.getAsJsonArray("runs").size());
+            assertEquals(queued.toString(), expected.getAsJsonArray("queue").get(0)
+                    .getAsJsonObject().get("runId").getAsString());
+            assertEquals(1, expected.getAsJsonArray("triggers").size());
+            assertEquals(405, fixture.send(path, "POST", "{}").statusCode());
+            assertEquals(400, fixture.send(path, "DELETE", "{}").statusCode());
+            assertEquals(expected, object(fixture.send(path, "GET", null)));
+
+            var deleted = fixture.send(path, "DELETE", null);
+            assertEquals(200, deleted.statusCode(), deleted.body());
+            expected.getAsJsonArray("runs").asList().removeIf(run -> run.getAsJsonObject()
+                    .get("runId").getAsString().equals(finished.toString()));
+            assertEquals(expected, object(deleted));
+            assertEquals(expected, object(fixture.send(path, "GET", null)));
+            assertTrue(log.readRun(finished).events().isEmpty());
+            assertNull(log.readRun(finished).context());
+            assertEquals(activeBefore.events(), log.readRun(active).events());
+            assertEquals(activeBefore.context(), log.readRun(active).context());
+            assertEquals(queuedBefore.events(), log.readRun(queued).events());
+
+            manager.tick();
+            manager.tick();
+            assertTrue(log.readRun(active).events().size() > activeBefore.events().size());
+            assertNotNull(log.readRun(queued).context());
         }
     }
 

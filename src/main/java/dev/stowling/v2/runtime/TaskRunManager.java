@@ -509,6 +509,23 @@ public final class TaskRunManager {
         return List.copyOf(history);
     }
 
+    public synchronized void clearFinishedRuns() {
+        Set<UUID> finished = new LinkedHashSet<>();
+        var iterator = history.iterator();
+        while (iterator.hasNext()) {
+            var run = iterator.next();
+            boolean terminal = switch (run.state()) {
+                case SUCCEEDED, FAILED, SKIPPED, PREEMPTED, CANCELLED -> true;
+                case QUEUED, RUNNING, WAITING, INTERRUPTING, INTERRUPTION_FAILED -> false;
+            };
+            if (terminal) {
+                finished.add(run.runId());
+                iterator.remove();
+            }
+        }
+        diagnostics.removeRuns(finished);
+    }
+
     public synchronized List<TaskRunSnapshot> queued() {
         List<TaskRunSnapshot> pending = new ArrayList<>(queue.stream()
                 .sorted(queueOrder())

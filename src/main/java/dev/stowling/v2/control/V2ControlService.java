@@ -19,6 +19,8 @@ public interface V2ControlService {
         return new dev.stowling.v2.scan.CategoryScanDiagnosticLog.History("", 3, List.of());
     }
 
+    dev.stowling.v2.scan.CategoryScanDiagnosticLog.History clearCategoryScanDiagnostics();
+
     default dev.stowling.v2.scan.CategoryScanDiagnosticLog.Entry categoryScanDiagnostic(UUID id) {
         throw new V2NotFoundException("扫描日志不存在或已轮换");
     }
@@ -215,6 +217,8 @@ public interface V2ControlService {
     TaskRunSnapshot runTask(UUID id, TaskPriority priorityOverride);
 
     RunListResponse taskRuns();
+
+    RunListResponse clearTaskRunHistory();
 
     default TaskAnomalyListResponse taskAnomalies() {
         return new TaskAnomalyListResponse(List.of());

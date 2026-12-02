@@ -366,21 +366,25 @@ class V2ControlServerTest {
         String zones = "/v1/category-zones";
         String endpoint = zones + "/scan";
         try (var fixture = new Fixture(service)) {
-            var initial = object(fixture.send(endpoint, "POST", request.toString())).getAsJsonObject("scan");
+            var preview = object(fixture.send(endpoint, "POST", request.toString()));
+            var initial = preview.getAsJsonObject("scan");
+            assertTrue(preview.get("stationPreservation").isJsonNull());
+            assertEquals(9, preview.getAsJsonArray("bindings").size());
+            assertTrue(initial.getAsJsonArray("unassignedStations").isEmpty());
+            assertFalse(initial.has("preserveStationsOnRescan"));
             assertEquals("manual", initial.get("markerRefreshMode").getAsString());
             assertFalse(initial.has("refreshMarkersWithTemplate"));
             initial.remove("markerRefreshMode");
-            initial.add("preserveStationsOnRescan", com.google.gson.JsonNull.INSTANCE);
             request.add("previousScan", initial);
-            request.addProperty("refreshMarkers", true);
-            var preview = object(fixture.send(endpoint, "POST", request.toString()));
-            assertTrue(preview.get("stationPreservation").isJsonNull());
-            assertFalse(preview.getAsJsonObject("scan").get("preserveStationsOnRescan").getAsBoolean());
-            request.add("scan", initial);
             int before = reads.get();
+            initial.addProperty("preserveStationsOnRescan", false);
+            assertEquals(400, fixture.send(endpoint, "POST", request.toString()).statusCode());
+            initial.remove("preserveStationsOnRescan");
+            request.add("scan", initial);
             assertEquals(400, fixture.send(endpoint, "POST", request.toString()).statusCode());
             assertEquals(before, reads.get());
             request.remove("previousScan");
+            request.addProperty("refreshMarkers", true);
             initial.addProperty("refreshMarkersWithTemplate", true);
             assertEquals(400, fixture.send(endpoint, "POST", request.toString()).statusCode());
             initial.remove("refreshMarkersWithTemplate");
@@ -414,7 +418,6 @@ class V2ControlServerTest {
             body.add("scan", initial);
             body.addProperty("name", "Refresh");
             initial.addProperty("markerRefreshMode", "before-task");
-            initial.addProperty("preserveStationsOnRescan", true);
             var created = fixture.send(zones, "POST", body.toString());
             assertEquals(201, created.statusCode(), created.body());
             var zone = object(created).getAsJsonArray("categoryZones").get(1).getAsJsonObject();
@@ -428,13 +431,14 @@ class V2ControlServerTest {
             assertTrue(refreshed.get("stationPreservation").isJsonNull());
 
             var rescan = request.deepCopy();
+            rescan.remove("refreshMarkers");
             rescan.add("previousScan", rescan.remove("scan"));
             var previous = rescan.getAsJsonObject("previousScan");
-            previous.addProperty("preserveStationsOnRescan", false);
             var withoutStations = object(fixture.send(endpoint, "POST", rescan.toString()));
-            assertTrue(withoutStations.get("stationPreservation").isJsonNull());
+            assertEquals(JsonParser.parseString("""
+                    {"matchedGroups":0,"preservedStations":0,"unassignedStations":0,"skippedReason":null}
+                    """), withoutStations.get("stationPreservation"));
             assertEquals("before-task", withoutStations.getAsJsonObject("scan").get("markerRefreshMode").getAsString());
-            previous.addProperty("preserveStationsOnRescan", true);
             var group = previous.getAsJsonArray("templates").get(0).getAsJsonObject();
             group.add("standingPlan", JsonParser.parseString("""
                     {"enabled":true,"points":[{"position":{"x":0,"y":64,"z":3},"standingId":"shared"}]}
@@ -442,8 +446,21 @@ class V2ControlServerTest {
             var retained = object(fixture.send(endpoint, "POST", rescan.toString()));
             assertEquals(1, retained.getAsJsonObject("stationPreservation").get("matchedGroups").getAsInt());
             assertEquals(1, retained.getAsJsonObject("stationPreservation").get("preservedStations").getAsInt());
+            var retainedPoint = retained.getAsJsonObject("scan").getAsJsonArray("templates").get(0)
+                    .getAsJsonObject().getAsJsonObject("standingPlan").getAsJsonArray("points").get(0).getAsJsonObject();
+            assertEquals("shared", retainedPoint.get("standingId").getAsString());
             assertEquals("before-task", retained.getAsJsonObject("scan").get("markerRefreshMode").getAsString());
             assertTrue(retained.get("refreshSummary").isJsonNull());
+
+            var oldStorage = group.getAsJsonObject("storageArea");
+            oldStorage.add("secondZ", oldStorage.get("firstZ"));
+            var released = object(fixture.send(endpoint, "POST", rescan.toString()));
+            assertEquals(JsonParser.parseString("""
+                    {"matchedGroups":0,"preservedStations":0,"unassignedStations":1,"skippedReason":null}
+                    """), released.get("stationPreservation"));
+            assertEquals(JsonParser.parseString("""
+                    [{"standingId":"shared","position":{"x":0,"y":64,"z":3}}]
+                    """), released.getAsJsonObject("scan").get("unassignedStations"));
 
             body.add("revision", object(created).get("revision"));
             body.add("scan", refreshed.get("scan"));
@@ -463,7 +480,6 @@ class V2ControlServerTest {
             var reopened = new ConfigStore(file).read().config().categoryZones().get(1);
             assertEquals(10, reopened.bindings().size());
             assertEquals("before-task", reopened.scan().markerRefreshMode());
-            assertTrue(reopened.scan().preserveStationsOnRescan());
             assertTrue(reopened.scan().slices().get(2).reason().isEmpty());
             baseBody.add("revision", object(verified).get("revision"));
             baseBody.add("scan", baseZone.get("scan"));

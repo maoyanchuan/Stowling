@@ -19,22 +19,18 @@ public final class CategoryRescan {
         var scan = preview.scan();
         var groups = new ArrayList<>(scan.templates());
         var unassigned = new LinkedHashSet<UnassignedStation>();
-        StationPreservation summary = null;
-        if (previous.preserveStationsOnRescan()) {
-            if (!previous.dimension().equals(scan.dimension()) || !previous.axis().equals(scan.axis())
-                    || previous.step() != scan.step()) {
-                summary = new StationPreservation(0, 0, 0, "切片维度、轴向或步长已变化，未能自动保留旧站位");
-            } else {
-                summary = transfer(previous, scan, groups, unassigned);
-            }
-        } else if (previous.markerRefreshMode().equals(scan.markerRefreshMode())) {
-            return preview;
+        StationPreservation summary;
+        if (!previous.dimension().equals(scan.dimension()) || !previous.axis().equals(scan.axis())
+                || previous.step() != scan.step()) {
+            summary = new StationPreservation(0, 0, 0, "切片维度、轴向或步长已变化，未能自动保留旧站位");
+        } else {
+            summary = transfer(previous, scan, groups, unassigned);
         }
         var updated = new CategoryScanDefinition(scan.area(), scan.dimension(), scan.axis(), scan.step(),
                 scan.templateIndex(), scan.sliceCount(), groups, scan.blocks(), scan.slices(), scan.canvasSize(),
                 scan.markerAnchors(), scan.attachmentSlots(), List.copyOf(unassigned), scan.facilities(),
-                previous.markerRefreshMode(), previous.preserveStationsOnRescan());
-        var bindings = summary != null && summary.matchedGroups() > 0
+                previous.markerRefreshMode());
+        var bindings = summary.matchedGroups() > 0
                 ? CategoryScanEngine.savedBindings(updated) : preview.bindings();
         return new CategoryScanResult(updated, bindings, preview.diagnosticId(), preview.detectedSupportBlockIds(),
                 null, summary);

@@ -402,9 +402,9 @@
             result.scan.markerAnchors = anchors;
             if (value.scan.attachmentSlots) result.scan.attachmentSlots = slots;
             delete result.scan.refreshMarkersWithTemplate;
+            delete result.scan.preserveStationsOnRescan;
             result.scan.markerRefreshMode = value.scan.markerRefreshMode === "before-task"
                 ? "before-task" : "manual";
-            result.scan.preserveStationsOnRescan = Boolean(value.scan.preserveStationsOnRescan);
             if (value.reverifyScanOnSave) {
                 result.reverifyScanOnSave = true;
             }

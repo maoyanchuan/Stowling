@@ -885,7 +885,7 @@ def test_merged_role_slot_preview_fills_detected_supports_and_round_trips_facili
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is required")
-def test_scan_marker_refresh_mode_and_preserve_stations_round_trip() -> None:
+def test_scan_marker_refresh_mode_and_retired_station_flag_round_trip() -> None:
     result = run_model(SCAN_SETUP + """
         const baseline = model.resources(directory)[0];
         baseline.reverifyScanOnSave = true;
@@ -900,19 +900,19 @@ def test_scan_marker_refresh_mode_and_preserve_stations_round_trip() -> None:
         process.stdout.write(JSON.stringify({baselinePayload, legacyPayload, reloadedPayload}));
     """)
     assert "refreshMarkersWithTemplate" not in result["baselinePayload"]["scan"]
+    assert "preserveStationsOnRescan" not in result["baselinePayload"]["scan"]
     assert result["baselinePayload"]["scan"]["markerRefreshMode"] == "manual"
-    assert result["baselinePayload"]["scan"]["preserveStationsOnRescan"] is False
     assert result["baselinePayload"]["reverifyScanOnSave"] is True
 
     assert "refreshMarkersWithTemplate" not in result["legacyPayload"]["scan"]
+    assert "preserveStationsOnRescan" not in result["legacyPayload"]["scan"]
     assert result["legacyPayload"]["scan"]["markerRefreshMode"] == "before-task"
-    assert result["legacyPayload"]["scan"]["preserveStationsOnRescan"] is True
     assert "reverifyScanOnSave" not in result["legacyPayload"]
+    assert "preserveStationsOnRescan" not in result["reloadedPayload"]["scan"]
     assert result["reloadedPayload"]["scan"]["markerRefreshMode"] == "before-task"
-    assert result["reloadedPayload"]["scan"]["preserveStationsOnRescan"] is True
 
 
-def test_scan_marker_refresh_main_flow_and_preserve_stations_experiment_ui(
+def test_scan_marker_refresh_and_station_preservation_main_flow(
     editor_page: Any,
 ) -> None:
     page = editor_page
@@ -944,10 +944,9 @@ def test_scan_marker_refresh_main_flow_and_preserve_stations_experiment_ui(
                         }
                     };
                 }
-                if (!body.scan && body.previousScan?.preserveStationsOnRescan) {
+                if (!body.scan && body.previousScan) {
                     const nextScan = JSON.parse(JSON.stringify(response.scan));
                     nextScan.markerRefreshMode = body.previousScan.markerRefreshMode || 'manual';
-                    nextScan.preserveStationsOnRescan = Boolean(body.previousScan.preserveStationsOnRescan);
                     nextScan.templates[0].standingPlan = JSON.parse(
                         JSON.stringify(body.previousScan.templates[0].standingPlan)
                     );
@@ -972,13 +971,16 @@ def test_scan_marker_refresh_main_flow_and_preserve_stations_experiment_ui(
         };
     }""")
 
-    # Baseline: no experiments shown when debug mode is OFF
-    assert page.locator("#coordinate-experiments").is_hidden()
-    assert page.locator("#coordinate-experiment-status").is_hidden()
+    # Baseline: retired coordinate experimental submenu and controls are absent
+    assert page.locator("#coordinate-experiments").count() == 0
+    assert page.locator("#coordinate-experiment-status").count() == 0
     assert page.locator("#category-scan-refresh-markers").count() == 0
+    assert page.locator("#category-scan-preserve-stations").count() == 0
 
     scan_mode(page)
     page.locator("#category-scan-start").click()
+    first_scan_req = page.evaluate("window.__scanRequests.at(-1)")
+    assert "previousScan" not in first_scan_req
     assert page.locator("#category-scan-marker-refresh-row").is_visible()
     assert page.locator("#category-scan-marker-refresh-trigger").inner_text().strip() == "手动更新"
 
@@ -987,8 +989,6 @@ def test_scan_marker_refresh_main_flow_and_preserve_stations_experiment_ui(
     refresh_btn = page.locator("#category-scan-refresh")
     assert refresh_btn.is_visible()
     assert refresh_btn.inner_text().strip() == "展示物更新"
-    assert page.locator("#coordinate-experiments").is_hidden()
-    assert page.locator("#coordinate-experiments").get_attribute("inert") is not None
 
     # Switch "展示物更新" dropdown to "每次任务前自动更新" without invalidating applied state
     page.locator("#category-scan-marker-refresh-trigger").click()
@@ -1002,6 +1002,7 @@ def test_scan_marker_refresh_main_flow_and_preserve_stations_experiment_ui(
     assert refresh_req["refreshMarkers"] is True
     assert refresh_req["scan"]["markerRefreshMode"] == "before-task"
     assert "refreshMarkersWithTemplate" not in refresh_req["scan"]
+    assert "preserveStationsOnRescan" not in refresh_req["scan"]
     assert "恢复 2 组" in page.locator("#category-scan-status").inner_text()
 
     page.locator("#coordinate-name").fill("展示物更新主流程分类区")
@@ -1011,53 +1012,32 @@ def test_scan_marker_refresh_main_flow_and_preserve_stations_experiment_ui(
     assert saved_after_refresh["reverifyScanOnSave"] is True
     assert saved_after_refresh["scan"]["markerRefreshMode"] == "before-task"
     assert "refreshMarkersWithTemplate" not in saved_after_refresh["scan"]
+    assert "preserveStationsOnRescan" not in saved_after_refresh["scan"]
 
-    # Turn ON coordinate Experimental Mode and check remaining experiment + computed styles
+    # Top-right coordinate Experimental Mode switch keeps its 42x24 capsule sizing
     debug_switch = page.locator("#task-debug-mode")
+    assert not debug_switch.is_checked()
     debug_box = debug_switch.bounding_box()
     assert debug_box is not None
     assert round(debug_box["width"]) == 42
     assert round(debug_box["height"]) == 24
 
-    debug_switch.click()
-    experiments = page.locator("#coordinate-experiments")
-    assert experiments.is_visible()
-    assert experiments.get_attribute("inert") is None
-    toggle = page.locator("#coordinate-experiments-toggle")
-    assert toggle.get_attribute("aria-expanded") == "false"
-    toggle.click()
-    assert page.locator("#coordinate-experiments-panel").is_visible()
-
-    label_font = page.locator("#category-scan-preserve-stations-row .category-option-label").evaluate(
-        "el => getComputedStyle(el).fontSize"
-    )
-    badge_style = page.locator("#category-scan-preserve-stations-row .category-debug-badge").evaluate(
-        "el => ({size: getComputedStyle(el).fontSize, weight: getComputedStyle(el).fontWeight})"
-    )
-    switch_box = page.locator("#category-scan-preserve-stations").bounding_box()
-    assert label_font == "13px"
-    assert badge_style == {"size": "12px", "weight": "400"}
-    assert switch_box is not None
-    assert round(switch_box["width"]) == 56
-    assert round(switch_box["height"]) == 32
-
-    # Add a station, enable preserveStationsOnRescan, rescan and verify previousScan sent
+    # Main flow: rescan with Experimental Mode OFF automatically sends previousScan and preserves stations
     board = page.locator("#category-scan-map")
     board.get_by_role("button", name="站位", exact=True).click()
     board.get_by_role("button", name="添加站位").click()
     mark_cell(page, 2.5, 1.5)
     board.get_by_role("button", name="全选").click()
 
-    page.locator("#category-scan-preserve-stations").click()
-    assert "scan-preserve-stations-on-rescan" in page.locator("#coordinate-experiment-status").inner_text()
     page.locator("#category-scan-start").click()
 
     rescan_req = page.evaluate("window.__scanRequests.at(-1)")
     assert "scan" not in rescan_req
-    assert rescan_req["previousScan"]["preserveStationsOnRescan"] is True
+    assert "preserveStationsOnRescan" not in rescan_req["previousScan"]
     assert rescan_req["previousScan"]["markerRefreshMode"] == "before-task"
+    assert rescan_req["previousScan"]["templates"][0]["standingPlan"]["enabled"] is True
     assert "已保留 1 个绑定组的站位" in page.locator("#category-scan-status").inner_text()
-    assert page.locator("#category-scan-preserve-stations").is_checked()
+    assert "另有 1 个站位转入未关联站位" in page.locator("#category-scan-status").inner_text()
 
 
 

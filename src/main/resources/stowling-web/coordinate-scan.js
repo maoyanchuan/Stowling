@@ -36,12 +36,6 @@
         const markerRefreshRow = root.querySelector("#category-scan-marker-refresh-row");
         const markerRefreshMode = root.querySelector("#category-scan-marker-refresh-mode");
         const discard = root.querySelector("#category-scan-discard");
-        const experiments = root.querySelector("#coordinate-experiments");
-        const experimentsToggle = root.querySelector("#coordinate-experiments-toggle");
-        const experimentsPanel = root.querySelector("#coordinate-experiments-panel");
-        const experimentsSummary = root.querySelector("#coordinate-experiments-summary");
-        const preserveStationsToggle = root.querySelector("#category-scan-preserve-stations");
-        const experimentStatus = document.querySelector("#coordinate-experiment-status");
         const toggle = root.querySelector("#category-generated-toggle");
         const details = root.querySelector("#category-details");
         const configuration = root.querySelector("#category-configuration");
@@ -85,7 +79,6 @@
         let lastConfirmEmpty = false;
         let scanOrigins = new Map();
         let showBlocksOverlay = false;
-        let experimentsExpanded = false;
         let pendingRefreshSave = false;
         let lastRefreshSummary = null;
         let lastStationPreservation = null;
@@ -333,9 +326,9 @@
             const scanCopy = {...copy(draft), blocks: [...blocks.values()], canvasSize: size,
                 markerAnchors: displayMaps.markerAnchors,
                 markerRefreshMode: draft.markerRefreshMode === "before-task"
-                    ? "before-task" : "manual",
-                preserveStationsOnRescan: Boolean(draft.preserveStationsOnRescan)};
+                    ? "before-task" : "manual"};
             delete scanCopy.refreshMarkersWithTemplate;
+            delete scanCopy.preserveStationsOnRescan;
             if (draft.attachmentSlots) scanCopy.attachmentSlots = displayMaps.attachmentSlots;
             const value = {kind: "category-zone", name: "扫描母版", setupMode: "scan",
                 scan: scanCopy,
@@ -360,47 +353,10 @@
                         : template;
                 });
                 delete fallback.refreshMarkersWithTemplate;
+                delete fallback.preserveStationsOnRescan;
                 fallback.markerRefreshMode = draft.markerRefreshMode === "before-task"
                     ? "before-task" : "manual";
-                fallback.preserveStationsOnRescan = Boolean(draft.preserveStationsOnRescan);
                 return fallback;
-            }
-        }
-
-        /** @returns {boolean} */
-        function debugModeEnabled() {
-            return Boolean(window.StowlingTaskDebugMode?.enabled?.()
-                ?? document.querySelector("#task-debug-mode")?.checked);
-        }
-
-        /** @param {boolean} [animate] @returns {void} */
-        function updateExperiments(animate = true) {
-            const hasScanExperiments = active && mode.value === "scan" && Boolean(draft);
-            const showMenu = hasScanExperiments && debugModeEnabled();
-            const preserveOn = Boolean(draft?.preserveStationsOnRescan);
-            const enabledCount = Number(preserveOn);
-            if (experiments) {
-                experiments.hidden = !showMenu;
-                experiments.inert = !showMenu;
-            }
-            if (experimentsToggle && experimentsPanel) {
-                const panelOpen = showMenu && experimentsExpanded;
-                experimentsToggle.setAttribute("aria-expanded", String(panelOpen));
-                experimentsToggle.setAttribute("aria-label",
-                    `${panelOpen ? "收起" : "展开"}实验性设置`);
-                helpers.reveal(experimentsPanel, panelOpen, animate);
-            }
-            if (preserveStationsToggle) {
-                preserveStationsToggle.checked = preserveOn;
-                preserveStationsToggle.disabled = !showMenu || pending;
-            }
-            if (experimentsSummary) {
-                experimentsSummary.textContent = enabledCount ? `已启用 ${enabledCount} 项` : "未启用";
-            }
-            if (experimentStatus) {
-                experimentStatus.hidden = !hasScanExperiments || !preserveOn;
-                experimentStatus.textContent = preserveOn
-                    ? "已启用 · scan-preserve-stations-on-rescan（重新扫描时保留站位）" : "";
             }
         }
 
@@ -672,7 +628,10 @@
                         ? `已应用：${good} / ${draft.sliceCount} 片有效`
                             + `（已跳过 ${skippedGroups} 个空展示位）。可保存。`
                         : `已应用：${good} / ${draft.sliceCount} 片有效。异常片留空，可保存。`;
-                } else if (lastStationPreservation) {
+                } else if (lastStationPreservation && (lastStationPreservation.skippedReason
+                        || lastStationPreservation.matchedGroups > 0
+                        || lastStationPreservation.preservedStations > 0
+                        || lastStationPreservation.unassignedStations > 0)) {
                     const p = lastStationPreservation;
                     if (p.skippedReason) {
                         status.textContent = `重新扫描完成：${p.skippedReason}。请确认母版并应用。`;
@@ -690,7 +649,6 @@
             }
             const blocked = saveBlockReason();
             helpers.setSaveEnabled(canSave(), blocked.reason, blocked.tone);
-            updateExperiments(animate);
         }
 
         /** @returns {void} */
@@ -814,7 +772,7 @@
                     categoryOptions: {...helpers.readOptions(), recognitionMode: "marker"}};
                     delete request.categoryOptions.expansionDirection;
                     delete request.categoryOptions.expansionStep;
-                    if (draft?.preserveStationsOnRescan) {
+                    if (draft) {
                         request.previousScan = previousScanPayload();
                     }
                 }
@@ -891,7 +849,6 @@
             appliedFingerprint = "";
             placedForScan = null;
             scanOrigins = new Map();
-            experimentsExpanded = false;
             pendingRefreshSave = false;
             lastRefreshSummary = null;
             lastStationPreservation = null;
@@ -928,23 +885,6 @@
         start.addEventListener("click", () => requestScan("preview"));
         apply.addEventListener("click", () => requestScan("confirm"));
         refreshBtn?.addEventListener("click", () => requestScan("refresh"));
-        experimentsToggle?.addEventListener("click", () => {
-            if (!debugModeEnabled()) return;
-            experimentsExpanded = !experimentsExpanded;
-            updateExperiments(true);
-        });
-        preserveStationsToggle?.addEventListener("change", () => {
-            if (!draft) return;
-            draft.preserveStationsOnRescan = preserveStationsToggle.checked;
-            if (!draft.preserveStationsOnRescan) {
-                lastStationPreservation = null;
-            }
-            helpers.changed();
-            update(false);
-        });
-        document.addEventListener("stowling:task-debug-mode-changed", () => {
-            updateExperiments(false);
-        });
         discard.addEventListener("click", () => {
             pendingRefreshSave = false;
             lastRefreshSummary = null;

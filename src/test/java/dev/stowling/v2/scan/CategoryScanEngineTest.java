@@ -37,7 +37,7 @@ public class CategoryScanEngineTest {
         templateBlocks.add(frame);
         var scan = new CategoryScanDefinition(layout.area(), layout.dimension(), "X", 1, 0, 4,
                 layout.templates(), templateBlocks, List.of(), new CategoryScanDefinition.CanvasSize(4, 4),
-                Map.of(first.id(), List.of(main)), Map.of(first.id(), slot), List.of(), List.of(), "manual", false);
+                Map.of(first.id(), List.of(main)), Map.of(first.id(), slot), List.of(), List.of());
         var world = twoGroupWorld(layout);
         var blocks = new ArrayList<CategoryScanBlock>();
         for (int i = 0; i < 4; i++) {
@@ -69,7 +69,6 @@ public class CategoryScanEngineTest {
         assertEquals(previous.unassignedStations(), refreshed.scan().unassignedStations());
         assertEquals(previous.facilities(), refreshed.scan().facilities());
         assertEquals(previous.markerRefreshMode(), refreshed.scan().markerRefreshMode());
-        assertEquals(previous.preserveStationsOnRescan(), refreshed.scan().preserveStationsOnRescan());
         assertEquals(previous.markerAnchors(), refreshed.scan().markerAnchors());
         assertEquals(previous.attachmentSlots(), refreshed.scan().attachmentSlots());
         assertEquals(previous.canvasSize(), refreshed.scan().canvasSize());
@@ -79,7 +78,7 @@ public class CategoryScanEngineTest {
         assertEquals(6, resolved.categories().get("minecraft:emerald_block").size());
         var emptyMother = new CategoryScanDefinition(scan.area(), scan.dimension(), scan.axis(), scan.step(),
                 scan.templateIndex(), scan.sliceCount(), scan.templates(), storage, previous.slices(),
-                scan.canvasSize(), scan.markerAnchors(), scan.attachmentSlots(), List.of(), List.of(), "manual", false);
+                scan.canvasSize(), scan.markerAnchors(), scan.attachmentSlots(), List.of(), List.of());
         var filled = CategoryScanEngine.refresh(after, emptyMother, OPTIONS, (stage, data) -> {});
         assertEquals(refreshed, filled);
     }
@@ -108,7 +107,7 @@ public class CategoryScanEngineTest {
         var outside = new CategoryScanDefinition.UnassignedStation("outside", new BlockPosition(0, 65, 1));
         var old = new CategoryScanDefinition(layout.area(), layout.dimension(), "X", 1, 1, 4,
                 List.of(oldGroup, moved), List.of(), List.of(), null, Map.of(), Map.of(),
-                List.of(looseStation, outside), List.of(), "before-task", true);
+                List.of(looseStation, outside), List.of(), "before-task");
         var result = CategoryRescan.fromPrevious(preview, old);
         assertEquals(new CategoryScanResult.StationPreservation(1, 1, 1, null), result.stationPreservation());
         assertEquals(plan.shift(-1, 0), result.scan().templates().getFirst().standingPlan());
@@ -116,7 +115,6 @@ public class CategoryScanEngineTest {
                 result.scan().unassignedStations());
         assertEquals(CategoryScanEngine.savedBindings(result.scan()), result.bindings());
         assertEquals("before-task", result.scan().markerRefreshMode());
-        assertTrue(result.scan().preserveStationsOnRescan());
 
         var shareSecond = new CategoryBindingDefinition(UUID.randomUUID(), otherMarker,
                 second.storageArea().shift(1, 0, 0), second.ruleId(), List.of(), List.of(), null, null,
@@ -148,12 +146,11 @@ public class CategoryScanEngineTest {
             int step = change == 2 ? 2 : 1;
             var previous = new CategoryScanDefinition(base.area(), change == 0 ? "other" : base.dimension(),
                     change == 1 ? "Z" : "X", step, 0, 4 / step, List.of(group), List.of(), List.of(), null,
-                    Map.of(), Map.of(), List.of(), List.of(), "manual", true);
+                    Map.of(), Map.of(), List.of(), List.of());
             var result = CategoryRescan.fromPrevious(preview, previous);
             assertEquals(new CategoryScanResult.StationPreservation(0, 0, 0, "切片维度、轴向或步长已变化，未能自动保留旧站位"),
                     result.stationPreservation());
             assertEquals(preview.bindings(), result.bindings());
-            assertTrue(result.scan().preserveStationsOnRescan());
         }
     }
 

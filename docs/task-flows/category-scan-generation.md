@@ -43,7 +43,8 @@
 
 | 操作 | 请求与结果 |
 | --- | --- |
-| 预览 | `POST /v1/category-zones/scan` 提交 `area` 和资源 `categoryOptions`，省略 `scan`。200 返回 `scan`、有效 `bindings`、`diagnosticId`、`detectedSupportBlockIds: string[]`。 |
+| 首次预览 | `POST /v1/category-zones/scan` 提交 `area` 和资源 `categoryOptions`。200 返回 `scan`、有效 `bindings`、`diagnosticId`、`detectedSupportBlockIds: string[]`，顶层 `stationPreservation` 为 `null`。 |
+| 重新扫描 | 同一路由提交新选区 `area`、资源 `categoryOptions` 和 `previousScan`（含当前站位编辑的完整旧母版，与响应中的 `scan` 同结构）。后端从现场生成新母版，继承站位并返回下述摘要。 |
 | 确认 | 同一路由提交 `area`、编辑后的 `scan` 与最终 `categoryOptions`。保留 `scan.markerAnchors`、`scan.attachmentSlots` 和 `scan.facilities`。后端重读现场，更新 `scan.slices` 与有效绑定，检测建议数组为空。 |
 | 创建与更新 | `POST /v1/category-zones` 提交 `name`、`overallArea`、`categoryOptions`、`scan` 和 `bindings`。`bindings` 按母版组顺序，沿用 `markerFirstX` 至 `storageSecondZ` 等扁平请求字段。编辑用 `PUT /v1/category-zones/{id}` 并附 `revision`。成功分别返回 201、200，含 `revision` 和 `categoryZones`。 |
 | 重开 | 从资源的 `categoryOptions.ignoreSupportBlock`、`supportBlock` 和 `scan.facilities` 还原表单。从 `scan.templates` 编辑母版，从资源 `bindings` 读取有效绑定。 |
@@ -188,7 +189,8 @@
 
 ## 重新扫描时保留站位
 
-**待验证**。分类区底部实验性设置 `scan-preserve-stations-on-rescan` 使用
-`scan.preserveStationsOnRescan`，默认 `false`。重新扫描时提交 `previousScan`，现场重新推导母版。维度、轴和步长一致时，按母版片号差平移旧站位与子区，只给归一化储存范围一对一匹配且启用子区仍在对应范围内的新组继承完整站位计划。其余站位与原未关联站位平移后，仅保留总选区内的点，按站位 ID 与坐标去重并排除已关联点。基准不兼容时返回新母版及跳过原因。响应的 `stationPreservation` 给出匹配组数、唯一已关联站位数及未关联站位数。新母版保留展示物更新模式与站位开关，预览本身不写盘。
+用户已验证并确认**并入主流程**。首次扫描省略 `scan` 和 `previousScan`。重新扫描时只传 `previousScan` 作为旧母版来源，确认或更新展示物时只传当前 `scan`。同时提交两份母版会返回 HTTP 400。预览只产生草稿，重新扫描生成的新母版沿用旧母版的 `markerRefreshMode`。
 
-展示物更新使用当前母版，重新扫描使用旧母版作为站位来源。同一请求只能提交 `scan`、`previousScan` 其中之一。
+维度、切片轴和步长一致时，按母版片号差平移旧储存范围、站位和站位子区，并按归一化后的储存范围匹配。带站位的旧组与新组一对一匹配，且启用的子区仍分别落在对应识别区、储存区内时，新组继承完整 `standingPlan`。未匹配组的完整站位与旧母版的未关联站位在平移后归入 `scan.unassignedStations`，只保留新总选区内的点，按站位 ID 与坐标组合去重并排除已关联点。
+
+重扫响应顶层的 `stationPreservation` 包含 `matchedGroups`（继承计划的组数）、`preservedStations`（唯一已关联站位数）、`unassignedStations`（新母版未关联站位数）和 `skippedReason`。基准兼容时原因为 `null`，旧母版无任何站位时三个计数均为 0。维度、切片轴或步长变化时返回现场生成的新母版，三个计数均为 0，`skippedReason` 说明跳过原因。首次预览、确认和展示物更新的 `stationPreservation` 均为 `null`。

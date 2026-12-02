@@ -497,7 +497,11 @@ public final class ConfigStore {
             );
             JsonElement expansion = zone.get("expansion");
             var scan = zone.get("scan");
-            if (scan != null && scan.isJsonObject()) scan.getAsJsonObject().remove("refreshMarkersWithTemplate");
+            if (scan != null && scan.isJsonObject()) {
+                var legacyScan = scan.getAsJsonObject();
+                legacyScan.remove("refreshMarkersWithTemplate");
+                legacyScan.remove("preserveStationsOnRescan");
+            }
             CategoryScanJson.validate(scan);
             if (expansion != null && !expansion.isJsonNull()) {
                 JsonObject expansionObject = requireObject(

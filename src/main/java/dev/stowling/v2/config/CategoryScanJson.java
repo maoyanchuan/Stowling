@@ -21,7 +21,6 @@ public final class CategoryScanJson {
         allowed.add("attachmentSlots");
         allowed.add("unassignedStations");
         allowed.add("markerRefreshMode");
-        allowed.add("preserveStationsOnRescan");
         var scan = CategoryOptionsJson.object(value, allowed);
         var mode = scan.get("markerRefreshMode");
         CategoryOptionsJson.primitive(mode, "string");
@@ -29,9 +28,6 @@ public final class CategoryScanJson {
                 .contains(mode.getAsString())) {
             throw new V2ValidationException("markerRefreshMode 必须为 manual 或 before-task");
         }
-        var preserve = scan.get("preserveStationsOnRescan");
-        CategoryOptionsJson.primitive(preserve, "boolean");
-        if (preserve != null && preserve.isJsonNull()) scan.remove("preserveStationsOnRescan");
         for (String key : keys) if (!present(scan.get(key))) fail();
         if (present(scan.get("facilities"))) {
             for (var entry : array(scan, "facilities", 4096)) {

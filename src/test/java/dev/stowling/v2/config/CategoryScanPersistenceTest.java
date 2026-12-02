@@ -113,6 +113,32 @@ class CategoryScanPersistenceTest {
     @TempDir
     Path directory;
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void savingAnOldScanDropsTheRetiredStationFlag(boolean oldValue) throws Exception {
+        var world = CategoryScanEngineTest.world(-1, -1);
+        var preview = CategoryScanEngine.preview(world, CategoryScanEngineTest.OPTIONS);
+        var scanned = new CategoryZoneDefinition(UUID.randomUUID(), "Scanned", preview.bindings(),
+                null, CategoryScanEngineTest.OPTIONS, world.area(), preview.scan());
+        var binding = new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(20, 65, 0, 20, 65, 0),
+                new AreaBounds(20, 64, 0, 20, 64, 0), "DIRECT_BLOCK_ID");
+        var manual = new CategoryZoneDefinition(UUID.randomUUID(), "Manual", List.of(binding));
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(), List.of(),
+                List.of(scanned, manual));
+        var json = new Gson().toJsonTree(config).getAsJsonObject();
+        json.getAsJsonArray("categoryZones").get(0).getAsJsonObject().getAsJsonObject("scan")
+                .addProperty("preserveStationsOnRescan", oldValue);
+        var path = directory.resolve("stations.json");
+        Files.writeString(path, json.toString());
+
+        var store = new ConfigStore(path);
+        var loaded = store.read();
+        assertEquals(config.categoryZones(), loaded.config().categoryZones());
+        store.save(loaded.revision(), loaded.config());
+        assertFalse(Files.readString(path).contains("preserveStationsOnRescan"));
+        assertEquals(config.categoryZones(), new ConfigStore(path).read().config().categoryZones());
+    }
+
     @Test
     void roundTripKeepsTheIndependentMotherAndNeverRecreatesAMissingMiddleSlice() throws Exception {
         var result = CategoryScanEngine.preview(CategoryScanEngineTest.world(2, 0),

@@ -302,6 +302,10 @@ body[data-page="coordinates"] .classic-slice .classic-zoom button:hover:not(:dis
     color: var(--storage-color);
 }
 
+.inspector-chip.is-facility {
+    color: var(--muted);
+}
+
 .classic-hint {
     margin: 0;
     padding: 0;

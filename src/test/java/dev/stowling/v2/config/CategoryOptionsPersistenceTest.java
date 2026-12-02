@@ -91,6 +91,7 @@ class CategoryOptionsPersistenceTest {
     @Test
     void legacyOptionsDefaultToDisabledEmptyRulesAndRejectMalformedNewFields() {
         var legacy = new Gson().fromJson("{}", CategoryZoneOptions.class);
+        assertFalse(legacy.scanRoleSlotRecognition());
         assertFalse(legacy.ignoreMarkerPositions());
         assertFalse(legacy.ignoreRepeatedBlocks());
         assertFalse(legacy.multiItemBindingsEnabled());
@@ -100,6 +101,7 @@ class CategoryOptionsPersistenceTest {
                 "{\"ignoredMarkerPositions\":[{\"x\":1.5,\"y\":2,\"z\":3}]}",
                 "{\"ignoredMarkerPositions\":[{\"x\":2147483648,\"y\":2,\"z\":3}]}",
                 "{\"ignoreRepeatedBlocks\":\"true\"}",
+                "{\"scanRoleSlotRecognition\":\"true\"}",
                 "{\"multiItemBindings\":[{\"itemIds\":[\"minecraft:stone\"]}]}",
                 "{\"multiItemBindings\":[{\"unknown\":1}]}")) {
             assertThrows(V2ValidationException.class,

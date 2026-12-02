@@ -20,6 +20,11 @@ import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.RegionDefinition;
+import dev.stowling.v2.scan.CategoryScanEngine;
+import dev.stowling.v2.scan.CategoryScanMarkers;
+import dev.stowling.v2.scan.CategoryScanSnapshot;
+import dev.stowling.v2.scan.RoleSlotObservation;
+import java.util.function.Supplier;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -174,14 +179,21 @@ public final class MinecraftCategoryZoneResolver
             return CategoryZoneResult.failure("当前维度与扫描分类区不同，请返回扫描时的维度");
         }
         try {
-            return resolveBindings(
-                    level,
-                    zone,
-                    containerTypes,
-                    maxVolume,
-                    markerContainerContents,
-                    markerSources, classificationTask
-            );
+            var reader = bindingMarkers(zone,
+                    () -> MinecraftCategoryScan.observe(level, zone.scan().area(), true),
+                    () -> scanDisplays(level, zone.scan().area()),
+                    (binding, sources, excluded) -> {
+                        if (UnstackableCategoryRule.ID.equals(binding.ruleId())) {
+                            var result = new ArrayList<CategoryMarker>();
+                            appendItemFrameMarkers(level, binding.markerArea(), result,
+                                    sameMarkerAndStorageArea(binding), excluded);
+                            return result;
+                        }
+                        return markers(level, binding.markerArea(), Set.copyOf(binding.ignoredMarkerBlockIds()),
+                                markerContainerContents, sources, excluded);
+                    });
+            return resolveBindings(zone, containerTypes, maxVolume, markerSources,
+                    classificationTask, reader, containerRegions, rules);
         } catch (RuntimeException exception) {
             return CategoryZoneResult.failure(
                     "解析分类区时发生错误: " + exception.getMessage()
@@ -189,19 +201,51 @@ public final class MinecraftCategoryZoneResolver
         }
     }
 
-    private CategoryZoneResult resolveBindings(
-            ClientLevel level,
-            CategoryZoneDefinition zone,
-            Set<String> containerTypes,
-            int maxVolume,
-            Map<BlockPosition, Set<String>> markerContainerContents,
-            Set<CategoryMarkerSource> markerSources,
-            boolean classificationTask
-    ) {
+    @FunctionalInterface
+    interface BindingMarkers {
+        List<CategoryMarker> read(CategoryBindingDefinition binding, Set<CategoryMarkerSource> sources,
+                Set<BlockPosition> excluded);
+    }
+
+    static BindingMarkers bindingMarkers(CategoryZoneDefinition zone,
+            Supplier<CategoryScanSnapshot> physicalWorld, Supplier<CategoryScanMarkers> legacyWorld,
+            BindingMarkers manual) {
+        var scan = zone.scan();
+        if (scan == null) return manual;
+        var roles = zone.usesScanRoleSlots() ? new RoleSlotObservation(physicalWorld.get()) : null;
+        var legacy = roles == null ? legacyWorld.get() : null;
+        return (binding, sources, excluded) -> {
+            if (!DirectBlockIdCategoryRule.ID.equals(binding.ruleId())) {
+                return manual.read(binding, sources, excluded);
+            }
+            int ownerIndex = 0;
+            while (!zone.bindings().get(ownerIndex).storageArea().contains(binding.storageArea())) {
+                ownerIndex++;
+            }
+            var template = dev.stowling.v2.model.CategoryZoneTiler.templateFor(zone, ownerIndex);
+            var owner = zone.bindings().get(ownerIndex);
+            int delta = scan.axis().equals("X")
+                    ? owner.markerArea().minX() - template.markerArea().minX()
+                    : owner.markerArea().minZ() - template.markerArea().minZ();
+            var candidates = roles == null ? legacy.markers() : roles.groupItems(scan, template, delta);
+            var selected = candidates.stream().filter(marker -> binding.markerArea().contains(marker.position()))
+                    .filter(marker -> roles != null || CategoryScanEngine.matchesMarker(
+                            scan, template, delta, marker, legacy.anchor(marker)))
+                    .filter(marker -> zone.bindings().stream().noneMatch(stored ->
+                            stored.storageArea().contains(marker.position())))
+                    .filter(marker -> sources.contains(marker.source()))
+                    .filter(marker -> !excluded.contains(marker.position())).toList();
+            if (roles == null) return CategoryScanEngine.displayItems(scan, template, delta, selected);
+            var conflict = RoleSlotObservation.conflict(scan, template, delta, selected, excluded);
+            if (conflict != null) throw new IllegalArgumentException(conflict);
+            return selected;
+        };
+    }
+
+    static CategoryZoneResult resolveBindings(CategoryZoneDefinition zone, Set<String> containerTypes,
+            int maxVolume, Set<CategoryMarkerSource> markerSources, boolean classificationTask,
+            BindingMarkers reader, ContainerRegionPort containerRegions, CategoryRuleRegistry rules) {
         List<CategoryZoneClassifier.Scan> scans = new ArrayList<>();
-        var scannedDisplays = zone.scan() == null ? null : scanDisplays(level, zone.scan().area());
-        List<CategoryMarker> scannedMarkers = scannedDisplays == null ? null
-                : scannedDisplays.markers();
         Map<BlockPosition, AreaBounds> assignedStances = new java.util.LinkedHashMap<>();
         for (var segment : dev.stowling.v2.model.CategoryStandingSubregions.segments(
                 zone, classificationTask)) {
@@ -209,7 +253,6 @@ public final class MinecraftCategoryZoneResolver
             var options = segment.options();
             Set<BlockPosition> excluded = options == null ? Set.of()
                     : Set.copyOf(options.excludedMarkerPositions());
-            boolean unstackable = UnstackableCategoryRule.ID.equals(binding.ruleId());
             if (volume(binding.markerArea()) > maxVolume) {
                 return CategoryZoneResult.failure(
                         "分类区 " + zone.name() + " 的识别区体积过大"
@@ -223,39 +266,7 @@ public final class MinecraftCategoryZoneResolver
             if (!storageScan.succeeded()) {
                 return CategoryZoneResult.failure(storageScan.message());
             }
-            List<CategoryMarker> markers = new ArrayList<>();
-            if (unstackable) {
-                appendItemFrameMarkers(level, binding.markerArea(), markers,
-                        sameMarkerAndStorageArea(binding), excluded);
-            } else if (scannedMarkers != null && DirectBlockIdCategoryRule.ID.equals(binding.ruleId())) {
-                var sources = markerSourcesFor(binding.ruleId(), markerSources);
-                int ownerIndex = 0;
-                for (int i = 0; i < zone.bindings().size(); i++) {
-                    if (zone.bindings().get(i).storageArea().contains(binding.storageArea())) {
-                        ownerIndex = i;
-                        break;
-                    }
-                }
-                var template = dev.stowling.v2.model.CategoryZoneTiler.templateFor(zone, ownerIndex);
-                var owner = zone.bindings().get(ownerIndex);
-                int delta = zone.scan().axis().equals("X")
-                        ? owner.markerArea().minX() - template.markerArea().minX()
-                        : owner.markerArea().minZ() - template.markerArea().minZ();
-                markers = scannedMarkers.stream()
-                        .filter(marker -> binding.markerArea().contains(marker.position()))
-                        .filter(marker -> dev.stowling.v2.scan.CategoryScanEngine.matchesMarker(
-                                zone.scan(), template, delta, marker, scannedDisplays.anchor(marker)))
-                        .filter(marker -> zone.bindings().stream().noneMatch(stored ->
-                                stored.storageArea().contains(marker.position())))
-                        .filter(marker -> sources.contains(marker.source()))
-                        .filter(marker -> !excluded.contains(marker.position())).toList();
-                markers = dev.stowling.v2.scan.CategoryScanEngine.displayItems(
-                        zone.scan(), template, delta, markers);
-            } else {
-                markers = markers(level, binding.markerArea(),
-                        Set.copyOf(binding.ignoredMarkerBlockIds()), markerContainerContents,
-                        markerSourcesFor(binding.ruleId(), markerSources), excluded);
-            }
+            var markers = reader.read(binding, markerSourcesFor(binding.ruleId(), markerSources), excluded);
             if (classificationTask) {
                 for (var container : storageScan.containers()) {
                     for (var entrance : container.entrances()) {
@@ -433,6 +444,26 @@ public final class MinecraftCategoryZoneResolver
         // markers() returns an immutable list; callers that need this filtering use a mutable copy.
         markers.removeIf(marker -> marker.source() == CategoryMarkerSource.PLACED_ITEM
                 && supports.contains(marker.position()));
+    }
+
+    static Direction roleSupportDirection(BlockState state) {
+        var block = state.getBlock();
+        if (block instanceof net.minecraft.world.level.block.WallSignBlock) {
+            return state.getValue(BlockStateProperties.HORIZONTAL_FACING).getOpposite();
+        }
+        if (block instanceof net.minecraft.world.level.block.LanternBlock) {
+            return state.getValue(BlockStateProperties.HANGING) ? Direction.UP : Direction.DOWN;
+        }
+        if (block instanceof net.minecraft.world.level.block.EndRodBlock) {
+            return state.getValue(BlockStateProperties.FACING).getOpposite();
+        }
+        if (block instanceof net.minecraft.world.level.block.BaseCoralFanBlock
+                && !(block instanceof BaseCoralWallFanBlock)
+                || block instanceof net.minecraft.world.level.block.SeaPickleBlock
+                || block instanceof net.minecraft.world.level.block.TripWireBlock) {
+            return Direction.DOWN;
+        }
+        return MinecraftCategoryScan.displaySupportDirection(state);
     }
 
     static Direction supportDirection(BlockState state) {

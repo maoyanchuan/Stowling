@@ -22,9 +22,24 @@ public record CategoryZoneOptions(
         String unstackableOverflowRef,
         Boolean refillLoose,
         Boolean refillLooseFullBoxes,
-        Integer perItemLooseStacks
+        Integer perItemLooseStacks,
+        boolean scanRoleSlotRecognition
 ) {
     public static final int DEFAULT_PER_ITEM_LOOSE_STACKS = 3;
+
+    public CategoryZoneOptions(String scopeMode, String recognitionMode, String storageMethod,
+            String noCacheLocation, String cacheDestination, boolean ignoreSupportBlock,
+            String supportBlock, Integer bulkStacks, boolean ignoreMarkerPositions,
+            List<CategoryPositionDraft> ignoredMarkerPositions, boolean ignoreRepeatedBlocks,
+            boolean multiItemBindingsEnabled, List<CategoryItemBinding> multiItemBindings,
+            String unstackableOverflowRef, Boolean refillLoose, Boolean refillLooseFullBoxes,
+            Integer perItemLooseStacks) {
+        this(scopeMode, recognitionMode, storageMethod, noCacheLocation, cacheDestination,
+                ignoreSupportBlock, supportBlock, bulkStacks, ignoreMarkerPositions,
+                ignoredMarkerPositions, ignoreRepeatedBlocks, multiItemBindingsEnabled,
+                multiItemBindings, unstackableOverflowRef, refillLoose, refillLooseFullBoxes,
+                perItemLooseStacks, false);
+    }
 
     public CategoryZoneOptions(String scopeMode, String recognitionMode, String storageMethod,
             String noCacheLocation, String cacheDestination, boolean ignoreSupportBlock,
@@ -126,6 +141,13 @@ public record CategoryZoneOptions(
         StoragePolicy base = baseline == null ? StoragePolicy.DEFAULT : baseline;
         return new StoragePolicy(StorageMode.PER_ITEM_MIXED, base.loosePercent(), true,
                 base.packingArea(), false, stacks, null, false);
+    }
+
+    CategoryZoneOptions asGroupOptions() {
+        return new CategoryZoneOptions(scopeMode, recognitionMode, storageMethod, noCacheLocation,
+                cacheDestination, ignoreSupportBlock, supportBlock, bulkStacks, ignoreMarkerPositions,
+                ignoredMarkerPositions, ignoreRepeatedBlocks, multiItemBindingsEnabled, multiItemBindings,
+                unstackableOverflowRef, refillLoose, refillLooseFullBoxes, perItemLooseStacks);
     }
 
     public void validateActiveRules() {

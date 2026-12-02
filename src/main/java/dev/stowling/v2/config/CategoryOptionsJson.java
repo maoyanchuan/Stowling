@@ -13,12 +13,12 @@ public final class CategoryOptionsJson {
         if (value == null || value.isJsonNull()) return;
         JsonObject options = object(value, Set.of("scopeMode", "recognitionMode", "storageMethod",
                 "noCacheLocation", "cacheDestination", "ignoreSupportBlock", "supportBlock",
-                "bulkStacks", "ignoreMarkerPositions",
+                "bulkStacks", "ignoreMarkerPositions", "scanRoleSlotRecognition",
                 "ignoredMarkerPositions", "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
                 "multiItemBindings", "unstackableOverflowRef",
                 "refillLoose", "refillLooseFullBoxes", "perItemLooseStacks"));
         for (String key : Set.of("ignoreSupportBlock", "ignoreMarkerPositions",
-                "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
+                "ignoreRepeatedBlocks", "multiItemBindingsEnabled", "scanRoleSlotRecognition",
                 "refillLoose", "refillLooseFullBoxes")) {
             primitive(options.get(key), "boolean");
         }

@@ -199,23 +199,7 @@ class V2ControlServerTest {
             body.add("categoryOptions", request.get("categoryOptions"));
             body.add("scan", object(checked).get("scan"));
             var templates = body.getAsJsonObject("scan").getAsJsonArray("templates");
-            var bindings = new JsonArray();
-            for (var raw : templates) {
-                var template = raw.getAsJsonObject();
-                var binding = new JsonObject();
-                binding.addProperty("ruleId", "DIRECT_BLOCK_ID");
-                binding.add("name", template.get("name"));
-                for (String prefix : List.of("marker", "storage")) {
-                    for (String corner : List.of("First", "Second")) {
-                        for (String axis : List.of("X", "Y", "Z")) {
-                            binding.add(prefix + corner + axis, template.getAsJsonObject(prefix + "Area")
-                                    .get(corner.toLowerCase() + axis));
-                        }
-                    }
-                }
-                bindings.add(binding);
-            }
-            body.add("bindings", bindings);
+            body.add("bindings", scanBindings(templates));
             var saved = fixture.send("/v1/category-zones", "POST", body.toString());
             assertEquals(201, saved.statusCode(), saved.body());
             var zone = object(saved).getAsJsonArray("categoryZones").get(0).getAsJsonObject();
@@ -257,6 +241,122 @@ class V2ControlServerTest {
                     .get("operation").getAsString());
             assertEquals(404, fixture.send(path + "-diagnostics/" + previewId,
                     "GET", null).statusCode());
+        }
+    }
+
+    private static JsonArray scanBindings(JsonArray templates) {
+        var bindings = new JsonArray();
+        for (var raw : templates) {
+            var template = raw.getAsJsonObject();
+            var binding = new JsonObject();
+            binding.addProperty("ruleId", "DIRECT_BLOCK_ID");
+            binding.add("name", template.get("name"));
+            for (String prefix : List.of("marker", "storage")) {
+                for (String corner : List.of("First", "Second")) {
+                    for (String axis : List.of("X", "Y", "Z")) {
+                        binding.add(prefix + corner + axis, template.getAsJsonObject(prefix + "Area")
+                                .get(corner.toLowerCase() + axis));
+                    }
+                }
+            }
+            bindings.add(binding);
+        }
+        return bindings;
+    }
+
+    @Test
+    void roleScanPreviewConfirmSaveReloadAndTaskReadShareResourceOptions() throws Exception {
+        var file = directory.resolve("role-zone.json");
+        var store = new ConfigStore(file);
+        store.loadOrReset();
+        var world = dev.stowling.v2.scan.CategoryScanEngineTest.roleWorld();
+        var reads = new java.util.ArrayList<Boolean>();
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of)
+                .withCategoryScanner((area, role) -> { reads.add(role); return world; }, Map.of());
+        var options = new JsonObject();
+        options.addProperty("scanRoleSlotRecognition", true);
+        var payload = new JsonObject();
+        payload.add("area", new Gson().toJsonTree(world.area()));
+        payload.add("categoryOptions", options);
+        String endpoint = "/v1/category-zones";
+        try (var fixture = new Fixture(service)) {
+            var preview = fixture.send(endpoint + "/scan", "POST", payload.toString());
+            assertEquals(200, preview.statusCode(), preview.body());
+            var detected = object(preview).getAsJsonArray("detectedSupportBlockIds");
+            assertEquals(List.of("minecraft:calcite"), detected.asList().stream().map(JsonElement::getAsString).toList());
+            options.addProperty("ignoreSupportBlock", true);
+            options.addProperty("supportBlock", detected.get(0).getAsString());
+            var scan = object(preview).getAsJsonObject("scan");
+            var templates = scan.getAsJsonArray("templates");
+            templates.get(0).getAsJsonObject().add("categoryOptions", options.deepCopy());
+            payload.add("scan", scan);
+            var checked = fixture.send(endpoint + "/scan", "POST", payload.toString());
+            assertEquals(200, checked.statusCode(), checked.body());
+            assertTrue(object(checked).getAsJsonArray("detectedSupportBlockIds").isEmpty());
+            scan = object(checked).getAsJsonObject("scan");
+            var bindings = scanBindings(scan.getAsJsonArray("templates"));
+            var groupOptions = options.deepCopy();
+            groupOptions.addProperty("ignoreMarkerPositions", true);
+            groupOptions.add("ignoredMarkerPositions", JsonParser.parseString("[{\"x\":3,\"y\":2,\"z\":5}]"));
+            groupOptions.addProperty("multiItemBindingsEnabled", true);
+            groupOptions.add("multiItemBindings", JsonParser.parseString("""
+                    [{"targetType":"marker-id","markerId":"minecraft:calcite","itemIds":"minecraft:diamond"}]
+                    """));
+            bindings.get(0).getAsJsonObject().add("categoryOptions", groupOptions);
+            bindings.get(0).getAsJsonObject().addProperty("optionsEnabled", true);
+            payload.add("overallArea", payload.remove("area"));
+            payload.add("scan", scan);
+            payload.add("bindings", bindings);
+            payload.addProperty("name", "Role scan");
+            var created = fixture.send(endpoint, "POST", payload.toString());
+            assertEquals(201, created.statusCode(), created.body());
+            var saved = new ConfigStore(file).read().config().categoryZones().getFirst();
+            assertTrue(saved.usesScanRoleSlots());
+            assertFalse(saved.scan().templates().getFirst().categoryOptions().scanRoleSlotRecognition());
+            assertEquals(options.get("supportBlock").getAsString(), saved.categoryOptions().supportBlock());
+            assertEquals(3, saved.scan().facilities().size());
+            var task = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(
+                    saved, world, java.util.Set.of(dev.stowling.v2.category.CategoryMarkerSource.ITEM_FRAME));
+            assertEquals(List.of(new BlockPosition(1, 1, 1)), task.categories().get("minecraft:calcite")
+                    .stream().map(dev.stowling.automation.ContainerTarget::position).toList());
+
+            assertFalse(task.categories().containsKey("minecraft:poppy"));
+            assertEquals(task.categories().get("minecraft:calcite"), task.categories().get("minecraft:diamond"));
+            String path = endpoint + "/" + saved.id();
+            payload.add("revision", object(created).get("revision"));
+            scan = object(created).getAsJsonArray("categoryZones").get(0).getAsJsonObject().getAsJsonObject("scan");
+            payload.add("scan", scan);
+            bindings.get(0).getAsJsonObject().addProperty("name", "Renamed");
+            bindings.get(0).getAsJsonObject().add("standingPlan", JsonParser.parseString("""
+                    {"enabled":true,"points":[{"position":{"x":3,"y":2,"z":0},"subregionsEnabled":true,
+                    "markerArea":{"firstX":3,"firstY":2,"firstZ":0,"secondX":3,"secondY":2,"secondZ":0},
+                    "storageArea":{"firstX":1,"firstY":1,"firstZ":0,"secondX":2,"secondY":1,"secondZ":0}}]}
+                    """));
+            scan.add("canvasSize", JsonParser.parseString("{\"columns\":15,\"rows\":8}"));
+            options.addProperty("storageMethod", "box");
+            var reused = fixture.send(path, "PUT", payload.toString());
+            assertEquals(200, reused.statusCode(), reused.body());
+            assertEquals(List.of(true, true, true), reads);
+            var withStance = new ConfigStore(file).read().config().categoryZones().getFirst();
+            var placed = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(
+                    withStance, world, null);
+            assertTrue(placed.succeeded(), placed.message());
+            assertFalse(placed.categories().containsKey("minecraft:stone"));
+            assertEquals(new AreaBounds(3, 3, 1, 3, 3, 1),
+                    placed.categories().get("minecraft:diamond").getFirst().standingArea());
+            payload.add("revision", object(reused).get("revision"));
+            var optional = scan.getAsJsonArray("facilities").asList().stream().map(JsonElement::getAsJsonObject)
+                    .filter(f -> !f.get("required").getAsBoolean()).findFirst().orElseThrow();
+            optional.addProperty("required", true);
+            var reread = fixture.send(path, "PUT", payload.toString());
+            assertEquals(200, reread.statusCode(), reread.body());
+            assertEquals(List.of(true, true, true, true), reads);
+            payload.add("revision", object(reread).get("revision"));
+            options.addProperty("scanRoleSlotRecognition", false);
+            var disabled = fixture.send(path, "PUT", payload.toString());
+            // The baseline sees the synthetic fixed hopper outside storage.
+            assertEquals(400, disabled.statusCode(), disabled.body());
+            assertEquals(List.of(true, true, true, true, false), reads);
         }
     }
 

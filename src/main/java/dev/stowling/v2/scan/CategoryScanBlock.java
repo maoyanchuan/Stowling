@@ -40,10 +40,11 @@ public record CategoryScanBlock(BlockPosition position, String blockId, String k
         }
     }
 
+    static final Set<String> CONTAINER_IDS = Set.of("minecraft:chest", "minecraft:trapped_chest",
+            "minecraft:barrel", "minecraft:hopper", "minecraft:shulker_box");
+
     public boolean container() {
-        return blockId.equals("minecraft:chest") || blockId.equals("minecraft:trapped_chest")
-                || blockId.equals("minecraft:barrel") || blockId.equals("minecraft:hopper")
-                || blockId.equals("minecraft:shulker_box");
+        return CONTAINER_IDS.contains(blockId);
     }
 
     public AreaBounds bounds() {

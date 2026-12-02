@@ -15,7 +15,27 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
         int templateIndex, int sliceCount, List<CategoryBindingDefinition> templates,
         List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
         Map<UUID, List<BlockPosition>> markerAnchors, Map<UUID, BlockPosition> attachmentSlots,
-        List<UnassignedStation> unassignedStations) {
+        List<UnassignedStation> unassignedStations, List<Facility> facilities) {
+    public record Facility(BlockPosition position, List<String> blockIds, boolean required) {
+        public Facility {
+            Objects.requireNonNull(position);
+            blockIds = List.copyOf(blockIds);
+            if (blockIds.isEmpty() || !CategoryScanBlock.CONTAINER_IDS.containsAll(blockIds)
+                    || new HashSet<>(blockIds).size() != blockIds.size()) {
+                throw new IllegalArgumentException("设施需要不重复的受支持容器 ID");
+            }
+        }
+    }
+
+    public CategoryScanDefinition(AreaBounds area, String dimension, String axis, int step,
+            int templateIndex, int sliceCount, List<CategoryBindingDefinition> templates,
+            List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
+            Map<UUID, List<BlockPosition>> markerAnchors, Map<UUID, BlockPosition> attachmentSlots,
+            List<UnassignedStation> unassignedStations) {
+        this(area, dimension, axis, step, templateIndex, sliceCount, templates, blocks, slices,
+                canvasSize, markerAnchors, attachmentSlots, unassignedStations, List.of());
+    }
+
     public record UnassignedStation(String standingId, BlockPosition position) {}
 
     public CategoryScanDefinition(AreaBounds area, String dimension, String axis, int step,
@@ -105,6 +125,15 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
                 throw new IllegalArgumentException("预留附着格和支撑格必须相邻并构成识别区");
             }
         }
+        facilities = facilities == null ? List.of() : List.copyOf(facilities);
+        var positions = new HashSet<BlockPosition>();
+        for (var facility : facilities) {
+            if (!mother.contains(facility.position()) || !positions.add(facility.position())
+                    || templates.stream().anyMatch(group -> group.storageArea().contains(facility.position())
+                            || group.markerArea().contains(facility.position()))) {
+                throw new IllegalArgumentException("设施位置必须在母版内且不能与其他声明重叠");
+            }
+        }
         var occupied = new HashSet<>();
         for (var block : blocks) {
             if (!mother.contains(block.bounds()) || !occupied.add(block.position())
@@ -179,6 +208,6 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
             }
         }
         return new CategoryScanDefinition(area, dimension, axis, step, templateIndex, sliceCount,
-                values, blocks, List.of(), canvasSize, anchors, slots, unassignedStations);
+                values, blocks, List.of(), canvasSize, anchors, slots, unassignedStations, facilities);
     }
 }

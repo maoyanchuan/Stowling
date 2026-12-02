@@ -110,8 +110,15 @@
         },
         duplicate: document.querySelector("#duplicate-coordinate"),
         remove: document.querySelector("#delete-coordinate"),
-        status: document.querySelector("#editor-status")
+        status: document.querySelector("#editor-status"),
+        experiments: document.querySelector("#coordinate-experiments"),
+        experimentsToggle: document.querySelector("#coordinate-experiments-toggle"),
+        experimentsPanel: document.querySelector("#coordinate-experiments-panel"),
+        experimentsSummary: document.querySelector("#coordinate-experiments-summary"),
+        experimentStatus: document.querySelector("#coordinate-experiment-status"),
+        scanRoleSlot: document.querySelector("#category-scan-role-slot")
     };
+    let coordinateExperimentsExpanded = false;
 
     /** @typedef {{root: HTMLElement, fields: Object<string, HTMLElement>,
      * selects: CategorySelect[], supportExpanded: boolean,
@@ -411,7 +418,8 @@
             ignoredMarkerPositions: [],
             ignoreRepeatedBlocks: false,
             multiItemBindingsEnabled: false,
-            multiItemBindings: []
+            multiItemBindings: [],
+            scanRoleSlotRecognition: false
         };
     }
 
@@ -463,6 +471,10 @@
         context.bindingsExpanded = false;
         context.repeatsExpanded = false;
         context.recognitionExpanded = false;
+        if (context === globalCategoryContext && nodes.scanRoleSlot) {
+            nodes.scanRoleSlot.checked = Boolean(values.scanRoleSlotRecognition);
+            syncCoordinateExperiments(false);
+        }
         updateCategoryOptionState(context, false);
     }
 
@@ -490,7 +502,29 @@
             bulkStacks: fields["bulk-stacks"].valueAsNumber,
             refillLoose: fields["refill-loose"].checked,
             refillLooseFullBoxes: fields["refill-full"].checked,
+            scanRoleSlotRecognition: context === globalCategoryContext
+                ? Boolean(nodes.scanRoleSlot?.checked) : false
         };
+    }
+
+    /** @param {boolean} [animate] @returns {void} */
+    function syncCoordinateExperiments(animate = false) {
+        if (!nodes.experiments || !nodes.scanRoleSlot) return;
+        const isCategory = Boolean(selectedCoordinate())
+            && (state.editorKind || selectedCoordinate()?.kind) === "category-zone";
+        const debugMode = Boolean(window.StowlingTaskDebugMode?.enabled());
+        const visible = isCategory && debugMode;
+        nodes.experiments.hidden = !visible;
+        nodes.experiments.inert = !visible;
+        const expanded = visible && coordinateExperimentsExpanded;
+        nodes.experimentsToggle.setAttribute("aria-expanded", String(expanded));
+        const active = isCategory && nodes.scanRoleSlot.checked;
+        nodes.experimentsSummary.textContent = active
+            ? "已开启：角色与附着槽识别" : "未启用";
+        nodes.experimentsToggle.title = active
+            ? "角色与附着槽识别（scan-role-slot-recognition）" : "";
+        if (nodes.experimentStatus) nodes.experimentStatus.hidden = !active;
+        reveal(nodes.experimentsPanel, expanded, animate && visible);
     }
 
     /** @param {CategoryOptionsContext} [context] @param {boolean} [animate] @returns {void} */
@@ -1448,6 +1482,7 @@
         nodes.form.querySelector("button[type=submit]").textContent = `保存${kindLabel(kind)}`;
         nodes.duplicate.textContent = `复制${kindLabel(kind)}`;
         nodes.remove.textContent = `删除${kindLabel(kind)}`;
+        syncCoordinateExperiments(false);
         scanEditor?.load(coordinate, kind);
     }
 
@@ -2063,6 +2098,7 @@
         nodes.empty.hidden = hasCoordinate;
         nodes.content.hidden = !hasCoordinate;
         if (!coordinate) {
+            syncCoordinateExperiments(false);
             document.dispatchEvent(new CustomEvent("stowling:scan-invalidate"));
             return;
         }
@@ -2562,6 +2598,17 @@
     }
 
     bindCategoryOptions(globalCategoryContext);
+    nodes.experimentsToggle?.addEventListener("click", () => {
+        if (!window.StowlingTaskDebugMode?.enabled()) return;
+        coordinateExperimentsExpanded = !coordinateExperimentsExpanded;
+        syncCoordinateExperiments(true);
+    });
+    nodes.scanRoleSlot?.addEventListener("change", () => {
+        syncCoordinateExperiments(false);
+    });
+    document.addEventListener("stowling:task-debug-mode-changed", () => {
+        syncCoordinateExperiments(true);
+    });
     scanEditor = window.StowlingCoordinateScan.create(nodes.categoryFields, {
         readRegion: () => readRegionFields(nodes.categoryOverall),
         readBindings: readCategoryBindings,

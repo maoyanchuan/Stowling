@@ -22,7 +22,61 @@ import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-class MinecraftCategoryZoneResolverTest {
+public class MinecraftCategoryZoneResolverTest {
+    /** Feed the task resolver the same observed cells and physical containers as the scanner. */
+    public static dev.stowling.automation.CategoryZoneResult resolveObserved(
+            dev.stowling.v2.model.CategoryZoneDefinition zone,
+            dev.stowling.v2.scan.CategoryScanSnapshot world, Set<CategoryMarkerSource> sources) {
+        var reader = MinecraftCategoryZoneResolver.bindingMarkers(zone, () -> world,
+                () -> new dev.stowling.v2.scan.CategoryScanMarkers(world.markers(), world.markerAnchors()),
+                (binding, selected, excluded) -> world.markers().stream()
+                        .filter(m -> binding.markerArea().contains(m.position()) && selected.contains(m.source())
+                                && !excluded.contains(m.position())).toList());
+        return MinecraftCategoryZoneResolver.resolveBindings(zone, Set.of(CHEST), 65536, sources, true,
+                reader, (region, types, volume) -> {
+                    var area = new dev.stowling.v2.model.AreaBounds(region.firstX(), region.firstY(), region.firstZ(),
+                            region.secondX(), region.secondY(), region.secondZ());
+                    return dev.stowling.automation.ContainerScanResult.success(world.blocks().stream()
+                            .filter(b -> types.contains(b.blockId()) && area.contains(b.bounds()))
+                            .map(b -> new ContainerTarget(b.position(), b.blockId(), null, null, b.partner())).toList());
+                }, dev.stowling.v2.category.CategoryRuleRegistry.standard());
+    }
+
+    @Test
+    void runtimeReadsOnlyTheSelectedResourceAndNeverRestoresAFilteredFramesSupport() {
+        var world = dev.stowling.v2.scan.CategoryScanEngineTest.roleWorld();
+        var options = dev.stowling.v2.scan.CategoryScanEngineTest.ROLE_OPTIONS;
+        var checked = dev.stowling.v2.scan.CategoryScanEngine.evaluate(world,
+                dev.stowling.v2.scan.CategoryScanEngine.preview(world, options).scan(), options);
+        var zone = new dev.stowling.v2.model.CategoryZoneDefinition(java.util.UUID.randomUUID(), "roles",
+                checked.bindings(), null, options, world.area(), checked.scan());
+        var frameOnly = resolveObserved(zone, world, Set.of(CategoryMarkerSource.ITEM_FRAME));
+        assertTrue(frameOnly.succeeded(), frameOnly.message());
+        assertEquals(List.of(new BlockPosition(1, 1, 1)), frameOnly.categories().get("minecraft:calcite")
+                .stream().map(ContainerTarget::position).toList());
+        var placedOnly = resolveObserved(zone, world, Set.of(CategoryMarkerSource.PLACED_ITEM));
+        assertEquals(List.of(new BlockPosition(1, 1, 4)), placedOnly.categories().get("minecraft:calcite")
+                .stream().map(ContainerTarget::position).toList());
+
+        var baseline = dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS;
+        var oldWorld = dev.stowling.v2.scan.CategoryScanEngineTest.world(-1, -1);
+        var oldScan = dev.stowling.v2.scan.CategoryScanEngine.preview(oldWorld, baseline);
+        var closed = new dev.stowling.v2.model.CategoryZoneDefinition(java.util.UUID.randomUUID(), "legacy",
+                oldScan.bindings(), null, baseline, oldWorld.area(), oldScan.scan());
+        var manual = new dev.stowling.v2.model.CategoryZoneDefinition(java.util.UUID.randomUUID(), "manual",
+                zone.bindings(), null, options);
+        var calls = new ArrayList<String>();
+        for (var resource : List.of(zone, closed, manual)) {
+            var reader = MinecraftCategoryZoneResolver.bindingMarkers(resource,
+                    () -> { calls.add("role"); return world; },
+                    () -> { calls.add("legacy"); return new dev.stowling.v2.scan.CategoryScanMarkers(
+                            oldWorld.markers(), oldWorld.markerAnchors()); },
+                    (binding, sources, excluded) -> { calls.add("manual"); return List.of(); });
+            reader.read(resource.bindings().getFirst(), Set.of(CategoryMarkerSource.PLACED_ITEM), Set.of());
+        }
+        assertEquals(List.of("role", "legacy", "manual"), calls);
+    }
+
     @Test
     void pressurePlateUsesItsPhysicalCoordinateAndOnlyItsOwnQuartzSupportIsRemoved() {
         var support = new BlockPosition(222, -24, -74);
@@ -102,6 +156,36 @@ class MinecraftCategoryZoneResolverTest {
         }
         org.junit.jupiter.api.Assertions.assertNull(MinecraftCategoryZoneResolver.supportDirection(
                 Blocks.QUARTZ_STAIRS.defaultBlockState().setValue(facing, east)));
+    }
+
+    @Test
+    void experimentalSupportDirectionsUsePhysicalFacesIncludingCopperLanterns() {
+        var east = net.minecraft.core.Direction.EAST;
+        for (var block : List.of(Blocks.OAK_WALL_SIGN, Blocks.BRAIN_CORAL_WALL_FAN, Blocks.WALL_TORCH)) {
+            var state = block.defaultBlockState().setValue(
+                    net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, east);
+            assertEquals(east.getOpposite(), MinecraftCategoryZoneResolver.roleSupportDirection(state));
+        }
+        for (var block : List.of(Blocks.BRAIN_CORAL_FAN, Blocks.SEA_PICKLE, Blocks.TRIPWIRE, Blocks.SOUL_TORCH, Blocks.REDSTONE_TORCH)) {
+            assertEquals(net.minecraft.core.Direction.DOWN,
+                    MinecraftCategoryZoneResolver.roleSupportDirection(block.defaultBlockState()));
+        }
+        var lanterns = new ArrayList<Block>(List.of(Blocks.LANTERN, Blocks.SOUL_LANTERN));
+        net.minecraft.core.registries.BuiltInRegistries.BLOCK.stream().filter(block ->
+                net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).getPath().endsWith("copper_lantern"))
+                .forEach(lanterns::add);
+        assertTrue(lanterns.size() > 2);
+        for (var block : lanterns) {
+            var state = block.defaultBlockState();
+            assertEquals(net.minecraft.core.Direction.DOWN, MinecraftCategoryZoneResolver.roleSupportDirection(state));
+            assertEquals(net.minecraft.core.Direction.UP, MinecraftCategoryZoneResolver.roleSupportDirection(
+                    state.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HANGING, true)));
+        }
+        assertEquals(east.getOpposite(), MinecraftCategoryZoneResolver.roleSupportDirection(
+                Blocks.END_ROD.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING, east)));
+        org.junit.jupiter.api.Assertions.assertNull(MinecraftCategoryZoneResolver.supportDirection(
+                Blocks.OAK_WALL_SIGN.defaultBlockState()));
     }
 
     @Test

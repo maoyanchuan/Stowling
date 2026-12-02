@@ -265,6 +265,16 @@
                     inspectorGroups.append(chip);
                 }
             }
+            const facility = (draft?.facilities || []).find(item =>
+                item?.position && pointKey(item.position) === pointKey(world));
+            if (facility) {
+                const chip = document.createElement("span");
+                chip.className = "inspector-chip is-facility";
+                const ids = Array.isArray(facility.blockIds) && facility.blockIds.length
+                    ? `：${facility.blockIds.join("、")}` : "";
+                chip.textContent = `设施（${facility.required ? "必需" : "可选"}）${ids}`;
+                inspectorGroups.append(chip);
+            }
         }
 
         /** @param {object|null} viewed @returns {void} */
@@ -417,7 +427,9 @@
                 blocks: normalizedBlocks,
                 groups: normalizedGroups,
                 markerAnchors: displayMaps.markerAnchors,
-                attachmentSlots: draft.attachmentSlots ? displayMaps.attachmentSlots : null
+                attachmentSlots: draft.attachmentSlots ? displayMaps.attachmentSlots : null,
+                facilities: draft.facilities || [],
+                scanRoleSlotRecognition: Boolean(globalOptions?.scanRoleSlotRecognition)
             });
         }
 
@@ -688,13 +700,25 @@
                 if (requestId !== generation || mode.value !== "scan"
                         || key !== regionKey(currentRegion())) return;
                 acceptScan(result.scan);
-                scanOptions = copy(request.categoryOptions);
-                helpers.writeOptions(request.categoryOptions);
+                let nextOptions = copy(request.categoryOptions);
+                const detectedSupports = !confirming && Array.isArray(result.detectedSupportBlockIds)
+                    ? result.detectedSupportBlockIds.map(id => String(id).trim()).filter(Boolean)
+                    : [];
+                if (detectedSupports.length) {
+                    const existing = nextOptions.ignoreSupportBlock
+                        ? String(nextOptions.supportBlock || "").split(/[\s,，;；]+/).filter(Boolean)
+                        : [];
+                    const merged = [...new Set([...existing, ...detectedSupports])];
+                    nextOptions = {...nextOptions, ignoreSupportBlock: true,
+                        supportBlock: merged.join("\n")};
+                }
+                scanOptions = copy(nextOptions);
+                helpers.writeOptions(nextOptions);
                 applied = confirming && result.bindings.length > 0;
                 lastConfirmEmpty = confirming && result.bindings.length === 0;
                 appliedFingerprint = applied ? verificationFingerprint() : "";
                 if (applied) appliedSnapshot = {scan: copy(draft),
-                    bindings: copy(groups), options: copy(request.categoryOptions)};
+                    bindings: copy(groups), options: copy(nextOptions)};
                 helpers.changed();
                 if (confirming && !result.bindings.length) {
                     failure = "所有片均未通过核对，请根据下方差异校正母版。";
@@ -794,10 +818,11 @@
                         || event.target === layer) return;
                 const inStorage = Boolean(event.target.closest("#category-scan-storage"));
                 const inDetails = Boolean(event.target.closest("#category-details"));
-                if (!inStorage && !inDetails) return;
+                const inExperiments = Boolean(event.target.closest("#coordinate-experiments"));
+                if (!inStorage && !inDetails && !inExperiments) return;
                 if (inDetails) syncGroups();
                 if (draft) scanOptions = helpers.readOptions();
-                if (inStorage && !draft) {
+                if ((inStorage || inExperiments) && !draft) {
                     helpers.changed();
                     return;
                 }

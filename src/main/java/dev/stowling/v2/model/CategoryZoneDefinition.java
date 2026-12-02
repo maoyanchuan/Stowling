@@ -78,6 +78,10 @@ public record CategoryZoneDefinition(
                 binding.categoryOptions(), binding.standingPlan());
     }
 
+    public boolean usesScanRoleSlots() {
+        return scan != null && categoryOptions != null && categoryOptions.scanRoleSlotRecognition();
+    }
+
     private static String requireName(String value) {
         Objects.requireNonNull(value, "name");
         String trimmed = value.trim();

@@ -43,7 +43,8 @@ public final class CategoryScanDiagnosticLog {
     }
 
     public record World(AreaBounds area, String dimension, List<CategoryScanBlock> blocks,
-            List<dev.stowling.v2.category.CategoryMarker> markers, List<Attachment> attachments) {
+            List<dev.stowling.v2.category.CategoryMarker> markers, List<Attachment> attachments,
+            List<CategoryScanSnapshot.Frame> frames) {
     }
 
     public record Entry(int formatVersion, Summary summary, Map<String, String> versions,
@@ -107,7 +108,8 @@ public final class CategoryScanDiagnosticLog {
         public void observe(CategoryScanSnapshot snapshot) {
             world = new World(snapshot.area(), snapshot.dimension(), snapshot.blocks(),
                     snapshot.markers(), snapshot.markerAnchors().entrySet().stream()
-                            .map(entry -> new Attachment(entry.getKey(), entry.getValue())).toList());
+                            .map(entry -> new Attachment(entry.getKey(), entry.getValue())).toList(),
+                    snapshot.frames());
             stage("WORLD", Map.of("blocks", world.blocks().size(), "markers", world.markers().size(),
                     "attachments", world.attachments().size()));
         }

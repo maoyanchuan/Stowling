@@ -72,13 +72,14 @@
             ignoreRepeatedBlocks: false,
             multiItemBindingsEnabled: false,
             multiItemBindings: [],
+            scanRoleSlotRecognition: false,
             expansionDirection: zone.expansion?.direction || "AUTO",
             expansionStep: zone.expansion?.step || 1
         };
     }
 
-    /** @param {object} value @returns {object} */
-    function optionsPayload(value) {
+    /** @param {object} value @param {boolean} [resource] @returns {object} */
+    function optionsPayload(value, resource = false) {
         const bulkStacks = value.bulkStacks === undefined ? 27 : value.bulkStacks;
         if (!Number.isInteger(bulkStacks) || bulkStacks < 0 || bulkStacks > 54) {
             throw new Error("散货占比请填写 0 到 54 之间的整数组数。");
@@ -104,7 +105,8 @@
             ignoredMarkerPositions: copy(value.ignoredMarkerPositions || []),
             ignoreRepeatedBlocks: Boolean(value.ignoreRepeatedBlocks),
             multiItemBindingsEnabled: Boolean(value.multiItemBindingsEnabled),
-            multiItemBindings: copy(value.multiItemBindings || [])};
+            multiItemBindings: copy(value.multiItemBindings || []),
+            ...(resource ? {scanRoleSlotRecognition: Boolean(value.scanRoleSlotRecognition)} : {})};
     }
 
     /** @param {object} options @returns {void} */
@@ -366,7 +368,7 @@
                 step: Number(globalOptions.expansionStep || 1)};
         }
         const result = Zone.payload({name, bindings, expansion, overallArea: area(value.overallRegion),
-            categoryOptions: optionsPayload(globalOptions)});
+            categoryOptions: optionsPayload(globalOptions, true)});
         if (scanning) {
             result.scan = {...copy(value.scan), templates: result.bindings.map((binding, index) => {
                 const draft = value.bindings[index];

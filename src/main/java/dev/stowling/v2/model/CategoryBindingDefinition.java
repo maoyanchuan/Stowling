@@ -21,6 +21,9 @@ public record CategoryBindingDefinition(
         CategoryStandingPlan standingPlan
 ) {
     public CategoryBindingDefinition {
+        if (categoryOptions != null && categoryOptions.scanRoleSlotRecognition()) {
+            categoryOptions = categoryOptions.asGroupOptions();
+        }
         name = name == null ? "" : name.trim();
         if (name.length() > 40) {
             throw new IllegalArgumentException("绑定组名称最多 40 个字符");

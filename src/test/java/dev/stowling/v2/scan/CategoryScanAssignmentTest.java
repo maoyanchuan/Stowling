@@ -21,6 +21,34 @@ class CategoryScanAssignmentTest {
     }
 
     @Test
+    void competingAdjacentPairsKeepTheLessFrequentDisplayWithItsOnlyOwner() {
+        var blocks = new java.util.ArrayList<CategoryScanBlock>();
+        var markers = new java.util.ArrayList<dev.stowling.v2.category.CategoryMarker>();
+        for (int z = 0; z < 12; z++) {
+            for (int x : List.of(1, 4)) {
+                var p = new BlockPosition(x, 1, z);
+                blocks.add(new CategoryScanBlock(p, "minecraft:chest", "chest", "north",
+                        p.offset(1, 0, 0), 0, false));
+            }
+            if (z % 3 == 0) markers.add(new dev.stowling.v2.category.CategoryMarker(
+                    new BlockPosition(0, 1, z), "minecraft:stone"));
+            markers.add(new dev.stowling.v2.category.CategoryMarker(new BlockPosition(3, 1, z),
+                    z % 2 == 0 ? "minecraft:emerald_block" : "minecraft:diamond_block"));
+            markers.add(new dev.stowling.v2.category.CategoryMarker(new BlockPosition(5, 2, z),
+                    "minecraft:smooth_quartz"));
+        }
+        var world = new CategoryScanSnapshot(new AreaBounds(0, 0, 0, 6, 2, 11),
+                "minecraft:overworld", blocks, markers);
+        var scan = CategoryScanEngine.preview(world, CategoryScanEngineTest.ROLE_OPTIONS).scan();
+        for (var group : scan.templates()) {
+            int expected = group.storageArea().minX() == 1 ? 0 : 3;
+            assertEquals(List.of(new BlockPosition(expected, 1, scan.templateIndex())),
+                    scan.markerAnchors().get(group.id()));
+        }
+        assertTrue(scan.slices().stream().allMatch(slice -> slice.reason().isEmpty()));
+    }
+
+    @Test
     void equallyGoodSwapsAreReportedAsAmbiguities() {
         var options = List.of(choice(0, 10), choice(1, 10));
         var result = CategoryScanAssignment.assign(List.of(options, options));

@@ -32,10 +32,14 @@ public final class MinecraftCategoryScan {
     }
 
     public CategoryScanSnapshot read(AreaBounds area) {
+        return read(area, false);
+    }
+
+    public CategoryScanSnapshot read(AreaBounds area, boolean roleSlots) {
         CategoryScanDefinition.validateArea(area);
-        if (scheduler.isClientThread()) return readOnClient(area);
+        if (scheduler.isClientThread()) return readOnClient(area, roleSlots);
         try {
-            return scheduler.submit(() -> readOnClient(area)).get(15, TimeUnit.SECONDS);
+            return scheduler.submit(() -> readOnClient(area, roleSlots)).get(15, TimeUnit.SECONDS);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalArgumentException("扫描已中断，请重试", exception);
@@ -47,12 +51,17 @@ public final class MinecraftCategoryScan {
         }
     }
 
-    private CategoryScanSnapshot readOnClient(AreaBounds area) {
+    private CategoryScanSnapshot readOnClient(AreaBounds area, boolean roleSlots) {
         if (!scheduler.isClientThread()) throw new IllegalStateException("扫描必须在客户端线程");
         var level = minecraft.level;
         if (level == null || minecraft.player == null) {
             throw new IllegalArgumentException("当前没有可扫描的游戏世界");
         }
+        return observe(level, area, roleSlots);
+    }
+
+    static CategoryScanSnapshot observe(net.minecraft.client.multiplayer.ClientLevel level,
+            AreaBounds area, boolean roleSlots) {
         if (area.minY() < level.getMinY() || area.maxY() > level.getMaxY()) {
             throw new IllegalArgumentException("总选区超出当前世界高度");
         }
@@ -66,6 +75,10 @@ public final class MinecraftCategoryScan {
         }
         var occupied = new HashSet<BlockPosition>();
         var blocks = new ArrayList<CategoryScanBlock>();
+        var sources = java.util.Set.copyOf(dev.stowling.v2.category.CategoryMarkerSource.SMART_SOURCES);
+        var markers = new ArrayList<dev.stowling.v2.category.CategoryMarker>();
+        var links = new java.util.LinkedHashMap<BlockPosition, BlockPosition>();
+        var observedFrames = new ArrayList<CategoryScanSnapshot.Frame>();
         for (long x = area.minX(); x <= area.maxX(); x++) {
             for (long y = area.minY(); y <= area.maxY(); y++) {
                 for (long z = area.minZ(); z <= area.maxZ(); z++) {
@@ -108,8 +121,20 @@ public final class MinecraftCategoryScan {
                         case "west" -> 3;
                         default -> 0;
                     };
-                    var direction = displaySupportDirection(state);
+                    var direction = roleSlots ? MinecraftCategoryZoneResolver.roleSupportDirection(state)
+                            : displaySupportDirection(state);
                     var support = direction == null ? null : position(pos.relative(direction));
+                    if (roleSlots) {
+                        MinecraftCategoryZoneResolver.appendBlockMarkers(level, pos, java.util.Set.of(),
+                                java.util.Map.of(), sources,
+                                markers, true);
+                        // Read an existing display and its occupied support face. Placement/survival
+                        // checks can reject a block already present in a schematic (e.g. coral on stairs).
+                        if (direction != null && area.contains(support)
+                                && !level.getBlockState(pos.relative(direction)).isAir()) {
+                            links.put(p, support);
+                        }
+                    }
                     blocks.add(new CategoryScanBlock(p, id, kind, facing, partner, turns, upper,
                             support));
                 }
@@ -118,10 +143,18 @@ public final class MinecraftCategoryScan {
         var frames = MinecraftCategoryZoneResolver.itemFrames(level, area, true);
         for (var frame : frames) {
             var p = position(frame.getPos());
-            if (!area.contains(p) || !occupied.add(p)) continue;
+            if (!area.contains(p)) continue;
             var facing = frame.getDirection();
             var support = position(MinecraftCategoryZoneResolver.itemFrameSupport(
                     frame.getPos(), facing));
+            if (roleSlots) {
+                var item = frame.getItem();
+                String itemId = item.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(item.getItem()).toString();
+                observedFrames.add(new CategoryScanSnapshot.Frame(p, support, itemId));
+                if (itemId != null) markers.add(new dev.stowling.v2.category.CategoryMarker(p, itemId,
+                        dev.stowling.v2.category.CategoryMarkerSource.ITEM_FRAME, -1));
+            }
+            if (!occupied.add(p)) continue;
             var id = BuiltInRegistries.ENTITY_TYPE.getKey(frame.getType()).toString();
             blocks.add(new CategoryScanBlock(p, id, "checker", facing.getName(), null,
                     0, false, support));
@@ -129,6 +162,8 @@ public final class MinecraftCategoryScan {
         blocks.sort(Comparator.comparingInt((CategoryScanBlock block) -> block.position().x())
                 .thenComparingInt(block -> block.position().y())
                 .thenComparingInt(block -> block.position().z()));
+        if (roleSlots) return new CategoryScanSnapshot(area, level.dimension().identifier().toString(),
+                blocks, markers, links, observedFrames);
         var displays = MinecraftCategoryZoneResolver.scanDisplays(level, area, frames);
         return new CategoryScanSnapshot(area, level.dimension().identifier().toString(), blocks,
                 displays.markers(), displays.anchors());

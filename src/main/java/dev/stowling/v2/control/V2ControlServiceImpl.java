@@ -61,15 +61,15 @@ public final class V2ControlServiceImpl implements V2ControlService {
     private final Supplier<List<InventoryInfo>> inventory;
     private final String configurationNotice;
     private Supplier<dev.stowling.inventory.WarehouseInventory> warehouse;
-    private java.util.function.Function<AreaBounds,
+    private java.util.function.BiFunction<AreaBounds, Boolean,
             dev.stowling.v2.scan.CategoryScanSnapshot> categoryScanner;
     private final dev.stowling.v2.scan.CategoryScanDiagnosticLog scanDiagnostics =
             new dev.stowling.v2.scan.CategoryScanDiagnosticLog();
     private Map<String, String> scanVersions = Map.of();
 
-    public V2ControlServiceImpl withCategoryScanner(java.util.function.Function<AreaBounds,
+    public V2ControlServiceImpl withCategoryScanner(java.util.function.BiFunction<AreaBounds, Boolean,
             dev.stowling.v2.scan.CategoryScanSnapshot> scanner, Map<String, String> versions) {
-        withCategoryScanner(scanner);
+        categoryScanner = Objects.requireNonNull(scanner);
         scanVersions = Map.copyOf(versions);
         return this;
     }
@@ -86,7 +86,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     public V2ControlServiceImpl withCategoryScanner(java.util.function.Function<AreaBounds,
             dev.stowling.v2.scan.CategoryScanSnapshot> scanner) {
-        categoryScanner = Objects.requireNonNull(scanner);
+        Objects.requireNonNull(scanner);
+        categoryScanner = (area, enabled) -> scanner.apply(area);
         return this;
     }
 
@@ -106,14 +107,14 @@ public final class V2ControlServiceImpl implements V2ControlService {
         try {
             dev.stowling.v2.scan.CategoryScanDefinition.validateArea(area);
             if (categoryScanner == null) throw new V2ValidationException("当前未连接游戏扫描服务");
-            var world = categoryScanner.apply(area);
+            var world = categoryScanner.apply(area, options != null && options.scanRoleSlotRecognition());
             capture.observe(world);
             result = scan == null
                     ? dev.stowling.v2.scan.CategoryScanEngine.preview(world, options, capture::stage)
                     : dev.stowling.v2.scan.CategoryScanEngine.evaluate(world, scan, options,
                             capture::stage);
             result = new dev.stowling.v2.scan.CategoryScanResult(result.scan(), result.bindings(),
-                    capture.id());
+                    capture.id(), result.detectedSupportBlockIds());
             return result;
         } catch (RuntimeException exception) {
             failure = exception;

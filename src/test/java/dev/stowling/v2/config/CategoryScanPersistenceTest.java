@@ -53,6 +53,33 @@ class CategoryScanPersistenceTest {
         }
     }
 
+    @Test
+    void roleFacilitiesRoundTripWithResourceSwitchAndVerifiedBindings() throws Exception {
+        var world = CategoryScanEngineTest.roleWorld();
+        var options = CategoryScanEngineTest.ROLE_OPTIONS;
+        var preview = CategoryScanEngine.preview(world, options);
+        var confirmed = CategoryScanEngine.evaluate(world, preview.scan(), options);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Roles", confirmed.bindings(), null,
+                options, world.area(), confirmed.scan());
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(), List.of(), List.of(zone));
+        var path = directory.resolve("roles.json");
+        Files.writeString(path, new Gson().toJson(config));
+        var store = new ConfigStore(path);
+        var loaded = store.read();
+        store.save(loaded.revision(), loaded.config());
+        var reopened = new ConfigStore(path).read().config().categoryZones().getFirst();
+        assertEquals(zone, reopened);
+        var resolved = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(
+                reopened, world, java.util.Set.of(dev.stowling.v2.category.CategoryMarkerSource.ITEM_FRAME));
+        assertEquals(List.of(new BlockPosition(1, 1, 1)), resolved.categories().get("minecraft:calcite")
+                .stream().map(dev.stowling.automation.ContainerTarget::position).toList());
+        var json = new Gson().toJsonTree(confirmed.scan()).getAsJsonObject();
+        var declaration = json.getAsJsonArray("facilities").get(0).getAsJsonObject();
+        assertEquals(java.util.Set.of("position", "blockIds", "required"), declaration.keySet());
+        declaration.addProperty("required", "true");
+        assertThrows(V2ValidationException.class, () -> CategoryScanJson.validate(json));
+    }
+
     @TempDir
     Path directory;
 

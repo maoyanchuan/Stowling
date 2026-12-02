@@ -542,6 +542,221 @@ public class CategoryScanEngineTest {
         }
     }
 
+    public static final CategoryZoneOptions ROLE_OPTIONS = new Gson().fromJson(
+            "{\"scanRoleSlotRecognition\":true}", CategoryZoneOptions.class);
+
+    /** Synthetic two-bank world with a direct display in slice zero and a periodic service column. */
+    public static CategoryScanSnapshot roleWorld() {
+        var blocks = new ArrayList<CategoryScanBlock>();
+        var markers = new ArrayList<CategoryMarker>();
+        var links = new java.util.HashMap<BlockPosition, BlockPosition>();
+        var frames = new ArrayList<CategoryScanSnapshot.Frame>();
+        for (int z = 0; z < 68; z++) {
+            for (int x : List.of(1, 8)) {
+                var p = new BlockPosition(x, 1, z);
+                blocks.add(new CategoryScanBlock(p, "minecraft:chest", "chest", "north", p.offset(1, 0, 0), 0, false));
+            }
+            var edge = new BlockPosition(0, 0, z);
+            blocks.add(physical(edge, "minecraft:hopper"));
+            if (z % 4 == 1) {
+                blocks.add(physical(new BlockPosition(5, 1, z), z % 8 == 1 ? "minecraft:barrel" : "minecraft:shulker_box"));
+                blocks.add(physical(new BlockPosition(5, 0, z), "minecraft:hopper"));
+            }
+            var main = new BlockPosition(3, 1, z);
+            var neighbor = main.offset(0, 1, 0);
+            var right = new BlockPosition(7, 1, z);
+            blocks.add(physical(right, "minecraft:emerald_block"));
+            markers.add(new CategoryMarker(right, "minecraft:emerald_block"));
+            var trim = new BlockPosition(2, 2, z);
+            blocks.add(physical(trim, "minecraft:white_stained_glass"));
+            markers.add(new CategoryMarker(trim, "minecraft:white_stained_glass"));
+            String id = switch (z) {
+                case 1, 2, 3, 4 -> "minecraft:calcite";
+                case 5 -> "minecraft:chorus_flower";
+                case 6 -> "minecraft:barrel";
+                case 7 -> "minecraft:trapped_chest";
+                case 8 -> null;
+                default -> "minecraft:stone";
+            };
+            if (id != null) {
+                blocks.add(physical(main, id));
+                markers.add(new CategoryMarker(main, id));
+            }
+            if (z == 1 || z == 2 || z == 5) {
+                String item = z == 1 ? "minecraft:calcite" : z == 5 ? "minecraft:poppy" : null;
+                frames.add(new CategoryScanSnapshot.Frame(neighbor, main, item));
+                blocks.add(new CategoryScanBlock(neighbor, "minecraft:item_frame", "checker", "up", null, 0, false, main));
+                if (item != null) markers.add(new CategoryMarker(neighbor, item, CategoryMarkerSource.ITEM_FRAME, -1));
+            }
+            if (z == 3) {
+                links.put(neighbor, main);
+                blocks.add(physical(neighbor, "minecraft:potted_fern"));
+                markers.add(new CategoryMarker(neighbor, "minecraft:fern", CategoryMarkerSource.FLOWER_POT, -1));
+            }
+        }
+        return new CategoryScanSnapshot(new AreaBounds(0, 0, 0, 9, 2, 67), "minecraft:overworld",
+                blocks, markers, links, frames);
+    }
+
+    private static CategoryScanBlock physical(BlockPosition p, String id) {
+        return new CategoryScanBlock(p, id, "quartz", "north", null, 0, false);
+    }
+
+    @Test
+    void fifteenColumnBanksKeepTheirMirroredSlotsAndDoNotAssignFixedWiring() {
+        // Row zero is the ceiling. Each tuple gives the left chest half, main cell and neighbor.
+        int[][] layout = {{5,0,6,1,6,2}, {2,0,3,1,3,2}, {7,2,7,4,6,4}, {0,2,1,2,1,3},
+                {0,5,0,4,1,4}, {0,8,0,10,1,10}, {7,11,7,10,6,10}, {0,11,1,12,1,11},
+                {5,13,6,13,6,12}, {2,13,3,13,3,12}};
+        var blocks = new ArrayList<CategoryScanBlock>();
+        var markers = new ArrayList<CategoryMarker>();
+        var frames = new ArrayList<CategoryScanSnapshot.Frame>();
+        var links = new java.util.HashMap<BlockPosition, BlockPosition>();
+        var expected = new java.util.HashMap<BlockPosition, String>();
+        for (int z = 0; z < 8; z++) {
+            for (int x : List.of(0, 14)) {
+                for (int y : List.of(6, 7)) blocks.add(physical(new BlockPosition(x, y, z), "minecraft:hopper"));
+            }
+            if (z % 2 == 0) {
+                blocks.add(physical(new BlockPosition(7, 0, z), "minecraft:hopper"));
+                blocks.add(physical(new BlockPosition(7, 1, z), z == 0 ? "minecraft:barrel" : "minecraft:shulker_box"));
+            }
+            // Constant stairs alternately carrying redstone appeared more occupied than a real display.
+            for (int x : List.of(1, 13)) {
+                var support = new BlockPosition(x, 6, z);
+                blocks.add(physical(support, "minecraft:smooth_quartz_stairs"));
+                markers.add(new CategoryMarker(support, "minecraft:smooth_quartz_stairs"));
+                if (z % 2 == 0) {
+                    var wire = support.offset(0, 1, 0);
+                    blocks.add(physical(wire, "minecraft:redstone_wire"));
+                    markers.add(new CategoryMarker(wire, "minecraft:redstone"));
+                    links.put(wire, support);
+                }
+            }
+            for (var g : layout) {
+                var box = new BlockPosition(g[1], 7 - g[0], z);
+                var main = new BlockPosition(g[3], 7 - g[2], z);
+                var neighbor = new BlockPosition(g[5], 7 - g[4], z);
+                blocks.add(new CategoryScanBlock(box, "minecraft:chest", "chest", "north",
+                        box.offset(1, 0, 0), 0, false));
+                String id = "minecraft:" + List.of("stone", "granite", "diorite", "oak_log",
+                        "oak_planks", "andesite", "dirt", "mud").get(z);
+                if (g[3] == 13 && g[2] == 3 && z < 3) {
+                    id = "minecraft:" + List.of("barrel", "chest", "trapped_chest").get(z);
+                }
+                if (z == 3 && g[2] == 1 && g[3] == 2) id = "minecraft:cut_copper_stairs";
+                if (z == 3 && g[2] == 0 && g[3] == 4) id = "minecraft:cut_copper_slab";
+                if (z == 3 && g[3] == 12) id = "minecraft:copper_chest";
+                boolean framed = z == 3 || z == 4 && g[3] == 2;
+                boolean sign = z == 5 && g[3] == 12;
+                boolean floor = g[3] == 10 && g[2] == 7 && z >= 5;
+                String base = framed || sign || floor ? "minecraft:calcite" : id;
+                blocks.add(physical(main, base));
+                markers.add(new CategoryMarker(main, base));
+                if (framed) {
+                    if (z == 4) id = null;
+                    frames.add(new CategoryScanSnapshot.Frame(neighbor, main, id));
+                    if (id != null) markers.add(new CategoryMarker(neighbor, id, CategoryMarkerSource.ITEM_FRAME, -1));
+                } else if (sign || floor) {
+                    String block = sign ? "oak_wall_sign" : List.of("lantern", "brain_coral_fan", "tripwire").get(z - 5);
+                    id = "minecraft:" + (sign ? "oak_sign" : block.equals("tripwire") ? "string" : block);
+                    blocks.add(new CategoryScanBlock(neighbor, "minecraft:" + block, "quartz",
+                            sign ? "west" : "north", null, 0, false));
+                    markers.add(new CategoryMarker(neighbor, id));
+                    // Like alpha.403 these particular cells have no exported attachment edge.
+                }
+                if (id != null) expected.put(box, id);
+            }
+        }
+        var world = new CategoryScanSnapshot(new AreaBounds(0, 0, 0, 14, 7, 7),
+                "minecraft:overworld", blocks, markers, links, frames);
+        var result = CategoryScanEngine.preview(world, ROLE_OPTIONS);
+        var scan = result.scan();
+        assertEquals(6, scan.facilities().size());
+        assertEquals(10, scan.templates().size());
+        assertEquals(79, result.bindings().size(), scan.slices().toString());
+        for (var g : layout) {
+            int z = scan.templateIndex();
+            var box = new BlockPosition(g[1], 7 - g[0], z);
+            var group = scan.templates().stream().filter(t -> t.storageArea().contains(box)).findFirst().orElseThrow();
+            assertEquals(List.of(new BlockPosition(g[3], 7 - g[2], z)), scan.markerAnchors().get(group.id()));
+            assertEquals(new BlockPosition(g[5], 7 - g[4], z), scan.attachmentSlots().get(group.id()));
+        }
+        // With every material allowed, these explicitly declared neighbors must still suppress their supports.
+        var confirmed = CategoryScanEngine.evaluate(world, scan, ROLE_OPTIONS);
+        assertEquals(79, confirmed.bindings().size(), confirmed.scan().slices().toString());
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Mirror", confirmed.bindings(), null,
+                ROLE_OPTIONS, world.area(), confirmed.scan());
+        var read = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(zone, world, null);
+        var actual = new java.util.HashMap<BlockPosition, String>();
+        read.categories().forEach((id, targets) -> targets.forEach(target ->
+                assertEquals(null, actual.put(target.position(), id))));
+        assertEquals(expected, actual);
+
+        // The same wall sign facing the other direction cannot suppress this group's main cell.
+        var changed = blocks.stream().map(block -> block.blockId().equals("minecraft:oak_wall_sign")
+                ? new CategoryScanBlock(block.position(), block.blockId(), block.kind(), "east", null, 1, false)
+                : block).toList();
+        var reversed = CategoryScanEngine.evaluate(new CategoryScanSnapshot(world.area(), world.dimension(),
+                changed, markers, links, frames), scan, ROLE_OPTIONS);
+        assertTrue(reversed.scan().slices().get(5).reason().contains("多个独立物品"));
+    }
+
+    @Test
+    void rolePreviewReservesObservedNeighborAndFiltersOnlyPlacedSupports() {
+        var world = roleWorld();
+        var preview = CategoryScanEngine.preview(world, ROLE_OPTIONS);
+        var scan = preview.scan();
+        assertEquals("Z", scan.axis());
+        assertEquals(1, scan.step());
+        assertEquals(2, scan.templates().size());
+        assertEquals(3, scan.facilities().size());
+        assertEquals(List.of("minecraft:calcite"), preview.detectedSupportBlockIds());
+        var main = new BlockPosition(3, 1, scan.templateIndex());
+        var group = scan.templates().stream().filter(g -> g.storageArea().minX() == 1).findFirst().orElseThrow();
+        assertEquals(List.of(main), scan.markerAnchors().get(group.id()));
+        assertEquals(main.offset(0, 1, 0), scan.attachmentSlots().get(group.id()));
+        assertTrue(scan.slices().stream().allMatch(slice -> slice.reason().isEmpty()), scan.slices().toString());
+        assertEquals(List.of(2, 4, 8), scan.slices().stream().filter(slice ->
+                slice.skippedTemplateIds().contains(group.id())).map(CategoryScanSlice::index).toList());
+        assertEquals(preview.bindings(), CategoryScanEngine.savedBindings(scan));
+        // Confirmation honors the user's removal of calcite, including at the bare main cell.
+        var confirmed = CategoryScanEngine.evaluate(world, scan, ROLE_OPTIONS);
+        assertTrue(confirmed.scan().slices().get(4).skippedTemplateIds().isEmpty());
+        assertEquals(List.of(group.id()), confirmed.scan().slices().get(2).skippedTemplateIds());
+        assertTrue(confirmed.detectedSupportBlockIds().isEmpty());
+    }
+
+    @Test
+    void roleVerificationReportsUnexpectedContainersMissingPairsAndIndependentMarkers() {
+        var world = roleWorld();
+        var scan = CategoryScanEngine.preview(world, ROLE_OPTIONS).scan();
+        var blocks = new ArrayList<>(world.blocks());
+        blocks.removeIf(b -> b.position().equals(new BlockPosition(1, 1, 10))
+                || b.position().equals(new BlockPosition(0, 0, 11))
+                || b.position().equals(new BlockPosition(5, 1, 13)));
+        blocks.add(physical(new BlockPosition(1, 1, 10), "minecraft:chest"));
+        blocks.add(physical(new BlockPosition(4, 0, 12), "minecraft:hopper"));
+        blocks.add(physical(new BlockPosition(5, 1, 13), "minecraft:trapped_chest"));
+        var markers = new ArrayList<>(world.markers());
+        markers.add(new CategoryMarker(new BlockPosition(3, 2, 9), "minecraft:dirt"));
+        var changed = new CategoryScanSnapshot(world.area(), world.dimension(), blocks, markers,
+                world.markerAnchors(), world.frames());
+        var verified = CategoryScanEngine.evaluate(changed, scan, ROLE_OPTIONS);
+        var slices = verified.scan().slices();
+        for (int index = 9; index <= 13; index++) assertFalse(slices.get(index).reason().isEmpty(), "slice " + index);
+        assertTrue(slices.get(9).reason().contains("多个独立物品"));
+        assertTrue(slices.get(10).reason().contains("双箱"));
+        assertTrue(slices.get(11).reason().contains("设施"));
+        assertTrue(slices.get(12).reason().contains("母版之外"));
+        assertTrue(slices.get(13).reason().contains("母版之外"));
+        assertTrue(slices.get(14).reason().isEmpty());
+        var disabled = CategoryScanEngine.evaluate(world, scan, OPTIONS);
+        assertTrue(disabled.scan().facilities().isEmpty());
+        assertFalse(disabled.scan().slices().getFirst().reason().isEmpty());
+        assertEquals(null, CategoryScanEngine.reuseVerifiedSlices(scan, ROLE_OPTIONS, scan, scan.templates(), OPTIONS));
+    }
+
     public static final AreaBounds AREA = new AreaBounds(0, 64, 0, 9, 66, 5);
     public static final CategoryZoneOptions OPTIONS = new CategoryZoneOptions(
             "single", "marker", "bulk", "inside-box", "", false, "", 27);

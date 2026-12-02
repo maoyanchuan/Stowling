@@ -16,11 +16,25 @@ public final class CategoryScanJson {
                 "sliceCount", "templates", "blocks", "slices");
         var allowed = new java.util.HashSet<>(keys);
         allowed.add("canvasSize");
+        allowed.add("facilities");
         allowed.add("markerAnchors");
         allowed.add("attachmentSlots");
         allowed.add("unassignedStations");
         var scan = CategoryOptionsJson.object(value, allowed);
         for (String key : keys) if (!present(scan.get(key))) fail();
+        if (present(scan.get("facilities"))) {
+            for (var entry : array(scan, "facilities", 4096)) {
+                var facility = required(entry, Set.of("position", "blockIds", "required"));
+                CategoryOptionsJson.position(facility.get("position"), false);
+                CategoryOptionsJson.primitive(facility.get("required"), "boolean");
+                var ids = array(facility, "blockIds", 4096);
+                if (ids.isEmpty()) fail();
+                for (var id : ids) {
+                    if (!present(id)) fail();
+                    CategoryOptionsJson.primitive(id, "string");
+                }
+            }
+        }
         if (present(scan.get("unassignedStations"))) {
             for (var entry : array(scan, "unassignedStations", CategoryScanDefinition.MAX_VOLUME)) {
                 var station = required(entry, Set.of("standingId", "position"));

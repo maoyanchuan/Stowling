@@ -20,7 +20,14 @@ public final class CategoryScanJson {
         allowed.add("markerAnchors");
         allowed.add("attachmentSlots");
         allowed.add("unassignedStations");
+        allowed.add("refreshMarkersWithTemplate");
+        allowed.add("preserveStationsOnRescan");
         var scan = CategoryOptionsJson.object(value, allowed);
+        for (String flag : Set.of("refreshMarkersWithTemplate", "preserveStationsOnRescan")) {
+            CategoryOptionsJson.primitive(scan.get(flag), "boolean");
+            // Gson record adapters accept missing primitive components but reject explicit null.
+            if (scan.has(flag) && scan.get(flag).isJsonNull()) scan.remove(flag);
+        }
         for (String key : keys) if (!present(scan.get(key))) fail();
         if (present(scan.get("facilities"))) {
             for (var entry : array(scan, "facilities", 4096)) {
@@ -37,8 +44,10 @@ public final class CategoryScanJson {
         }
         if (present(scan.get("unassignedStations"))) {
             for (var entry : array(scan, "unassignedStations", CategoryScanDefinition.MAX_VOLUME)) {
-                var station = required(entry, Set.of("standingId", "position"));
-                text(station, "standingId");
+                var station = CategoryOptionsJson.object(entry, Set.of("standingId", "position"));
+                if (!present(station.get("position"))) fail();
+                // A station released from an older standing plan can have a position but no ID.
+                CategoryOptionsJson.primitive(station.get("standingId"), "string");
                 CategoryOptionsJson.position(station.get("position"), false);
             }
         }

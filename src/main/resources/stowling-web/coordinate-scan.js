@@ -32,7 +32,15 @@
         const status = root.querySelector("#category-scan-status");
         const start = root.querySelector("#category-scan-start");
         const apply = root.querySelector("#category-scan-apply");
+        const refreshBtn = root.querySelector("#category-scan-refresh");
         const discard = root.querySelector("#category-scan-discard");
+        const experiments = root.querySelector("#coordinate-experiments");
+        const experimentsToggle = root.querySelector("#coordinate-experiments-toggle");
+        const experimentsPanel = root.querySelector("#coordinate-experiments-panel");
+        const experimentsSummary = root.querySelector("#coordinate-experiments-summary");
+        const refreshMarkersToggle = root.querySelector("#category-scan-refresh-markers");
+        const preserveStationsToggle = root.querySelector("#category-scan-preserve-stations");
+        const experimentStatus = document.querySelector("#coordinate-experiment-status");
         const toggle = root.querySelector("#category-generated-toggle");
         const details = root.querySelector("#category-details");
         const configuration = root.querySelector("#category-configuration");
@@ -76,6 +84,10 @@
         let lastConfirmEmpty = false;
         let scanOrigins = new Map();
         let showBlocksOverlay = false;
+        let experimentsExpanded = false;
+        let pendingRefreshSave = false;
+        let lastRefreshSummary = null;
+        let lastStationPreservation = null;
         const overlayToggle = root.querySelector(".classic-show-overlay");
         const inspectorCoord = root.querySelector(".inspector-coord");
         const inspectorBlock = root.querySelector(".inspector-block");
@@ -311,7 +323,9 @@
             }
             const displayMaps = effectiveDisplayMaps();
             const scanCopy = {...copy(draft), blocks: [...blocks.values()], canvasSize: size,
-                markerAnchors: displayMaps.markerAnchors};
+                markerAnchors: displayMaps.markerAnchors,
+                refreshMarkersWithTemplate: Boolean(draft.refreshMarkersWithTemplate),
+                preserveStationsOnRescan: Boolean(draft.preserveStationsOnRescan)};
             if (draft.attachmentSlots) scanCopy.attachmentSlots = displayMaps.attachmentSlots;
             const value = {kind: "category-zone", name: "扫描母版", setupMode: "scan",
                 scan: scanCopy,
@@ -320,6 +334,74 @@
             const payload = Model.payload(value);
             return {area: payload.overallArea, scan: payload.scan,
                 categoryOptions: payload.categoryOptions};
+        }
+
+        /** @returns {object} */
+        function previousScanPayload() {
+            try {
+                return scanPayload().scan;
+            } catch (_) {
+                syncGroups();
+                const fallback = copy(draft);
+                fallback.templates = (fallback.templates || []).map(template => {
+                    const current = groups.find(group => group.id === template.id);
+                    return current
+                        ? {...template, standingPlan: copy(current.standingPlan || template.standingPlan)}
+                        : template;
+                });
+                fallback.refreshMarkersWithTemplate = Boolean(draft.refreshMarkersWithTemplate);
+                fallback.preserveStationsOnRescan = Boolean(draft.preserveStationsOnRescan);
+                return fallback;
+            }
+        }
+
+        /** @returns {boolean} */
+        function debugModeEnabled() {
+            return Boolean(window.StowlingTaskDebugMode?.enabled?.()
+                ?? document.querySelector("#task-debug-mode")?.checked);
+        }
+
+        /** @param {boolean} [animate] @returns {void} */
+        function updateExperiments(animate = true) {
+            const hasScanExperiments = active && mode.value === "scan" && Boolean(draft);
+            const showMenu = hasScanExperiments && debugModeEnabled();
+            const refreshOn = Boolean(draft?.refreshMarkersWithTemplate);
+            const preserveOn = Boolean(draft?.preserveStationsOnRescan);
+            const enabledCount = Number(refreshOn) + Number(preserveOn);
+            if (experiments) {
+                experiments.hidden = !showMenu;
+                experiments.inert = !showMenu;
+            }
+            if (experimentsToggle && experimentsPanel) {
+                const panelOpen = showMenu && experimentsExpanded;
+                experimentsToggle.setAttribute("aria-expanded", String(panelOpen));
+                experimentsToggle.setAttribute("aria-label",
+                    `${panelOpen ? "收起" : "展开"}实验性设置`);
+                helpers.reveal(experimentsPanel, panelOpen, animate);
+            }
+            if (refreshMarkersToggle) {
+                refreshMarkersToggle.checked = refreshOn;
+                refreshMarkersToggle.disabled = !showMenu || pending;
+            }
+            if (preserveStationsToggle) {
+                preserveStationsToggle.checked = preserveOn;
+                preserveStationsToggle.disabled = !showMenu || pending;
+            }
+            if (experimentsSummary) {
+                experimentsSummary.textContent = enabledCount ? `已启用 ${enabledCount} 项` : "未启用";
+            }
+            if (experimentStatus) {
+                const activeLabels = [];
+                if (refreshOn) {
+                    activeLabels.push("scan-refresh-markers-with-template（按当前母版刷新展示物）");
+                }
+                if (preserveOn) {
+                    activeLabels.push("scan-preserve-stations-on-rescan（重新扫描时保留站位）");
+                }
+                experimentStatus.hidden = !hasScanExperiments || !activeLabels.length;
+                experimentStatus.textContent = activeLabels.length
+                    ? `已启用 · ${activeLabels.join("；")}` : "";
+            }
         }
 
         /** @returns {boolean} */
@@ -449,6 +531,13 @@
                 !group.markerRegion || !group.storageRegion);
             apply.textContent = applied ? "已应用当前母版" : "确认母版并应用";
             if (applied) apply.disabled = true;
+            if (refreshBtn) {
+                const canRefresh = scanning && Boolean(draft?.refreshMarkersWithTemplate)
+                    && applied && valid;
+                refreshBtn.hidden = !canRefresh;
+                refreshBtn.disabled = pending || !canRefresh || groups.some(group =>
+                    !group.markerRegion || !group.storageRegion);
+            }
             root.querySelector(".category-scan-actions").hidden = !scanning || !draft;
             discard.disabled = pending;
             panel.setAttribute("aria-busy", String(pending));
@@ -556,18 +645,44 @@
                 const skippedGroups = (draft?.slices || []).reduce(
                     (sum, slice) => sum + (slice.skippedTemplateIds?.length || 0), 0
                 );
-                status.textContent = !currentRegion() ? "请填写总选区的 6 个整数坐标。"
-                    : draft && !valid ? "总选区已改变，旧扫描已过期，请重新扫描。"
-                        : !draft ? "填写总选区后开始扫描。需保持游戏世界与完整选区已加载。"
-                            : applied ? (skippedGroups > 0
-                                ? `已应用：${good} / ${draft.sliceCount} 片有效`
-                                    + `（已跳过 ${skippedGroups} 个空展示位）。可保存。`
-                                : `已应用：${good} / ${draft.sliceCount} 片有效。异常片留空，可保存。`)
-                                : "母版待确认。摆放方块校正几何，在绑定区域和站位中校正范围与脚下方块；"
-                                    + "确认时重新读取每片现场标记。";
+                if (!currentRegion()) {
+                    status.textContent = "请填写总选区的 6 个整数坐标。";
+                } else if (draft && !valid) {
+                    status.textContent = "总选区已改变，旧扫描已过期，请重新扫描。";
+                } else if (!draft) {
+                    status.textContent = "填写总选区后开始扫描。需保持游戏世界与完整选区已加载。";
+                } else if (applied && lastRefreshSummary) {
+                    const s = lastRefreshSummary;
+                    const parts = [];
+                    if (s.recoveredGroups > 0) parts.push(`恢复 ${s.recoveredGroups} 组`);
+                    if (s.updatedDisplayBlocks > 0) parts.push(`更新 ${s.updatedDisplayBlocks} 个展示方块`);
+                    if (s.skippedGroups > 0) parts.push(`跳过 ${s.skippedGroups} 个空展示位`);
+                    const suffix = parts.length ? `（${parts.join("，")}）` : "";
+                    status.textContent = `已按当前母版刷新：${s.validSlices} / ${s.totalSlices} 片有效${suffix}。请点击保存坐标。`;
+                } else if (applied) {
+                    status.textContent = skippedGroups > 0
+                        ? `已应用：${good} / ${draft.sliceCount} 片有效`
+                            + `（已跳过 ${skippedGroups} 个空展示位）。可保存。`
+                        : `已应用：${good} / ${draft.sliceCount} 片有效。异常片留空，可保存。`;
+                } else if (lastStationPreservation) {
+                    const p = lastStationPreservation;
+                    if (p.skippedReason) {
+                        status.textContent = `重新扫描完成：${p.skippedReason}。请确认母版并应用。`;
+                    } else {
+                        const extra = p.unassignedStations > 0
+                            ? `，另有 ${p.unassignedStations} 个站位转入未关联站位（请在「站位」中重新勾选）`
+                            : "";
+                        status.textContent = `重新扫描完成：已保留 ${p.matchedGroups} 个绑定组的站位`
+                            + `（${p.preservedStations} 个站位点）${extra}。请确认母版并应用。`;
+                    }
+                } else {
+                    status.textContent = "母版待确认。摆放方块校正几何，在绑定区域和站位中校正范围与脚下方块；"
+                        + "确认时重新读取每片现场标记。";
+                }
             }
             const blocked = saveBlockReason();
             helpers.setSaveEnabled(canSave(), blocked.reason, blocked.tone);
+            updateExperiments(animate);
         }
 
         /** @returns {void} */
@@ -576,6 +691,9 @@
             applied = false;
             lastConfirmEmpty = false;
             appliedFingerprint = "";
+            pendingRefreshSave = false;
+            lastRefreshSummary = null;
+            lastStationPreservation = null;
             if (draft) draft.slices = [];
             helpers.changed();
             update(false);
@@ -668,13 +786,19 @@
             writeGroups();
         }
 
-        /** @param {boolean} confirming @returns {Promise<void>} */
-        async function requestScan(confirming) {
+        /** @param {"preview"|"confirm"|"refresh"} action @returns {Promise<void>} */
+        async function requestScan(action) {
             if (pending || !currentRegion()) return;
+            const confirming = action === "confirm" || action === "refresh";
+            const refreshing = action === "refresh";
+            if (refreshing && !draft?.refreshMarkersWithTemplate) return;
             let request;
             try {
-                if (confirming) request = scanPayload();
-                else {
+                if (refreshing) {
+                    request = {...scanPayload(), refreshMarkers: true};
+                } else if (confirming) {
+                    request = scanPayload();
+                } else {
                     const value = currentRegion();
                     request = {area: {firstX: value.first.x, firstY: value.first.y,
                         firstZ: value.first.z, secondX: value.second.x,
@@ -682,6 +806,9 @@
                     categoryOptions: {...helpers.readOptions(), recognitionMode: "marker"}};
                     delete request.categoryOptions.expansionDirection;
                     delete request.categoryOptions.expansionStep;
+                    if (draft?.preserveStationsOnRescan) {
+                        request.previousScan = previousScanPayload();
+                    }
                 }
             } catch (error) { status.textContent = error.message; return; }
             const key = regionKey(currentRegion());
@@ -689,7 +816,8 @@
             let failure = "";
             pending = true;
             lastConfirmEmpty = false;
-            status.textContent = confirming ? "正在按最终母版逐片核对…" : "正在读取游戏选区…";
+            status.textContent = refreshing ? "正在按当前母版刷新现场展示物…"
+                : confirming ? "正在按最终母版逐片核对…" : "正在读取游戏选区…";
             update(false);
             try {
                 const result = await window.Stowling.request("/v1/category-zones/scan", {
@@ -716,6 +844,9 @@
                 applied = confirming && result.bindings.length > 0;
                 lastConfirmEmpty = confirming && result.bindings.length === 0;
                 appliedFingerprint = applied ? verificationFingerprint() : "";
+                pendingRefreshSave = refreshing && applied;
+                lastRefreshSummary = refreshing ? (result.refreshSummary || null) : null;
+                lastStationPreservation = !confirming ? (result.stationPreservation || null) : null;
                 if (applied) appliedSnapshot = {scan: copy(draft),
                     bindings: copy(groups), options: copy(nextOptions)};
                 helpers.changed();
@@ -752,6 +883,10 @@
             appliedFingerprint = "";
             placedForScan = null;
             scanOrigins = new Map();
+            experimentsExpanded = false;
+            pendingRefreshSave = false;
+            lastRefreshSummary = null;
+            lastStationPreservation = null;
             inspectCell(null);
             if (active && value.scan) {
                 acceptScan(value.scan);
@@ -775,12 +910,47 @@
             if (scan) {
                 scan = scanPayload().scan;
             }
-            return {setupMode: "scan", scan, scanApplied: canSave()};
+            const result = {setupMode: "scan", scan, scanApplied: canSave()};
+            if (pendingRefreshSave && scan?.refreshMarkersWithTemplate) {
+                result.reverifyScanOnSave = true;
+            }
+            return result;
         }
 
-        start.addEventListener("click", () => requestScan(false));
-        apply.addEventListener("click", () => requestScan(true));
+        start.addEventListener("click", () => requestScan("preview"));
+        apply.addEventListener("click", () => requestScan("confirm"));
+        refreshBtn?.addEventListener("click", () => requestScan("refresh"));
+        experimentsToggle?.addEventListener("click", () => {
+            if (!debugModeEnabled()) return;
+            experimentsExpanded = !experimentsExpanded;
+            updateExperiments(true);
+        });
+        refreshMarkersToggle?.addEventListener("change", () => {
+            if (!draft) return;
+            draft.refreshMarkersWithTemplate = refreshMarkersToggle.checked;
+            if (!draft.refreshMarkersWithTemplate) {
+                pendingRefreshSave = false;
+                lastRefreshSummary = null;
+            }
+            helpers.changed();
+            update(false);
+        });
+        preserveStationsToggle?.addEventListener("change", () => {
+            if (!draft) return;
+            draft.preserveStationsOnRescan = preserveStationsToggle.checked;
+            if (!draft.preserveStationsOnRescan) {
+                lastStationPreservation = null;
+            }
+            helpers.changed();
+            update(false);
+        });
+        document.addEventListener("stowling:task-debug-mode-changed", () => {
+            updateExperiments(false);
+        });
         discard.addEventListener("click", () => {
+            pendingRefreshSave = false;
+            lastRefreshSummary = null;
+            lastStationPreservation = null;
             const restore = {...copy(baseline), ...(appliedSnapshot ? {
                 scan: copy(appliedSnapshot.scan), bindings: copy(appliedSnapshot.bindings),
                 categoryOptions: copy(appliedSnapshot.options), setupMode: "scan", scanApplied: true

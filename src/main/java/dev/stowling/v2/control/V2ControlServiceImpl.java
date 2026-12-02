@@ -93,12 +93,19 @@ public final class V2ControlServiceImpl implements V2ControlService {
     public dev.stowling.v2.scan.CategoryScanResult scanCategoryZone(AreaBounds area,
             dev.stowling.v2.scan.CategoryScanDefinition scan,
             dev.stowling.v2.model.CategoryZoneOptions options) {
-        return performCategoryScan(area, scan, options, scan == null ? "PREVIEW" : "CONFIRM");
+        return scanCategoryZone(new CategoryScanRequest(area, scan, options, false, null));
     }
 
-    private dev.stowling.v2.scan.CategoryScanResult performCategoryScan(AreaBounds area,
-            dev.stowling.v2.scan.CategoryScanDefinition scan,
-            dev.stowling.v2.model.CategoryZoneOptions options, String operation) {
+    @Override
+    public dev.stowling.v2.scan.CategoryScanResult scanCategoryZone(CategoryScanRequest request) {
+        return performCategoryScan(request, request.scan() == null ? "PREVIEW" : "CONFIRM");
+    }
+
+    private dev.stowling.v2.scan.CategoryScanResult performCategoryScan(CategoryScanRequest request,
+            String operation) {
+        var area = request.area();
+        var scan = request.scan();
+        var options = request.categoryOptions();
         var capture = scanDiagnostics.begin(operation, area, scan, options, scanVersions);
         dev.stowling.v2.scan.CategoryScanResult result = null;
         RuntimeException failure = null;
@@ -107,12 +114,18 @@ public final class V2ControlServiceImpl implements V2ControlService {
             if (categoryScanner == null) throw new V2ValidationException("当前未连接游戏扫描服务");
             var world = categoryScanner.apply(area);
             capture.observe(world);
-            result = scan == null
-                    ? dev.stowling.v2.scan.CategoryScanEngine.preview(world, options, capture::stage)
-                    : dev.stowling.v2.scan.CategoryScanEngine.evaluate(world, scan, options,
-                            capture::stage);
+            if (scan == null) {
+                result = dev.stowling.v2.scan.CategoryScanEngine.preview(world, options, capture::stage);
+                if (request.previousScan() != null) {
+                    result = dev.stowling.v2.scan.CategoryRescan.fromPrevious(result, request.previousScan());
+                }
+            } else if (scan.refreshMarkersWithTemplate() && Boolean.TRUE.equals(request.refreshMarkers())) {
+                result = dev.stowling.v2.scan.CategoryScanEngine.refresh(world, scan, options, capture::stage);
+            } else {
+                result = dev.stowling.v2.scan.CategoryScanEngine.evaluate(world, scan, options, capture::stage);
+            }
             result = new dev.stowling.v2.scan.CategoryScanResult(result.scan(), result.bindings(),
-                    capture.id(), result.detectedSupportBlockIds());
+                    capture.id(), result.detectedSupportBlockIds(), result.refreshSummary(), result.stationPreservation());
             return result;
         } catch (RuntimeException exception) {
             failure = exception;
@@ -657,7 +670,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.categoryOptions(),
                 request.overallArea(),
                 request.scan(),
-                null
+                null, false
         ));
         return categoryZoneResponse(saveSpatialConfig(
                 current.revision(),
@@ -694,7 +707,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.categoryOptions(),
                 request.overallArea(),
                 request.scan(),
-                existing
+                existing, Boolean.TRUE.equals(request.reverifyScanOnSave())
         );
         List<CategoryZoneDefinition> zones = current.config()
                 .categoryZones()
@@ -2098,7 +2111,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
             dev.stowling.v2.model.CategoryZoneOptions requestedOptions,
             dev.stowling.v2.model.AreaBounds requestedArea,
             dev.stowling.v2.scan.CategoryScanDefinition requestedScan,
-            CategoryZoneDefinition existing
+            CategoryZoneDefinition existing, boolean reverifyScanOnSave
     ) {
         var options = requestedOptions != null ? requestedOptions
                 : existing == null ? null : existing.categoryOptions();
@@ -2118,7 +2131,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
             var templates = bindings(requestedBindings, priorTemplates, options);
             dev.stowling.v2.scan.CategoryScanResult result;
             try {
-                result = existing == null ? null
+                result = existing == null || reverifyScanOnSave && requestedScan.refreshMarkersWithTemplate() ? null
                         : dev.stowling.v2.scan.CategoryScanEngine.reuseVerifiedSlices(
                                 existing.scan(), existing.categoryOptions(),
                                 requestedScan, templates, options);
@@ -2126,8 +2139,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 throw new V2ValidationException(exception.getMessage(), exception);
             }
             if (result == null) {
-                result = performCategoryScan(overallArea, requestedScan.withTemplates(templates),
-                        options, "SAVE");
+                result = performCategoryScan(new CategoryScanRequest(overallArea,
+                        requestedScan.withTemplates(templates), options, reverifyScanOnSave, null), "SAVE");
             }
             if (result.bindings().isEmpty()) {
                 throw new V2ValidationException("所有片均未通过核对，请校正母版后重新确认");

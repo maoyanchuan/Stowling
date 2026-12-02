@@ -265,6 +265,119 @@ class V2ControlServerTest {
     }
 
     @Test
+    void scanExperimentsUseResourceFlagsAndOnlyExplicitRefreshSavesReverify() throws Exception {
+        var file = directory.resolve("refresh-scan.json");
+        var store = new ConfigStore(file);
+        store.loadOrReset();
+        var baseWorld = dev.stowling.v2.scan.CategoryScanEngineTest.displayedChestWorld();
+        var observed = new java.util.concurrent.atomic.AtomicReference<>(
+                dev.stowling.v2.scan.CategoryScanEngineTest.world(2, -1));
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of)
+                .withCategoryScanner(area -> {
+                    reads.incrementAndGet();
+                    return area.equals(baseWorld.area()) ? baseWorld : observed.get();
+                });
+        var request = new JsonObject();
+        request.add("area", V2Json.gson().toJsonTree(observed.get().area()));
+        request.add("categoryOptions", V2Json.gson().toJsonTree(dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS));
+        String zones = "/v1/category-zones";
+        String endpoint = zones + "/scan";
+        try (var fixture = new Fixture(service)) {
+            var initial = object(fixture.send(endpoint, "POST", request.toString())).getAsJsonObject("scan");
+            initial.remove("refreshMarkersWithTemplate");
+            initial.add("preserveStationsOnRescan", com.google.gson.JsonNull.INSTANCE);
+            request.add("previousScan", initial);
+            request.addProperty("refreshMarkers", true);
+            var preview = object(fixture.send(endpoint, "POST", request.toString()));
+            assertTrue(preview.get("stationPreservation").isJsonNull());
+            assertFalse(preview.getAsJsonObject("scan").get("preserveStationsOnRescan").getAsBoolean());
+            request.add("scan", initial);
+            int before = reads.get();
+            assertEquals(400, fixture.send(endpoint, "POST", request.toString()).statusCode());
+            assertEquals(before, reads.get());
+            request.remove("previousScan");
+            var baseline = object(fixture.send(endpoint, "POST", request.toString()));
+            assertTrue(baseline.get("refreshSummary").isJsonNull());
+            assertFalse(baseline.getAsJsonObject("scan").get("refreshMarkersWithTemplate").getAsBoolean());
+
+            var baseRequest = new JsonObject();
+            baseRequest.add("area", V2Json.gson().toJsonTree(baseWorld.area()));
+            baseRequest.add("categoryOptions", request.get("categoryOptions"));
+            var basePreview = fixture.send(endpoint, "POST", baseRequest.toString());
+            assertEquals(200, basePreview.statusCode(), basePreview.body());
+            var baseScan = object(basePreview).getAsJsonObject("scan");
+            var baseBody = new JsonObject();
+            baseBody.add("overallArea", baseRequest.get("area"));
+            baseBody.add("categoryOptions", baseRequest.get("categoryOptions"));
+            baseBody.add("bindings", scanBindings(baseScan.getAsJsonArray("templates")));
+            baseBody.add("scan", baseScan);
+            baseBody.addProperty("name", "Baseline");
+            var baseCreated = fixture.send(zones, "POST", baseBody.toString());
+            assertEquals(201, baseCreated.statusCode(), baseCreated.body());
+            var baseZone = object(baseCreated).getAsJsonArray("categoryZones").get(0).getAsJsonObject();
+            var body = new JsonObject();
+            body.add("overallArea", request.get("area"));
+            body.add("categoryOptions", request.get("categoryOptions"));
+            body.add("bindings", scanBindings(initial.getAsJsonArray("templates")));
+            body.add("scan", initial);
+            body.addProperty("name", "Refresh");
+            initial.addProperty("refreshMarkersWithTemplate", true);
+            initial.addProperty("preserveStationsOnRescan", true);
+            var created = fixture.send(zones, "POST", body.toString());
+            assertEquals(201, created.statusCode(), created.body());
+            var zone = object(created).getAsJsonArray("categoryZones").get(1).getAsJsonObject();
+            var savedScan = zone.getAsJsonObject("scan");
+            observed.set(dev.stowling.v2.scan.CategoryScanEngineTest.world(-1, -1));
+            request.add("scan", savedScan);
+            var refreshed = object(fixture.send(endpoint, "POST", request.toString()));
+            assertEquals(10, refreshed.getAsJsonArray("bindings").size());
+            assertEquals(1, refreshed.getAsJsonObject("refreshSummary").get("recoveredGroups").getAsInt());
+            assertTrue(refreshed.get("stationPreservation").isJsonNull());
+
+            var rescan = request.deepCopy();
+            rescan.add("previousScan", rescan.remove("scan"));
+            var group = rescan.getAsJsonObject("previousScan").getAsJsonArray("templates").get(0).getAsJsonObject();
+            group.add("standingPlan", JsonParser.parseString("""
+                    {"enabled":true,"points":[{"position":{"x":0,"y":64,"z":3},"standingId":"shared"}]}
+                    """));
+            var retained = object(fixture.send(endpoint, "POST", rescan.toString()));
+            assertEquals(1, retained.getAsJsonObject("stationPreservation").get("matchedGroups").getAsInt());
+            assertEquals(1, retained.getAsJsonObject("stationPreservation").get("preservedStations").getAsInt());
+            assertTrue(retained.getAsJsonObject("scan").get("refreshMarkersWithTemplate").getAsBoolean());
+            assertTrue(retained.get("refreshSummary").isJsonNull());
+
+            body.add("revision", object(created).get("revision"));
+            body.add("scan", refreshed.get("scan"));
+            body.addProperty("reverifyScanOnSave", false);
+            before = reads.get();
+            String url = zones + "/" + zone.get("id").getAsString();
+            var ordinary = fixture.send(url, "PUT", body.toString());
+            assertEquals(200, ordinary.statusCode(), ordinary.body());
+            assertEquals(before, reads.get());
+            assertEquals(9, new ConfigStore(file).read().config().categoryZones().get(1).bindings().size());
+
+            body.add("revision", object(ordinary).get("revision"));
+            body.addProperty("reverifyScanOnSave", true);
+            var verified = fixture.send(url, "PUT", body.toString());
+            assertEquals(200, verified.statusCode(), verified.body());
+            assertEquals(before + 1, reads.get());
+            var reopened = new ConfigStore(file).read().config().categoryZones().get(1);
+            assertEquals(10, reopened.bindings().size());
+            assertTrue(reopened.scan().refreshMarkersWithTemplate());
+            assertTrue(reopened.scan().preserveStationsOnRescan());
+            assertTrue(reopened.scan().slices().get(2).reason().isEmpty());
+            baseBody.add("revision", object(verified).get("revision"));
+            baseBody.add("scan", baseZone.get("scan"));
+            baseBody.addProperty("reverifyScanOnSave", true);
+            var disabled = fixture.send(zones + "/" + baseZone.get("id").getAsString(), "PUT", baseBody.toString());
+            assertEquals(200, disabled.statusCode(), disabled.body());
+            assertEquals(before + 1, reads.get());
+            assertEquals(10, new ConfigStore(file).read().config().categoryZones().getFirst().bindings().size());
+        }
+    }
+
+    @Test
     void scanPreviewConfirmSaveReloadAndTaskReadShareSlotRules() throws Exception {
         var file = directory.resolve("role-zone.json");
         var store = new ConfigStore(file);

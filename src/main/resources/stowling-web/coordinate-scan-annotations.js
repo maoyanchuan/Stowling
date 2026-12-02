@@ -416,7 +416,8 @@
                         g.standingPlan ??= {points: []};
                         g.standingPlan.enabled = true;
                         if (!g.standingPlan.points.some(p => pointKey(p) === stationKey)) {
-                            g.standingPlan.points.push({standingId: chosen.point.standingId,
+                            g.standingPlan.points.push({
+                                standingId: chosen.point.standingId || crypto.randomUUID(),
                                 position: {...chosen.point.position}, subregionsEnabled: false});
                         }
                     }
@@ -457,7 +458,8 @@
                         if (check.checked) {
                             g.standingPlan ??= {points: []};
                             g.standingPlan.enabled = true;
-                            g.standingPlan.points.push({standingId: chosen.point.standingId,
+                            g.standingPlan.points.push({
+                                standingId: chosen.point.standingId || crypto.randomUUID(),
                                 position: {...chosen.point.position}, subregionsEnabled: false});
                         } else {
                             g.standingPlan.points = g.standingPlan.points.filter(p =>

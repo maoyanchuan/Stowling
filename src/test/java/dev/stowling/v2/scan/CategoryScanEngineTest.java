@@ -12,15 +12,146 @@ import dev.stowling.v2.category.CategoryMarker;
 import dev.stowling.v2.category.CategoryMarkerSource;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
+import dev.stowling.v2.model.CategoryPositionDraft;
+import dev.stowling.v2.model.CategoryStandingPlan;
+import dev.stowling.v2.model.CategoryStandingPoint;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CategoryZoneOptions;
 import dev.stowling.v2.model.CategoryZoneTiler;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 public class CategoryScanEngineTest {
+    @Test
+    void refreshingAReservedFrameCellRecoversSkippedGroupsAndUpdatesRuntimeItems() {
+        var layout = twoGroupScan();
+        var first = layout.templates().getFirst();
+        var main = new BlockPosition(0, 65, 0);
+        var slot = main.offset(0, 1, 0);
+        var frame = new CategoryScanBlock(slot, "minecraft:item_frame", "checker", "up", null, 0, false, main);
+        var storage = layout.blocks().stream().map(b -> physical(b.position(), "minecraft:chest")).toList();
+        var templateBlocks = new ArrayList<>(storage);
+        templateBlocks.add(frame);
+        var scan = new CategoryScanDefinition(layout.area(), layout.dimension(), "X", 1, 0, 4,
+                layout.templates(), templateBlocks, List.of(), new CategoryScanDefinition.CanvasSize(4, 4),
+                Map.of(first.id(), List.of(main)), Map.of(first.id(), slot), List.of(), List.of(), true, false);
+        var world = twoGroupWorld(layout);
+        var blocks = new ArrayList<CategoryScanBlock>();
+        for (int i = 0; i < 4; i++) {
+            for (var box : storage) blocks.add(box.shift("X", i));
+        }
+        blocks.add(frame);
+        var markers = new ArrayList<>(world.markers());
+        markers.removeIf(m -> m.position().equals(main));
+        var before = new CategoryScanSnapshot(scan.area(), scan.dimension(), blocks, markers, Map.of(),
+                List.of(new CategoryScanSnapshot.Frame(slot, main, "minecraft:stick")));
+        var previous = CategoryScanEngine.evaluate(before, scan, OPTIONS).scan();
+        assertEquals(List.of(first.id()), previous.slices().get(1).skippedTemplateIds());
+        assertFalse(previous.slices().get(2).reason().isEmpty());
+
+        blocks.remove(frame);
+        markers.removeIf(m -> m.position().equals(new BlockPosition(0, 65, 3)));
+        for (int i = 0; i < 3; i++) {
+            var p = slot.offset(i, 0, 0);
+            blocks.add(physical(p, "minecraft:emerald_block"));
+            markers.add(new CategoryMarker(p, "minecraft:emerald_block"));
+        }
+        markers.add(new CategoryMarker(new BlockPosition(2, 65, 3), "minecraft:iron_ingot"));
+        var after = new CategoryScanSnapshot(scan.area(), scan.dimension(), blocks, markers);
+        var refreshed = CategoryScanEngine.refresh(after, previous, OPTIONS, (stage, data) -> {});
+        assertEquals(new CategoryScanResult.RefreshSummary(4, 4, 3, 2, 1), refreshed.refreshSummary());
+        assertEquals(storage, CategoryScanEngine.storageBlocks(refreshed.scan()));
+        assertEquals("minecraft:emerald_block", refreshed.scan().blocks().getLast().blockId());
+        assertEquals(previous.markerAnchors(), refreshed.scan().markerAnchors());
+        assertEquals(previous.attachmentSlots(), refreshed.scan().attachmentSlots());
+        assertEquals(previous.canvasSize(), refreshed.scan().canvasSize());
+        assertEquals(CategoryScanEngine.savedBindings(refreshed.scan()), refreshed.bindings());
+        var resolved = categories(after, refreshed);
+        assertTrue(resolved.succeeded(), resolved.message());
+        assertEquals(6, resolved.categories().get("minecraft:emerald_block").size());
+        var emptyMother = new CategoryScanDefinition(scan.area(), scan.dimension(), scan.axis(), scan.step(),
+                scan.templateIndex(), scan.sliceCount(), scan.templates(), storage, previous.slices(),
+                scan.canvasSize(), scan.markerAnchors(), scan.attachmentSlots(), List.of(), List.of(), true, false);
+        var filled = CategoryScanEngine.refresh(after, emptyMother, OPTIONS, (stage, data) -> {});
+        assertEquals(refreshed, filled);
+    }
+
+    @Test
+    void rescanTranslatesUniqueStationsAndReleasesOnlyUnownedPointsInsideSelection() {
+        var layout = twoGroupScan();
+        var preview = CategoryScanEngine.evaluate(twoGroupWorld(layout), layout, OPTIONS);
+        var shared = new BlockPosition(1, 65, 2);
+        var loose = shared.offset(0, 0, 1);
+        var first = layout.templates().getFirst();
+        var second = layout.templates().getLast();
+        var box = first.storageArea().shift(1, 0, 0);
+        var reversed = new AreaBounds(box.maxX(), box.maxY(), box.maxZ(), box.minX(), box.minY(), box.minZ());
+        var marker = first.markerArea().shift(1, 0, 0);
+        var point = new CategoryStandingPoint(CategoryPositionDraft.of(shared), marker, reversed, true, true, "shared");
+        var plan = new CategoryStandingPlan(true, List.of(point));
+        var oldGroup = new CategoryBindingDefinition(UUID.randomUUID(), marker, reversed, first.ruleId(),
+                List.of(), List.of(), null, null, false, "", false, null, plan);
+        var otherMarker = second.markerArea().shift(1, 0, 0);
+        var moved = new CategoryBindingDefinition(UUID.randomUUID(), otherMarker, CategoryScanEngine.point(loose),
+                first.ruleId(), List.of(), List.of(), null, null, false, "", false, null,
+                new CategoryStandingPlan(false, List.of(point, new CategoryStandingPoint(CategoryPositionDraft.of(loose),
+                        null, null, false, false, "loose"))));
+        var looseStation = new CategoryScanDefinition.UnassignedStation("loose", loose);
+        var outside = new CategoryScanDefinition.UnassignedStation("outside", new BlockPosition(0, 65, 1));
+        var old = new CategoryScanDefinition(layout.area(), layout.dimension(), "X", 1, 1, 4,
+                List.of(oldGroup, moved), List.of(), List.of(), null, Map.of(), Map.of(),
+                List.of(looseStation, outside), List.of(), true, true);
+        var result = CategoryRescan.fromPrevious(preview, old);
+        assertEquals(new CategoryScanResult.StationPreservation(1, 1, 1, null), result.stationPreservation());
+        assertEquals(plan.shift(-1, 0), result.scan().templates().getFirst().standingPlan());
+        assertEquals(List.of(new CategoryScanDefinition.UnassignedStation("loose", loose.offset(-1, 0, 0))),
+                result.scan().unassignedStations());
+        assertEquals(CategoryScanEngine.savedBindings(result.scan()), result.bindings());
+        assertTrue(result.scan().refreshMarkersWithTemplate());
+        assertTrue(result.scan().preserveStationsOnRescan());
+
+        var shareSecond = new CategoryBindingDefinition(UUID.randomUUID(), otherMarker,
+                second.storageArea().shift(1, 0, 0), second.ruleId(), List.of(), List.of(), null, null,
+                false, "", false, null, new CategoryStandingPlan(false, List.of(new CategoryStandingPoint(
+                        point.position(), null, null, true, false, "shared"))));
+        var sharedResult = CategoryRescan.fromPrevious(preview, old.withTemplates(List.of(oldGroup, shareSecond)));
+        assertEquals(new CategoryScanResult.StationPreservation(2, 1, 1, null), sharedResult.stationPreservation());
+        assertFalse(sharedResult.scan().templates().getLast().standingPlan().enabled());
+
+        var duplicate = new CategoryBindingDefinition(UUID.randomUUID(), marker, reversed, first.ruleId(),
+                List.of(), List.of(), null, null, false, "", false, null, plan);
+        var collision = CategoryRescan.fromPrevious(preview, old.withTemplates(List.of(oldGroup, duplicate)));
+        assertEquals(new CategoryScanResult.StationPreservation(0, 0, 2, null), collision.stationPreservation());
+        var wider = new AreaBounds(1, 65, 0, 1, 66, 2);
+        var beyond = new CategoryStandingPoint(point.position(), wider, reversed, false, true, "shared");
+        var enlarged = new CategoryBindingDefinition(UUID.randomUUID(), wider, reversed, first.ruleId(),
+                List.of(), List.of(), null, null, false, "", false, null, new CategoryStandingPlan(true, List.of(beyond)));
+        assertEquals(0, CategoryRescan.fromPrevious(preview, old.withTemplates(List.of(enlarged)))
+                .stationPreservation().matchedGroups());
+    }
+
+    @Test
+    void rescanReportsChangedDimensionAxisOrStepWithoutTransferringStations() {
+        var base = twoGroupScan();
+        var preview = CategoryScanEngine.evaluate(twoGroupWorld(base), base, OPTIONS);
+        var cell = CategoryScanEngine.point(new BlockPosition(0, 64, 0));
+        var group = new CategoryBindingDefinition(UUID.randomUUID(), cell, cell, "DIRECT_BLOCK_ID");
+        for (int change = 0; change < 3; change++) {
+            int step = change == 2 ? 2 : 1;
+            var previous = new CategoryScanDefinition(base.area(), change == 0 ? "other" : base.dimension(),
+                    change == 1 ? "Z" : "X", step, 0, 4 / step, List.of(group), List.of(), List.of(), null,
+                    Map.of(), Map.of(), List.of(), List.of(), false, true);
+            var result = CategoryRescan.fromPrevious(preview, previous);
+            assertEquals(new CategoryScanResult.StationPreservation(0, 0, 0, "切片维度、轴向或步长已变化，未能自动保留旧站位"),
+                    result.stationPreservation());
+            assertEquals(preview.bindings(), result.bindings());
+            assertTrue(result.scan().preserveStationsOnRescan());
+        }
+    }
+
     @Test
     void unassignedStationSurvivesConfirmationAndSaveWithoutAGroupBinding() {
         var world = world(-1, -1);

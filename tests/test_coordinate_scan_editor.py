@@ -817,9 +817,9 @@ def test_merged_role_slot_preview_fills_detected_supports_and_round_trips_facili
     install_scan_service(page)
     save = page.locator('#coordinate-form button[type="submit"]')
 
-    assert page.locator("#coordinate-experiments").count() == 0
+    assert page.locator("#coordinate-experiments").is_hidden()
     assert page.locator("#category-scan-role-slot").count() == 0
-    assert page.locator("#coordinate-experiment-status").count() == 0
+    assert page.locator("#coordinate-experiment-status").is_hidden()
 
     page.evaluate("""() => {
         const previous = window.Stowling.request.bind(window.Stowling);
@@ -882,5 +882,187 @@ def test_merged_role_slot_preview_fills_detected_supports_and_round_trips_facili
     assert saved_scan["scan"]["facilities"] == [
         {"position": {"x": 1, "y": 64, "z": 0}, "blockIds": ["minecraft:hopper"], "required": True}
     ]
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is required")
+def test_scan_experiment_flags_round_trip_and_gate_reverify_on_save() -> None:
+    result = run_model(SCAN_SETUP + """
+        const baseline = model.resources(directory)[0];
+        baseline.reverifyScanOnSave = true;
+        const baselinePayload = model.payload(baseline);
+
+        const enabled = model.resources({categoryZones: [{...raw,
+            scan: {...scan, refreshMarkersWithTemplate: true, preserveStationsOnRescan: true}}]})[0];
+        enabled.reverifyScanOnSave = true;
+        const enabledPayload = model.payload(enabled);
+        const reloaded = model.resources({categoryZones: [{...raw, scan: enabledPayload.scan}]})[0];
+        const reloadedPayload = model.payload(reloaded);
+        process.stdout.write(JSON.stringify({baselinePayload, enabledPayload, reloadedPayload}));
+    """)
+    assert result["baselinePayload"]["scan"]["refreshMarkersWithTemplate"] is False
+    assert result["baselinePayload"]["scan"]["preserveStationsOnRescan"] is False
+    assert "reverifyScanOnSave" not in result["baselinePayload"]
+
+    assert result["enabledPayload"]["scan"]["refreshMarkersWithTemplate"] is True
+    assert result["enabledPayload"]["scan"]["preserveStationsOnRescan"] is True
+    assert result["enabledPayload"]["reverifyScanOnSave"] is True
+    assert result["reloadedPayload"]["scan"]["refreshMarkersWithTemplate"] is True
+    assert result["reloadedPayload"]["scan"]["preserveStationsOnRescan"] is True
+    assert "reverifyScanOnSave" not in result["reloadedPayload"]
+
+
+def test_scan_experimental_refresh_and_preserve_stations_ui_and_computed_styles(
+    editor_page: Any,
+) -> None:
+    page = editor_page
+    install_scan_service(page)
+    save = page.locator('#coordinate-form button[type="submit"]')
+
+    page.evaluate("""() => {
+        const previous = window.Stowling.request.bind(window.Stowling);
+        window.Stowling.request = async (path, request = {}) => {
+            if (path === '/v1/category-zones/scan') {
+                const body = JSON.parse(request.body);
+                const response = await previous(path, request);
+                if (body.refreshMarkers && body.scan?.refreshMarkersWithTemplate) {
+                    const updated = JSON.parse(JSON.stringify(body.scan));
+                    const display = updated.blocks.find(b => b.position.z === 3);
+                    if (display) display.blockId = 'minecraft:emerald_block';
+                    else updated.blocks.push({position: {x: 1, y: 64, z: 3},
+                        blockId: 'minecraft:emerald_block', kind: 'direct',
+                        facing: 'east', turns: 0, upper: false});
+                    return {
+                        ...response,
+                        scan: updated,
+                        refreshSummary: {
+                            validSlices: 10,
+                            totalSlices: 10,
+                            recoveredGroups: 2,
+                            skippedGroups: 0,
+                            updatedDisplayBlocks: 1
+                        }
+                    };
+                }
+                if (!body.scan && body.previousScan?.preserveStationsOnRescan) {
+                    const nextScan = JSON.parse(JSON.stringify(response.scan));
+                    nextScan.refreshMarkersWithTemplate = Boolean(body.previousScan.refreshMarkersWithTemplate);
+                    nextScan.preserveStationsOnRescan = Boolean(body.previousScan.preserveStationsOnRescan);
+                    nextScan.templates[0].standingPlan = JSON.parse(
+                        JSON.stringify(body.previousScan.templates[0].standingPlan)
+                    );
+                    nextScan.unassignedStations = [{
+                        standingId: 'unmatched-1',
+                        position: {x: 1, y: 64, z: 0}
+                    }];
+                    return {
+                        ...response,
+                        scan: nextScan,
+                        stationPreservation: {
+                            matchedGroups: 1,
+                            preservedStations: 1,
+                            unassignedStations: 1,
+                            skippedReason: null
+                        }
+                    };
+                }
+                return response;
+            }
+            return previous(path, request);
+        };
+    }""")
+
+    # Baseline: no scan experiments shown on point/manual, and hidden when debug mode is OFF
+    assert page.locator("#coordinate-experiments").is_hidden()
+    assert page.locator("#coordinate-experiment-status").is_hidden()
+
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    page.locator("#category-scan-apply").click()
+    assert page.locator("#category-scan-refresh").is_hidden()
+    assert page.locator("#coordinate-experiments").is_hidden()
+    assert page.locator("#coordinate-experiments").get_attribute("inert") is not None
+
+    # Turn ON coordinate Experimental Mode (top-right switch) and verify computed styles
+    debug_switch = page.locator("#task-debug-mode")
+    debug_box = debug_switch.bounding_box()
+    assert debug_box is not None
+    assert round(debug_box["width"]) == 42
+    assert round(debug_box["height"]) == 24
+
+    debug_switch.click()
+    experiments = page.locator("#coordinate-experiments")
+    assert experiments.is_visible()
+    assert experiments.get_attribute("inert") is None
+    toggle = page.locator("#coordinate-experiments-toggle")
+    assert toggle.get_attribute("aria-expanded") == "false"
+    assert page.locator("#coordinate-experiments-panel").is_hidden()
+
+    toggle.click()
+    assert toggle.get_attribute("aria-expanded") == "true"
+    assert page.locator("#coordinate-experiments-panel").is_visible()
+
+    # Check computed styles benchmark for coordinate panel
+    label_font = page.locator("#category-scan-refresh-markers-row .category-option-label").evaluate(
+        "el => getComputedStyle(el).fontSize"
+    )
+    badge_style = page.locator("#category-scan-refresh-markers-row .category-debug-badge").evaluate(
+        "el => ({size: getComputedStyle(el).fontSize, weight: getComputedStyle(el).fontWeight})"
+    )
+    switch_box = page.locator("#category-scan-refresh-markers").bounding_box()
+    assert label_font == "13px"
+    assert badge_style == {"size": "12px", "weight": "400"}
+    assert switch_box is not None
+    assert round(switch_box["width"]) == 56
+    assert round(switch_box["height"]) == 32
+
+    # Enable Scheme A (refreshMarkersWithTemplate) without invalidating applied state
+    page.locator("#category-scan-refresh-markers").click()
+    assert save.is_enabled()
+    assert page.locator("#category-scan-refresh").is_visible()
+    assert "scan-refresh-markers-with-template" in page.locator("#coordinate-experiment-status").inner_text()
+
+    # Turning OFF Experimental Mode hides submenu but keeps active status & switch state
+    debug_switch.click()
+    assert experiments.is_hidden()
+    assert experiments.get_attribute("inert") is not None
+    assert page.locator("#coordinate-experiment-status").is_visible()
+    assert page.locator("#category-scan-refresh").is_visible()
+
+    # Scheme A refresh sends refreshMarkers=true and updates inspector + status + reverifyScanOnSave
+    page.locator("#category-scan-refresh").click()
+    refresh_req = page.evaluate("window.__scanRequests.at(-1)")
+    assert refresh_req["refreshMarkers"] is True
+    assert refresh_req["scan"]["refreshMarkersWithTemplate"] is True
+    assert "恢复 2 组" in page.locator("#category-scan-status").inner_text()
+    assert "更新 1 个展示方块" in page.locator("#category-scan-status").inner_text()
+
+    page.locator("#coordinate-name").fill("实验刷新分类区")
+    save.click()
+    page.wait_for_function("window.__savedScan !== undefined")
+    saved_after_refresh = page.evaluate("window.__savedScan")
+    assert saved_after_refresh["reverifyScanOnSave"] is True
+    assert saved_after_refresh["scan"]["refreshMarkersWithTemplate"] is True
+
+    # Add a station, enable Scheme B (preserveStationsOnRescan), rescan and verify previousScan sent
+    board = page.locator("#category-scan-map")
+    board.get_by_role("button", name="站位", exact=True).click()
+    board.get_by_role("button", name="添加站位").click()
+    mark_cell(page, 2.5, 1.5)
+    board.get_by_role("button", name="全选").click()
+
+    debug_switch.click()
+    assert experiments.is_visible()
+    page.locator("#category-scan-preserve-stations").click()
+    page.locator("#category-scan-start").click()
+
+    rescan_req = page.evaluate("window.__scanRequests.at(-1)")
+    assert "scan" not in rescan_req
+    assert rescan_req["previousScan"]["preserveStationsOnRescan"] is True
+    assert len(rescan_req["previousScan"]["templates"][0]["standingPlan"]["points"]) == 1
+    assert "已保留 1 个绑定组的站位" in page.locator("#category-scan-status").inner_text()
+    assert "未关联站位" in page.locator("#category-scan-status").inner_text()
+    assert page.locator("#category-scan-preserve-stations").is_checked()
+    assert page.locator("#category-scan-refresh-markers").is_checked()
+
 
 

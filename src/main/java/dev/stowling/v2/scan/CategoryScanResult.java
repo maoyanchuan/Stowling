@@ -5,7 +5,19 @@ import java.util.List;
 
 public record CategoryScanResult(CategoryScanDefinition scan,
         List<CategoryBindingDefinition> bindings, java.util.UUID diagnosticId,
-        List<String> detectedSupportBlockIds) {
+        List<String> detectedSupportBlockIds, RefreshSummary refreshSummary,
+        StationPreservation stationPreservation) {
+    public record RefreshSummary(int validSlices, int totalSlices, int recoveredGroups,
+            int skippedGroups, int updatedDisplayBlocks) {}
+
+    public record StationPreservation(int matchedGroups, int preservedStations,
+            int unassignedStations, String skippedReason) {}
+
+    public CategoryScanResult(CategoryScanDefinition scan, List<CategoryBindingDefinition> bindings,
+            java.util.UUID diagnosticId, List<String> detectedSupportBlockIds) {
+        this(scan, bindings, diagnosticId, detectedSupportBlockIds, null, null);
+    }
+
     public CategoryScanResult(CategoryScanDefinition scan, List<CategoryBindingDefinition> bindings,
             java.util.UUID diagnosticId) {
         this(scan, bindings, diagnosticId, List.of());

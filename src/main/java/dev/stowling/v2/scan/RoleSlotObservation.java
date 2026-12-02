@@ -113,7 +113,16 @@ public final class RoleSlotObservation {
         if (anchors.size() == 1) {
             var main = CategoryScanEngine.shift(anchors.getFirst(), scan.axis(), delta);
             var neighbor = scan.attachmentSlots().get(group.id());
-            return items(main, neighbor == null ? null : CategoryScanEngine.shift(neighbor, scan.axis(), delta));
+            if (neighbor == null) return at(main);
+            var cell = CategoryScanEngine.shift(neighbor, scan.axis(), delta);
+            var block = blocks.get(cell);
+            // A plain block can replace the frame in its reserved cell without an attachment edge.
+            if (scan.refreshMarkersWithTemplate() && block != null && !block.container() && block.displaySupport() == null
+                    && frames.getOrDefault(cell, List.of()).isEmpty() && !blockSupports.containsKey(cell)
+                    && at(cell).stream().anyMatch(marker -> marker.source() == CategoryMarkerSource.PLACED_ITEM)) {
+                return at(cell);
+            }
+            return items(main, cell);
         }
         // A manually redrawn region no longer declares a fixed pair. Resolve its local links.
         var area = CategoryScanEngine.shift(group.markerArea(), scan.axis(), delta);

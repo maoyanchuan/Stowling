@@ -192,6 +192,8 @@
                             <div>
                                 <h2 id="editor-title">坐标编辑</h2>
                                 <p id="editor-subtitle">编辑当前坐标的基本信息</p>
+                                <span id="coordinate-experiment-status" class="category-experiment-status"
+                                      role="status" hidden></span>
                             </div>
                             <label class="coordinate-debug-mode" for="task-debug-mode">
                                 <span>实验性模式</span>
@@ -505,6 +507,7 @@
     </figure>
     <div class="actions category-scan-actions" hidden>
         <button id="category-scan-apply" type="button" class="primary">确认母版并应用</button>
+        <button id="category-scan-refresh" type="button" hidden>刷新展示物</button>
         <button id="category-scan-discard" type="button">放弃本次修改</button>
     </div>
     <ol id="category-scan-results" aria-label="逐片核对结果"></ol>
@@ -1081,6 +1084,61 @@
                                             </div>
                                             <div id="category-bindings"></div>
                                         </div>
+                                        <section id="coordinate-experiments" class="category-experiments"
+                                                 aria-label="实验性设置" hidden inert>
+                                            <button id="coordinate-experiments-toggle"
+                                                    class="category-group-trigger category-option-row"
+                                                    type="button" aria-expanded="false"
+                                                    aria-controls="coordinate-experiments-panel">
+                                                <span class="category-option-label">
+                                                    实验性设置
+                                                    <small id="coordinate-experiments-summary"
+                                                           aria-live="polite">未启用</small>
+                                                </span>
+                                                <svg aria-hidden="true" width="18" height="18"
+                                                     viewBox="0 0 24 24" fill="none"
+                                                     stroke="currentColor" stroke-width="1.8">
+                                                    <path d="m9 18 6-6-6-6"/>
+                                                </svg>
+                                            </button>
+                                            <div id="coordinate-experiments-panel"
+                                                 class="category-experiments-panel" hidden inert>
+                                                <div id="category-scan-refresh-markers-row"
+                                                     class="category-option-sub">
+                                                    <label class="category-option-label"
+                                                           for="category-scan-refresh-markers">
+                                                        <span class="category-debug-title">
+                                                            <span>按当前母版刷新展示物</span>
+                                                            <span class="category-debug-badge">实验性设置</span>
+                                                        </span>
+                                                        <small>实验性设置（scan-refresh-markers-with-template）；允许在已应用母版上直接重读现场展示方块与展示框，并在保存时重验有效绑定。</small>
+                                                    </label>
+                                                    <label class="category-option-switch"
+                                                           for="category-scan-refresh-markers">
+                                                        <input id="category-scan-refresh-markers"
+                                                               type="checkbox" role="switch"
+                                                               aria-label="按当前母版刷新展示物">
+                                                    </label>
+                                                </div>
+                                                <div id="category-scan-preserve-stations-row"
+                                                     class="category-option-sub">
+                                                    <label class="category-option-label"
+                                                           for="category-scan-preserve-stations">
+                                                        <span class="category-debug-title">
+                                                            <span>重新扫描时保留站位</span>
+                                                            <span class="category-debug-badge">实验性设置</span>
+                                                        </span>
+                                                        <small>实验性设置（scan-preserve-stations-on-rescan）；重新扫描时按归一化储存箱体坐标自动继承绑定站位，无法匹配的站位转入未关联站位。</small>
+                                                    </label>
+                                                    <label class="category-option-switch"
+                                                           for="category-scan-preserve-stations">
+                                                        <input id="category-scan-preserve-stations"
+                                                               type="checkbox" role="switch"
+                                                               aria-label="重新扫描时保留站位">
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </section>
                                     </div>
                                 </div>
                             </div>

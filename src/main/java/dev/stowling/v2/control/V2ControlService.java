@@ -109,6 +109,10 @@ public interface V2ControlService {
 
     CategoryZoneListResponse categoryZones();
 
+    default dev.stowling.v2.scan.CategoryScanResult scanCategoryZone(CategoryScanRequest request) {
+        return scanCategoryZone(request.area(), request.scan(), request.categoryOptions());
+    }
+
     default dev.stowling.v2.scan.CategoryScanResult scanCategoryZone(
             dev.stowling.v2.model.AreaBounds area,
             dev.stowling.v2.scan.CategoryScanDefinition scan,

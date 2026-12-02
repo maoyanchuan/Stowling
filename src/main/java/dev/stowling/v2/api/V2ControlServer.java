@@ -590,11 +590,13 @@ public final class V2ControlServer implements AutoCloseable {
         if ("/v1/category-zones/scan".equals(path)) {
             requireMethod(method, "POST");
             JsonObject json = object(body);
-            requireFieldsAny(json, Set.of("area", "scan", "categoryOptions"), Set.of("area"));
+            requireFieldsAny(json, Set.of("area", "scan", "categoryOptions", "refreshMarkers",
+                    "previousScan"), Set.of("area"));
             dev.stowling.v2.config.CategoryScanJson.area(json.get("area"));
-            sendJson(exchange, 200, service.scanCategoryZone(
+            sendJson(exchange, 200, service.scanCategoryZone(new dev.stowling.v2.control.CategoryScanRequest(
                     V2Json.gson().fromJson(json.get("area"), dev.stowling.v2.model.AreaBounds.class),
-                    categoryScan(json), categoryOptions(json)));
+                    categoryScan(json, "scan"), categoryOptions(json), optionalBoolean(json, "refreshMarkers"),
+                    categoryScan(json, "previousScan"))));
             return;
         }
         if ("/v1/category-zones".equals(path)) {
@@ -629,7 +631,7 @@ public final class V2ControlServer implements AutoCloseable {
                 requireFieldsAny(
                         json,
                         Set.of("revision", "name", "bindings", "expansion", "categoryOptions",
-                                "overallArea", "scan"),
+                                "overallArea", "scan", "reverifyScanOnSave"),
                         Set.of("revision", "name", "bindings")
                 );
                 sendJson(exchange, 200, service.updateCategoryZone(
@@ -641,7 +643,7 @@ public final class V2ControlServer implements AutoCloseable {
                                 categoryExpansion(json),
                                 categoryOptions(json),
                                 areaBounds(json, "overallArea"),
-                                categoryScan(json)
+                                categoryScan(json, "scan"), optionalBoolean(json, "reverifyScanOnSave")
                         )
                 ));
             } else if ("DELETE".equals(method)) {
@@ -1246,12 +1248,12 @@ public final class V2ControlServer implements AutoCloseable {
                 categoryExpansion(json),
                 categoryOptions(json),
                 areaBounds(json, "overallArea"),
-                categoryScan(json)
+                categoryScan(json, "scan")
         );
     }
 
-    private static dev.stowling.v2.scan.CategoryScanDefinition categoryScan(JsonObject json) {
-        JsonElement value = json.get("scan");
+    private static dev.stowling.v2.scan.CategoryScanDefinition categoryScan(JsonObject json, String field) {
+        JsonElement value = json.get(field);
         dev.stowling.v2.config.CategoryScanJson.validate(value);
         if (value == null || value.isJsonNull()) return null;
         try {

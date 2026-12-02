@@ -282,6 +282,58 @@ public final class CategoryScanEngine {
         return evaluate(world, requested, global, trace, List.of());
     }
 
+    public static CategoryScanResult refresh(CategoryScanSnapshot world, CategoryScanDefinition scan,
+            CategoryZoneOptions options, java.util.function.BiConsumer<String, Object> trace) {
+        var cells = new LinkedHashSet<BlockPosition>();
+        scan.markerAnchors().values().forEach(cells::addAll);
+        cells.addAll(scan.attachmentSlots().values());
+        var blocks = new LinkedHashMap<BlockPosition, CategoryScanBlock>();
+        for (var block : scan.blocks()) {
+            blocks.put(block.position(), block);
+            if (!block.container() && scan.templates().stream()
+                    .anyMatch(group -> group.markerArea().contains(block.position()))) {
+                cells.add(block.position());
+            }
+        }
+        var observed = new HashMap<BlockPosition, CategoryScanBlock>();
+        for (var block : motherBlocks(world, scan.mother())) observed.put(block.position(), block);
+        int updated = 0;
+        for (var cell : cells) {
+            if (scan.templates().stream().anyMatch(group -> group.storageArea().contains(cell))) continue;
+            var prior = blocks.get(cell);
+            var current = observed.get(cell);
+            if ((prior != null && prior.container()) || (current != null && current.container())) continue;
+            if (current == null) {
+                if (blocks.remove(cell) != null) updated++;
+            } else if (prior == null || !current.blockId().equals(prior.blockId())) {
+                blocks.put(cell, current);
+                updated++;
+            }
+        }
+        var refreshed = new CategoryScanDefinition(scan.area(), scan.dimension(), scan.axis(), scan.step(),
+                scan.templateIndex(), scan.sliceCount(), scan.templates(), List.copyOf(blocks.values()),
+                scan.slices(), scan.canvasSize(), scan.markerAnchors(), scan.attachmentSlots(),
+                scan.unassignedStations(), scan.facilities(), scan.refreshMarkersWithTemplate(),
+                scan.preserveStationsOnRescan());
+        var result = evaluate(world, refreshed, options, trace);
+        int valid = 0;
+        int recovered = 0;
+        int skipped = 0;
+        for (var slice : result.scan().slices()) {
+            if (!slice.reason().isEmpty()) continue;
+            valid++;
+            skipped += slice.skippedTemplateIds().size();
+            if (scan.slices().isEmpty()) continue;
+            var previous = scan.slices().get(slice.index());
+            recovered += previous.reason().isEmpty()
+                    ? (int) previous.skippedTemplateIds().stream()
+                            .filter(id -> !slice.skippedTemplateIds().contains(id)).count()
+                    : scan.templates().size() - slice.skippedTemplateIds().size();
+        }
+        return new CategoryScanResult(result.scan(), result.bindings(), null, List.of(),
+                new CategoryScanResult.RefreshSummary(valid, scan.sliceCount(), recovered, skipped, updated), null);
+    }
+
     private static CategoryScanResult evaluate(CategoryScanSnapshot world, CategoryScanDefinition requested,
             CategoryZoneOptions global, java.util.function.BiConsumer<String, Object> trace,
             List<String> detected) {
@@ -415,7 +467,7 @@ public final class CategoryScanEngine {
                 scan.axis(), scan.step(), scan.templateIndex(), scan.sliceCount(), scan.templates(),
                 scan.blocks(), slices, scan.canvasSize(), scan.markerAnchors(),
                 scan.attachmentSlots(), scan.unassignedStations(),
-                scan.facilities()), bindings);
+                scan.facilities(), scan.refreshMarkersWithTemplate(), scan.preserveStationsOnRescan()), bindings);
     }
 
     private static CategoryScanSlice verifyMarkers(List<CategoryZoneClassifier.Scan> scans,
@@ -578,7 +630,7 @@ public final class CategoryScanEngine {
                 previous.templateIndex(), previous.sliceCount(), templates, previous.blocks(),
                 previous.slices(), requested.canvasSize(), previous.markerAnchors(),
                 previous.attachmentSlots(), requested.unassignedStations(),
-                requested.facilities());
+                requested.facilities(), requested.refreshMarkersWithTemplate(), requested.preserveStationsOnRescan());
         return new CategoryScanResult(updatedScan, savedBindings(updatedScan));
     }
 

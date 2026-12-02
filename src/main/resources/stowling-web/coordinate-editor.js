@@ -2202,6 +2202,7 @@
         if (source.kind === "category-zone" && state.editorKind === "category-zone") {
             try {
                 const snapshot = scanEditor.snapshot();
+                delete snapshot.reverifyScanOnSave;
                 if (source.scan || snapshot.setupMode === "scan") {
                     Object.assign(copy, snapshot, {bindings: readCategoryBindings(),
                         categoryOptions: readCategoryOptions(),

@@ -401,6 +401,11 @@
             }
             result.scan.markerAnchors = anchors;
             if (value.scan.attachmentSlots) result.scan.attachmentSlots = slots;
+            result.scan.refreshMarkersWithTemplate = Boolean(value.scan.refreshMarkersWithTemplate);
+            result.scan.preserveStationsOnRescan = Boolean(value.scan.preserveStationsOnRescan);
+            if (value.reverifyScanOnSave && result.scan.refreshMarkersWithTemplate) {
+                result.reverifyScanOnSave = true;
+            }
         }
         return result;
     }

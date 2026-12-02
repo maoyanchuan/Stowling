@@ -15,7 +15,17 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
         int templateIndex, int sliceCount, List<CategoryBindingDefinition> templates,
         List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
         Map<UUID, List<BlockPosition>> markerAnchors, Map<UUID, BlockPosition> attachmentSlots,
-        List<UnassignedStation> unassignedStations, List<Facility> facilities) {
+        List<UnassignedStation> unassignedStations, List<Facility> facilities,
+        boolean refreshMarkersWithTemplate, boolean preserveStationsOnRescan) {
+    public CategoryScanDefinition(AreaBounds area, String dimension, String axis, int step,
+            int templateIndex, int sliceCount, List<CategoryBindingDefinition> templates,
+            List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
+            Map<UUID, List<BlockPosition>> markerAnchors, Map<UUID, BlockPosition> attachmentSlots,
+            List<UnassignedStation> unassignedStations, List<Facility> facilities) {
+        this(area, dimension, axis, step, templateIndex, sliceCount, templates, blocks, slices,
+                canvasSize, markerAnchors, attachmentSlots, unassignedStations, facilities, false, false);
+    }
+
     public record Facility(BlockPosition position, List<String> blockIds, boolean required) {
         public Facility {
             Objects.requireNonNull(position);
@@ -208,6 +218,7 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
             }
         }
         return new CategoryScanDefinition(area, dimension, axis, step, templateIndex, sliceCount,
-                values, blocks, List.of(), canvasSize, anchors, slots, unassignedStations, facilities);
+                values, blocks, List.of(), canvasSize, anchors, slots, unassignedStations, facilities,
+                refreshMarkersWithTemplate, preserveStationsOnRescan);
     }
 }

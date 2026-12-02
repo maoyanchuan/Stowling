@@ -23,6 +23,8 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CategoryOptionsPersistenceTest {
     @TempDir
@@ -64,9 +66,9 @@ class CategoryOptionsPersistenceTest {
         assertTrue(draft.multiItemBindings().getFirst().expanded());
     }
 
-    @Test
-    void retiredScanOptionIsRejectedInRequestsAndConsumedOnlyAsALegacyBoolean() {
-        String key = "scanSkipEmptyMarkerGroups";
+    @ParameterizedTest
+    @ValueSource(strings = {"scanSkipEmptyMarkerGroups", "scanRoleSlotRecognition"})
+    void retiredScanOptionIsRejectedInRequestsAndConsumedOnlyAsALegacyBoolean(String key) {
         var zone = JsonParser.parseString("""
                 {"categoryOptions":{}, "bindings":[{"categoryOptions":{}}],
                  "scan":{"templates":[{"categoryOptions":{}}], "bindings":[{"categoryOptions":{}}]}}
@@ -89,9 +91,39 @@ class CategoryOptionsPersistenceTest {
     }
 
     @Test
+    void configStoreMigrates405OptionsAndRejectsMalformedFieldValues() throws Exception {
+        var options = new Gson().fromJson("{}", CategoryZoneOptions.class);
+        var area = new AreaBounds(0, 64, 0, 0, 64, 0);
+        var group = new CategoryBindingDefinition(UUID.randomUUID(), area.shift(0, 1, 0), area, "DIRECT_BLOCK_ID",
+                List.of(), List.of(), null, null, false, "", false, options);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Migrated", List.of(group), null, options);
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(), List.of(), List.of(zone));
+        var json = new Gson().toJsonTree(config).getAsJsonObject();
+        var savedZone = json.getAsJsonArray("categoryZones").get(0).getAsJsonObject();
+        var global = savedZone.getAsJsonObject("categoryOptions");
+        var local = savedZone.getAsJsonArray("bindings").get(0).getAsJsonObject().getAsJsonObject("categoryOptions");
+        String key = "scanRoleSlotRecognition";
+        var path = directory.resolve("405.json");
+        for (boolean value : List.of(false, true)) {
+            global.addProperty(key, value);
+            local.addProperty(key, !value);
+            Files.writeString(path, json.toString());
+            var store = new ConfigStore(path);
+            var loaded = store.read();
+            assertEquals(zone, loaded.config().categoryZones().getFirst());
+            store.save(loaded.revision(), loaded.config());
+            assertFalse(Files.readString(path).contains(key));
+        }
+        for (String malformed : List.of("1", "\"true\"", "{}", "[]")) {
+            local.add(key, JsonParser.parseString(malformed));
+            Files.writeString(path, json.toString());
+            assertThrows(V2ValidationException.class, () -> new ConfigStore(path).read());
+        }
+    }
+
+    @Test
     void legacyOptionsDefaultToDisabledEmptyRulesAndRejectMalformedNewFields() {
         var legacy = new Gson().fromJson("{}", CategoryZoneOptions.class);
-        assertFalse(legacy.scanRoleSlotRecognition());
         assertFalse(legacy.ignoreMarkerPositions());
         assertFalse(legacy.ignoreRepeatedBlocks());
         assertFalse(legacy.multiItemBindingsEnabled());

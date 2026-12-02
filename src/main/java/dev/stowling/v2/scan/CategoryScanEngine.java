@@ -2,7 +2,6 @@ package dev.stowling.v2.scan;
 
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.domain.BlockPosition;
-import dev.stowling.v2.category.CategoryMarker;
 import dev.stowling.v2.category.CategoryRuleRegistry;
 import dev.stowling.v2.category.CategoryZoneClassifier;
 import dev.stowling.v2.model.AreaBounds;
@@ -41,8 +40,7 @@ public final class CategoryScanEngine {
         List<CategoryScanBlock> containers = world.blocks().stream()
                 .filter(CategoryScanBlock::container).toList();
         if (containers.isEmpty()) throw new IllegalArgumentException("总选区内没有储存容器");
-        var pairs = roleSlots(options) ? containers.stream().filter(b -> b.partner() != null).toList()
-                : List.<CategoryScanBlock>of();
+        var pairs = containers.stream().filter(b -> b.partner() != null).toList();
         var candidates = pairs.size() >= 2 ? layoutCandidates(world, pairs) : List.<Candidate>of();
         if (candidates.isEmpty()) candidates = layoutCandidates(world, containers);
         trace.accept("LAYOUT_CANDIDATES", candidates.stream().limit(16).map(candidate -> Map.of(
@@ -62,50 +60,8 @@ public final class CategoryScanEngine {
         }
         AreaBounds mother = CategoryScanDefinition.slab(world.area(), best.axis(), best.step(),
                 best.mother());
-        if (roleSlots(options)) return previewRoleSlots(world, options, trace, best, mother);
-        List<CategoryScanBlock> blocks = motherBlocks(world, mother);
-        var slots = best.step() == 1 ? ClassicDisplayLayout.match(best.layout(), best.axis(),
-                mother, world.markerAnchors()) : Map.<AreaBounds, ClassicDisplayLayout.Slot>of();
-        var attachments = new LinkedHashMap<UUID, BlockPosition>();
-        var storage = best.layout().stream()
-                .map(CategoryScanBlock::bounds).toList();
-        var evidence = candidateEvidence(world.markers(), options);
-        List<List<CategoryScanAssignment.Choice>> choices = best.layout().stream().map(box -> {
-            var slot = slots.get(box.bounds());
-            if (slot == null) return candidateChoices(world, evidence, box, best, mother, storage);
-            var pair = enclosing(point(slot.support()), point(slot.attachment()));
-            return List.of(new CategoryScanAssignment.Choice(slot.support(), pair, 0));
-        }).toList();
-        var assignment = CategoryScanAssignment.assign(choices);
-        var alternatives = slots.isEmpty() ? alternatives(choices, assignment) : choices;
-        Map<UUID, List<BlockPosition>> anchors = new LinkedHashMap<>();
-        List<CategoryBindingDefinition> templates = new ArrayList<>();
-        for (int index = 0; index < best.layout().size(); index++) {
-            var container = best.layout().get(index);
-            UUID id = UUID.randomUUID();
-            var markers = assignment.choices().get(index).area();
-            var selected = alternatives.get(index);
-            boolean ambiguous = assignment.ambiguous().contains(index);
-            var slot = slots.get(container.bounds());
-            var optionsForArea = ambiguous
-                    ? choices.get(index).stream().filter(c -> c.score() > 0).toList() : selected;
-            for (var option : optionsForArea) markers = enclosing(markers, option.area());
-            if (slot != null) attachments.put(id, slot.attachment());
-            if (!ambiguous) {
-                anchors.put(id, selected.stream().map(CategoryScanAssignment.Choice::anchor)
-                        .toList());
-            }
-            trace.accept("MARKER_CANDIDATES", Map.of("group", index + 1,
-                    "storageArea", container.bounds(), "choices", choices.get(index),
-                    "selected", selected, "ambiguous", ambiguous));
-            templates.add(new CategoryBindingDefinition(id, markers,
-                    container.bounds(), "DIRECT_BLOCK_ID", List.of(), List.of(), null, null,
-                    false, "扫描组 " + (templates.size() + 1), false, null));
-        }
-        var scan = new CategoryScanDefinition(world.area(), world.dimension(), best.axis(),
-                best.step(), best.mother(), best.count(), templates, blocks, List.of(), null, anchors,
-                attachments, List.of());
-        return evaluate(world, scan, options, trace);
+        return previewSlots(world, options == null ? new CategoryZoneOptions(null, null, null, null, null, false, null)
+                : options, trace, best, mother);
     }
 
     private static List<Candidate> layoutCandidates(CategoryScanSnapshot world, List<CategoryScanBlock> containers) {
@@ -187,11 +143,7 @@ public final class CategoryScanEngine {
         return candidates;
     }
 
-    private static boolean roleSlots(CategoryZoneOptions options) {
-        return options != null && options.scanRoleSlotRecognition();
-    }
-
-    private static CategoryScanResult previewRoleSlots(CategoryScanSnapshot world, CategoryZoneOptions options,
+    private static CategoryScanResult previewSlots(CategoryScanSnapshot world, CategoryZoneOptions options,
             java.util.function.BiConsumer<String, Object> trace, Candidate layout, AreaBounds mother) {
         var pairs = layout.layout().stream().filter(block -> block.partner() != null).toList();
         var targets = pairs.isEmpty() ? layout.layout() : pairs;
@@ -203,20 +155,24 @@ public final class CategoryScanEngine {
         var observations = new RoleSlotObservation(world);
         var ignoredIds = Set.copyOf(options.ignoredBlockIds());
         var excluded = Set.copyOf(options.excludedMarkerPositions());
-        var choices = new ArrayList<List<CategoryScanAssignment.Choice>>();
-        var candidates = new HashMap<BlockPosition, RoleSlotObservation.CandidateSlot>();
+        var candidates = new ArrayList<List<RoleSlotObservation.CandidateSlot>>();
+        var classic = layout.step() == 1 ? ClassicDisplayLayout.match(targets, layout.axis(), mother,
+                observations.attachedCells()) : Map.<AreaBounds, ClassicDisplayLayout.Slot>of();
         for (var target : targets) {
-            var group = new ArrayList<CategoryScanAssignment.Choice>();
+            var slot = classic.get(target.bounds());
+            var group = new ArrayList<RoleSlotObservation.CandidateSlot>();
             for (var main : candidatePositions(target, layout, mother, storage)) {
                 if (facilityCells.contains(main)) continue;
-                var candidate = observations.candidate(main, target.bounds(), layout.axis(), layout.step(),
-                        layout.count(), layout.mother(), mother, storage, facilityCells, ignoredIds, excluded);
-                candidates.put(main, candidate);
-                group.add(candidate.choice());
+                var reserved = slot != null && slot.support().equals(main) ? slot.attachment() : null;
+                var candidate = observations.candidate(main, reserved, target.bounds(), layout.axis(),
+                        layout.step(), layout.count(), layout.mother(), mother, storage, facilityCells, ignoredIds, excluded);
+                group.add(candidate);
             }
             if (group.isEmpty()) throw new IllegalArgumentException("储存容器无可用展示位：" + formatPosition(target.position()));
-            choices.add(group);
+            candidates.add(group);
         }
+        var choices = candidates.stream().map(group -> group.stream()
+                .map(RoleSlotObservation.CandidateSlot::choice).toList()).toList();
         var assignment = CategoryScanAssignment.assign(choices);
         trace.accept("ROLE_SLOT_ASSIGNMENT", Map.of("choices", choices, "assignment", assignment,
                 "facilities", facilities));
@@ -229,7 +185,8 @@ public final class CategoryScanEngine {
         var attachments = new LinkedHashMap<UUID, BlockPosition>();
         for (int i = 0; i < targets.size(); i++) {
             var choice = assignment.choices().get(i);
-            var neighbors = candidates.get(choice.anchor()).neighbors();
+            var neighbors = candidates.get(i).stream().filter(slot -> slot.choice().equals(choice))
+                    .findFirst().orElseThrow().neighbors();
             if (neighbors.size() > 1) throw new IllegalArgumentException("展示主格存在多个附着方向：" + formatPosition(choice.anchor()));
             var id = UUID.randomUUID();
             anchors.put(id, List.of(choice.anchor()));
@@ -278,67 +235,6 @@ public final class CategoryScanEngine {
         }).toList();
     }
 
-    private static List<CategoryMarker> candidateEvidence(List<CategoryMarker> markers,
-            CategoryZoneOptions options) {
-        var ignored = options == null ? Set.<String>of() : Set.copyOf(options.ignoredBlockIds());
-        var excluded = options == null ? Set.<BlockPosition>of()
-                : Set.copyOf(options.excludedMarkerPositions());
-        return markers.stream().filter(marker -> !excluded.contains(marker.position()))
-                .filter(marker -> marker.source()
-                        != dev.stowling.v2.category.CategoryMarkerSource.PLACED_ITEM
-                        || !ignored.contains(marker.itemId())).toList();
-    }
-
-    private static List<CategoryScanAssignment.Choice> candidateChoices(CategoryScanSnapshot world,
-            List<CategoryMarker> evidence,
-            CategoryScanBlock container, Candidate candidate, AreaBounds mother,
-            List<AreaBounds> storage) {
-        var box = container.bounds();
-        boolean repeatedX = candidate.axis().equals("X");
-        var positions = candidatePositions(container, candidate, mother, storage);
-        List<CategoryScanAssignment.Choice> result = new ArrayList<>();
-
-        for (var anchor : positions) {
-            Set<Integer> covered = new java.util.HashSet<>();
-            Set<String> items = new java.util.HashSet<>();
-            Set<BlockPosition> physical = new java.util.LinkedHashSet<>();
-            for (var marker : evidence) {
-                var observed = world.anchor(marker);
-                if (!world.area().contains(observed)) continue;
-                int axisValue = repeatedX ? observed.x() : observed.z();
-                int minimum = repeatedX ? world.area().minX() : world.area().minZ();
-                int index = (axisValue - minimum) / candidate.step();
-                int delta = (candidate.mother() - index) * candidate.step();
-                var actual = shift(marker.position(), candidate.axis(), delta);
-                var projected = shift(observed, candidate.axis(), delta);
-                var slot = box.contains(projected) ? actual : projected;
-                if (!slot.equals(anchor)) {
-                    // Keep a real independent marker above the slot in conflict detection.
-                    if (marker.position().equals(observed) && actual.x() == anchor.x()
-                            && actual.z() == anchor.z() && actual.y() == (long) anchor.y() + 1
-                            && mother.contains(actual)
-                            && storage.stream().noneMatch(bounds -> bounds.contains(actual))) {
-                        physical.add(actual);
-                    }
-                    continue;
-                }
-                if (!mother.contains(actual)
-                        || storage.stream().anyMatch(bounds -> bounds.contains(actual))) continue;
-                covered.add(index);
-                items.add(marker.itemId());
-                physical.add(actual);
-            }
-            AreaBounds area = point(anchor);
-            for (var actual : physical) area = enclosing(area, point(actual));
-            // Diversity breaks coverage ties between display slots and repeated architecture.
-            long score = covered.size() * 1000000L
-                    + Math.min(items.size(), 256) * 8L - distance(anchor, box);
-            result.add(new CategoryScanAssignment.Choice(anchor, area, score, Set.copyOf(covered)));
-        }
-        return result.stream().sorted(Comparator.comparingLong(
-                CategoryScanAssignment.Choice::score).reversed()).toList();
-    }
-
     private static Set<BlockPosition> candidatePositions(CategoryScanBlock container, Candidate candidate,
             AreaBounds mother, List<AreaBounds> storage) {
         var box = container.bounds();
@@ -367,49 +263,6 @@ public final class CategoryScanEngine {
                 "储存容器 " + formatPosition(container.position()) + " 的相邻候选位置均越出当前单片或被储存箱体占用，"
                         + "请核对总选区与分片布局");
         return positions;
-    }
-
-    private static List<List<CategoryScanAssignment.Choice>> alternatives(
-            List<List<CategoryScanAssignment.Choice>> options, CategoryScanAssignment.Result initial) {
-        var selected = new ArrayList<List<CategoryScanAssignment.Choice>>();
-        var covered = new ArrayList<Set<Integer>>();
-        var used = new java.util.HashSet<BlockPosition>();
-        for (var choice : initial.choices()) {
-            selected.add(new ArrayList<>(List.of(choice)));
-            covered.add(new java.util.HashSet<>(choice.slices()));
-            used.add(choice.anchor());
-        }
-        while (true) {
-            var remaining = new ArrayList<List<CategoryScanAssignment.Choice>>();
-            var owners = new ArrayList<Integer>();
-            for (int i = 0; i < options.size(); i++) {
-                if (initial.ambiguous().contains(i)) continue;
-                var known = covered.get(i);
-                var choices = options.get(i).stream().filter(choice -> !used.contains(choice.anchor()))
-                        .filter(choice -> choice.slices().stream()
-                                .anyMatch(slice -> !known.contains(slice)))
-                        .map(choice -> new CategoryScanAssignment.Choice(choice.anchor(), choice.area(),
-                                choice.score() - choice.slices().size() * 1000000L
-                                        + choice.slices().stream()
-                                        .filter(slice -> !known.contains(slice)).count() * 1000000L,
-                                choice.slices())).toList();
-                if (!choices.isEmpty()) { owners.add(i); remaining.add(choices); }
-            }
-            if (remaining.isEmpty()) break;
-            var next = CategoryScanAssignment.assign(remaining);
-            boolean changed = false;
-            for (int i = 0; i < next.choices().size(); i++) {
-                if (next.ambiguous().contains(i)) continue;
-                var choice = next.choices().get(i);
-                int owner = owners.get(i);
-                selected.get(owner).add(choice);
-                covered.get(owner).addAll(choice.slices());
-                used.add(choice.anchor());
-                changed = true;
-            }
-            if (!changed) break;
-        }
-        return selected;
     }
 
     static long distance(BlockPosition p, AreaBounds area) {
@@ -477,8 +330,7 @@ public final class CategoryScanEngine {
                         + " 必须且只能属于一个完整储存范围");
             }
         }
-        var observations = roleSlots(global) ? new RoleSlotObservation(world) : null;
-        var corridors = observations == null ? corridorFloors(scan) : List.<AreaBounds>of();
+        var observations = new RoleSlotObservation(world);
         Map<Integer, List<CategoryZoneClassifier.Scan>> planned = new LinkedHashMap<>();
         Map<Integer, String> failures = new HashMap<>();
         Map<UUID, UUID> owners = new HashMap<>();
@@ -489,23 +341,16 @@ public final class CategoryScanEngine {
                     .filter(block -> slab.contains(block.position())
                             || block.partner() != null && slab.contains(block.partner())).toList();
             var shifted = expected.stream().map(block -> block.shift(scan.axis(), delta)).toList();
-            List<CategoryScanBlock> actual;
-            if (observations != null) {
-                var missing = scan.facilities().stream().filter(CategoryScanDefinition.Facility::required)
-                        .filter(f -> physical.stream().noneMatch(b -> ScanFacilities.matches(f, b, scan.axis(), delta)))
-                        .findFirst();
-                if (missing.isPresent()) {
-                    failures.put(index, "必需设施缺失或类型不符：" + formatPosition(shift(missing.get().position(), scan.axis(), delta)));
-                    continue;
-                }
-                actual = physical.stream().filter(block -> !ScanFacilities.display(scan, block, delta)
-                        && scan.facilities().stream().noneMatch(f -> ScanFacilities.matches(f, block, scan.axis(), delta)))
-                        .toList();
-            } else {
-                actual = physical.stream().filter(block -> shifted.stream().anyMatch(template ->
-                        shapeKey(template).equals(shapeKey(block))) || !(displayContainer(scan, block, delta)
-                        || corridorFixture(scan, corridors, block, delta, world.blocks()))).toList();
+            var missing = scan.facilities().stream().filter(CategoryScanDefinition.Facility::required)
+                    .filter(f -> physical.stream().noneMatch(b -> ScanFacilities.matches(f, b, scan.axis(), delta)))
+                    .findFirst();
+            if (missing.isPresent()) {
+                failures.put(index, "必需设施缺失或类型不符：" + formatPosition(shift(missing.get().position(), scan.axis(), delta)));
+                continue;
             }
+            var actual = physical.stream().filter(block -> !ScanFacilities.display(scan, block, delta)
+                    && scan.facilities().stream().noneMatch(f -> ScanFacilities.matches(f, block, scan.axis(), delta)))
+                    .toList();
             String difference = difference(shifted, actual);
             if (difference != null) { failures.put(index, difference); continue; }
             List<CategoryZoneClassifier.Scan> groupScans = new ArrayList<>();
@@ -517,20 +362,14 @@ public final class CategoryScanEngine {
                     break;
                 }
                 var options = template.optionsEnabled() ? template.categoryOptions() : global;
-                var groupMarkers = observations == null ? world.markers().stream()
-                        .filter(marker -> matchesMarker(scan, template, delta, marker, world.anchor(marker)))
-                        .toList() : observations.groupItems(scan, template, delta);
+                var groupMarkers = observations.groupItems(scan, template, delta);
                 var effectiveMarkers = groupMarkers.stream().filter(marker -> shifted.stream()
                         .noneMatch(block -> block.bounds().contains(marker.position()))).toList();
-                if (observations == null) {
-                    effectiveMarkers = displayItems(scan, template, delta, effectiveMarkers);
-                } else {
-                    var excluded = options == null ? List.<BlockPosition>of() : options.excludedMarkerPositions();
-                    var conflict = RoleSlotObservation.conflict(scan, template, delta, effectiveMarkers, excluded);
-                    if (conflict != null) {
-                        failures.put(index, conflict);
-                        break;
-                    }
+                var excluded = options == null ? List.<BlockPosition>of() : options.excludedMarkerPositions();
+                var conflict = RoleSlotObservation.conflict(scan, template, delta, effectiveMarkers, excluded);
+                if (conflict != null) {
+                    failures.put(index, conflict);
+                    break;
                 }
                 for (var target : targets) {
                     var binding = runtimeBinding(template, target, scan, index);
@@ -576,7 +415,7 @@ public final class CategoryScanEngine {
                 scan.axis(), scan.step(), scan.templateIndex(), scan.sliceCount(), scan.templates(),
                 scan.blocks(), slices, scan.canvasSize(), scan.markerAnchors(),
                 scan.attachmentSlots(), scan.unassignedStations(),
-                observations == null ? List.of() : scan.facilities()), bindings);
+                scan.facilities()), bindings);
     }
 
     private static CategoryScanSlice verifyMarkers(List<CategoryZoneClassifier.Scan> scans,
@@ -648,11 +487,7 @@ public final class CategoryScanEngine {
 
     /** Reconstruct saved effective bindings without filling skipped slices or consulting the world. */
     public static List<CategoryBindingDefinition> savedBindings(CategoryScanDefinition scan) {
-        return savedBindings(scan, !scan.facilities().isEmpty());
-    }
-
-    public static List<CategoryBindingDefinition> savedBindings(CategoryScanDefinition scan, boolean roleSlots) {
-        return savedTargets(scan, roleSlots).map(target -> {
+        return savedTargets(scan).map(target -> {
             var binding = runtimeBinding(target.template(), target.block(), scan, target.sliceIndex());
             if (!scan.area().contains(binding.markerArea()) || !scan.area().contains(binding.storageArea())) {
                 throw new IllegalArgumentException("有效扫描片越出总选区");
@@ -663,19 +498,17 @@ public final class CategoryScanEngine {
 
     private record SavedTarget(int sliceIndex, CategoryBindingDefinition template, CategoryScanBlock block) {}
 
-    private static Stream<SavedTarget> savedTargets(CategoryScanDefinition scan, boolean roleSlots) {
+    private static Stream<SavedTarget> savedTargets(CategoryScanDefinition scan) {
         if (scan.slices().size() != scan.sliceCount()) {
             throw new IllegalArgumentException("扫描结果尚未核对");
         }
         var containers = storageBlocks(scan);
         if (containers.isEmpty()) throw new IllegalArgumentException("扫描母版没有储存容器");
-        var corridors = roleSlots ? List.<AreaBounds>of() : corridorFloors(scan);
         for (var block : scan.blocks().stream().filter(CategoryScanBlock::container).toList()) {
             long owners = scan.templates().stream().filter(template ->
                     template.storageArea().contains(block.bounds())).count();
-            boolean declared = roleSlots ? ScanFacilities.display(scan, block, 0) || scan.facilities().stream()
-                    .anyMatch(f -> ScanFacilities.matches(f, block, scan.axis(), 0))
-                    : displayContainer(scan, block, 0) || corridorFixture(scan, corridors, block, 0, scan.blocks());
+            boolean declared = ScanFacilities.display(scan, block, 0) || scan.facilities().stream()
+                    .anyMatch(f -> ScanFacilities.matches(f, block, scan.axis(), 0));
             if (owners > 1 || owners == 0 && !declared) {
                 throw new IllegalArgumentException("扫描母版的容器归属不完整或重叠");
             }
@@ -708,7 +541,6 @@ public final class CategoryScanEngine {
                 || previous.step() != requested.step()
                 || previous.templateIndex() != requested.templateIndex()
                 || previous.sliceCount() != requested.sliceCount()
-                || roleSlots(previousOptions) != roleSlots(nextOptions)
                 || !previous.facilities().equals(requested.facilities())
                 || !previous.blocks().equals(requested.blocks())
                 || !previous.markerAnchors().equals(requested.markerAnchors())
@@ -746,8 +578,8 @@ public final class CategoryScanEngine {
                 previous.templateIndex(), previous.sliceCount(), templates, previous.blocks(),
                 previous.slices(), requested.canvasSize(), previous.markerAnchors(),
                 previous.attachmentSlots(), requested.unassignedStations(),
-                roleSlots(nextOptions) ? requested.facilities() : List.of());
-        return new CategoryScanResult(updatedScan, savedBindings(updatedScan, roleSlots(nextOptions)));
+                requested.facilities());
+        return new CategoryScanResult(updatedScan, savedBindings(updatedScan));
     }
 
     private static boolean sameRecognitionOptions(
@@ -808,11 +640,7 @@ public final class CategoryScanEngine {
     }
 
     public static CategoryBindingDefinition templateFor(CategoryScanDefinition scan, UUID bindingId) {
-        return templateFor(scan, bindingId, !scan.facilities().isEmpty());
-    }
-
-    public static CategoryBindingDefinition templateFor(CategoryScanDefinition scan, UUID bindingId, boolean roleSlots) {
-        return savedTargets(scan, roleSlots)
+        return savedTargets(scan)
                 .filter(target -> bindingId(target.template(), target.sliceIndex(), target.block()).equals(bindingId))
                 .map(SavedTarget::template).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("扫描绑定不属于已保存的有效片"));
@@ -901,94 +729,6 @@ public final class CategoryScanEngine {
         return scan.blocks().stream().filter(CategoryScanBlock::container).filter(block ->
                 scan.templates().stream().anyMatch(template ->
                         template.storageArea().contains(block.bounds()))).toList();
-    }
-
-    /** Opposing display slots on adjacent bottom groups delimit the walkable floor. */
-    private static List<AreaBounds> corridorFloors(CategoryScanDefinition scan) {
-        boolean alongZ = scan.axis().equals("Z");
-        var floors = new ArrayList<AreaBounds>();
-        var storage = storageBlocks(scan);
-        var bottom = storage.stream().mapToInt(block -> block.position().y()).min().orElseThrow();
-        var starts = new ArrayList<BlockPosition>();
-        var ends = new ArrayList<BlockPosition>();
-        for (var group : scan.templates()) {
-            var box = group.storageArea();
-            if (box.minY() != bottom) continue;
-            for (var p : scan.markerAnchors().getOrDefault(group.id(), List.of())) {
-                if (p.y() < bottom || p.y() > bottom + 1L) continue;
-                int depth = alongZ ? p.z() : p.x();
-                int horizontal = alongZ ? p.x() : p.z();
-                int minDepth = alongZ ? box.minZ() : box.minX();
-                int maxDepth = alongZ ? box.maxZ() : box.maxX();
-                if (depth < minDepth || depth > maxDepth) continue;
-                if (horizontal == (alongZ ? box.maxX() : box.maxZ()) + 1L) starts.add(p);
-                if (horizontal == (alongZ ? box.minX() : box.minZ()) - 1L) ends.add(p);
-            }
-        }
-        int dx = alongZ ? 1 : 0;
-        int dz = alongZ ? 0 : 1;
-        for (var start : starts) {
-            for (var end : ends) {
-                if (start.y() != end.y() || (alongZ ? start.z() != end.z() : start.x() != end.x())
-                        || (alongZ ? end.x() : end.z()) <= (alongZ ? start.x() : start.z()) + 1L) {
-                    continue;
-                }
-                var floor = enclosing(point(start.offset(dx, 0, dz)),
-                        point(end.offset(-dx, 0, -dz)));
-                var footprint = floor.shift(0, bottom - start.y(), 0);
-                if (storage.stream().noneMatch(block -> overlaps(block.bounds(), footprint)
-                        || overlaps(block.bounds(), floor))) floors.add(floor);
-            }
-        }
-        return floors;
-    }
-
-    private static boolean corridorFixture(CategoryScanDefinition scan, List<AreaBounds> floors,
-            CategoryScanBlock block, int delta, List<CategoryScanBlock> observed) {
-        var local = block.shift(scan.axis(), -delta).bounds();
-        for (var floor : floors) {
-            if (floor.contains(local)) return true;
-            if (block.blockId().equals("minecraft:hopper") && local.maxY() + 1L == floor.minY()
-                    && floor.contains(local.shift(0, 1, 0))
-                    && observed.stream().anyMatch(upper -> upper.container()
-                            && upper.bounds().contains(block.position().offset(0, 1, 0)))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean displayContainer(CategoryScanDefinition scan, CategoryScanBlock block,
-            int delta) {
-        if (scan.templates().stream().anyMatch(template -> overlaps(
-                shift(template.storageArea(), scan.axis(), delta), block.bounds()))) return false;
-        return scan.templates().stream().anyMatch(template ->
-                shift(template.markerArea(), scan.axis(), delta).contains(block.bounds()));
-    }
-
-    public static List<CategoryMarker> displayItems(CategoryScanDefinition scan,
-            CategoryBindingDefinition template, int delta, List<CategoryMarker> markers) {
-        var attachment = scan.attachmentSlots().get(template.id());
-        if (attachment == null) return markers;
-        var cell = shift(attachment, scan.axis(), delta);
-        var attached = markers.stream().filter(marker -> marker.position().equals(cell)).toList();
-        return attached.isEmpty() ? markers : attached;
-    }
-
-    public static boolean matchesMarker(CategoryScanDefinition scan,
-            CategoryBindingDefinition template,
-            int delta, CategoryMarker marker, BlockPosition anchor) {
-        if (!shift(template.markerArea(), scan.axis(), delta).contains(marker.position())) return false;
-        var selected = scan.markerAnchors().get(template.id());
-        if (selected == null || scan.attachmentSlots().containsKey(template.id())) return true;
-        var slot = shift(template.storageArea(), scan.axis(), delta).contains(anchor)
-                ? marker.position() : anchor;
-        if (selected.stream().anyMatch(p -> shift(p, scan.axis(), delta).equals(slot))) return true;
-        if (!marker.position().equals(anchor)) return false;
-        // Preserve conflicts between two independent blocks in one declared region, while keeping
-        // markers assigned to an adjacent group's logical slot out of this group's alternatives.
-        return scan.markerAnchors().values().stream().flatMap(List::stream)
-                .noneMatch(other -> shift(other, scan.axis(), delta).equals(anchor));
     }
 
     private static boolean overlaps(AreaBounds a, AreaBounds b) {

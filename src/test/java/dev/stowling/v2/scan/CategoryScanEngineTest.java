@@ -10,8 +10,6 @@ import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.config.CategoryScanJson;
 import dev.stowling.v2.category.CategoryMarker;
 import dev.stowling.v2.category.CategoryMarkerSource;
-import dev.stowling.v2.category.CategoryRuleRegistry;
-import dev.stowling.v2.category.CategoryZoneClassifier;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
@@ -76,6 +74,16 @@ public class CategoryScanEngineTest {
             assertEquals(rotate ? swap(item) : item, scan.attachmentSlots().get(template.id()));
             assertEquals(List.of(rotate ? swap(support) : support),
                     scan.markerAnchors().get(template.id()));
+
+            // The same chest skeleton can carry a display outside the classic reserved pair.
+            var custom = new BlockPosition(38, 0, 3);
+            var cell = rotate ? swap(custom) : custom;
+            var observed = new CategoryScanSnapshot(bounds, "minecraft:overworld", boxes,
+                    List.of(new CategoryMarker(cell, "minecraft:diamond_block")));
+            var changed = CategoryScanEngine.preview(observed, OPTIONS);
+            assertEquals(1, changed.bindings().size());
+            assertEquals(template.storageArea(), changed.bindings().getFirst().storageArea());
+            assertTrue(changed.bindings().getFirst().markerArea().contains(cell));
         }
     }
 
@@ -103,6 +111,7 @@ public class CategoryScanEngineTest {
     public static CategoryScanSnapshot pressurePlateWorld() {
         var blocks = new ArrayList<CategoryScanBlock>();
         var markers = new ArrayList<CategoryMarker>();
+        var frames = new ArrayList<CategoryScanSnapshot.Frame>();
         var anchors = new java.util.HashMap<BlockPosition, BlockPosition>();
         for (int z = -74; z < -64; z++) {
             var stored = new BlockPosition(223, -24, z);
@@ -115,12 +124,14 @@ public class CategoryScanEngineTest {
             if (z == -74 || z == -72 || z == -71) {
                 blocks.add(new CategoryScanBlock(base, "minecraft:quartz_block", "quartz",
                         "north", null, 0, false));
-                position = z == -71 ? base.offset(-1, 0, 0) : base.offset(0, 1, 0);
+                position = base.offset(0, 1, 0);
                 id = z == -74 ? "minecraft:oak_pressure_plate" : z == -72
                         ? "minecraft:fern" : "minecraft:diamond";
                 source = z == -72 ? CategoryMarkerSource.FLOWER_POT : z == -71
                         ? CategoryMarkerSource.ITEM_FRAME : CategoryMarkerSource.PLACED_ITEM;
-                anchors.put(position, base);
+                markers.add(new CategoryMarker(base, "minecraft:quartz_block"));
+                if (source == CategoryMarkerSource.ITEM_FRAME) frames.add(new CategoryScanSnapshot.Frame(position, base, id));
+                else anchors.put(position, base);
             }
             blocks.add(new CategoryScanBlock(position,
                     source == CategoryMarkerSource.FLOWER_POT ? "minecraft:potted_fern"
@@ -129,7 +140,7 @@ public class CategoryScanEngineTest {
             markers.add(new CategoryMarker(position, id, source, -1));
         }
         return new CategoryScanSnapshot(new AreaBounds(220, -25, -74, 225, -22, -65),
-                "minecraft:overworld", blocks, markers, anchors);
+                "minecraft:overworld", blocks, markers, anchors, frames);
     }
 
     @Test
@@ -271,28 +282,11 @@ public class CategoryScanEngineTest {
         assertTrue(CategoryScanEngine.evaluate(world, edited, OPTIONS).bindings().isEmpty());
     }
 
-    private static dev.stowling.v2.category.CategoryRuleResult categories(CategoryScanSnapshot world,
+    private static dev.stowling.automation.CategoryZoneResult categories(CategoryScanSnapshot world,
             CategoryScanResult result) {
         var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Scan", result.bindings(),
                 null, OPTIONS, world.area(), result.scan());
-        var scans = new ArrayList<CategoryZoneClassifier.Scan>();
-        for (int i = 0; i < zone.bindings().size(); i++) {
-            var binding = zone.bindings().get(i);
-            var template = CategoryZoneTiler.templateFor(zone, i);
-            int delta = result.scan().axis().equals("X")
-                    ? binding.markerArea().minX() - template.markerArea().minX()
-                    : binding.markerArea().minZ() - template.markerArea().minZ();
-            var physical = world.blocks().stream().filter(CategoryScanBlock::container)
-                    .filter(block -> binding.storageArea().contains(block.bounds()))
-                    .findFirst().orElseThrow();
-            var target = new dev.stowling.automation.ContainerTarget(physical.position(),
-                    physical.blockId(), null, binding.storagePolicy(), physical.partner());
-            scans.add(new CategoryZoneClassifier.Scan(binding, OPTIONS, null,
-                    world.markers().stream().filter(marker -> CategoryScanEngine.matchesMarker(
-                            result.scan(), template, delta, marker, world.anchor(marker))).toList(),
-                    List.of(target)));
-        }
-        return CategoryZoneClassifier.resolve(scans, CategoryRuleRegistry.standard(), null);
+        return dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(zone, world, null);
     }
 
     @Test
@@ -391,56 +385,17 @@ public class CategoryScanEngineTest {
     }
 
     @Test
-    void steppedRingCanUseDifferentPhysicalAlternativesForTheSameGroupAcrossSlices() {
-        int[][] chests = {{5, 9}, {8, 9}, {11, 9}, {14, 9}, {2, 8}, {17, 8},
-                {1, 6}, {18, 6}, {1, 4}, {18, 4}, {3, 2}, {6, 2}, {13, 2}, {16, 2}};
-        int[][] displays = {{4, 9}, {7, 9}, {13, 9}, {16, 9}, {3, 7}, {17, 7},
-                {2, 5}, {18, 5}, {2, 3}, {18, 3}, {5, 2}, {8, 3}, {12, 3}, {15, 2}};
-        var blocks = new ArrayList<CategoryScanBlock>();
-        var markers = new ArrayList<CategoryMarker>();
-        var anchors = new java.util.HashMap<BlockPosition, BlockPosition>();
-        for (int z = 0; z < 10; z++) {
-            var bodies = new java.util.HashSet<BlockPosition>();
-            for (var chest : chests) {
-                var p = new BlockPosition(chest[0], chest[1], z);
-                bodies.add(p);
-                bodies.add(p.offset(1, 0, 0));
-                blocks.add(new CategoryScanBlock(p, "minecraft:chest", "chest", "north",
-                        p.offset(1, 0, 0), 0, false));
-            }
-            for (int group = 0; group < displays.length; group++) {
-                var base = new BlockPosition(displays[group][0], displays[group][1], z);
-                var physical = base;
-                String id = "minecraft:display_" + group;
-                if (z % 3 == 1) {
-                    if (bodies.contains(base.offset(0, 1, 0))) {
-                        base = base.offset(chests[group][0] > 10 ? -1 : 1, 0, 0);
-                    }
-                    physical = base.offset(0, 1, 0);
-                    blocks.add(new CategoryScanBlock(base, "minecraft:quartz_block", "quartz",
-                            "north", null, 0, false));
-                    anchors.put(physical, base);
-                }
-                assertFalse(bodies.contains(physical));
-                blocks.add(new CategoryScanBlock(physical, id, "quartz", "north", null, 0, false));
-                markers.add(new CategoryMarker(physical, id));
-            }
-        }
-        var world = new CategoryScanSnapshot(new AreaBounds(0, 1, 0, 20, 10, 9),
-                "minecraft:overworld", blocks, markers, anchors);
-        var result = CategoryScanEngine.preview(world, OPTIONS);
-        assertEquals(140, result.bindings().size(), result.scan().slices().toString());
-        assertTrue(result.scan().markerAnchors().values().stream()
-                .anyMatch(values -> values.size() > 1));
-        var resolved = categories(world, result);
-        assertTrue(resolved.succeeded(), resolved.message());
-        for (int group = 0; group < chests.length; group++) {
-            var targets = resolved.categories().get("minecraft:display_" + group);
-            assertEquals(10, targets.size());
-            int index = group;
-            assertTrue(targets.stream().allMatch(target -> target.position().x() == chests[index][0]
-                    && target.position().y() == chests[index][1]));
-        }
+    void inconsistentAttachmentDirectionsRequireCorrection() {
+        var world = pressurePlateWorld();
+        var frame = world.frames().getFirst();
+        var side = new CategoryScanSnapshot.Frame(frame.support().offset(-1, 0, 0),
+                frame.support(), frame.itemId());
+        var markers = world.markers().stream().map(m -> m.source() == CategoryMarkerSource.ITEM_FRAME
+                ? new CategoryMarker(side.position(), side.itemId(), m.source(), -1) : m).toList();
+        var snapshot = new CategoryScanSnapshot(world.area(), world.dimension(), world.blocks(), markers,
+                world.markerAnchors(), List.of(side));
+        assertTrue(assertThrows(IllegalArgumentException.class, () ->
+                CategoryScanEngine.preview(snapshot, OPTIONS)).getMessage().contains("多个附着方向"));
     }
 
     @Test
@@ -476,9 +431,9 @@ public class CategoryScanEngineTest {
                     : new AreaBounds(0, 0, 0, 9, 1, 5);
             var world = new CategoryScanSnapshot(bounds, "minecraft:overworld", blocks, markers);
             var result = CategoryScanEngine.preview(world, OPTIONS);
-            assertEquals(10, result.bindings().size(), result.scan().slices().toString());
+            assertEquals(12, result.bindings().size(), result.scan().slices().toString());
             assertEquals(rotate ? "X" : "Z", result.scan().axis());
-            assertTrue(result.scan().slices().get(3).reason().contains("母版之外"));
+            assertEquals(2, result.scan().facilities().size());
             assertEquals(result.bindings(), CategoryScanEngine.savedBindings(result.scan()));
             var categories = categories(world, result).categories();
             assertFalse(categories.containsKey("minecraft:quartz_stairs"));
@@ -492,7 +447,7 @@ public class CategoryScanEngineTest {
             for (boolean obstructed : List.of(false, true)) {
                 var blocks = new ArrayList<CategoryScanBlock>();
                 var markers = new ArrayList<CategoryMarker>();
-                var links = new java.util.HashMap<BlockPosition, BlockPosition>();
+                var frames = new ArrayList<CategoryScanSnapshot.Frame>();
                 for (int depth = 0; depth < 16; depth++) {
                     for (int x : List.of(1, 6)) {
                         var p = new BlockPosition(x, 1, depth);
@@ -510,7 +465,7 @@ public class CategoryScanEngineTest {
                         var frame = base.offset(0, -1, 0);
                         var physical = rotate ? swap(frame) : frame;
                         var support = rotate ? swap(base) : base;
-                        links.put(physical, support);
+                        frames.add(new CategoryScanSnapshot.Frame(physical, support, null));
                         blocks.add(new CategoryScanBlock(physical, "minecraft:item_frame",
                                 "checker", "down", null, 0, false, support));
                         if (obstructed) {
@@ -523,9 +478,9 @@ public class CategoryScanEngineTest {
                 var area = rotate ? new AreaBounds(0, 0, 0, 15, 1, 8)
                         : new AreaBounds(0, 0, 0, 8, 1, 15);
                 var world = new CategoryScanSnapshot(area, "minecraft:overworld", blocks,
-                        markers, links);
+                        markers, java.util.Map.of(), frames);
                 var result = CategoryScanEngine.preview(world, OPTIONS);
-                assertEquals(32, result.bindings().size());
+                assertEquals(31, result.bindings().size());
                 assertFalse(result.scan().blocks().stream()
                         .anyMatch(b -> b.kind().equals("checker")));
                 var frameLayer = CategoryScanDefinition.slab(area, result.scan().axis(), 1, 13);
@@ -535,17 +490,14 @@ public class CategoryScanEngineTest {
                 assertEquals(rotate ? swap(position) : position, frame.position());
                 for (var group : result.scan().templates()) {
                     var anchor = result.scan().markerAnchors().get(group.id()).getFirst();
-                    assertFalse(group.markerArea().contains(anchor.offset(0, -1, 0)));
+                    var neighbor = result.scan().attachmentSlots().get(group.id());
+                    assertEquals((rotate ? anchor.z() : anchor.x()) == 0 ? anchor.offset(0, -1, 0) : null, neighbor);
                 }
                 assertEquals(result.bindings(), CategoryScanEngine.savedBindings(result.scan()));
             }
         }
     }
 
-    public static final CategoryZoneOptions ROLE_OPTIONS = new Gson().fromJson(
-            "{\"scanRoleSlotRecognition\":true}", CategoryZoneOptions.class);
-
-    /** Synthetic two-bank world with a direct display in slice zero and a periodic service column. */
     public static CategoryScanSnapshot roleWorld() {
         var blocks = new ArrayList<CategoryScanBlock>();
         var markers = new ArrayList<CategoryMarker>();
@@ -670,7 +622,7 @@ public class CategoryScanEngineTest {
         }
         var world = new CategoryScanSnapshot(new AreaBounds(0, 0, 0, 14, 7, 7),
                 "minecraft:overworld", blocks, markers, links, frames);
-        var result = CategoryScanEngine.preview(world, ROLE_OPTIONS);
+        var result = CategoryScanEngine.preview(world, OPTIONS);
         var scan = result.scan();
         assertEquals(6, scan.facilities().size());
         assertEquals(10, scan.templates().size());
@@ -683,10 +635,10 @@ public class CategoryScanEngineTest {
             assertEquals(new BlockPosition(g[5], 7 - g[4], z), scan.attachmentSlots().get(group.id()));
         }
         // With every material allowed, these explicitly declared neighbors must still suppress their supports.
-        var confirmed = CategoryScanEngine.evaluate(world, scan, ROLE_OPTIONS);
+        var confirmed = CategoryScanEngine.evaluate(world, scan, OPTIONS);
         assertEquals(79, confirmed.bindings().size(), confirmed.scan().slices().toString());
         var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Mirror", confirmed.bindings(), null,
-                ROLE_OPTIONS, world.area(), confirmed.scan());
+                OPTIONS, world.area(), confirmed.scan());
         var read = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(zone, world, null);
         var actual = new java.util.HashMap<BlockPosition, String>();
         read.categories().forEach((id, targets) -> targets.forEach(target ->
@@ -698,14 +650,14 @@ public class CategoryScanEngineTest {
                 ? new CategoryScanBlock(block.position(), block.blockId(), block.kind(), "east", null, 1, false)
                 : block).toList();
         var reversed = CategoryScanEngine.evaluate(new CategoryScanSnapshot(world.area(), world.dimension(),
-                changed, markers, links, frames), scan, ROLE_OPTIONS);
+                changed, markers, links, frames), scan, OPTIONS);
         assertTrue(reversed.scan().slices().get(5).reason().contains("多个独立物品"));
     }
 
     @Test
     void rolePreviewReservesObservedNeighborAndFiltersOnlyPlacedSupports() {
         var world = roleWorld();
-        var preview = CategoryScanEngine.preview(world, ROLE_OPTIONS);
+        var preview = CategoryScanEngine.preview(world, null);
         var scan = preview.scan();
         assertEquals("Z", scan.axis());
         assertEquals(1, scan.step());
@@ -721,7 +673,7 @@ public class CategoryScanEngineTest {
                 slice.skippedTemplateIds().contains(group.id())).map(CategoryScanSlice::index).toList());
         assertEquals(preview.bindings(), CategoryScanEngine.savedBindings(scan));
         // Confirmation honors the user's removal of calcite, including at the bare main cell.
-        var confirmed = CategoryScanEngine.evaluate(world, scan, ROLE_OPTIONS);
+        var confirmed = CategoryScanEngine.evaluate(world, scan, OPTIONS);
         assertTrue(confirmed.scan().slices().get(4).skippedTemplateIds().isEmpty());
         assertEquals(List.of(group.id()), confirmed.scan().slices().get(2).skippedTemplateIds());
         assertTrue(confirmed.detectedSupportBlockIds().isEmpty());
@@ -730,7 +682,7 @@ public class CategoryScanEngineTest {
     @Test
     void roleVerificationReportsUnexpectedContainersMissingPairsAndIndependentMarkers() {
         var world = roleWorld();
-        var scan = CategoryScanEngine.preview(world, ROLE_OPTIONS).scan();
+        var scan = CategoryScanEngine.preview(world, OPTIONS).scan();
         var blocks = new ArrayList<>(world.blocks());
         blocks.removeIf(b -> b.position().equals(new BlockPosition(1, 1, 10))
                 || b.position().equals(new BlockPosition(0, 0, 11))
@@ -742,7 +694,7 @@ public class CategoryScanEngineTest {
         markers.add(new CategoryMarker(new BlockPosition(3, 2, 9), "minecraft:dirt"));
         var changed = new CategoryScanSnapshot(world.area(), world.dimension(), blocks, markers,
                 world.markerAnchors(), world.frames());
-        var verified = CategoryScanEngine.evaluate(changed, scan, ROLE_OPTIONS);
+        var verified = CategoryScanEngine.evaluate(changed, scan, OPTIONS);
         var slices = verified.scan().slices();
         for (int index = 9; index <= 13; index++) assertFalse(slices.get(index).reason().isEmpty(), "slice " + index);
         assertTrue(slices.get(9).reason().contains("多个独立物品"));
@@ -751,10 +703,6 @@ public class CategoryScanEngineTest {
         assertTrue(slices.get(12).reason().contains("母版之外"));
         assertTrue(slices.get(13).reason().contains("母版之外"));
         assertTrue(slices.get(14).reason().isEmpty());
-        var disabled = CategoryScanEngine.evaluate(world, scan, OPTIONS);
-        assertTrue(disabled.scan().facilities().isEmpty());
-        assertFalse(disabled.scan().slices().getFirst().reason().isEmpty());
-        assertEquals(null, CategoryScanEngine.reuseVerifiedSlices(scan, ROLE_OPTIONS, scan, scan.templates(), OPTIONS));
     }
 
     public static final AreaBounds AREA = new AreaBounds(0, 64, 0, 9, 66, 5);
@@ -780,8 +728,8 @@ public class CategoryScanEngineTest {
                 true, "minecraft:grass_block", 27);
         var positions = new CategoryZoneOptions("single", "marker", "bulk", "inside-box", "",
                 false, "", 27, true, excluded, false, false, List.of());
-        assertEquals(0, CategoryScanEngine.preview(snapshot, disabled).scan().templates()
-                .getFirst().markerArea().minZ());
+        assertTrue(assertThrows(IllegalArgumentException.class, () ->
+                CategoryScanEngine.preview(snapshot, disabled)).getMessage().contains("无法唯一归属"));
         for (var options : List.of(material, positions)) {
             var result = CategoryScanEngine.preview(snapshot, options);
             assertEquals(3, result.scan().templates().getFirst().markerArea().minZ());
@@ -790,25 +738,22 @@ public class CategoryScanEngineTest {
     }
 
     @Test
-    void conflictingUpperAndLowerItemsStillSkipTheSliceInsteadOfSelectingOnlyOneCell() {
-        var base = world(-1, -1);
-        var markers = new ArrayList<CategoryMarker>();
-        for (int x = 0; x < 10; x++) {
-            markers.add(new CategoryMarker(new BlockPosition(x, 64, 3), "minecraft:stone"));
-            markers.add(new CategoryMarker(new BlockPosition(x, 65, 3), "minecraft:dirt"));
-        }
-        var result = CategoryScanEngine.preview(new CategoryScanSnapshot(AREA, base.dimension(),
-                base.blocks(), markers), OPTIONS);
-        assertTrue(result.bindings().isEmpty());
-        assertEquals(64, result.scan().templates().getFirst().markerArea().minY());
-        assertEquals(65, result.scan().templates().getFirst().markerArea().maxY());
-        assertTrue(result.scan().slices().stream()
-                .allMatch(slice -> slice.reason().contains("多个物品")));
+    void independentItemsInAReservedPairSkipTheWholeSlice() {
+        var world = world(-1, -1);
+        var scan = CategoryScanEngine.preview(world, OPTIONS).scan();
+        var markers = new ArrayList<>(world.markers());
+        markers.add(new CategoryMarker(new BlockPosition(0, 65, 3), "minecraft:dirt"));
+        var changed = new CategoryScanSnapshot(world.area(), world.dimension(), world.blocks(), markers,
+                world.markerAnchors(), world.frames());
+        var result = CategoryScanEngine.evaluate(changed, scan, OPTIONS);
+        assertTrue(result.scan().slices().getFirst().reason().contains("多个独立物品"));
+        assertEquals(9, result.bindings().size());
     }
 
     public static CategoryScanSnapshot world(int missing, int single) {
         var blocks = new ArrayList<CategoryScanBlock>();
         var markers = new ArrayList<CategoryMarker>();
+        var frames = new ArrayList<CategoryScanSnapshot.Frame>();
         var anchors = new java.util.HashMap<BlockPosition, BlockPosition>();
         for (int i = 0; i < 10; i++) {
             if (i != missing) blocks.add(new CategoryScanBlock(new BlockPosition(i, 64, 1),
@@ -822,7 +767,9 @@ public class CategoryScanEngineTest {
             };
             String id = "minecraft:" + (i % 3 == 0 ? "stone" : i % 3 == 1 ? "dirt" : "fern");
             markers.add(new CategoryMarker(position, id, source, -1));
-            if (source != CategoryMarkerSource.PLACED_ITEM) {
+            if (source == CategoryMarkerSource.ITEM_FRAME) {
+                frames.add(new CategoryScanSnapshot.Frame(position, position.offset(0, -1, 0), id));
+            } else if (source == CategoryMarkerSource.FLOWER_POT) {
                 anchors.put(position, position.offset(0, -1, 0));
             }
             blocks.add(new CategoryScanBlock(position,
@@ -830,7 +777,7 @@ public class CategoryScanEngineTest {
                             : source == CategoryMarkerSource.ITEM_FRAME ? "minecraft:item_frame" : id,
                     "quartz", "north", null, 0, false));
         }
-        return new CategoryScanSnapshot(AREA, "minecraft:overworld", blocks, markers, anchors);
+        return new CategoryScanSnapshot(AREA, "minecraft:overworld", blocks, markers, anchors, frames);
     }
 
     @Test
@@ -842,17 +789,7 @@ public class CategoryScanEngineTest {
         assertEquals(1, result.scan().templates().size());
         assertEquals(10, result.bindings().size());
         assertTrue(result.scan().slices().stream().allMatch(slice -> slice.reason().isEmpty()));
-        var scans = new ArrayList<CategoryZoneClassifier.Scan>();
-        for (var binding : result.bindings()) {
-            var target = new dev.stowling.automation.ContainerTarget(
-                    new BlockPosition(binding.storageArea().minX(), 64, 1), "minecraft:chest",
-                    null, binding.storagePolicy(),
-                    new BlockPosition(binding.storageArea().minX(), 64, 2));
-            scans.add(new CategoryZoneClassifier.Scan(binding, OPTIONS, null, world.markers().stream()
-                    .filter(marker -> binding.markerArea().contains(marker.position())).toList(),
-                    List.of(target)));
-        }
-        var categories = CategoryZoneClassifier.resolve(scans, CategoryRuleRegistry.standard(), null);
+        var categories = categories(world, result);
         assertTrue(categories.succeeded(), categories.message());
         assertEquals(4, categories.categories().get("minecraft:stone").size());
         assertEquals(3, categories.categories().get("minecraft:dirt").size());
@@ -1087,7 +1024,8 @@ public class CategoryScanEngineTest {
         var anchors = new java.util.HashMap<BlockPosition, BlockPosition>();
         original.markerAnchors().forEach((marker, anchor) -> anchors.put(swap(marker), swap(anchor)));
         var result = CategoryScanEngine.preview(new CategoryScanSnapshot(area, original.dimension(),
-                blocks, markers, anchors), OPTIONS);
+                blocks, markers, anchors, original.frames().stream().map(frame -> new CategoryScanSnapshot.Frame(
+                        swap(frame.position()), swap(frame.support()), frame.itemId())).toList()), OPTIONS);
         assertEquals("Z", result.scan().axis());
         assertEquals(List.of(0, 1, 3, 4, 5, 6, 7, 8, 9), result.bindings().stream()
                 .map(binding -> binding.storageArea().minZ()).toList());
@@ -1110,11 +1048,13 @@ public class CategoryScanEngineTest {
     @Test
     void tiedLayoutsFailWithoutGuessingAndEmptyWorldsCannotGenerateAMother() {
         var base = world(-1, -1);
-        var tied = base.blocks().stream().map(block -> block.container() && block.position().x() < 5
-                ? new CategoryScanBlock(block.position(), block.blockId(), "single", block.facing(),
-                        null, 0, false) : block).toList();
-        assertThrows(IllegalArgumentException.class, () -> CategoryScanEngine.preview(
-                new CategoryScanSnapshot(AREA, base.dimension(), tied, base.markers()), OPTIONS));
+        var grid = new ArrayList<CategoryScanBlock>();
+        for (int x = 0; x < 2; x++) {
+            for (int z = 0; z < 2; z++) grid.add(physical(new BlockPosition(x, 64, z), "minecraft:barrel"));
+        }
+        var tied = new CategoryScanSnapshot(new AreaBounds(0, 64, 0, 1, 65, 1), base.dimension(), grid, List.of());
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> CategoryScanEngine.preview(tied, OPTIONS))
+                .getMessage().contains("并列"));
         assertThrows(IllegalArgumentException.class, () -> CategoryScanEngine.preview(
                 new CategoryScanSnapshot(AREA, base.dimension(), List.of(), List.of()), OPTIONS));
     }

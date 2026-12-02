@@ -192,8 +192,6 @@
                             <div>
                                 <h2 id="editor-title">坐标编辑</h2>
                                 <p id="editor-subtitle">编辑当前坐标的基本信息</p>
-                                <span id="coordinate-experiment-status" class="category-experiment-status"
-                                      role="status" hidden>已启用 · scan-role-slot-recognition（角色与附着槽识别）</span>
                             </div>
                             <label class="coordinate-debug-mode" for="task-debug-mode">
                                 <span>实验性模式</span>
@@ -1083,44 +1081,6 @@
                                             </div>
                                             <div id="category-bindings"></div>
                                         </div>
-                                        <section id="coordinate-experiments" class="category-experiments"
-                                                 aria-label="实验性设置" hidden inert>
-                                            <button id="coordinate-experiments-toggle"
-                                                    class="category-group-trigger category-option-row"
-                                                    type="button" aria-expanded="false"
-                                                    aria-controls="coordinate-experiments-panel">
-                                                <span class="category-option-label">
-                                                    实验性设置
-                                                    <small id="coordinate-experiments-summary"
-                                                           aria-live="polite">未启用</small>
-                                                </span>
-                                                <svg aria-hidden="true" width="18" height="18"
-                                                     viewBox="0 0 24 24" fill="none"
-                                                     stroke="currentColor" stroke-width="1.8">
-                                                    <path d="m9 18 6-6-6-6"/>
-                                                </svg>
-                                            </button>
-                                            <div id="coordinate-experiments-panel"
-                                                 class="category-experiments-panel" hidden inert>
-                                                <div id="category-scan-role-slot-row"
-                                                     class="category-option-sub">
-                                                    <label class="category-option-label"
-                                                           for="category-scan-role-slot">
-                                                        <span class="category-debug-title">
-                                                            <span>角色与附着槽识别</span>
-                                                            <span class="category-debug-badge">实验性设置</span>
-                                                        </span>
-                                                        <small>实验性设置；区分双箱储存与功能设施、按主格与固定附着邻格取物（空框跳过）并自动识别常见支撑材质。</small>
-                                                    </label>
-                                                    <label class="category-option-switch"
-                                                           for="category-scan-role-slot">
-                                                        <input id="category-scan-role-slot"
-                                                               type="checkbox" role="switch"
-                                                               aria-label="角色与附着槽识别">
-                                                    </label>
-                                                </div>
-                                            </div>
-                                        </section>
                                     </div>
                                 </div>
                             </div>

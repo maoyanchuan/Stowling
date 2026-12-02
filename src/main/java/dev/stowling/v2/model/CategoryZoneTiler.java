@@ -114,8 +114,7 @@ public final class CategoryZoneTiler {
                 return dev.stowling.v2.scan.CategoryScanEngine.templateFor(zone.scan(), index);
             }
             return dev.stowling.v2.scan.CategoryScanEngine.templateFor(zone.scan(),
-                    zone.bindings().get(index).id(),
-                    zone.usesScanRoleSlots());
+                    zone.bindings().get(index).id());
         }
         if (zone.expansion() == null || index < zone.expansion().templateCount()) {
             return zone.bindings().get(index);

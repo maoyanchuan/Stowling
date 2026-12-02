@@ -13,12 +13,12 @@ public final class CategoryOptionsJson {
         if (value == null || value.isJsonNull()) return;
         JsonObject options = object(value, Set.of("scopeMode", "recognitionMode", "storageMethod",
                 "noCacheLocation", "cacheDestination", "ignoreSupportBlock", "supportBlock",
-                "bulkStacks", "ignoreMarkerPositions", "scanRoleSlotRecognition",
+                "bulkStacks", "ignoreMarkerPositions",
                 "ignoredMarkerPositions", "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
                 "multiItemBindings", "unstackableOverflowRef",
                 "refillLoose", "refillLooseFullBoxes", "perItemLooseStacks"));
         for (String key : Set.of("ignoreSupportBlock", "ignoreMarkerPositions",
-                "ignoreRepeatedBlocks", "multiItemBindingsEnabled", "scanRoleSlotRecognition",
+                "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
                 "refillLoose", "refillLooseFullBoxes")) {
             primitive(options.get(key), "boolean");
         }
@@ -76,6 +76,7 @@ public final class CategoryOptionsJson {
 
     private static void migrateOptions(JsonObject options, boolean zoneEnabled) {
         consumeLegacyBoolean(options, "scanSkipEmptyMarkerGroups");
+        consumeLegacyBoolean(options, "scanRoleSlotRecognition");
         consumeLegacyBoolean(options, "unstackablePerItemPacking");
         boolean selected = consumeLegacyBoolean(options, "perItemPackingSelected");
         if (options != null && zoneEnabled && selected) {

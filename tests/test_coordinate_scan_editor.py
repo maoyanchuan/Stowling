@@ -127,14 +127,12 @@ def test_retired_scan_skip_empty_field_is_not_emitted_by_model_payload() -> None
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is required")
-def test_role_slot_flag_and_scan_facilities_round_trip_without_leaking_to_group_options() -> None:
+def test_retired_scan_flags_are_not_emitted_and_scan_facilities_round_trip() -> None:
     result = run_model(SCAN_SETUP + """
         scan.facilities = [
             {position: {x: 1, y: 64, z: 0}, blockIds: ['minecraft:hopper'], required: true},
             {position: {x: 1, y: 65, z: 4}, blockIds: ['minecraft:barrel', 'minecraft:shulker_box'], required: false}
         ];
-        const baseline = model.payload(model.resources(directory)[0]);
-        raw.categoryOptions = {...options, scanRoleSlotRecognition: true};
         const value = model.resources(directory)[0];
         value.bindings[0].optionsEnabled = true;
         value.bindings[0].categoryOptions = {...value.categoryOptions, storageMethod: 'mixed'};
@@ -143,10 +141,10 @@ def test_role_slot_flag_and_scan_facilities_round_trip_without_leaking_to_group_
         const restored = model.resources({categoryZones: [{...raw,
             categoryOptions: saved.categoryOptions, scan: saved.scan}]})[0];
         const reloaded = model.payload(restored);
-        process.stdout.write(JSON.stringify({baseline, saved, copied, reloaded}));
+        process.stdout.write(JSON.stringify({saved, copied, reloaded}));
     """)
-    assert result["baseline"]["categoryOptions"]["scanRoleSlotRecognition"] is False
-    assert result["saved"]["categoryOptions"]["scanRoleSlotRecognition"] is True
+    assert "scanSkipEmptyMarkerGroups" not in result["saved"]["categoryOptions"]
+    assert "scanRoleSlotRecognition" not in result["saved"]["categoryOptions"]
     assert "scanRoleSlotRecognition" not in result["saved"]["bindings"][0]["categoryOptions"]
     assert result["saved"]["scan"]["facilities"] == [
         {"position": {"x": 1, "y": 64, "z": 0}, "blockIds": ["minecraft:hopper"], "required": True},
@@ -611,9 +609,10 @@ def test_applied_scan_with_skipped_empty_groups_shows_summary_without_experiment
     install_scan_service(page)
     save = page.locator('#coordinate-form button[type="submit"]')
 
+    assert page.locator("#coordinate-experiments").count() == 0
     assert page.locator("#category-scan-skip-empty").count() == 0
-    assert page.locator("#coordinate-experiments").is_hidden()
-    assert page.locator("#coordinate-experiment-status").is_hidden()
+    assert page.locator("#category-scan-role-slot").count() == 0
+    assert page.locator("#coordinate-experiment-status").count() == 0
 
     scan_mode(page)
     page.evaluate("""() => {
@@ -811,68 +810,17 @@ def test_canvas_ux_eraser_replace_redo_zoom_inspector_and_station_batch_links(
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
-def test_role_slot_experimental_menu_styles_detected_supports_facilities_and_invalidation(
+def test_merged_role_slot_preview_fills_detected_supports_and_round_trips_facilities(
     editor_page: Any,
 ) -> None:
     page = editor_page
     install_scan_service(page)
     save = page.locator('#coordinate-form button[type="submit"]')
-    debug_toggle = page.locator("#task-debug-mode")
-    experiments = page.locator("#coordinate-experiments")
-    experiments_toggle = page.locator("#coordinate-experiments-toggle")
-    experiments_panel = page.locator("#coordinate-experiments-panel")
-    role_slot = page.locator("#category-scan-role-slot")
-    status_badge = page.locator("#coordinate-experiment-status")
 
-    # Default hidden & inert while top-right experimental mode is off.
-    assert experiments.is_hidden()
-    assert experiments.evaluate("el => el.inert") is True
-    assert status_badge.is_hidden()
+    assert page.locator("#coordinate-experiments").count() == 0
+    assert page.locator("#category-scan-role-slot").count() == 0
+    assert page.locator("#coordinate-experiment-status").count() == 0
 
-    # Top-right experimental mode capsule switch dimensions (42px x 24px).
-    debug_box = debug_toggle.bounding_box()
-    assert debug_box is not None
-    assert round(debug_box["width"]) == 42
-    assert round(debug_box["height"]) == 24
-
-    # Turning on experimental mode reveals collapsed bottom submenu only for category zones.
-    debug_toggle.check()
-    assert experiments.is_visible()
-    assert experiments.evaluate("el => el.inert") is False
-    assert experiments_toggle.get_attribute("aria-expanded") == "false"
-    assert experiments_panel.is_hidden()
-
-    # Expand bottom submenu and check computed styles (13px density, 56x32 switch, 12px/400 badge).
-    experiments_toggle.click()
-    assert experiments_toggle.get_attribute("aria-expanded") == "true"
-    assert experiments_panel.is_visible()
-    role_box = role_slot.bounding_box()
-    assert role_box is not None
-    assert round(role_box["width"]) == 56
-    assert round(role_box["height"]) == 32
-    assert page.locator("#category-scan-role-slot-row .category-option-label").evaluate(
-        "el => getComputedStyle(el).fontSize"
-    ) == "13px"
-    badge_style = page.locator("#category-scan-role-slot-row .category-debug-badge").evaluate(
-        "el => ({fontSize: getComputedStyle(el).fontSize, fontWeight: getComputedStyle(el).fontWeight})"
-    )
-    assert badge_style == {"fontSize": "12px", "fontWeight": "400"}
-
-    # Enable role-slot experiment; status badge stays visible even when submenu collapses or debug mode turns off.
-    role_slot.check()
-    assert status_badge.is_visible()
-    assert "scan-role-slot-recognition" in status_badge.inner_text()
-    assert status_badge.evaluate("el => getComputedStyle(el).fontSize") == "12px"
-    experiments_toggle.click()
-    assert experiments_panel.is_hidden()
-    assert status_badge.is_visible()
-    debug_toggle.uncheck()
-    assert experiments.is_hidden()
-    assert experiments.evaluate("el => el.inert") is True
-    assert status_badge.is_visible()
-    assert role_slot.is_checked()
-
-    # Mock backend returning detectedSupportBlockIds and scan.facilities on PREVIEW.
     page.evaluate("""() => {
         const previous = window.Stowling.request.bind(window.Stowling);
         window.Stowling.request = async (path, request = {}) => {
@@ -906,41 +854,29 @@ def test_role_slot_experimental_menu_styles_detected_supports_facilities_and_inv
     scan_mode(page)
     page.locator("#category-scan-start").click()
 
-    # Preview request sent scanRoleSlotRecognition=true, and detected supports auto-populated form.
-    assert page.evaluate("window.__scanRequests.at(-1).categoryOptions.scanRoleSlotRecognition") is True
+    assert page.evaluate("'scanRoleSlotRecognition' in window.__scanRequests.at(-1).categoryOptions") is False
     assert page.locator("#category-ignore-support").is_checked()
     assert page.locator("#category-support-block").input_value() == (
         "minecraft:calcite\nminecraft:smooth_quartz_stairs"
     )
 
-    # Focusing facility piece shows facility chip in inspector.
     hopper = page.locator('#category-scan-map [aria-label*="minecraft:hopper"]')
     hopper.focus()
     assert "设施（必需）：minecraft:hopper" in page.locator(".inspector-groups").inner_text()
 
-    # Confirm preserves facilities and detected supports; Save round-trips both.
     page.locator("#category-scan-apply").click()
     assert save.is_enabled()
     confirm_req = page.evaluate("window.__scanRequests.at(-1)")
-    assert confirm_req["categoryOptions"]["scanRoleSlotRecognition"] is True
+    assert "scanRoleSlotRecognition" not in confirm_req["categoryOptions"]
     assert confirm_req["scan"]["facilities"] == [
         {"position": {"x": 1, "y": 64, "z": 0}, "blockIds": ["minecraft:hopper"], "required": True}
     ]
 
-    # Toggling the experimental switch after apply invalidates verification and disables Save.
-    debug_toggle.check()
-    experiments_toggle.click()
-    role_slot.uncheck()
-    assert save.is_disabled()
-    role_slot.check()
-    page.locator("#category-scan-apply").click()
-    assert save.is_enabled()
-
-    page.locator("#coordinate-name").fill("角色附着槽实验分类区")
+    page.locator("#coordinate-name").fill("角色附着槽主流程分类区")
     save.click()
     page.wait_for_function("window.__savedScan !== undefined")
     saved_scan = page.evaluate("window.__savedScan")
-    assert saved_scan["categoryOptions"]["scanRoleSlotRecognition"] is True
+    assert "scanRoleSlotRecognition" not in saved_scan["categoryOptions"]
     assert saved_scan["categoryOptions"]["ignoreSupportBlock"] is True
     assert "minecraft:calcite" in saved_scan["categoryOptions"]["supportBlock"]
     assert saved_scan["scan"]["facilities"] == [

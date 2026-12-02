@@ -14,11 +14,7 @@ import java.util.Set;
 
 /** Maximum-evidence one-to-one display assignment; tied optima remain editable ambiguities. */
 final class CategoryScanAssignment {
-    record Choice(BlockPosition anchor, AreaBounds area, long score, Set<Integer> slices) {
-        Choice(BlockPosition anchor, AreaBounds area, long score) {
-            this(anchor, area, score, Set.of());
-        }
-    }
+    record Choice(BlockPosition anchor, AreaBounds area, long score) {}
 
     record Result(List<Choice> choices, Set<Integer> ambiguous) {
     }

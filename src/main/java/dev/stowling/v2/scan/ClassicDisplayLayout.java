@@ -5,6 +5,7 @@ import dev.stowling.v2.model.AreaBounds;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Seven double chests per side of the confirmed 19-column cross section. */
 final class ClassicDisplayLayout {
@@ -21,7 +22,7 @@ final class ClassicDisplayLayout {
     private ClassicDisplayLayout() {}
 
     static Map<AreaBounds, Slot> match(List<CategoryScanBlock> boxes, String axis,
-            AreaBounds mother, Map<BlockPosition, BlockPosition> observed) {
+            AreaBounds mother, Map<BlockPosition, Set<BlockPosition>> observed) {
         if (boxes.size() != 2 * SIDE.size()) return Map.of();
         boolean alongZ = axis.equals("Z");
         int left = Integer.MAX_VALUE;
@@ -65,15 +66,16 @@ final class ClassicDisplayLayout {
         // The same chest ring can carry a different display layout. Respect observed faces.
         var attachments = new HashMap<BlockPosition, BlockPosition>();
         for (var slot : result.values()) attachments.put(slot.support(), slot.attachment());
-        for (var link : observed.entrySet()) {
-            var support = link.getValue();
-            var at = link.getKey();
+        for (var entry : observed.entrySet()) {
+            var support = entry.getKey();
             var base = point(alongZ, alongZ ? support.x() : support.z(), support.y(), plane);
             var expected = attachments.get(base);
-            if (expected != null && !at.equals(support)
-                    && ((alongZ ? at.z() != support.z() : at.x() != support.x())
-                    || !point(alongZ, alongZ ? at.x() : at.z(), at.y(), plane).equals(expected))) {
-                return Map.of();
+            if (expected == null) continue;
+            for (var at : entry.getValue()) {
+                if ((alongZ ? at.z() != support.z() : at.x() != support.x())
+                        || !point(alongZ, alongZ ? at.x() : at.z(), at.y(), plane).equals(expected)) {
+                    return Map.of();
+                }
             }
         }
         return result;

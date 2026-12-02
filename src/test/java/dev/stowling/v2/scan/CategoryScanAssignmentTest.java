@@ -39,7 +39,7 @@ class CategoryScanAssignmentTest {
         }
         var world = new CategoryScanSnapshot(new AreaBounds(0, 0, 0, 6, 2, 11),
                 "minecraft:overworld", blocks, markers);
-        var scan = CategoryScanEngine.preview(world, CategoryScanEngineTest.ROLE_OPTIONS).scan();
+        var scan = CategoryScanEngine.preview(world, CategoryScanEngineTest.OPTIONS).scan();
         for (var group : scan.templates()) {
             int expected = group.storageArea().minX() == 1 ? 0 : 3;
             assertEquals(List.of(new BlockPosition(expected, 1, scan.templateIndex())),

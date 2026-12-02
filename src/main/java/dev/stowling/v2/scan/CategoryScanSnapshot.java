@@ -31,8 +31,4 @@ public record CategoryScanSnapshot(AreaBounds area, String dimension,
         markers = List.copyOf(markers);
         markerAnchors = Map.copyOf(markerAnchors);
     }
-
-    public BlockPosition anchor(CategoryMarker marker) {
-        return markerAnchors.getOrDefault(marker.position(), marker.position());
-    }
 }

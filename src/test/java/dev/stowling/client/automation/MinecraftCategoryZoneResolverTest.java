@@ -28,7 +28,6 @@ public class MinecraftCategoryZoneResolverTest {
             dev.stowling.v2.model.CategoryZoneDefinition zone,
             dev.stowling.v2.scan.CategoryScanSnapshot world, Set<CategoryMarkerSource> sources) {
         var reader = MinecraftCategoryZoneResolver.bindingMarkers(zone, () -> world,
-                () -> new dev.stowling.v2.scan.CategoryScanMarkers(world.markers(), world.markerAnchors()),
                 (binding, selected, excluded) -> world.markers().stream()
                         .filter(m -> binding.markerArea().contains(m.position()) && selected.contains(m.source())
                                 && !excluded.contains(m.position())).toList());
@@ -45,7 +44,7 @@ public class MinecraftCategoryZoneResolverTest {
     @Test
     void runtimeReadsOnlyTheSelectedResourceAndNeverRestoresAFilteredFramesSupport() {
         var world = dev.stowling.v2.scan.CategoryScanEngineTest.roleWorld();
-        var options = dev.stowling.v2.scan.CategoryScanEngineTest.ROLE_OPTIONS;
+        var options = dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS;
         var checked = dev.stowling.v2.scan.CategoryScanEngine.evaluate(world,
                 dev.stowling.v2.scan.CategoryScanEngine.preview(world, options).scan(), options);
         var zone = new dev.stowling.v2.model.CategoryZoneDefinition(java.util.UUID.randomUUID(), "roles",
@@ -58,51 +57,16 @@ public class MinecraftCategoryZoneResolverTest {
         assertEquals(List.of(new BlockPosition(1, 1, 4)), placedOnly.categories().get("minecraft:calcite")
                 .stream().map(ContainerTarget::position).toList());
 
-        var baseline = dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS;
-        var oldWorld = dev.stowling.v2.scan.CategoryScanEngineTest.world(-1, -1);
-        var oldScan = dev.stowling.v2.scan.CategoryScanEngine.preview(oldWorld, baseline);
-        var closed = new dev.stowling.v2.model.CategoryZoneDefinition(java.util.UUID.randomUUID(), "legacy",
-                oldScan.bindings(), null, baseline, oldWorld.area(), oldScan.scan());
         var manual = new dev.stowling.v2.model.CategoryZoneDefinition(java.util.UUID.randomUUID(), "manual",
                 zone.bindings(), null, options);
         var calls = new ArrayList<String>();
-        for (var resource : List.of(zone, closed, manual)) {
+        for (var resource : List.of(zone, manual)) {
             var reader = MinecraftCategoryZoneResolver.bindingMarkers(resource,
                     () -> { calls.add("role"); return world; },
-                    () -> { calls.add("legacy"); return new dev.stowling.v2.scan.CategoryScanMarkers(
-                            oldWorld.markers(), oldWorld.markerAnchors()); },
                     (binding, sources, excluded) -> { calls.add("manual"); return List.of(); });
             reader.read(resource.bindings().getFirst(), Set.of(CategoryMarkerSource.PLACED_ITEM), Set.of());
         }
-        assertEquals(List.of("role", "legacy", "manual"), calls);
-    }
-
-    @Test
-    void pressurePlateUsesItsPhysicalCoordinateAndOnlyItsOwnQuartzSupportIsRemoved() {
-        var support = new BlockPosition(222, -24, -74);
-        var plate = support.offset(0, 1, 0);
-        var separate = support.offset(0, 0, 1);
-        LevelReader level = (LevelReader) Proxy.newProxyInstance(LevelReader.class.getClassLoader(),
-                new Class<?>[]{LevelReader.class}, (proxy, method, args) -> {
-                    if (method.getName().equals("getBlockState")) {
-                        return ((BlockPos) args[0]).equals(new BlockPos(plate.x(), plate.y(), plate.z()))
-                                ? Blocks.OAK_PRESSURE_PLATE.defaultBlockState()
-                                : Blocks.QUARTZ_BLOCK.defaultBlockState();
-                    }
-                    if (method.getName().equals("getBlockEntity")) return null;
-                    throw new UnsupportedOperationException(method.getName());
-                });
-        var markers = new ArrayList<>(List.of(new CategoryMarker(plate, "minecraft:oak_pressure_plate"),
-                new CategoryMarker(support, "minecraft:quartz_block"),
-                new CategoryMarker(separate, "minecraft:quartz_block")));
-        var anchors = new java.util.HashMap<BlockPosition, BlockPosition>();
-        MinecraftCategoryZoneResolver.removeDisplaySupports(level, markers, anchors);
-        assertEquals(List.of(new CategoryMarker(plate, "minecraft:oak_pressure_plate"),
-                new CategoryMarker(separate, "minecraft:quartz_block")), markers);
-        assertEquals(Map.of(plate, support), anchors);
-        assertEquals(List.of(new CategoryMarker(support, "minecraft:quartz_block")),
-                readBlock(Blocks.QUARTZ_BLOCK, support, Set.of(), Map.of(),
-                        Set.copyOf(CategoryMarkerSource.SMART_SOURCES)));
+        assertEquals(List.of("role", "manual"), calls);
     }
 
     @Test
@@ -133,14 +97,14 @@ public class MinecraftCategoryZoneResolverTest {
         var facing = net.minecraft.world.level.block.state.properties.BlockStateProperties
                 .HORIZONTAL_FACING;
         for (var block : List.of(Blocks.TORCH, Blocks.REDSTONE_TORCH, Blocks.OAK_PRESSURE_PLATE)) {
-            assertEquals(down, MinecraftCategoryScan.displaySupportDirection(
+            assertEquals(down, MinecraftCategoryZoneResolver.supportDirection(
                     block.defaultBlockState()));
         }
-        assertEquals(up, MinecraftCategoryScan.displaySupportDirection(
+        assertEquals(up, MinecraftCategoryZoneResolver.supportDirection(
                 properties.setValue(face, ceiling)));
-        assertEquals(south.getOpposite(), MinecraftCategoryScan.displaySupportDirection(
+        assertEquals(south.getOpposite(), MinecraftCategoryZoneResolver.supportDirection(
                 properties.setValue(face, wall).setValue(facing, south)));
-        org.junit.jupiter.api.Assertions.assertNull(MinecraftCategoryScan.displaySupportDirection(
+        org.junit.jupiter.api.Assertions.assertNull(MinecraftCategoryZoneResolver.supportDirection(
                 Blocks.QUARTZ_BLOCK.defaultBlockState()));
     }
 
@@ -159,16 +123,16 @@ public class MinecraftCategoryZoneResolverTest {
     }
 
     @Test
-    void experimentalSupportDirectionsUsePhysicalFacesIncludingCopperLanterns() {
+    void supportDirectionsUsePhysicalFacesIncludingCopperLanterns() {
         var east = net.minecraft.core.Direction.EAST;
         for (var block : List.of(Blocks.OAK_WALL_SIGN, Blocks.BRAIN_CORAL_WALL_FAN, Blocks.WALL_TORCH)) {
             var state = block.defaultBlockState().setValue(
                     net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, east);
-            assertEquals(east.getOpposite(), MinecraftCategoryZoneResolver.roleSupportDirection(state));
+            assertEquals(east.getOpposite(), MinecraftCategoryZoneResolver.supportDirection(state));
         }
         for (var block : List.of(Blocks.BRAIN_CORAL_FAN, Blocks.SEA_PICKLE, Blocks.TRIPWIRE, Blocks.SOUL_TORCH, Blocks.REDSTONE_TORCH)) {
             assertEquals(net.minecraft.core.Direction.DOWN,
-                    MinecraftCategoryZoneResolver.roleSupportDirection(block.defaultBlockState()));
+                    MinecraftCategoryZoneResolver.supportDirection(block.defaultBlockState()));
         }
         var lanterns = new ArrayList<Block>(List.of(Blocks.LANTERN, Blocks.SOUL_LANTERN));
         net.minecraft.core.registries.BuiltInRegistries.BLOCK.stream().filter(block ->
@@ -177,15 +141,19 @@ public class MinecraftCategoryZoneResolverTest {
         assertTrue(lanterns.size() > 2);
         for (var block : lanterns) {
             var state = block.defaultBlockState();
-            assertEquals(net.minecraft.core.Direction.DOWN, MinecraftCategoryZoneResolver.roleSupportDirection(state));
-            assertEquals(net.minecraft.core.Direction.UP, MinecraftCategoryZoneResolver.roleSupportDirection(
+            assertEquals(net.minecraft.core.Direction.DOWN, MinecraftCategoryZoneResolver.supportDirection(state));
+            assertEquals(net.minecraft.core.Direction.UP, MinecraftCategoryZoneResolver.supportDirection(
                     state.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HANGING, true)));
         }
-        assertEquals(east.getOpposite(), MinecraftCategoryZoneResolver.roleSupportDirection(
+        assertEquals(east.getOpposite(), MinecraftCategoryZoneResolver.supportDirection(
+                Blocks.OAK_TRAPDOOR.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN, true)
+                        .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, east)));
+        assertEquals(east.getOpposite(), MinecraftCategoryZoneResolver.supportDirection(
                 Blocks.END_ROD.defaultBlockState().setValue(
                         net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING, east)));
-        org.junit.jupiter.api.Assertions.assertNull(MinecraftCategoryZoneResolver.supportDirection(
-                Blocks.OAK_WALL_SIGN.defaultBlockState()));
+        assertEquals(net.minecraft.core.Direction.DOWN, MinecraftCategoryZoneResolver.supportDirection(
+                Blocks.POTTED_FERN.defaultBlockState()));
     }
 
     @Test
@@ -197,29 +165,6 @@ public class MinecraftCategoryZoneResolverTest {
                 upper, net.minecraft.core.Direction.EAST));
         assertEquals(upper.north(), MinecraftCategoryZoneResolver.itemFrameSupport(
                 upper, net.minecraft.core.Direction.SOUTH));
-    }
-
-    @Test
-    void pottedSupportRemovalIsLocalAndLeavesTheSameMaterialAsAStandaloneMarker() {
-        var pot = new BlockPosition(0, 65, 3);
-        var support = pot.offset(0, -1, 0);
-        var separate = support.offset(1, 0, 0);
-        LevelReader level = (LevelReader) Proxy.newProxyInstance(LevelReader.class.getClassLoader(),
-                new Class<?>[]{LevelReader.class}, (proxy, method, args) -> {
-                    if (method.getName().equals("getBlockState")) {
-                        return ((BlockPos) args[0]).equals(new BlockPos(0, 65, 3))
-                                ? Blocks.POTTED_FERN.defaultBlockState()
-                                : Blocks.STONE.defaultBlockState();
-                    }
-                    if (method.getName().equals("getBlockEntity")) return null;
-                    throw new UnsupportedOperationException(method.getName());
-                });
-        var markers = new ArrayList<>(List.of(new CategoryMarker(pot, "minecraft:fern",
-                CategoryMarkerSource.FLOWER_POT, -1), new CategoryMarker(support, STONE),
-                new CategoryMarker(separate, STONE)));
-        MinecraftCategoryZoneResolver.removePottedSupports(level, markers);
-        assertEquals(List.of(new CategoryMarker(pot, "minecraft:fern",
-                CategoryMarkerSource.FLOWER_POT, -1), new CategoryMarker(separate, STONE)), markers);
     }
 
     private static final String CHEST = "minecraft:chest";

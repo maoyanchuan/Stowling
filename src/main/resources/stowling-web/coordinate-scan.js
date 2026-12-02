@@ -428,8 +428,7 @@
                 groups: normalizedGroups,
                 markerAnchors: displayMaps.markerAnchors,
                 attachmentSlots: draft.attachmentSlots ? displayMaps.attachmentSlots : null,
-                facilities: draft.facilities || [],
-                scanRoleSlotRecognition: Boolean(globalOptions?.scanRoleSlotRecognition)
+                facilities: draft.facilities || []
             });
         }
 
@@ -818,11 +817,10 @@
                         || event.target === layer) return;
                 const inStorage = Boolean(event.target.closest("#category-scan-storage"));
                 const inDetails = Boolean(event.target.closest("#category-details"));
-                const inExperiments = Boolean(event.target.closest("#coordinate-experiments"));
-                if (!inStorage && !inDetails && !inExperiments) return;
+                if (!inStorage && !inDetails) return;
                 if (inDetails) syncGroups();
                 if (draft) scanOptions = helpers.readOptions();
-                if ((inStorage || inExperiments) && !draft) {
+                if (inStorage && !draft) {
                     helpers.changed();
                     return;
                 }

@@ -40,6 +40,10 @@ public final class RoleSlotObservation {
         }
     }
 
+    Map<BlockPosition, Set<BlockPosition>> attachedCells() {
+        return neighbors;
+    }
+
     private List<CategoryMarker> at(BlockPosition cell) {
         return markers.getOrDefault(cell, List.of());
     }
@@ -155,7 +159,7 @@ public final class RoleSlotObservation {
 
     record CandidateSlot(CategoryScanAssignment.Choice choice, Set<BlockPosition> neighbors) {}
 
-    CandidateSlot candidate(BlockPosition main, AreaBounds box, String axis, int step, int count,
+    CandidateSlot candidate(BlockPosition main, BlockPosition reserved, AreaBounds box, String axis, int step, int count,
             int mother, AreaBounds slab, List<AreaBounds> storage, Set<BlockPosition> facilities,
             Set<String> ignoredIds, Set<BlockPosition> excluded) {
         var items = new HashSet<String>();
@@ -206,6 +210,11 @@ public final class RoleSlotObservation {
             if (occupied == count && (id.equals("minecraft:white_stained_glass")
                     || id.equals("minecraft:smooth_quartz"))) score = -1000000L;
             if (occupied == 1 && CategoryScanBlock.CONTAINER_IDS.contains(id)) score = -1000000L;
+        }
+        if (observedSlots.isEmpty() && reserved != null && !facilities.contains(reserved)) {
+            // The known 19-column layout reserves an empty pair. Real display evidence still wins.
+            observedSlots.add(reserved);
+            if (occupied == 0) score = 0;
         }
         var area = CategoryScanEngine.point(main);
         if (observedSlots.size() == 1) {

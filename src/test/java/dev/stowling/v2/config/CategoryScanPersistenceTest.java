@@ -29,11 +29,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class CategoryScanPersistenceTest {
     @Test
-    void displayContainerRolesAndPhysicalAlternativesSurviveSaveReopenAndRevalidation()
+    void displayContainerRolesAndAttachmentSlotsSurviveSaveReopenAndRevalidation()
             throws Exception {
         for (var world : List.of(CategoryScanEngineTest.displayedChestWorld(),
                 CategoryScanEngineTest.pressurePlateWorld())) {
             var result = CategoryScanEngine.preview(world, CategoryScanEngineTest.OPTIONS);
+            result = CategoryScanEngine.evaluate(world, result.scan(), CategoryScanEngineTest.OPTIONS);
             var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Scanned", result.bindings(),
                     null, CategoryScanEngineTest.OPTIONS, world.area(), result.scan());
             var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(),
@@ -54,19 +55,23 @@ class CategoryScanPersistenceTest {
     }
 
     @Test
-    void roleFacilitiesRoundTripWithResourceSwitchAndVerifiedBindings() throws Exception {
+    void saved405ScanMigratesWithFacilitiesSlotsAndVerifiedBindings() throws Exception {
         var world = CategoryScanEngineTest.roleWorld();
-        var options = CategoryScanEngineTest.ROLE_OPTIONS;
+        var options = CategoryScanEngineTest.OPTIONS;
         var preview = CategoryScanEngine.preview(world, options);
         var confirmed = CategoryScanEngine.evaluate(world, preview.scan(), options);
         var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Roles", confirmed.bindings(), null,
                 options, world.area(), confirmed.scan());
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(), List.of(), List.of(zone));
         var path = directory.resolve("roles.json");
-        Files.writeString(path, new Gson().toJson(config));
+        var oldConfig = new Gson().toJsonTree(config).getAsJsonObject();
+        oldConfig.getAsJsonArray("categoryZones").get(0).getAsJsonObject().getAsJsonObject("categoryOptions")
+                .addProperty("scanRoleSlotRecognition", true);
+        Files.writeString(path, oldConfig.toString());
         var store = new ConfigStore(path);
         var loaded = store.read();
         store.save(loaded.revision(), loaded.config());
+        assertFalse(Files.readString(path).contains("scanRoleSlotRecognition"));
         var reopened = new ConfigStore(path).read().config().categoryZones().getFirst();
         assertEquals(zone, reopened);
         var resolved = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(

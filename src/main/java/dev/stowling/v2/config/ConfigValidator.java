@@ -1876,8 +1876,7 @@ public final class ConfigValidator {
                         || !dev.stowling.v2.scan.CategoryScanEngine.sameArea(
                                 zone.overallArea(), zone.scan().area())
                         || !zone.bindings().equals(
-                                dev.stowling.v2.scan.CategoryScanEngine.savedBindings(zone.scan(),
-                                        zone.usesScanRoleSlots()))) {
+                                dev.stowling.v2.scan.CategoryScanEngine.savedBindings(zone.scan()))) {
                     throw new V2ValidationException("扫描母版、有效片与保存绑定不一致");
                 }
             }

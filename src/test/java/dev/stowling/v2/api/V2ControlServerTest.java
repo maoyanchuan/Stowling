@@ -165,7 +165,7 @@ class V2ControlServerTest {
                     reads.incrementAndGet();
                     var world = observed.get();
                     return new dev.stowling.v2.scan.CategoryScanSnapshot(area, world.dimension(),
-                            world.blocks(), world.markers(), world.markerAnchors());
+                            world.blocks(), world.markers(), world.markerAnchors(), world.frames());
                 });
         var gson = new Gson();
         var request = new JsonObject();
@@ -265,16 +265,15 @@ class V2ControlServerTest {
     }
 
     @Test
-    void roleScanPreviewConfirmSaveReloadAndTaskReadShareResourceOptions() throws Exception {
+    void scanPreviewConfirmSaveReloadAndTaskReadShareSlotRules() throws Exception {
         var file = directory.resolve("role-zone.json");
         var store = new ConfigStore(file);
         store.loadOrReset();
         var world = dev.stowling.v2.scan.CategoryScanEngineTest.roleWorld();
-        var reads = new java.util.ArrayList<Boolean>();
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
         var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of)
-                .withCategoryScanner((area, role) -> { reads.add(role); return world; }, Map.of());
+                .withCategoryScanner(area -> { reads.incrementAndGet(); return world; });
         var options = new JsonObject();
-        options.addProperty("scanRoleSlotRecognition", true);
         var payload = new JsonObject();
         payload.add("area", new Gson().toJsonTree(world.area()));
         payload.add("categoryOptions", options);
@@ -311,8 +310,7 @@ class V2ControlServerTest {
             var created = fixture.send(endpoint, "POST", payload.toString());
             assertEquals(201, created.statusCode(), created.body());
             var saved = new ConfigStore(file).read().config().categoryZones().getFirst();
-            assertTrue(saved.usesScanRoleSlots());
-            assertFalse(saved.scan().templates().getFirst().categoryOptions().scanRoleSlotRecognition());
+            assertFalse(object(created).toString().contains("scanRoleSlotRecognition"));
             assertEquals(options.get("supportBlock").getAsString(), saved.categoryOptions().supportBlock());
             assertEquals(3, saved.scan().facilities().size());
             var task = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(
@@ -336,7 +334,7 @@ class V2ControlServerTest {
             options.addProperty("storageMethod", "box");
             var reused = fixture.send(path, "PUT", payload.toString());
             assertEquals(200, reused.statusCode(), reused.body());
-            assertEquals(List.of(true, true, true), reads);
+            assertEquals(3, reads.get());
             var withStance = new ConfigStore(file).read().config().categoryZones().getFirst();
             var placed = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(
                     withStance, world, null);
@@ -350,13 +348,17 @@ class V2ControlServerTest {
             optional.addProperty("required", true);
             var reread = fixture.send(path, "PUT", payload.toString());
             assertEquals(200, reread.statusCode(), reread.body());
-            assertEquals(List.of(true, true, true, true), reads);
+            assertEquals(4, reads.get());
             payload.add("revision", object(reread).get("revision"));
             options.addProperty("scanRoleSlotRecognition", false);
-            var disabled = fixture.send(path, "PUT", payload.toString());
-            // The baseline sees the synthetic fixed hopper outside storage.
-            assertEquals(400, disabled.statusCode(), disabled.body());
-            assertEquals(List.of(true, true, true, true, false), reads);
+            var invalidUpdate = fixture.send(path, "PUT", payload.toString());
+            assertEquals(400, invalidUpdate.statusCode());
+            assertTrue(invalidUpdate.body().contains("未知字段"), invalidUpdate.body());
+            payload.remove("revision");
+            var invalidCreate = fixture.send(endpoint, "POST", payload.toString());
+            assertEquals(400, invalidCreate.statusCode());
+            assertTrue(invalidCreate.body().contains("未知字段"), invalidCreate.body());
+            assertEquals(4, reads.get());
         }
     }
 

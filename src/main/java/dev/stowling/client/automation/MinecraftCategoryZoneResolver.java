@@ -20,8 +20,6 @@ import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.RegionDefinition;
-import dev.stowling.v2.scan.CategoryScanEngine;
-import dev.stowling.v2.scan.CategoryScanMarkers;
 import dev.stowling.v2.scan.CategoryScanSnapshot;
 import dev.stowling.v2.scan.RoleSlotObservation;
 import java.util.function.Supplier;
@@ -180,8 +178,7 @@ public final class MinecraftCategoryZoneResolver
         }
         try {
             var reader = bindingMarkers(zone,
-                    () -> MinecraftCategoryScan.observe(level, zone.scan().area(), true),
-                    () -> scanDisplays(level, zone.scan().area()),
+                    () -> MinecraftCategoryScan.observe(level, zone.scan().area()),
                     (binding, sources, excluded) -> {
                         if (UnstackableCategoryRule.ID.equals(binding.ruleId())) {
                             var result = new ArrayList<CategoryMarker>();
@@ -208,12 +205,11 @@ public final class MinecraftCategoryZoneResolver
     }
 
     static BindingMarkers bindingMarkers(CategoryZoneDefinition zone,
-            Supplier<CategoryScanSnapshot> physicalWorld, Supplier<CategoryScanMarkers> legacyWorld,
+            Supplier<CategoryScanSnapshot> physicalWorld,
             BindingMarkers manual) {
         var scan = zone.scan();
         if (scan == null) return manual;
-        var roles = zone.usesScanRoleSlots() ? new RoleSlotObservation(physicalWorld.get()) : null;
-        var legacy = roles == null ? legacyWorld.get() : null;
+        var roles = new RoleSlotObservation(physicalWorld.get());
         return (binding, sources, excluded) -> {
             if (!DirectBlockIdCategoryRule.ID.equals(binding.ruleId())) {
                 return manual.read(binding, sources, excluded);
@@ -227,15 +223,12 @@ public final class MinecraftCategoryZoneResolver
             int delta = scan.axis().equals("X")
                     ? owner.markerArea().minX() - template.markerArea().minX()
                     : owner.markerArea().minZ() - template.markerArea().minZ();
-            var candidates = roles == null ? legacy.markers() : roles.groupItems(scan, template, delta);
+            var candidates = roles.groupItems(scan, template, delta);
             var selected = candidates.stream().filter(marker -> binding.markerArea().contains(marker.position()))
-                    .filter(marker -> roles != null || CategoryScanEngine.matchesMarker(
-                            scan, template, delta, marker, legacy.anchor(marker)))
                     .filter(marker -> zone.bindings().stream().noneMatch(stored ->
                             stored.storageArea().contains(marker.position())))
                     .filter(marker -> sources.contains(marker.source()))
                     .filter(marker -> !excluded.contains(marker.position())).toList();
-            if (roles == null) return CategoryScanEngine.displayItems(scan, template, delta, selected);
             var conflict = RoleSlotObservation.conflict(scan, template, delta, selected, excluded);
             if (conflict != null) throw new IllegalArgumentException(conflict);
             return selected;
@@ -352,14 +345,6 @@ public final class MinecraftCategoryZoneResolver
             Set<CategoryMarkerSource> markerSources,
             Set<BlockPosition> excluded
     ) {
-        return markers(level, area, ignoredBlockIds, markerContainerContents, markerSources,
-                excluded, null, null);
-    }
-
-    private static List<CategoryMarker> markers(ClientLevel level, AreaBounds area,
-            Set<String> ignoredBlockIds, Map<BlockPosition, Set<String>> markerContainerContents,
-            Set<CategoryMarkerSource> markerSources, Set<BlockPosition> excluded,
-            Map<BlockPosition, BlockPosition> anchors, List<ItemFrame> frames) {
         List<CategoryMarker> result = new ArrayList<>();
         for (long x = area.minX(); x <= area.maxX(); x++) {
             for (long y = area.minY(); y <= area.maxY(); y++) {
@@ -378,15 +363,13 @@ public final class MinecraftCategoryZoneResolver
                             ignoredBlockIds,
                             markerContainerContents,
                             markerSources,
-                            result,
-                            anchors != null
+                            result
                     );
                 }
             }
         }
         if (markerSources.contains(CategoryMarkerSource.ITEM_FRAME)) {
-            var observed = frames == null ? itemFrames(level, area, anchors != null) : frames;
-            appendItemFrameMarkers(observed, area, result, false, excluded, anchors);
+            appendItemFrameMarkers(level, area, result, false, excluded);
         }
         result.sort(Comparator.<CategoryMarker>comparingLong(marker ->
                         Math.abs((long) marker.position().x() - area.firstX()))
@@ -398,55 +381,7 @@ public final class MinecraftCategoryZoneResolver
         return List.copyOf(result);
     }
 
-    /** Only scanned configurations opt into relationship-based pot support filtering. */
-    static List<CategoryMarker> scanMarkers(ClientLevel level, AreaBounds area) {
-        return scanDisplays(level, area).markers();
-    }
-
-    static dev.stowling.v2.scan.CategoryScanMarkers scanDisplays(ClientLevel level, AreaBounds area) {
-        return scanDisplays(level, area, itemFrames(level, area, true));
-    }
-
-    static dev.stowling.v2.scan.CategoryScanMarkers scanDisplays(
-            ClientLevel level, AreaBounds area, List<ItemFrame> frames) {
-        Map<BlockPosition, BlockPosition> anchors = new java.util.LinkedHashMap<>();
-        List<CategoryMarker> result = new ArrayList<>(markers(level, area, Set.of(), Map.of(),
-                SMART_MARKER_SOURCES, Set.of(), anchors, frames));
-        removeDisplaySupports(level, result, anchors);
-        return new dev.stowling.v2.scan.CategoryScanMarkers(result, anchors);
-    }
-
-    static void removePottedSupports(LevelReader level, List<CategoryMarker> markers) {
-        removeDisplaySupports(level, markers, new java.util.HashMap<>());
-    }
-
-    static void removeDisplaySupports(LevelReader level, List<CategoryMarker> markers,
-            Map<BlockPosition, BlockPosition> anchors) {
-        var supports = new java.util.HashSet<BlockPosition>();
-        var placed = new java.util.HashSet<BlockPosition>();
-        for (var marker : markers) {
-            if (marker.source() == CategoryMarkerSource.PLACED_ITEM) placed.add(marker.position());
-        }
-        for (var marker : markers) {
-            if (marker.source() != CategoryMarkerSource.PLACED_ITEM
-                    && marker.source() != CategoryMarkerSource.FLOWER_POT) continue;
-            var p = marker.position();
-            var pos = new BlockPos(p.x(), p.y(), p.z());
-            var state = level.getBlockState(pos);
-            var toward = supportDirection(state);
-            if (toward == null) continue;
-            var support = blockPosition(pos.relative(toward));
-            if (placed.contains(support) && state.canSurvive(level, pos)) {
-                supports.add(support);
-                anchors.put(p, support);
-            }
-        }
-        // markers() returns an immutable list; callers that need this filtering use a mutable copy.
-        markers.removeIf(marker -> marker.source() == CategoryMarkerSource.PLACED_ITEM
-                && supports.contains(marker.position()));
-    }
-
-    static Direction roleSupportDirection(BlockState state) {
+    static Direction supportDirection(BlockState state) {
         var block = state.getBlock();
         if (block instanceof net.minecraft.world.level.block.WallSignBlock) {
             return state.getValue(BlockStateProperties.HORIZONTAL_FACING).getOpposite();
@@ -463,11 +398,6 @@ public final class MinecraftCategoryZoneResolver
                 || block instanceof net.minecraft.world.level.block.TripWireBlock) {
             return Direction.DOWN;
         }
-        return MinecraftCategoryScan.displaySupportDirection(state);
-    }
-
-    static Direction supportDirection(BlockState state) {
-        var block = state.getBlock();
         if (block instanceof CarpetBlock || block instanceof FireflyBushBlock
                 || block instanceof LeafLitterBlock || block instanceof FlowerBedBlock
                 || block instanceof CactusFlowerBlock
@@ -490,6 +420,8 @@ public final class MinecraftCategoryZoneResolver
                 || block instanceof TrapDoorBlock && state.getValue(BlockStateProperties.OPEN)) {
             return state.getValue(BlockStateProperties.HORIZONTAL_FACING).getOpposite();
         }
+        if (block instanceof net.minecraft.world.level.block.TorchBlock
+                || block instanceof net.minecraft.world.level.block.RedstoneTorchBlock) return Direction.DOWN;
         if (block instanceof AmethystClusterBlock) {
             return state.getValue(BlockStateProperties.FACING).getOpposite();
         }
@@ -629,8 +561,25 @@ public final class MinecraftCategoryZoneResolver
             boolean attachedOnly,
             Set<BlockPosition> excluded
     ) {
-        appendItemFrameMarkers(itemFrames(level, area, false), area, result, attachedOnly,
-                excluded, null);
+        for (ItemFrame frame : itemFrames(level, area, false)) {
+            BlockPos framePos = frame.getPos();
+            BlockPos support = itemFrameSupport(framePos, frame.getDirection());
+            BlockPos position = attachedOnly || !contains(area, framePos) ? support : framePos;
+            if (!contains(area, position) || excluded.contains(blockPosition(position))) {
+                continue;
+            }
+            if (!attachedOnly) {
+                result.removeIf(marker -> marker.source() == CategoryMarkerSource.PLACED_ITEM
+                        && marker.position().equals(blockPosition(support)));
+            }
+            appendItemMarker(
+                    result,
+                    position,
+                    frame.getItem(),
+                    CategoryMarkerSource.ITEM_FRAME,
+                    -1
+            );
+        }
     }
 
     static List<ItemFrame> itemFrames(ClientLevel level, AreaBounds area, boolean includeEmpty) {
@@ -649,39 +598,6 @@ public final class MinecraftCategoryZoneResolver
                         && !frame.isRemoved()
                         && (includeEmpty || !frame.getItem().isEmpty())
         );
-    }
-
-    private static void appendItemFrameMarkers(List<ItemFrame> frames, AreaBounds area,
-            List<CategoryMarker> result, boolean attachedOnly, Set<BlockPosition> excluded,
-            Map<BlockPosition, BlockPosition> anchors) {
-        for (ItemFrame frame : frames) {
-            BlockPos framePos = frame.getPos();
-            BlockPos support = itemFrameSupport(framePos, frame.getDirection());
-            BlockPos position = attachedOnly || !contains(area, framePos) ? support : framePos;
-            if (!contains(area, position) || excluded.contains(blockPosition(position))) {
-                continue;
-            }
-            if (frame.getItem().isEmpty()) {
-                if (anchors != null && contains(area, framePos) && contains(area, support)
-                        && result.stream().noneMatch(m -> m.position().equals(
-                                blockPosition(framePos)))) {
-                    anchors.putIfAbsent(blockPosition(framePos), blockPosition(support));
-                }
-                continue;
-            }
-            if (!attachedOnly) {
-                result.removeIf(marker -> marker.source() == CategoryMarkerSource.PLACED_ITEM
-                        && marker.position().equals(blockPosition(support)));
-                if (anchors != null) anchors.put(blockPosition(position), blockPosition(support));
-            }
-            appendItemMarker(
-                    result,
-                    position,
-                    frame.getItem(),
-                    CategoryMarkerSource.ITEM_FRAME,
-                    -1
-            );
-        }
     }
 
     private static void appendItemMarker(

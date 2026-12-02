@@ -24,11 +24,17 @@
         </div>
     </header>
     <main>
-        <div id="connection-shell">
+        <div id="connection-shell" class="connection-shell connected">
             <p class="route-loading" role="status">正在载入控制台…</p>
         </div>
-        <div id="workspace" class="workspace page-workspace" aria-hidden="true">
-            <nav id="app-nav" class="workspace-nav" aria-label="页面导航"></nav>
+        <div id="workspace" class="workspace page-workspace" aria-hidden="false">
+            <nav id="app-nav" class="workspace-nav" aria-label="页面导航">
+                <a class="workspace-nav-link" href="/index.html" data-page="dashboard">状态概览</a>
+                <a class="workspace-nav-link" href="/coordinates.html" data-page="coordinates">坐标</a>
+                <a class="workspace-nav-link" href="/tasks.html" data-page="tasks">任务管理</a>
+                <a class="workspace-nav-link" href="/backpack.html" data-page="backpack">背包管理</a>
+                <a class="workspace-nav-link active" href="/storage.html" data-page="storage" aria-current="page">库存管理</a>
+            </nav>
             <section class="panel wide" aria-labelledby="inventory-title">
                 <div class="panel-heading">
                     <div><p class="eyebrow">CHEST TRACKER</p>

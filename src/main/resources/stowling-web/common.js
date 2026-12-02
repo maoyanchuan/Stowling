@@ -14,6 +14,7 @@
 
     let connected = false;
     let connectBusy = false;
+    let connectionFailed = false;
     let configurationUnavailable = false;
 
     class ApiError extends Error {
@@ -221,6 +222,22 @@
             return;
         }
         const activePage = String(document.body.dataset.page || "");
+        const existing = Array.from(nav.children || []);
+        const matches = existing.length === NAV_ITEMS.length
+            && existing.every((node, index) => node.tagName === "A"
+                && node.dataset?.page === NAV_ITEMS[index].page);
+        if (matches) {
+            existing.forEach((link, index) => {
+                const active = navigationItemActive(NAV_ITEMS[index], activePage);
+                link.classList.toggle("active", active);
+                if (active) {
+                    link.setAttribute("aria-current", "page");
+                } else {
+                    link.removeAttribute?.("aria-current");
+                }
+            });
+            return;
+        }
         nav.replaceChildren();
         for (const item of NAV_ITEMS) {
             nav.append(navigationLink(item, activePage));
@@ -322,10 +339,13 @@
         }
         connectBusy = true;
         setConnectionState("正在连接…");
-        showConnectionLoading("正在连接 Stowling…");
+        if (connectionFailed) {
+            showConnectionLoading("正在连接 Stowling…");
+        }
         try {
             const status = await request("/v1/status");
             connected = true;
+            connectionFailed = false;
             renderConfigurationStatus(status);
             setConnectionState("已连接");
             document.querySelector("#workspace")?.setAttribute("aria-hidden", "false");
@@ -337,6 +357,7 @@
             }
         } catch (error) {
             connected = false;
+            connectionFailed = true;
             setConnectionState("未连接");
             document.querySelector("#workspace")?.setAttribute("aria-hidden", "true");
             renderConfigurationStatus(null);

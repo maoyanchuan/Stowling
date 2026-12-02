@@ -1207,6 +1207,44 @@ class V2ControlServerTest {
     Path directory;
 
     @Test
+    void revalidatesStaticResourcesWithIfNoneMatch() throws Exception {
+        String path = "/styles.css";
+        try (Fixture fixture = fixture()) {
+            var first = fixture.send(path, "GET", null);
+            assertEquals(200, first.statusCode());
+            assertFalse(first.body().isEmpty());
+            assertEquals("no-cache", first.headers().firstValue("Cache-Control").orElseThrow());
+            String etag = first.headers().firstValue("ETag").orElseThrow();
+            assertFalse(etag.isBlank());
+
+            for (String condition : List.of(etag, "W/" + etag, "\"other\", W/" + etag, "*")) {
+                var hit = fixture.send(path, "GET", null, "If-None-Match", condition);
+                assertEquals(304, hit.statusCode(), condition);
+                assertEquals("", hit.body());
+                assertEquals(etag, hit.headers().firstValue("ETag").orElseThrow());
+                assertEquals("no-cache", hit.headers().firstValue("Cache-Control").orElseThrow());
+            }
+
+            var miss = fixture.send(path, "GET", null, "If-None-Match", "\"other\"");
+            assertEquals(200, miss.statusCode());
+            assertEquals(first.body(), miss.body());
+            assertEquals(etag, miss.headers().firstValue("ETag").orElseThrow());
+        }
+    }
+
+    @Test
+    void dynamicAndErrorResponsesKeepNoStore() throws Exception {
+        try (Fixture fixture = fixture()) {
+            var status = fixture.send("/v1/status", "GET", null, "If-None-Match", "*");
+            assertEquals(200, status.statusCode());
+            assertEquals("no-store", status.headers().firstValue("Cache-Control").orElseThrow());
+            var error = fixture.send("/styles.css", "POST", null, "If-None-Match", "*");
+            assertEquals(405, error.statusCode());
+            assertEquals("no-store", error.headers().firstValue("Cache-Control").orElseThrow());
+        }
+    }
+
+    @Test
     void appliesSecurityHeadersAndEnforcesAllowedMethods() throws Exception {
         try (Fixture fixture = fixture()) {
             assertTrue(Files.notExists(directory.resolve("stowling-api.token")));
@@ -2210,11 +2248,15 @@ class V2ControlServerTest {
         private HttpResponse<String> send(
                 String path,
                 String method,
-                String body
+                String body,
+                String... headers
         ) throws IOException, InterruptedException {
             HttpRequest.Builder request = HttpRequest.newBuilder(
                             URI.create(base + path))
                     .header("Accept", "application/json");
+            if (headers.length > 0) {
+                request.headers(headers);
+            }
             if (body != null) {
                 request.header("Content-Type", "application/json");
             }

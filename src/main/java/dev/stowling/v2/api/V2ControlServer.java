@@ -79,6 +79,7 @@ public final class V2ControlServer implements AutoCloseable {
     private final InetSocketAddress address;
     private final V2ControlService service;
     private final List<Issue> configurationIssues;
+    private final UUID staticResourceSession = UUID.randomUUID();
     private final Map<String, StaticContent> staticContent;
     private HttpServer server;
     private ExecutorService executor;
@@ -1877,7 +1878,12 @@ public final class V2ControlServer implements AutoCloseable {
         }
         Headers headers = exchange.getResponseHeaders();
         headers.set("Content-Type", content.contentType());
-        headers.set("Cache-Control", "no-store");
+        headers.set("Cache-Control", "no-cache");
+        headers.set("ETag", content.etag());
+        if (matchesIfNoneMatch(exchange.getRequestHeaders(), content.etag())) {
+            exchange.sendResponseHeaders(304, -1);
+            return;
+        }
         if ("HEAD".equals(exchange.getRequestMethod())) {
             headers.set("Content-Length", Integer.toString(content.bytes().length));
             exchange.sendResponseHeaders(200, -1);
@@ -1887,6 +1893,24 @@ public final class V2ControlServer implements AutoCloseable {
         try (OutputStream output = exchange.getResponseBody()) {
             output.write(content.bytes());
         }
+    }
+
+    private static boolean matchesIfNoneMatch(Headers headers, String etag) {
+        for (String value : headers.getOrDefault("If-None-Match", List.of())) {
+            if (value.trim().equals("*")) {
+                return true;
+            }
+            for (String part : value.split(",")) {
+                String candidate = part.trim();
+                if (candidate.startsWith("W/")) {
+                    candidate = candidate.substring(2);
+                }
+                if (etag.equals(candidate)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static void applySecurityHeaders(HttpExchange exchange) {
@@ -1961,7 +1985,7 @@ public final class V2ControlServer implements AutoCloseable {
         }
     }
 
-    private static Map<String, StaticContent> loadStaticContent() {
+    private Map<String, StaticContent> loadStaticContent() {
         String html = "text/html; charset=utf-8";
         String js = "text/javascript; charset=utf-8";
         return Map.ofEntries(
@@ -2093,19 +2117,21 @@ public final class V2ControlServer implements AutoCloseable {
         );
     }
 
-    private static StaticContent read(String name, String type) {
+    private StaticContent read(String name, String type) {
         try (InputStream input = V2ControlServer.class.getClassLoader()
                 .getResourceAsStream(name)) {
             if (input == null) {
                 throw new IllegalStateException("missing static resource: " + name);
             }
-            return new StaticContent(input.readAllBytes(), type);
+            byte[] bytes = input.readAllBytes();
+            String etag = "\"" + staticResourceSession + "-" + name + "-" + bytes.length + "\"";
+            return new StaticContent(bytes, type, etag);
         } catch (IOException exception) {
             throw new IllegalStateException("cannot read static resource: " + name, exception);
         }
     }
 
-    private record StaticContent(byte[] bytes, String contentType) {
+    private record StaticContent(byte[] bytes, String contentType, String etag) {
     }
 
     private record ErrorResponse(ErrorBody error) {

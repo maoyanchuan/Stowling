@@ -24,21 +24,32 @@
     const message = $("auto-eat-message");
     const selects = window.StowlingTaskSelect.create(form);
     const rows = new Map();
+    let formHost = draftBody;
     let tasks = [];
     let coordinates = [];
     let revision = "";
     /** @type {{id: string|null, revision: string, expanded: boolean, dirty: boolean,
      * original: object|null} | null} */
     let editor = null;
+    let ready = false;
     let loading = false;
     let busy = false;
+    let saving = false;
+    let switching = false;
+    let editVersion = 0;
     let pendingSwitch = null;
     let refillExpanded = false;
-    const autosave = Autosave.create(form, () => save(false), () => loading || busy);
+    const autosave = Autosave.create(form, () => save(false),
+        () => loading || busy || saving || switching);
 
     /** @returns {boolean} */
     function unavailable() {
-        return loading || busy || !revision || !S.isConnected();
+        return (loading && !ready) || busy || !revision || !S.isConnected();
+    }
+
+    /** @returns {boolean} */
+    function locked() {
+        return loading || busy || saving || switching || !revision || !S.isConnected();
     }
 
     /**
@@ -66,9 +77,11 @@
             ? "收起自动进食设置" : "展开自动进食设置");
         for (const [id, row] of rows) {
             const selected = editor?.id === id;
+            const pending = pendingSwitch?.id === id;
             row.button.disabled = disabled;
-            row.listening.disabled = disabled || (selected && editor.dirty);
-            row.listening.checked = pendingSwitch?.id === id ? pendingSwitch.enabled : row.enabled;
+            row.listening.disabled = disabled || pending || (selected && editor.dirty);
+            row.listening.checked = pending ? pendingSwitch.enabled : row.enabled;
+            row.listening.setAttribute("aria-busy", String(pending));
             row.listening.title = selected && editor.dirty ? "修改保存后可切换监听"
                 : row.listening.checked ? "停止饱食度监听" : "开始饱食度监听";
             row.button.setAttribute("aria-label", selected && editor.expanded
@@ -90,45 +103,76 @@
 
     /** @returns {void} */
     function renderTasks() {
-        draftBody.append(form);
-        list.replaceChildren();
-        rows.clear();
+        const keep = new Set(tasks.map((task) => task.id));
+        for (const [id, row] of [...rows.entries()]) {
+            if (keep.has(id)) continue;
+            if (formHost === row.body) {
+                draftBody.append(form);
+                formHost = draftBody;
+            }
+            rows.delete(id);
+        }
+        const ordered = [];
+        let targetHost = draftBody;
         for (const task of tasks) {
             const settings = task.settings;
-            const row = S.element("article", "pickup-task-module auto-eat-task-module");
-            row.dataset.taskId = task.id;
-            const button = S.element("button", "pickup-task-expand");
-            button.type = "button";
-            const body = S.element("div", "pickup-task-body");
-            body.id = `auto-eat-task-body-${task.id}`;
-            void Settings.reveal(body, false);
-            button.setAttribute("aria-controls", body.id);
-            button.append(icon("m9 5 7 7-7 7"));
-            const title = S.element("h3", "pickup-task-title", settings.name);
-            title.prepend(icon("M4 3v5a3 3 0 0 0 6 0V3M7 3v18M20 3c-4 0-4 9 0 9V3v18"));
-            const state = S.element("span", "visually-hidden");
-            state.id = `auto-eat-task-status-${task.id}`;
-            state.setAttribute("role", "status");
-            state.setAttribute("aria-live", "polite");
-            button.addEventListener("click", () => {
-                selectTask(tasks.find((item) => item.id === task.id));
-            });
-            if (editor?.id === task.id) {
-                body.append(form);
+            let row = rows.get(task.id);
+            if (!row) {
+                const card = S.element("article", "pickup-task-module auto-eat-task-module");
+                card.dataset.taskId = task.id;
+                const button = S.element("button", "pickup-task-expand");
+                button.type = "button";
+                const body = S.element("div", "pickup-task-body");
+                body.id = `auto-eat-task-body-${task.id}`;
+                void Settings.reveal(body, editor?.id === task.id && editor.expanded);
+                button.setAttribute("aria-controls", body.id);
+                button.append(icon("m9 5 7 7-7 7"));
+                const title = S.element("h3", "pickup-task-title");
+                const titleText = S.element("span", "", settings.name);
+                title.append(
+                    icon("M4 3v5a3 3 0 0 0 6 0V3M7 3v18M20 3c-4 0-4 9 0 9V3v18"),
+                    titleText
+                );
+                const state = S.element("span", "visually-hidden");
+                state.id = `auto-eat-task-status-${task.id}`;
+                state.setAttribute("role", "status");
+                state.setAttribute("aria-live", "polite");
+                button.addEventListener("click", () => {
+                    selectTask(tasks.find((item) => item.id === task.id));
+                });
+                const header = S.element("div", "pickup-task-header");
+                const listening = Settings.switchControl(
+                    document.createElement("input"), `监听任务：${settings.name}`
+                );
+                listening.setAttribute("aria-describedby", state.id);
+                listening.addEventListener("change", () => {
+                    void setListening(task.id, listening.checked);
+                });
+                header.append(title, button, listening);
+                card.append(header, body, state);
+                row = {card, titleText, button, body, status: state, listening,
+                    name: settings.name, enabled: settings.enabled, settings};
+                rows.set(task.id, row);
+            } else {
+                row.name = settings.name;
+                row.enabled = settings.enabled;
+                row.settings = settings;
+                row.titleText.textContent = settings.name;
+                row.listening.setAttribute("aria-label", `监听任务：${settings.name}`);
             }
-            const header = S.element("div", "pickup-task-header");
-            const listening = Settings.switchControl(
-                document.createElement("input"), `监听任务：${settings.name}`
-            );
-            listening.setAttribute("aria-describedby", state.id);
-            listening.addEventListener("change", () => {
-                void setListening(task.id, listening.checked);
-            });
-            header.append(title, button, listening);
-            row.append(header, body, state);
-            list.append(row);
-            rows.set(task.id, {button, body, status: state, listening,
-                name: settings.name, enabled: settings.enabled, settings});
+            if (editor?.id === task.id) {
+                targetHost = row.body;
+            }
+            ordered.push(row.card);
+        }
+        if (formHost !== targetHost) {
+            targetHost.append(form);
+            formHost = targetHost;
+        }
+        const sameOrder = list.children.length === ordered.length
+            && ordered.every((card, index) => list.children[index] === card);
+        if (!sameOrder) {
+            list.replaceChildren(...ordered);
         }
         updateControls();
         notifyTaskCount();
@@ -152,9 +196,9 @@
 
     /** @returns {Promise<void>} */
     async function load() {
-        if (loading || busy || !S.isConnected()) return;
+        if (loading || busy || saving || switching || !S.isConnected()) return;
         loading = true;
-        updateControls();
+        if (!ready) updateControls();
         try {
             const [response, points] = await Promise.all([
                 S.request(endpoint),
@@ -163,6 +207,7 @@
             revision = response.revision;
             tasks = response.items;
             coordinates = points.coordinates;
+            ready = true;
             const selected = tasks.find((task) => task.id === editor?.id);
             if (editor?.id && !selected) {
                 editor = null;
@@ -175,6 +220,7 @@
             renderTasks();
         } catch (error) {
             revision = "";
+            ready = false;
             status.textContent = "读取自动进食任务失败，请刷新重试。";
             status.hidden = false;
             S.handleError(error, "读取自动进食任务失败");
@@ -236,7 +282,7 @@
      * @returns {void}
      */
     function selectTask(task = null) {
-        if (unavailable()) return;
+        if (locked()) return;
         const id = task?.id ?? null;
         const row = id ? rows.get(id) : {button: draftToggle, body: draftBody};
         if (editor?.id === id) {
@@ -247,6 +293,7 @@
             editor = {id, revision, expanded: true, dirty: !task, original: task};
             fillForm(task?.settings);
             row.body.append(form);
+            formHost = row.body;
             if (!task) {
                 message.textContent = "等待自动保存…";
                 autosave.schedule();
@@ -264,15 +311,14 @@
      */
     async function setListening(id, enabled) {
         const row = rows.get(id);
-        if (!row || row.listening.disabled || unavailable()) {
+        if (!row || row.listening.disabled || locked()) {
             updateControls();
             return;
         }
         const previousRevision = revision;
         const retainFocus = document.activeElement === row.listening;
         pendingSwitch = {id, enabled};
-        busy = true;
-        row.listening.setAttribute("aria-busy", "true");
+        switching = true;
         updateControls();
         try {
             const operation = enabled ? "start" : "stop";
@@ -296,9 +342,8 @@
         } catch (error) {
             S.handleError(error, "切换自动进食监听失败");
         } finally {
-            busy = false;
+            switching = false;
             pendingSwitch = null;
-            row.listening.removeAttribute("aria-busy");
             updateControls();
             if (retainFocus && document.activeElement === document.body) {
                 row.listening.focus({preventScroll: true});
@@ -311,8 +356,10 @@
      * @returns {Promise<void>}
      */
     async function save(deleting) {
-        if (unavailable() || !editor || (!deleting && !editor.dirty)) return;
+        if (locked() || !editor || (!deleting && !editor.dirty)) return;
         const id = editor.id;
+        const previousRevision = revision;
+        const version = editVersion;
         const method = deleting ? "DELETE" : id ? "PUT" : "POST";
         const path = id ? `${endpoint}/${encodeURIComponent(id)}` : endpoint;
         const body = {revision: editor.revision};
@@ -332,8 +379,12 @@
                 return;
             }
         }
-        busy = true;
-        updateControls();
+        if (deleting) {
+            busy = true;
+            updateControls();
+        } else {
+            saving = true;
+        }
         showMessage(deleting ? "" : "正在自动保存…");
         let focusTarget;
         try {
@@ -343,23 +394,32 @@
             revision = response.revision;
             tasks = response.items;
             const saved = tasks.find((task) => task.id === response.taskId);
-            editor = saved ? {id: saved.id, revision, expanded: editor.expanded, dirty: false,
+            const stillDirty = !deleting && editVersion !== version;
+            editor = saved ? {id: saved.id, revision, expanded: editor.expanded, dirty: stillDirty,
                 original: saved} : null;
             if (saved) {
                 remove.hidden = false;
-                showMessage("已自动保存");
+                showMessage(stillDirty ? "未保存修改" : "已自动保存");
             }
             renderTasks();
             if (deleting) focusTarget = newTask;
-            document.dispatchEvent(new Event("stowling:auto-eat-tasks-changed"));
-            document.dispatchEvent(new Event("stowling:tasks-changed"));
+            const detail = !deleting && id
+                ? {source: "auto-eat", action: "update", previousRevision, revision} : null;
+            document.dispatchEvent(detail
+                ? new CustomEvent("stowling:auto-eat-tasks-changed", {detail})
+                : new Event("stowling:auto-eat-tasks-changed"));
+            document.dispatchEvent(detail
+                ? new CustomEvent("stowling:tasks-changed", {detail})
+                : new Event("stowling:tasks-changed"));
             if (deleting) S.showToast("已删除自动进食任务");
         } catch (error) {
             showMessage(String(error.message || error), true);
             S.handleError(error, deleting ? "删除自动进食任务失败" : "保存自动进食任务失败");
         } finally {
             busy = false;
+            saving = false;
             updateControls();
+            if (editor?.dirty) autosave.schedule();
             focusTarget?.focus();
         }
     }
@@ -377,6 +437,7 @@
     });
     form.addEventListener("input", () => {
         if (!editor) return;
+        editVersion += 1;
         editor.dirty = true;
         showMessage("未保存修改");
         updateControls();
@@ -402,9 +463,19 @@
         if (revision === detail.previousRevision) revision = detail.revision;
         if (editor?.revision === detail.previousRevision) editor.revision = detail.revision;
     });
-    document.addEventListener("stowling:auto-tasks-changed", () => void load());
-    document.addEventListener("stowling:tasks-changed", () => {
-        if (!busy) void load();
-    });
+    /** @param {Event} event @returns {void} */
+    function handleTasksChanged(event) {
+        const detail = event?.detail;
+        if (detail?.source === "auto-eat") return;
+        if (detail?.action === "update") {
+            if (revision === detail.previousRevision) revision = detail.revision;
+            if (editor?.revision === detail.previousRevision) editor.revision = detail.revision;
+            return;
+        }
+        if (!busy && !saving && !switching) void load();
+    }
+
+    document.addEventListener("stowling:auto-tasks-changed", handleTasksChanged);
+    document.addEventListener("stowling:tasks-changed", handleTasksChanged);
     S.onConnected(load);
 })();

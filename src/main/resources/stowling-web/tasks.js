@@ -37,6 +37,8 @@
         moveResourcesReady: false,
         moveLoading: false,
         moveBusy: false,
+        moveSaving: false,
+        moveEditVersion: 0,
         moveDirty: false,
         movePendingRuns: new Map()
     };
@@ -73,21 +75,25 @@
     };
 
     const moveRows = new Map();
+    let moveFormHost = elements.moveDraftBody;
     const moveSelect = window.StowlingTaskSelect?.create(elements.moveForm);
     const moveSave = Autosave.create(elements.moveForm, saveMoveTask,
-        () => state.moveBusy || state.moveLoading);
+        () => state.moveBusy || state.moveLoading || state.moveSaving);
 
     /**
      * @returns {Promise<void>}
      */
     async function loadMoveResources() {
-        if (state.moveBusy || state.moveLoading) {
+        if (state.moveBusy || state.moveLoading || state.moveSaving) {
             return;
         }
         state.moveLoading = true;
-        updateMoveControls();
-        elements.moveResourcesMessage.textContent = "正在读取任务和坐标…";
-        elements.moveResourcesMessage.classList.remove("error");
+        if (!state.moveResourcesReady) {
+            updateMoveControls();
+            elements.moveResourcesMessage.hidden = false;
+            elements.moveResourcesMessage.textContent = "正在读取任务和坐标…";
+            elements.moveResourcesMessage.classList.remove("error");
+        }
         try {
             const [tasks, coordinates] = await Promise.all([
                 Stowling.request("/v1/tasks"),
@@ -116,8 +122,10 @@
             syncMoveForm();
             renderMoveTaskList();
             elements.moveResourcesMessage.textContent = "";
+            elements.moveResourcesMessage.hidden = true;
         } catch (error) {
             state.moveResourcesReady = false;
+            elements.moveResourcesMessage.hidden = false;
             elements.moveResourcesMessage.textContent = "读取失败，请点击刷新重试";
             elements.moveResourcesMessage.classList.add("error");
             Stowling.handleError(error, "读取移动任务和坐标失败");
@@ -157,40 +165,67 @@
      * @returns {void}
      */
     function renderMoveTaskList() {
-        // Keep the one editor alive while rebuilding its surrounding task rows.
-        elements.moveDraftBody.append(elements.moveForm);
-        elements.moveList.replaceChildren();
-        moveRows.clear();
-        for (const task of state.moveTasks) {
-            const card = Stowling.element("article", "pickup-task-module coordinate-task-module");
-            card.dataset.taskId = task.id;
-            const button = Stowling.element("button", "pickup-task-expand");
-            button.type = "button";
-            button.dataset.taskId = task.id;
-            const body = Stowling.element("div", "pickup-task-body");
-            body.id = `move-task-body-${task.id}`;
-            void window.StowlingSettings.reveal(body, false);
-            button.setAttribute("aria-controls", body.id);
-            button.append(moveIcon("m9 5 7 7-7 7"));
-            button.addEventListener("click", () => selectMoveTask(task));
-            const title = Stowling.element("h3", "pickup-task-title", task.name);
-            title.prepend(moveIcon("m12 3 8 18-8-4-8 4 8-18Z"));
-            const status = Stowling.element("span", "visually-hidden");
-            status.id = `move-task-status-${task.id}`;
-            status.setAttribute("role", "status");
-            status.setAttribute("aria-live", "polite");
-            if (state.moveDraft.id === task.id) {
-                body.append(elements.moveForm);
+        const keep = new Set(state.moveTasks.map((task) => task.id));
+        for (const [id, row] of [...moveRows.entries()]) {
+            if (keep.has(id)) continue;
+            if (moveFormHost === row.body) {
+                elements.moveDraftBody.append(elements.moveForm);
+                moveFormHost = elements.moveDraftBody;
             }
-            const header = Stowling.element("div", "pickup-task-header");
-            const run = window.StowlingSettings.switchControl(
-                document.createElement("input"), `开始任务：${task.name}`);
-            run.setAttribute("aria-describedby", status.id);
-            run.addEventListener("change", () => void queueMoveTask(task.id, run.checked));
-            header.append(title, button, run);
-            card.append(header, body, status);
-            elements.moveList.append(card);
-            moveRows.set(task.id, { button, body, status, run });
+            moveRows.delete(id);
+        }
+        const ordered = [];
+        let targetHost = elements.moveDraftBody;
+        for (const task of state.moveTasks) {
+            let row = moveRows.get(task.id);
+            if (!row) {
+                const card = Stowling.element("article",
+                    "pickup-task-module coordinate-task-module");
+                card.dataset.taskId = task.id;
+                const button = Stowling.element("button", "pickup-task-expand");
+                button.type = "button";
+                button.dataset.taskId = task.id;
+                const body = Stowling.element("div", "pickup-task-body");
+                body.id = `move-task-body-${task.id}`;
+                void window.StowlingSettings.reveal(body,
+                    state.moveDraft.id === task.id && state.moveFormOpen);
+                button.setAttribute("aria-controls", body.id);
+                button.append(moveIcon("m9 5 7 7-7 7"));
+                button.addEventListener("click", () => {
+                    selectMoveTask(state.moveTasks.find((item) => item.id === task.id));
+                });
+                const title = Stowling.element("h3", "pickup-task-title");
+                const titleText = Stowling.element("span", "", task.name);
+                title.append(moveIcon("m12 3 8 18-8-4-8 4 8-18Z"), titleText);
+                const status = Stowling.element("span", "visually-hidden");
+                status.id = `move-task-status-${task.id}`;
+                status.setAttribute("role", "status");
+                status.setAttribute("aria-live", "polite");
+                const header = Stowling.element("div", "pickup-task-header");
+                const run = window.StowlingSettings.switchControl(
+                    document.createElement("input"), `开始任务：${task.name}`);
+                run.setAttribute("aria-describedby", status.id);
+                run.addEventListener("change", () => void queueMoveTask(task.id, run.checked));
+                header.append(title, button, run);
+                card.append(header, body, status);
+                row = { card, titleText, button, body, status, run };
+                moveRows.set(task.id, row);
+            } else {
+                row.titleText.textContent = task.name;
+            }
+            if (state.moveDraft.id === task.id) {
+                targetHost = row.body;
+            }
+            ordered.push(row.card);
+        }
+        if (moveFormHost !== targetHost) {
+            targetHost.append(elements.moveForm);
+            moveFormHost = targetHost;
+        }
+        const sameOrder = elements.moveList.children.length === ordered.length
+            && ordered.every((card, index) => elements.moveList.children[index] === card);
+        if (!sameOrder) {
+            elements.moveList.replaceChildren(...ordered);
         }
         updateMoveControls();
     }
@@ -227,8 +262,9 @@
         elements.moveForm.hidden = false;
         const savedCount = state.moveTasks.length + state.autoTaskCount + state.autoEatTaskCount
             + state.materialTaskCount + state.refreshTaskCount;
-        elements.movePlaceholder.hidden = savedCount > 0 || newDraft || state.autoDraftActive
-            || state.autoEatDraftActive || state.materialDraftActive || state.refreshDraftActive;
+        elements.movePlaceholder.hidden = !state.moveResourcesReady || savedCount > 0 || newDraft
+            || state.autoDraftActive || state.autoEatDraftActive || state.materialDraftActive
+            || state.refreshDraftActive;
         elements.moveCount.textContent = String(savedCount);
         for (const [id, row] of moveRows) {
             const selected = state.moveDraft.id === id;
@@ -245,7 +281,7 @@
      * @returns {void}
      */
     function selectMoveTask(task = null) {
-        if (state.moveBusy || state.moveLoading || !state.moveResourcesReady
+        if (state.moveBusy || state.moveLoading || state.moveSaving || !state.moveResourcesReady
                 || !Stowling.isConnected()) {
             return;
         }
@@ -331,7 +367,7 @@
      * @returns {void}
      */
     function updateMoveControls() {
-        const disabled = state.moveBusy || state.moveLoading
+        const disabled = state.moveBusy || (state.moveLoading && !state.moveResourcesReady)
             || !state.moveResourcesReady || !Stowling.isConnected();
         elements.moveFields.disabled = disabled;
         elements.newMove.disabled = disabled;
@@ -345,8 +381,8 @@
             const running = runs.length > 0;
             row.button.disabled = disabled;
             row.run.checked = pending ?? running;
-            row.run.disabled = !Stowling.isConnected() || state.moveLoading
-                || !state.moveResourcesReady || pending !== undefined
+            row.run.disabled = !Stowling.isConnected() || (state.moveLoading
+                && !state.moveResourcesReady) || !state.moveResourcesReady || pending !== undefined
                 || (!running && (state.moveBusy || unsaved));
             row.run.setAttribute("aria-busy", String(pending !== undefined));
             row.run.setAttribute("aria-label", `${running ? "关闭" : "开始"}任务`);
@@ -379,7 +415,7 @@
      * @param {string} existingId
      * @returns {void}
      */
-    function applyMoveSave(response, existingId) {
+    function applyMoveSave(response, existingId, preserveDirty = false) {
         const id = existingId || String(response?.taskId || "");
         const allTasks = Array.isArray(response?.tasks)
             ? response.tasks.map(Model.normalizeTask) : [];
@@ -392,19 +428,25 @@
         state.moveDraftRevision = state.moveRevision;
         state.moveOriginal = saved;
         state.moveTasks = tasks;
-        state.moveDraft = Move.draftFromTask(saved);
-        state.moveDirty = false;
+        if (preserveDirty) {
+            state.moveDraft.id = saved.id;
+        } else {
+            state.moveDraft = Move.draftFromTask(saved);
+            state.moveDirty = false;
+        }
         state.moveDraftActive = false;
-        syncMoveForm();
+        if (!preserveDirty) syncMoveForm();
         renderMoveTaskList();
     }
 
     /** @returns {Promise<void>} */
     async function saveMoveTask() {
-        if (state.moveBusy || state.moveLoading || !state.moveResourcesReady
+        if (state.moveBusy || state.moveLoading || state.moveSaving || !state.moveResourcesReady
                 || !Stowling.isConnected() || !state.moveDirty) {
             return;
         }
+        const version = state.moveEditVersion;
+        const previousRevision = state.moveRevision;
         readMoveForm();
         const original = state.moveDraft.id
             ? state.moveTasks.find((task) => task.id === state.moveDraft.id) : null;
@@ -419,8 +461,7 @@
             showMoveMessage(String(error.message || error), true);
             return;
         }
-        state.moveBusy = true;
-        updateMoveControls();
+        state.moveSaving = true;
         try {
             showMoveMessage("正在自动保存…");
             const payload = Model.payloadTask(task);
@@ -432,15 +473,26 @@
                         (current) => current.tasks.map(Model.normalizeTask)
                             .find((item) => item.id === task.id)))
                 : await Autosave.write(endpoint, "POST", payload);
-            applyMoveSave(response, task.id);
-            document.dispatchEvent(new Event("stowling:tasks-changed"));
-            showMoveMessage("已自动保存");
+            const preserveDirty = state.moveEditVersion !== version;
+            applyMoveSave(response, task.id, preserveDirty);
+            document.dispatchEvent(task.id
+                ? new CustomEvent("stowling:tasks-changed", {
+                    detail: {
+                        source: "move",
+                        action: "update",
+                        previousRevision,
+                        revision: state.moveRevision
+                    }
+                })
+                : new Event("stowling:tasks-changed"));
+            showMoveMessage(preserveDirty ? "未保存修改" : "已自动保存");
         } catch (error) {
             showMoveMessage(String(error.message || "自动保存失败，请刷新重试"), true);
             Stowling.handleError(error, "保存移动任务失败");
         } finally {
-            state.moveBusy = false;
+            state.moveSaving = false;
             updateMoveControls();
+            if (state.moveDirty) moveSave.schedule();
         }
     }
 
@@ -495,7 +547,7 @@
      * @returns {Promise<void>}
      */
     async function deleteMoveTask() {
-        if (state.moveBusy || state.moveLoading || !state.moveResourcesReady
+        if (state.moveBusy || state.moveLoading || state.moveSaving || !state.moveResourcesReady
                 || !Stowling.isConnected() || !state.moveFormOpen || !state.moveDraft.id) {
             return;
         }
@@ -1081,22 +1133,26 @@
         state.refreshDraftActive = event.detail.draftActive;
         syncMoveDisclosure();
     });
-    document.addEventListener("stowling:refresh-tasks-changed", () => {
+    /** @param {Event} event @returns {void} */
+    function handleRelatedTasksChanged(event) {
+        const detail = event?.detail;
+        if (detail?.action === "update") {
+            if (state.moveRevision === detail.previousRevision) {
+                state.moveRevision = detail.revision;
+            }
+            if (state.moveDraftRevision === detail.previousRevision) {
+                state.moveDraftRevision = detail.revision;
+            }
+            return;
+        }
         void loadMoveResources();
         void loadRuns();
-    });
-    document.addEventListener("stowling:material-tasks-changed", () => {
-        void loadMoveResources();
-        void loadRuns();
-    });
-    document.addEventListener("stowling:auto-eat-tasks-changed", () => {
-        void loadMoveResources();
-        void loadRuns();
-    });
-    document.addEventListener("stowling:auto-tasks-changed", () => {
-        void loadMoveResources();
-        void loadRuns();
-    });
+    }
+
+    document.addEventListener("stowling:refresh-tasks-changed", handleRelatedTasksChanged);
+    document.addEventListener("stowling:material-tasks-changed", handleRelatedTasksChanged);
+    document.addEventListener("stowling:auto-eat-tasks-changed", handleRelatedTasksChanged);
+    document.addEventListener("stowling:auto-tasks-changed", handleRelatedTasksChanged);
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
         if (state.moveRevision === detail.previousRevision) state.moveRevision = detail.revision;
         if (state.moveDraftRevision === detail.previousRevision) {
@@ -1109,6 +1165,7 @@
     elements.moveDraftToggle.addEventListener("click", toggleMoveDraft);
     elements.refreshMove.addEventListener("click", () => void loadMoveResources());
     elements.moveForm.addEventListener("input", () => {
+        state.moveEditVersion += 1;
         readMoveForm();
         state.moveDirty = true;
         showMoveMessage("未保存修改");

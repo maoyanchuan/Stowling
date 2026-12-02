@@ -30,6 +30,9 @@
         ready: false,
         loading: false,
         busy: false,
+        saving: false,
+        switching: false,
+        editVersion: 0,
         pendingSwitch: null,
         classificationRuns: [],
         dirty: false,
@@ -95,13 +98,15 @@
         warehouseBody: document.querySelector("#robot-warehouse-body")
     };
     const rows = new Map();
+    let formHost = elements.draftBody;
     for (const content of elements.form.querySelectorAll(
         ".auto-phase-body:not(#auto-collect-body), .settings-detail")) {
         wrapSettingsContent(content);
     }
     const selectView = window.StowlingTaskSelect?.create(elements.form);
     const phaseDisabledControls = new Map();
-    const autosave = Autosave.create(elements.form, saveTask, () => state.busy || state.loading);
+    const autosave = Autosave.create(elements.form, saveTask,
+        () => state.busy || state.loading || state.saving || state.switching);
 
     /** @param {HTMLElement} content @returns {void} */
     function wrapSettingsContent(content) {
@@ -112,7 +117,14 @@
 
     /** @returns {boolean} */
     function unavailable() {
-        return state.loading || state.busy || !state.ready || !Stowling.isConnected();
+        return (state.loading && !state.ready) || state.busy || !state.ready
+            || !Stowling.isConnected();
+    }
+
+    /** @returns {boolean} */
+    function locked() {
+        return state.loading || state.busy || state.saving || state.switching
+            || !state.ready || !Stowling.isConnected();
     }
 
     /**
@@ -127,11 +139,12 @@
 
     /** @returns {Promise<void>} */
     async function loadResources() {
-        if (state.loading || state.busy || !Stowling.isConnected()) {
+        if (state.loading || state.busy || state.saving || state.switching
+                || !Stowling.isConnected()) {
             return;
         }
         state.loading = true;
-        updateControls();
+        if (!state.ready) updateControls();
         try {
             const [tasks, resources, taskDirectory] = await Promise.all([
                 Stowling.request(endpoint), Picker.load(), Stowling.request("/v1/tasks")
@@ -328,28 +341,25 @@
 
     /** @returns {void} */
     function renderList() {
-        elements.draftBody.append(elements.form);
-        elements.list.replaceChildren();
-        rows.clear();
+        const keep = new Set(state.items.map((item) => item.id));
+        for (const [id, row] of [...rows.entries()]) {
+            if (!keep.has(id)) {
+                if (formHost === row.body) {
+                    elements.draftBody.append(elements.form);
+                    formHost = elements.draftBody;
+                }
+                rows.delete(id);
+            }
+        }
+        const ordered = [];
+        let targetHost = elements.draftBody;
         for (const item of state.items) {
             const draft = Auto.draftFromTask(item);
             const pickup = item.kind === "PICKUP";
             const classification = item.kind === "CLASSIFICATION";
             const standard = pickup || classification;
-            const card = Stowling.element("article", standard
-                ? "pickup-task-module" : "move-saved-task auto-saved-task");
-            card.dataset.taskId = item.id;
-            const button = Stowling.element("button", "move-task-summary");
-            button.type = "button";
-            const body = Stowling.element("div", "move-task-body");
-            body.id = `auto-task-body-${item.id}`;
-            button.setAttribute("aria-controls", body.id);
-            const icon = Stowling.element("span", "move-task-kind", "⇄");
-            icon.setAttribute("aria-hidden", "true");
-            const overview = Stowling.element("span", "move-task-overview");
-            overview.append(Stowling.element("strong", "", item.name));
             const cache = Auto.cacheLocations(state.resources)
-                .find(item => item.id === draft.cacheLocationRef);
+                .find(loc => loc.id === draft.cacheLocationRef);
             const zoneNames = [...new Set(
                 draft.classificationAreas.map((area) => state.resources
                     .categoryZones.find((zone) => zone.id === area.categoryZoneId)
@@ -363,59 +373,102 @@
             } else if (zoneNames.length > 0) {
                 description = source + " → " + zoneNames.join("、");
             }
-            overview.append(Stowling.element("span", "", description));
             const priority = window.StowlingTaskModel.priorityLabel(item.collectionPriority);
-            const status = Stowling.element("span", "move-task-state",
-                item.enabled ? "监听中" : "已保存");
-            const chevron = Stowling.element("span", "move-task-chevron", "⌄");
-            chevron.setAttribute("aria-hidden", "true");
-            button.append(icon, overview, Stowling.element("span", "move-task-priority",
-                item.kind === "CLASSIFICATION" ? "后台"
-                    : item.kind === "PICKUP" ? priority : priority + " / 后台"), status, chevron);
-            button.addEventListener("click", () => {
-                selectTask(state.items.find((task) => task.id === item.id));
-            });
-            if (state.draft.id === item.id) {
-                body.append(elements.form);
-            }
-            const header = Stowling.element("div", "task-card-header");
-            const row = {button, body, status};
-            if (standard) {
-                header.className = "pickup-task-header";
-                const title = Stowling.element("h3", "pickup-task-title", item.name);
-                title.prepend(pickupIcon());
-                if (classification) {
-                    title.firstElementChild.firstElementChild.setAttribute("d",
-                        "M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z");
+            const priorityText = item.kind === "CLASSIFICATION" ? "后台"
+                : item.kind === "PICKUP" ? priority : priority + " / 后台";
+            let row = rows.get(item.id);
+            if (!row || row.standard !== standard || row.classification !== classification) {
+                if (row && formHost === row.body) {
+                    elements.draftBody.append(elements.form);
+                    formHost = elements.draftBody;
                 }
-                button.className = "pickup-task-expand";
-                button.replaceChildren(disclosureIcon());
-                status.className = "visually-hidden";
-                status.id = `auto-task-status-${item.id}`;
-                status.setAttribute("role", "status");
-                status.setAttribute("aria-live", "polite");
-                body.className = "pickup-task-body";
-                header.append(title, button);
+                const card = Stowling.element("article", standard
+                    ? "pickup-task-module" : "move-saved-task auto-saved-task");
+                card.dataset.taskId = item.id;
+                const button = Stowling.element("button", "move-task-summary");
+                button.type = "button";
+                const body = Stowling.element("div", "move-task-body");
+                body.id = `auto-task-body-${item.id}`;
+                button.setAttribute("aria-controls", body.id);
+                const icon = Stowling.element("span", "move-task-kind", "⇄");
+                icon.setAttribute("aria-hidden", "true");
+                const overview = Stowling.element("span", "move-task-overview");
+                const overviewTitle = Stowling.element("strong", "", item.name);
+                const overviewDesc = Stowling.element("span", "", description);
+                overview.append(overviewTitle, overviewDesc);
+                const priorityBadge = Stowling.element("span", "move-task-priority", priorityText);
+                const status = Stowling.element("span", "move-task-state",
+                    item.enabled ? "监听中" : "已保存");
+                const chevron = Stowling.element("span", "move-task-chevron", "⌄");
+                chevron.setAttribute("aria-hidden", "true");
+                button.append(icon, overview, priorityBadge, status, chevron);
+                button.addEventListener("click", () => {
+                    selectTask(state.items.find((task) => task.id === item.id));
+                });
+                const header = Stowling.element("div", "task-card-header");
+                row = {card, button, body, status, standard, classification,
+                    overviewTitle, overviewDesc, priorityBadge, titleText: null};
+                if (standard) {
+                    header.className = "pickup-task-header";
+                    const title = Stowling.element("h3", "pickup-task-title");
+                    const titleText = Stowling.element("span", "", item.name);
+                    const titleIcon = pickupIcon();
+                    if (classification) {
+                        titleIcon.firstElementChild.setAttribute("d",
+                            "M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z");
+                    }
+                    title.append(titleIcon, titleText);
+                    row.titleText = titleText;
+                    button.className = "pickup-task-expand";
+                    button.replaceChildren(disclosureIcon());
+                    status.className = "visually-hidden";
+                    status.id = `auto-task-status-${item.id}`;
+                    status.setAttribute("role", "status");
+                    status.setAttribute("aria-live", "polite");
+                    body.className = "pickup-task-body";
+                    header.append(title, button);
+                } else {
+                    header.append(button);
+                }
+                row.listening = window.StowlingSettings.switchControl(
+                    document.createElement("input"), "开始任务：" + item.name
+                );
+                if (standard) row.listening.setAttribute("aria-describedby", status.id);
+                row.listening.addEventListener("change", () => {
+                    void setListening(item.id, row.listening.checked);
+                });
+                const experimentStatus = Stowling.element(
+                    "p", "task-experiment-active field-message");
+                experimentStatus.setAttribute("role", "status");
+                experimentStatus.hidden = true;
+                row.experimentStatus = experimentStatus;
+                header.append(row.listening);
+                card.append(header, body);
+                if (standard) card.append(status);
+                card.append(experimentStatus);
+                void window.StowlingSettings.reveal(body,
+                    state.draft.id === item.id && state.expanded);
+                rows.set(item.id, row);
+            } else if (standard) {
+                row.titleText.textContent = item.name;
             } else {
-                header.append(button);
+                row.overviewTitle.textContent = item.name;
+                row.overviewDesc.textContent = description;
+                row.priorityBadge.textContent = priorityText;
             }
-            row.listening = window.StowlingSettings.switchControl(
-                document.createElement("input"), "开始任务：" + item.name
-            );
-            if (standard) row.listening.setAttribute("aria-describedby", status.id);
-            row.listening.addEventListener("change", () => {
-                void setListening(item.id, row.listening.checked);
-            });
-            const experimentStatus = Stowling.element("p", "task-experiment-active field-message");
-            experimentStatus.setAttribute("role", "status");
-            experimentStatus.hidden = true;
-            row.experimentStatus = experimentStatus;
-            header.append(row.listening);
-            card.append(header, body);
-            if (standard) card.append(status);
-            card.append(experimentStatus);
-            elements.list.append(card);
-            rows.set(item.id, row);
+            if (state.draft.id === item.id) {
+                targetHost = row.body;
+            }
+            ordered.push(row.card);
+        }
+        if (formHost !== targetHost) {
+            targetHost.append(elements.form);
+            formHost = targetHost;
+        }
+        const sameOrder = elements.list.children.length === ordered.length
+            && ordered.every((card, index) => elements.list.children[index] === card);
+        if (!sameOrder) {
+            elements.list.replaceChildren(...ordered);
         }
         document.dispatchEvent(new CustomEvent("stowling:auto-task-count", {
             detail: {
@@ -526,7 +579,8 @@
                 : Boolean(item.enabled);
             row.button.disabled = disabled;
             row.listening.checked = pending ? state.pendingSwitch.enabled : active;
-            row.listening.disabled = disabled || (!active && selected && state.dirty);
+            row.listening.disabled = disabled || pending || (!active && selected && state.dirty);
+            row.listening.setAttribute("aria-busy", String(pending));
             row.button.setAttribute("aria-expanded", String(expanded));
             row.button.setAttribute("aria-label", `${expanded ? "收起" : "展开"}${item.name}设置`);
             if (row.listening) {
@@ -605,7 +659,7 @@
      * @returns {void}
      */
     function selectTask(item = null, kind = "PICKUP") {
-        if (unavailable()) {
+        if (locked()) {
             return;
         }
         if (item && state.draft.id === item.id) {
@@ -674,16 +728,16 @@
      */
     async function setListening(id, enabled) {
         const row = rows.get(id);
-        if (!row || row.listening.disabled || unavailable()) {
+        if (!row || row.listening.disabled || locked()) {
             updateControls();
             return;
         }
         const previousRevision = state.revision;
         const classification = state.items.find(item => item.id === id)?.kind === "CLASSIFICATION";
         const retainFocus = document.activeElement === row.listening;
+        let notified = false;
         state.pendingSwitch = {id, enabled};
-        state.busy = true;
-        row.listening.setAttribute("aria-busy", "true");
+        state.switching = true;
         updateControls();
         try {
             const operation = enabled ? "start" : "stop";
@@ -709,6 +763,7 @@
             document.dispatchEvent(new CustomEvent("stowling:task-switch-changed", {
                 detail: {previousRevision, revision: state.revision}
             }));
+            notified = true;
             if (classification) {
                 state.classificationRuns = state.classificationRuns.filter(run => run.taskId !== id);
                 if (enabled) state.classificationRuns.push({taskId: id, state: "QUEUED"});
@@ -719,11 +774,12 @@
         } catch (error) {
             Stowling.handleError(error, "切换任务运行状态失败");
         } finally {
-            state.busy = false;
+            state.switching = false;
             state.pendingSwitch = null;
-            row.listening.removeAttribute("aria-busy");
             updateControls();
-            document.dispatchEvent(new Event("stowling:monitor-refresh"));
+            if (!notified) {
+                document.dispatchEvent(new Event("stowling:monitor-refresh"));
+            }
             if (retainFocus && document.activeElement === document.body) {
                 row.listening.focus({preventScroll: true});
             }
@@ -739,9 +795,10 @@
 
     /**
      * @param {object} response
+     * @param {boolean} [preserveDirty]
      * @returns {void}
      */
-    function applySave(response) {
+    function applySave(response, preserveDirty = false) {
         const item = response.item;
         if (!item?.id) {
             throw new Error("保存响应缺少任务内容，请刷新后重试");
@@ -755,17 +812,23 @@
         } else {
             state.items[index] = item;
         }
-        state.draft = Auto.draftFromTask(item);
-        state.dirty = false;
+        if (preserveDirty) {
+            state.draft.id = item.id;
+        } else {
+            state.draft = Auto.draftFromTask(item);
+            state.dirty = false;
+        }
         state.active = false;
         renderList();
     }
 
     /** @returns {Promise<void>} */
     async function saveTask() {
-        if (unavailable() || !state.dirty) {
+        if (locked() || !state.dirty) {
             return;
         }
+        const version = state.editVersion;
+        const previousRevision = state.revision;
         readForm();
         let payload;
         try {
@@ -775,8 +838,7 @@
             showMessage(String(error.message || error), true);
             return;
         }
-        state.busy = true;
-        updateControls();
+        state.saving = true;
         try {
             showMessage("正在自动保存…");
             const id = state.draft.id;
@@ -786,22 +848,34 @@
                     () => Autosave.latestRevision(endpoint, state.original,
                         (current) => current.items.find((item) => item.id === id)))
                 : await Autosave.write(endpoint, "POST", payload);
-            applySave(response);
-            showMessage("已自动保存");
-            document.dispatchEvent(new Event("stowling:auto-tasks-changed"));
-            document.dispatchEvent(new Event("stowling:tasks-changed"));
+            const preserveDirty = state.editVersion !== version;
+            applySave(response, preserveDirty);
+            showMessage(preserveDirty ? "未保存修改" : "已自动保存");
+            const detail = id ? {
+                source: "auto-classify",
+                action: "update",
+                previousRevision,
+                revision: state.revision
+            } : null;
+            document.dispatchEvent(detail
+                ? new CustomEvent("stowling:auto-tasks-changed", {detail})
+                : new Event("stowling:auto-tasks-changed"));
+            document.dispatchEvent(detail
+                ? new CustomEvent("stowling:tasks-changed", {detail})
+                : new Event("stowling:tasks-changed"));
         } catch (error) {
             showMessage(String(error.message || "保存失败，请刷新重试。"), true);
             Stowling.handleError(error, "保存自动分类失败");
         } finally {
-            state.busy = false;
+            state.saving = false;
             updateControls();
+            if (state.dirty) autosave.schedule();
         }
     }
 
     /** @returns {Promise<void>} */
     async function deleteTask() {
-        if (unavailable() || !state.draft.id) {
+        if (locked() || !state.draft.id) {
             return;
         }
         const prompt = "删除整个自动分类任务？若任务正在运行，请先取消并完成收尾。";
@@ -903,6 +977,7 @@
         }
         readForm();
         if (event.target === elements.targets) renderClassificationOrder();
+        state.editVersion += 1;
         state.dirty = true;
         showMessage("未保存修改");
         updateControls();
@@ -919,7 +994,18 @@
             state.draftRevision = detail.revision;
         }
     });
-    document.addEventListener("stowling:tasks-changed", () => void loadResources());
+    document.addEventListener("stowling:tasks-changed", (event) => {
+        const detail = event?.detail;
+        if (detail?.source === "auto-classify") return;
+        if (detail?.action === "update") {
+            if (state.revision === detail.previousRevision) state.revision = detail.revision;
+            if (state.draftRevision === detail.previousRevision) {
+                state.draftRevision = detail.revision;
+            }
+            return;
+        }
+        void loadResources();
+    });
     document.addEventListener("stowling:refresh-task-status", ({detail}) => {
         syncClassificationRuns(detail.pending || []);
     });

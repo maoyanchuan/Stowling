@@ -146,6 +146,7 @@
     const selects = window.StowlingTaskSelect.create(form);
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     const savedCards = new Map();
+    let formHost = draftBody;
     let nextTimes = new Map();
     let runStates = new Map();
     let enabledSchedules = new Set();
@@ -156,8 +157,12 @@
     let revision = "";
     let current = null;
     let ready = false;
+    let loading = false;
     let busy = false;
-    const autosave = Autosave.create(form, save, () => busy);
+    let saving = false;
+    let switching = false;
+    let editVersion = 0;
+    const autosave = Autosave.create(form, save, () => busy || loading || saving || switching);
 
     /** @param {HTMLElement} button @param {HTMLElement} body
      * @param {boolean} expanded @returns {void} */
@@ -223,10 +228,12 @@
             const invalid = !refs.length || refs.some(value => !locations.has(value));
             const blocked = (invalid || category && !enabled || refs.length > 1 && !multi)
                 && !state.checked;
+            const pending = pendingSwitch?.id === taskId;
             button.disabled = disabled;
-            toggle.checked = pendingSwitch?.id === taskId ? pendingSwitch.enabled : state.checked;
-            toggle.disabled = disabled || dirty || blocked || (state.stopping && !state.checked);
-            toggle.setAttribute("aria-busy", String(pendingSwitch?.id === taskId));
+            toggle.checked = pending ? pendingSwitch.enabled : state.checked;
+            toggle.disabled = disabled || pending || dirty || blocked
+                || (state.stopping && !state.checked);
+            toggle.setAttribute("aria-busy", String(pending));
             toggle.title = blocked ? invalid ? "请选择有效选区"
                 : category && !enabled ? "请先开启分类区仅刷新储存容器"
                     : "请在实验性设置中开启多选区按选择顺序刷新"
@@ -293,41 +300,70 @@
 
     /** @returns {void} */
     function renderRows() {
-        draftBody.append(form);
-        list.replaceChildren();
-        savedCards.clear();
-        for (const task of tasks.filter(isRefreshTask)) {
-            const card = S.element("article", "pickup-task-module refresh-cache-task-module");
-            const header = S.element("div", "pickup-task-header");
-            const title = S.element("h3", "pickup-task-title");
-            title.append(icon("M20 11a8 8 0 1 0-2 6M20 4v7h-7"),
-                S.element("span", "", task.name));
-            const edit = S.element("button", "pickup-task-expand");
-            edit.type = "button";
-            edit.append(icon("m9 5 7 7-7 7"));
-            const body = S.element("div", "pickup-task-body");
-            body.id = "refresh-cache-body-" + task.id;
-            void Settings.reveal(body, false);
-            edit.setAttribute("aria-controls", body.id);
-            const nextLabel = S.element("p", "refresh-task-timing field-message");
-            const status = S.element("span", "visually-hidden");
-            status.id = "refresh-cache-status-" + task.id;
-            status.setAttribute("role", "status");
-            status.setAttribute("aria-live", "polite");
-            edit.addEventListener("click", () => open(task));
-            const toggle = Settings.switchControl(document.createElement("input"),
-                "运行任务：" + task.name);
-            toggle.setAttribute("aria-describedby", status.id);
-            toggle.addEventListener("change", () => void setRunning(task.id, toggle.checked));
-            header.append(title, edit, toggle);
-            body.append(nextLabel);
-            const experimentStatus = S.element("p", "task-experiment-active field-message");
-            experimentStatus.setAttribute("role", "status");
-            card.append(header, body, status, experimentStatus);
-            if (current?.task?.id === task.id) body.append(form);
-            list.append(card);
-            savedCards.set(task.id, {button: edit, body, toggle, status, nextLabel,
-                experimentStatus});
+        const refreshTasks = tasks.filter(isRefreshTask);
+        const keep = new Set(refreshTasks.map((task) => task.id));
+        for (const [taskId, row] of [...savedCards.entries()]) {
+            if (keep.has(taskId)) continue;
+            if (formHost === row.body) {
+                draftBody.append(form);
+                formHost = draftBody;
+            }
+            savedCards.delete(taskId);
+        }
+        const ordered = [];
+        let targetHost = draftBody;
+        for (const task of refreshTasks) {
+            let row = savedCards.get(task.id);
+            if (!row) {
+                const card = S.element("article", "pickup-task-module refresh-cache-task-module");
+                const header = S.element("div", "pickup-task-header");
+                const title = S.element("h3", "pickup-task-title");
+                const titleText = S.element("span", "", task.name);
+                title.append(icon("M20 11a8 8 0 1 0-2 6M20 4v7h-7"), titleText);
+                const edit = S.element("button", "pickup-task-expand");
+                edit.type = "button";
+                edit.append(icon("m9 5 7 7-7 7"));
+                const body = S.element("div", "pickup-task-body");
+                body.id = "refresh-cache-body-" + task.id;
+                void Settings.reveal(body, current?.task?.id === task.id && current.expanded);
+                edit.setAttribute("aria-controls", body.id);
+                const nextLabel = S.element("p", "refresh-task-timing field-message");
+                const status = S.element("span", "visually-hidden");
+                status.id = "refresh-cache-status-" + task.id;
+                status.setAttribute("role", "status");
+                status.setAttribute("aria-live", "polite");
+                edit.addEventListener("click", () => {
+                    open(tasks.find((item) => item.id === task.id));
+                });
+                const toggle = Settings.switchControl(document.createElement("input"),
+                    "运行任务：" + task.name);
+                toggle.setAttribute("aria-describedby", status.id);
+                toggle.addEventListener("change", () => void setRunning(task.id, toggle.checked));
+                header.append(title, edit, toggle);
+                body.append(nextLabel);
+                const experimentStatus = S.element("p", "task-experiment-active field-message");
+                experimentStatus.setAttribute("role", "status");
+                card.append(header, body, status, experimentStatus);
+                row = {card, titleText, button: edit, body, toggle, status, nextLabel,
+                    experimentStatus};
+                savedCards.set(task.id, row);
+            } else {
+                row.titleText.textContent = task.name;
+                row.toggle.setAttribute("aria-label", "运行任务：" + task.name);
+            }
+            if (current?.task?.id === task.id) {
+                targetHost = row.body;
+            }
+            ordered.push(row.card);
+        }
+        if (formHost !== targetHost) {
+            targetHost.append(form);
+            formHost = targetHost;
+        }
+        const sameOrder = list.children.length === ordered.length
+            && ordered.every((card, index) => list.children[index] === card);
+        if (!sameOrder) {
+            list.replaceChildren(...ordered);
         }
         controls();
         renderNextTimes();
@@ -371,7 +407,7 @@
     /** @param {object|null} task @returns {void} */
     function open(task = null) {
         const row = task ? savedCards.get(task.id) : {button: draftToggle, body: draftBody};
-        if (busy || !ready || !S.isConnected() || !row) return;
+        if (busy || saving || switching || !ready || !S.isConnected() || !row) return;
         if (current && current.task?.id === task?.id) {
             current.expanded = !current.expanded;
         } else {
@@ -380,6 +416,7 @@
             current = {task, revision, expanded: true, dirty: false, zone: browserZone,
                 schedule: task ? schedules[task.id] : undefined};
             row.body.append(form);
+            formHost = row.body;
             kindDisclosure.setExpanded(false);
             experimentsExpanded = false;
             fillForm(task);
@@ -394,6 +431,7 @@
         autosave.cancel();
         current = null;
         draftBody.append(form);
+        formHost = draftBody;
         controls();
         syncCount();
     }
@@ -441,23 +479,31 @@
 
     /** @returns {Promise<void>} */
     async function load() {
-        if (busy || !S.isConnected()) return;
-        busy = true;
-        controls();
+        if (busy || loading || saving || switching || !S.isConnected()) return;
+        loading = true;
+        if (!ready) {
+            busy = true;
+            controls();
+        }
         try {
             await loadResources();
         } catch (error) {
             S.handleError(error, "读取刷新任务失败");
         } finally {
+            loading = false;
             busy = false;
             controls();
         }
     }
 
-    /** @returns {void} */
-    function changed() {
-        document.dispatchEvent(new Event("stowling:refresh-tasks-changed"));
-        document.dispatchEvent(new Event("stowling:tasks-changed"));
+    /** @param {object|null} [detail] @returns {void} */
+    function changed(detail = null) {
+        document.dispatchEvent(detail
+            ? new CustomEvent("stowling:refresh-tasks-changed", {detail})
+            : new Event("stowling:refresh-tasks-changed"));
+        document.dispatchEvent(detail
+            ? new CustomEvent("stowling:tasks-changed", {detail})
+            : new Event("stowling:tasks-changed"));
     }
 
     /** @param {string} value @param {boolean} [error] @returns {void} */
@@ -469,7 +515,9 @@
 
     /** @returns {Promise<void>} */
     async function save() {
-        if (!current?.dirty || busy || !S.isConnected()) return;
+        if (!current?.dirty || busy || loading || saving || switching || !S.isConnected()) return;
+        const version = editVersion;
+        const previousRevision = revision;
         try {
             const taskId = current.task?.id;
             if (!selection.length) throw new Error("请选择刷新选区");
@@ -505,8 +553,7 @@
                     payload[key] = current.task[key];
                 }
             }
-            busy = true;
-            controls();
+            saving = true;
             showMessage("正在自动保存…");
             const response = taskId
                 ? await Autosave.write(`${endpoint}/${taskId}`, "PUT", payload,
@@ -517,27 +564,35 @@
                 : await Autosave.write(endpoint, "POST", payload);
             const savedId = response.taskId || taskId;
             current.task = response.tasks.find((task) => task.id === savedId);
-            current.dirty = false;
+            if (editVersion === version) {
+                current.dirty = false;
+            }
             remove.hidden = false;
             apply(response, false);
-            changed();
-            showMessage("已自动保存");
+            changed(taskId ? {
+                source: "refresh-cache",
+                action: "update",
+                previousRevision,
+                revision: response.revision
+            } : null);
+            showMessage(current.dirty ? "未保存修改" : "已自动保存");
         } catch (error) {
             showMessage(error.message, true);
         } finally {
-            busy = false;
+            saving = false;
             controls();
+            if (current?.dirty) autosave.schedule();
         }
     }
 
     /** @param {string} taskId @param {boolean} enabled @returns {Promise<void>} */
     async function setRunning(taskId, enabled) {
-        if (busy || !S.isConnected()) {
+        if (busy || saving || switching || !S.isConnected()) {
             controls();
             return;
         }
         pendingSwitch = {id: taskId, enabled};
-        busy = true;
+        switching = true;
         controls();
         try {
             const action = enabled ? "start" : "stop";
@@ -576,7 +631,7 @@
         } catch (error) {
             S.handleError(error, "切换刷新缓存任务失败");
         } finally {
-            busy = false;
+            switching = false;
             pendingSwitch = null;
             controls();
             savedCards.get(taskId)?.toggle.focus({preventScroll: true});
@@ -586,7 +641,8 @@
     /** @returns {Promise<void>} */
     async function deleteTask() {
         const task = current?.task;
-        if (!task || busy || !window.confirm("删除刷新缓存任务「" + task.name + "」？")) return;
+        if (!task || busy || saving || switching
+                || !window.confirm("删除刷新缓存任务「" + task.name + "」？")) return;
         busy = true;
         controls();
         try {
@@ -628,6 +684,7 @@
     document.addEventListener("stowling:task-debug-mode-changed", controls);
     form.addEventListener("input", () => {
         if (!current) return;
+        editVersion += 1;
         current.dirty = true;
         showMessage("未保存修改");
         controls();
@@ -638,7 +695,16 @@
         void autosave.flush();
     });
     id("refresh-move-tasks").addEventListener("click", () => void load());
-    document.addEventListener("stowling:tasks-changed", () => void load());
+    document.addEventListener("stowling:tasks-changed", (event) => {
+        const detail = event?.detail;
+        if (detail?.source === "refresh-cache") return;
+        if (detail?.action === "update") {
+            if (revision === detail.previousRevision) revision = detail.revision;
+            if (current?.revision === detail.previousRevision) current.revision = detail.revision;
+            return;
+        }
+        void load();
+    });
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
         if (revision === detail.previousRevision) revision = detail.revision;
         if (current?.revision === detail.previousRevision) current.revision = detail.revision;

@@ -45,6 +45,7 @@
     const add = byId("new-material-task");
     const remove = byId("delete-material-task");
     const taskRows = new Map();
+    let formHost = draftBody;
     let rows = [];
     let locations = new Map();
     let categoryZones = [];
@@ -52,8 +53,12 @@
     let current = null;
     let materials = {};
     let unsupported = {};
+    let ready = false;
+    let loading = false;
     let busy = false;
-    const autosave = Autosave.create(form, save, () => busy);
+    let saving = false;
+    let editVersion = 0;
+    const autosave = Autosave.create(form, save, () => busy || loading || saving);
 
     /**
      * @param {HTMLElement} button
@@ -69,7 +74,7 @@
 
     /** @returns {void} */
     function controls() {
-        const disabled = busy || !S.isConnected();
+        const disabled = busy || (loading && !ready) || !S.isConnected();
         add.disabled = disabled || !revision;
         form.querySelector("fieldset").disabled = disabled;
         remove.hidden = !current?.id;
@@ -220,7 +225,7 @@
     function selectTask(task) {
         const id = task?.id ?? null;
         const row = id ? taskRows.get(id) : {button: draftToggle, body: draftBody};
-        if (busy || !S.isConnected() || !row) return;
+        if (busy || saving || !S.isConnected() || !row) return;
         if (current?.id === id) {
             current.expanded = !current.expanded;
         } else {
@@ -228,6 +233,7 @@
             autosave.cancel();
             current = {id, revision, task, expanded: true, dirty: false};
             row.body.append(form);
+            formHost = row.body;
             sourceSettings.setExpanded(false);
             deliverySettings.setExpanded(false);
             unstackableSettings.setExpanded(false);
@@ -248,44 +254,75 @@
 
     /** @returns {void} */
     function renderRows() {
-        draftBody.append(form);
-        list.replaceChildren();
-        taskRows.clear();
+        const keep = new Set(rows.map((task) => task.id));
+        for (const [id, row] of [...taskRows.entries()]) {
+            if (keep.has(id)) continue;
+            if (formHost === row.body) {
+                draftBody.append(form);
+                formHost = draftBody;
+            }
+            taskRows.delete(id);
+        }
+        const ordered = [];
+        let targetHost = draftBody;
         for (const task of rows) {
             const parameters = task.steps[0].parameters;
             const target = locations.get(parameters.targetRef) || "交付位置";
             const method = deliveryMethod(parameters.boxedDelivery?.toLowerCase() === "true",
                 parameters.singleMaterialBoxes?.toLowerCase() === "true");
-            const card = S.element("article", "move-saved-task");
-            const head = S.element("div", "task-card-header");
-            const summary = S.element("button", "move-task-summary");
-            summary.type = "button";
-            const body = S.element("div", "move-task-body");
-            body.id = `material-task-body-${task.id}`;
-            body.hidden = true;
-            summary.setAttribute("aria-controls", body.id);
-            const overview = S.element("span", "move-task-overview");
-            overview.append(S.element("strong", "", task.name),
-                S.element("span", "", `${method} · ${target}`));
-            const kind = S.element("span", "move-task-kind", "料");
-            const state = S.element("span", "move-task-state", "已保存");
-            const chevron = S.element("span", "move-task-chevron", "⌄");
-            kind.setAttribute("aria-hidden", "true");
-            chevron.setAttribute("aria-hidden", "true");
-            summary.append(kind, overview, state, chevron);
-            summary.addEventListener("click", () => selectTask(task));
-            const run = S.element("button", "secondary move-task-run material-task-run", "运行");
-            run.type = "button";
-            run.title = "加入队列";
-            run.setAttribute("aria-label", `运行：${task.name}`);
-            run.addEventListener("click", () => void runTask(task.id));
-            head.append(summary, run);
-            card.append(head, body);
-            if (current?.id === task.id) {
-                body.append(form);
+            const desc = `${method} · ${target}`;
+            let row = taskRows.get(task.id);
+            if (!row) {
+                const card = S.element("article", "move-saved-task");
+                const head = S.element("div", "task-card-header");
+                const summary = S.element("button", "move-task-summary");
+                summary.type = "button";
+                const body = S.element("div", "move-task-body");
+                body.id = `material-task-body-${task.id}`;
+                const expanded = current?.id === task.id && current.expanded;
+                body.hidden = !expanded;
+                void Settings.reveal(body, expanded);
+                summary.setAttribute("aria-controls", body.id);
+                const overview = S.element("span", "move-task-overview");
+                const titleNode = S.element("strong", "", task.name);
+                const descNode = S.element("span", "", desc);
+                overview.append(titleNode, descNode);
+                const kind = S.element("span", "move-task-kind", "料");
+                const state = S.element("span", "move-task-state", "已保存");
+                const chevron = S.element("span", "move-task-chevron", "⌄");
+                kind.setAttribute("aria-hidden", "true");
+                chevron.setAttribute("aria-hidden", "true");
+                summary.append(kind, overview, state, chevron);
+                summary.addEventListener("click", () => {
+                    selectTask(rows.find((item) => item.id === task.id));
+                });
+                const run = S.element("button", "secondary move-task-run material-task-run", "运行");
+                run.type = "button";
+                run.title = "加入队列";
+                run.setAttribute("aria-label", `运行：${task.name}`);
+                run.addEventListener("click", () => void runTask(task.id));
+                head.append(summary, run);
+                card.append(head, body);
+                row = {card, titleNode, descNode, button: summary, body, state, run};
+                taskRows.set(task.id, row);
+            } else {
+                row.titleNode.textContent = task.name;
+                row.descNode.textContent = desc;
+                row.run.setAttribute("aria-label", `运行：${task.name}`);
             }
-            list.append(card);
-            taskRows.set(task.id, {button: summary, body, state, run});
+            if (current?.id === task.id) {
+                targetHost = row.body;
+            }
+            ordered.push(row.card);
+        }
+        if (formHost !== targetHost) {
+            targetHost.append(form);
+            formHost = targetHost;
+        }
+        const sameOrder = list.children.length === ordered.length
+            && ordered.every((card, index) => list.children[index] === card);
+        if (!sameOrder) {
+            list.replaceChildren(...ordered);
         }
         controls();
         notifyCount();
@@ -310,9 +347,9 @@
 
     /** @returns {Promise<void>} */
     async function load() {
-        if (busy || !S.isConnected()) return;
-        busy = true;
-        controls();
+        if (busy || loading || saving || !S.isConnected()) return;
+        loading = true;
+        if (!ready) controls();
         try {
             const [tasks, resources] = await Promise.all([S.request(endpoint), Picker.load()]);
             const {coordinates, regions} = resources;
@@ -327,12 +364,13 @@
             facilities.resources(coordinates, regions);
             renderDestinations(destination.value);
             renderSources(sourceZone.value);
+            ready = true;
             applyTasks(tasks);
             renderSummaries();
         } catch (error) {
             S.handleError(error, "读取材料任务失败");
         } finally {
-            busy = false;
+            loading = false;
             controls();
         }
     }
@@ -382,6 +420,7 @@
 
     /** @returns {void} */
     function markDirty() {
+        editVersion += 1;
         current.dirty = true;
         showStatus("未保存修改");
         controls();
@@ -390,12 +429,14 @@
 
     /** @returns {Promise<void>} */
     async function save() {
-        if (busy || !current?.dirty || !S.isConnected()) return;
+        if (busy || loading || saving || !current?.dirty || !S.isConnected()) return;
         if (!destination.value || !Object.keys(materials).length) {
             showStatus("请上传投影并选择交付位置", true);
             return;
         }
         const id = current.id;
+        const previousRevision = revision;
+        const version = editVersion;
         const targetRef = destination.value;
         const cleanup = facilities.read();
         const payload = {
@@ -417,8 +458,7 @@
             }],
             cleanupPolicy: {...cleanup, destinationRef: cleanup.destinationRef || targetRef}
         };
-        busy = true;
-        controls();
+        saving = true;
         showStatus("正在自动保存…");
         try {
             const response = id
@@ -428,15 +468,23 @@
                         (latest) => latest.tasks.find((task) => task.id === id)))
                 : await Autosave.write(endpoint, "POST", payload);
             current.id = response.taskId || id;
-            current.dirty = false;
+            if (editVersion === version) {
+                current.dirty = false;
+            }
             applyTasks(response, false);
-            changed();
-            showStatus("已自动保存");
+            changed(id ? {
+                source: "material",
+                action: "update",
+                previousRevision,
+                revision: response.revision
+            } : null);
+            showStatus(current.dirty ? "未保存修改" : "已自动保存");
         } catch (error) {
             showStatus(error.message, true);
         } finally {
-            busy = false;
+            saving = false;
             controls();
+            if (current?.dirty) autosave.schedule();
         }
     }
 
@@ -480,10 +528,14 @@
         }
     }
 
-    /** @returns {void} */
-    function changed() {
-        document.dispatchEvent(new Event("stowling:material-tasks-changed"));
-        document.dispatchEvent(new Event("stowling:tasks-changed"));
+    /** @param {object|null} [detail] @returns {void} */
+    function changed(detail = null) {
+        document.dispatchEvent(detail
+            ? new CustomEvent("stowling:material-tasks-changed", {detail})
+            : new Event("stowling:material-tasks-changed"));
+        document.dispatchEvent(detail
+            ? new CustomEvent("stowling:tasks-changed", {detail})
+            : new Event("stowling:tasks-changed"));
     }
 
     add.addEventListener("click", () => {
@@ -526,7 +578,16 @@
         event.preventDefault();
         void autosave.flush();
     });
-    document.addEventListener("stowling:tasks-changed", () => void load());
+    document.addEventListener("stowling:tasks-changed", (event) => {
+        const detail = event?.detail;
+        if (detail?.source === "material") return;
+        if (detail?.action === "update") {
+            if (revision === detail.previousRevision) revision = detail.revision;
+            if (current?.revision === detail.previousRevision) current.revision = detail.revision;
+            return;
+        }
+        void load();
+    });
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
         if (revision === detail.previousRevision) revision = detail.revision;
         if (current?.revision === detail.previousRevision) current.revision = detail.revision;

@@ -85,6 +85,31 @@ class CategoryScanPersistenceTest {
         assertThrows(V2ValidationException.class, () -> CategoryScanJson.validate(json));
     }
 
+    @Test
+    void retiredRefreshFlagIsReadOnlyAndTheNewModeIsValidatedOnDisk() throws Exception {
+        var world = CategoryScanEngineTest.world(-1, -1);
+        var options = CategoryScanEngineTest.OPTIONS;
+        var preview = CategoryScanEngine.preview(world, options);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Markers", preview.bindings(),
+                null, options, world.area(), preview.scan());
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(), List.of(), List.of(zone));
+        var json = new Gson().toJsonTree(config).getAsJsonObject();
+        var scan = json.getAsJsonArray("categoryZones").get(0).getAsJsonObject().getAsJsonObject("scan");
+        scan.remove("markerRefreshMode");
+        scan.addProperty("refreshMarkersWithTemplate", true);
+        var path = directory.resolve("markers.json");
+        Files.writeString(path, json.toString());
+        var store = new ConfigStore(path);
+        var old = store.read();
+        assertEquals("manual", old.config().categoryZones().getFirst().scan().markerRefreshMode());
+        store.save(old.revision(), old.config());
+        assertFalse(Files.readString(path).contains("refreshMarkersWithTemplate"));
+        assertEquals(zone, new ConfigStore(path).read().config().categoryZones().getFirst());
+        scan.addProperty("markerRefreshMode", "automatic");
+        Files.writeString(path, json.toString());
+        assertThrows(V2ValidationException.class, store::read);
+    }
+
     @TempDir
     Path directory;
 

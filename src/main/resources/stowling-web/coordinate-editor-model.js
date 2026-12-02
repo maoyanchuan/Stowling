@@ -401,9 +401,11 @@
             }
             result.scan.markerAnchors = anchors;
             if (value.scan.attachmentSlots) result.scan.attachmentSlots = slots;
-            result.scan.refreshMarkersWithTemplate = Boolean(value.scan.refreshMarkersWithTemplate);
+            delete result.scan.refreshMarkersWithTemplate;
+            result.scan.markerRefreshMode = value.scan.markerRefreshMode === "before-task"
+                ? "before-task" : "manual";
             result.scan.preserveStationsOnRescan = Boolean(value.scan.preserveStationsOnRescan);
-            if (value.reverifyScanOnSave && result.scan.refreshMarkersWithTemplate) {
+            if (value.reverifyScanOnSave) {
                 result.reverifyScanOnSave = true;
             }
         }

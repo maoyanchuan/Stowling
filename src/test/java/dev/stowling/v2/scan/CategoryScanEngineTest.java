@@ -37,7 +37,7 @@ public class CategoryScanEngineTest {
         templateBlocks.add(frame);
         var scan = new CategoryScanDefinition(layout.area(), layout.dimension(), "X", 1, 0, 4,
                 layout.templates(), templateBlocks, List.of(), new CategoryScanDefinition.CanvasSize(4, 4),
-                Map.of(first.id(), List.of(main)), Map.of(first.id(), slot), List.of(), List.of(), true, false);
+                Map.of(first.id(), List.of(main)), Map.of(first.id(), slot), List.of(), List.of(), "manual", false);
         var world = twoGroupWorld(layout);
         var blocks = new ArrayList<CategoryScanBlock>();
         for (int i = 0; i < 4; i++) {
@@ -65,6 +65,11 @@ public class CategoryScanEngineTest {
         assertEquals(new CategoryScanResult.RefreshSummary(4, 4, 3, 2, 1), refreshed.refreshSummary());
         assertEquals(storage, CategoryScanEngine.storageBlocks(refreshed.scan()));
         assertEquals("minecraft:emerald_block", refreshed.scan().blocks().getLast().blockId());
+        assertEquals(previous.templates(), refreshed.scan().templates());
+        assertEquals(previous.unassignedStations(), refreshed.scan().unassignedStations());
+        assertEquals(previous.facilities(), refreshed.scan().facilities());
+        assertEquals(previous.markerRefreshMode(), refreshed.scan().markerRefreshMode());
+        assertEquals(previous.preserveStationsOnRescan(), refreshed.scan().preserveStationsOnRescan());
         assertEquals(previous.markerAnchors(), refreshed.scan().markerAnchors());
         assertEquals(previous.attachmentSlots(), refreshed.scan().attachmentSlots());
         assertEquals(previous.canvasSize(), refreshed.scan().canvasSize());
@@ -74,7 +79,7 @@ public class CategoryScanEngineTest {
         assertEquals(6, resolved.categories().get("minecraft:emerald_block").size());
         var emptyMother = new CategoryScanDefinition(scan.area(), scan.dimension(), scan.axis(), scan.step(),
                 scan.templateIndex(), scan.sliceCount(), scan.templates(), storage, previous.slices(),
-                scan.canvasSize(), scan.markerAnchors(), scan.attachmentSlots(), List.of(), List.of(), true, false);
+                scan.canvasSize(), scan.markerAnchors(), scan.attachmentSlots(), List.of(), List.of(), "manual", false);
         var filled = CategoryScanEngine.refresh(after, emptyMother, OPTIONS, (stage, data) -> {});
         assertEquals(refreshed, filled);
     }
@@ -103,14 +108,14 @@ public class CategoryScanEngineTest {
         var outside = new CategoryScanDefinition.UnassignedStation("outside", new BlockPosition(0, 65, 1));
         var old = new CategoryScanDefinition(layout.area(), layout.dimension(), "X", 1, 1, 4,
                 List.of(oldGroup, moved), List.of(), List.of(), null, Map.of(), Map.of(),
-                List.of(looseStation, outside), List.of(), true, true);
+                List.of(looseStation, outside), List.of(), "before-task", true);
         var result = CategoryRescan.fromPrevious(preview, old);
         assertEquals(new CategoryScanResult.StationPreservation(1, 1, 1, null), result.stationPreservation());
         assertEquals(plan.shift(-1, 0), result.scan().templates().getFirst().standingPlan());
         assertEquals(List.of(new CategoryScanDefinition.UnassignedStation("loose", loose.offset(-1, 0, 0))),
                 result.scan().unassignedStations());
         assertEquals(CategoryScanEngine.savedBindings(result.scan()), result.bindings());
-        assertTrue(result.scan().refreshMarkersWithTemplate());
+        assertEquals("before-task", result.scan().markerRefreshMode());
         assertTrue(result.scan().preserveStationsOnRescan());
 
         var shareSecond = new CategoryBindingDefinition(UUID.randomUUID(), otherMarker,
@@ -143,7 +148,7 @@ public class CategoryScanEngineTest {
             int step = change == 2 ? 2 : 1;
             var previous = new CategoryScanDefinition(base.area(), change == 0 ? "other" : base.dimension(),
                     change == 1 ? "Z" : "X", step, 0, 4 / step, List.of(group), List.of(), List.of(), null,
-                    Map.of(), Map.of(), List.of(), List.of(), false, true);
+                    Map.of(), Map.of(), List.of(), List.of(), "manual", true);
             var result = CategoryRescan.fromPrevious(preview, previous);
             assertEquals(new CategoryScanResult.StationPreservation(0, 0, 0, "切片维度、轴向或步长已变化，未能自动保留旧站位"),
                     result.stationPreservation());
@@ -160,11 +165,13 @@ public class CategoryScanEngineTest {
         var json = gson.toJsonTree(initial.scan()).getAsJsonObject();
         var station = new CategoryScanDefinition.UnassignedStation("station-1",
                 new BlockPosition(0, 65, 3));
+        json.addProperty("markerRefreshMode", "before-task");
         json.add("unassignedStations", gson.toJsonTree(List.of(station)));
         CategoryScanJson.validate(json);
         var draft = gson.fromJson(json, CategoryScanDefinition.class);
         var confirmed = CategoryScanEngine.evaluate(world, draft.withTemplates(draft.templates()),
                 OPTIONS);
+        assertEquals("before-task", confirmed.scan().markerRefreshMode());
         var saved = gson.toJsonTree(confirmed.scan());
         CategoryScanJson.validate(saved);
         assertEquals(List.of(station),

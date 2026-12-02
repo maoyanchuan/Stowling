@@ -313,7 +313,7 @@ public final class CategoryScanEngine {
         var refreshed = new CategoryScanDefinition(scan.area(), scan.dimension(), scan.axis(), scan.step(),
                 scan.templateIndex(), scan.sliceCount(), scan.templates(), List.copyOf(blocks.values()),
                 scan.slices(), scan.canvasSize(), scan.markerAnchors(), scan.attachmentSlots(),
-                scan.unassignedStations(), scan.facilities(), scan.refreshMarkersWithTemplate(),
+                scan.unassignedStations(), scan.facilities(), scan.markerRefreshMode(),
                 scan.preserveStationsOnRescan());
         var result = evaluate(world, refreshed, options, trace);
         int valid = 0;
@@ -467,7 +467,7 @@ public final class CategoryScanEngine {
                 scan.axis(), scan.step(), scan.templateIndex(), scan.sliceCount(), scan.templates(),
                 scan.blocks(), slices, scan.canvasSize(), scan.markerAnchors(),
                 scan.attachmentSlots(), scan.unassignedStations(),
-                scan.facilities(), scan.refreshMarkersWithTemplate(), scan.preserveStationsOnRescan()), bindings);
+                scan.facilities(), scan.markerRefreshMode(), scan.preserveStationsOnRescan()), bindings);
     }
 
     private static CategoryScanSlice verifyMarkers(List<CategoryZoneClassifier.Scan> scans,
@@ -630,7 +630,7 @@ public final class CategoryScanEngine {
                 previous.templateIndex(), previous.sliceCount(), templates, previous.blocks(),
                 previous.slices(), requested.canvasSize(), previous.markerAnchors(),
                 previous.attachmentSlots(), requested.unassignedStations(),
-                requested.facilities(), requested.refreshMarkersWithTemplate(), requested.preserveStationsOnRescan());
+                requested.facilities(), requested.markerRefreshMode(), requested.preserveStationsOnRescan());
         return new CategoryScanResult(updatedScan, savedBindings(updatedScan));
     }
 

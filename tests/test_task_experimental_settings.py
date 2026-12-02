@@ -184,15 +184,17 @@ def test_coordinate_page_and_template_debug_mode_markup_and_switch_css() -> None
     assert "classification-per-item-loose-packing" not in coord_html
     assert "scan-skip-empty-marker-groups" not in coord_html
     assert "scan-role-slot-recognition" not in coord_html
-    assert "scan-refresh-markers-with-template" in coord_html
+    assert "scan-refresh-markers-with-template" not in coord_html
     assert "scan-preserve-stations-on-rescan" in coord_html
-    assert coord_html.count("实验性设置") >= 3
+    assert coord_html.count("实验性设置") >= 2
     coord = markup(WEB / "coordinates.html")
     assert coord.attrs["task-debug-mode"]["role"] == "switch"
     assert "settings-switch" in (coord.attrs["task-debug-mode"].get("class") or "")
     assert coord.attrs["task-debug-mode"].get("data-storage-key") == (
         "stowling.coordinateExperimentalMode"
     )
+    assert "category-scan-panel" in coord.parents["category-scan-marker-refresh-row"]
+    assert "coordinate-experiments" not in coord.parents["category-scan-marker-refresh-row"]
     assert coord.order.index("category-bindings") < coord.order.index(
         "coordinate-experiments"
     ) < coord.order.index("delete-coordinate")
@@ -205,17 +207,14 @@ def test_coordinate_page_and_template_debug_mode_markup_and_switch_css() -> None
     assert "hidden" in coord.attrs["coordinate-experiments-panel"]
     assert "inert" in coord.attrs["coordinate-experiments-panel"]
     assert "hidden" in coord.attrs["coordinate-experiment-status"]
-    for control_id, row_id in (
-        ("category-scan-refresh-markers", "category-scan-refresh-markers-row"),
-        ("category-scan-preserve-stations", "category-scan-preserve-stations-row"),
-    ):
-        assert "coordinate-experiments-panel" in coord.parents[row_id]
-        assert row_id in coord.parents[control_id]
-        assert coord.attrs[control_id]["role"] == "switch"
-        assert "checked" not in coord.attrs[control_id]
+    assert "coordinate-experiments-panel" in coord.parents["category-scan-preserve-stations-row"]
+    assert "category-scan-preserve-stations-row" in coord.parents["category-scan-preserve-stations"]
+    assert coord.attrs["category-scan-preserve-stations"]["role"] == "switch"
+    assert "checked" not in coord.attrs["category-scan-preserve-stations"]
     for removed in ("category-experiments", "category-experiments-toggle",
                     "category-experiments-panel", "category-experiments-summary",
                     "category-per-item-enabled", "category-experiment-status",
+                    "category-scan-refresh-markers", "category-scan-refresh-markers-row",
                     "category-scan-skip-empty",
                     "category-scan-skip-empty-row", "category-scan-role-slot",
                     "category-scan-role-slot-row"):

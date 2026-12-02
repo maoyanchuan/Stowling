@@ -2574,7 +2574,8 @@
             second: {x: null, y: null, z: null}}),
         bindMode: (row, changed) => {
             const wrap = row.querySelector("[data-category-select]");
-            const control = {key: "setupMode", wrap, select: wrap.querySelector("select"),
+            const control = {key: wrap.dataset.categorySelect || "setupMode", wrap,
+                select: wrap.querySelector("select"),
                 trigger: wrap.querySelector(".category-select-trigger"),
                 current: wrap.querySelector(".category-select-current"),
                 menu: wrap.querySelector(".category-select-menu"),

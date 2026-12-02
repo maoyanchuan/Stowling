@@ -64,7 +64,7 @@ public final class RoleSlotObservation {
                     .forEach(observed::add);
             return observed;
         }
-        if (attachedTo(main, neighbor)) return at(neighbor);
+        if (usesNeighbor(main, neighbor)) return at(neighbor);
         var direct = at(main);
         if (direct.isEmpty() || at(neighbor).isEmpty()) return direct;
         var independent = new ArrayList<>(direct);
@@ -72,16 +72,16 @@ public final class RoleSlotObservation {
         return independent;
     }
 
-    /** A declared pair can carry physical block evidence even when the marker has no exported edge. */
-    private boolean attachedTo(BlockPosition main, BlockPosition neighbor) {
+    private boolean usesNeighbor(BlockPosition main, BlockPosition neighbor) {
         var support = blockSupports.get(neighbor);
         if (support != null) return main.equals(support);
         var block = blocks.get(neighbor);
-        if (block == null || !blocks.containsKey(main)) return false;
-        if (block.displaySupport() != null) return main.equals(block.displaySupport());
+        if (block == null) return false;
+        boolean hasMain = blocks.containsKey(main);
+        if (block.displaySupport() != null) return hasMain && main.equals(block.displaySupport());
         String id = block.blockId();
-        if (!id.startsWith("minecraft:")) return false;
-        if (id.endsWith("_wall_sign") || id.equals("minecraft:end_rod")) {
+        boolean vanilla = id.startsWith("minecraft:");
+        if ((vanilla && id.endsWith("_wall_sign")) || id.equals("minecraft:end_rod")) {
             var base = switch (block.facing()) {
                 case "west" -> neighbor.offset(1, 0, 0);
                 case "east" -> neighbor.offset(-1, 0, 0);
@@ -91,20 +91,22 @@ public final class RoleSlotObservation {
                 case "down" -> neighbor.offset(0, 1, 0);
                 default -> throw new IllegalStateException("未知展示物方向：" + block.facing());
             };
-            return main.equals(base);
+            return hasMain && main.equals(base);
         }
         var below = neighbor.offset(0, -1, 0);
         if (id.equals("minecraft:tripwire") || id.equals("minecraft:sea_pickle")
-                || id.endsWith("_coral_fan")) return main.equals(below);
+                || (vanilla && id.endsWith("_coral_fan"))) return hasMain && main.equals(below);
         if (id.equals("minecraft:lantern") || id.equals("minecraft:soul_lantern")
-                || id.endsWith("copper_lantern")) {
+                || (vanilla && id.endsWith("copper_lantern"))) {
             // With no recorded hanging state, only a single possible vertical support is evidence.
             var above = neighbor.offset(0, 1, 0);
             var opposite = main.equals(below) ? above : below;
-            return (main.equals(above) || main.equals(below)) && area.contains(opposite)
+            return hasMain && (main.equals(above) || main.equals(below)) && area.contains(opposite)
                     && !blocks.containsKey(opposite);
         }
-        return false;
+        // A plain placed block can replace the frame in its reserved cell.
+        return !block.container() && frames.getOrDefault(neighbor, List.of()).isEmpty()
+                && at(neighbor).stream().anyMatch(marker -> marker.source() == CategoryMarkerSource.PLACED_ITEM);
     }
 
     public List<CategoryMarker> groupItems(CategoryScanDefinition scan, CategoryBindingDefinition group,
@@ -115,13 +117,6 @@ public final class RoleSlotObservation {
             var neighbor = scan.attachmentSlots().get(group.id());
             if (neighbor == null) return at(main);
             var cell = CategoryScanEngine.shift(neighbor, scan.axis(), delta);
-            var block = blocks.get(cell);
-            // A plain block can replace the frame in its reserved cell without an attachment edge.
-            if (scan.refreshMarkersWithTemplate() && block != null && !block.container() && block.displaySupport() == null
-                    && frames.getOrDefault(cell, List.of()).isEmpty() && !blockSupports.containsKey(cell)
-                    && at(cell).stream().anyMatch(marker -> marker.source() == CategoryMarkerSource.PLACED_ITEM)) {
-                return at(cell);
-            }
             return items(main, cell);
         }
         // A manually redrawn region no longer declares a fixed pair. Resolve its local links.

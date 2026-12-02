@@ -27,11 +27,11 @@ public final class MinecraftCategoryScan {
         this.scheduler = scheduler;
     }
 
-    public CategoryScanSnapshot read(AreaBounds area) {
+    public CategoryScanSnapshot read(AreaBounds area, String expectedDimension) {
         CategoryScanDefinition.validateArea(area);
-        if (scheduler.isClientThread()) return readOnClient(area);
+        if (scheduler.isClientThread()) return readOnClient(area, expectedDimension);
         try {
-            return scheduler.submit(() -> readOnClient(area)).get(15, TimeUnit.SECONDS);
+            return scheduler.submit(() -> readOnClient(area, expectedDimension)).get(15, TimeUnit.SECONDS);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalArgumentException("扫描已中断，请重试", exception);
@@ -43,11 +43,14 @@ public final class MinecraftCategoryScan {
         }
     }
 
-    private CategoryScanSnapshot readOnClient(AreaBounds area) {
+    private CategoryScanSnapshot readOnClient(AreaBounds area, String expectedDimension) {
         if (!scheduler.isClientThread()) throw new IllegalStateException("扫描必须在客户端线程");
         var level = minecraft.level;
         if (level == null || minecraft.player == null) {
             throw new IllegalArgumentException("当前没有可扫描的游戏世界");
+        }
+        if (expectedDimension != null && !expectedDimension.equals(level.dimension().identifier().toString())) {
+            throw new IllegalArgumentException("当前维度与分类区维度 " + expectedDimension + " 不符");
         }
         return observe(level, area);
     }

@@ -27,13 +27,13 @@ public final class CategoryRescan {
             } else {
                 summary = transfer(previous, scan, groups, unassigned);
             }
-        } else if (!previous.refreshMarkersWithTemplate()) {
+        } else if (previous.markerRefreshMode().equals(scan.markerRefreshMode())) {
             return preview;
         }
         var updated = new CategoryScanDefinition(scan.area(), scan.dimension(), scan.axis(), scan.step(),
                 scan.templateIndex(), scan.sliceCount(), groups, scan.blocks(), scan.slices(), scan.canvasSize(),
                 scan.markerAnchors(), scan.attachmentSlots(), List.copyOf(unassigned), scan.facilities(),
-                previous.refreshMarkersWithTemplate(), previous.preserveStationsOnRescan());
+                previous.markerRefreshMode(), previous.preserveStationsOnRescan());
         var bindings = summary != null && summary.matchedGroups() > 0
                 ? CategoryScanEngine.savedBindings(updated) : preview.bindings();
         return new CategoryScanResult(updated, bindings, preview.diagnosticId(), preview.detectedSupportBlockIds(),

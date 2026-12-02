@@ -33,12 +33,13 @@
         const start = root.querySelector("#category-scan-start");
         const apply = root.querySelector("#category-scan-apply");
         const refreshBtn = root.querySelector("#category-scan-refresh");
+        const markerRefreshRow = root.querySelector("#category-scan-marker-refresh-row");
+        const markerRefreshMode = root.querySelector("#category-scan-marker-refresh-mode");
         const discard = root.querySelector("#category-scan-discard");
         const experiments = root.querySelector("#coordinate-experiments");
         const experimentsToggle = root.querySelector("#coordinate-experiments-toggle");
         const experimentsPanel = root.querySelector("#coordinate-experiments-panel");
         const experimentsSummary = root.querySelector("#coordinate-experiments-summary");
-        const refreshMarkersToggle = root.querySelector("#category-scan-refresh-markers");
         const preserveStationsToggle = root.querySelector("#category-scan-preserve-stations");
         const experimentStatus = document.querySelector("#coordinate-experiment-status");
         const toggle = root.querySelector("#category-generated-toggle");
@@ -124,6 +125,13 @@
             previousMode = mode.value;
             update();
         });
+        const syncMarkerRefreshMode = markerRefreshRow ? helpers.bindMode(markerRefreshRow, () => {
+            if (!draft) return;
+            draft.markerRefreshMode = markerRefreshMode.value === "before-task"
+                ? "before-task" : "manual";
+            helpers.changed();
+            update(false);
+        }) : null;
 
         /** @returns {object|null} */
         function currentRegion() {
@@ -324,8 +332,10 @@
             const displayMaps = effectiveDisplayMaps();
             const scanCopy = {...copy(draft), blocks: [...blocks.values()], canvasSize: size,
                 markerAnchors: displayMaps.markerAnchors,
-                refreshMarkersWithTemplate: Boolean(draft.refreshMarkersWithTemplate),
+                markerRefreshMode: draft.markerRefreshMode === "before-task"
+                    ? "before-task" : "manual",
                 preserveStationsOnRescan: Boolean(draft.preserveStationsOnRescan)};
+            delete scanCopy.refreshMarkersWithTemplate;
             if (draft.attachmentSlots) scanCopy.attachmentSlots = displayMaps.attachmentSlots;
             const value = {kind: "category-zone", name: "扫描母版", setupMode: "scan",
                 scan: scanCopy,
@@ -349,7 +359,9 @@
                         ? {...template, standingPlan: copy(current.standingPlan || template.standingPlan)}
                         : template;
                 });
-                fallback.refreshMarkersWithTemplate = Boolean(draft.refreshMarkersWithTemplate);
+                delete fallback.refreshMarkersWithTemplate;
+                fallback.markerRefreshMode = draft.markerRefreshMode === "before-task"
+                    ? "before-task" : "manual";
                 fallback.preserveStationsOnRescan = Boolean(draft.preserveStationsOnRescan);
                 return fallback;
             }
@@ -365,9 +377,8 @@
         function updateExperiments(animate = true) {
             const hasScanExperiments = active && mode.value === "scan" && Boolean(draft);
             const showMenu = hasScanExperiments && debugModeEnabled();
-            const refreshOn = Boolean(draft?.refreshMarkersWithTemplate);
             const preserveOn = Boolean(draft?.preserveStationsOnRescan);
-            const enabledCount = Number(refreshOn) + Number(preserveOn);
+            const enabledCount = Number(preserveOn);
             if (experiments) {
                 experiments.hidden = !showMenu;
                 experiments.inert = !showMenu;
@@ -379,10 +390,6 @@
                     `${panelOpen ? "收起" : "展开"}实验性设置`);
                 helpers.reveal(experimentsPanel, panelOpen, animate);
             }
-            if (refreshMarkersToggle) {
-                refreshMarkersToggle.checked = refreshOn;
-                refreshMarkersToggle.disabled = !showMenu || pending;
-            }
             if (preserveStationsToggle) {
                 preserveStationsToggle.checked = preserveOn;
                 preserveStationsToggle.disabled = !showMenu || pending;
@@ -391,16 +398,9 @@
                 experimentsSummary.textContent = enabledCount ? `已启用 ${enabledCount} 项` : "未启用";
             }
             if (experimentStatus) {
-                const activeLabels = [];
-                if (refreshOn) {
-                    activeLabels.push("scan-refresh-markers-with-template（按当前母版刷新展示物）");
-                }
-                if (preserveOn) {
-                    activeLabels.push("scan-preserve-stations-on-rescan（重新扫描时保留站位）");
-                }
-                experimentStatus.hidden = !hasScanExperiments || !activeLabels.length;
-                experimentStatus.textContent = activeLabels.length
-                    ? `已启用 · ${activeLabels.join("；")}` : "";
+                experimentStatus.hidden = !hasScanExperiments || !preserveOn;
+                experimentStatus.textContent = preserveOn
+                    ? "已启用 · scan-preserve-stations-on-rescan（重新扫描时保留站位）" : "";
             }
         }
 
@@ -531,9 +531,17 @@
                 !group.markerRegion || !group.storageRegion);
             apply.textContent = applied ? "已应用当前母版" : "确认母版并应用";
             if (applied) apply.disabled = true;
+            if (markerRefreshRow && markerRefreshMode) {
+                const showMarkerRefresh = scanning && Boolean(draft);
+                markerRefreshRow.hidden = !showMarkerRefresh;
+                markerRefreshRow.inert = !showMarkerRefresh;
+                markerRefreshMode.value = draft?.markerRefreshMode === "before-task"
+                    ? "before-task" : "manual";
+                markerRefreshMode.disabled = pending || !valid;
+                syncMarkerRefreshMode?.();
+            }
             if (refreshBtn) {
-                const canRefresh = scanning && Boolean(draft?.refreshMarkersWithTemplate)
-                    && applied && valid;
+                const canRefresh = scanning && applied && valid;
                 refreshBtn.hidden = !canRefresh;
                 refreshBtn.disabled = pending || !canRefresh || groups.some(group =>
                     !group.markerRegion || !group.storageRegion);
@@ -791,7 +799,7 @@
             if (pending || !currentRegion()) return;
             const confirming = action === "confirm" || action === "refresh";
             const refreshing = action === "refresh";
-            if (refreshing && !draft?.refreshMarkersWithTemplate) return;
+            if (refreshing && !draft) return;
             let request;
             try {
                 if (refreshing) {
@@ -911,7 +919,7 @@
                 scan = scanPayload().scan;
             }
             const result = {setupMode: "scan", scan, scanApplied: canSave()};
-            if (pendingRefreshSave && scan?.refreshMarkersWithTemplate) {
+            if (pendingRefreshSave && scan) {
                 result.reverifyScanOnSave = true;
             }
             return result;
@@ -924,16 +932,6 @@
             if (!debugModeEnabled()) return;
             experimentsExpanded = !experimentsExpanded;
             updateExperiments(true);
-        });
-        refreshMarkersToggle?.addEventListener("change", () => {
-            if (!draft) return;
-            draft.refreshMarkersWithTemplate = refreshMarkersToggle.checked;
-            if (!draft.refreshMarkersWithTemplate) {
-                pendingRefreshSave = false;
-                lastRefreshSummary = null;
-            }
-            helpers.changed();
-            update(false);
         });
         preserveStationsToggle?.addEventListener("change", () => {
             if (!draft) return;

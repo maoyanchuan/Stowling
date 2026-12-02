@@ -20,14 +20,18 @@ public final class CategoryScanJson {
         allowed.add("markerAnchors");
         allowed.add("attachmentSlots");
         allowed.add("unassignedStations");
-        allowed.add("refreshMarkersWithTemplate");
+        allowed.add("markerRefreshMode");
         allowed.add("preserveStationsOnRescan");
         var scan = CategoryOptionsJson.object(value, allowed);
-        for (String flag : Set.of("refreshMarkersWithTemplate", "preserveStationsOnRescan")) {
-            CategoryOptionsJson.primitive(scan.get(flag), "boolean");
-            // Gson record adapters accept missing primitive components but reject explicit null.
-            if (scan.has(flag) && scan.get(flag).isJsonNull()) scan.remove(flag);
+        var mode = scan.get("markerRefreshMode");
+        CategoryOptionsJson.primitive(mode, "string");
+        if (present(mode) && !Set.of(CategoryScanDefinition.MANUAL, CategoryScanDefinition.BEFORE_TASK)
+                .contains(mode.getAsString())) {
+            throw new V2ValidationException("markerRefreshMode 必须为 manual 或 before-task");
         }
+        var preserve = scan.get("preserveStationsOnRescan");
+        CategoryOptionsJson.primitive(preserve, "boolean");
+        if (preserve != null && preserve.isJsonNull()) scan.remove("preserveStationsOnRescan");
         for (String key : keys) if (!present(scan.get(key))) fail();
         if (present(scan.get("facilities"))) {
             for (var entry : array(scan, "facilities", 4096)) {

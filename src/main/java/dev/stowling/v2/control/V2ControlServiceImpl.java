@@ -43,6 +43,10 @@ import dev.stowling.v2.module.TaskModuleCatalog;
 import dev.stowling.v2.runtime.TaskRunManager;
 import dev.stowling.v2.runtime.TaskRunSnapshot;
 import java.time.Instant;
+import dev.stowling.v2.scan.CategoryScanDefinition;
+import dev.stowling.v2.scan.CategoryScanEngine;
+import dev.stowling.v2.scan.CategoryScanResult;
+import dev.stowling.v2.scan.CategoryScanSnapshot;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -52,6 +56,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 public final class V2ControlServiceImpl implements V2ControlService {
@@ -61,14 +66,19 @@ public final class V2ControlServiceImpl implements V2ControlService {
     private final Supplier<List<InventoryInfo>> inventory;
     private final String configurationNotice;
     private Supplier<dev.stowling.inventory.WarehouseInventory> warehouse;
-    private java.util.function.Function<AreaBounds,
-            dev.stowling.v2.scan.CategoryScanSnapshot> categoryScanner;
+    private BiFunction<AreaBounds, String, CategoryScanSnapshot> categoryScanner;
     private final dev.stowling.v2.scan.CategoryScanDiagnosticLog scanDiagnostics =
             new dev.stowling.v2.scan.CategoryScanDiagnosticLog();
     private Map<String, String> scanVersions = Map.of();
 
     public V2ControlServiceImpl withCategoryScanner(java.util.function.Function<AreaBounds,
             dev.stowling.v2.scan.CategoryScanSnapshot> scanner, Map<String, String> versions) {
+        Objects.requireNonNull(scanner);
+        return withCategoryScanner((area, dimension) -> scanner.apply(area), versions);
+    }
+
+    public V2ControlServiceImpl withCategoryScanner(BiFunction<AreaBounds, String, CategoryScanSnapshot> scanner,
+            Map<String, String> versions) {
         categoryScanner = Objects.requireNonNull(scanner);
         scanVersions = Map.copyOf(versions);
         return this;
@@ -112,14 +122,14 @@ public final class V2ControlServiceImpl implements V2ControlService {
         try {
             dev.stowling.v2.scan.CategoryScanDefinition.validateArea(area);
             if (categoryScanner == null) throw new V2ValidationException("当前未连接游戏扫描服务");
-            var world = categoryScanner.apply(area);
+            var world = categoryScanner.apply(area, null);
             capture.observe(world);
             if (scan == null) {
                 result = dev.stowling.v2.scan.CategoryScanEngine.preview(world, options, capture::stage);
                 if (request.previousScan() != null) {
                     result = dev.stowling.v2.scan.CategoryRescan.fromPrevious(result, request.previousScan());
                 }
-            } else if (scan.refreshMarkersWithTemplate() && Boolean.TRUE.equals(request.refreshMarkers())) {
+            } else if (Boolean.TRUE.equals(request.refreshMarkers())) {
                 result = dev.stowling.v2.scan.CategoryScanEngine.refresh(world, scan, options, capture::stage);
             } else {
                 result = dev.stowling.v2.scan.CategoryScanEngine.evaluate(world, scan, options, capture::stage);
@@ -153,7 +163,51 @@ public final class V2ControlServiceImpl implements V2ControlService {
         this.configurationNotice = usesUnstackableCompatibility(config)
                 ? "已载入旧版不可堆叠分类设置，可以继续使用已有的储存范围和任务。"
                 : null;
+        runs.configureMarkerRefresh(this::refreshBeforeClassification);
         runs.refreshTriggers(config);
+    }
+
+    // Called on the client thread, before a classification flow starts. Use only the store lock here:
+    // HTTP updates may hold the service lock while waiting for the client thread.
+    private CategoryZoneDefinition refreshBeforeClassification(UUID runId, CategoryZoneDefinition queuedZone) {
+        synchronized (configs) {
+            var current = configs.read();
+            var zone = current.config().categoryZones().stream()
+                    .filter(value -> value.id().equals(queuedZone.id())).findFirst().orElse(null);
+            if (zone == null) {
+                logSkippedRefresh(runId, queuedZone, "该分类区已从配置中删除");
+                return queuedZone;
+            }
+            var scan = zone.scan();
+            if (scan == null || !CategoryScanDefinition.BEFORE_TASK.equals(scan.markerRefreshMode())) return zone;
+
+            CategoryScanResult refreshed;
+            try {
+                if (categoryScanner == null) throw new IllegalStateException("当前未连接游戏扫描服务");
+                var world = categoryScanner.apply(scan.area(), scan.dimension());
+                refreshed = CategoryScanEngine.refresh(world, scan, zone.categoryOptions(), (stage, data) -> {});
+            } catch (RuntimeException e) {
+                logSkippedRefresh(runId, zone, "选区未完整加载或不可用：" + e.getMessage());
+                return zone;
+            }
+            if (refreshed.bindings().isEmpty()) {
+                logSkippedRefresh(runId, zone, "现场核对后无有效绑定");
+                return zone;
+            }
+            if (scan.equals(refreshed.scan()) && zone.bindings().equals(refreshed.bindings())) return zone;
+            var replacement = new CategoryZoneDefinition(zone.id(), zone.name(), refreshed.bindings(),
+                    zone.expansion(), zone.categoryOptions(), zone.overallArea(), refreshed.scan());
+            var saved = replaceCategoryZone(current, replacement);
+            runs.diagnostics().append(runId, "TASK", "", "CATEGORY_SCAN", "RESULT", "BEFORE_TASK",
+                    zone.name() + " 展示物已更新并保存，本次使用 " + replacement.bindings().size() + " 个有效绑定",
+                    0, false);
+            return requireCategoryZone(saved.config(), zone.id());
+        }
+    }
+
+    private void logSkippedRefresh(UUID runId, CategoryZoneDefinition zone, String reason) {
+        runs.diagnostics().append(runId, "TASK", "", "CATEGORY_SCAN", "WARN", "BEFORE_TASK",
+                zone.name() + " 跳过展示物自动更新，沿用已保存绑定。" + reason, 0, false);
     }
 
     private static boolean usesUnstackableCompatibility(AppConfig config) {
@@ -709,12 +763,16 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.scan(),
                 existing, Boolean.TRUE.equals(request.reverifyScanOnSave())
         );
+        return categoryZoneResponse(replaceCategoryZone(current, replacement));
+    }
+
+    private V2ConfigSnapshot replaceCategoryZone(V2ConfigSnapshot current, CategoryZoneDefinition replacement) {
         List<CategoryZoneDefinition> zones = current.config()
                 .categoryZones()
                 .stream()
-                .map(zone -> zone.id().equals(id) ? replacement : zone)
+                .map(zone -> zone.id().equals(replacement.id()) ? replacement : zone)
                 .toList();
-        return categoryZoneResponse(saveSpatialConfig(
+        return saveSpatialConfig(
                 current.revision(),
                 new AppConfig(
                         AppConfig.CURRENT_SCHEMA_VERSION,
@@ -727,7 +785,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         current.config().autoClassifyTasks(),
                         current.config().coordinateCatalog()
                 )
-        ));
+        );
     }
 
     @Override
@@ -2131,7 +2189,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
             var templates = bindings(requestedBindings, priorTemplates, options);
             dev.stowling.v2.scan.CategoryScanResult result;
             try {
-                result = existing == null || reverifyScanOnSave && requestedScan.refreshMarkersWithTemplate() ? null
+                result = existing == null || reverifyScanOnSave ? null
                         : dev.stowling.v2.scan.CategoryScanEngine.reuseVerifiedSlices(
                                 existing.scan(), existing.categoryOptions(),
                                 requestedScan, templates, options);

@@ -25,6 +25,7 @@ import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
+import dev.stowling.v2.scan.CategoryScanDefinition;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -39,8 +40,16 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 
 public final class TaskRunManager {
+    private BiFunction<UUID, CategoryZoneDefinition, CategoryZoneDefinition> markerRefresh;
+
+    public synchronized void configureMarkerRefresh(
+            BiFunction<UUID, CategoryZoneDefinition, CategoryZoneDefinition> refresh) {
+        markerRefresh = Objects.requireNonNull(refresh);
+    }
+
     private final TaskDiagnosticLog diagnostics = new TaskDiagnosticLog();
     private final TaskAnomalyLog anomalies = new TaskAnomalyLog();
     private Map<String, String> diagnosticVersions = Map.of("stowling", "unknown",
@@ -80,6 +89,7 @@ public final class TaskRunManager {
     private final Deque<TaskRunSnapshot> history = new ArrayDeque<>();
     private final List<QueuedRun> queue = new ArrayList<>();
     private Map<UUID, TaskDefinition> knownTasks = Map.of();
+    private Map<UUID, CategoryZoneDefinition> knownCategoryZones = Map.of();
     private List<TaskTriggerDefinition> knownTriggers = List.of();
     private ActiveRun active;
     private ActiveRun foodPausedRun;
@@ -534,6 +544,7 @@ public final class TaskRunManager {
 
     public synchronized void refreshTriggers(AppConfig config) {
         inventoryConfig = config;
+        knownCategoryZones = indexCategoryZones(config.categoryZones());
         knownTriggers = List.copyOf(config.triggers());
         knownTasks = indexKnownTasks(config.tasks(), knownTriggers);
         triggers.refresh(config);
@@ -1115,9 +1126,31 @@ public final class TaskRunManager {
 
     private TaskFlowExecutor flow() {
         if (active.flow == null) {
+            refreshClassificationTargets(active);
             active.flow = newFlow(active, active.prepared.task, true);
+            if (active.foodPauseRunId != null) active.flow.requestPauseAtSafeNode();
         }
         return active.flow;
+    }
+
+    private void refreshClassificationTargets(ActiveRun run) {
+        var prepared = run.prepared;
+        if (!prepared.savedClassificationFlow || markerRefresh == null) return;
+        var latest = inventoryConfig == null ? prepared.categoryZones : knownCategoryZones;
+        Map<UUID, CategoryZoneDefinition> effective = null;
+        // classificationAreas has unique zone IDs. Both standalone and combined classifications use it.
+        for (var area : prepared.taskSettings.classificationAreas()) {
+            var id = ResourceReference.parse(area.categoryZoneRef()).uuid();
+            var zone = latest.get(id);
+            if (zone == null || zone.scan() == null
+                    || !CategoryScanDefinition.BEFORE_TASK.equals(zone.scan().markerRefreshMode())) continue;
+            var updated = markerRefresh.apply(run.snapshot.runId(), zone);
+            if (!updated.equals(prepared.categoryZones.get(id))) {
+                if (effective == null) effective = new LinkedHashMap<>(prepared.categoryZones);
+                effective.put(id, updated);
+            }
+        }
+        if (effective != null) run.context = executionContext(prepared, run.workspace, effective);
     }
 
     private void syncCompletedSteps() {
@@ -1260,7 +1293,7 @@ public final class TaskRunManager {
                 && supportsFoodPause(active.prepared)
                 && isAutomaticEating(queued.prepared)) {
             active.foodPauseRunId = queued.runId;
-            flow().requestPauseAtSafeNode();
+            if (active.flow != null) active.flow.requestPauseAtSafeNode();
             update(TaskRunState.WAITING, "等待安全节点进食");
             return;
         }
@@ -1377,7 +1410,9 @@ public final class TaskRunManager {
                 repeating,
                 interruptionTask,
                 owner,
-                savedPickupFlow
+                savedPickupFlow,
+                owner != null && owner.classificationTaskId().equals(task.id())
+                        && (task.equals(frozenTasks.get(task.id())) || task == knownTasks.get(task.id()))
         );
     }
 
@@ -1465,7 +1500,7 @@ public final class TaskRunManager {
                 running,
                 queued.prepared,
                 workspace,
-                executionContext(queued.prepared, workspace)
+                executionContext(prepared, workspace, prepared.categoryZones)
         );
         active.startStep = queued.continuation == null ? 0 : queued.continuation.startStep;
         active.completedSteps = active.startStep;
@@ -1568,7 +1603,8 @@ public final class TaskRunManager {
 
     private TaskExecutionContext executionContext(
             PreparedRun prepared,
-            TaskRunWorkspace workspace
+            TaskRunWorkspace workspace,
+            Map<UUID, CategoryZoneDefinition> categoryZones
     ) {
         workspace.configureTasks(prepared.tasks);
         return new TaskExecutionContext(
@@ -1583,7 +1619,7 @@ public final class TaskRunManager {
                 registry.categoryZones(),
                 prepared.coordinates,
                 prepared.regions,
-                prepared.categoryZones,
+                categoryZones,
                 workspace,
                 registry.inventory(),
                 registry.storageAutomation(),
@@ -1786,7 +1822,8 @@ public final class TaskRunManager {
             boolean repeating,
             TaskDefinition interruptionTask,
             AutoClassifyDefinition taskSettings,
-            boolean savedPickupFlow
+            boolean savedPickupFlow,
+            boolean savedClassificationFlow
     ) {
     }
 
@@ -1832,7 +1869,7 @@ public final class TaskRunManager {
         private TaskRunSnapshot snapshot;
         private final PreparedRun prepared;
         private final TaskRunWorkspace workspace;
-        private final TaskExecutionContext context;
+        private TaskExecutionContext context;
         private TaskFlowExecutor flow;
         private TaskFlowExecutor interruptionFlow;
         private TaskRunState terminalState = TaskRunState.CANCELLED;

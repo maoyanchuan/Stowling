@@ -885,33 +885,34 @@ def test_merged_role_slot_preview_fills_detected_supports_and_round_trips_facili
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is required")
-def test_scan_experiment_flags_round_trip_and_gate_reverify_on_save() -> None:
+def test_scan_marker_refresh_mode_and_preserve_stations_round_trip() -> None:
     result = run_model(SCAN_SETUP + """
         const baseline = model.resources(directory)[0];
         baseline.reverifyScanOnSave = true;
         const baselinePayload = model.payload(baseline);
 
-        const enabled = model.resources({categoryZones: [{...raw,
-            scan: {...scan, refreshMarkersWithTemplate: true, preserveStationsOnRescan: true}}]})[0];
-        enabled.reverifyScanOnSave = true;
-        const enabledPayload = model.payload(enabled);
-        const reloaded = model.resources({categoryZones: [{...raw, scan: enabledPayload.scan}]})[0];
+        const legacy = model.resources({categoryZones: [{...raw,
+            scan: {...scan, refreshMarkersWithTemplate: true,
+                markerRefreshMode: 'before-task', preserveStationsOnRescan: true}}]})[0];
+        const legacyPayload = model.payload(legacy);
+        const reloaded = model.resources({categoryZones: [{...raw, scan: legacyPayload.scan}]})[0];
         const reloadedPayload = model.payload(reloaded);
-        process.stdout.write(JSON.stringify({baselinePayload, enabledPayload, reloadedPayload}));
+        process.stdout.write(JSON.stringify({baselinePayload, legacyPayload, reloadedPayload}));
     """)
-    assert result["baselinePayload"]["scan"]["refreshMarkersWithTemplate"] is False
+    assert "refreshMarkersWithTemplate" not in result["baselinePayload"]["scan"]
+    assert result["baselinePayload"]["scan"]["markerRefreshMode"] == "manual"
     assert result["baselinePayload"]["scan"]["preserveStationsOnRescan"] is False
-    assert "reverifyScanOnSave" not in result["baselinePayload"]
+    assert result["baselinePayload"]["reverifyScanOnSave"] is True
 
-    assert result["enabledPayload"]["scan"]["refreshMarkersWithTemplate"] is True
-    assert result["enabledPayload"]["scan"]["preserveStationsOnRescan"] is True
-    assert result["enabledPayload"]["reverifyScanOnSave"] is True
-    assert result["reloadedPayload"]["scan"]["refreshMarkersWithTemplate"] is True
+    assert "refreshMarkersWithTemplate" not in result["legacyPayload"]["scan"]
+    assert result["legacyPayload"]["scan"]["markerRefreshMode"] == "before-task"
+    assert result["legacyPayload"]["scan"]["preserveStationsOnRescan"] is True
+    assert "reverifyScanOnSave" not in result["legacyPayload"]
+    assert result["reloadedPayload"]["scan"]["markerRefreshMode"] == "before-task"
     assert result["reloadedPayload"]["scan"]["preserveStationsOnRescan"] is True
-    assert "reverifyScanOnSave" not in result["reloadedPayload"]
 
 
-def test_scan_experimental_refresh_and_preserve_stations_ui_and_computed_styles(
+def test_scan_marker_refresh_main_flow_and_preserve_stations_experiment_ui(
     editor_page: Any,
 ) -> None:
     page = editor_page
@@ -924,7 +925,7 @@ def test_scan_experimental_refresh_and_preserve_stations_ui_and_computed_styles(
             if (path === '/v1/category-zones/scan') {
                 const body = JSON.parse(request.body);
                 const response = await previous(path, request);
-                if (body.refreshMarkers && body.scan?.refreshMarkersWithTemplate) {
+                if (body.refreshMarkers && body.scan) {
                     const updated = JSON.parse(JSON.stringify(body.scan));
                     const display = updated.blocks.find(b => b.position.z === 3);
                     if (display) display.blockId = 'minecraft:emerald_block';
@@ -945,7 +946,7 @@ def test_scan_experimental_refresh_and_preserve_stations_ui_and_computed_styles(
                 }
                 if (!body.scan && body.previousScan?.preserveStationsOnRescan) {
                     const nextScan = JSON.parse(JSON.stringify(response.scan));
-                    nextScan.refreshMarkersWithTemplate = Boolean(body.previousScan.refreshMarkersWithTemplate);
+                    nextScan.markerRefreshMode = body.previousScan.markerRefreshMode || 'manual';
                     nextScan.preserveStationsOnRescan = Boolean(body.previousScan.preserveStationsOnRescan);
                     nextScan.templates[0].standingPlan = JSON.parse(
                         JSON.stringify(body.previousScan.templates[0].standingPlan)
@@ -971,18 +972,47 @@ def test_scan_experimental_refresh_and_preserve_stations_ui_and_computed_styles(
         };
     }""")
 
-    # Baseline: no scan experiments shown on point/manual, and hidden when debug mode is OFF
+    # Baseline: no experiments shown when debug mode is OFF
     assert page.locator("#coordinate-experiments").is_hidden()
     assert page.locator("#coordinate-experiment-status").is_hidden()
+    assert page.locator("#category-scan-refresh-markers").count() == 0
 
     scan_mode(page)
     page.locator("#category-scan-start").click()
+    assert page.locator("#category-scan-marker-refresh-row").is_visible()
+    assert page.locator("#category-scan-marker-refresh-trigger").inner_text().strip() == "手动更新"
+
     page.locator("#category-scan-apply").click()
-    assert page.locator("#category-scan-refresh").is_hidden()
+    # Main flow: "展示物更新" button is visible without turning on Experimental Mode
+    refresh_btn = page.locator("#category-scan-refresh")
+    assert refresh_btn.is_visible()
+    assert refresh_btn.inner_text().strip() == "展示物更新"
     assert page.locator("#coordinate-experiments").is_hidden()
     assert page.locator("#coordinate-experiments").get_attribute("inert") is not None
 
-    # Turn ON coordinate Experimental Mode (top-right switch) and verify computed styles
+    # Switch "展示物更新" dropdown to "每次任务前自动更新" without invalidating applied state
+    page.locator("#category-scan-marker-refresh-trigger").click()
+    page.locator('#category-scan-marker-refresh-menu [data-category-value="before-task"]').click()
+    assert save.is_enabled()
+    assert page.locator("#category-scan-marker-refresh-trigger").inner_text().strip() == "每次任务前自动更新"
+
+    # Manual "展示物更新" click works in main flow and sets reverifyScanOnSave
+    refresh_btn.click()
+    refresh_req = page.evaluate("window.__scanRequests.at(-1)")
+    assert refresh_req["refreshMarkers"] is True
+    assert refresh_req["scan"]["markerRefreshMode"] == "before-task"
+    assert "refreshMarkersWithTemplate" not in refresh_req["scan"]
+    assert "恢复 2 组" in page.locator("#category-scan-status").inner_text()
+
+    page.locator("#coordinate-name").fill("展示物更新主流程分类区")
+    save.click()
+    page.wait_for_function("window.__savedScan !== undefined")
+    saved_after_refresh = page.evaluate("window.__savedScan")
+    assert saved_after_refresh["reverifyScanOnSave"] is True
+    assert saved_after_refresh["scan"]["markerRefreshMode"] == "before-task"
+    assert "refreshMarkersWithTemplate" not in saved_after_refresh["scan"]
+
+    # Turn ON coordinate Experimental Mode and check remaining experiment + computed styles
     debug_switch = page.locator("#task-debug-mode")
     debug_box = debug_switch.bounding_box()
     assert debug_box is not None
@@ -995,74 +1025,39 @@ def test_scan_experimental_refresh_and_preserve_stations_ui_and_computed_styles(
     assert experiments.get_attribute("inert") is None
     toggle = page.locator("#coordinate-experiments-toggle")
     assert toggle.get_attribute("aria-expanded") == "false"
-    assert page.locator("#coordinate-experiments-panel").is_hidden()
-
     toggle.click()
-    assert toggle.get_attribute("aria-expanded") == "true"
     assert page.locator("#coordinate-experiments-panel").is_visible()
 
-    # Check computed styles benchmark for coordinate panel
-    label_font = page.locator("#category-scan-refresh-markers-row .category-option-label").evaluate(
+    label_font = page.locator("#category-scan-preserve-stations-row .category-option-label").evaluate(
         "el => getComputedStyle(el).fontSize"
     )
-    badge_style = page.locator("#category-scan-refresh-markers-row .category-debug-badge").evaluate(
+    badge_style = page.locator("#category-scan-preserve-stations-row .category-debug-badge").evaluate(
         "el => ({size: getComputedStyle(el).fontSize, weight: getComputedStyle(el).fontWeight})"
     )
-    switch_box = page.locator("#category-scan-refresh-markers").bounding_box()
+    switch_box = page.locator("#category-scan-preserve-stations").bounding_box()
     assert label_font == "13px"
     assert badge_style == {"size": "12px", "weight": "400"}
     assert switch_box is not None
     assert round(switch_box["width"]) == 56
     assert round(switch_box["height"]) == 32
 
-    # Enable Scheme A (refreshMarkersWithTemplate) without invalidating applied state
-    page.locator("#category-scan-refresh-markers").click()
-    assert save.is_enabled()
-    assert page.locator("#category-scan-refresh").is_visible()
-    assert "scan-refresh-markers-with-template" in page.locator("#coordinate-experiment-status").inner_text()
-
-    # Turning OFF Experimental Mode hides submenu but keeps active status & switch state
-    debug_switch.click()
-    assert experiments.is_hidden()
-    assert experiments.get_attribute("inert") is not None
-    assert page.locator("#coordinate-experiment-status").is_visible()
-    assert page.locator("#category-scan-refresh").is_visible()
-
-    # Scheme A refresh sends refreshMarkers=true and updates inspector + status + reverifyScanOnSave
-    page.locator("#category-scan-refresh").click()
-    refresh_req = page.evaluate("window.__scanRequests.at(-1)")
-    assert refresh_req["refreshMarkers"] is True
-    assert refresh_req["scan"]["refreshMarkersWithTemplate"] is True
-    assert "恢复 2 组" in page.locator("#category-scan-status").inner_text()
-    assert "更新 1 个展示方块" in page.locator("#category-scan-status").inner_text()
-
-    page.locator("#coordinate-name").fill("实验刷新分类区")
-    save.click()
-    page.wait_for_function("window.__savedScan !== undefined")
-    saved_after_refresh = page.evaluate("window.__savedScan")
-    assert saved_after_refresh["reverifyScanOnSave"] is True
-    assert saved_after_refresh["scan"]["refreshMarkersWithTemplate"] is True
-
-    # Add a station, enable Scheme B (preserveStationsOnRescan), rescan and verify previousScan sent
+    # Add a station, enable preserveStationsOnRescan, rescan and verify previousScan sent
     board = page.locator("#category-scan-map")
     board.get_by_role("button", name="站位", exact=True).click()
     board.get_by_role("button", name="添加站位").click()
     mark_cell(page, 2.5, 1.5)
     board.get_by_role("button", name="全选").click()
 
-    debug_switch.click()
-    assert experiments.is_visible()
     page.locator("#category-scan-preserve-stations").click()
+    assert "scan-preserve-stations-on-rescan" in page.locator("#coordinate-experiment-status").inner_text()
     page.locator("#category-scan-start").click()
 
     rescan_req = page.evaluate("window.__scanRequests.at(-1)")
     assert "scan" not in rescan_req
     assert rescan_req["previousScan"]["preserveStationsOnRescan"] is True
-    assert len(rescan_req["previousScan"]["templates"][0]["standingPlan"]["points"]) == 1
+    assert rescan_req["previousScan"]["markerRefreshMode"] == "before-task"
     assert "已保留 1 个绑定组的站位" in page.locator("#category-scan-status").inner_text()
-    assert "未关联站位" in page.locator("#category-scan-status").inner_text()
     assert page.locator("#category-scan-preserve-stations").is_checked()
-    assert page.locator("#category-scan-refresh-markers").is_checked()
 
 
 

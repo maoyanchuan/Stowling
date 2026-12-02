@@ -16,14 +16,14 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
         List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
         Map<UUID, List<BlockPosition>> markerAnchors, Map<UUID, BlockPosition> attachmentSlots,
         List<UnassignedStation> unassignedStations, List<Facility> facilities,
-        boolean refreshMarkersWithTemplate, boolean preserveStationsOnRescan) {
+        String markerRefreshMode, boolean preserveStationsOnRescan) {
     public CategoryScanDefinition(AreaBounds area, String dimension, String axis, int step,
             int templateIndex, int sliceCount, List<CategoryBindingDefinition> templates,
             List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
             Map<UUID, List<BlockPosition>> markerAnchors, Map<UUID, BlockPosition> attachmentSlots,
             List<UnassignedStation> unassignedStations, List<Facility> facilities) {
         this(area, dimension, axis, step, templateIndex, sliceCount, templates, blocks, slices,
-                canvasSize, markerAnchors, attachmentSlots, unassignedStations, facilities, false, false);
+                canvasSize, markerAnchors, attachmentSlots, unassignedStations, facilities, MANUAL, false);
     }
 
     public record Facility(BlockPosition position, List<String> blockIds, boolean required) {
@@ -56,6 +56,8 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
                 canvasSize, markerAnchors, Map.of(), List.of());
     }
 
+    public static final String MANUAL = "manual";
+    public static final String BEFORE_TASK = "before-task";
     public static final int MAX_VOLUME = 65536;
 
     public record CanvasSize(int columns, int rows) {
@@ -80,6 +82,7 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
     }
 
     public CategoryScanDefinition {
+        markerRefreshMode = markerRefreshMode == null ? MANUAL : markerRefreshMode;
         validateArea(area);
         Objects.requireNonNull(dimension, "dimension");
         if (dimension.isBlank() || !Set.of("X", "Z").contains(axis) || step < 1) {
@@ -219,6 +222,6 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
         }
         return new CategoryScanDefinition(area, dimension, axis, step, templateIndex, sliceCount,
                 values, blocks, List.of(), canvasSize, anchors, slots, unassignedStations, facilities,
-                refreshMarkersWithTemplate, preserveStationsOnRescan);
+                markerRefreshMode, preserveStationsOnRescan);
     }
 }

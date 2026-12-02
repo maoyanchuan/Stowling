@@ -496,7 +496,9 @@ public final class ConfigStore {
                     Set.of("id", "name", "bindings")
             );
             JsonElement expansion = zone.get("expansion");
-            CategoryScanJson.validate(zone.get("scan"));
+            var scan = zone.get("scan");
+            if (scan != null && scan.isJsonObject()) scan.getAsJsonObject().remove("refreshMarkersWithTemplate");
+            CategoryScanJson.validate(scan);
             if (expansion != null && !expansion.isJsonNull()) {
                 JsonObject expansionObject = requireObject(
                         expansion,

@@ -1132,6 +1132,7 @@ public final class TaskRunManager {
             boolean allowTaskCreation
     ) {
         Objects.requireNonNull(task, "task");
+        run.workspace.setPickupCacheDeposits(pickupCacheDeposits(run.prepared, task));
         return new TaskFlowExecutor(
                 task.steps(),
                 run.context,
@@ -1158,6 +1159,33 @@ public final class TaskRunManager {
                 allowTaskCreation,
                 allowTaskCreation ? run.startStep : 0
         );
+    }
+
+    private static Set<UUID> pickupCacheDeposits(PreparedRun run, TaskDefinition flow) {
+        if (!run.savedPickupFlow) return Set.of();
+        String source;
+        if (flow.id().equals(run.taskSettings.id())) {
+            source = "collected";
+        } else if (flow.id().equals(run.taskSettings.interruptionTaskId())) {
+            source = "managed";
+        } else {
+            return Set.of();
+        }
+        Set<UUID> deposits = new LinkedHashSet<>();
+        collectCacheDepositIds(run.tasks.get(flow.id()).steps(), source, deposits);
+        return deposits;
+    }
+
+    private static void collectCacheDepositIds(List<TaskStep> steps, String source, Set<UUID> deposits) {
+        for (TaskStep step : steps) {
+            if (ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS.equals(step.moduleId())
+                    && "output:container".equals(step.parameters().get(ConfigValidator.TARGET_REF))
+                    && source.equals(step.parameters().get(ConfigValidator.ITEM_SOURCE))) {
+                deposits.add(step.id());
+            }
+            collectCacheDepositIds(step.steps(), source, deposits);
+            collectCacheDepositIds(step.otherwise(), source, deposits);
+        }
     }
 
     private void createIndependentTask(
@@ -1327,6 +1355,15 @@ public final class TaskRunManager {
                 frozenTasks,
                 frozenTriggers
         );
+        AutoClassifyDefinition owner = taskSettings.stream()
+                .filter(definition -> definition.id().equals(task.id())
+                        || definition.classificationTaskId().equals(task.id())
+                        || definition.interruptionTaskId().equals(task.id()))
+                .findFirst().orElse(null);
+        // Background inventory recovery borrows the owner's task ID but supplies its own flow.
+        boolean savedPickupFlow = owner != null && owner.kind() != AutoClassifyDefinition.Kind.CLASSIFICATION
+                && (owner.id().equals(task.id()) || owner.interruptionTaskId().equals(task.id()))
+                && task.equals(frozenTasks.get(task.id()));
         return new PreparedRun(
                 compiledTask,
                 List.copyOf(compiledTask.steps()),
@@ -1339,10 +1376,8 @@ public final class TaskRunManager {
                 priority,
                 repeating,
                 interruptionTask,
-                taskSettings.stream().filter(definition -> definition.id().equals(task.id())
-                        || definition.classificationTaskId().equals(task.id())
-                        || definition.interruptionTaskId().equals(task.id()))
-                        .findFirst().orElse(null)
+                owner,
+                savedPickupFlow
         );
     }
 
@@ -1750,7 +1785,8 @@ public final class TaskRunManager {
             TaskPriority priority,
             boolean repeating,
             TaskDefinition interruptionTask,
-            AutoClassifyDefinition taskSettings
+            AutoClassifyDefinition taskSettings,
+            boolean savedPickupFlow
     ) {
     }
 

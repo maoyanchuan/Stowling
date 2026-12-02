@@ -40,6 +40,22 @@ class MinecraftStorageSessionTest {
     }
 
     @Test
+    void ordinaryStorageSessionRequiresASafeSlotForEveryFreshRead() {
+        var inventory = new SafeHand() {
+            public List<Boolean> safeSlots() { return java.util.Collections.nCopies(36, false); }
+            public boolean selectedSafe() { return false; }
+            public boolean fullWithoutSafeSlot() { return true; }
+        };
+        var access = new Access();
+        var session = new MinecraftStorageSession(access, new MinecraftContainerOpenHand(inventory, true));
+        for (var target : List.of(FIRST, SECOND)) {
+            assertFalse(session.begin(target, true));
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, session.hand()::prepare);
+            assertFalse(session.retain(target));
+        }
+    }
+
+    @Test
     void readThenTransferAndRepeatedTransfersReuseOnlyTheOwnedMenu() {
         var access = new Access();
         var session = session(access);

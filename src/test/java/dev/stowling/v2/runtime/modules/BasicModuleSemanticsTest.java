@@ -2402,10 +2402,13 @@ class BasicModuleSemanticsTest {
     }
 
     @Test
-    void collectedAndInterruptionDepositsPassTheirOwnOpenPolicyToThePort() {
+    void pickupCacheDepositsPreserveCollectedAndOrdinaryReturnTransferModes() {
         for (String source : List.of("collected", "managed")) {
-            for (boolean enabled : List.of(true, false)) {
+            for (String owner : List.of("pickup", "classification", "unowned")) {
+                boolean pickup = owner.equals("pickup");
+                boolean classification = owner.equals("classification");
                 var workspace = new TaskRunWorkspace();
+                workspace.configureClassificationTask(classification);
                 var cache = target(1, 64, 1, "minecraft:chest");
                 workspace.setContainerScan(ContainerScanResult.success(List.of(cache)));
                 workspace.selectNextContainer().orElseThrow();
@@ -2416,7 +2419,7 @@ class BasicModuleSemanticsTest {
                     public ContainerTransferResult startCollectedCacheDeposit(ContainerTarget target,
                             Map<String, Integer> items, boolean fallback) {
                         calls.add("collected");
-                        assertEquals(enabled, fallback);
+                        assertEquals(pickup, fallback);
                         return super.startDeposit(target, items);
                     }
 
@@ -2424,8 +2427,8 @@ class BasicModuleSemanticsTest {
                     public ContainerTransferResult startDeposit(ContainerTarget target,
                             Map<String, Integer> items, boolean tightApproach, boolean fallback) {
                         calls.add("managed");
-                        assertFalse(tightApproach);
-                        assertEquals(enabled, fallback);
+                        assertEquals(classification, tightApproach);
+                        assertEquals(pickup, fallback);
                         return super.startDeposit(target, items);
                     }
                 };
@@ -2433,11 +2436,12 @@ class BasicModuleSemanticsTest {
                         new FoodPort(), workspace);
                 var parameters = new java.util.LinkedHashMap<>(Map.of(
                         ConfigValidator.TARGET_REF, "output:container", ConfigValidator.ITEM_SOURCE, source));
-                if (enabled) parameters.put(ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK, "true");
+                if (classification && source.equals("managed")) parameters.put(ConfigValidator.CACHE_RETURN, "true");
                 var step = TaskStep.action(UUID.randomUUID(), TaskModuleIds.DEPOSIT_ITEMS_TO_CONTAINERS,
                         parameters);
+                if (pickup) workspace.setPickupCacheDeposits(Set.of(step.id()));
                 assertEquals(TaskModuleState.SUCCEEDED, new DepositItemsActionModule(context, step).start().state());
-                assertEquals(List.of(source), calls);
+                assertEquals(List.of(classification ? "collected" : source), calls);
             }
         }
     }

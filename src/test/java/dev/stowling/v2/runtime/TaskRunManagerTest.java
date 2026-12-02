@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.DroppedItem;
+import dev.stowling.automation.DroppedItemObserverPort;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.domain.BlockPosition;
@@ -15,6 +17,7 @@ import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.AutoClassifyAreaDefinition;
 import dev.stowling.v2.model.AutoClassifyDefinition;
+import dev.stowling.v2.model.AutoClassifyTaskFactory;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CoordinatePoint;
@@ -29,6 +32,9 @@ import dev.stowling.v2.runtime.modules.StorageAutomationPort;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
+import dev.stowling.v2.runtime.modules.TaskModuleRuntimeFactory;
+import dev.stowling.v2.runtime.modules.TaskModuleResult;
+import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -39,6 +45,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -100,6 +107,148 @@ class TaskRunManagerTest {
         }
         assertEquals(List.of(kind == AutoClassifyDefinition.Kind.CLASSIFICATION, false), normal);
         assertEquals(normal, cleanup);
+    }
+
+    @Test
+    void combinedPickupAndClassificationShareReturnStepsButOnlyPickupCanOpenWithAFullHand() {
+        var config = combinedPickupConfig(false);
+        var pickup = config.tasks().getFirst();
+        var classification = config.tasks().get(1);
+        var cleanup = config.tasks().getLast();
+        for (var source : List.of(pickup, classification, cleanup)) {
+            var probe = new FlowProbe();
+            var run = probe.manager.startOnce(source, config);
+            probe.manager.tick();
+            var workspace = probe.context.workspace();
+            boolean collecting = source == pickup;
+            assertEquals(collecting ? 2 : 0, countPickupDeposits(pickup.steps(), workspace));
+            assertEquals(0, countPickupDeposits(classification.steps(), workspace));
+            assertEquals(source == cleanup ? 1 : 0, countPickupDeposits(cleanup.steps(), workspace));
+            if (source == cleanup) continue;
+
+            workspace.recordCollected("minecraft:redstone", 1);
+            probe.manager.cancel(run.runId());
+            probe.manager.tick();
+            probe.manager.tick();
+            assertEquals(cleanup.steps().getFirst().id(), probe.step.id());
+            assertEquals(0, countPickupDeposits(pickup.steps(), workspace));
+            assertEquals(collecting ? 1 : 0, countPickupDeposits(cleanup.steps(), workspace));
+        }
+    }
+
+    @Test
+    void globalCleanupDoesNotInheritThePickupWorkspaceDepositPolicy() {
+        var config = combinedPickupConfig(true);
+        var probe = new FlowProbe();
+        var pickup = config.tasks().getFirst();
+        var run = probe.manager.startOnce(pickup, config);
+        probe.manager.tick();
+        var workspace = probe.context.workspace();
+        assertEquals(2, countPickupDeposits(pickup.steps(), workspace));
+        workspace.recordCollected("minecraft:redstone", 1);
+        probe.manager.cancel(run.runId());
+        probe.manager.tick();
+        probe.manager.tick();
+        assertEquals("GLOBAL_INVENTORY_CLEANUP", probe.step.moduleId());
+        assertEquals(0, countPickupDeposits(pickup.steps(), workspace));
+        assertEquals(0, countPickupDeposits(config.tasks().getLast().steps(), workspace));
+    }
+
+    @Test
+    void abandonedInventoryRecoveryBorrowsThePickupIdWithoutItsDepositOrReturnPolicy() {
+        var config = combinedPickupConfig(false);
+        var probe = new FlowProbe();
+        probe.manager.refreshTriggers(config);
+        var inventory = probe.registry.inventory();
+        var abandoned = inventory.account(UUID.randomUUID());
+        abandoned.recordWithdrawn("minecraft:redstone", 1);
+        inventory.closeAccount(abandoned);
+        probe.manager.tick();
+        var run = probe.manager.status().orElseThrow();
+        var recovery = probe.manager.diagnostics().readRun(run.runId()).context().task();
+        assertEquals(config.tasks().getFirst().id(), recovery.id());
+        assertEquals(ConfigValidator.SYNC_PLAYER_INVENTORY, probe.step.moduleId());
+        var workspace = probe.context.workspace();
+        assertEquals(0, countPickupDeposits(recovery.steps(), workspace));
+        assertEquals(0, countPickupDeposits(config.tasks().getFirst().steps(), workspace));
+        inventory.claimUnexpected(workspace.inventoryAccount(), java.util.Set.of());
+        probe.manager.cancel(run.runId());
+        probe.manager.tick();
+        probe.manager.tick();
+        var cleanup = config.tasks().getLast();
+        assertEquals(cleanup.steps().getFirst().id(), probe.step.id());
+        assertEquals(0, countPickupDeposits(cleanup.steps(), workspace));
+    }
+
+    private static int countPickupDeposits(List<TaskStep> steps, TaskRunWorkspace workspace) {
+        int count = 0;
+        for (TaskStep step : steps) {
+            if (workspace.isPickupCacheDeposit(step.id())) {
+                assertEquals(ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS, step.moduleId());
+                assertEquals("output:container", step.parameters().get(ConfigValidator.TARGET_REF));
+                count++;
+            }
+            count += countPickupDeposits(step.steps(), workspace) + countPickupDeposits(step.otherwise(), workspace);
+        }
+        return count;
+    }
+
+    private static AppConfig combinedPickupConfig(boolean globalCleanup) {
+        var point = new CoordinatePoint(UUID.randomUUID(), "Pickup", 0, 64, 0);
+        var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 1, 64, 1);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Storage", List.of(new CategoryBindingDefinition(
+                UUID.randomUUID(), new AreaBounds(4, 64, 0, 4, 64, 0), new AreaBounds(4, 64, 1, 4, 64, 1),
+                "DIRECT_BLOCK_ID")));
+        var owner = new AutoClassifyDefinition(UUID.randomUUID(), "Combined", true, true, true,
+                "coordinate:" + point.id(), 8, "region:" + cache.id(),
+                List.of(new AutoClassifyAreaDefinition("category-zone:" + zone.id())), TaskPriority.NORMAL);
+        var tasks = AutoClassifyTaskFactory.tasks(owner, List.of());
+        // Without a global cleanup destination the manager runs the saved CUSTOM interruption.
+        if (!globalCleanup) tasks = tasks.stream().map(task -> new TaskDefinition(task.id(), task.name(),
+                task.priority(), task.repeatWhenIdle(), task.steps(), task.interruptionMode(),
+                task.interruptionTaskRef(), task.defaultInterruptionFlow(), task.requeueAfterInterruption())).toList();
+        return new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point), tasks, List.of(cache),
+                List.of(zone), List.of(), List.of(), List.of(owner));
+    }
+
+    /** Observes the workspace at the first real module of each flow, before it changes inventory. */
+    private static final class FlowProbe {
+        private TaskExecutionContext context;
+        private TaskStep step;
+        private final TaskModuleRuntimeRegistry registry;
+        private final TaskRunManager manager;
+
+        FlowProbe() {
+            var navigation = new RecordingNavigation();
+            var ports = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
+            var observer = new DroppedItemObserverPort() {
+                public List<DroppedItem> observe(BlockPosition center, int radius) { return List.of(); }
+                public List<DroppedItem> observe(RegionDefinition region) { return List.of(); }
+                public Optional<Map<String, Integer>> playerItemCounts() {
+                    return Optional.of(Map.of("minecraft:redstone", 1));
+                }
+            };
+            var factories = new ArrayList<TaskModuleRuntimeFactory>();
+            for (String id : List.of(ConfigValidator.COLLECT_DROPPED_ITEMS, ConfigValidator.SCAN_CONTAINERS_IN_REGION,
+                    ConfigValidator.SYNC_PLAYER_INVENTORY, "GLOBAL_INVENTORY_CLEANUP")) {
+                factories.add(new TaskModuleRuntimeFactory() {
+                    public String moduleId() { return id; }
+
+                    public TaskModuleExecutor create(TaskStep current, TaskExecutionContext execution) {
+                        step = current;
+                        context = execution;
+                        return new TaskModuleExecutor() {
+                            public TaskModuleResult start() { return TaskModuleResult.waiting("Await cancellation"); }
+                            public TaskModuleResult tick() { return start(); }
+                            public void cancel() {}
+                        };
+                    }
+                });
+            }
+            registry = new TaskModuleRuntimeRegistry(navigation, observer, ports.containerRegions(),
+                    ports.containerTransfers(), ports.containerWithdrawals(), ports.categoryZones(), factories);
+            manager = new TaskRunManager(navigation, registry);
+        }
     }
 
     @Test

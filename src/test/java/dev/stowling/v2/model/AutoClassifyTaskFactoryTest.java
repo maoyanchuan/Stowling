@@ -15,45 +15,48 @@ import org.junit.jupiter.api.Test;
 
 class AutoClassifyTaskFactoryTest {
     @Test
-    void onlyPickupCacheOpensAndTheirInterruptionDepositsReceiveTheTaskSetting() {
+    void generatedPickupClassificationAndReturnFlowsKeepTheirCacheDepositSources() {
         var area = new AutoClassifyAreaDefinition("category-zone:" + UUID.randomUUID());
         for (var kind : AutoClassifyDefinition.Kind.values()) {
-            for (boolean enabled : List.of(true, false)) {
-                var definition = new AutoClassifyDefinition(UUID.randomUUID(), "Task", false, true,
-                        true, "coordinate:" + UUID.randomUUID(), null, "region:" + UUID.randomUUID(),
-                        List.of(area), TaskPriority.NORMAL, false, null, null, null, null, kind,
-                        null, null, null, null, null, null, enabled);
-                var tasks = AutoClassifyTaskFactory.tasks(definition, List.of());
-                boolean applies = enabled && kind != AutoClassifyDefinition.Kind.CLASSIFICATION;
-                assertEquals(applies, definition.pickupFullInventoryOpenFallbackEnabled());
-                var deposit = ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS;
-                var expected = switch (kind) {
-                    case PICKUP -> List.of(ConfigValidator.COLLECT_DROPPED_ITEMS);
-                    case COMBINED -> List.of(deposit, deposit);
-                    case CLASSIFICATION -> List.<String>of();
-                };
-                assertEquals(applies ? expected : List.of(), fallbackModules(tasks.getFirst().steps()));
-                if (kind == AutoClassifyDefinition.Kind.COMBINED) {
-                    assertEquals(List.of(), fallbackModules(tasks.get(1).steps()));
+            var definition = new AutoClassifyDefinition(UUID.randomUUID(), "Task", false, true,
+                    true, "coordinate:" + UUID.randomUUID(), null, "region:" + UUID.randomUUID(),
+                    List.of(area), TaskPriority.NORMAL, false, null, null, null, null, kind, null);
+            var tasks = AutoClassifyTaskFactory.tasks(definition, List.of());
+            var primary = tasks.getFirst();
+            var cleanup = tasks.getLast();
+            assertEquals("task:" + cleanup.id(), primary.interruptionTaskRef());
+            assertEquals(definition.interruptionTaskId(), cleanup.id());
+            assertEquals(List.of("managed"), cacheDepositSources(cleanup.steps()));
+            switch (kind) {
+                case PICKUP -> {
+                    assertEquals(List.of(), cacheDepositSources(primary.steps()));
+                    assertEquals(ConfigValidator.COLLECT_DROPPED_ITEMS, primary.steps().getFirst().moduleId());
+                    assertEquals(definition.cacheLocationRef(), primary.steps().getFirst().parameters()
+                            .get(ConfigValidator.CACHE_LOCATION_REF));
                 }
-                assertEquals(applies ? List.of(deposit) : List.of(),
-                        fallbackModules(tasks.getLast().steps()));
+                case COMBINED -> {
+                    assertEquals(List.of("collected", "collected"), cacheDepositSources(primary.steps()));
+                    assertEquals(definition.classificationTaskId(), tasks.get(1).id());
+                    assertEquals(primary.interruptionTaskRef(), tasks.get(1).interruptionTaskRef());
+                    assertEquals(List.of("collected"), cacheDepositSources(tasks.get(1).steps()));
+                }
+                case CLASSIFICATION -> assertEquals(List.of("managed"), cacheDepositSources(primary.steps()));
             }
         }
     }
 
-    private static List<String> fallbackModules(List<TaskStep> steps) {
-        List<String> result = new ArrayList<>();
+    private static List<String> cacheDepositSources(List<TaskStep> steps) {
+        List<String> sources = new ArrayList<>();
         for (var step : steps) {
-            String value = step.parameters().get(ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK);
-            if (value != null) {
-                assertEquals("true", value);
-                result.add(step.moduleId());
+            assertFalse(step.parameters().containsKey("pickupFullInventoryOpenFallback"));
+            if (ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS.equals(step.moduleId())
+                    && "output:container".equals(step.parameters().get(ConfigValidator.TARGET_REF))) {
+                sources.add(step.parameters().get(ConfigValidator.ITEM_SOURCE));
             }
-            result.addAll(fallbackModules(step.steps()));
-            result.addAll(fallbackModules(step.otherwise()));
+            sources.addAll(cacheDepositSources(step.steps()));
+            sources.addAll(cacheDepositSources(step.otherwise()));
         }
-        return result;
+        return sources;
     }
 
     @Test

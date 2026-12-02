@@ -1064,13 +1064,9 @@ def test_merged_tight_container_approach_is_removed_from_drafts_and_payloads(
     assert result == [False, False, False]
 
 
-@pytest.mark.parametrize("kind,expected", [
-    ("PICKUP", True),
-    ("COMBINED", True),
-    ("CLASSIFICATION", False),
-])
-def test_pickup_full_inventory_open_fallback_defaults_off_and_only_applies_to_pickup_tasks(
-    kind: str, expected: bool,
+@pytest.mark.parametrize("kind", ["CLASSIFICATION", "PICKUP", "COMBINED"])
+def test_retired_pickup_full_inventory_open_fallback_field_is_omitted_from_model_and_payload(
+    kind: str,
 ) -> None:
     result = _run("""(() => {
         const model = window.StowlingAutoClassifyTaskModel;
@@ -1091,12 +1087,12 @@ def test_pickup_full_inventory_open_fallback_defaults_off_and_only_applies_to_pi
                 categoryZones: [{id: "zone"}]},
         );
         return {
-            fresh: fresh.pickupFullInventoryOpenFallbackEnabled,
-            loaded: loaded.pickupFullInventoryOpenFallbackEnabled,
-            saved: saved.pickupFullInventoryOpenFallbackEnabled,
+            fresh: "pickupFullInventoryOpenFallbackEnabled" in fresh,
+            loaded: "pickupFullInventoryOpenFallbackEnabled" in loaded,
+            saved: "pickupFullInventoryOpenFallbackEnabled" in saved,
         };
     })()""".replace("KIND", json.dumps(kind)))
-    assert result == {"fresh": False, "loaded": expected, "saved": expected}
+    assert result == {"fresh": False, "loaded": False, "saved": False}
 
 
 @pytest.mark.parametrize("kind", ["CLASSIFICATION", "PICKUP", "COMBINED"])

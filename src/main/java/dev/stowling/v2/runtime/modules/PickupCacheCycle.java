@@ -16,7 +16,6 @@ import java.util.Set;
 /** Collects a full or complete batch, unloads unprotected cargo, then checks the area again. */
 final class PickupCacheCycle implements TaskModuleExecutor {
     private final TaskExecutionContext context;
-    private final boolean allowFullInventoryOpenFallback;
     private final TaskStep step;
     private final ResourceReference cache;
     private final Set<ContainerTarget> unavailable = new HashSet<>();
@@ -31,8 +30,6 @@ final class PickupCacheCycle implements TaskModuleExecutor {
 
     PickupCacheCycle(TaskExecutionContext context, TaskStep step) {
         this.context = context;
-        allowFullInventoryOpenFallback = TaskModuleSupport.booleanParameter(step,
-                ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK, false);
         this.step = step;
         cache = ResourceReference.parse(step.parameters().get(ConfigValidator.CACHE_LOCATION_REF));
         collection = CollectDroppedItemsModule.createEngine(context, step, true);
@@ -75,7 +72,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
                         + "; requested=" + requested, 0, false);
         inFlight = true;
         return confirmDeposit(context.containerTransfers().startPickupCacheDeposit(
-                target, requested, allowFullInventoryOpenFallback));
+                target, requested));
     }
 
     private TaskModuleResult collect() {

@@ -205,7 +205,11 @@ public final class ConfigStore {
                     ),
                     Set.of("id", "parameters")
             );
-            requireStringParameters(step.get("parameters"), stepPath + ".parameters");
+            JsonElement parameters = step.get("parameters");
+            if (parameters.isJsonObject()) {
+                parameters.getAsJsonObject().remove("pickupFullInventoryOpenFallback");
+            }
+            requireStringParameters(parameters, stepPath + ".parameters");
             if (new com.google.gson.JsonPrimitive(dev.stowling.v2.model.UnstackableZoneRouting.MODULE)
                     .equals(step.get("moduleId"))) {
                 step.getAsJsonObject("parameters").remove("releaseUnstored");
@@ -340,12 +344,12 @@ public final class ConfigStore {
         allowed.add("cachePolicy");
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
-        allowed.add("pickupFullInventoryOpenFallbackEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
             JsonObject definition = requireObject(definitions.get(index), path);
             for (String retired : List.of(
+                    "pickupFullInventoryOpenFallbackEnabled",
                     "standingSubregionsEnabled", "standingRangeEnabled", "shulkerRecoveryStandingRangeEnabled",
                     "shulkerSiteRecoveryCheckEnabled", "tightContainerApproachEnabled", "mixedLooseRefillEnabled",
                     "foodPauseResumeEnabled", "unifiedOverflowRoutingEnabled",
@@ -361,12 +365,9 @@ public final class ConfigStore {
 
             removeRetiredErrorSettings(definition);
             requireFields(definition, path, allowed, fields);
-            for (String key : List.of("robotWarehouseMixedBoxes",
-                    "pickupFullInventoryOpenFallbackEnabled")) {
-                JsonElement flag = definition.get(key);
-                if (flag != null && (!flag.isJsonPrimitive() || !flag.getAsJsonPrimitive().isBoolean())) {
-                    throw new V2ValidationException(key + " 必须是布尔值");
-                }
+            JsonElement mixedBoxes = definition.get("robotWarehouseMixedBoxes");
+            if (mixedBoxes != null && (!mixedBoxes.isJsonPrimitive() || !mixedBoxes.getAsJsonPrimitive().isBoolean())) {
+                throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");
             }
             requireCleanupPolicy(definition.get("cleanupPolicy"));
             requireCachePolicy(definition.get("cachePolicy"));

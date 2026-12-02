@@ -8,11 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
+import dev.stowling.client.automation.MinecraftContainerTransferPort.ActiveDeposit;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -82,24 +84,65 @@ class MinecraftContainerOpenHandTest {
 
     private static final BlockPosition CHEST = new BlockPosition(0, 64, 0);
 
-    private static MinecraftContainerVisit visit(Inventory inventory, boolean allowFallback) {
-        NavigationPort navigation = new NavigationPort() {
+    private static NavigationPort navigation() {
+        return new NavigationPort() {
             public NavigationStatus start(BlockPosition target) { return NavigationStatus.ARRIVED; }
             public NavigationStatus status(BlockPosition target) { return NavigationStatus.ARRIVED; }
             public void cancel() {}
         };
-        return new MinecraftContainerVisit(null, navigation, new ContainerTarget(CHEST, "minecraft:chest"),
+    }
+
+    private static MinecraftContainerVisit visit(Inventory inventory, boolean allowFallback) {
+        return new MinecraftContainerVisit(null, navigation(), new ContainerTarget(CHEST, "minecraft:chest"),
                 false, new MinecraftContainerOpenHand(inventory, false), true, false, false, allowFallback);
     }
 
     @Test
-    void disabledFallbackReturnsAnOpeningFailureWithoutSendingUse() {
+    void ordinaryVisitFailsWithoutSendingUseWhenAllSlotsAreUnsafe() {
         var visit = visit(new Inventory(-1), false);
         var result = visit.openWhenPrepared(CHEST, () -> false, () -> "minecraft:chest",
                 () -> { throw new AssertionError("unsafe use"); });
         assertEquals(TaskModuleState.FAILED, result.state());
         assertEquals("打开容器需要一个空背包槽位或镐，避免误放任务物品", result.message());
         assertFalse(visit.requestedOpen());
+    }
+
+    @Test
+    void pickupCannotDirectlyOpenWhenTheOnlySafeInventorySlotIsLocked() {
+        var inventory = new Inventory(20);
+        inventory.lockedSlot = 20;
+        var visit = visit(inventory, true);
+        var uses = new AtomicInteger();
+        var result = visit.openWhenPrepared(CHEST, () -> false, () -> "minecraft:chest", uses::incrementAndGet);
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertEquals(0, uses.get());
+        assertEquals(0, inventory.changes);
+    }
+
+    @Test
+    void initialAndResynchronizationVisitsUseTheSameDepositPolicy() {
+        var target = new ContainerTarget(CHEST, "minecraft:chest");
+        var items = Map.of("minecraft:redstone", 64);
+        for (var entry : Map.of(
+                ActiveDeposit.pickupCache(target, items), true,
+                ActiveDeposit.collectedCache(target, items, true), true,
+                ActiveDeposit.ordinary(target, items, false, true), true,
+                ActiveDeposit.collectedCache(target, items, false), false,
+                ActiveDeposit.ordinary(target, items, true, false), false).entrySet()) {
+            var deposit = entry.getKey();
+            var uses = new AtomicInteger();
+            var navigation = navigation();
+            var first = deposit.newVisit(null, navigation, new MinecraftContainerOpenHand(new Inventory(-1), false));
+            var result = first.openWhenPrepared(CHEST, () -> false, target::type, uses::incrementAndGet);
+            var expected = entry.getValue() ? TaskModuleState.WAITING : TaskModuleState.FAILED;
+            assertEquals(expected, result.state());
+            assertEquals(entry.getValue() ? 1 : 0, uses.get());
+            var reopen = deposit.reopenForResynchronization("snapshot", null, navigation,
+                    new MinecraftContainerOpenHand(new Inventory(-1), false));
+            result = reopen.openWhenPrepared(CHEST, () -> false, target::type, uses::incrementAndGet);
+            assertEquals(expected, result.state());
+            assertEquals(entry.getValue() ? 2 : 0, uses.get());
+        }
     }
 
     @Test
@@ -132,7 +175,7 @@ class MinecraftContainerOpenHandTest {
 
     @ParameterizedTest
     @ValueSource(ints = {1, 20})
-    void fallbackStillBorrowsASafeSlotBeforeUsingTheContainer(int safeSlot) {
+    void pickupStillBorrowsASafeSlotBeforeUsingTheContainer(int safeSlot) {
         var inventory = new Inventory(safeSlot);
         var visit = visit(inventory, true);
         var uses = new AtomicInteger();
@@ -169,6 +212,7 @@ class MinecraftContainerOpenHandTest {
         private int selected;
         private int changes;
         private int swaps;
+        private int lockedSlot = -1;
 
         private Inventory(int safeSlot) {
             if (safeSlot >= 0) safe.set(safeSlot, true);
@@ -196,12 +240,14 @@ class MinecraftContainerOpenHandTest {
 
         @Override
         public boolean locked(int index) {
-            return false;
+            return index == lockedSlot;
         }
 
         @Override
         public List<Boolean> safeSlots() {
-            return List.copyOf(safe);
+            var available = new ArrayList<>(safe);
+            if (lockedSlot >= 0) available.set(lockedSlot, false);
+            return available;
         }
 
         @Override

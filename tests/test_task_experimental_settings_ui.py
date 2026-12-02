@@ -178,7 +178,6 @@ def console(request):
                     "remainderPolicy": {"unclassifiableEnabled": False, "overflowEnabled": False,
                                         "overflowPackingEnabled": False},
                     "robotWarehouseMixedBoxes": True,
-                    "pickupFullInventoryOpenFallbackEnabled": False,
                 },
                 {
                     "id": pickup_id,
@@ -206,7 +205,6 @@ def console(request):
                     "remainderPolicy": {"unclassifiableEnabled": False, "overflowEnabled": False,
                                         "overflowPackingEnabled": False},
                     "robotWarehouseMixedBoxes": True,
-                    "pickupFullInventoryOpenFallbackEnabled": False,
                 },
             ],
         }
@@ -251,10 +249,8 @@ def console(request):
                 state["revision"] = str(int(state["revision"]) + 1)
                 for item in state["autoClassify"]:
                     if item["id"] == task_id:
-                        item["pickupFullInventoryOpenFallbackEnabled"] = (
-                            item["kind"] != "CLASSIFICATION"
-                            and bool(body.get("pickupFullInventoryOpenFallbackEnabled"))
-                        )
+                        if "cachePolicy" in body:
+                            item["cachePolicy"] = body["cachePolicy"]
                         route.fulfill(json={"revision": state["revision"], "item": item})
                         return
             elif path == "/v1/tasks":
@@ -370,6 +366,8 @@ def test_retained_experimental_menus_and_removed_empty_menus(console):
         "#move-experiments-settings", "#move-error-skip", "#move-failure-cooldown",
         "#auto-error-skip", "#auto-failure-cooldown",
         "#auto-shulker-site-recovery-check-row", "#auto-shulker-site-recovery-check",
+        "#auto-pickup-full-inventory-open-fallback-row",
+        "#auto-pickup-full-inventory-open-fallback",
     ):
         assert page.locator(removed).count() == 0
 
@@ -429,42 +427,53 @@ def test_retained_experimental_menus_and_removed_empty_menus(console):
     assert menu.evaluate("el => el.inert")
     expect(card_a.locator(".task-experiment-active")).to_be_visible()
 
-    # Pickup card retains full-inventory open fallback & packing with template typography.
+    # Pickup card retains packing only with template typography; merged open fallback is removed.
     mode.check()
     card_pickup.locator(".pickup-task-expand").click()
     expect(page.locator("#auto-experiments-settings")).to_be_visible()
     page.locator("#auto-experiments-toggle").click()
-    expect(page.locator("#auto-pickup-full-inventory-open-fallback-row")).to_be_visible()
-    fallback_switch = page.locator("#auto-pickup-full-inventory-open-fallback")
-    expect(fallback_switch).not_to_be_checked()
-    fallback_switch.check()
+    expect(page.locator("#auto-packing-settings")).to_be_visible()
+    packing_switch = page.locator("#auto-cache-packing-enabled")
+    expect(packing_switch).not_to_be_checked()
+    packing_switch.check(force=True)
     page.wait_for_function("() => document.querySelector('#auto-task-message').textContent.includes('已自动保存')")
-    expect(card_pickup.locator(".task-experiment-active")).to_contain_text("pickup-full-inventory-open-fallback")
+    expect(card_pickup.locator(".task-experiment-active")).to_contain_text("cachePolicy.enabled")
     expect(card_classify.locator(".task-experiment-active")).to_be_hidden()
     pickup_put = [body for method, path, body in writes
                   if method == "PUT" and path == f"/v1/auto-classify-tasks/{pickup_id}"][-1]
     assert "errorSkipEnabled" not in pickup_put
     assert "failureCooldownEnabled" not in pickup_put
-    assert_experiment_row_matches_template(
-        page, "#auto-experiments-toggle", "#auto-experiments-title",
-        "#auto-pickup-full-inventory-open-fallback-row", "#auto-pickup-full-inventory-open-fallback",
-        card_pickup.locator(".task-experiment-active"),
-    )
-    expect(page.locator("#auto-packing-settings")).to_be_visible()
+    assert "pickupFullInventoryOpenFallbackEnabled" not in pickup_put
     packing_metrics = page.evaluate("""() => {
+        const rootText = getComputedStyle(document.body).color;
+        const muted = document.createElement("span");
+        muted.style.color = "var(--muted)";
+        document.body.append(muted);
+        const mutedColor = getComputedStyle(muted).color;
+        muted.remove();
         const title = document.querySelector('#auto-packing-title');
         const badge = document.querySelector('#auto-packing-toggle .task-debug-badge');
+        const active = document.querySelector('#auto-task-list article[data-task-id="66666666-6666-6666-6666-666666666666"] .task-experiment-active');
         return {
+            rootText, mutedColor,
+            titleColor: getComputedStyle(title).color,
             titleSize: getComputedStyle(title).fontSize,
             titleWeight: getComputedStyle(title).fontWeight,
             badgeSize: getComputedStyle(badge).fontSize,
             badgeWeight: getComputedStyle(badge).fontWeight,
+            activeColor: getComputedStyle(active).color,
+            activeSize: getComputedStyle(active).fontSize,
+            activeWeight: getComputedStyle(active).fontWeight,
         };
     }""")
-    assert packing_metrics == {
-        "titleSize": "16px", "titleWeight": "400",
-        "badgeSize": "12px", "badgeWeight": "400",
-    }
+    assert packing_metrics["titleColor"] == packing_metrics["rootText"]
+    assert packing_metrics["titleSize"] == "16px"
+    assert packing_metrics["titleWeight"] == "400"
+    assert packing_metrics["badgeSize"] == "12px"
+    assert packing_metrics["badgeWeight"] == "400"
+    assert packing_metrics["activeColor"] == packing_metrics["mutedColor"]
+    assert packing_metrics["activeSize"] == "12px"
+    assert packing_metrics["activeWeight"] == "400"
 
 
 def test_dashboard_omits_failure_cooldowns_and_keeps_anomalies(console):

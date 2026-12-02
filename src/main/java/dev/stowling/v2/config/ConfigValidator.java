@@ -114,8 +114,6 @@ public final class ConfigValidator {
     public static final String ALLOW_EMPTY_CONTAINER_SCAN =
             "allowEmptyContainerScan";
     public static final String MARKER_SOURCES = "markerSources";
-    /** Step parameter for the task-local pickup-full-inventory-open-fallback experiment. */
-    public static final String PICKUP_FULL_INVENTORY_OPEN_FALLBACK = "pickupFullInventoryOpenFallback";
     public static final String PICKUP_RADIUS = "pickupRadius";
     public static final String DEFAULT_PICKUP_RADIUS = "defaultPickupRadius";
     public static final String CACHE_LOCATION_REF = "cacheLocationRef";
@@ -1296,7 +1294,6 @@ public final class ConfigValidator {
                         ITEM_FILTER,
                         TIMEOUT_SECONDS,
                         PICKUP_RADIUS, DEFAULT_PICKUP_RADIUS, CACHE_LOCATION_REF,
-                        PICKUP_FULL_INVENTORY_OPEN_FALLBACK,
                         CONTAINER_TYPES, MAX_VOLUME
                 ),
                 Set.of()
@@ -1307,7 +1304,6 @@ public final class ConfigValidator {
             requireSpatialReference(step.parameters().get(CACHE_LOCATION_REF), coordinates, regions);
             requireOptionalInteger(step, MAX_VOLUME, 1, 1_048_576);
         }
-        requireOptionalBoolean(step, PICKUP_FULL_INVENTORY_OPEN_FALLBACK);
         requireOptionalInteger(step, DEFAULT_PICKUP_RADIUS, 1,
                 AutoClassifyDefinition.MAX_PICKUP_RADIUS);
         requireOptionalInteger(step, TIMEOUT_SECONDS, 0, 86_400);
@@ -1393,12 +1389,11 @@ public final class ConfigValidator {
             Map<UUID, CoordinatePoint> coordinates,
             Map<UUID, RegionDefinition> regions
     ) {
-        requireOptionalBoolean(step, PICKUP_FULL_INVENTORY_OPEN_FALLBACK);
         if (!step.parameters().containsKey(TARGET_REF)) {
             requireParameters(
                     step,
                     Set.of(SCAN_SOURCE, REGION_REF, REGION_ID,
-                            CACHE_REGION_ID, ITEM_SOURCE, FILL_MODE, PICKUP_FULL_INVENTORY_OPEN_FALLBACK),
+                            CACHE_REGION_ID, ITEM_SOURCE, FILL_MODE),
                     Set.of()
             );
             if (step.parameters().containsKey(REGION_REF)
@@ -1416,7 +1411,7 @@ public final class ConfigValidator {
         }
         requireParameters(
                 step,
-                Set.of(TARGET_REF, ITEM_SOURCE, RETRY_ON_FAILURE, CACHE_RETURN, PICKUP_FULL_INVENTORY_OPEN_FALLBACK),
+                Set.of(TARGET_REF, ITEM_SOURCE, RETRY_ON_FAILURE, CACHE_RETURN),
                 Set.of(TARGET_REF, ITEM_SOURCE)
         );
         requireContainerReference(step, coordinates);

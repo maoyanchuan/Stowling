@@ -14,7 +14,6 @@ import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.PlayerInventorySnapshot;
 import dev.stowling.domain.BlockPosition;
-import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskFlowTemplates;
@@ -209,17 +208,14 @@ class PickupCacheCycleTest {
         assertTrue(scenario.cycle.safeToStop());
         assertFalse(scenario.open);
         assertEquals(Map.of(DISC, 4), scenario.workspace.managedItems());
-        assertEquals(List.of(false), scenario.fallbacks);
     }
 
     @Test
-    void onlyTheOptedInPickupPassesTheFallbackToEachBatch() {
-        var enabled = new Scenario(5, Map.of(ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK, "true"));
-        var ordinary = new Scenario(5);
-        assertEquals(TaskModuleState.SUCCEEDED, enabled.run().state());
-        assertEquals(TaskModuleState.SUCCEEDED, ordinary.run().state());
-        assertEquals(List.of(true, true), enabled.fallbacks);
-        assertEquals(List.of(false, false), ordinary.fallbacks);
+    void consecutiveBatchesUseThePickupDepositEntryPointWithoutStepOptions() {
+        var scenario = new Scenario(5);
+        assertEquals(TaskModuleState.SUCCEEDED, scenario.run().state());
+        assertEquals(List.of(4, 1), scenario.discDeposits());
+        assertEquals(2, scenario.requests.size());
     }
 
     private static final class Scenario
@@ -247,14 +243,9 @@ class PickupCacheCycleTest {
         private ContainerTarget opened;
         private Map<String, Integer> pending;
 
-        private final List<Boolean> fallbacks = new ArrayList<>();
         private String openFailure;
 
         private Scenario(int remaining) {
-            this(remaining, Map.of());
-        }
-
-        private Scenario(int remaining, Map<String, String> parameters) {
             this.remaining = remaining;
             inventory = new PlayerInventoryManager(this::playerInventorySnapshot);
             inventory.configureProtection(PlayerInventorySnapshot.locks(Set.of(0, 1)), ignored -> {});
@@ -275,7 +266,7 @@ class PickupCacheCycleTest {
                     Map.of(point.id(), point), Map.of(region.id(), region), Map.of(), workspace,
                     inventory);
             var step = TaskFlowTemplates.pickupToCache("coordinate:" + point.id(),
-                    "region:" + region.id(), parameters).getFirst();
+                    "region:" + region.id(), Map.of()).getFirst();
             cycle = (PickupCacheCycle) ports.create(step, context);
         }
 
@@ -374,8 +365,7 @@ class PickupCacheCycleTest {
 
         @Override
         public ContainerTransferResult startPickupCacheDeposit(ContainerTarget target,
-                Map<String, Integer> cargo, boolean allowFullInventoryOpenFallback) {
-            fallbacks.add(allowFullInventoryOpenFallback);
+                Map<String, Integer> cargo) {
             assertTrue(pending == null, "never reset an unconfirmed batch");
             if (!open || !target.equals(opened)) {
                 opens++;

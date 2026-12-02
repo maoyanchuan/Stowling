@@ -26,23 +26,21 @@ import org.junit.jupiter.api.Test;
 
 class ConfigValidatorTest {
     @Test
-    void collectAndDepositValidateTheOptionalPickupOpenFlag() {
+    void collectAndBothDepositFormsRejectRetiredPickupOpenParameter() {
         var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 0, 64, 0);
         var points = Map.of(point.id(), point);
-        var key = ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK;
-        for (String value : List.of("true", "false", "invalid")) {
-            var collect = TaskStep.action(UUID.randomUUID(), ConfigValidator.COLLECT_DROPPED_ITEMS,
-                    Map.of(ConfigValidator.AREA_REF, "coordinate:" + point.id(), key, value));
-            var deposit = TaskStep.action(UUID.randomUUID(), ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
-                    Map.of(ConfigValidator.TARGET_REF, "output:container", ConfigValidator.ITEM_SOURCE,
-                            "managed", key, value));
-            for (var step : List.of(collect, deposit)) {
-                if (value.equals("invalid")) {
-                    assertThrows(V2ValidationException.class, () -> ConfigValidator.requireValidStep(step, points));
-                } else {
-                    assertDoesNotThrow(() -> ConfigValidator.requireValidStep(step, points));
-                }
-            }
+        var key = "pickupFullInventoryOpenFallback";
+        for (var step : List.of(
+                TaskStep.action(UUID.randomUUID(), ConfigValidator.COLLECT_DROPPED_ITEMS,
+                        Map.of(ConfigValidator.AREA_REF, "coordinate:" + point.id(), key, "true")),
+                TaskStep.action(UUID.randomUUID(), ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
+                        Map.of(ConfigValidator.TARGET_REF, "output:container",
+                                ConfigValidator.ITEM_SOURCE, "managed", key, "false")),
+                TaskStep.action(UUID.randomUUID(), ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
+                        Map.of(ConfigValidator.ITEM_SOURCE, "collected", key, "true")))) {
+            var failure = assertThrows(V2ValidationException.class,
+                    () -> ConfigValidator.requireValidStep(step, points));
+            assertEquals(step.moduleId() + " has invalid parameters", failure.getMessage());
         }
     }
 

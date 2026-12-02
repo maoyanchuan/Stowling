@@ -48,7 +48,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 class V2ControlServerTest {
     @Test
-    void pickupOpenFallbackIsCreatedUpdatedAndClearedForClassification() throws Exception {
+    void autoTaskApiRejectsRetiredPickupOpenFieldAndOmitsItFromResponses() throws Exception {
         var file = directory.resolve("pickup-open-api.json");
         var store = new ConfigStore(file);
         var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 0, 64, 0);
@@ -64,32 +64,32 @@ class V2ControlServerTest {
         String endpoint = "/v1/auto-classify-tasks";
         try (var fixture = new Fixture(service)) {
             for (String kind : List.of("PICKUP", "CLASSIFICATION")) {
-                boolean pickup = kind.equals("PICKUP");
                 var body = JsonParser.parseString("""
                         {"kind":"%s","detection":{"coordinateRef":"coordinate:%s"},
                          "cacheLocationRef":"region:%s","classificationAreas":[{"categoryZoneRef":"category-zone:%s"}]}
                         """.formatted(kind, point.id(), cache.id(), zone.id())).getAsJsonObject();
                 body.addProperty(field, true);
+                assertEquals(400, fixture.send(endpoint, "POST", body.toString()).statusCode());
+                body.remove(field);
                 var created = fixture.send(endpoint, "POST", body.toString());
                 assertEquals(201, created.statusCode(), created.body());
                 var response = object(created);
                 var item = response.getAsJsonObject("item");
                 String path = endpoint + "/" + item.get("id").getAsString();
-                assertEquals(pickup, item.get(field).getAsBoolean());
-                body.remove(field);
+                assertFalse(created.body().contains(field));
                 body.add("revision", response.get("revision"));
-                var preserved = fixture.send(path, "PUT", body.toString());
-                assertEquals(200, preserved.statusCode(), preserved.body());
-                assertEquals(pickup, object(preserved).getAsJsonObject("item").get(field).getAsBoolean());
-
-                body.add("revision", object(preserved).get("revision"));
-                body.addProperty(field, !pickup);
+                body.addProperty("name", kind + " updated");
+                body.addProperty(field, false);
+                assertEquals(400, fixture.send(path, "PUT", body.toString()).statusCode());
+                body.remove(field);
                 var updated = fixture.send(path, "PUT", body.toString());
                 assertEquals(200, updated.statusCode(), updated.body());
-                assertFalse(object(updated).getAsJsonObject("item").get(field).getAsBoolean());
+                assertEquals(kind + " updated", object(updated).getAsJsonObject("item").get("name").getAsString());
+                assertFalse(updated.body().contains(field));
             }
-            assertTrue(new ConfigStore(file).read().config().autoClassifyTasks().stream()
-                    .noneMatch(task -> task.pickupFullInventoryOpenFallbackEnabled()));
+            var listed = fixture.send(endpoint, "GET", null);
+            assertEquals(200, listed.statusCode(), listed.body());
+            assertFalse(listed.body().contains(field));
         }
     }
 

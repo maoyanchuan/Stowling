@@ -90,22 +90,10 @@
         experimentsHeader: document.querySelector("#auto-experiments-toggle"),
         experimentsBody: document.querySelector("#auto-experiments-body"),
         experimentsSummary: document.querySelector("#auto-experiments-summary"),
-        pickupOpenFallbackRow: document.querySelector("#auto-pickup-full-inventory-open-fallback-row"),
-        pickupOpenFallback: document.querySelector("#auto-pickup-full-inventory-open-fallback"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
         warehouseBody: document.querySelector("#robot-warehouse-body")
     };
-    let pickupOpenFallbackOwner;
-    function loadPickupOpenFallback(id, enabled) {
-        if (pickupOpenFallbackOwner !== undefined && pickupOpenFallbackOwner !== id) {
-            const next = elements.pickupOpenFallback.cloneNode(false);
-            elements.pickupOpenFallback.replaceWith(next);
-            elements.pickupOpenFallback = next;
-        }
-        pickupOpenFallbackOwner = id;
-        elements.pickupOpenFallback.checked = enabled === true;
-    }
     const rows = new Map();
     for (const content of elements.form.querySelectorAll(
         ".auto-phase-body:not(#auto-collect-body), .settings-detail")) {
@@ -272,8 +260,6 @@
             draft.overflowDestinationRef, "请选择机器人仓库区域");
         Picker.group(elements.warehouse, undefined, "regions", false);
         elements.warehouseMixed.checked = draft.robotWarehouseMixedBoxes;
-        loadPickupOpenFallback(draft.id, draft.kind !== "CLASSIFICATION"
-            && draft.pickupFullInventoryOpenFallbackEnabled === true);
         const available = [...state.regularTasks, ...state.items]
             .filter(task => task.id !== draft.id)
             .map(task => ({id: "task:" + task.id, name: task.name}));
@@ -330,8 +316,6 @@
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
             overflowDestinationRef: elements.warehouse.value,
             robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
-            pickupFullInventoryOpenFallbackEnabled: kind !== "CLASSIFICATION"
-                && elements.pickupOpenFallback.checked,
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
@@ -481,8 +465,6 @@
         const packing = elements.cacheEnabled.closest("section");
         packing.hidden = classification;
         packing.inert = classification;
-        elements.pickupOpenFallbackRow.hidden = classification;
-        elements.pickupOpenFallbackRow.inert = classification;
         const overflowPackingRow = elements.overflowPacking.closest("label");
         overflowPackingRow.hidden = !classification;
         overflowPackingRow.inert = !classification;
@@ -559,15 +541,9 @@
                     : selected && state.dirty ? "未保存修改" : "已保存";
             const packingActive = !classification && (selected
                 ? elements.cacheEnabled.checked : Boolean(item.cachePolicy?.enabled));
-            const openFallbackActive = !classification && (selected
-                ? elements.pickupOpenFallback.checked
-                : Boolean(item.pickupFullInventoryOpenFallbackEnabled));
             const activeLabels = [];
             if (packingActive) {
                 activeLabels.push("打包缓存（cachePolicy.enabled）");
-            }
-            if (openFallbackActive) {
-                activeLabels.push("满包无安全手直开容器（pickup-full-inventory-open-fallback）");
             }
             row.experimentStatus.textContent = activeLabels.length
                 ? "已启用实验性设置：" + activeLabels.join("、") : "";
@@ -616,9 +592,6 @@
         const activeExperiments = [];
         if (!classification && elements.cacheEnabled.checked) {
             activeExperiments.push("打包缓存（cachePolicy.enabled）");
-        }
-        if (!classification && elements.pickupOpenFallback.checked) {
-            activeExperiments.push("满包无安全手直开容器（pickup-full-inventory-open-fallback）");
         }
         elements.experimentsSummary.textContent = activeExperiments.length
             ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";

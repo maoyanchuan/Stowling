@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class TaskRunWorkspace {
+    private Set<UUID> pickupCacheDeposits = Set.of();
     private boolean classificationTask;
     private boolean classificationDeliveryActive;
 
@@ -50,6 +51,14 @@ public final class TaskRunWorkspace {
 
     synchronized void endInlineClassification() {
         inlineRecoveryOwner = null;
+    }
+
+    public synchronized void setPickupCacheDeposits(Set<UUID> stepIds) {
+        pickupCacheDeposits = Set.copyOf(stepIds);
+    }
+
+    public synchronized boolean isPickupCacheDeposit(UUID stepId) {
+        return pickupCacheDeposits.contains(stepId);
     }
 
     /** Identifies an independent classification run, never a persisted execution switch. */

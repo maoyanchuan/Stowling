@@ -65,8 +65,7 @@ public final class TaskFlowNormalizer {
                     definition.cachePolicy(), definition.kind(), definition.followUpTaskRef(),
                     definition.detectionIntervalSeconds(), definition.followUpDelaySeconds(),
                     definition.followUpEnabled(), definition.remainderPolicy(),
-                    definition.robotWarehouseMixedBoxes(),
-                    definition.pickupFullInventoryOpenFallbackEnabled());
+                    definition.robotWarehouseMixedBoxes());
             definitions.add(updated);
             migrated.put(updated.classificationTaskId(), updated);
         }
@@ -388,40 +387,11 @@ public final class TaskFlowNormalizer {
         var owner = definitions.stream().filter(definition -> definition.id().equals(task.id())
                 || definition.classificationTaskId().equals(task.id())
                 || definition.interruptionTaskId().equals(task.id())).findFirst().orElse(null);
-        if (owner == null) return task;
-        boolean allowFallback = owner.pickupFullInventoryOpenFallbackEnabled()
-                && !task.id().equals(owner.classificationTaskId());
-        var steps = pickupOpenFallbackSteps(task.steps(), allowFallback);
-        if (steps.equals(task.steps()) && owner.cleanupPolicy().equals(task.cleanupPolicy())) return task;
+        if (owner == null || owner.cleanupPolicy().equals(task.cleanupPolicy())) return task;
         return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
-                steps, task.interruptionMode(), task.interruptionTaskRef(),
+                task.steps(), task.interruptionMode(), task.interruptionTaskRef(),
                 task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
                 owner.cleanupPolicy(), task.autoEatOptions());
-    }
-
-    // The saved definition owns the setting, including when a config edit leaves older generated steps.
-    private static List<TaskStep> pickupOpenFallbackSteps(List<TaskStep> steps, boolean enabled) {
-        String key = ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK;
-        return steps.stream().map(step -> {
-            Map<String, String> parameters = step.parameters();
-            boolean apply = enabled && switch (step.moduleId()) {
-                case ConfigValidator.COLLECT_DROPPED_ITEMS ->
-                        parameters.containsKey(ConfigValidator.CACHE_LOCATION_REF);
-                case ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS ->
-                        "output:container".equals(parameters.get(ConfigValidator.TARGET_REF))
-                                && ("collected".equals(parameters.get(ConfigValidator.ITEM_SOURCE))
-                                || "managed".equals(parameters.get(ConfigValidator.ITEM_SOURCE)));
-                default -> false;
-            };
-            if (apply || parameters.containsKey(key)) {
-                parameters = new LinkedHashMap<>(parameters);
-                if (apply) parameters.put(key, "true");
-                else parameters.remove(key);
-            }
-            return new TaskStep(step.id(), step.kind(), step.moduleId(), parameters,
-                    pickupOpenFallbackSteps(step.steps(), enabled),
-                    pickupOpenFallbackSteps(step.otherwise(), enabled));
-        }).toList();
     }
 
     private static TaskDefinition upgradePickupCycle(TaskDefinition task,

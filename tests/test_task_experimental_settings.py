@@ -63,17 +63,6 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert "task-experiment-row" in (
         page.attrs["refresh-multi-area-sequence-row"].get("class") or ""
     ).split()
-    assert "auto-experiments-body" in page.parents["auto-pickup-full-inventory-open-fallback-row"]
-    assert "task-experiment-row" in (
-        page.attrs["auto-pickup-full-inventory-open-fallback-row"].get("class") or ""
-    ).split()
-    assert "hidden" in page.attrs["auto-pickup-full-inventory-open-fallback-row"]
-    assert "inert" in page.attrs["auto-pickup-full-inventory-open-fallback-row"]
-    assert page.attrs["auto-pickup-full-inventory-open-fallback"]["role"] == "switch"
-    assert "checked" not in page.attrs["auto-pickup-full-inventory-open-fallback"]
-    assert page.attrs["auto-pickup-full-inventory-open-fallback"]["aria-describedby"] == (
-        "auto-pickup-full-inventory-open-fallback-help"
-    )
 
     assert "runtime-experiments" not in page.attrs
     assert "runtime-experiment-badge" not in page.attrs
@@ -94,6 +83,9 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
         "auto-error-skip-row", "auto-error-skip",
         "auto-failure-cooldown-row", "auto-failure-cooldown",
         "auto-shulker-site-recovery-check-row", "auto-shulker-site-recovery-check",
+        "auto-pickup-full-inventory-open-fallback-row",
+        "auto-pickup-full-inventory-open-fallback",
+        "auto-pickup-full-inventory-open-fallback-help",
     ):
         assert removed not in page.attrs
     assert page.order.index("move-priority") < page.order.index("delete-move-task")

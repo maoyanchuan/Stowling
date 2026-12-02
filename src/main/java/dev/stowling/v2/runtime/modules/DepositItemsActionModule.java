@@ -32,8 +32,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
             TaskStep step
     ) {
         this.context = context;
-        allowFullInventoryOpenFallback = TaskModuleSupport.booleanParameter(step,
-                ConfigValidator.PICKUP_FULL_INVENTORY_OPEN_FALLBACK, false);
+        allowFullInventoryOpenFallback = context.workspace().isPickupCacheDeposit(step.id());
         this.targetReference = targetReference(step);
         this.target = target(context, targetReference);
         this.itemSource = itemSource(step);

@@ -19,6 +19,7 @@ import java.util.UUID;
 
 public final class TaskRunWorkspace {
     private Set<UUID> pickupCacheDeposits = Set.of();
+    private boolean pickupCacheOpenHandReselectEnabled;
     private boolean classificationTask;
     private boolean classificationDeliveryActive;
 
@@ -59,6 +60,14 @@ public final class TaskRunWorkspace {
 
     public synchronized boolean isPickupCacheDeposit(UUID stepId) {
         return pickupCacheDeposits.contains(stepId);
+    }
+
+    public synchronized void setPickupCacheOpenHandReselectEnabled(boolean enabled) {
+        pickupCacheOpenHandReselectEnabled = enabled;
+    }
+
+    public synchronized boolean pickupCacheOpenHandReselectEnabled() {
+        return pickupCacheOpenHandReselectEnabled;
     }
 
     /** Identifies an independent classification run, never a persisted execution switch. */

@@ -124,7 +124,7 @@ class MinecraftContainerOpenHandTest {
         var target = new ContainerTarget(CHEST, "minecraft:chest");
         var items = Map.of("minecraft:redstone", 64);
         for (var entry : Map.of(
-                ActiveDeposit.pickupCache(target, items), true,
+                ActiveDeposit.pickupCache(target, items, false), true,
                 ActiveDeposit.collectedCache(target, items, true), true,
                 ActiveDeposit.ordinary(target, items, false, true), true,
                 ActiveDeposit.collectedCache(target, items, false), false,
@@ -132,13 +132,13 @@ class MinecraftContainerOpenHandTest {
             var deposit = entry.getKey();
             var uses = new AtomicInteger();
             var navigation = navigation();
-            var first = deposit.newVisit(null, navigation, new MinecraftContainerOpenHand(new Inventory(-1), false));
+            var first = deposit.newVisit(null, navigation, new Inventory(-1));
             var result = first.openWhenPrepared(CHEST, () -> false, target::type, uses::incrementAndGet);
             var expected = entry.getValue() ? TaskModuleState.WAITING : TaskModuleState.FAILED;
             assertEquals(expected, result.state());
             assertEquals(entry.getValue() ? 1 : 0, uses.get());
             var reopen = deposit.reopenForResynchronization("snapshot", null, navigation,
-                    new MinecraftContainerOpenHand(new Inventory(-1), false));
+                    new Inventory(-1));
             result = reopen.openWhenPrepared(CHEST, () -> false, target::type, uses::incrementAndGet);
             assertEquals(expected, result.state());
             assertEquals(entry.getValue() ? 2 : 0, uses.get());
@@ -207,7 +207,131 @@ class MinecraftContainerOpenHandTest {
         assertFalse(visit.requestedOpen());
     }
 
-    private static final class Inventory implements MinecraftContainerOpenHand.HandAccess {
+    @Test
+    void pickupReselectsFromLiveSlotsAndSettlesOnBothInitialAndReopenedVisits() {
+        var target = new ContainerTarget(CHEST, "minecraft:chest");
+        var deposit = ActiveDeposit.pickupCache(target, Map.of("minecraft:stone", 64), true);
+        for (boolean reopen : List.of(false, true)) {
+            var inventory = new Inventory(20);
+            inventory.lockedSlot = 0;
+            var visit = reopen ? deposit.reopenForResynchronization("snapshot", null, navigation(), inventory)
+                    : deposit.newVisit(null, navigation(), inventory);
+            var uses = new AtomicInteger();
+            Runnable tick = () -> visit.openWhenPrepared(CHEST, () -> false, target::type, uses::incrementAndGet);
+            tick.run();
+            assertEquals(1, inventory.selected);
+            inventory.safe.set(1, false);
+            inventory.select(4);
+            inventory.safe.set(21, true);
+            for (int i = 0; i < 4; i++) tick.run();
+            assertEquals(3, inventory.swaps);
+            assertEquals(1, inventory.selected);
+            for (int i = 0; i < 3; i++) tick.run();
+            assertEquals(0, uses.get());
+            tick.run();
+            assertEquals(1, uses.get());
+            assertTrue(visit.requestedOpen());
+            visit.cancelNavigation();
+            assertEquals(0, inventory.selected);
+            assertTrue(inventory.safe.get(21));
+            assertEquals(4, inventory.swaps);
+        }
+    }
+
+    @Test
+    void transientMainHandMismatchWaitsAgainEvenWhenTheSameSlotIsChosen() {
+        var inventory = new Inventory(1) {
+            private boolean firstCheck = true;
+
+            @Override
+            public boolean selectedSafe() {
+                if (firstCheck) {
+                    firstCheck = false;
+                    return false;
+                }
+                return super.selectedSafe();
+            }
+        };
+        var target = new ContainerTarget(CHEST, "minecraft:chest");
+        var deposit = ActiveDeposit.pickupCache(target, Map.of("minecraft:stone", 64), true);
+        var visit = deposit.newVisit(null, navigation(), inventory);
+        var uses = new AtomicInteger();
+        for (int i = 0; i < 8; i++) {
+            visit.openWhenPrepared(CHEST, () -> false, target::type, uses::incrementAndGet);
+            assertEquals(0, uses.get());
+        }
+        visit.openWhenPrepared(CHEST, () -> false, target::type, uses::incrementAndGet);
+        assertEquals(1, uses.get());
+        visit.cancelNavigation();
+    }
+
+    @Test
+    void secondUnsafeHandFailsWithoutInteractingOrTakingAThirdSlot() {
+        var inventory = new Inventory(1);
+        var target = new ContainerTarget(CHEST, "minecraft:chest");
+        var deposit = ActiveDeposit.pickupCache(target, Map.of("minecraft:stone", 64), true);
+        var visit = deposit.newVisit(null, navigation(), inventory);
+        Runnable noUse = () -> { throw new AssertionError("unsafe use"); };
+        visit.openWhenPrepared(CHEST, () -> false, target::type, noUse);
+        inventory.safe.set(1, false);
+        inventory.safe.set(20, true);
+        for (int i = 0; i < 4; i++) visit.openWhenPrepared(CHEST, () -> false, target::type, noUse);
+        inventory.safe.set(inventory.selected, false);
+        inventory.safe.set(3, true);
+        for (int i = 0; i < 3; i++) {
+            assertEquals(TaskModuleState.WAITING,
+                    visit.openWhenPrepared(CHEST, () -> false, target::type, noUse).state());
+        }
+        var result = visit.openWhenPrepared(CHEST, () -> false, target::type, noUse);
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertEquals("安全手持槽位尚未同步，已停止打开容器", result.message());
+        assertEquals(0, inventory.selected);
+        assertEquals(2, inventory.swaps);
+        assertFalse(visit.requestedOpen());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void reselectingIntoAFullPackStillChecksTargetAndSneak(boolean matchingBlock) {
+        var target = new ContainerTarget(CHEST, "minecraft:chest");
+        var deposit = ActiveDeposit.pickupCache(target, Map.of("minecraft:stone", 64), true);
+        var inventory = new Inventory(1);
+        var visit = deposit.newVisit(null, navigation(), inventory);
+        var uses = new AtomicInteger();
+        visit.openWhenPrepared(CHEST, () -> false, target::type, uses::incrementAndGet);
+        inventory.safe.set(1, false);
+        for (int i = 0; i < 4; i++) {
+            visit.openWhenPrepared(CHEST, () -> true, target::type, uses::incrementAndGet);
+        }
+        assertEquals(0, inventory.selected);
+        assertEquals(0, uses.get());
+        var result = visit.openWhenPrepared(CHEST, () -> false,
+                () -> matchingBlock ? target.type() : "minecraft:stone", uses::incrementAndGet);
+        assertEquals(matchingBlock ? TaskModuleState.WAITING : TaskModuleState.FAILED, result.state());
+        assertEquals(matchingBlock ? 1 : 0, uses.get());
+    }
+
+    @Test
+    void disabledPickupAndClassificationDoNotReselectEvenWhenAnotherSlotIsSafe() {
+        var target = new ContainerTarget(CHEST, "minecraft:chest");
+        var items = Map.of("minecraft:stone", 64);
+        for (var deposit : List.of(ActiveDeposit.pickupCache(target, items, false),
+                ActiveDeposit.ordinary(target, items, true, false),
+                ActiveDeposit.collectedCache(target, items, true))) {
+            var inventory = new Inventory(1);
+            var visit = deposit.newVisit(null, navigation(), inventory);
+            Runnable noUse = () -> { throw new AssertionError("unsafe use"); };
+            visit.openWhenPrepared(CHEST, () -> false, target::type, noUse);
+            inventory.safe.set(1, false);
+            inventory.safe.set(2, true);
+            for (int i = 0; i < 3; i++) visit.openWhenPrepared(CHEST, () -> false, target::type, noUse);
+            assertEquals(TaskModuleState.FAILED,
+                    visit.openWhenPrepared(CHEST, () -> false, target::type, noUse).state());
+            assertEquals(0, inventory.selected);
+        }
+    }
+
+    private static class Inventory implements MinecraftContainerOpenHand.HandAccess {
         private final List<Boolean> safe = new ArrayList<>(Collections.nCopies(36, false));
         private int selected;
         private int changes;

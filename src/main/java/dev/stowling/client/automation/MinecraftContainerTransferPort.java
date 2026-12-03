@@ -95,7 +95,13 @@ public final class MinecraftContainerTransferPort
     @Override
     public ContainerTransferResult startPickupCacheDeposit(ContainerTarget target,
             Map<String, Integer> items) {
-        return startDeposit(ActiveDeposit.pickupCache(target, items));
+        return startPickupCacheDeposit(target, items, false);
+    }
+
+    @Override
+    public ContainerTransferResult startPickupCacheDeposit(ContainerTarget target,
+            Map<String, Integer> items, boolean reselectOpenHand) {
+        return startDeposit(ActiveDeposit.pickupCache(target, items, reselectOpenHand));
     }
 
     @Override
@@ -140,7 +146,7 @@ public final class MinecraftContainerTransferPort
             active.deadline = Instant.now().plus(TRANSFER_TIMEOUT);
             return pollReady();
         }
-        active.visit = active.newVisit(minecraft, navigation, new MinecraftContainerOpenHand(minecraft));
+        active.visit = active.newVisit(minecraft, navigation, new MinecraftContainerOpenHand.ClientHand(minecraft, null));
         active.deadline = Instant.now().plus(OPEN_TIMEOUT);
         return ContainerTransferResult.pending("正在打开容器", remaining);
     }
@@ -549,7 +555,7 @@ public final class MinecraftContainerTransferPort
         closeContainer();
         active.batch.resetUnsettled();
         active.visit = active.reopenForResynchronization(message, minecraft, navigation,
-                new MinecraftContainerOpenHand(minecraft));
+                new MinecraftContainerOpenHand.ClientHand(minecraft, null));
         active.deadline = Instant.now().plus(OPEN_TIMEOUT);
         return ContainerTransferResult.pending("正在重新读取原缓存，核对实际存入", remaining());
     }
@@ -879,6 +885,7 @@ public final class MinecraftContainerTransferPort
         private final boolean keepOpen;
         private final boolean tightApproach;
         private final boolean allowFullInventoryOpenFallback;
+        private final boolean reselectOpenHand;
         private Phase phase = Phase.OPENING;
         private Instant deadline;
         private boolean openSent;
@@ -891,27 +898,29 @@ public final class MinecraftContainerTransferPort
 
         static ActiveDeposit ordinary(ContainerTarget target, Map<String, Integer> items,
                 boolean tightApproach, boolean pickupReturn) {
-            return new ActiveDeposit(target, items, true, false, tightApproach, pickupReturn);
+            return new ActiveDeposit(target, items, true, false, tightApproach, pickupReturn, false);
         }
 
         static ActiveDeposit collectedCache(ContainerTarget target, Map<String, Integer> items,
                 boolean pickupDeposit) {
-            return new ActiveDeposit(target, items, false, false, false, pickupDeposit);
+            return new ActiveDeposit(target, items, false, false, false, pickupDeposit, false);
         }
 
-        static ActiveDeposit pickupCache(ContainerTarget target, Map<String, Integer> items) {
-            return new ActiveDeposit(target, items, false, true, false, true);
+        static ActiveDeposit pickupCache(ContainerTarget target, Map<String, Integer> items,
+                boolean reselectOpenHand) {
+            return new ActiveDeposit(target, items, false, true, false, true, reselectOpenHand);
         }
 
         MinecraftContainerVisit reopenForResynchronization(String reason, Minecraft minecraft,
-                NavigationPort navigation, MinecraftContainerOpenHand hand) {
+                NavigationPort navigation, MinecraftContainerOpenHand.HandAccess access) {
             phase = Phase.RESYNCHRONIZING;
             rollbackMessage = reason;
-            return newVisit(minecraft, navigation, hand);
+            return newVisit(minecraft, navigation, access);
         }
 
         MinecraftContainerVisit newVisit(Minecraft minecraft, NavigationPort navigation,
-                MinecraftContainerOpenHand hand) {
+                MinecraftContainerOpenHand.HandAccess access) {
+            var hand = new MinecraftContainerOpenHand(access, false, reselectOpenHand);
             return new MinecraftContainerVisit(minecraft, navigation, target, avoidPickups, hand,
                     true, false, tightApproach, allowFullInventoryOpenFallback);
         }
@@ -922,7 +931,8 @@ public final class MinecraftContainerTransferPort
                 boolean avoidPickups,
                 boolean keepOpen,
                 boolean tightApproach,
-                boolean allowFullInventoryOpenFallback
+                boolean allowFullInventoryOpenFallback,
+                boolean reselectOpenHand
         ) {
             this.target = Objects.requireNonNull(target, "target");
             this.remaining = checkedItems(Objects.requireNonNull(remaining, "items"));
@@ -930,6 +940,7 @@ public final class MinecraftContainerTransferPort
             this.keepOpen = keepOpen;
             this.tightApproach = tightApproach;
             this.allowFullInventoryOpenFallback = allowFullInventoryOpenFallback;
+            this.reselectOpenHand = reselectOpenHand;
         }
     }
 }

@@ -212,10 +212,13 @@ class PickupCacheCycleTest {
 
     @Test
     void consecutiveBatchesUseThePickupDepositEntryPointWithoutStepOptions() {
-        var scenario = new Scenario(5);
-        assertEquals(TaskModuleState.SUCCEEDED, scenario.run().state());
-        assertEquals(List.of(4, 1), scenario.discDeposits());
-        assertEquals(2, scenario.requests.size());
+        for (boolean enabled : List.of(false, true)) {
+            var scenario = new Scenario(5);
+            scenario.workspace.setPickupCacheOpenHandReselectEnabled(enabled);
+            assertEquals(TaskModuleState.SUCCEEDED, scenario.run().state());
+            assertEquals(List.of(4, 1), scenario.discDeposits());
+            assertEquals(List.of(enabled, enabled), scenario.reselectOptions);
+        }
     }
 
     private static final class Scenario
@@ -225,6 +228,7 @@ class PickupCacheCycleTest {
         private final Map<ContainerTarget, Integer> capacity = new LinkedHashMap<>();
         private final List<Map<String, Integer>> requests = new ArrayList<>();
         private final List<Map<String, Integer>> deposits = new ArrayList<>();
+        private final List<Boolean> reselectOptions = new ArrayList<>();
         private final List<ContainerTarget> targets = new ArrayList<>();
         private final PlayerInventoryManager inventory;
         private final TaskRunWorkspace workspace;
@@ -365,7 +369,8 @@ class PickupCacheCycleTest {
 
         @Override
         public ContainerTransferResult startPickupCacheDeposit(ContainerTarget target,
-                Map<String, Integer> cargo) {
+                Map<String, Integer> cargo, boolean reselectOpenHand) {
+            reselectOptions.add(reselectOpenHand);
             assertTrue(pending == null, "never reset an unconfirmed batch");
             if (!open || !target.equals(opened)) {
                 opens++;

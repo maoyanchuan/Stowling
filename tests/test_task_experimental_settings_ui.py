@@ -251,6 +251,8 @@ def console(request):
                     if item["id"] == task_id:
                         if "cachePolicy" in body:
                             item["cachePolicy"] = body["cachePolicy"]
+                        if "pickupCacheOpenHandReselectEnabled" in body:
+                            item["pickupCacheOpenHandReselectEnabled"] = body["pickupCacheOpenHandReselectEnabled"]
                         route.fulfill(json={"revision": state["revision"], "item": item})
                         return
             elif path == "/v1/tasks":
@@ -427,7 +429,7 @@ def test_retained_experimental_menus_and_removed_empty_menus(console):
     assert menu.evaluate("el => el.inert")
     expect(card_a.locator(".task-experiment-active")).to_be_visible()
 
-    # Pickup card retains packing only with template typography; merged open fallback is removed.
+    # Packing retains template typography and is independent of safe hand reselection.
     mode.check()
     card_pickup.locator(".pickup-task-expand").click()
     expect(page.locator("#auto-experiments-settings")).to_be_visible()
@@ -474,6 +476,56 @@ def test_retained_experimental_menus_and_removed_empty_menus(console):
     assert packing_metrics["activeColor"] == packing_metrics["mutedColor"]
     assert packing_metrics["activeSize"] == "12px"
     assert packing_metrics["activeWeight"] == "400"
+
+
+def test_pickup_cache_hand_reselection_is_saved_for_one_task(console):
+    page, state, writes, _, _, _, _, _, classify_id, pickup_id, _ = console
+    second_id = "66666666-6666-6666-6666-666666666667"
+    source = next(item for item in state["autoClassify"] if item["id"] == pickup_id)
+    state["autoClassify"].append({**source, "id": second_id, "name": "掉落物拾取 B",
+                                  "collectionTaskRef": f"task:{second_id}",
+                                  "interruptionTaskRef": f"task:{second_id}"})
+    page.goto("http://stowling.test/tasks.html")
+    first = page.locator(f'#auto-task-list article[data-task-id="{pickup_id}"]')
+    second = page.locator(f'#auto-task-list article[data-task-id="{second_id}"]')
+    classification = page.locator(f'#auto-task-list article[data-task-id="{classify_id}"]')
+    mode = page.locator("#task-debug-mode")
+    menu = page.locator("#auto-experiments-toggle")
+    toggle = page.locator("#auto-cache-hand-reselect")
+    first.locator(".pickup-task-expand").click()
+    expect(toggle).to_be_hidden()
+    mode.check()
+    menu.click()
+    expect(toggle).not_to_be_checked()
+    assert_experiment_row_matches_template(
+        page, "#auto-experiments-toggle", "#auto-experiments-title",
+        "label:has(#auto-cache-hand-reselect)", "#auto-cache-hand-reselect",
+        first.locator(".task-experiment-active"),
+    )
+    toggle.focus()
+    page.keyboard.press("Space")
+    expect(toggle).to_be_checked()
+    expect(page.locator("#auto-task-message")).to_contain_text("已自动保存")
+    assert any(method == "PUT" and path == f"/v1/auto-classify-tasks/{pickup_id}"
+               and body.get("pickupCacheOpenHandReselectEnabled") is True
+               and body["cachePolicy"]["enabled"] is False for method, path, body in writes)
+    mode.uncheck()
+    expect(toggle).to_be_hidden()
+    assert toggle.evaluate("el => Boolean(el.closest('[inert]'))")
+    toggle.evaluate("el => el.focus()")
+    expect(toggle).not_to_be_focused()
+    expect(first.locator(".task-experiment-active")).to_contain_text("pickup-cache-open-hand-reselect")
+    expect(second.locator(".task-experiment-active")).to_be_hidden()
+    page.reload()
+    mode.check()
+    second.locator(".pickup-task-expand").click()
+    menu.click()
+    expect(toggle).not_to_be_checked()
+    classification.locator(".pickup-task-expand").click()
+    expect(menu).to_be_hidden()
+    first.locator(".pickup-task-expand").click()
+    menu.click()
+    expect(toggle).to_be_checked()
 
 
 def test_dashboard_omits_failure_cooldowns_and_keeps_anomalies(console):

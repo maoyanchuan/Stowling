@@ -72,7 +72,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
                         + "; requested=" + requested, 0, false);
         inFlight = true;
         return confirmDeposit(context.containerTransfers().startPickupCacheDeposit(
-                target, requested));
+                target, requested, context.workspace().pickupCacheOpenHandReselectEnabled()));
     }
 
     private TaskModuleResult collect() {

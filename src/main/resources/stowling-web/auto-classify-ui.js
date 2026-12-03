@@ -55,6 +55,7 @@
         cacheMode: document.querySelector("#auto-cache-mode"),
         cacheThreshold: document.querySelector("#auto-cache-threshold"),
         cacheEnabled: document.querySelector("#auto-cache-packing-enabled"),
+        cacheHandReselect: document.querySelector("#auto-cache-hand-reselect"),
         pickupHeader: document.querySelector("#auto-pickup-toggle"),
         pickupBody: document.querySelector("#auto-pickup-body"),
         packingHeader: document.querySelector("#auto-packing-toggle"),
@@ -262,6 +263,7 @@
         elements.cacheMode.value = draft.cachePolicy.mode;
         elements.cacheThreshold.value = draft.cachePolicy.thresholdPercent;
         elements.cacheEnabled.checked = draft.cachePolicy.enabled;
+        elements.cacheHandReselect.checked = draft.pickupCacheOpenHandReselectEnabled === true;
         populateSelect(elements.point, state.resources.coordinates, draft.coordinateId,
             "请选择坐标页面的检测点");
         Picker.group(elements.point, "coordinate");
@@ -323,7 +325,8 @@
             collectionEnabled: kind ? kind === "PICKUP" : elements.collectEnabled.checked,
             classificationEnabled: kind ? kind === "CLASSIFICATION"
                 : elements.classifyEnabled.checked,
-            ...(kind === "PICKUP" ? {followUpTaskRef: elements.followUp.value,
+            ...(kind === "PICKUP" ? {pickupCacheOpenHandReselectEnabled: elements.cacheHandReselect.checked,
+                followUpTaskRef: elements.followUp.value,
                 followUpEnabled: elements.followUpEnabled.checked,
                 followUpDelaySeconds: elements.followUpDelay.value} : {}),
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
@@ -503,6 +506,17 @@
         return icon;
     }
 
+    function activeExperimentLabels(task) {
+        const labels = [];
+        if (task.kind !== "CLASSIFICATION" && task.cachePolicy?.enabled) {
+            labels.push("打包缓存（cachePolicy.enabled）");
+        }
+        if (task.kind === "PICKUP" && task.pickupCacheOpenHandReselectEnabled) {
+            labels.push("缓存开箱前重选安全手持槽（pickup-cache-open-hand-reselect）");
+        }
+        return labels;
+    }
+
     /** @returns {void} */
     function updateControls() {
         const disabled = unavailable();
@@ -518,6 +532,9 @@
         const packing = elements.cacheEnabled.closest("section");
         packing.hidden = classification;
         packing.inert = classification;
+        const reselectRow = elements.cacheHandReselect.closest("label");
+        reselectRow.hidden = !pickup;
+        reselectRow.inert = !pickup;
         const overflowPackingRow = elements.overflowPacking.closest("label");
         overflowPackingRow.hidden = !classification;
         overflowPackingRow.inert = !classification;
@@ -593,12 +610,7 @@
             row.status.textContent = pending ? "正在切换任务状态"
                 : active ? classification ? "排队或运行中" : "监听中"
                     : selected && state.dirty ? "未保存修改" : "已保存";
-            const packingActive = !classification && (selected
-                ? elements.cacheEnabled.checked : Boolean(item.cachePolicy?.enabled));
-            const activeLabels = [];
-            if (packingActive) {
-                activeLabels.push("打包缓存（cachePolicy.enabled）");
-            }
+            const activeLabels = activeExperimentLabels(selected ? state.draft : item);
             row.experimentStatus.textContent = activeLabels.length
                 ? "已启用实验性设置：" + activeLabels.join("、") : "";
             row.experimentStatus.hidden = !activeLabels.length;
@@ -643,10 +655,7 @@
         }
         elements.followUpDelay.disabled = !elements.followUpEnabled.checked
             || !elements.followUp.value;
-        const activeExperiments = [];
-        if (!classification && elements.cacheEnabled.checked) {
-            activeExperiments.push("打包缓存（cachePolicy.enabled）");
-        }
+        const activeExperiments = activeExperimentLabels(state.draft);
         elements.experimentsSummary.textContent = activeExperiments.length
             ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";
         elements.experimentsHeader.title = activeExperiments.join("；");

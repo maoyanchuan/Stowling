@@ -52,6 +52,59 @@ import org.junit.jupiter.api.io.TempDir;
 
 class V2ControlServerTest {
     @Test
+    void pickupHandReselectRoundTripsPerInstanceAndDefaultsOffForOldFiles() throws Exception {
+        var file = directory.resolve("pickup-hand.json");
+        var store = new ConfigStore(file);
+        var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 0, 64, 0);
+        var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 1, 64, 0);
+        store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                List.of(point), List.of(), List.of(cache), List.of()));
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        String field = "pickupCacheOpenHandReselectEnabled";
+        String endpoint = "/v1/auto-classify-tasks";
+        var body = JsonParser.parseString("""
+                {"kind":"PICKUP","detection":{"coordinateRef":"coordinate:%s"},
+                 "cacheLocationRef":"region:%s","classificationAreas":[]}
+                """.formatted(point.id(), cache.id())).getAsJsonObject();
+        try (var fixture = new Fixture(service)) {
+            body.addProperty(field, "true");
+            assertEquals(400, fixture.send(endpoint, "POST", body.toString()).statusCode());
+            body.addProperty(field, true);
+            var first = fixture.send(endpoint, "POST", body.toString());
+            assertEquals(201, first.statusCode(), first.body());
+            var enabled = object(first).getAsJsonObject("item");
+            assertTrue(enabled.get(field).getAsBoolean());
+            String path = endpoint + "/" + enabled.get("id").getAsString();
+
+            body.remove(field);
+            var second = fixture.send(endpoint, "POST", body.toString());
+            assertEquals(201, second.statusCode(), second.body());
+            assertFalse(object(second).getAsJsonObject("item").get(field).getAsBoolean());
+            var disk = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+            disk.getAsJsonArray("autoClassifyTasks").get(1).getAsJsonObject().remove(field);
+            Files.writeString(file, disk.toString());
+            var listed = object(fixture.send(endpoint, "GET", null));
+            var items = listed.getAsJsonArray("items");
+            assertEquals(2, items.size());
+            for (var entry : items) {
+                var item = entry.getAsJsonObject();
+                assertEquals(enabled.get("id").equals(item.get("id")), item.get(field).getAsBoolean());
+            }
+            body.add("revision", listed.get("revision"));
+            var retained = fixture.send(path, "PUT", body.toString());
+            assertEquals(200, retained.statusCode(), retained.body());
+            assertTrue(object(retained).getAsJsonObject("item").get(field).getAsBoolean());
+            body.add("revision", object(retained).get("revision"));
+            body.addProperty(field, false);
+            var disabled = fixture.send(path, "PUT", body.toString());
+            assertEquals(200, disabled.statusCode(), disabled.body());
+            assertFalse(object(disabled).getAsJsonObject("item").get(field).getAsBoolean());
+            assertTrue(new ConfigStore(file).read().config().autoClassifyTasks().stream()
+                    .noneMatch(task -> task.pickupCacheOpenHandReselectEnabled()));
+        }
+    }
+
+    @Test
     void autoTaskApiRejectsRetiredPickupOpenFieldAndOmitsItFromResponses() throws Exception {
         var file = directory.resolve("pickup-open-api.json");
         var store = new ConfigStore(file);

@@ -37,6 +37,11 @@ public interface ContainerTransferPort {
         return startCollectedCacheDeposit(target, items);
     }
 
+    default ContainerTransferResult startPickupCacheDeposit(ContainerTarget target,
+            Map<String, Integer> items, boolean reselectOpenHand) {
+        return startPickupCacheDeposit(target, items);
+    }
+
     default void finishPickupCacheDeposit() {
         cancelDeposit();
     }

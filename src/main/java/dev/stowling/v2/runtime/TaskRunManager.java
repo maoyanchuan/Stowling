@@ -1183,6 +1183,9 @@ public final class TaskRunManager {
     ) {
         Objects.requireNonNull(task, "task");
         run.workspace.setPickupCacheDeposits(pickupCacheDeposits(run.prepared, task));
+        run.workspace.setPickupCacheOpenHandReselectEnabled(run.prepared.savedPickupFlow
+                && task.id().equals(run.prepared.taskSettings.id())
+                && run.prepared.taskSettings.pickupCacheOpenHandReselectEnabled());
         return new TaskFlowExecutor(
                 task.steps(),
                 run.context,

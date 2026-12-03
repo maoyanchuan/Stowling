@@ -11,6 +11,9 @@ import net.minecraft.world.item.ItemStack;
 final class MinecraftContainerOpenHand {
     private final HandAccess access;
     private final boolean reusePrepared;
+    private final boolean reselectOnUnsafe;
+    private boolean reselected;
+    private int borrowedHotbar = -1;
     private int original = -1;
     private int swapped = -1;
     private int settling;
@@ -25,6 +28,11 @@ final class MinecraftContainerOpenHand {
     }
 
     MinecraftContainerOpenHand(HandAccess access, boolean reusePrepared) {
+        this(access, reusePrepared, false);
+    }
+
+    MinecraftContainerOpenHand(HandAccess access, boolean reusePrepared, boolean reselectOnUnsafe) {
+        this.reselectOnUnsafe = reselectOnUnsafe;
         this.access = access;
         this.reusePrepared = reusePrepared;
     }
@@ -38,11 +46,17 @@ final class MinecraftContainerOpenHand {
     Preparation prepare(boolean allowFullInventoryOpenFallback) {
         if (original >= 0) {
             if (!(reusePrepared && prepared) && ++settling < 4) return Preparation.SWITCHING;
-            if (!access.selectedSafe()) {
+            if (access.selectedSafe()) {
+                prepared = true;
+                return Preparation.READY;
+            }
+            if (!reselectOnUnsafe || reselected) {
                 throw new IllegalStateException("安全手持槽位尚未同步，已停止打开容器");
             }
-            prepared = true;
-            return Preparation.READY;
+            reselected = true;
+            restore();
+            settling = 0;
+            prepared = false;
         }
         original = access.selected();
         int chosen = ContainerOpenHandPlan.select(original, access.safeSlots());
@@ -54,6 +68,7 @@ final class MinecraftContainerOpenHand {
             throw new IllegalStateException("打开容器需要一个空背包槽位或镐，避免误放任务物品");
         }
         if (chosen == original) {
+            if (reselected) return Preparation.SWITCHING;
             prepared = true;
             return Preparation.READY;
         }
@@ -66,6 +81,7 @@ final class MinecraftContainerOpenHand {
                         .findFirst().orElseThrow();
                 access.select(target);
             }
+            if (reselectOnUnsafe) borrowedHotbar = access.selected();
             access.swap(chosen);
             swapped = chosen;
         }
@@ -74,10 +90,14 @@ final class MinecraftContainerOpenHand {
 
     void restore() {
         if (original < 0 || !access.available()) return;
-        if (swapped >= 0) access.swap(swapped);
+        if (swapped >= 0) {
+            if (borrowedHotbar >= 0) access.select(borrowedHotbar);
+            access.swap(swapped);
+        }
         access.select(original);
         original = -1;
         swapped = -1;
+        borrowedHotbar = -1;
         if (reusePrepared) {
             settling = 0;
             prepared = false;
@@ -102,7 +122,7 @@ final class MinecraftContainerOpenHand {
         void swap(int inventoryIndex);
     }
 
-    private record ClientHand(Minecraft minecraft,
+    record ClientHand(Minecraft minecraft,
             net.minecraft.client.player.LocalPlayer owner) implements HandAccess {
         @Override
         public boolean available() {

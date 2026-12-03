@@ -173,6 +173,15 @@
         void Settings.reveal(body, expanded);
     }
 
+    const canView = () => (typeof S.canViewTask === "function"
+        ? S.canViewTask("refresh_cache") : true);
+    const canRun = () => (typeof S.canRunTask === "function"
+        ? S.canRunTask("refresh_cache") : true);
+    const canEdit = () => (typeof S.canEditTask === "function"
+        ? S.canEditTask("refresh_cache") : true);
+    const isAdmin = () => (typeof S.canManageRuntime === "function"
+        ? S.canManageRuntime() : true);
+
     /** @returns {void} */
     function controls() {
         const layout = selection.some(value => value.startsWith("category-zone:"));
@@ -206,8 +215,18 @@
             .map((input) => input.labels[0].textContent.trim());
         kindSelection.textContent = enabledKinds.join("、") || "未选择容器";
         const disabled = !ready || busy || !S.isConnected();
-        add.disabled = disabled;
-        fieldset.disabled = disabled;
+        const editAllowed = canEdit();
+        const runAllowed = canRun();
+        const admin = isAdmin();
+        const selectedTaskId = current?.task?.id;
+        const selectedRunning = Boolean(selectedTaskId)
+            && (enabledSchedules.has(selectedTaskId) || runStates.has(selectedTaskId));
+        const editingRunning = !admin && selectedRunning;
+        add.hidden = !editAllowed;
+        add.disabled = disabled || !editAllowed;
+        fieldset.disabled = disabled || !editAllowed || editingRunning;
+        remove.hidden = !selectedTaskId || !editAllowed;
+        remove.disabled = disabled || !editAllowed || editingRunning;
         const isDraft = current?.task === null;
         draftCard.hidden = !isDraft;
         draftToggle.disabled = disabled;
@@ -229,12 +248,16 @@
             const blocked = (invalid || category && !enabled || refs.length > 1 && !multi)
                 && !state.checked;
             const pending = pendingSwitch?.id === taskId;
+            const stopBlocked = state.checked && !admin;
             button.disabled = disabled;
             toggle.checked = pending ? pendingSwitch.enabled : state.checked;
             toggle.disabled = disabled || pending || dirty || blocked
-                || (state.stopping && !state.checked);
+                || (state.stopping && !state.checked)
+                || (!state.checked && !runAllowed) || stopBlocked;
             toggle.setAttribute("aria-busy", String(pending));
-            toggle.title = blocked ? invalid ? "请选择有效选区"
+            toggle.title = stopBlocked ? "仅管理员可停止正在运行的任务"
+                : !state.checked && !runAllowed ? "当前账号仅有查看权限"
+                : blocked ? invalid ? "请选择有效选区"
                 : category && !enabled ? "请先开启分类区仅刷新储存容器"
                     : "请在实验性设置中开启多选区按选择顺序刷新"
                 : dirty ? "修改保存后可切换任务"
@@ -479,6 +502,17 @@
 
     /** @returns {Promise<void>} */
     async function load() {
+        if (!canView()) {
+            tasks = [];
+            ready = true;
+            list.hidden = true;
+            draftCard.hidden = true;
+            add.hidden = true;
+            renderRows();
+            controls();
+            return;
+        }
+        list.hidden = false;
         if (busy || loading || saving || switching || !S.isConnected()) return;
         loading = true;
         if (!ready) {

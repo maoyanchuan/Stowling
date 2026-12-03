@@ -44,6 +44,7 @@ import dev.stowling.v2.model.TaskInterruptionMode;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStepKind;
 import dev.stowling.v2.model.TaskTriggerType;
+import dev.stowling.v2.runtime.TaskRunManager;
 import dev.stowling.v2.runtime.TaskRunNotFoundException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -78,6 +79,13 @@ public final class V2ControlServer implements AutoCloseable {
 
     private final InetSocketAddress address;
     private final V2ControlService service;
+    private final TaskRunManager taskRuns;
+    private final WebAuthStore auth;
+    private final WebAuthHttp authHttp;
+    private static final Map<String, String> AUTH_FILES = Map.of(
+            "/login.html", "text/html; charset=utf-8", "/accounts.html", "text/html; charset=utf-8",
+            "/login.js", "application/javascript; charset=utf-8", "/accounts.js", "application/javascript; charset=utf-8",
+            "/auth.css", "text/css; charset=utf-8");
     private final List<Issue> configurationIssues;
     private final UUID staticResourceSession = UUID.randomUUID();
     private final Map<String, StaticContent> staticContent;
@@ -85,16 +93,21 @@ public final class V2ControlServer implements AutoCloseable {
     private ExecutorService executor;
 
     public V2ControlServer(InetSocketAddress address, V2ControlService service) {
-        this(address, Objects.requireNonNull(service, "service"), List.of());
+        this(address, Objects.requireNonNull(service, "service"), List.of(), WebAuthStore.disabled(), null);
     }
 
     private V2ControlServer(
             InetSocketAddress address,
             V2ControlService service,
-            List<Issue> configurationIssues
+            List<Issue> configurationIssues,
+            WebAuthStore auth,
+            TaskRunManager taskRuns
     ) {
         this.address = Objects.requireNonNull(address, "address");
         this.service = service;
+        this.taskRuns = taskRuns;
+        this.auth = Objects.requireNonNull(auth);
+        this.authHttp = new WebAuthHttp(auth);
         this.configurationIssues = List.copyOf(configurationIssues);
         this.staticContent = loadStaticContent();
     }
@@ -103,11 +116,21 @@ public final class V2ControlServer implements AutoCloseable {
         return new V2ControlServer(loopback(port), service);
     }
 
+    public static V2ControlServer loopback(V2ControlService service, int port, WebAuthStore auth,
+            TaskRunManager taskRuns) {
+        return new V2ControlServer(loopback(port), Objects.requireNonNull(service), List.of(), auth,
+                Objects.requireNonNull(taskRuns));
+    }
+
     public static V2ControlServer recovery(List<Issue> issues, int port) {
+        return recovery(issues, port, WebAuthStore.disabled());
+    }
+
+    public static V2ControlServer recovery(List<Issue> issues, int port, WebAuthStore auth) {
         if (issues.isEmpty()) {
             throw new IllegalArgumentException("recovery requires configuration issues");
         }
-        return new V2ControlServer(loopback(port), null, issues);
+        return new V2ControlServer(loopback(port), null, issues, auth, null);
     }
 
     public synchronized void start() throws IOException {
@@ -160,7 +183,17 @@ public final class V2ControlServer implements AutoCloseable {
         try {
             applySecurityHeaders(exchange);
             String path = exchange.getRequestURI().getRawPath();
+            String method = exchange.getRequestMethod();
+            String token = auth.enabled ? WebAuthHttp.token(exchange) : null;
+            var user = auth.enabled ? auth.user(token) : null;
+            if (!authHttp.gate(exchange, path, method, user)) return;
+            WebAccess access = accessFor(user);
+            if (access != null && !access.pageAllowed(path)) throw WebAccess.forbidden();
             StaticContent content = staticContent.get(path);
+            if (AUTH_FILES.containsKey(path)) {
+                content = read("stowling-web" + path, AUTH_FILES.get(path), false);
+                if (content == null) throw new RequestFailure(404, "not_found", "Static resource not installed");
+            }
             if (content != null) {
                 serveStatic(exchange, content);
                 return;
@@ -171,22 +204,41 @@ public final class V2ControlServer implements AutoCloseable {
                 throw new RequestFailure(400, "invalid_request", "Invalid request target");
             }
             if (configurationIssues.isEmpty() && "/v1/schematic-materials".equals(path)) {
+                if (access != null) access.authorize(method, path);
                 previewSchematic(exchange);
                 return;
             }
             String body = readBody(exchange.getRequestBody(), path.equals("/v1/category-zones")
                     || path.startsWith("/v1/category-zones/") ? 2 * 1024 * 1024 : MAX_REQUEST_BYTES);
-            String method = exchange.getRequestMethod();
-            if (configurationIssues.isEmpty()) {
-                dispatch(exchange, path, method, body);
-            } else if ("/v1/status".equals(path)) {
+            if (authHttp.handles(path)) {
+                authHttp.handle(exchange, path, method, body, token);
+                return;
+            }
+            if (auth.enabled && !method.equals("GET") && !method.equals("HEAD")) {
+                // The session or grants can change while the client is uploading the request.
+                user = auth.user(token);
+                if (user == null) {
+                    authHttp.requireLogin(exchange);
+                    return;
+                }
+                access = accessFor(user);
+            }
+            if (access != null) access.authorize(method, path);
+            if ("/v1/status".equals(path)) {
                 requireMethod(method, "GET");
                 requireEmpty(body);
-                sendJson(exchange, 200, Map.of(
-                        "state", "CONFIG_INVALID",
-                        "observedAt", Instant.now(),
-                        "configurationIssues", configurationIssues
-                ));
+                JsonObject status;
+                if (configurationIssues.isEmpty()) {
+                    status = V2Json.gson().toJsonTree(service.status()).getAsJsonObject();
+                } else {
+                    status = V2Json.gson().toJsonTree(Map.of("state", "CONFIG_INVALID", "observedAt", Instant.now(),
+                            "configurationIssues", access == null ? configurationIssues : List.of())).getAsJsonObject();
+                    if (access != null) status.addProperty("configurationNotice", "配置需要管理员修复，请联系管理员");
+                }
+                if (auth.enabled) status.add("auth", V2Json.gson().toJsonTree(Map.of("enabled", true, "user", user)));
+                sendJson(exchange, 200, status);
+            } else if (configurationIssues.isEmpty()) {
+                dispatch(exchange, path, method, body, access);
             } else {
                 sendError(exchange, 503, "configuration_invalid",
                         "请修正配置文件并重启 Minecraft");
@@ -240,11 +292,16 @@ public final class V2ControlServer implements AutoCloseable {
         }
     }
 
+    private WebAccess accessFor(WebAuthStore.User user) {
+        return user != null && !user.admin() ? new WebAccess(user.permissions(), service, taskRuns) : null;
+    }
+
     private void dispatch(
             HttpExchange exchange,
             String path,
             String method,
-            String body
+            String body,
+            WebAccess access
     ) throws IOException {
         if (path.startsWith(INVENTORY_ICON_PATH)) {
             requireMethod(method, "GET");
@@ -265,12 +322,6 @@ public final class V2ControlServer implements AutoCloseable {
             } else {
                 throw methodNotAllowed("GET, PUT");
             }
-            return;
-        }
-        if ("/v1/status".equals(path)) {
-            requireMethod(method, "GET");
-            requireEmpty(body);
-            sendJson(exchange, 200, service.status());
             return;
         }
         if ("/v1/warehouse-inventory".equals(path)) {
@@ -431,132 +482,26 @@ public final class V2ControlServer implements AutoCloseable {
             }
             return;
         }
-        if ("/v1/tasks".equals(path)) {
-            if ("GET".equals(method)) {
-                requireEmpty(body);
-                sendJson(exchange, 200, service.tasks());
-            } else if ("POST".equals(method)) {
-                JsonObject json = object(body);
-                requireFieldsAny(
-                        json,
-                        Set.of(
-                                "name",
-                                "priority",
-                                "repeatWhenIdle",
-                                "steps",
-                                "interruptionMode",
-                                "interruptionTaskRef",
-                                "defaultInterruptionFlow",
-                                "requeueAfterInterruption",
-                                "folderId",
-                                "cleanupPolicy",
-                                "schedule"
-                        ),
-                        Set.of("steps")
-                );
-                sendJson(exchange, 201, service.createTask(taskRequest(json)));
+        if (path.matches("/v1/(tasks|auto-classify-tasks|auto-eat-tasks)(/.*)?")) {
+            TaskReply reply;
+            if (access == null) {
+                reply = taskRoute(path, method, body, access);
             } else {
-                throw methodNotAllowed("GET, POST");
+                synchronized (service) {
+                    if (method.equals("PUT") || method.equals("DELETE")) {
+                        // A game tick can enqueue this task between the running check and the edit.
+                        synchronized (taskRuns) {
+                            reply = authorizedTaskRoute(path, method, body, access);
+                        }
+                    } else {
+                        reply = authorizedTaskRoute(path, method, body, access);
+                    }
+                    if (reply.value instanceof dev.stowling.v2.control.TaskListResponse list) {
+                        reply = new TaskReply(reply.status, access.visible(list));
+                    }
+                }
             }
-            return;
-        }
-        if ("/v1/auto-eat-tasks".equals(path)) {
-            if ("GET".equals(method)) {
-                requireEmpty(body);
-                sendJson(exchange, 200, service.autoEatTasks());
-            } else if ("POST".equals(method)) {
-                JsonObject json = object(body);
-                sendJson(exchange, 201, service.saveAutoEatTask(null, string(json, "revision"),
-                        autoEatSettings(json)));
-            } else {
-                throw methodNotAllowed("GET, POST");
-            }
-            return;
-        }
-        if (path.startsWith("/v1/auto-eat-tasks/")) {
-            String suffix = path.substring("/v1/auto-eat-tasks/".length());
-            if (suffix.endsWith("/start") || suffix.endsWith("/stop")) {
-                requireMethod(method, "POST");
-                UUID id = uuid(suffix.substring(0, suffix.lastIndexOf('/')));
-                sendJson(exchange, 200, service.setAutoEatListening(
-                        id, revision(body), suffix.endsWith("/start")));
-                return;
-            }
-            UUID id = uuid(suffix);
-            if ("PUT".equals(method)) {
-                JsonObject json = object(body);
-                sendJson(exchange, 200, service.saveAutoEatTask(id, string(json, "revision"),
-                        autoEatSettings(json)));
-            } else if ("DELETE".equals(method)) {
-                sendJson(exchange, 200, service.deleteAutoEatTask(id, revision(body)));
-            } else {
-                throw methodNotAllowed("PUT, DELETE");
-            }
-            return;
-        }
-        if ("/v1/auto-classify-tasks".equals(path)) {
-            if ("GET".equals(method)) {
-                requireEmpty(body);
-                sendJson(exchange, 200, service.autoClassifyTasks());
-            } else if ("POST".equals(method)) {
-                JsonObject json = object(body);
-                json.remove("standingSubregionsEnabled");
-                requireFieldsAny(
-                        json,
-                        autoClassifyFields(false),
-                        autoClassifyRequiredFields(false)
-                );
-                sendJson(
-                        exchange,
-                        201,
-                        service.createAutoClassifyTask(
-                                autoClassifyRequest(json)
-                        )
-                );
-            } else {
-                throw methodNotAllowed("GET, POST");
-            }
-            return;
-        }
-        if (path.startsWith("/v1/auto-classify-tasks/")) {
-            String suffix = path.substring(
-                    "/v1/auto-classify-tasks/".length()
-            );
-            if (suffix.endsWith("/start") || suffix.endsWith("/stop")) {
-                requireMethod(method, "POST");
-                boolean start = suffix.endsWith("/start");
-                String idPart = suffix.substring(
-                        0,
-                        suffix.length() - (start ? 6 : 5)
-                );
-                UUID id = uuid(idPart);
-                RevisionRequest revision = revision(body);
-                sendJson(exchange, 200, start
-                        ? service.startAutoClassifyTask(id, revision)
-                        : service.stopAutoClassifyTask(id, revision));
-                return;
-            }
-            UUID id = uuid(suffix);
-            if ("PUT".equals(method)) {
-                JsonObject json = object(body);
-                json.remove("standingSubregionsEnabled");
-                requireFieldsAny(
-                        json,
-                        autoClassifyFields(true),
-                        autoClassifyRequiredFields(true)
-                );
-                sendJson(exchange, 200, service.updateAutoClassifyTask(
-                        id,
-                        autoClassifyUpdateRequest(json)
-                ));
-            } else if ("DELETE".equals(method)) {
-                sendJson(exchange, 200, service.deleteAutoClassifyTask(
-                        id,
-                        revision(body)
-                ));
-            } else {
-                throw methodNotAllowed("PUT, DELETE");
-            }
+            sendJson(exchange, reply.status, reply.value);
             return;
         }
         if ("/v1/regions".equals(path)) {
@@ -748,72 +693,14 @@ public final class V2ControlServer implements AutoCloseable {
             }
             return;
         }
-        if (path.startsWith("/v1/tasks/")) {
-            String suffix = path.substring("/v1/tasks/".length());
-            if (suffix.endsWith("/start") || suffix.endsWith("/stop")) {
-                requireMethod(method, "POST");
-                UUID id = uuid(suffix.substring(0, suffix.lastIndexOf('/')));
-                sendJson(exchange, 200, service.setRefreshTaskRunning(
-                        id, revision(body), suffix.endsWith("/start")));
-                return;
-            }
-            if (suffix.endsWith("/runs")) {
-                requireMethod(method, "POST");
-                UUID id = uuid(suffix.substring(0, suffix.length() - 5));
-                JsonObject json = body.isBlank()
-                        ? new JsonObject()
-                        : object(body);
-                requireFieldsAny(json, Set.of("priority"), Set.of());
-                sendJson(exchange, 202, service.runTask(
-                        id,
-                        optionalPriority(json, "priority")
-                ));
-                return;
-            }
-            UUID id = uuid(suffix);
-            if ("GET".equals(method)) {
-                requireEmpty(body);
-                sendJson(exchange, 200, service.task(id));
-            } else if ("PUT".equals(method)) {
-                JsonObject json = object(body);
-                requireFieldsAny(
-                        json,
-                        Set.of(
-                                "revision",
-                                "name",
-                                "priority",
-                                "repeatWhenIdle",
-                                "steps",
-                                "interruptionMode",
-                                "interruptionTaskRef",
-                                "defaultInterruptionFlow",
-                                "requeueAfterInterruption",
-                                "folderId",
-                                "cleanupPolicy",
-                                "schedule"
-                        ),
-                        Set.of("revision", "steps")
-                );
-                sendJson(exchange, 200, service.updateTask(id,
-                        new TaskUpdateRequest(
-                                string(json, "revision"),
-                                optionalString(json, "name"),
-                                optionalPriority(json, "priority"),
-                                optionalBoolean(json, "repeatWhenIdle"),
-                                steps(json),
-                                optionalInterruptionMode(json),
-                                optionalString(json, "interruptionTaskRef"),
-                                optionalBoolean(json, "defaultInterruptionFlow"),
-                                optionalBoolean(json, "requeueAfterInterruption"),
-                                optionalUuid(json, "folderId"),
-                                cleanupPolicy(json),
-                                taskSchedule(json)
-                        )));
-            } else if ("DELETE".equals(method)) {
-                sendJson(exchange, 200, service.deleteTask(id, revision(body)));
-            } else {
-                throw methodNotAllowed("GET, PUT, DELETE");
-            }
+        if (auth.enabled && method.equals("GET") && path.matches("/v1/task-runs/[^/]+")) {
+            requireEmpty(body);
+            UUID id = pathUuid(path, "/v1/task-runs/");
+            var list = service.taskRuns();
+            var run = java.util.stream.Stream.concat(list.runs().stream(), list.queue().stream())
+                    .filter(item -> item.runId().equals(id)).findFirst()
+                    .orElseThrow(() -> new V2NotFoundException("运行记录不存在"));
+            sendJson(exchange, 200, run);
             return;
         }
         if (path.startsWith("/v1/task-runs/") && path.endsWith("/cancel")) {
@@ -921,6 +808,201 @@ public final class V2ControlServer implements AutoCloseable {
                 throw methodNotAllowed("PUT, DELETE");
             }
             return;
+        }
+        throw new RequestFailure(404, "not_found", "Route not found");
+    }
+
+    private TaskReply authorizedTaskRoute(String path, String method, String body, WebAccess access) {
+        access.authorizeTask(method, path);
+        return taskRoute(path, method, body, access);
+    }
+
+    private record TaskReply(int status, Object value) {}
+
+    private TaskReply taskRoute(String path, String method, String body, WebAccess access) {
+        if ("/v1/tasks".equals(path)) {
+            if ("GET".equals(method)) {
+                requireEmpty(body);
+                return new TaskReply(200, service.tasks());
+            } else if ("POST".equals(method)) {
+                JsonObject json = object(body);
+                requireFieldsAny(
+                        json,
+                        Set.of(
+                                "name",
+                                "priority",
+                                "repeatWhenIdle",
+                                "steps",
+                                "interruptionMode",
+                                "interruptionTaskRef",
+                                "defaultInterruptionFlow",
+                                "requeueAfterInterruption",
+                                "folderId",
+                                "cleanupPolicy",
+                                "schedule"
+                        ),
+                        Set.of("steps")
+                );
+                var request = taskRequest(json);
+                if (access != null) access.authorizeDefinition(request.steps(), request.interruptionTaskRef());
+                return new TaskReply(201, service.createTask(request));
+            } else {
+                throw methodNotAllowed("GET, POST");
+            }
+        }
+        if ("/v1/auto-eat-tasks".equals(path)) {
+            if ("GET".equals(method)) {
+                requireEmpty(body);
+                return new TaskReply(200, service.autoEatTasks());
+            } else if ("POST".equals(method)) {
+                JsonObject json = object(body);
+                return new TaskReply(201, service.saveAutoEatTask(null, string(json, "revision"),
+                        autoEatSettings(json)));
+            } else {
+                throw methodNotAllowed("GET, POST");
+            }
+        }
+        if (path.startsWith("/v1/auto-eat-tasks/")) {
+            String suffix = path.substring("/v1/auto-eat-tasks/".length());
+            if (suffix.endsWith("/start") || suffix.endsWith("/stop")) {
+                requireMethod(method, "POST");
+                UUID id = uuid(suffix.substring(0, suffix.lastIndexOf('/')));
+                return new TaskReply(200, service.setAutoEatListening(
+                        id, revision(body), suffix.endsWith("/start")));
+            }
+            UUID id = uuid(suffix);
+            if ("PUT".equals(method)) {
+                JsonObject json = object(body);
+                return new TaskReply(200, service.saveAutoEatTask(id, string(json, "revision"),
+                        autoEatSettings(json)));
+            } else if ("DELETE".equals(method)) {
+                return new TaskReply(200, service.deleteAutoEatTask(id, revision(body)));
+            } else {
+                throw methodNotAllowed("PUT, DELETE");
+            }
+        }
+        if ("/v1/auto-classify-tasks".equals(path)) {
+            if ("GET".equals(method)) {
+                requireEmpty(body);
+                return new TaskReply(200, service.autoClassifyTasks());
+            } else if ("POST".equals(method)) {
+                JsonObject json = object(body);
+                json.remove("standingSubregionsEnabled");
+                requireFieldsAny(
+                        json,
+                        autoClassifyFields(false),
+                        autoClassifyRequiredFields(false)
+                );
+                var request = autoClassifyRequest(json);
+                if (access != null) access.authorizeReference(request.followUpTaskRef());
+                return new TaskReply(201, service.createAutoClassifyTask(request));
+            } else {
+                throw methodNotAllowed("GET, POST");
+            }
+        }
+        if (path.startsWith("/v1/auto-classify-tasks/")) {
+            String suffix = path.substring(
+                    "/v1/auto-classify-tasks/".length()
+            );
+            if (suffix.endsWith("/start") || suffix.endsWith("/stop")) {
+                requireMethod(method, "POST");
+                boolean start = suffix.endsWith("/start");
+                String idPart = suffix.substring(
+                        0,
+                        suffix.length() - (start ? 6 : 5)
+                );
+                UUID id = uuid(idPart);
+                RevisionRequest revision = revision(body);
+                return new TaskReply(200, start
+                        ? service.startAutoClassifyTask(id, revision)
+                        : service.stopAutoClassifyTask(id, revision));
+            }
+            UUID id = uuid(suffix);
+            if ("PUT".equals(method)) {
+                JsonObject json = object(body);
+                json.remove("standingSubregionsEnabled");
+                requireFieldsAny(
+                        json,
+                        autoClassifyFields(true),
+                        autoClassifyRequiredFields(true)
+                );
+                var request = autoClassifyUpdateRequest(json);
+                if (access != null) access.authorizeReference(request.followUpTaskRef());
+                return new TaskReply(200, service.updateAutoClassifyTask(id, request));
+            } else if ("DELETE".equals(method)) {
+                return new TaskReply(200, service.deleteAutoClassifyTask(
+                        id,
+                        revision(body)
+                ));
+            } else {
+                throw methodNotAllowed("PUT, DELETE");
+            }
+        }
+        if (path.startsWith("/v1/tasks/")) {
+            String suffix = path.substring("/v1/tasks/".length());
+            if (suffix.endsWith("/start") || suffix.endsWith("/stop")) {
+                requireMethod(method, "POST");
+                UUID id = uuid(suffix.substring(0, suffix.lastIndexOf('/')));
+                return new TaskReply(200, service.setRefreshTaskRunning(
+                        id, revision(body), suffix.endsWith("/start")));
+            }
+            if (suffix.endsWith("/runs")) {
+                requireMethod(method, "POST");
+                UUID id = uuid(suffix.substring(0, suffix.length() - 5));
+                JsonObject json = body.isBlank()
+                        ? new JsonObject()
+                        : object(body);
+                requireFieldsAny(json, Set.of("priority"), Set.of());
+                return new TaskReply(202, service.runTask(
+                        id,
+                        optionalPriority(json, "priority")
+                ));
+            }
+            UUID id = uuid(suffix);
+            if ("GET".equals(method)) {
+                requireEmpty(body);
+                return new TaskReply(200, service.task(id));
+            } else if ("PUT".equals(method)) {
+                JsonObject json = object(body);
+                requireFieldsAny(
+                        json,
+                        Set.of(
+                                "revision",
+                                "name",
+                                "priority",
+                                "repeatWhenIdle",
+                                "steps",
+                                "interruptionMode",
+                                "interruptionTaskRef",
+                                "defaultInterruptionFlow",
+                                "requeueAfterInterruption",
+                                "folderId",
+                                "cleanupPolicy",
+                                "schedule"
+                        ),
+                        Set.of("revision", "steps")
+                );
+                var request = new TaskUpdateRequest(
+                        string(json, "revision"),
+                        optionalString(json, "name"),
+                        optionalPriority(json, "priority"),
+                        optionalBoolean(json, "repeatWhenIdle"),
+                        steps(json),
+                        optionalInterruptionMode(json),
+                        optionalString(json, "interruptionTaskRef"),
+                        optionalBoolean(json, "defaultInterruptionFlow"),
+                        optionalBoolean(json, "requeueAfterInterruption"),
+                        optionalUuid(json, "folderId"),
+                        cleanupPolicy(json),
+                        taskSchedule(json)
+                );
+                if (access != null) access.authorizeDefinition(request.steps(), request.interruptionTaskRef());
+                return new TaskReply(200, service.updateTask(id, request));
+            } else if ("DELETE".equals(method)) {
+                return new TaskReply(200, service.deleteTask(id, revision(body)));
+            } else {
+                throw methodNotAllowed("GET, PUT, DELETE");
+            }
         }
         throw new RequestFailure(404, "not_found", "Route not found");
     }
@@ -1468,7 +1550,7 @@ public final class V2ControlServer implements AutoCloseable {
         return List.copyOf(result);
     }
 
-    private static List<TaskStepRequest> steps(JsonObject json) {
+    static List<TaskStepRequest> steps(JsonObject json) {
         return taskStepList(json, "steps");
     }
 
@@ -1566,7 +1648,7 @@ public final class V2ControlServer implements AutoCloseable {
         return new RevisionRequest(string(json, "revision"));
     }
 
-    private static JsonObject object(String body) {
+    static JsonObject object(String body) {
         try {
             validateStrictJson(body);
             JsonElement value = JsonParser.parseString(body);
@@ -1621,18 +1703,18 @@ public final class V2ControlServer implements AutoCloseable {
         reader.endArray();
     }
 
-    private static JsonObject object(JsonElement value, String name) {
+    static JsonObject object(JsonElement value, String name) {
         if (value == null || !value.isJsonObject()) {
             throw invalid(name + " must be an object");
         }
         return value.getAsJsonObject();
     }
 
-    private static JsonObject jsonObject(JsonElement value, String name) {
+    static JsonObject jsonObject(JsonElement value, String name) {
         return object(value, name);
     }
 
-    private static JsonArray array(JsonObject json, String key) {
+    static JsonArray array(JsonObject json, String key) {
         JsonElement value = json.get(key);
         if (value == null || !value.isJsonArray()) {
             throw invalid(key + " must be an array");
@@ -1663,7 +1745,7 @@ public final class V2ControlServer implements AutoCloseable {
         return List.copyOf(result);
     }
 
-    private static String string(JsonObject json, String key) {
+    static String string(JsonObject json, String key) {
         String value = optionalString(json, key);
         if (value == null || value.isBlank()) {
             throw invalid(key + " must not be blank");
@@ -1671,7 +1753,7 @@ public final class V2ControlServer implements AutoCloseable {
         return value;
     }
 
-    private static String optionalString(JsonObject json, String key) {
+    static String optionalString(JsonObject json, String key) {
         JsonElement value = json.get(key);
         if (value == null || value.isJsonNull()) {
             return null;
@@ -1711,7 +1793,7 @@ public final class V2ControlServer implements AutoCloseable {
         return value == null ? null : uuid(value);
     }
 
-    private static boolean requiredBoolean(JsonObject json, String key) {
+    static boolean requiredBoolean(JsonObject json, String key) {
         if (!json.has(key) || json.get(key).isJsonNull()) throw invalid(key + " is required");
         return optionalBoolean(json, key);
     }
@@ -1755,11 +1837,11 @@ public final class V2ControlServer implements AutoCloseable {
         }
     }
 
-    private static void requireFields(JsonObject json, Set<String> required) {
+    static void requireFields(JsonObject json, Set<String> required) {
         requireFieldsAny(json, required, required);
     }
 
-    private static void requireFieldsAny(
+    static void requireFieldsAny(
             JsonObject json,
             Set<String> allowed,
             Set<String> required
@@ -1803,7 +1885,7 @@ public final class V2ControlServer implements AutoCloseable {
         return uuid(value);
     }
 
-    private static UUID uuid(String value) {
+    static UUID uuid(String value) {
         try {
             UUID id = UUID.fromString(value);
             if (!id.toString().equals(value.toLowerCase(Locale.ROOT))) {
@@ -1815,13 +1897,13 @@ public final class V2ControlServer implements AutoCloseable {
         }
     }
 
-    private static void requireEmpty(String body) {
+    static void requireEmpty(String body) {
         if (!body.isBlank()) {
             throw invalid("request body must be empty");
         }
     }
 
-    private static void requireMethod(String actual, String expected) {
+    static void requireMethod(String actual, String expected) {
         if (!expected.equals(actual)) {
             throw methodNotAllowed(expected);
         }
@@ -1836,7 +1918,7 @@ public final class V2ControlServer implements AutoCloseable {
         );
     }
 
-    private static RequestFailure invalid(String message) {
+    static RequestFailure invalid(String message) {
         return new RequestFailure(400, "invalid_request", message);
     }
 
@@ -1976,7 +2058,7 @@ public final class V2ControlServer implements AutoCloseable {
         )));
     }
 
-    private static void sendJson(HttpExchange exchange, int status, Object value)
+    static void sendJson(HttpExchange exchange, int status, Object value)
             throws IOException {
         byte[] bytes = V2Json.gson().toJson(value)
                 .getBytes(StandardCharsets.UTF_8);
@@ -2137,9 +2219,14 @@ public final class V2ControlServer implements AutoCloseable {
     }
 
     private StaticContent read(String name, String type) {
+        return read(name, type, true);
+    }
+
+    private StaticContent read(String name, String type, boolean required) {
         try (InputStream input = V2ControlServer.class.getClassLoader()
                 .getResourceAsStream(name)) {
             if (input == null) {
+                if (!required) return null;
                 throw new IllegalStateException("missing static resource: " + name);
             }
             byte[] bytes = input.readAllBytes();
@@ -2159,12 +2246,12 @@ public final class V2ControlServer implements AutoCloseable {
     private record ErrorBody(String code, String message, List<String> taskNames) {
     }
 
-    private static final class RequestFailure extends RuntimeException {
+    static final class RequestFailure extends RuntimeException {
         private final int status;
         private final String code;
         private final String allow;
 
-        private RequestFailure(int status, String code, String message) {
+        RequestFailure(int status, String code, String message) {
             this(status, code, message, null);
         }
 

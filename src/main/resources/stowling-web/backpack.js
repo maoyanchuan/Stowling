@@ -143,9 +143,15 @@
 
     /** @returns {void} */
     function refreshState() {
-        const disabled = saving || !snapshot?.available || snapshot.busy || selectedIndex < 0;
+        const canEdit = typeof S.canEditPage === "function" ? S.canEditPage("backpack") : true;
+        const disabled = !canEdit || saving || !snapshot?.available || snapshot.busy || selectedIndex < 0;
         lock.disabled = disabled || snapshot?.lockedSlots.includes(selectedIndex);
         unlock.disabled = disabled || !snapshot?.lockedSlots.includes(selectedIndex);
+        if (!canEdit) {
+            status.textContent = !snapshot?.available ? "等待游戏中的完整背包数据"
+                : `仅查看权限 · 已锁定 ${snapshot.lockedSlots.length} 格（含空格）`;
+            return;
+        }
         status.textContent = !snapshot?.available ? "等待游戏中的完整背包数据"
             : snapshot.busy ? "任务正在运行，可查看栏位；安全停止后可修改锁定"
                 : `空闲 · 已锁定 ${snapshot.lockedSlots.length} 格（含空格）`;

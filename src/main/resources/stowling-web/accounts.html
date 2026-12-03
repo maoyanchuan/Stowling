@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="green">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script src="/theme.js" blocking="render"></script>
+    <title>账号管理 · Stowling</title>
+    <link rel="icon" type="image/png" href="/icon.png">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/workbench.css">
+    <link rel="stylesheet" href="/auth.css">
+    <script src="/common.js" defer></script>
+    <script src="/accounts.js" defer></script>
+</head>
+<body data-page="accounts">
+    <header class="topbar">
+        <div class="brand">
+            <img class="brand-mark" src="/icon.png" width="36" height="36" alt="">
+            <div>
+                <h1>Stowling 控制台</h1>
+                <p>账号管理 · 远程访问与模块权限控制</p>
+            </div>
+        </div>
+        <div class="connection-state">
+            <span id="connection-dot" class="status-dot offline" aria-hidden="true"></span>
+            <span id="connection-label">未连接</span>
+        </div>
+    </header>
+
+    <main>
+        <div id="connection-shell" class="connection-shell connected">
+            <p class="route-loading" role="status">正在载入控制台…</p>
+        </div>
+
+        <div id="workspace" class="workspace page-workspace" aria-hidden="false">
+            <nav id="app-nav" class="workspace-nav" aria-label="页面导航">
+                <a class="workspace-nav-link" href="/index.html" data-page="dashboard">状态概览</a>
+                <a class="workspace-nav-link" href="/coordinates.html" data-page="coordinates">坐标</a>
+                <a class="workspace-nav-link" href="/tasks.html" data-page="tasks">任务管理</a>
+                <a class="workspace-nav-link" href="/backpack.html" data-page="backpack">背包管理</a>
+                <a class="workspace-nav-link" href="/storage.html" data-page="storage">库存管理</a>
+                <a class="workspace-nav-link active" href="/accounts.html" data-page="accounts" aria-current="page">账号管理</a>
+            </nav>
+
+            <div class="accounts-layout">
+                <section class="panel accounts-list-panel" aria-labelledby="accounts-list-title">
+                    <div class="accounts-list-header">
+                        <h2 id="accounts-list-title">已创建账号</h2>
+                        <button id="new-account-button" class="primary" type="button">新建账号</button>
+                    </div>
+                    <p id="accounts-list-summary" class="muted compact-help">正在读取账号列表…</p>
+                    <ul id="accounts-list" class="account-list" aria-label="账号列表"></ul>
+                </section>
+
+                <section class="panel accounts-editor-panel" aria-labelledby="account-editor-title">
+                    <div class="accounts-editor-header">
+                        <div>
+                            <h2 id="account-editor-title">新建账号</h2>
+                            <p id="account-editor-subtitle" class="muted compact-help">
+                                权限修改保存后立即生效，无需重启游戏；停用、改密或踢下线会立刻失效当前登录。
+                            </p>
+                        </div>
+                    </div>
+
+                    <div id="credential-copy-box" class="credential-copy-box" hidden>
+                        <span id="credential-copy-text"></span>
+                        <button id="credential-copy-button" class="secondary" type="button">复制发给朋友</button>
+                    </div>
+
+                    <form id="account-form" class="accounts-form">
+                        <div class="accounts-basic-grid">
+                            <div class="auth-field">
+                                <label for="account-username">用户名</label>
+                                <input id="account-username" name="username" type="text"
+                                       required minlength="1" maxlength="32"
+                                       placeholder="例如 friend1">
+                                <p class="auth-field-help">1～32 位字母、数字、点、下划线或连字符，创建后不可修改。</p>
+                            </div>
+
+                            <div class="auth-field">
+                                <label for="account-note">备注（可选）</label>
+                                <input id="account-note" name="note" type="text"
+                                       maxlength="64" placeholder="例如 小明（仅查库存与收集材料）">
+                                <p class="auth-field-help">仅管理员可见，方便分辨账号归属。</p>
+                            </div>
+                        </div>
+
+                        <div class="auth-field">
+                            <label for="account-password" id="account-password-label">初始密码</label>
+                            <div class="accounts-password-row">
+                                <input id="account-password" name="password" type="text"
+                                       autocomplete="off" maxlength="128"
+                                       placeholder="至少 6 位字符">
+                                <button id="generate-password-button" class="secondary" type="button">随机生成</button>
+                            </div>
+                            <p id="account-password-help" class="auth-field-help">
+                                至少 6 位字符。保存后会以加盐哈希存储，不再显示明文。
+                            </p>
+                        </div>
+
+                        <div class="accounts-toggle-grid">
+                            <label class="accounts-toggle-card" for="account-enabled">
+                                <span class="accounts-toggle-copy">
+                                    <strong>账号已启用</strong>
+                                    <small>关闭后该账号无法登录，已登录会话会立即下线。</small>
+                                </span>
+                                <input id="account-enabled" class="accounts-checkbox" type="checkbox" checked>
+                            </label>
+
+                            <label class="accounts-toggle-card" for="account-admin">
+                                <span class="accounts-toggle-copy">
+                                    <strong>管理员权限</strong>
+                                    <small>拥有全部模块控制权、日志导出清理、任务强停和账号管理。</small>
+                                </span>
+                                <input id="account-admin" class="accounts-checkbox" type="checkbox">
+                            </label>
+                        </div>
+
+                        <div id="admin-full-access-note" class="accounts-admin-note" hidden>
+                            管理员账号自动拥有全部页面模块、任务模块（含未来新增模块）及日志管理权限，无需逐项勾选。
+                        </div>
+
+                        <div id="permissions-editor">
+                            <div class="accounts-presets">
+                                <span class="accounts-presets-label">快捷模板：</span>
+                                <button type="button" class="secondary" data-preset="storage-only">仅查库存</button>
+                                <button type="button" class="secondary" data-preset="viewer">状态与库存只读</button>
+                                <button type="button" class="secondary" data-preset="task-runner">全部任务可运行</button>
+                                <button type="button" class="ghost" data-preset="clear">清空权限</button>
+                            </div>
+
+                            <section class="perm-section" aria-labelledby="perm-pages-title">
+                                <div class="perm-section-head">
+                                    <h3 id="perm-pages-title">页面模块权限</h3>
+                                    <p>控制该账号可以进入哪些控制台页面以及是否允许修改页面配置。</p>
+                                </div>
+                                <div id="perm-pages-list" class="perm-table"></div>
+                            </section>
+
+                            <section class="perm-section" aria-labelledby="perm-tasks-title">
+                                <div class="perm-section-head">
+                                    <h3 id="perm-tasks-title">任务模块权限</h3>
+                                    <p>
+                                        按任务模块类型独立开放；后续新增任务模块会自动出现在此处且默认关闭。
+                                        拥有任一任务模块权限即可查看运行队列和任务进度，并启动授权任务（高优先级允许打断）；
+                                        终止/修改运行中任务及清理、导出日志始终仅限管理员。
+                                    </p>
+                                </div>
+                                <div id="perm-tasks-list" class="perm-table"></div>
+                            </section>
+                        </div>
+
+                        <p id="account-form-message" class="auth-message" role="status" aria-live="polite"></p>
+
+                        <div class="accounts-actions">
+                            <div class="accounts-actions-primary">
+                                <button id="save-account-button" class="primary" type="submit">保存账号</button>
+                                <button id="cancel-edit-button" class="secondary" type="button">重置</button>
+                            </div>
+                            <div id="existing-account-actions" class="accounts-actions-danger" hidden>
+                                <button id="revoke-sessions-button" class="secondary" type="button">强制下线</button>
+                                <button id="delete-account-button" class="ghost danger-action" type="button">删除账号</button>
+                            </div>
+                        </div>
+                    </form>
+                </section>
+            </div>
+        </div>
+    </main>
+
+    <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

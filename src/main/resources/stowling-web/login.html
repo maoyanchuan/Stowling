@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="green">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script src="/theme.js" blocking="render"></script>
+    <title>登录 · Stowling</title>
+    <link rel="icon" type="image/png" href="/icon.png">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/workbench.css">
+    <link rel="stylesheet" href="/auth.css">
+    <script src="/login.js" defer></script>
+</head>
+<body data-page="login">
+    <header class="topbar">
+        <div class="brand">
+            <img class="brand-mark" src="/icon.png" width="36" height="36" alt="">
+            <div>
+                <h1>Stowling 控制台</h1>
+                <p>远程访问认证</p>
+            </div>
+        </div>
+        <div class="header-controls">
+            <button id="theme-toggle" class="secondary compact theme-toggle" type="button">主题：浅绿</button>
+        </div>
+    </header>
+
+    <main id="main-content" class="auth-main">
+        <section class="auth-card" aria-labelledby="auth-title">
+            <p id="auth-eyebrow" class="auth-card-eyebrow">访问控制已启用</p>
+            <h2 id="auth-title">正在检查登录状态…</h2>
+            <p id="auth-description" class="auth-card-desc">请稍候，正在连接 Stowling 控制台。</p>
+
+            <form id="auth-form" class="auth-form" hidden>
+                <div class="auth-field">
+                    <label for="auth-username">用户名</label>
+                    <input id="auth-username" name="username" type="text"
+                           autocomplete="username" required minlength="1" maxlength="32"
+                           placeholder="请输入用户名">
+                    <p id="auth-username-help" class="auth-field-help" hidden>
+                        1～32 位字母、数字、点、下划线或连字符。
+                    </p>
+                </div>
+
+                <div class="auth-field">
+                    <label for="auth-password">密码</label>
+                    <input id="auth-password" name="password" type="password"
+                           autocomplete="current-password" required minlength="6" maxlength="128"
+                           placeholder="请输入密码">
+                    <p id="auth-password-help" class="auth-field-help" hidden>
+                        至少 6 位字符，将以加盐哈希保存在本地配置中。
+                    </p>
+                </div>
+
+                <div id="auth-confirm-group" class="auth-field" hidden>
+                    <label for="auth-password-confirm">确认密码</label>
+                    <input id="auth-password-confirm" name="confirmPassword" type="password"
+                           autocomplete="new-password" minlength="6" maxlength="128"
+                           placeholder="请再次输入密码">
+                </div>
+
+                <p id="auth-message" class="auth-message" role="alert" aria-live="polite"></p>
+
+                <button id="auth-submit" class="primary auth-submit" type="submit">登录</button>
+            </form>
+
+            <p id="auth-footer-note" class="auth-footer-note" hidden>
+                如需关闭访问控制或重置管理员，请在游戏配置目录编辑 <code>stowling-web-auth.json</code> 后重启游戏。
+            </p>
+        </section>
+    </main>
+</body>
+</html>

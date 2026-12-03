@@ -2376,7 +2376,37 @@
             nodes.kindPicker.inert = false;
             nodes.add.disabled = nodes.addFolder.disabled = false;
             document.querySelector(".coordinate-editor").setAttribute("aria-busy", "false");
+            applyCoordinatePermissions();
         }
+    }
+
+    function applyCoordinatePermissions() {
+        const readOnly = typeof S.authEnabled === "function" && S.authEnabled()
+            && typeof S.canEditPage === "function" && !S.canEditPage("coordinates");
+        const existingBanner = document.querySelector("#coordinate-readonly-banner");
+        if (!readOnly) {
+            existingBanner?.remove();
+            return;
+        }
+        if (!existingBanner) {
+            const shell = document.querySelector(".coordinate-shell");
+            if (shell) {
+                const banner = S.element(
+                    "p",
+                    "auth-readonly-banner",
+                    "当前账号仅有坐标查看权限，不可新增、修改、删除或发起扫描。"
+                );
+                banner.id = "coordinate-readonly-banner";
+                shell.before(banner);
+            }
+        }
+        nodes.add.hidden = true;
+        nodes.addFolder.hidden = true;
+        nodes.add.disabled = true;
+        nodes.addFolder.disabled = true;
+        nodes.kindPicker.inert = true;
+        nodes.folderForm.inert = true;
+        nodes.form.inert = true;
     }
 
     /** @param {Coordinate} moved @returns {Promise<void>} */

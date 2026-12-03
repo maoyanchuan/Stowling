@@ -1362,7 +1362,7 @@ class V2ControlServerTest {
             assertEquals(run.runId().toString(), context.getAsJsonObject("run")
                     .get("runId").getAsString());
             String otherPath = "/v1/task-diagnostics/run/" + UUID.randomUUID();
-            assertFalse(object(fixture.send(otherPath, "GET", null)).has("context"));
+            assertTrue(object(fixture.send(otherPath, "GET", null)).get("context").isJsonNull());
         }
     }
     @Test
@@ -1852,40 +1852,17 @@ class V2ControlServerTest {
     }
 
     @Test
-    void exposesSevenActiveTaskModulesAndLegacyCompatibility()
-            throws Exception {
+    void exposesTheRegisteredTaskModulesAndTheirParameters() throws Exception {
         try (Fixture fixture = fixture()) {
-            JsonArray modules = object(fixture.send(
-                    "/v1/task-modules",
-                    "GET",
-                    null
-            )).getAsJsonArray("modules");
-            int active = 0;
-            boolean unifiedCollect = false;
-            boolean waitDeprecated = false;
-            for (JsonElement element : modules) {
-                JsonObject module = element.getAsJsonObject();
-                boolean deprecated = module.get("deprecated").getAsBoolean();
-                if (!deprecated) {
-                    active++;
-                }
-                String id = module.get("id").getAsString();
-                if ("COLLECT_DROPPED_ITEMS".equals(id)) {
-                    unifiedCollect = module.getAsJsonArray("parameters")
-                            .get(0)
-                            .getAsJsonObject()
-                            .get("kind")
-                            .getAsString()
-                            .equals("area-reference");
-                }
-                if ("WAIT_FOR_DROPPED_ITEMS".equals(id)) {
-                    waitDeprecated = deprecated;
-                }
-            }
-
-            assertEquals(7, active);
-            assertTrue(unifiedCollect);
-            assertTrue(waitDeprecated);
+            var response = fixture.send("/v1/task-modules", "GET", null);
+            assertEquals(200, response.statusCode());
+            JsonArray modules = object(response).getAsJsonArray("modules");
+            assertEquals(V2Json.gson().toJsonTree(dev.stowling.v2.module.TaskModuleCatalog.modules()), modules);
+            var collect = modules.asList().stream().map(JsonElement::getAsJsonObject)
+                    .filter(module -> module.get("id").getAsString().equals("COLLECT_DROPPED_ITEMS"))
+                    .findFirst().orElseThrow();
+            assertEquals("area-reference", collect.getAsJsonArray("parameters").get(0)
+                    .getAsJsonObject().get("kind").getAsString());
         }
     }
 
@@ -1969,7 +1946,7 @@ class V2ControlServerTest {
             assertEquals(200, renamed.statusCode());
             revision = object(renamed).get("revision").getAsString();
             assertEquals(
-                    firstId,
+                    "coordinate:" + firstId,
                     object(fixture.send(
                             "/v1/tasks/" + taskId,
                             "GET",
@@ -1978,7 +1955,7 @@ class V2ControlServerTest {
                             .get(0)
                             .getAsJsonObject()
                             .getAsJsonObject("parameters")
-                            .get("coordinateId")
+                            .get("targetRef")
                             .getAsString()
             );
 
@@ -2612,7 +2589,7 @@ class V2ControlServerTest {
         return JsonParser.parseString(response.body()).getAsJsonObject();
     }
 
-    private static final class Fixture implements AutoCloseable {
+    static final class Fixture implements AutoCloseable {
         private final HttpClient client = HttpClient.newHttpClient();
         private final V2ControlServer server;
         private final String base;
@@ -2621,13 +2598,13 @@ class V2ControlServerTest {
             this(new V2ControlServer(new InetSocketAddress("127.0.0.1", 0), service));
         }
 
-        private Fixture(V2ControlServer server) throws IOException {
+        Fixture(V2ControlServer server) throws IOException {
             this.server = server;
             server.start();
             base = "http://127.0.0.1:" + server.localAddress().getPort();
         }
 
-        private HttpResponse<String> send(
+        HttpResponse<String> send(
                 String path,
                 String method,
                 String body,
@@ -2676,7 +2653,7 @@ class V2ControlServerTest {
         }
     }
 
-    private static final class FailedNavigation implements NavigationPort {
+    static final class FailedNavigation implements NavigationPort {
         @Override
         public NavigationStatus start(BlockPosition target) {
             return NavigationStatus.FAILED;

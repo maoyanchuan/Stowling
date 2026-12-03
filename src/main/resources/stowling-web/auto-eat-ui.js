@@ -64,12 +64,25 @@
         void Settings.reveal(body, expanded);
     }
 
+    const canView = () => (typeof S.canViewTask === "function" ? S.canViewTask("auto_eat") : true);
+    const canRun = () => (typeof S.canRunTask === "function" ? S.canRunTask("auto_eat") : true);
+    const canEdit = () => (typeof S.canEditTask === "function" ? S.canEditTask("auto_eat") : true);
+    const isAdmin = () => (typeof S.canManageRuntime === "function" ? S.canManageRuntime() : true);
+
     /** @returns {void} */
     function updateControls() {
         const disabled = unavailable();
+        const editAllowed = canEdit();
+        const runAllowed = canRun();
+        const admin = isAdmin();
         const isDraft = editor?.id === null;
-        newTask.disabled = disabled;
-        fields.disabled = disabled;
+        const selectedRow = editor?.id ? rows.get(editor.id) : null;
+        const editingRunning = !admin && Boolean(selectedRow?.enabled);
+        newTask.hidden = !editAllowed;
+        newTask.disabled = disabled || !editAllowed;
+        fields.disabled = disabled || !editAllowed || editingRunning;
+        remove.hidden = editor?.id === null || !editAllowed;
+        remove.disabled = disabled || !editAllowed || editingRunning;
         draftToggle.disabled = disabled;
         draft.hidden = !isDraft;
         disclose(draftToggle, draftBody, isDraft && editor.expanded);
@@ -78,11 +91,15 @@
         for (const [id, row] of rows) {
             const selected = editor?.id === id;
             const pending = pendingSwitch?.id === id;
+            const stopBlocked = row.enabled && !admin;
             row.button.disabled = disabled;
-            row.listening.disabled = disabled || pending || (selected && editor.dirty);
+            row.listening.disabled = disabled || pending || (selected && editor.dirty)
+                || (!row.enabled && !runAllowed) || stopBlocked;
             row.listening.checked = pending ? pendingSwitch.enabled : row.enabled;
             row.listening.setAttribute("aria-busy", String(pending));
-            row.listening.title = selected && editor.dirty ? "修改保存后可切换监听"
+            row.listening.title = stopBlocked ? "仅管理员可停止正在运行的任务"
+                : !row.enabled && !runAllowed ? "当前账号仅有查看权限"
+                : selected && editor.dirty ? "修改保存后可切换监听"
                 : row.listening.checked ? "停止饱食度监听" : "开始饱食度监听";
             row.button.setAttribute("aria-label", selected && editor.expanded
                 ? `收起${row.name}设置` : `展开${row.name}设置`);
@@ -196,6 +213,18 @@
 
     /** @returns {Promise<void>} */
     async function load() {
+        if (!canView()) {
+            tasks = [];
+            ready = true;
+            list.hidden = true;
+            draft.hidden = true;
+            newTask.hidden = true;
+            status.hidden = true;
+            renderTasks();
+            updateControls();
+            return;
+        }
+        list.hidden = false;
         if (loading || busy || saving || switching || !S.isConnected()) return;
         loading = true;
         if (!ready) updateControls();

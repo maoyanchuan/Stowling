@@ -21,6 +21,7 @@ import dev.stowling.persistence.SqliteInventoryRepository;
 import dev.stowling.persistence.StoredInventorySnapshot;
 import dev.stowling.persistence.StowlingDatabase;
 import dev.stowling.v2.api.V2ControlServer;
+import dev.stowling.v2.api.WebAuthStore;
 import dev.stowling.v2.cache.CategoryMarkerCacheStore;
 import dev.stowling.v2.category.CategoryRuleRegistry;
 import dev.stowling.v2.config.PlayerInventoryProtectionStore;
@@ -54,10 +55,11 @@ public final class StowlingRuntime implements AutoCloseable {
     public static StowlingRuntime start(Minecraft minecraft) throws IOException {
         Path configDirectory = FabricLoader.getInstance().getConfigDir();
         Files.createDirectories(configDirectory);
+        var auth = WebAuthStore.load(configDirectory);
         var configuration = StartupConfiguration.load(configDirectory);
         int port = Integer.getInteger("stowling.http.port", DEFAULT_CONTROL_PORT);
         if (!configuration.issues().isEmpty()) {
-            V2ControlServer server = V2ControlServer.recovery(configuration.issues(), port);
+            V2ControlServer server = V2ControlServer.recovery(configuration.issues(), port, auth);
             server.start();
             Stowling.LOGGER.warn("Stowling configuration requires repair. Open the console "
                     + "on loopback port {} for details.", port);
@@ -143,7 +145,7 @@ public final class StowlingRuntime implements AutoCloseable {
         ).withCategoryScanner(new dev.stowling.client.automation.MinecraftCategoryScan(
                 minecraft, scheduler)::read, versions);
 
-        V2ControlServer server = V2ControlServer.loopback(service, port);
+        V2ControlServer server = V2ControlServer.loopback(service, port, auth, taskRuns);
         var baritoneCleanup = new BaritoneClientCleanup(
                 BaritoneAPI.getProvider().getPrimaryBaritone());
         StowlingRuntime runtime = new StowlingRuntime(taskRuns, List.of(

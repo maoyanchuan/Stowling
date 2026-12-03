@@ -138,8 +138,30 @@
         elements.message.classList.toggle("error", error);
     }
 
+    const canView = () => (typeof Stowling.canViewTask === "function"
+        ? Stowling.canViewTask("auto_classify") : true);
+    const canRun = () => (typeof Stowling.canRunTask === "function"
+        ? Stowling.canRunTask("auto_classify") : true);
+    const canEdit = () => (typeof Stowling.canEditTask === "function"
+        ? Stowling.canEditTask("auto_classify") : true);
+    const isAdmin = () => (typeof Stowling.canManageRuntime === "function"
+        ? Stowling.canManageRuntime() : true);
+
     /** @returns {Promise<void>} */
     async function loadResources() {
+        if (!canView()) {
+            state.items = [];
+            state.ready = true;
+            elements.list.hidden = true;
+            elements.draft.hidden = true;
+            elements.newTask.hidden = true;
+            elements.newClassification.hidden = true;
+            elements.resourceMessage.hidden = true;
+            renderList();
+            updateControls();
+            return;
+        }
+        elements.list.hidden = false;
         if (state.loading || state.busy || state.saving || state.switching
                 || !Stowling.isConnected()) {
             return;
@@ -520,9 +542,20 @@
     /** @returns {void} */
     function updateControls() {
         const disabled = unavailable();
-        elements.fields.disabled = disabled;
-        elements.newTask.disabled = disabled;
-        elements.newClassification.disabled = disabled;
+        const editAllowed = canEdit();
+        const runAllowed = canRun();
+        const admin = isAdmin();
+        const selectedItem = state.draft.id
+            ? state.items.find((value) => value.id === state.draft.id) : null;
+        const selectedActive = Boolean(selectedItem) && (selectedItem.kind === "CLASSIFICATION"
+            ? state.classificationRuns.some(run => run.taskId === selectedItem.id)
+            : Boolean(selectedItem.enabled));
+        const editingRunning = !admin && selectedActive;
+        elements.fields.disabled = disabled || !editAllowed || editingRunning;
+        elements.newTask.hidden = !editAllowed;
+        elements.newClassification.hidden = !editAllowed;
+        elements.newTask.disabled = disabled || !editAllowed;
+        elements.newClassification.disabled = disabled || !editAllowed;
         const kind = state.draft.kind;
         const pickup = kind === "PICKUP";
         const classification = kind === "CLASSIFICATION";
@@ -585,7 +618,8 @@
         elements.draftToggle.setAttribute("aria-expanded", String(isNew && state.expanded));
         elements.draftToggle.setAttribute("aria-label",
             `${state.expanded ? "收起" : "展开"}${elements.draftTitle.textContent}设置`);
-        elements.remove.hidden = !state.draft.id;
+        elements.remove.hidden = !state.draft.id || !editAllowed;
+        elements.remove.disabled = disabled || !editAllowed || editingRunning;
         for (const [id, row] of rows) {
             const selected = state.draft.id === id;
             const expanded = selected && state.expanded;
@@ -594,17 +628,21 @@
             const classification = item.kind === "CLASSIFICATION";
             const active = classification ? state.classificationRuns.some(run => run.taskId === id)
                 : Boolean(item.enabled);
+            const stopBlocked = active && !admin;
             row.button.disabled = disabled;
             row.listening.checked = pending ? state.pendingSwitch.enabled : active;
-            row.listening.disabled = disabled || pending || (!active && selected && state.dirty);
+            row.listening.disabled = disabled || pending || (!active && selected && state.dirty)
+                || (!active && !runAllowed) || stopBlocked;
             row.listening.setAttribute("aria-busy", String(pending));
             row.button.setAttribute("aria-expanded", String(expanded));
             row.button.setAttribute("aria-label", `${expanded ? "收起" : "展开"}${item.name}设置`);
             if (row.listening) {
                 const action = row.listening.checked ? "关闭" : "开始";
                 row.listening.setAttribute("aria-label", `${action}任务：${item.name}`);
-                row.listening.title = !active && selected && state.dirty
-                    ? "修改保存后可开始任务" : `${action}任务`;
+                row.listening.title = stopBlocked ? "仅管理员可停止正在运行的任务"
+                    : !active && !runAllowed ? "当前账号仅有查看权限"
+                    : !active && selected && state.dirty
+                        ? "修改保存后可开始任务" : `${action}任务`;
             }
             void window.StowlingSettings.reveal(row.body, expanded);
             row.status.textContent = pending ? "正在切换任务状态"

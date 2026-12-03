@@ -129,8 +129,14 @@
             return;
         }
         const label = stateLabel(status?.state);
-        elements.summary.textContent =
-            `自动化${label}，已保存 ${coordinateCount} 个坐标和 ${taskCount} 个任务。`;
+        if (coordinateCount === null && taskCount === null) {
+            elements.summary.textContent = `自动化${label}。`;
+            return;
+        }
+        const parts = [];
+        if (coordinateCount !== null) parts.push(`${coordinateCount} 个坐标`);
+        if (taskCount !== null) parts.push(`${taskCount} 个任务`);
+        elements.summary.textContent = `自动化${label}，已保存 ${parts.join("和 ")}。`;
     }
 
     /**
@@ -150,23 +156,34 @@
         }
         try {
             const revision = feedRevision;
+            const optional = (path) => Stowling.request(path).catch((error) => {
+                if (error instanceof Stowling.ApiError && error.status === 403) {
+                    return null;
+                }
+                throw error;
+            });
             const [status, coordinates, tasks, runs, anomalies] = await Promise.all([
                 Stowling.request("/v1/status"),
-                Stowling.request("/v1/coordinates"),
-                Stowling.request("/v1/tasks"),
+                optional("/v1/coordinates"),
+                optional("/v1/tasks"),
                 Stowling.request("/v1/task-runs"),
                 Stowling.request("/v1/task-anomalies")
             ]);
-            const coordinateCount =
-                Array.isArray(coordinates?.coordinates)
+            const coordinateCount = coordinates === null
+                ? null
+                : Array.isArray(coordinates?.coordinates)
                     ? coordinates.coordinates.length
                     : 0;
-            const taskCount = Array.isArray(tasks?.tasks) ? tasks.tasks.length : 0;
+            const taskCount = tasks === null
+                ? null
+                : Array.isArray(tasks?.tasks)
+                    ? tasks.tasks.length
+                    : 0;
             elements.state.textContent = stateLabel(status?.state || "IDLE");
             elements.state.dataset.tone = stateTone(status?.state || "IDLE");
             elements.observed.textContent = Stowling.formatDate(status?.observedAt);
-            elements.coordinateCount.textContent = String(coordinateCount);
-            elements.taskCount.textContent = String(taskCount);
+            elements.coordinateCount.textContent = coordinateCount === null ? "--" : String(coordinateCount);
+            elements.taskCount.textContent = taskCount === null ? "--" : String(taskCount);
             renderSummary(status, coordinateCount, taskCount);
             if (revision === feedRevision) {
                 renderAnomalies(Array.isArray(anomalies?.items) ? anomalies.items : []);
@@ -205,11 +222,12 @@
         if (!elements.anomalies || !elements.anomalyCount) {
             return;
         }
+        const canClear = Stowling.isAdmin();
         elements.anomalies.replaceChildren();
         elements.anomalyCount.textContent = String(items.length);
         if (elements.clearAllAnomalies) {
-            elements.clearAllAnomalies.hidden = items.length === 0;
-            elements.clearAllAnomalies.disabled = items.length === 0;
+            elements.clearAllAnomalies.hidden = !canClear || items.length === 0;
+            elements.clearAllAnomalies.disabled = !canClear || items.length === 0;
         }
         if (items.length === 0) {
             elements.anomalies.append(emptyListState("当前没有任务异常记录。"));
@@ -236,18 +254,21 @@
                 String(item.reason || "未知异常")
             );
             const meta = Stowling.element("div", "anomaly-actions");
-            const clearButton = Stowling.element(
-                "button",
-                "text-link dashboard-clear-button",
-                "清除"
-            );
-            clearButton.type = "button";
-            clearButton.setAttribute(
-                "aria-label",
-                `清除异常：${String(item.taskName || "任务")}`
-            );
-            clearButton.addEventListener("click", () => void clearAnomaly(String(item.id || "")));
-            meta.append(timeElement(item.occurredAt), clearButton);
+            meta.append(timeElement(item.occurredAt));
+            if (canClear) {
+                const clearButton = Stowling.element(
+                    "button",
+                    "text-link dashboard-clear-button",
+                    "清除"
+                );
+                clearButton.type = "button";
+                clearButton.setAttribute(
+                    "aria-label",
+                    `清除异常：${String(item.taskName || "任务")}`
+                );
+                clearButton.addEventListener("click", () => void clearAnomaly(String(item.id || "")));
+                meta.append(clearButton);
+            }
             row.append(heading, reason, meta);
             elements.anomalies.append(row);
         }

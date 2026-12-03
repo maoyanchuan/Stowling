@@ -72,12 +72,28 @@
         void Settings.reveal(body, expanded);
     }
 
+    const canView = () => (typeof S.canViewTask === "function"
+        ? S.canViewTask("material_collection") : true);
+    const canRun = () => (typeof S.canRunTask === "function"
+        ? S.canRunTask("material_collection") : true);
+    const canEdit = () => (typeof S.canEditTask === "function"
+        ? S.canEditTask("material_collection") : true);
+    const isAdmin = () => (typeof S.canManageRuntime === "function"
+        ? S.canManageRuntime() : true);
+    let activeRunIds = new Set();
+
     /** @returns {void} */
     function controls() {
         const disabled = busy || (loading && !ready) || !S.isConnected();
-        add.disabled = disabled || !revision;
-        form.querySelector("fieldset").disabled = disabled;
-        remove.hidden = !current?.id;
+        const editAllowed = canEdit();
+        const runAllowed = canRun();
+        const admin = isAdmin();
+        const editingRunning = !admin && Boolean(current?.id) && activeRunIds.has(current.id);
+        add.hidden = !editAllowed;
+        add.disabled = disabled || !revision || !editAllowed;
+        form.querySelector("fieldset").disabled = disabled || !editAllowed || editingRunning;
+        remove.hidden = !current?.id || !editAllowed;
+        remove.disabled = disabled || !editAllowed || editingRunning;
         const isDraft = current?.id === null;
         draft.hidden = !isDraft;
         draftToggle.disabled = disabled;
@@ -85,7 +101,8 @@
         for (const [id, {button, body, state, run}] of taskRows) {
             const selected = current?.id === id;
             button.disabled = disabled;
-            run.disabled = disabled || (selected && current.dirty);
+            run.disabled = disabled || !runAllowed || (selected && current.dirty);
+            run.title = !runAllowed ? "当前账号仅有查看权限" : "加入队列";
             state.textContent = selected && current.dirty ? "未保存修改" : "已保存";
             disclose(button, body, selected && current.expanded);
         }
@@ -347,6 +364,17 @@
 
     /** @returns {Promise<void>} */
     async function load() {
+        if (!canView()) {
+            rows = [];
+            ready = true;
+            list.hidden = true;
+            draft.hidden = true;
+            add.hidden = true;
+            renderRows();
+            controls();
+            return;
+        }
+        list.hidden = false;
         if (busy || loading || saving || !S.isConnected()) return;
         loading = true;
         if (!ready) controls();
@@ -591,6 +619,11 @@
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
         if (revision === detail.previousRevision) revision = detail.revision;
         if (current?.revision === detail.previousRevision) current.revision = detail.revision;
+    });
+    document.addEventListener("stowling:refresh-task-status", (event) => {
+        const pending = Array.isArray(event.detail?.pending) ? event.detail.pending : [];
+        activeRunIds = new Set(pending.map((run) => run.taskId).filter(Boolean));
+        controls();
     });
     S.onConnected(load);
 })();

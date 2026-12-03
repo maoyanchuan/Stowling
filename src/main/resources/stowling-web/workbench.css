@@ -2056,3 +2056,57 @@ body[data-page="dashboard"] .empty-state--row {
         grid-column: 1;
     }
 }
+
+.auth-user-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.auth-user-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 4px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--theme-surface, var(--panel-solid));
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.auth-user-role {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.auth-denied-panel {
+    max-width: 560px;
+    margin: 32px auto;
+    padding: 24px;
+    display: grid;
+    gap: 12px;
+}
+
+.auth-denied-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.auth-readonly-banner {
+    margin: 0 0 14px;
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--theme-subtle, transparent);
+    color: var(--muted);
+    font-size: 13px;
+}

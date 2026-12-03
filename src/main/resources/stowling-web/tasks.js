@@ -82,10 +82,41 @@
     const moveSave = Autosave.create(elements.moveForm, saveMoveTask,
         () => state.moveBusy || state.moveLoading || state.moveSaving);
 
+    const canManageRuntime = () => (typeof Stowling.canManageRuntime === "function"
+        ? Stowling.canManageRuntime() : true);
+    const canViewMove = () => (typeof Stowling.canViewTask === "function"
+        ? Stowling.canViewTask("move") : true);
+    const canRunMove = () => (typeof Stowling.canRunTask === "function"
+        ? Stowling.canRunTask("move") : true);
+    const canEditMove = () => (typeof Stowling.canEditTask === "function"
+        ? Stowling.canEditTask("move") : true);
+
+    function syncTaskSelectionPanelVisibility() {
+        const selectionPanel = document.querySelector(".task-selection-panel");
+        if (!selectionPanel || typeof Stowling.authEnabled !== "function" || !Stowling.authEnabled()) {
+            return;
+        }
+        const buttons = Array.from(selectionPanel.querySelectorAll(".move-task-option"));
+        const anyEditable = buttons.some((button) => !button.hidden);
+        selectionPanel.hidden = !anyEditable;
+    }
+
     /**
      * @returns {Promise<void>}
      */
     async function loadMoveResources() {
+        if (!canViewMove()) {
+            state.moveTasks = [];
+            state.moveResourcesReady = true;
+            elements.moveList.hidden = true;
+            elements.moveDraftCard.hidden = true;
+            elements.newMove.hidden = true;
+            elements.moveResourcesMessage.hidden = true;
+            renderMoveTaskList();
+            updateMoveControls();
+            return;
+        }
+        elements.moveList.hidden = false;
         if (state.moveBusy || state.moveLoading || state.moveSaving) {
             return;
         }
@@ -371,8 +402,14 @@
     function updateMoveControls() {
         const disabled = state.moveBusy || (state.moveLoading && !state.moveResourcesReady)
             || !state.moveResourcesReady || !Stowling.isConnected();
-        elements.moveFields.disabled = disabled;
-        elements.newMove.disabled = disabled;
+        const admin = canManageRuntime();
+        const moveRunAllowed = canRunMove();
+        const moveEditAllowed = canEditMove();
+        const editingRunning = !admin && Boolean(state.moveDraft.id)
+            && moveTaskRuns(state.moveDraft.id).length > 0;
+        elements.moveFields.disabled = disabled || !moveEditAllowed || editingRunning;
+        elements.newMove.hidden = !moveEditAllowed;
+        elements.newMove.disabled = disabled || !moveEditAllowed;
         elements.refreshMove.disabled = state.moveBusy || state.moveLoading
             || !Stowling.isConnected();
         elements.moveDraftToggle.disabled = disabled;
@@ -381,25 +418,31 @@
             const runs = moveTaskRuns(id);
             const pending = state.movePendingRuns.get(id);
             const running = runs.length > 0;
+            const stopBlocked = running && !admin;
             row.button.disabled = disabled;
             row.run.checked = pending ?? running;
             row.run.disabled = !Stowling.isConnected() || (state.moveLoading
                 && !state.moveResourcesReady) || !state.moveResourcesReady || pending !== undefined
-                || (!running && (state.moveBusy || unsaved));
+                || (!running && (state.moveBusy || unsaved || !moveRunAllowed))
+                || stopBlocked;
             row.run.setAttribute("aria-busy", String(pending !== undefined));
             row.run.setAttribute("aria-label", `${running ? "关闭" : "开始"}任务`);
-            row.run.title = unsaved && !running ? "修改保存后可开始任务"
+            row.run.title = stopBlocked ? "仅管理员可停止正在运行的任务"
+                : !running && !moveRunAllowed ? "当前账号仅有查看权限"
+                : unsaved && !running ? "修改保存后可开始任务"
                 : running ? "关闭任务" : "开始任务";
             row.status.textContent = pending !== undefined
                 ? (pending ? "正在开始任务" : "正在关闭任务")
                 : runs.length ? runStateLabel(runs[0].state) : "未运行";
             if (unsaved) row.status.textContent += " · 未保存修改";
         }
-        elements.moveCoordinate.disabled = state.moveDraft.source !== "saved"
+        elements.moveCoordinate.disabled = !moveEditAllowed || editingRunning
+            || state.moveDraft.source !== "saved"
             || state.coordinates.length === 0;
-        elements.removeMove.hidden = !state.moveDraft.id;
-        elements.removeMove.disabled = disabled;
+        elements.removeMove.hidden = !state.moveDraft.id || !moveEditAllowed;
+        elements.removeMove.disabled = disabled || !moveEditAllowed || editingRunning;
         syncMoveDisclosure();
+        syncTaskSelectionPanelVisibility();
     }
 
     /**
@@ -828,6 +871,11 @@
             "span", "muted compact-help", Stowling.formatDate(run.updatedAt)
         ));
         const actions = Stowling.element("div", "action-row");
+        if (!canManageRuntime()) {
+            footer.append(actions);
+            card.append(footer);
+            return card;
+        }
         if (run.state === "INTERRUPTION_FAILED") {
             const retry = Stowling.element("button", "primary compact", "重试收尾");
             retry.type = "button";
@@ -884,19 +932,21 @@
             card.append(heading, Stowling.element("span", "rail-state", status));
             card.append(Stowling.element("p", "rail-card-message", entry.message));
             const actions = Stowling.element("div", "rail-card-actions");
-            if (entry.run?.state === "INTERRUPTION_FAILED") {
-                actions.append(
-                    railAction("重试收尾", () => void retryInterruption(entry.run.runId)),
-                    railAction("尝试跳过", () => void skipInterruption(entry.run.runId))
-                );
-            } else if (entry.run) {
-                actions.append(railAction(
-                    entry.state === "QUEUED" ? "取消排队" : "取消任务",
-                    () => void cancelRun(entry.run.runId)
-                ));
-            }
-            if (entry.run && isActiveRun(entry.run)) {
-                actions.append(forceStopButton(entry.run.runId));
+            if (canManageRuntime()) {
+                if (entry.run?.state === "INTERRUPTION_FAILED") {
+                    actions.append(
+                        railAction("重试收尾", () => void retryInterruption(entry.run.runId)),
+                        railAction("尝试跳过", () => void skipInterruption(entry.run.runId))
+                    );
+                } else if (entry.run) {
+                    actions.append(railAction(
+                        entry.state === "QUEUED" ? "取消排队" : "取消任务",
+                        () => void cancelRun(entry.run.runId)
+                    ));
+                }
+                if (entry.run && isActiveRun(entry.run)) {
+                    actions.append(forceStopButton(entry.run.runId));
+                }
             }
             if (actions.childElementCount > 0) {
                 card.append(actions);
@@ -953,8 +1003,11 @@
      * @returns {void}
      */
     function appendMonitorLogs() {
-        elements.exportLogs.disabled = Monitor.exportRuns(state.runs).length === 0
-            && state.scans.length === 0;
+        const admin = canManageRuntime();
+        elements.exportLogs.hidden = !admin;
+        elements.clearLogs.hidden = !admin;
+        elements.exportLogs.disabled = !admin || (Monitor.exportRuns(state.runs).length === 0
+            && state.scans.length === 0);
         const added = taskLogs.ingest(state.runs, state.queue);
         const scansAdded = taskLogs.ingestScans({session: state.scanSession, scans: state.scans});
         const revision = `${state.scanSession}:${state.scans.map(scan => scan.id).join(",")}`;
@@ -969,13 +1022,16 @@
      * @returns {void}
      */
     function renderMonitorLogs() {
+        const admin = canManageRuntime();
         const { scrollTop, scrollHeight } = elements.logList;
         const previousCount = elements.logList.querySelectorAll(".rail-log-entry").length;
         const followLatest = previousCount === 0 || scrollTop <= 4;
         const entries = taskLogs.entries().reverse();
         elements.logList.replaceChildren();
         elements.logCount.textContent = String(entries.length);
-        elements.clearLogs.disabled = state.clearingLogs || entries.length === 0;
+        elements.exportLogs.hidden = !admin;
+        elements.clearLogs.hidden = !admin;
+        elements.clearLogs.disabled = !admin || state.clearingLogs || entries.length === 0;
         if (entries.length === 0) {
             elements.logList.append(Stowling.emptyState("暂无任务进度或扫描日志"));
             elements.logList.scrollTop = 0;
@@ -1004,7 +1060,7 @@
                 const progress = `${entry.completedSteps} / ${entry.totalSteps ?? "—"} 步`;
                 row.append(Stowling.element("span", "rail-log-time", progress));
             }
-            if (entry.kind === "scan") {
+            if (entry.kind === "scan" && admin) {
                 const button = Stowling.element("button", "ghost rail-scan-export", "导出扫描日志");
                 button.type = "button";
                 button.disabled = !state.scans.some(scan => scan.id === entry.scanId);
@@ -1210,21 +1266,25 @@
         state.autoTaskCount = Number(event.detail?.count || 0);
         state.autoDraftActive = event.detail?.draftActive === true;
         syncMoveDisclosure();
+        syncTaskSelectionPanelVisibility();
     });
     document.addEventListener("stowling:auto-eat-task-count", (event) => {
         state.autoEatTaskCount = Number(event.detail?.count || 0);
         state.autoEatDraftActive = event.detail?.draftActive === true;
         syncMoveDisclosure();
+        syncTaskSelectionPanelVisibility();
     });
     document.addEventListener("stowling:material-task-count", (event) => {
         state.materialTaskCount = event.detail.count;
         state.materialDraftActive = event.detail.draftActive;
         syncMoveDisclosure();
+        syncTaskSelectionPanelVisibility();
     });
     document.addEventListener("stowling:refresh-task-count", (event) => {
         state.refreshTaskCount = event.detail.count;
         state.refreshDraftActive = event.detail.draftActive;
         syncMoveDisclosure();
+        syncTaskSelectionPanelVisibility();
     });
     /** @param {Event} event @returns {void} */
     function handleRelatedTasksChanged(event) {

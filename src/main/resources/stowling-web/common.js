@@ -9,6 +9,11 @@
         { page: "backpack", href: "/backpack.html", label: "背包管理" },
         { page: "storage", href: "/storage.html", label: "库存管理" }
     ]);
+    const ADMIN_NAV_ITEM = Object.freeze({
+        page: "accounts",
+        href: "/accounts.html",
+        label: "账号管理"
+    });
     const connectedHandlers = new Set();
     const itemIcons = new Map();
 
@@ -16,6 +21,7 @@
     let connectBusy = false;
     let connectionFailed = false;
     let configurationUnavailable = false;
+    let authState = { enabled: false, user: null };
 
     class ApiError extends Error {
         /**
@@ -60,6 +66,10 @@
         const timeout = window.setTimeout(() => controller.abort(), 12000);
         const headers = new Headers(options.headers || {});
         headers.set("Accept", "application/json");
+        const method = String(options.method || "GET").toUpperCase();
+        if (method !== "GET" && method !== "HEAD") {
+            headers.set("X-Stowling-Client", "web");
+        }
         try {
             const response = await fetch(path, {
                 ...options,
@@ -81,6 +91,10 @@
             if (!response.ok) {
                 const code = String(payload?.error?.code || "");
                 const fallback = String(payload?.error?.message || statusMessage(response.status));
+                if (response.status === 401 && code === "auth_required"
+                        && window.location?.pathname !== "/login.html") {
+                    window.location.replace("/login.html");
+                }
                 throw new ApiError(
                     friendlyMessage(code, fallback),
                     response.status,
@@ -123,11 +137,13 @@
     function statusMessage(status) {
         const messages = new Map([
             [400, "请求未通过校验"],
-            [403, "当前请求没有访问权限"],
+            [401, "请先登录控制台"],
+            [403, "当前账号没有执行此操作的权限"],
             [404, "请求的资源不存在"],
             [405, "服务器不接受此操作"],
             [409, "配置或任务状态已发生变化"],
-            [413, "请求内容过大"]
+            [413, "请求内容过大"],
+            [429, "尝试次数过多，请稍后再试"]
         ]);
         return messages.get(status) || "Stowling 暂时无法完成该操作";
     }
@@ -142,9 +158,118 @@
             ["revision_conflict", "配置已被外部修改，请重新读取后再保存"],
             ["coordinate_in_use", "坐标仍被任务引用，暂不能删除"],
             ["task_run_busy", "已有任务正在运行，请完成或取消后再试"],
-            ["not_found", "请求的资源不存在"]
+            ["not_found", "请求的资源不存在"],
+            ["auth_required", "登录状态已失效，请重新登录"],
+            ["forbidden", "当前账号没有执行此操作的权限"],
+            ["running_task_protected", "普通账号不能修改或删除正在运行的任务"],
+            ["csrf_required", "请求校验未通过，请刷新页面后重试"],
+            ["rate_limited", "尝试次数过多，请稍后再试"],
+            ["username_exists", "该用户名已存在，请更换其他用户名"],
+            ["last_admin_protected", "至少需要保留一个已启用的管理员账号"],
+            ["account_disabled", "该账号已被停用"],
+            ["setup_completed", "管理员已完成初始化"]
         ]);
         return messages.get(code) || fallback;
+    }
+
+    function authEnabled() {
+        return authState.enabled === true;
+    }
+
+    function currentUser() {
+        return authState.user;
+    }
+
+    function isAdmin() {
+        return !authState.enabled || authState.user?.admin === true;
+    }
+
+    /** @param {string} pageId @returns {string} */
+    function pagePermission(pageId) {
+        if (!authState.enabled || isAdmin()) {
+            return "edit";
+        }
+        return String(authState.user?.permissions?.pages?.[pageId] || "none");
+    }
+
+    /** @param {string} moduleId @returns {string} */
+    function taskPermission(moduleId) {
+        if (!authState.enabled || isAdmin()) {
+            return "edit";
+        }
+        return String(authState.user?.permissions?.tasks?.[moduleId] || "none");
+    }
+
+    function hasAnyTaskPermission() {
+        if (!authState.enabled || isAdmin()) {
+            return true;
+        }
+        const tasks = authState.user?.permissions?.tasks || {};
+        return Object.values(tasks).some((level) => Boolean(level) && level !== "none");
+    }
+
+    /** @param {string} pageId @returns {boolean} */
+    function canViewPage(pageId) {
+        if (!authState.enabled) {
+            return pageId !== "accounts";
+        }
+        if (isAdmin()) {
+            return true;
+        }
+        if (pageId === "accounts") {
+            return false;
+        }
+        if (pageId === "tasks") {
+            return hasAnyTaskPermission();
+        }
+        if (pageId === "category-zones") {
+            return pagePermission("coordinates") !== "none";
+        }
+        return pagePermission(pageId) !== "none";
+    }
+
+    /** @param {string} pageId @returns {boolean} */
+    function canEditPage(pageId) {
+        if (!authState.enabled || isAdmin()) {
+            return true;
+        }
+        return pagePermission(pageId) === "edit";
+    }
+
+    /** @param {string} moduleId @returns {boolean} */
+    function canViewTask(moduleId) {
+        return taskPermission(moduleId) !== "none";
+    }
+
+    /** @param {string} moduleId @returns {boolean} */
+    function canRunTask(moduleId) {
+        const level = taskPermission(moduleId);
+        return level === "run" || level === "edit";
+    }
+
+    /** @param {string} moduleId @returns {boolean} */
+    function canEditTask(moduleId) {
+        return taskPermission(moduleId) === "edit";
+    }
+
+    function canManageRuntime() {
+        return isAdmin();
+    }
+
+    function visibleNavItems() {
+        if (!authState.enabled) {
+            return NAV_ITEMS;
+        }
+        const items = NAV_ITEMS.filter((item) => canViewPage(item.page));
+        if (isAdmin()) {
+            items.push(ADMIN_NAV_ITEM);
+        }
+        return items;
+    }
+
+    function firstAllowedHref() {
+        const first = visibleNavItems()[0];
+        return first ? first.href : "";
     }
 
     /**
@@ -222,13 +347,14 @@
             return;
         }
         const activePage = String(document.body.dataset.page || "");
+        const items = visibleNavItems();
         const existing = Array.from(nav.children || []);
-        const matches = existing.length === NAV_ITEMS.length
+        const matches = existing.length === items.length
             && existing.every((node, index) => node.tagName === "A"
-                && node.dataset?.page === NAV_ITEMS[index].page);
+                && node.dataset?.page === items[index].page);
         if (matches) {
             existing.forEach((link, index) => {
-                const active = navigationItemActive(NAV_ITEMS[index], activePage);
+                const active = navigationItemActive(items[index], activePage);
                 link.classList.toggle("active", active);
                 if (active) {
                     link.setAttribute("aria-current", "page");
@@ -239,9 +365,89 @@
             return;
         }
         nav.replaceChildren();
-        for (const item of NAV_ITEMS) {
+        for (const item of items) {
             nav.append(navigationLink(item, activePage));
         }
+    }
+
+    function mountAuthControls() {
+        const controls = document.querySelector(".header-controls");
+        if (!controls) {
+            return;
+        }
+        const existing = controls.querySelector("#auth-user-controls");
+        if (!authState.enabled || !authState.user) {
+            existing?.remove();
+            return;
+        }
+        existing?.remove();
+        const box = element("div", "auth-user-controls");
+        box.id = "auth-user-controls";
+        const pill = element("span", "auth-user-pill");
+        pill.append(element("span", "", String(authState.user.username || "")));
+        if (authState.user.admin) {
+            pill.append(element("span", "auth-user-role", "管理员"));
+        }
+        const logout = element("button", "secondary compact auth-logout-button", "退出登录");
+        logout.id = "logout-button";
+        logout.type = "button";
+        logout.addEventListener("click", async () => {
+            logout.disabled = true;
+            try {
+                await request("/v1/auth/logout", { method: "POST" });
+            } catch {
+                // Redirect even if session already expired.
+            } finally {
+                window.location.replace("/login.html");
+            }
+        });
+        box.append(pill, logout);
+        const connection = controls.querySelector(".connection-state");
+        if (connection) {
+            connection.before(box);
+        } else {
+            controls.append(box);
+        }
+    }
+
+    function showAccessDenied() {
+        const host = document.querySelector("#connection-shell");
+        document.querySelector("#workspace")?.setAttribute("aria-hidden", "true");
+        if (!host) {
+            return;
+        }
+        host.classList.add("connection-shell");
+        host.classList.remove("connected");
+        const panel = element("section", "panel auth-denied-panel");
+        panel.setAttribute("aria-labelledby", "denied-title");
+        const title = element("h2", "", "当前账号无权访问此页面");
+        title.id = "denied-title";
+        const desc = element(
+            "p",
+            "muted",
+            "管理员尚未为此账号开放当前模块，你可以返回已授权页面或联系管理员调整权限。"
+        );
+        const actions = element("div", "auth-denied-actions");
+        const fallbackHref = firstAllowedHref();
+        if (fallbackHref) {
+            const link = element("a", "button-link primary", "前往已授权页面");
+            link.href = fallbackHref;
+            actions.append(link);
+        }
+        const logout = element("button", "secondary", "切换账号");
+        logout.type = "button";
+        logout.addEventListener("click", async () => {
+            try {
+                await request("/v1/auth/logout", { method: "POST" });
+            } catch {
+                // Ignore logout errors.
+            } finally {
+                window.location.replace("/login.html");
+            }
+        });
+        actions.append(logout);
+        panel.append(title, desc, actions);
+        host.replaceChildren(panel);
     }
 
     /**
@@ -344,6 +550,30 @@
         }
         try {
             const status = await request("/v1/status");
+            const nextAuth = status?.auth?.enabled === true
+                ? { enabled: true, user: status.auth.user || null }
+                : { enabled: false, user: null };
+            const authChanged = nextAuth.enabled !== authState.enabled
+                || nextAuth.user?.id !== authState.user?.id
+                || nextAuth.user?.admin !== authState.user?.admin;
+            authState = nextAuth;
+            if (authState.enabled || authChanged) {
+                mountNavigation();
+                mountAuthControls();
+            }
+            const currentPage = String(document.body.dataset.page || "");
+            if (authState.enabled && currentPage && !canViewPage(currentPage)) {
+                const fallbackHref = firstAllowedHref();
+                if (currentPage === "dashboard" && fallbackHref && fallbackHref !== "/index.html") {
+                    window.location.replace(fallbackHref);
+                    return;
+                }
+                connected = true;
+                connectionFailed = false;
+                setConnectionState("已连接");
+                showAccessDenied();
+                return;
+            }
             connected = true;
             connectionFailed = false;
             renderConfigurationStatus(status);
@@ -573,20 +803,33 @@
 
     window.Stowling = Object.freeze({
         ApiError,
+        authEnabled,
         bindCoordinateInputs,
+        canEditPage,
+        canEditTask,
+        canManageRuntime,
+        canRunTask,
+        canViewPage,
+        canViewTask,
         clone,
+        currentUser,
         element,
         emptyState,
+        firstAllowedHref,
         formatDate,
         handleError,
+        hasAnyTaskPermission,
+        isAdmin,
         isConnected,
         itemIcon,
         mountPage,
         onConnected,
+        pagePermission,
         parseCoordinateTriple,
         request,
         revisionLabel,
         showToast,
+        taskPermission,
         translatedLabel
     });
 })();

@@ -345,6 +345,7 @@ public final class ConfigStore {
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
         allowed.add("pickupCacheOpenHandReselectEnabled");
+        allowed.add("packingRecoveryStandBeforePlaceEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
@@ -368,6 +369,7 @@ public final class ConfigStore {
             removeRetiredErrorSettings(definition);
             requireFields(definition, path, allowed, fields);
             requireOptionalBoolean(definition, "pickupCacheOpenHandReselectEnabled", path);
+            requireOptionalBoolean(definition, "packingRecoveryStandBeforePlaceEnabled", path);
             JsonElement mixedBoxes = definition.get("robotWarehouseMixedBoxes");
             if (mixedBoxes != null && (!mixedBoxes.isJsonPrimitive() || !mixedBoxes.getAsJsonPrimitive().isBoolean())) {
                 throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");

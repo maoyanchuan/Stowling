@@ -73,6 +73,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     static final class Resource {
         final BlockPosition position;
         final ItemStack original;
+        AreaBounds verifiedStand;
         final ContainerRecoveryReceipt receipt = new ContainerRecoveryReceipt();
         ItemStack expected;
         boolean placed;
@@ -105,6 +106,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     private int originalSelection = -1;
     private boolean swapping;
     private TaskModuleResult terminal;
+    boolean verifiedSiteChanged;
     private BlockPosition placementFeet;
     private final Set<BlockPosition> rejectedPlacementStances = new java.util.HashSet<>();
     private BlockPosition pickupTarget;
@@ -189,6 +191,14 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     }
 
     private TaskModuleResult approachPlacement(BlockPos site) {
+        if (resource.verifiedStand != null) {
+            if (!readyAtVerifiedStand(site)) return changedStand();
+            if (minecraft.gui.screen() != null) {
+                minecraft.player.closeContainer();
+                return waitFor("正在关闭界面");
+            }
+            return prepareHand(site);
+        }
         if (!clearPlacementSite(minecraft, site)) return blockedPlacement();
         if (placementOccupied(site)) return occupiedPlacement(site);
         if (minecraft.gui.screen() != null) {
@@ -235,6 +245,19 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         return stances;
     }
 
+    private boolean readyAtVerifiedStand(BlockPos site) {
+        return validSite(minecraft, site, true) && canPlaceFromHere(site)
+                && MinecraftPickupSafety.safePackingSite(resource.position,
+                        MinecraftPickupSafety.hazards(minecraft.player, resource.position))
+                && context.navigation().isWithinInteractionRange(resource.position,
+                        resource.verifiedStand, true, true);
+    }
+
+    private TaskModuleResult changedStand() {
+        verifiedSiteChanged = true;
+        return fail("放盒前复核未通过，重新选择回收站位");
+    }
+
     private boolean canPlaceFromHere(BlockPos site) {
         return !minecraft.player.getBoundingBox().intersects(new AABB(site))
                 && minecraft.player.isWithinBlockInteractionRange(site.below(), 0.0D);
@@ -273,14 +296,19 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         BlockPos box = blockPos(site);
         boolean inReach = settled && player.isWithinBlockInteractionRange(box.below(), 0.0D)
                 && player.isWithinBlockInteractionRange(box, 0.0D);
-        return recoveryAccess(site, player.blockPosition(), settled, inReach, stand -> {
-            if (!minecraft.level.hasChunkAt(blockPos(stand))) return false;
-            AABB body = player.getDimensions(Pose.STANDING)
-                    .makeBoundingBox(stand.x() + 0.5, stand.y(), stand.z() + 0.5);
-            return canStandForRecovery(area, body,
-                    minecraft.level.getBlockCollisions(player, body.inflate(0, 1, 0)),
-                    standing -> minecraft.level.noBlockCollision(player, standing), hazards);
-        });
+        return recoveryAccess(site, player.blockPosition(), settled, inReach,
+                stand -> canStandForRecovery(minecraft, area, stand, hazards));
+    }
+
+    static boolean canStandForRecovery(Minecraft minecraft, AreaBounds area,
+            BlockPosition stand, List<AABB> hazards) {
+        var player = minecraft.player;
+        if (!minecraft.level.hasChunkAt(blockPos(stand))) return false;
+        AABB body = player.getDimensions(Pose.STANDING)
+                .makeBoundingBox(stand.x() + 0.5, stand.y(), stand.z() + 0.5);
+        return canStandForRecovery(area, body,
+                minecraft.level.getBlockCollisions(player, body.inflate(0, 1, 0)),
+                standing -> minecraft.level.noBlockCollision(player, standing), hazards);
     }
 
     static RecoveryAccess recoveryAccess(BlockPosition site, BlockPos playerFeet, boolean settled,
@@ -308,13 +336,17 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                 && clearBody.test(standing) && MinecraftPickupSafety.safe(standing, hazards);
     }
 
+    private AreaBounds recoveryArea() {
+        return resource.verifiedStand == null ? miningArea(resource.position) : resource.verifiedStand;
+    }
+
     NavigationStatus startRecoveryApproach() {
-        return context.navigation().startInteraction(resource.position, miningArea(resource.position),
+        return context.navigation().startInteraction(resource.position, recoveryArea(),
                 true, context.workspace().classificationTask());
     }
 
     boolean withinMiningRange() {
-        return context.navigation().isWithinInteractionRange(resource.position, miningArea(resource.position),
+        return context.navigation().isWithinInteractionRange(resource.position, recoveryArea(),
                 true, context.workspace().classificationTask());
     }
 
@@ -344,12 +376,16 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     private TaskModuleResult tickPlacement(BlockPos position) {
         String key = MinecraftItemIdentity.key(resource.original);
         if (phase == 2) {
-            if (!clearPlacementSite(minecraft, position)) return blockedPlacement();
-            if (placementOccupied(position)) return occupiedPlacement(position);
-            if (!canPlaceFromHere(position)) {
-                restore();
-                phase = 0;
-                return waitFor("正在重新选择潜影盒旁的操作站位");
+            if (resource.verifiedStand != null) {
+                if (!readyAtVerifiedStand(position)) return changedStand();
+            } else {
+                if (!clearPlacementSite(minecraft, position)) return blockedPlacement();
+                if (placementOccupied(position)) return occupiedPlacement(position);
+                if (!canPlaceFromHere(position)) {
+                    restore();
+                    phase = 0;
+                    return waitFor("正在重新选择潜影盒旁的操作站位");
+                }
             }
             ItemStack held = minecraft.player.getMainHandItem();
             if (held.isEmpty() || !MinecraftItemIdentity.key(held).equals(key)) {

@@ -21,6 +21,7 @@ public final class TaskRunWorkspace {
     private Set<UUID> pickupCacheDeposits = Set.of();
     private boolean pickupCacheOpenHandReselectEnabled;
     private boolean classificationTask;
+    private boolean packingRecoveryStandBeforePlaceEnabled;
     private boolean classificationDeliveryActive;
 
     private Set<String> classificationDemand = Set.of();
@@ -72,7 +73,16 @@ public final class TaskRunWorkspace {
 
     /** Identifies an independent classification run, never a persisted execution switch. */
     public synchronized void configureClassificationTask(boolean classification) {
+        configureClassificationTask(classification, false);
+    }
+
+    public synchronized void configureClassificationTask(boolean classification, boolean standBeforePlace) {
         classificationTask = classification;
+        packingRecoveryStandBeforePlaceEnabled = classification && standBeforePlace;
+    }
+
+    public synchronized boolean packingRecoveryStandBeforePlaceEnabled() {
+        return packingRecoveryStandBeforePlaceEnabled;
     }
 
     public synchronized boolean isEmptyBox(String key) {

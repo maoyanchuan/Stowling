@@ -8,6 +8,7 @@ import dev.stowling.automation.PickupReceipt;
 import dev.stowling.automation.EmptyBoxSupplyPlan;
 import dev.stowling.automation.ItemIdentity;
 import dev.stowling.automation.ShulkerTransferPlanner;
+import dev.stowling.automation.StandingRange;
 import dev.stowling.automation.TemporaryContainerResolver;
 import dev.stowling.automation.CachePackingBatchPlan;
 import dev.stowling.automation.PartialBoxSourcePlan;
@@ -58,6 +59,7 @@ import java.util.function.ToDoubleFunction;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.alchemy.Potions;
@@ -692,6 +694,11 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         return true;
     }
 
+    @FunctionalInterface
+    private interface BoxPlacement {
+        void place(ItemStack box, Consumer<MinecraftShulkerAction.Resource> after);
+    }
+
     private abstract class Session implements TaskModuleExecutor {
         final TaskExecutionContext context;
         final StorageAutomationSettings configuration;
@@ -718,6 +725,42 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             this.cacheSnapshots = cacheSnapshots;
             containerSession = reuseContainers && context.workspace().classificationTask()
                     ? new MinecraftStorageSession(minecraft) : null;
+        }
+
+        final BoxPlacement planPlacement(ContainerTarget target, AreaBounds allowed) {
+            if (!context.workspace().packingRecoveryStandBeforePlaceEnabled()) {
+                BlockPosition site = chooseSite(context, target, allowed, configuration);
+                return (box, after) -> placeAt(site, box, null, after);
+            }
+            var feet = minecraft.player.blockPosition();
+            // A chest top is below the integer feet level used for its walkable layer.
+            int layer = minecraft.player.onGround() ? minecraft.player.getOnPos().getY() + 1 : feet.getY();
+            var origin = new BlockPosition(feet.getX(), layer, feet.getZ());
+            var ranges = PackingStandSearch.ranges(origin, allowed, configuration.fallbackPackingPosition());
+            var search = new PackingStandSearch(ranges, range -> scanPackingStands(context, target, range),
+                    context.navigation(), candidate -> MinecraftShulkerAction.validSite(minecraft,
+                            position(candidate.site()), true) && minecraft.player.isWithinBlockInteractionRange(
+                            position(candidate.site()).below(), 0.0D));
+            return (box, after) -> approachStand(search, box, after);
+        }
+
+        private void approachStand(PackingStandSearch search, ItemStack box,
+                Consumer<MinecraftShulkerAction.Resource> after) {
+            steps.add(new Step(search, () -> placeAt(search.selected().site(), box, search, after)));
+        }
+
+        private void placeAt(BlockPosition site, ItemStack box, PackingStandSearch search,
+                Consumer<MinecraftShulkerAction.Resource> after) {
+            var resource = new MinecraftShulkerAction.Resource(site, box);
+            if (search != null) resource.verifiedStand = search.selected().standingArea();
+            resources.put(owner(), resource);
+            var place = new MinecraftShulkerAction(minecraft, context, resource, true);
+            steps.add(new Step(place, () -> after.accept(resource), search == null ? null : () -> {
+                if (!place.verifiedSiteChanged) throw new IllegalStateException(place.tick().message());
+                resources.remove(owner());
+                search.rejectCurrent();
+                approachStand(search, box, after);
+            }));
         }
 
         abstract void initialize();
@@ -2806,7 +2849,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             if (hasTemporaryResources(owner())) {
                 throw new IllegalStateException("上次潜影盒尚未回收，请先执行全局收尾");
             }
-            BlockPosition site = chooseSite(context, currentSource, null, configuration);
+            BoxPlacement placement = planPlacement(currentSource, null);
             String key = MinecraftItemIdentity.key(box);
             Set<String> innerKeys = eligibleItems(box);
             int before = owned().getOrDefault(key, 0);
@@ -2814,30 +2857,25 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 if (owned().getOrDefault(key, 0) != before + 1) {
                     throw new IllegalStateException("缓存潜影盒取出未确认，已停止拆盒");
                 }
-                var resource = new MinecraftShulkerAction.Resource(site, box);
-                resources.put(owner(), resource);
                 if (packingCategory != null) {
                     donorBefore = packingRawCount();
                     donorProgress = false;
-                    steps.add(new Step(new MinecraftShulkerAction(minecraft, context, resource,
-                            true), () -> {
-                                var source = new ContainerTarget(site, "minecraft:shulker_box");
-                                Map<String, Integer> requested = packingRequest(
-                                        MinecraftItemIdentity.contents(box)
-                                                .nonEmptyItemCopyStream()
-                                                .toList());
-                                transfer(source, requested, true, () -> {
-                                    donorProgress = packingRawCount() > donorBefore;
-                                    recoverBox();
-                                });
-                            }));
-                    return;
                 }
-                drain = new ContainerBatchWithdrawal(context,
-                        new ContainerTarget(site, "minecraft:shulker_box"), selectors(innerKeys),
-                        Math.min(StoragePackingPlanner.BOX_SLOTS, remainingBatchSlots() + 1));
-                steps.add(new Step(new MinecraftShulkerAction(minecraft, context, resource,
-                        true), () -> steps.add(new Step(drain, this::recoverBox))));
+                placement.place(box, resource -> {
+                    var source = new ContainerTarget(resource.position, "minecraft:shulker_box");
+                    if (packingCategory != null) {
+                        Map<String, Integer> requested = packingRequest(
+                                MinecraftItemIdentity.contents(box).nonEmptyItemCopyStream().toList());
+                        transfer(source, requested, true, () -> {
+                            donorProgress = packingRawCount() > donorBefore;
+                            recoverBox();
+                        });
+                    } else {
+                        drain = new ContainerBatchWithdrawal(context, source, selectors(innerKeys),
+                                Math.min(StoragePackingPlanner.BOX_SLOTS, remainingBatchSlots() + 1));
+                        steps.add(new Step(drain, this::recoverBox));
+                    }
+                });
             });
             return true;
         }
@@ -3108,7 +3146,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private boolean existingFullRefillChecked;
         private int targetExcessRemaining;
         private int carriedPackingRemaining;
-        private BlockPosition preferredSite;
+        private BoxPlacement placement;
         private final boolean cacheStaging;
         private final ItemStack plannedKeeper;
 
@@ -3416,7 +3454,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             if (policy.mode() == StorageMode.PER_ITEM_MIXED && !cleanupAvailable()) {
                 throw new IllegalStateException("请配置任务中断存放位置");
             }
-            preferredSite = chooseSite(context, target, policy.packingArea(), configuration);
+            placement = planPlacement(target, policy.packingArea());
             if (!box.isEmpty()) {
                 if (requestedBox) {
                     placeBox();
@@ -3442,12 +3480,10 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         private void placeBox() {
-            BlockPosition site = preferredSite;
-            MinecraftShulkerAction.Resource resource = new MinecraftShulkerAction.Resource(site, box);
-            resources.put(owner(), resource);
-            boxTarget = new ContainerTarget(site, "minecraft:shulker_box");
-            steps.add(new Step(new MinecraftShulkerAction(minecraft, context, resource, true),
-                    this::fillBox));
+            placement.place(box, resource -> {
+                boxTarget = new ContainerTarget(resource.position, "minecraft:shulker_box");
+                fillBox();
+            });
         }
 
         private void fillBox() {
@@ -3700,10 +3736,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 }
                 return;
             }
-            BlockPosition site = chooseSite(context, target, target.storagePolicy().packingArea(),
-                    configuration);
+            BoxPlacement placement = planPlacement(target, target.storagePolicy().packingArea());
             if (boxSource == null) {
-                placeRefillBox(site);
+                placeRefillBox(placement);
                 return;
             }
             String key = MinecraftItemIdentity.key(box);
@@ -3712,17 +3747,16 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 if (owned().getOrDefault(key, 0) != before + 1) {
                     throw new IllegalStateException("补散货用潜影盒取出未确认");
                 }
-                placeRefillBox(site);
+                placeRefillBox(placement);
             });
         }
 
-        private void placeRefillBox(BlockPosition site) {
+        private void placeRefillBox(BoxPlacement placement) {
             madeProgress = false;
-            var resource = new MinecraftShulkerAction.Resource(site, box);
-            resources.put(owner(), resource);
-            boxTarget = new ContainerTarget(site, "minecraft:shulker_box");
-            steps.add(new Step(new MinecraftShulkerAction(minecraft, context, resource, true),
-                    this::extractLoose));
+            placement.place(box, resource -> {
+                boxTarget = new ContainerTarget(resource.position, "minecraft:shulker_box");
+                extractLoose();
+            });
         }
 
         private void extractLoose() {
@@ -4270,19 +4304,16 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         private void unpackOverflowBox(Set<String> items, Consumer<ContainerBatchWithdrawal> after) {
-            BlockPosition site = chooseSite(context,
-                    currentSource == null ? destinations.getFirst() : currentSource,
-                    null, configuration);
-            var resource = new MinecraftShulkerAction.Resource(site, box);
-            resources.put(owner(), resource);
-            var drain = new ContainerBatchWithdrawal(context,
-                    new ContainerTarget(site, "minecraft:shulker_box"), items,
-                    Math.min(StoragePackingPlanner.BOX_SLOTS, remainingBatchSlots() + 1));
-            steps.add(new Step(new MinecraftShulkerAction(minecraft, context, resource, true),
-                    () -> steps.add(new Step(drain, () -> recover(() -> {
-                        box = resource.expected;
-                        after.accept(drain);
-                    })))));
+            var target = currentSource == null ? destinations.getFirst() : currentSource;
+            planPlacement(target, null).place(box, resource -> {
+                var drain = new ContainerBatchWithdrawal(context,
+                        new ContainerTarget(resource.position, "minecraft:shulker_box"), items,
+                        Math.min(StoragePackingPlanner.BOX_SLOTS, remainingBatchSlots() + 1));
+                steps.add(new Step(drain, () -> recover(() -> {
+                    box = resource.expected;
+                    after.accept(drain);
+                })));
+            });
         }
 
         @Override
@@ -4299,13 +4330,11 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         private void placeOverflowBox() {
-            BlockPosition site = chooseSite(context,
-                    reusedFrom == null ? destinations.getFirst() : reusedFrom, null, configuration);
-            var resource = new MinecraftShulkerAction.Resource(site, box);
-            resources.put(owner(), resource);
-            boxTarget = new ContainerTarget(site, "minecraft:shulker_box");
-            steps.add(new Step(new MinecraftShulkerAction(minecraft, context, resource, true),
-                    this::fillOverflowBox));
+            var target = reusedFrom == null ? destinations.getFirst() : reusedFrom;
+            planPlacement(target, null).place(box, resource -> {
+                boxTarget = new ContainerTarget(resource.position, "minecraft:shulker_box");
+                fillOverflowBox();
+            });
         }
 
         private void fillOverflowBox() {
@@ -4792,6 +4821,52 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 depositAll(following);
             }));
         }
+    }
+
+    private PackingStandSearch.Batch scanPackingStands(TaskExecutionContext context, ContainerTarget target,
+            PackingStandSearch.Range range) {
+        AreaBounds area = range.area();
+        long volume = (long) (area.maxX() - area.minX() + 1) * (area.maxY() - area.minY() + 1)
+                * (area.maxZ() - area.minZ() + 1);
+        if (volume > 4096) throw new IllegalStateException("单片打包区域最多包含 4096 个方块位置");
+        var hazards = MinecraftPickupSafety.hazards(minecraft.player, new AABB(area.minX(), area.minY(),
+                area.minZ(), area.maxX() + 1.0, area.maxY() + 2.0, area.maxZ() + 1.0).inflate(3));
+        List<PackingStandSearch.Candidate> pairs = new ArrayList<>();
+        Set<BlockPosition> usableFromHere = new LinkedHashSet<>();
+        var player = minecraft.player;
+        var velocity = player.getDeltaMovement();
+        int sites = 0;
+        for (BlockPos pos : BlockPos.betweenClosed(area.minX(), area.minY(), area.minZ(),
+                area.maxX(), area.maxY(), area.maxZ())) {
+            var site = new BlockPosition(pos.getX(), pos.getY(), pos.getZ());
+            if ((range.exclude() != null && range.exclude().contains(site)) || reserved(context, site)
+                    || !MinecraftPickupSafety.safePackingSite(site, hazards)
+                    || !MinecraftShulkerAction.validSite(minecraft, pos, true)) continue;
+            sites++;
+            int before = pairs.size();
+            for (var side : Direction.Plane.HORIZONTAL) {
+                var stand = site.offset(side.getStepX(), 0, side.getStepZ());
+                if (MinecraftShulkerAction.canStandForRecovery(minecraft,
+                        MinecraftShulkerAction.miningArea(site), stand, hazards)) {
+                    var pair = new PackingStandSearch.Candidate(site, stand);
+                    pairs.add(pair);
+                    if (StandingRange.settled(pair.standingArea(), player.getX(), player.getY(), player.getZ(),
+                            player.onGround(), velocity.x, velocity.z)
+                            && player.isWithinBlockInteractionRange(pos, 0.0D)
+                            && player.isWithinBlockInteractionRange(pos.below(), 0.0D)) {
+                        usableFromHere.add(site);
+                    }
+                }
+            }
+            if (pairs.size() == before) {
+                dev.stowling.v2.runtime.TaskTrace.event("DECISION", "packing.stand.none", "site=" + site);
+            }
+        }
+        pairs.sort(Comparator.comparing((PackingStandSearch.Candidate c) -> !usableFromHere.contains(c.site()))
+                .thenComparingDouble(c -> distance(c.site()) + squared(c.site(), target.position()))
+                .thenComparingInt(c -> c.site().x()).thenComparingInt(c -> c.site().y())
+                .thenComparingInt(c -> c.site().z()).thenComparingDouble(c -> distance(c.stand())));
+        return new PackingStandSearch.Batch(sites, pairs);
     }
 
     private BlockPosition chooseSite(TaskExecutionContext context, ContainerTarget target,

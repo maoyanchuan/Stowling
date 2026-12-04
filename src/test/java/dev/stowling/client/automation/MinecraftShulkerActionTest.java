@@ -243,11 +243,13 @@ class MinecraftShulkerActionTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
-    void recoveryAcceptsChestTopForApproachAndMiningOnlyInIndependentClassification(boolean classification) {
+    @org.junit.jupiter.params.provider.CsvSource({"true,true", "true,false", "false,false"})
+    void recoveryAcceptsChestTopForApproachAndMiningOnlyInIndependentClassification(
+            boolean classification, boolean verified) {
         var site = new BlockPosition(219, -24, -21);
         var workspace = new TaskRunWorkspace();
-        workspace.configureClassificationTask(classification);
+        workspace.configureClassificationTask(classification, verified);
+        var side = PackingStandSearch.bounds(site.offset(1, 0, 0), 0, 0);
         var navigation = new NavigationPort() {
             public NavigationStatus start(BlockPosition pos) { throw new AssertionError(); }
             public NavigationStatus status(BlockPosition pos) { throw new AssertionError(); }
@@ -264,10 +266,10 @@ class MinecraftShulkerActionTest {
             public boolean isWithinInteractionRange(BlockPosition target, AreaBounds area,
                     boolean avoidPickups, boolean standingRange) {
                 assertEquals(site, target);
-                assertEquals(new AreaBounds(218, -24, -22, 220, -24, -20), area);
+                assertEquals(verified ? side : new AreaBounds(218, -24, -22, 220, -24, -20), area);
                 assertTrue(avoidPickups);
                 return standingRange
-                        ? dev.stowling.automation.StandingRange.settled(area, 220.5, -24.125, -19.5,
+                        ? dev.stowling.automation.StandingRange.settled(area, 220.5, -24.125, verified ? -20.5 : -19.5,
                                 true, 0, 0)
                         : area.contains(new BlockPosition(220, -25, -20));
             }
@@ -277,6 +279,7 @@ class MinecraftShulkerActionTest {
                 ports.containerTransfers(), ports.containerWithdrawals(), ports.categoryZones(),
                 Map.of(), Map.of(), Map.of(), workspace);
         var resource = new MinecraftShulkerAction.Resource(site, new ItemStack(Items.SHULKER_BOX));
+        if (verified) resource.verifiedStand = side;
         var recovery = new MinecraftShulkerAction(null, context, resource, false);
         assertEquals(classification ? NavigationStatus.ARRIVED : NavigationStatus.NAVIGATING,
                 recovery.startRecoveryApproach());

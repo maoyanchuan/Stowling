@@ -55,6 +55,7 @@
         cacheMode: document.querySelector("#auto-cache-mode"),
         cacheThreshold: document.querySelector("#auto-cache-threshold"),
         cacheEnabled: document.querySelector("#auto-cache-packing-enabled"),
+        packingRecoveryStand: document.querySelector("#auto-packing-recovery-stand"),
         cacheHandReselect: document.querySelector("#auto-cache-hand-reselect"),
         pickupHeader: document.querySelector("#auto-pickup-toggle"),
         pickupBody: document.querySelector("#auto-pickup-body"),
@@ -285,6 +286,7 @@
         elements.cacheMode.value = draft.cachePolicy.mode;
         elements.cacheThreshold.value = draft.cachePolicy.thresholdPercent;
         elements.cacheEnabled.checked = draft.cachePolicy.enabled;
+        elements.packingRecoveryStand.checked = draft.packingRecoveryStandBeforePlaceEnabled === true;
         elements.cacheHandReselect.checked = draft.pickupCacheOpenHandReselectEnabled === true;
         populateSelect(elements.point, state.resources.coordinates, draft.coordinateId,
             "请选择坐标页面的检测点");
@@ -347,6 +349,8 @@
             collectionEnabled: kind ? kind === "PICKUP" : elements.collectEnabled.checked,
             classificationEnabled: kind ? kind === "CLASSIFICATION"
                 : elements.classifyEnabled.checked,
+            ...(kind === "CLASSIFICATION" ? {
+                packingRecoveryStandBeforePlaceEnabled: elements.packingRecoveryStand.checked} : {}),
             ...(kind === "PICKUP" ? {pickupCacheOpenHandReselectEnabled: elements.cacheHandReselect.checked,
                 followUpTaskRef: elements.followUp.value,
                 followUpEnabled: elements.followUpEnabled.checked,
@@ -561,6 +565,9 @@
         if (task.kind === "PICKUP" && task.pickupCacheOpenHandReselectEnabled) {
             labels.push("缓存开箱前重选安全手持槽（pickup-cache-open-hand-reselect）");
         }
+        if (task.kind === "CLASSIFICATION" && task.packingRecoveryStandBeforePlaceEnabled) {
+            labels.push("放盒前先到达回收站位（packing-recovery-stand-before-place）");
+        }
         return labels;
     }
 
@@ -590,6 +597,9 @@
         const packing = elements.cacheEnabled.closest("section");
         packing.hidden = classification;
         packing.inert = classification;
+        const recoveryRow = elements.packingRecoveryStand.closest("label");
+        recoveryRow.hidden = !classification;
+        recoveryRow.inert = !classification;
         const reselectRow = elements.cacheHandReselect.closest("label");
         reselectRow.hidden = !pickup;
         reselectRow.inert = !pickup;
@@ -772,8 +782,7 @@
      */
     function phaseEnabled(phase) {
         if (phase === "experiments") {
-            return state.draft.kind !== "CLASSIFICATION"
-                && window.StowlingTaskDebugMode?.enabled() === true;
+            return window.StowlingTaskDebugMode?.enabled() === true;
         }
         if (phase === "pickup") return elements.collectEnabled.checked;
         if (phase === "packing") return elements.cacheEnabled.checked;

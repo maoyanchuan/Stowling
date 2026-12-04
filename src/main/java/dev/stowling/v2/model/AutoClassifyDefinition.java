@@ -28,7 +28,8 @@ public record AutoClassifyDefinition(
         Boolean followUpEnabled,
         ClassificationRemainderPolicy remainderPolicy,
         Boolean robotWarehouseMixedBoxes,
-        boolean pickupCacheOpenHandReselectEnabled
+        boolean pickupCacheOpenHandReselectEnabled,
+        boolean packingRecoveryStandBeforePlaceEnabled
 ) {
 
     public AutoClassifyDefinition(UUID id, String name, boolean enabled,
@@ -43,7 +44,23 @@ public record AutoClassifyDefinition(
                 pickupRadius, cacheLocationRef, areas, priority, overflowEnabled, cleanupPolicy,
                 unstackableRegionRef, overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
                 detectionIntervalSeconds, followUpDelaySeconds, followUpEnabled, remainderPolicy,
-                robotWarehouseMixedBoxes, false);
+                robotWarehouseMixedBoxes, false, false);
+    }
+
+    public AutoClassifyDefinition(UUID id, String name, boolean enabled,
+            boolean collectionEnabled, boolean classificationEnabled, String detectionCoordinateRef,
+            Integer pickupRadius, String cacheLocationRef, List<AutoClassifyAreaDefinition> areas,
+            TaskPriority priority, boolean overflowEnabled, TaskCleanupPolicy cleanupPolicy,
+            String unstackableRegionRef, String overflowDestinationRef, CacheIntakePolicy cachePolicy,
+            Kind kind, String followUpTaskRef, Integer detectionIntervalSeconds,
+            Integer followUpDelaySeconds, Boolean followUpEnabled,
+            ClassificationRemainderPolicy remainderPolicy, Boolean robotWarehouseMixedBoxes,
+            boolean pickupCacheOpenHandReselectEnabled) {
+        this(id, name, enabled, collectionEnabled, classificationEnabled, detectionCoordinateRef,
+                pickupRadius, cacheLocationRef, areas, priority, overflowEnabled, cleanupPolicy,
+                unstackableRegionRef, overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
+                detectionIntervalSeconds, followUpDelaySeconds, followUpEnabled, remainderPolicy,
+                robotWarehouseMixedBoxes, pickupCacheOpenHandReselectEnabled, false);
     }
 
     public AutoClassifyDefinition(
@@ -245,6 +262,7 @@ public record AutoClassifyDefinition(
         robotWarehouseMixedBoxes = robotWarehouseMixedBoxes == null
                 || robotWarehouseMixedBoxes;
         kind = kind == null ? Kind.COMBINED : kind;
+        packingRecoveryStandBeforePlaceEnabled = kind == Kind.CLASSIFICATION && packingRecoveryStandBeforePlaceEnabled;
         pickupCacheOpenHandReselectEnabled = kind == Kind.PICKUP && pickupCacheOpenHandReselectEnabled;
         remainderPolicy = remainderPolicy == null
                 ? ClassificationRemainderPolicy.DEFAULT : remainderPolicy;

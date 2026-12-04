@@ -251,6 +251,8 @@ def console(request):
                     if item["id"] == task_id:
                         if "cachePolicy" in body:
                             item["cachePolicy"] = body["cachePolicy"]
+                        if "packingRecoveryStandBeforePlaceEnabled" in body:
+                            item["packingRecoveryStandBeforePlaceEnabled"] = body["packingRecoveryStandBeforePlaceEnabled"]
                         if "pickupCacheOpenHandReselectEnabled" in body:
                             item["pickupCacheOpenHandReselectEnabled"] = body["pickupCacheOpenHandReselectEnabled"]
                         route.fulfill(json={"revision": state["revision"], "item": item})
@@ -391,7 +393,7 @@ def test_retained_experimental_menus_and_removed_empty_menus(console):
     card_material.locator(".move-task-summary").click()
     assert card_material.locator(".task-experiments-section").count() == 0
     card_classify.locator(".pickup-task-expand").click()
-    assert page.locator("#auto-experiments-settings").evaluate("el => el.hidden && el.inert")
+    expect(page.locator("#auto-experiments-settings")).to_be_visible()
     mode.uncheck()
 
     # Refresh cache retains multi-area only, isolated per task with template typography.
@@ -522,7 +524,8 @@ def test_pickup_cache_hand_reselection_is_saved_for_one_task(console):
     menu.click()
     expect(toggle).not_to_be_checked()
     classification.locator(".pickup-task-expand").click()
-    expect(menu).to_be_hidden()
+    expect(menu).to_be_visible()
+    expect(toggle).to_be_hidden()
     first.locator(".pickup-task-expand").click()
     menu.click()
     expect(toggle).to_be_checked()
@@ -546,3 +549,54 @@ def test_dashboard_omits_failure_cooldowns_and_keeps_anomalies(console):
     page.locator("#clear-all-anomalies").click()
     expect(page.locator("#anomaly-count")).to_have_text("0")
     assert [(m, p) for m, p, _ in writes] == [("DELETE", "/v1/task-anomalies/A"), ("DELETE", "/v1/task-anomalies")]
+
+
+def test_packing_recovery_stand_is_saved_for_one_task(console):
+    page, state, writes, _, _, _, _, _, classify_id, pickup_id, _ = console
+    second_id = "66666666-6666-6666-6666-666666666667"
+    source = next(item for item in state["autoClassify"] if item["id"] == classify_id)
+    state["autoClassify"].append({**source, "id": second_id, "name": "分类 B",
+                                  "classificationTaskRef": f"task:{second_id}",
+                                  "interruptionTaskRef": f"task:{second_id}"})
+    page.goto("http://stowling.test/tasks.html")
+    first = page.locator(f'#auto-task-list article[data-task-id="{classify_id}"]')
+    second = page.locator(f'#auto-task-list article[data-task-id="{second_id}"]')
+    pickup = page.locator(f'#auto-task-list article[data-task-id="{pickup_id}"]')
+    mode = page.locator("#task-debug-mode")
+    menu = page.locator("#auto-experiments-toggle")
+    toggle = page.locator("#auto-packing-recovery-stand")
+    first.locator(".pickup-task-expand").click()
+    expect(toggle).to_be_hidden()
+    mode.check()
+    menu.click()
+    expect(toggle).not_to_be_checked()
+    assert_experiment_row_matches_template(
+        page, "#auto-experiments-toggle", "#auto-experiments-title",
+        "label:has(#auto-packing-recovery-stand)", "#auto-packing-recovery-stand",
+        first.locator(".task-experiment-active"),
+    )
+    toggle.focus()
+    page.keyboard.press("Space")
+    expect(toggle).to_be_checked()
+    expect(page.locator("#auto-task-message")).to_contain_text("已自动保存")
+    assert any(method == "PUT" and path == f"/v1/auto-classify-tasks/{classify_id}"
+               and body.get("packingRecoveryStandBeforePlaceEnabled") is True
+               and body["cachePolicy"]["enabled"] is False for method, path, body in writes)
+    mode.uncheck()
+    expect(toggle).to_be_hidden()
+    assert toggle.evaluate("el => Boolean(el.closest('[inert]'))")
+    toggle.evaluate("el => el.focus()")
+    expect(toggle).not_to_be_focused()
+    expect(first.locator(".task-experiment-active")).to_contain_text("packing-recovery-stand-before-place")
+    expect(second.locator(".task-experiment-active")).to_be_hidden()
+    page.reload()
+    mode.check()
+    second.locator(".pickup-task-expand").click()
+    menu.click()
+    expect(toggle).not_to_be_checked()
+    pickup.locator(".pickup-task-expand").click()
+    expect(menu).to_be_visible()
+    expect(toggle).to_be_hidden()
+    first.locator(".pickup-task-expand").click()
+    menu.click()
+    expect(toggle).to_be_checked()

@@ -51,21 +51,27 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class V2ControlServerTest {
-    @Test
-    void pickupHandReselectRoundTripsPerInstanceAndDefaultsOffForOldFiles() throws Exception {
-        var file = directory.resolve("pickup-hand.json");
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "PICKUP,pickupCacheOpenHandReselectEnabled",
+            "CLASSIFICATION,packingRecoveryStandBeforePlaceEnabled"})
+    void placementAndPickupOptionsRoundTripPerInstanceAndDefaultOff(String kind, String field) throws Exception {
+        var file = directory.resolve("task-options.json");
         var store = new ConfigStore(file);
         var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 0, 64, 0);
         var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 1, 64, 0);
+        var markers = new AreaBounds(4, 64, 0, 4, 64, 0);
+        var storage = new AreaBounds(4, 64, 1, 4, 64, 1);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Storage", List.of(
+                new CategoryBindingDefinition(UUID.randomUUID(), markers, storage, "DIRECT_BLOCK_ID")));
         store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
-                List.of(point), List.of(), List.of(cache), List.of()));
+                List.of(point), List.of(), List.of(cache), List.of(zone)));
         var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
-        String field = "pickupCacheOpenHandReselectEnabled";
         String endpoint = "/v1/auto-classify-tasks";
         var body = JsonParser.parseString("""
-                {"kind":"PICKUP","detection":{"coordinateRef":"coordinate:%s"},
-                 "cacheLocationRef":"region:%s","classificationAreas":[]}
-                """.formatted(point.id(), cache.id())).getAsJsonObject();
+                {"kind":"%s","detection":{"coordinateRef":"coordinate:%s"},
+                 "cacheLocationRef":"region:%s","classificationAreas":[{"categoryZoneRef":"category-zone:%s"}]}
+                """.formatted(kind, point.id(), cache.id(), zone.id())).getAsJsonObject();
         try (var fixture = new Fixture(service)) {
             body.addProperty(field, "true");
             assertEquals(400, fixture.send(endpoint, "POST", body.toString()).statusCode());
@@ -100,7 +106,8 @@ class V2ControlServerTest {
             assertEquals(200, disabled.statusCode(), disabled.body());
             assertFalse(object(disabled).getAsJsonObject("item").get(field).getAsBoolean());
             assertTrue(new ConfigStore(file).read().config().autoClassifyTasks().stream()
-                    .noneMatch(task -> task.pickupCacheOpenHandReselectEnabled()));
+                    .noneMatch(task -> task.pickupCacheOpenHandReselectEnabled()
+                            || task.packingRecoveryStandBeforePlaceEnabled()));
         }
     }
 

@@ -3,6 +3,10 @@ package dev.stowling.automation;
 import java.util.Map;
 
 public interface ContainerTransferPort {
+    default ContainerTransferPort withOnDemandHand() {
+        return this;
+    }
+
     ContainerTransferResult startDeposit(
             ContainerTarget target,
             Map<String, Integer> items

@@ -42,6 +42,53 @@ class MinecraftContainerOpenHandTest {
     }
 
     @Test
+    void classificationKeepsSafeHandAndSelectsHotbarPickaxeWhenEmptyHandFills() {
+        var inventory = new Inventory(0);
+        inventory.safe.set(1, true);
+        inventory.safe.set(5, true);
+        inventory.pickaxeSlot = 5;
+        var hand = new MinecraftContainerOpenHand(inventory, MinecraftContainerOpenHand.Mode.ON_DEMAND, false);
+        assertTrue(hand.prepare());
+        assertEquals(0, inventory.selected);
+        inventory.safe.set(0, false);
+        for (int tick = 0; tick < 4; tick++) assertFalse(hand.prepare());
+        assertTrue(hand.prepare());
+        hand.restore();
+        assertEquals(5, inventory.selected);
+        var next = new MinecraftContainerOpenHand(inventory, MinecraftContainerOpenHand.Mode.ON_DEMAND, false);
+        assertTrue(next.prepare());
+        assertEquals(1, inventory.changes);
+    }
+
+    @Test
+    void classificationKeepsBackpackSwapOnCancelAndHonorsLockedHotbar() {
+        var inventory = new Inventory(20);
+        inventory.safe.set(12, true);
+        inventory.pickaxeSlot = 20;
+        inventory.lockedSlot = 0;
+        var hand = new MinecraftContainerOpenHand(inventory, MinecraftContainerOpenHand.Mode.ON_DEMAND, false);
+        assertFalse(hand.prepare());
+        hand.restore();
+        assertEquals(1, inventory.selected);
+        assertEquals(1, inventory.swaps);
+        assertTrue(inventory.selectedSafe());
+        assertFalse(inventory.safe.get(20));
+    }
+
+    @Test
+    void classificationRejectsUnsynchronizedOrMissingSafeHand() {
+        var inventory = new Inventory(1);
+        var hand = new MinecraftContainerOpenHand(inventory, MinecraftContainerOpenHand.Mode.ON_DEMAND, false);
+        assertFalse(hand.prepare());
+        inventory.safe.set(1, false);
+        for (int tick = 0; tick < 3; tick++) assertFalse(hand.prepare());
+        assertThrows(IllegalStateException.class, hand::prepare);
+        hand.restore();
+        assertThrows(IllegalStateException.class, hand::prepare);
+        assertEquals(1, inventory.changes);
+    }
+
+    @Test
     void alreadySafeSelectionNeverAddsAWaitBetweenReads() {
         var inventory = new Inventory(0);
         var hand = new MinecraftContainerOpenHand(inventory, true);
@@ -337,6 +384,7 @@ class MinecraftContainerOpenHandTest {
         private int changes;
         private int swaps;
         private int lockedSlot = -1;
+        private int pickaxeSlot = -1;
 
         private Inventory(int safeSlot) {
             if (safeSlot >= 0) safe.set(safeSlot, true);
@@ -351,6 +399,9 @@ class MinecraftContainerOpenHandTest {
         public int selected() {
             return selected;
         }
+
+        @Override
+        public boolean pickaxe(int index) { return index == pickaxeSlot; }
 
         @Override
         public boolean selectedSafe() {

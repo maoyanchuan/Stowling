@@ -1108,7 +1108,9 @@ public final class V2ControlServer implements AutoCloseable {
                 remainderPolicy(json),
                 optionalBooleanValue(json, "robotWarehouseMixedBoxes"),
                 json.has("pickupCacheOpenHandReselectEnabled")
-                        ? requiredBoolean(json, "pickupCacheOpenHandReselectEnabled") : null
+                        ? requiredBoolean(json, "pickupCacheOpenHandReselectEnabled") : null,
+                json.has("classificationOnDemandHandEnabled")
+                        ? requiredBoolean(json, "classificationOnDemandHandEnabled") : null
         );
     }
 
@@ -1137,7 +1139,9 @@ public final class V2ControlServer implements AutoCloseable {
                 remainderPolicy(json),
                 optionalBooleanValue(json, "robotWarehouseMixedBoxes"),
                 json.has("pickupCacheOpenHandReselectEnabled")
-                        ? requiredBoolean(json, "pickupCacheOpenHandReselectEnabled") : null
+                        ? requiredBoolean(json, "pickupCacheOpenHandReselectEnabled") : null,
+                json.has("classificationOnDemandHandEnabled")
+                        ? requiredBoolean(json, "classificationOnDemandHandEnabled") : null
         );
     }
 
@@ -1225,6 +1229,7 @@ public final class V2ControlServer implements AutoCloseable {
                 "remainderPolicy",
                 "robotWarehouseMixedBoxes",
                 "pickupCacheOpenHandReselectEnabled",
+                "classificationOnDemandHandEnabled",
                 "kind",
                 "followUpTaskRef",
                 "followUpDelaySeconds",

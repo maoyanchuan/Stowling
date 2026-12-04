@@ -37,7 +37,14 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
         this.minecraft = minecraft;
         this.context = context;
         this.supply = supply;
-        visit = new MinecraftContainerVisit(minecraft, context.navigation(), supply, true,
+        visit = newVisit();
+    }
+
+    private MinecraftContainerVisit newVisit() {
+        var mode = context.workspace().classificationOnDemandHandEnabled()
+                ? MinecraftContainerOpenHand.Mode.ON_DEMAND : MinecraftContainerOpenHand.Mode.TEMPORARY;
+        return new MinecraftContainerVisit(minecraft, context.navigation(), supply,
+                new MinecraftContainerOpenHand(minecraft, mode), false, false,
                 context.workspace().classificationTask());
     }
 
@@ -62,8 +69,7 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
             TaskModuleResult result = visit.tick();
             if (result.state() == TaskModuleState.FAILED) {
                 if (!sent) return finish(false, result.message());
-                visit = new MinecraftContainerVisit(minecraft, context.navigation(), supply, true,
-                context.workspace().classificationTask());
+                visit = newVisit();
                 return TaskModuleResult.waiting("空盒交换已发送，等待重新读取供应箱确认");
             }
             if (result.state() != TaskModuleState.SUCCEEDED) return result;
@@ -87,8 +93,7 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
                         true, () -> count(menu, false, boxKey));
         if (!reread) {
             minecraft.player.closeContainer();
-            visit = new MinecraftContainerVisit(minecraft, context.navigation(), supply, true,
-                context.workspace().classificationTask());
+            visit = newVisit();
             opened = false;
             reread = true;
             settle = 0;

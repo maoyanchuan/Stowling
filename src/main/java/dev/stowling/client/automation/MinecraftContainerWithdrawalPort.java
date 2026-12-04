@@ -42,6 +42,7 @@ public final class MinecraftContainerWithdrawalPort
     private final Minecraft minecraft;
     private final ClientActionScheduler scheduler;
     private final NavigationPort navigation;
+    private final MinecraftContainerOpenHand.Mode handMode;
     private ActiveWithdrawal active;
 
     public MinecraftContainerWithdrawalPort(
@@ -49,9 +50,20 @@ public final class MinecraftContainerWithdrawalPort
             ClientActionScheduler scheduler,
             NavigationPort navigation
     ) {
+        this(minecraft, scheduler, navigation, MinecraftContainerOpenHand.Mode.TEMPORARY);
+    }
+
+    private MinecraftContainerWithdrawalPort(Minecraft minecraft, ClientActionScheduler scheduler,
+            NavigationPort navigation, MinecraftContainerOpenHand.Mode handMode) {
         this.minecraft = Objects.requireNonNull(minecraft, "minecraft");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.navigation = Objects.requireNonNull(navigation, "navigation");
+        this.handMode = handMode;
+    }
+
+    @Override
+    public ContainerWithdrawalPort withOnDemandHand() {
+        return new MinecraftContainerWithdrawalPort(minecraft, scheduler, navigation, MinecraftContainerOpenHand.Mode.ON_DEMAND);
     }
 
     @Override
@@ -142,8 +154,8 @@ public final class MinecraftContainerWithdrawalPort
             );
         }
         active = new ActiveWithdrawal(target, itemIds, classificationBatch);
-        active.visit = new MinecraftContainerVisit(minecraft, navigation, target, true,
-                tightApproach);
+        active.visit = new MinecraftContainerVisit(minecraft, navigation, target,
+                new MinecraftContainerOpenHand(minecraft, handMode), false, false, tightApproach);
         active.deadline = Instant.now().plus(OPEN_TIMEOUT);
         return ContainerWithdrawalResult.pending("正在打开缓存容器");
     }

@@ -251,6 +251,8 @@ def console(request):
                     if item["id"] == task_id:
                         if "cachePolicy" in body:
                             item["cachePolicy"] = body["cachePolicy"]
+                        if "classificationOnDemandHandEnabled" in body:
+                            item["classificationOnDemandHandEnabled"] = body["classificationOnDemandHandEnabled"]
                         if "pickupCacheOpenHandReselectEnabled" in body:
                             item["pickupCacheOpenHandReselectEnabled"] = body["pickupCacheOpenHandReselectEnabled"]
                         route.fulfill(json={"revision": state["revision"], "item": item})
@@ -391,7 +393,7 @@ def test_retained_experimental_menus_and_removed_empty_menus(console):
     card_material.locator(".move-task-summary").click()
     assert card_material.locator(".task-experiments-section").count() == 0
     card_classify.locator(".pickup-task-expand").click()
-    assert page.locator("#auto-experiments-settings").evaluate("el => el.hidden && el.inert")
+    expect(page.locator("#auto-experiments-settings")).to_be_visible()
     mode.uncheck()
 
     # Refresh cache retains multi-area only, isolated per task with template typography.
@@ -522,10 +524,50 @@ def test_pickup_cache_hand_reselection_is_saved_for_one_task(console):
     menu.click()
     expect(toggle).not_to_be_checked()
     classification.locator(".pickup-task-expand").click()
-    expect(menu).to_be_hidden()
+    expect(menu).to_be_visible()
+    expect(toggle).to_be_hidden()
     first.locator(".pickup-task-expand").click()
     menu.click()
     expect(toggle).to_be_checked()
+
+
+def test_classification_hand_is_saved_per_task(console):
+    page, state, writes, _, _, _, _, _, classify_id, pickup_id, _ = console
+    other_id = "55555555-5555-5555-5555-555555555556"
+    source = next(task for task in state["autoClassify"] if task["id"] == classify_id)
+    state["autoClassify"].append({**source, "id": other_id, "name": "分类 B",
+                                  "classificationTaskRef": f"task:{other_id}"})
+    page.goto("http://stowling.test/tasks.html")
+    card = page.locator(f'article[data-task-id="{classify_id}"]')
+    card.locator(".pickup-task-expand").click()
+    mode = page.locator("#task-debug-mode")
+    mode.check()
+    menu = page.locator("#auto-experiments-toggle")
+    menu.click()
+    control = "#auto-classification-on-demand-hand"
+    hand = page.locator(control)
+    expect(hand).not_to_be_checked()
+    assert_experiment_row_matches_template(page, "#auto-experiments-toggle", "#auto-experiments-title",
+                                          f"label:has({control})", control, None)
+    hand.focus()
+    page.keyboard.press("Space")
+    expect(page.locator("#auto-task-message")).to_contain_text("已自动保存")
+    assert any(method == "PUT" and path.endswith(classify_id) and body.get("classificationOnDemandHandEnabled")
+               for method, path, body in writes)
+    mode.uncheck()
+    expect(hand).to_be_hidden()
+    assert hand.evaluate("el => Boolean(el.closest('[inert]'))")
+    expect(card.locator(".task-experiment-active")).to_contain_text("classification-on-demand-hand")
+    page.reload()
+    mode.check()
+    page.locator(f'article[data-task-id="{other_id}"] .pickup-task-expand').click()
+    menu.click()
+    expect(hand).not_to_be_checked()
+    card.locator(".pickup-task-expand").click()
+    menu.click()
+    expect(hand).to_be_checked()
+    page.locator(f'article[data-task-id="{pickup_id}"] .pickup-task-expand').click()
+    expect(hand).to_be_hidden()
 
 
 def test_dashboard_omits_failure_cooldowns_and_keeps_anomalies(console):

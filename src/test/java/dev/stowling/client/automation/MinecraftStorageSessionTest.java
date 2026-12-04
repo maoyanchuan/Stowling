@@ -145,6 +145,9 @@ class MinecraftStorageSessionTest {
         }
 
         @Override
+        public boolean pickaxe(int index) { return false; }
+
+        @Override
         public boolean selectedSafe() {
             return true;
         }

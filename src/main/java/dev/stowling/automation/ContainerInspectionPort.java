@@ -3,6 +3,10 @@ package dev.stowling.automation;
 import java.util.Objects;
 
 public interface ContainerInspectionPort {
+    default ContainerInspectionPort withOnDemandHand() {
+        return this;
+    }
+
     /** Refresh-owned session: reuse the safe hand and reachable position until canceled. */
     default ContainerInspectionPort openReadSession() {
         return this;

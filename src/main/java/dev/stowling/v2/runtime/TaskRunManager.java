@@ -1502,7 +1502,8 @@ public final class TaskRunManager {
         workspace.setDiagnostics(diagnostics);
         PreparedRun prepared = queued.prepared;
         workspace.configureClassificationTask(prepared.taskSettings != null
-                && prepared.taskSettings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION);
+                && prepared.taskSettings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION,
+                prepared.taskSettings != null && prepared.taskSettings.classificationOnDemandHandEnabled());
         workspace.configureAnomalies(anomalies, running.taskId(), running.taskName(),
                 running.runId(), "", clock);
         diagnostics.captureContext(running.runId(), new TaskDiagnosticContext(clock.instant(),
@@ -1627,13 +1628,14 @@ public final class TaskRunManager {
             Map<UUID, CategoryZoneDefinition> categoryZones
     ) {
         workspace.configureTasks(prepared.tasks);
+        boolean onDemandHand = workspace.classificationOnDemandHandEnabled();
         return new TaskExecutionContext(
                 navigation,
                 registry.droppedItems(),
                 registry.containerRegions(),
-                registry.containerTransfers(),
-                registry.containerWithdrawals(),
-                registry.containerInspections(),
+                onDemandHand ? registry.containerTransfers().withOnDemandHand() : registry.containerTransfers(),
+                onDemandHand ? registry.containerWithdrawals().withOnDemandHand() : registry.containerWithdrawals(),
+                onDemandHand ? registry.containerInspections().withOnDemandHand() : registry.containerInspections(),
                 registry.categoryMarkerCache(),
                 registry.foodConsumption(),
                 registry.categoryZones(),

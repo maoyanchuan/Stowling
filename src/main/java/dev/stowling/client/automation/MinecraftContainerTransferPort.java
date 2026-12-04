@@ -43,6 +43,7 @@ public final class MinecraftContainerTransferPort
     private final Minecraft minecraft;
     private final ClientActionScheduler scheduler;
     private final NavigationPort navigation;
+    private final MinecraftContainerOpenHand.Mode handMode;
     private ActiveDeposit active;
     private ContainerTarget retainedTarget;
     private long nextBatch;
@@ -52,9 +53,20 @@ public final class MinecraftContainerTransferPort
             ClientActionScheduler scheduler,
             NavigationPort navigation
     ) {
+        this(minecraft, scheduler, navigation, MinecraftContainerOpenHand.Mode.TEMPORARY);
+    }
+
+    private MinecraftContainerTransferPort(Minecraft minecraft, ClientActionScheduler scheduler,
+            NavigationPort navigation, MinecraftContainerOpenHand.Mode handMode) {
         this.minecraft = Objects.requireNonNull(minecraft, "minecraft");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.navigation = Objects.requireNonNull(navigation, "navigation");
+        this.handMode = handMode;
+    }
+
+    @Override
+    public ContainerTransferPort withOnDemandHand() {
+        return new MinecraftContainerTransferPort(minecraft, scheduler, navigation, MinecraftContainerOpenHand.Mode.ON_DEMAND);
     }
 
     @Override
@@ -139,6 +151,7 @@ public final class MinecraftContainerTransferPort
             );
         }
         active = deposit;
+        active.handMode = handMode;
         AbstractContainerScreen<?> screen = currentContainerScreen();
         if (active.keepOpen && active.target.equals(retainedTarget) && screen != null
                 && MinecraftContainerInteractions.ready(screen.getMenu())) {
@@ -877,6 +890,7 @@ public final class MinecraftContainerTransferPort
     }
 
     static final class ActiveDeposit {
+        private MinecraftContainerOpenHand.Mode handMode = MinecraftContainerOpenHand.Mode.TEMPORARY;
         private MinecraftContainerVisit visit;
         private final ContainerTarget target;
         private final Map<String, Integer> remaining;
@@ -920,7 +934,7 @@ public final class MinecraftContainerTransferPort
 
         MinecraftContainerVisit newVisit(Minecraft minecraft, NavigationPort navigation,
                 MinecraftContainerOpenHand.HandAccess access) {
-            var hand = new MinecraftContainerOpenHand(access, false, reselectOpenHand);
+            var hand = new MinecraftContainerOpenHand(access, handMode, reselectOpenHand);
             return new MinecraftContainerVisit(minecraft, navigation, target, avoidPickups, hand,
                     true, false, tightApproach, allowFullInventoryOpenFallback);
         }

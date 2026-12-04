@@ -4,6 +4,10 @@ import java.util.Set;
 import java.util.List;
 
 public interface ContainerWithdrawalPort {
+    default ContainerWithdrawalPort withOnDemandHand() {
+        return this;
+    }
+
     ContainerWithdrawalResult startWithdrawal(
             ContainerTarget target,
             Set<String> matchingItemIds

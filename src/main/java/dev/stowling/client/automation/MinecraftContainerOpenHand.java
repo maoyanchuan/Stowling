@@ -7,10 +7,12 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 
-/** Temporarily uses an empty slot or pickaxe, retaining the original hotbar selection. */
+/** Prepares an empty hand or pickaxe before a container interaction. */
 final class MinecraftContainerOpenHand {
+    enum Mode { TEMPORARY, READ_SESSION, ON_DEMAND }
+
     private final HandAccess access;
-    private final boolean reusePrepared;
+    private final Mode mode;
     private final boolean reselectOnUnsafe;
     private boolean reselected;
     private int borrowedHotbar = -1;
@@ -24,17 +26,21 @@ final class MinecraftContainerOpenHand {
     }
 
     MinecraftContainerOpenHand(Minecraft minecraft, boolean reusePrepared) {
-        this(new ClientHand(minecraft, reusePrepared ? minecraft.player : null), reusePrepared);
+        this(minecraft, reusePrepared ? Mode.READ_SESSION : Mode.TEMPORARY);
+    }
+
+    MinecraftContainerOpenHand(Minecraft minecraft, Mode mode) {
+        this(new ClientHand(minecraft, mode == Mode.READ_SESSION ? minecraft.player : null), mode, false);
     }
 
     MinecraftContainerOpenHand(HandAccess access, boolean reusePrepared) {
-        this(access, reusePrepared, false);
+        this(access, reusePrepared ? Mode.READ_SESSION : Mode.TEMPORARY, false);
     }
 
-    MinecraftContainerOpenHand(HandAccess access, boolean reusePrepared, boolean reselectOnUnsafe) {
+    MinecraftContainerOpenHand(HandAccess access, Mode mode, boolean reselectOnUnsafe) {
         this.reselectOnUnsafe = reselectOnUnsafe;
         this.access = access;
-        this.reusePrepared = reusePrepared;
+        this.mode = mode;
     }
 
     enum Preparation { READY, SWITCHING, FULL_INVENTORY }
@@ -45,8 +51,12 @@ final class MinecraftContainerOpenHand {
 
     Preparation prepare(boolean allowFullInventoryOpenFallback) {
         if (original >= 0) {
-            if (!(reusePrepared && prepared) && ++settling < 4) return Preparation.SWITCHING;
+            if (!(mode == Mode.READ_SESSION && prepared) && ++settling < 4) return Preparation.SWITCHING;
             if (access.selectedSafe()) {
+                if (mode == Mode.ON_DEMAND) {
+                    original = -1;
+                    settling = 0;
+                }
                 prepared = true;
                 return Preparation.READY;
             }
@@ -58,8 +68,12 @@ final class MinecraftContainerOpenHand {
             settling = 0;
             prepared = false;
         }
+        if (mode == Mode.ON_DEMAND && access.selectedSafe()) return Preparation.READY;
         original = access.selected();
-        int chosen = ContainerOpenHandPlan.select(original, access.safeSlots());
+        var safeSlots = access.safeSlots();
+        int chosen = mode == Mode.ON_DEMAND
+                ? ContainerOpenHandPlan.selectForClassification(safeSlots, access::pickaxe)
+                : ContainerOpenHandPlan.select(original, safeSlots);
         if (chosen < 0) {
             original = -1;
             if (allowFullInventoryOpenFallback && access.fullWithoutSafeSlot()) {
@@ -83,12 +97,17 @@ final class MinecraftContainerOpenHand {
             }
             if (reselectOnUnsafe) borrowedHotbar = access.selected();
             access.swap(chosen);
-            swapped = chosen;
+            if (mode != Mode.ON_DEMAND) swapped = chosen;
         }
         return Preparation.SWITCHING;
     }
 
     void restore() {
+        if (mode == Mode.ON_DEMAND) {
+            original = -1;
+            settling = 0;
+            return;
+        }
         if (original < 0 || !access.available()) return;
         if (swapped >= 0) {
             if (borrowedHotbar >= 0) access.select(borrowedHotbar);
@@ -98,7 +117,7 @@ final class MinecraftContainerOpenHand {
         original = -1;
         swapped = -1;
         borrowedHotbar = -1;
-        if (reusePrepared) {
+        if (mode == Mode.READ_SESSION) {
             settling = 0;
             prepared = false;
         }
@@ -110,6 +129,8 @@ final class MinecraftContainerOpenHand {
         int selected();
 
         boolean selectedSafe();
+
+        boolean pickaxe(int index);
 
         boolean fullWithoutSafeSlot();
 
@@ -138,6 +159,11 @@ final class MinecraftContainerOpenHand {
         @Override
         public boolean selectedSafe() {
             return safe(minecraft.player.getMainHandItem());
+        }
+
+        @Override
+        public boolean pickaxe(int index) {
+            return minecraft.player.getInventory().getItem(index).is(ItemTags.PICKAXES);
         }
 
         @Override

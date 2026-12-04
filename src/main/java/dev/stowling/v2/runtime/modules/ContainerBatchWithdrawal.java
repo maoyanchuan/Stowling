@@ -76,6 +76,10 @@ public final class ContainerBatchWithdrawal implements TaskModuleExecutor {
         context.workspace().recordCacheTransfer(target, withdrawn, true);
         context.inventory().recordWithdrawn(context.workspace().inventoryAccount(), withdrawn);
         inFlight = false;
+        if (!result.unconfirmed().isEmpty()) {
+            terminal = TaskModuleResult.unconfirmed(result.message(), result.unconfirmed());
+            return terminal;
+        }
         terminal = result.state() == ContainerTransferState.FAILED
                 ? TaskModuleResult.failed(result.message())
                 : TaskModuleResult.succeeded(result.message());

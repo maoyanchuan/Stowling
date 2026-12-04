@@ -7,11 +7,18 @@ public record ContainerWithdrawalResult(
         ContainerTransferState state,
         String message,
         Map<String, Integer> withdrawn,
-        boolean matchingItemsRemain
+        boolean matchingItemsRemain,
+        Map<String, Integer> unconfirmed
 ) {
+    public ContainerWithdrawalResult(ContainerTransferState state, String message,
+            Map<String, Integer> withdrawn, boolean matchingItemsRemain) {
+        this(state, message, withdrawn, matchingItemsRemain, Map.of());
+    }
+
     public ContainerWithdrawalResult {
         state = Objects.requireNonNull(state, "state");
         message = Objects.requireNonNull(message, "message");
+        unconfirmed = Map.copyOf(unconfirmed);
         withdrawn = Map.copyOf(Objects.requireNonNull(withdrawn, "withdrawn"));
     }
 

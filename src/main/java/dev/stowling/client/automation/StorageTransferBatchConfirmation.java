@@ -9,27 +9,24 @@ import java.util.function.ToLongFunction;
 
 /** One acknowledgement barrier for a wave of exact-component keys, including different boxes. */
 final class StorageTransferBatchConfirmation {
-    record Before(int player, int container, long pickups) {
-    }
-
-    private final Map<String, Before> before;
+    private final Map<String, ContainerItemCounts> before;
     private final Map<String, StorageTransferConfirmation> confirmations;
     private final Map<String, Integer> planned;
     private final boolean withdraw;
     private final boolean emptyBoxSupply;
     private final boolean emptyBoxReturn;
 
-    StorageTransferBatchConfirmation(Map<String, Before> before, Map<String, Integer> moved,
+    StorageTransferBatchConfirmation(Map<String, ContainerItemCounts> before, Map<String, Integer> moved,
             boolean withdraw, boolean emptyBoxSupply) {
         this(before, moved, withdraw, emptyBoxSupply, false);
     }
 
-    StorageTransferBatchConfirmation(Map<String, Before> before, Map<String, Integer> moved,
+    StorageTransferBatchConfirmation(Map<String, ContainerItemCounts> before, Map<String, Integer> moved,
             boolean withdraw, boolean emptyBoxSupply, boolean emptyBoxReturn) {
         this(before, moved, withdraw, emptyBoxSupply, emptyBoxReturn, false);
     }
 
-    StorageTransferBatchConfirmation(Map<String, Before> before, Map<String, Integer> moved,
+    StorageTransferBatchConfirmation(Map<String, ContainerItemCounts> before, Map<String, Integer> moved,
             boolean withdraw, boolean emptyBoxSupply, boolean emptyBoxReturn, boolean useNamedEmptyBoxes) {
         if (emptyBoxReturn && (withdraw || emptyBoxSupply
                 || moved.keySet().stream().anyMatch(key -> !ItemIdentity.isEmptyBox(key, useNamedEmptyBoxes)))) {
@@ -42,7 +39,7 @@ final class StorageTransferBatchConfirmation {
         this.emptyBoxReturn = emptyBoxReturn;
         Map<String, StorageTransferConfirmation> result = new LinkedHashMap<>();
         moved.forEach((key, count) -> {
-            Before counts = before.get(key);
+            ContainerItemCounts counts = before.get(key);
             result.put(key, emptyBoxSupply
                     ? StorageTransferConfirmation.emptyBoxSupply(counts.player())
                     : StorageTransferConfirmation.exact(counts.player(), counts.container(),
@@ -62,6 +59,23 @@ final class StorageTransferBatchConfirmation {
     boolean matchesServerContainer(ToIntFunction<String> container, boolean cursorEmpty) {
         return cursorEmpty && confirmations.entrySet().stream().allMatch(entry ->
                 entry.getValue().matchesServerContainer(true, container.applyAsInt(entry.getKey())));
+    }
+
+    record Interrupted(Map<String, Integer> accepted, Map<String, Integer> unconfirmed) {}
+
+    /** An intermediate reply proves movement, but cannot establish that the rest was rejected. */
+    Interrupted interrupted(java.util.function.Function<String, ContainerItemCounts> now,
+            boolean cursorEmpty, boolean finalReply) {
+        Map<String, Integer> accepted = new LinkedHashMap<>();
+        Map<String, Integer> unconfirmed = new LinkedHashMap<>();
+        planned.forEach((key, sent) -> {
+            var observed = cursorEmpty ? before.get(key).confirmedMovement(now.apply(key), sent, withdraw)
+                    : java.util.OptionalInt.empty();
+            int moved = observed.orElse(0);
+            if (moved > 0) accepted.put(key, moved);
+            if (moved < sent && (!finalReply || observed.isEmpty())) unconfirmed.put(key, sent - moved);
+        });
+        return new Interrupted(Map.copyOf(accepted), Map.copyOf(unconfirmed));
     }
 
     boolean hasContainerProgress(ToIntFunction<String> container) {

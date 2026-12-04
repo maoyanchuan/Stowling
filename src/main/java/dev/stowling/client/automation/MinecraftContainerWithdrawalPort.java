@@ -12,7 +12,6 @@ import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +23,7 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
-public final class MinecraftContainerWithdrawalPort
+final class MinecraftContainerWithdrawalPort
         implements ContainerWithdrawalPort {
     private static final Duration WITHDRAW_TIMEOUT = Duration.ofSeconds(8);
     private static final int CONFIRM_POLLS = 2;
@@ -206,18 +205,17 @@ public final class MinecraftContainerWithdrawalPort
         if (candidate == null) {
             boolean remaining = containerHasMatching(menu, active);
             String message = !remaining ? "缓存中没有可分类物品"
-                    : active.classificationBatch && !active.withdrawn.isEmpty()
+                    : active.classificationBatch && !active.receipt.confirmed().isEmpty()
                             ? "本批取出完成，缓存仍有待分类物品"
                             : "玩家背包空间不足，稍后继续";
             return complete(message, remaining);
         }
         active.phase = Phase.CONFIRMING;
+        active.receiptBatch = active.receipt.beginBatch();
         active.clicks = active.visit.beginBatch();
         active.pendingItemId = candidate.itemId();
         active.pendingCount = 0;
-        active.playerBefore = playerItemCount(menu, candidate.itemId());
-        active.pickupsBefore = MinecraftInventoryPickups.count(minecraft, candidate.itemId());
-        active.containerBefore = containerItemCount(menu, candidate.itemId());
+        active.before = counts(menu, candidate.itemId());
         active.confirmationPolls = 0;
         active.deadline = Instant.now().plus(WITHDRAW_TIMEOUT);
         var batch = new ContainerInteractionBatch(candidate.itemId());
@@ -240,35 +238,23 @@ public final class MinecraftContainerWithdrawalPort
         if (!active.clicks.answered()) return ContainerWithdrawalResult.pending("等待本批服务器槽位快照");
         active.confirmationPolls++;
         int moved = active.pendingCount;
-        int playerAfter = playerItemCount(menu, active.pendingItemId);
-        int containerAfter = containerItemCount(menu, active.pendingItemId);
-        long pickedUp = MinecraftInventoryPickups.count(minecraft, active.pendingItemId)
-                - active.pickupsBefore;
-        boolean confirmed = pickedUp >= 0 && playerAfter - pickedUp == active.playerBefore + moved
-                && containerAfter == active.containerBefore - moved;
+        var now = counts(menu, active.pendingItemId);
+        var observed = active.before.confirmedWithdrawal(now, moved);
         dev.stowling.v2.runtime.TaskTrace.event("WAIT", "withdraw.confirm",
-                "item=" + active.pendingItemId + "; planned=" + moved
-                        + "; playerBefore=" + active.playerBefore + "; playerNow=" + playerAfter
-                        + "; pickedUp=" + pickedUp + "; containerBefore=" + active.containerBefore
-                        + "; containerNow=" + containerAfter + "; confirmed=" + confirmed
+                "item=" + active.pendingItemId + "; planned=" + moved + "; before=" + active.before
+                        + "; now=" + now + "; confirmed=" + observed
                         + "; polls=" + Math.min(active.confirmationPolls, CONFIRM_POLLS));
         if (active.confirmationPolls >= CONFIRM_POLLS
-                && confirmed
+                && observed.orElse(-1) == moved
                 && menu.getCarried().isEmpty()) {
-            active.withdrawn.merge(
-                    active.pendingItemId,
-                    moved,
-                    Math::addExact
-            );
+            active.receiptBatch.settle(Map.of(active.pendingItemId, moved));
             active.phase = Phase.READY;
             active.deadline = Instant.now().plus(WITHDRAW_TIMEOUT);
             active.pendingItemId = "";
             active.pendingCount = 0;
             return pollReady();
         }
-        if (active.confirmationPolls >= CONFIRM_POLLS && containerAfter > active.containerBefore - moved
-                && containerAfter <= active.containerBefore && pickedUp >= 0
-                && playerAfter - pickedUp - active.playerBefore == active.containerBefore - containerAfter
+        if (active.confirmationPolls >= CONFIRM_POLLS && observed.isPresent()
                 && menu.getCarried().isEmpty()) {
             return fail("服务器仅确认部分取出，已记录实际数量");
         }
@@ -279,7 +265,7 @@ public final class MinecraftContainerWithdrawalPort
             String message,
             boolean matchingItemsRemain
     ) {
-        Map<String, Integer> withdrawn = Map.copyOf(active.withdrawn);
+        Map<String, Integer> withdrawn = active.receipt.confirmed();
         closeContainer();
         active = null;
         return ContainerWithdrawalResult.succeeded(
@@ -290,25 +276,24 @@ public final class MinecraftContainerWithdrawalPort
     }
 
     private ContainerWithdrawalResult fail(String message) {
-        if (active != null && active.phase == Phase.CONFIRMING && active.clicks.hasResponse()) {
+        Map<String, Integer> unresolved = Map.of();
+        if (active != null && active.phase == Phase.CONFIRMING) {
             var menu = active.clicks.menu;
-            int moved = active.containerBefore - containerItemCount(menu, active.pendingItemId);
-            long receipts = MinecraftInventoryPickups.count(minecraft, active.pendingItemId) - active.pickupsBefore;
-            int gained = playerItemCount(menu, active.pendingItemId) - active.playerBefore;
-            if (moved > 0 && moved <= active.pendingCount && receipts >= 0 && gained - receipts == moved) {
-                active.withdrawn.merge(active.pendingItemId, moved, Math::addExact);
+            var observed = active.clicks.hasResponse() && MinecraftContainerInteractions.serverCursorEmpty(menu)
+                    ? active.before.confirmedWithdrawal(counts(menu, active.pendingItemId), active.pendingCount)
+                    : java.util.OptionalInt.empty();
+            int moved = observed.orElse(0);
+            if (moved > 0) active.receiptBatch.settle(Map.of(active.pendingItemId, moved));
+            if (moved < active.pendingCount && (observed.isEmpty() || !active.clicks.answered())) {
+                unresolved = Map.of(active.pendingItemId, active.pendingCount - moved);
             }
         }
         Map<String, Integer> withdrawn = active == null
                 ? Map.of()
-                : Map.copyOf(active.withdrawn);
+                : active.receipt.confirmed();
         closeContainer();
         active = null;
-        return ContainerWithdrawalResult.failed(
-                message,
-                withdrawn,
-                false
-        );
+        return new ContainerWithdrawalResult(ContainerTransferState.FAILED, message, withdrawn, false, unresolved);
     }
 
     private static Candidate findCandidate(
@@ -391,18 +376,11 @@ public final class MinecraftContainerWithdrawalPort
         return MinecraftContainerInteractions.slots(menu, false);
     }
 
-    private static int playerItemCount(
-            AbstractContainerMenu menu,
-            String itemId
-    ) {
-        return MinecraftContainerInteractions.serverCount(menu, playerSlots(menu), itemId);
-    }
-
-    private static int containerItemCount(
-            AbstractContainerMenu menu,
-            String itemId
-    ) {
-        return MinecraftContainerInteractions.serverCount(menu, containerSlots(menu), itemId);
+    private ContainerItemCounts counts(AbstractContainerMenu menu, String key) {
+        return new ContainerItemCounts(
+                MinecraftContainerInteractions.serverCount(menu, playerSlots(menu), key),
+                MinecraftContainerInteractions.serverCount(menu, containerSlots(menu), key),
+                MinecraftInventoryPickups.count(minecraft, key));
     }
 
     private void closeContainer() {
@@ -441,15 +419,14 @@ public final class MinecraftContainerWithdrawalPort
         private MinecraftContainerVisit visit;
         private final Set<String> matchingItemIds;
         private final boolean classificationBatch;
-        private final Map<String, Integer> withdrawn = new LinkedHashMap<>();
+        private final ContainerTransferReceipt receipt = new ContainerTransferReceipt();
+        private ContainerTransferReceipt.Batch receiptBatch;
         private ClassificationBatchPolicy batchPolicy = new ClassificationBatchPolicy(Set.of());
         private Phase phase = Phase.OPENING;
         private Instant deadline;
         private String pendingItemId = "";
         private int pendingCount;
-        private int playerBefore;
-        private long pickupsBefore;
-        private int containerBefore;
+        private ContainerItemCounts before;
         private int confirmationPolls;
         private MinecraftContainerInteractions.Batch clicks;
 

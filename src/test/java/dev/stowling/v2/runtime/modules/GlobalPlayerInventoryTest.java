@@ -70,7 +70,7 @@ class GlobalPlayerInventoryTest {
                     return ContainerTransferResult.succeeded("full", items);
                 }
                 source.set(Map.of(BREAD, 5));
-                return ContainerTransferResult.succeeded("stored", Map.of());
+                return ContainerTransferResult.succeeded("stored", Map.of(), items);
             }
 
             @Override

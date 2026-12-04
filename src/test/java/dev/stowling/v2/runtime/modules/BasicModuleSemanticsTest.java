@@ -1957,6 +1957,36 @@ class BasicModuleSemanticsTest {
     }
 
     @Test
+    void unansweredBatchKeepsItsConfirmedAmountAndStopsBeforeTryingAnotherBox() {
+        String key = "minecraft:anvil";
+        var target = target(5, 64, 5, "storage");
+        var workspace = new TaskRunWorkspace();
+        workspace.setResolvedCategories(List.of(target), Map.of(target, Set.of(key)), List.of());
+        workspace.recordWithdrawn(key, 64);
+        workspace.selectStorageTarget("carried").orElseThrow();
+        var transfers = new RecordingTransfers() {
+            @Override
+            public ContainerTransferResult startDeposit(ContainerTarget destination, Map<String, Integer> request) {
+                assertEquals(target, destination);
+                assertEquals(Map.of(key, 64), request);
+                return new ContainerTransferResult(dev.stowling.automation.ContainerTransferState.FAILED,
+                        "重开超时", Map.of(key, 24), Map.of(key, 40), Map.of(key, 24));
+            }
+        };
+        var context = contextWithTransfers(context(new ForbiddenNavigation(), transfers,
+                new FailedWithdrawals(), new FoodPort(), workspace), transfers);
+        var module = new DepositItemsActionModule(context, TaskStep.action(UUID.randomUUID(),
+                TaskModuleIds.DEPOSIT_ITEMS_TO_CONTAINERS, Map.of(TaskModuleIds.TARGET_REF, "output:storage",
+                        TaskModuleIds.ITEM_SOURCE, "carried", TaskModuleIds.RETRY_ON_FAILURE, "true")));
+
+        var result = module.start();
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertEquals(Map.of(key, 24), result.unconfirmed());
+        assertEquals(Map.of(key, 24), workspace.carriedItems());
+        assertEquals(Map.of(key, 40), workspace.progress().deliveredTo(target.position()));
+    }
+
+    @Test
     void categoryDepositWithMixedLedgersOnlyConsumesSelectedSource() {
         String collectedItem = "minecraft:gold_ingot";
         String carriedItem = "minecraft:iron_ingot";
@@ -3241,7 +3271,10 @@ class BasicModuleSemanticsTest {
                 ContainerTarget target,
                 Map<String, Integer> items
         ) {
-            return result;
+            var moved = new java.util.LinkedHashMap<>(items);
+            result.remaining().forEach((key, count) -> moved.computeIfPresent(key, (k, value) -> value - count));
+            moved.values().removeIf(count -> count == 0);
+            return new ContainerTransferResult(result.state(), result.message(), result.remaining(), moved);
         }
 
         @Override
@@ -3263,12 +3296,12 @@ class BasicModuleSemanticsTest {
                 Map<String, Integer> items
         ) {
             requested = Map.copyOf(items);
-            return ContainerTransferResult.succeeded("deposited", Map.of());
+            return ContainerTransferResult.succeeded("deposited", Map.of(), requested);
         }
 
         @Override
         public ContainerTransferResult pollDeposit() {
-            return ContainerTransferResult.succeeded("deposited", Map.of());
+            return ContainerTransferResult.succeeded("deposited", Map.of(), requested);
         }
 
         @Override

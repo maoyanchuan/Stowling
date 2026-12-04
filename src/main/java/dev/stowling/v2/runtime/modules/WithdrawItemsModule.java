@@ -175,6 +175,7 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
         context.workspace().setCacheHasMore(result.matchingItemsRemain()
                 && (!classificationBatch || !result.withdrawn().isEmpty()));
         inFlight = false;
+        if (!result.unconfirmed().isEmpty()) return TaskModuleResult.unconfirmed(result.message(), result.unconfirmed());
         if (result.state() == ContainerTransferState.FAILED) {
             if (context.workspace().classificationTask()
                     && !context.storageAutomation().hasTemporaryResources(

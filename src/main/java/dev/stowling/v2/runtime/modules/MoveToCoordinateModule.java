@@ -81,15 +81,7 @@ final class MoveToCoordinateModule implements TaskModuleExecutor {
     }
 
     private boolean isAtContainer() {
-        if (container == null || approach == null || container.partner() != null) {
-            return false;
-        }
-        if (!context.navigation().isWithinInteractionRange(position, container.standingArea(),
-                true, container.classificationStanding())) {
-            return false;
-        }
-        approach.cancel();
-        return true;
+        return approach != null && approach.arrivedAtSingleEntrance(container);
     }
 
     private TaskModuleResult unreachable() {

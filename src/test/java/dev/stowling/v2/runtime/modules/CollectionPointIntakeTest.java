@@ -262,7 +262,7 @@ class CollectionPointIntakeTest {
                 cached.merge(key, count, Integer::sum);
             });
             deposits.add(items.values().stream().mapToInt(Integer::intValue).sum());
-            return ContainerTransferResult.succeeded("deposited", Map.of());
+            return ContainerTransferResult.succeeded("deposited", Map.of(), items);
         }
 
         @Override

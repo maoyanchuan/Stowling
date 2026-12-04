@@ -5,7 +5,6 @@ import dev.stowling.automation.ContainerClickPlan;
 import dev.stowling.automation.ContainerInteractionBatch;
 import dev.stowling.automation.ItemIdentity;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
-import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import java.util.LinkedHashMap;
@@ -23,12 +22,14 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
 /** Navigation, exact component-aware transfers, and acknowledgement at one container. */
-final class MinecraftStorageAccess implements TaskModuleExecutor {
+final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRequest {
     private final Minecraft minecraft;
     private final TaskExecutionContext context;
     private final ContainerTarget target;
     private MinecraftContainerVisit visit;
     private final Map<String, Integer> remaining;
+    private final ContainerTransferReceipt receipt = new ContainerTransferReceipt();
+    private ContainerTransferReceipt.Batch receiptBatch;
     private Set<String> requestedBases;
     private Function<List<ItemStack>, Map<String, Integer>> withdrawalPlan;
     private final boolean quickWithdrawal;
@@ -49,7 +50,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
     private String pendingKey;
     private MinecraftContainerInteractions.Batch clicks;
     private final Map<String, Integer> pendingMoves = new LinkedHashMap<>();
-    private final Map<String, StorageTransferBatchConfirmation.Before> pendingBefore =
+    private final Map<String, ContainerItemCounts> pendingBefore =
             new LinkedHashMap<>();
     private long pendingStartedAt;
     private boolean rereading;
@@ -57,94 +58,28 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
     private StorageTransferBatchConfirmation pendingConfirmation;
     private TaskModuleResult result;
 
-    MinecraftStorageAccess(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget target, Map<String, Integer> requested, boolean withdraw,
-            boolean inspect) {
-        this(minecraft, context, target, requested, withdraw, inspect, false);
-    }
+    enum Operation { READ, WITHDRAW, DEPOSIT, EMPTY_BOX_SUPPLY, EMPTY_BOX_RETURN }
+
+    private final MinecraftContainerModule.StorageConfirmation confirmed;
 
     MinecraftStorageAccess(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget target, Map<String, Integer> requested, boolean withdraw,
-            boolean inspect, MinecraftStorageSession session) {
-        this(minecraft, context, target, requested, withdraw, inspect, false,
-                null, null, false, session);
-    }
-
-    static MinecraftStorageAccess collect(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget source, Function<List<ItemStack>, Map<String, Integer>> plan) {
-        return new MinecraftStorageAccess(minecraft, context, source, Map.of(),
-                true, false, false, plan, null);
-    }
-
-    static MinecraftStorageAccess withdrawEmptyBox(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget supply, String key) {
-        return new MinecraftStorageAccess(minecraft, context, supply, Map.of(key, 1),
-                true, false, true);
-    }
-
-    static MinecraftStorageAccess returnEmptyBox(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget destination, String key) {
-        return returnEmptyBoxes(minecraft, context, destination, Map.of(key, 1));
-    }
-
-    static MinecraftStorageAccess returnEmptyBoxes(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget destination, Map<String, Integer> requested) {
-        if (requested.entrySet().stream().anyMatch(entry -> !context.workspace().isEmptyBox(entry.getKey())
-                || entry.getValue() <= 0)) {
-            throw new IllegalArgumentException("空盒归还只能存入空潜影盒");
-        }
-        return new MinecraftStorageAccess(minecraft, context, destination, requested,
-                false, false, false, null, null, true);
-    }
-
-    static MinecraftStorageAccess warehouseBox(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget target, String key, boolean withdraw, Runnable confirmation) {
-        return new MinecraftStorageAccess(minecraft, context, target, Map.of(key, 1), withdraw,
-                false, false, null, confirmation);
-    }
-
-    private MinecraftStorageAccess(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget target, Map<String, Integer> requested, boolean withdraw,
-            boolean inspect, boolean emptyBoxSupply) {
-        this(minecraft, context, target, requested, withdraw, inspect, emptyBoxSupply, null, null);
-    }
-
-    private MinecraftStorageAccess(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget target, Map<String, Integer> requested, boolean withdraw,
-            boolean inspect, boolean emptyBoxSupply,
+            ContainerTarget target, Map<String, Integer> requested, Operation operation,
             Function<List<ItemStack>, Map<String, Integer>> withdrawalPlan,
-            Runnable warehouseConfirmation) {
-        this(minecraft, context, target, requested, withdraw, inspect, emptyBoxSupply,
-                withdrawalPlan, warehouseConfirmation, false);
-    }
-
-    private MinecraftStorageAccess(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget target, Map<String, Integer> requested, boolean withdraw,
-            boolean inspect, boolean emptyBoxSupply,
-            Function<List<ItemStack>, Map<String, Integer>> withdrawalPlan,
-            Runnable warehouseConfirmation, boolean emptyBoxReturn) {
-        this(minecraft, context, target, requested, withdraw, inspect, emptyBoxSupply,
-                withdrawalPlan, warehouseConfirmation, emptyBoxReturn, null);
-    }
-
-    private MinecraftStorageAccess(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget target, Map<String, Integer> requested, boolean withdraw,
-            boolean inspect, boolean emptyBoxSupply,
-            Function<List<ItemStack>, Map<String, Integer>> withdrawalPlan,
-            Runnable warehouseConfirmation, boolean emptyBoxReturn,
+            MinecraftContainerModule.StorageConfirmation confirmed, Runnable warehouseConfirmation,
             MinecraftStorageSession session) {
+        this.confirmed = confirmed;
         this.minecraft = minecraft;
         this.context = context;
         this.target = target;
-        this.emptyBoxReturn = emptyBoxReturn;
+        emptyBoxReturn = operation == Operation.EMPTY_BOX_RETURN;
         this.returnHand = emptyBoxReturn && !context.workspace().classificationTask()
                 ? new MinecraftContainerOpenHand(minecraft) : null;
         this.session = session;
         this.remaining = new LinkedHashMap<>(requested);
         this.requestedBases = itemBases(requested);
-        this.withdraw = withdraw;
-        this.inspect = inspect;
-        this.emptyBoxSupply = emptyBoxSupply;
+        emptyBoxSupply = operation == Operation.EMPTY_BOX_SUPPLY;
+        withdraw = emptyBoxSupply || operation == Operation.WITHDRAW;
+        inspect = operation == Operation.READ;
         this.withdrawalPlan = withdrawalPlan;
         this.quickWithdrawal = withdrawalPlan != null;
         this.warehouseConfirmation = warehouseConfirmation;
@@ -162,15 +97,23 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
                 : new MinecraftContainerVisit(minecraft, context.navigation(), target, returnHand);
     }
 
-    List<ItemStack> contents() {
+    @Override
+    public List<ItemStack> contents() {
         return contents;
     }
 
-    ContainerTarget target() {
+    @Override
+    public ContainerTarget target() {
         return target;
     }
 
-    Map<String, Integer> remaining() {
+    @Override
+    public Map<String, Integer> transferred() {
+        return receipt.confirmed();
+    }
+
+    @Override
+    public Map<String, Integer> remaining() {
         return Map.copyOf(remaining);
     }
 
@@ -187,7 +130,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
         if (minecraft.player == null || minecraft.gameMode == null || minecraft.level == null) {
             return finish(false, "当前世界不可用，物品归属已保留");
         }
-        if (++age > 2400 && safeToStop()) {
+        if (++age > 2400) {
             return finish(false, "容器存取超时");
         }
         if (stop && pendingKey == null) {
@@ -222,7 +165,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
             }
             return reopenForConfirmation();
         }
-        if (lostMenu && (pendingKey == null || !serverReread && !clicks.hasResponse())) {
+        if (lostMenu && (pendingKey == null || !serverReread && !clicks.answered())) {
             return finish(false, "容器已关闭，已确认的存取数量已保留");
         }
         AbstractContainerMenu menu = serverReread ? rereadMenu : lostMenu ? clicks.menu : current;
@@ -271,26 +214,10 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
                 accepted = observed.orElseThrow();
             }
             boolean partial = !accepted.equals(pendingMoves);
-            if (withdraw) {
-                context.inventory().recordWithdrawn(context.workspace().inventoryAccount(),
-                        accepted);
-            } else {
-                context.workspace().consumeDeposit("managed", accepted,
-                        Map.of());
-                context.workspace().progress().recordDelivery(target.position(),
-                        accepted);
-            }
-            accepted.forEach((key, amount) -> remaining.compute(key,
-                    (ignored, value) -> Math.max(0, value - amount)));
-            pendingKey = null;
-            pendingMoves.clear();
-            pendingBefore.clear();
+            recordConfirmed(accepted);
             age = 0;
             if (emptyBoxReturn && !lostMenu) {
                 contents = MinecraftContainerInteractions.contents(menu);
-            }
-            if (warehouseConfirmation != null && !accepted.isEmpty()) {
-                warehouseConfirmation.run();
             }
             if (lostMenu) return finish(false, "菜单已关闭，已记录本批确认数量");
             if (partial) return finish(false, "服务器仅接受本批部分物品，已记账，剩余物品交给下一容器");
@@ -321,12 +248,13 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
         if (candidate == null) return finish(true, "容器存取已完成");
         pendingKey = candidate.key();
         rereadMenu = null;
+        receiptBatch = receipt.beginBatch();
         clicks = visit.beginBatch();
         pendingStartedAt = System.nanoTime();
         var batch = new ContainerInteractionBatch(pendingKey, true);
         while (candidate != null && batch.accepts(candidate.key(), candidate.clicks())) {
             String key = candidate.key();
-            pendingBefore.computeIfAbsent(key, item -> new StorageTransferBatchConfirmation.Before(
+            pendingBefore.computeIfAbsent(key, item -> new ContainerItemCounts(
                     count(menu, true, item), count(menu, false, item),
                     MinecraftInventoryPickups.count(minecraft, item)));
             pendingMoves.merge(key, candidate.amount(), Math::addExact);
@@ -344,6 +272,17 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
                 withdraw, emptyBoxSupply, emptyBoxReturn, context.workspace().classificationTask());
         settle = 0;
         return TaskModuleResult.waiting("正在批量" + (withdraw ? "取出" : "存入"));
+    }
+
+    private void recordConfirmed(Map<String, Integer> accepted) {
+        var booked = receiptBatch.settle(accepted);
+        if (!booked.isEmpty()) confirmed.accept(target, withdraw, booked);
+        booked.forEach((key, amount) -> remaining.compute(key,
+                (ignored, value) -> Math.max(0, value - amount)));
+        pendingKey = null;
+        pendingMoves.clear();
+        pendingBefore.clear();
+        if (warehouseConfirmation != null && !booked.isEmpty()) warehouseConfirmation.run();
     }
 
     private TaskModuleResult reopenForConfirmation() {
@@ -415,7 +354,22 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
                     "target=" + target.position() + "; success=" + success, 0, false);
             visit.closeMenu();
         }
-        result = success ? TaskModuleResult.succeeded(message) : TaskModuleResult.failed(message);
+        if (!success && pendingKey != null) {
+            Map<String, Integer> unresolved = Map.copyOf(pendingMoves);
+            if (clicks.hasResponse() && minecraft.player != null && minecraft.level != null) {
+                var original = clicks.menu;
+                var settlement = pendingConfirmation.interrupted(key -> new ContainerItemCounts(
+                        count(original, true, key), count(original, false, key),
+                        MinecraftInventoryPickups.count(minecraft, key)),
+                        MinecraftContainerInteractions.serverCursorEmpty(original), clicks.answered());
+                unresolved = settlement.unconfirmed();
+                recordConfirmed(settlement.accepted());
+            }
+            result = unresolved.isEmpty() ? TaskModuleResult.failed(message)
+                    : TaskModuleResult.unconfirmed(message, unresolved);
+        } else {
+            result = success ? TaskModuleResult.succeeded(message) : TaskModuleResult.failed(message);
+        }
         return result;
     }
 
@@ -439,7 +393,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
         }
     }
 
-    static List<Integer> slots(AbstractContainerMenu menu, boolean player) {
+    private static List<Integer> slots(AbstractContainerMenu menu, boolean player) {
         return MinecraftContainerInteractions.transferSlots(menu, player);
     }
 

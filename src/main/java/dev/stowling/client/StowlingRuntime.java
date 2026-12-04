@@ -4,10 +4,8 @@ import baritone.api.BaritoneAPI;
 import dev.stowling.Stowling;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.client.automation.MinecraftCategoryZoneResolver;
-import dev.stowling.client.automation.MinecraftContainerInspectionPort;
+import dev.stowling.client.automation.MinecraftContainerModule;
 import dev.stowling.client.automation.MinecraftContainerRegionScanner;
-import dev.stowling.client.automation.MinecraftContainerTransferPort;
-import dev.stowling.client.automation.MinecraftContainerWithdrawalPort;
 import dev.stowling.client.automation.ClientThreadNavigationPort;
 import dev.stowling.client.automation.MinecraftDroppedItemObserver;
 import dev.stowling.client.automation.MinecraftFoodConsumptionPort;
@@ -97,15 +95,16 @@ public final class StowlingRuntime implements AutoCloseable {
                 new CategoryMarkerCacheStore(configDirectory.resolve(
                         "stowling-category-marker-cache.json"
                 ));
+        var containers = new MinecraftContainerModule(minecraft);
         TaskModuleRuntimeRegistry moduleRuntime = new TaskModuleRuntimeRegistry(
                 navigationPort,
                 new MinecraftDroppedItemObserver(minecraft, scheduler),
                 containerScanner,
-                new MinecraftContainerTransferPort(minecraft, scheduler, navigationPort),
-                new MinecraftContainerWithdrawalPort(minecraft, scheduler, navigationPort),
-                new MinecraftContainerInspectionPort(minecraft, scheduler, navigationPort),
+                containers.deposits(scheduler, navigationPort),
+                containers.withdrawals(scheduler, navigationPort),
+                containers.inspections(scheduler, navigationPort),
                 categoryMarkerCache,
-                new MinecraftFoodConsumptionPort(minecraft, scheduler),
+                new MinecraftFoodConsumptionPort(minecraft, scheduler, containers),
                 new MinecraftCategoryZoneResolver(
                         minecraft,
                         scheduler,
@@ -124,7 +123,7 @@ public final class StowlingRuntime implements AutoCloseable {
         moduleRuntime.setStorageAutomation(
                 new dev.stowling.client.automation.MinecraftStorageAutomation(
                         minecraft, storageSettings, containerScanner, warehouse,
-                        warehouse::getForMaterial));
+                        warehouse::getForMaterial, containers));
         TaskRunManager taskRuns = new TaskRunManager(
                 navigationPort,
                 moduleRuntime,

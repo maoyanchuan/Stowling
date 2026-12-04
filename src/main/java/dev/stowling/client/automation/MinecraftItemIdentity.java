@@ -102,6 +102,12 @@ public final class MinecraftItemIdentity {
     private record Variant(String base, DataComponentPatch patch) {
     }
 
+    static boolean foodMatches(ItemStack stack, String itemId, Set<String> allowedKeys) {
+        return !stack.isEmpty() && stack.get(DataComponents.FOOD) != null
+                && itemId.equals(MinecraftItemIdentity.base(stack))
+                && (allowedKeys == null || allowedKeys.contains(MinecraftItemIdentity.key(stack)));
+    }
+
     public static boolean isBox(ItemStack stack) {
         return !stack.isEmpty() && ItemIdentity.isBox(base(stack));
     }

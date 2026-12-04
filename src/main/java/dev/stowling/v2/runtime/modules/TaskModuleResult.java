@@ -1,14 +1,21 @@
 package dev.stowling.v2.runtime.modules;
 
+import java.util.Map;
 import java.util.Objects;
 
 public record TaskModuleResult(
         TaskModuleState state,
-        String message
+        String message,
+        Map<String, Integer> unconfirmed
 ) {
+    public TaskModuleResult(TaskModuleState state, String message) {
+        this(state, message, Map.of());
+    }
+
     public TaskModuleResult {
         state = Objects.requireNonNull(state, "state");
         message = Objects.requireNonNull(message, "message");
+        unconfirmed = Map.copyOf(unconfirmed);
     }
 
     public static TaskModuleResult running(String message) {
@@ -25,6 +32,10 @@ public record TaskModuleResult(
 
     public static TaskModuleResult failed(String message) {
         return new TaskModuleResult(TaskModuleState.FAILED, message);
+    }
+
+    public static TaskModuleResult unconfirmed(String reason, Map<String, Integer> items) {
+        return new TaskModuleResult(TaskModuleState.FAILED, reason + "；在途数量未确认 " + items, items);
     }
 
     public static TaskModuleResult skipped(String message) {

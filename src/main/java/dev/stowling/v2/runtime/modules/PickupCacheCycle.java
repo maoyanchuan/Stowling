@@ -1,5 +1,6 @@
 package dev.stowling.v2.runtime.modules;
 
+import dev.stowling.automation.ContainerApproach;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferResult;
 import dev.stowling.automation.ContainerTransferState;
@@ -8,7 +9,6 @@ import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.TaskStep;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,7 +23,6 @@ final class PickupCacheCycle implements TaskModuleExecutor {
     private DroppedItemCollectionEngine collection;
     private List<ContainerTarget> containers;
     private ContainerTarget target;
-    private Map<String, Integer> requested = Map.of();
     private boolean inFlight;
     private boolean stopping;
     private TaskModuleResult terminal;
@@ -56,8 +55,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
             target = containers.stream().filter(candidate -> !unavailable.contains(candidate)
                             && !fullCaches.contains(candidate))
                     .min(Comparator.<ContainerTarget>comparingInt(candidate ->
-                            context.navigation().isWithinInteractionRange(candidate.position(),
-                                    candidate.standingArea(), false) ? 0 : 1)
+                            ContainerApproach.inPickupRange(context.navigation(), candidate) ? 0 : 1)
                             .thenComparing(context.storageAutomation().pickupCacheOrder()))
                     .orElse(null);
             if (target == null) {
@@ -65,7 +63,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
                 return finish("缓存容量不足或容器不可用，未存物品保留在背包，已停止继续拾取", true);
             }
         }
-        requested = context.inventory().unlockedItems();
+        var requested = context.inventory().unlockedItems();
         dev.stowling.v2.runtime.TaskTrace.event("DECISION", "pickup.cache.select",
                 "target=" + target.position() + "; standingArea=" + target.standingArea()
                         + "; knownFull=" + fullCaches.size() + "; unavailable=" + unavailable.size()
@@ -124,15 +122,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
         inFlight = false;
         boolean full = context.containerTransfers().isPickupCacheFull(target);
         if (full) fullCaches.add(target);
-        Map<String, Integer> deposited = new LinkedHashMap<>();
-        requested.forEach((key, count) -> {
-            int moved = count - result.remaining().getOrDefault(key, 0);
-            if (moved > 0) deposited.put(key, moved);
-        });
-        if (!result.transferred().isEmpty()) {
-            deposited.clear();
-            deposited.putAll(result.transferred());
-        }
+        Map<String, Integer> deposited = result.transferred();
         context.workspace().consumeDeposit("managed", deposited, Map.of());
         dev.stowling.v2.runtime.TaskTrace.event("DECISION", "pickup.cache.result",
                 "target=" + target.position() + "; state=" + result.state()

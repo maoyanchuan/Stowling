@@ -7,8 +7,14 @@ public record ContainerTransferResult(
         ContainerTransferState state,
         String message,
         Map<String, Integer> remaining,
-        Map<String, Integer> transferred
+        Map<String, Integer> transferred,
+        Map<String, Integer> unconfirmed
 ) {
+    public ContainerTransferResult(ContainerTransferState state, String message,
+            Map<String, Integer> remaining, Map<String, Integer> transferred) {
+        this(state, message, remaining, transferred, Map.of());
+    }
+
     public ContainerTransferResult(ContainerTransferState state, String message,
             Map<String, Integer> remaining) {
         this(state, message, remaining, Map.of());
@@ -16,6 +22,7 @@ public record ContainerTransferResult(
 
     public ContainerTransferResult {
         transferred = Map.copyOf(transferred);
+        unconfirmed = Map.copyOf(unconfirmed);
         state = Objects.requireNonNull(state, "state");
         message = Objects.requireNonNull(message, "message");
         remaining = Map.copyOf(Objects.requireNonNull(remaining, "remaining"));
@@ -41,6 +48,11 @@ public record ContainerTransferResult(
                 message,
                 remaining
         );
+    }
+
+    public static ContainerTransferResult succeeded(String message, Map<String, Integer> remaining,
+            Map<String, Integer> transferred) {
+        return new ContainerTransferResult(ContainerTransferState.SUCCEEDED, message, remaining, transferred);
     }
 
     public static ContainerTransferResult failed(

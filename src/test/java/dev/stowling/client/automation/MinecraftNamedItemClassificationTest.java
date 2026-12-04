@@ -207,7 +207,7 @@ class MinecraftNamedItemClassificationTest {
             assertEquals(independent ? 1 : 0, EmptyBoxSupplyPlan.surplus(stock, 1, 2, independent).size());
             assertEquals(independent ? 26 : 24, ShulkerTransferPlanner.remainingBatchSlots(stock, Map.of(), 27, independent));
         }
-        var before = new StorageTransferBatchConfirmation.Before(1, 0, 0);
+        var before = new ContainerItemCounts(1, 0, 0);
         var receipt = new StorageTransferBatchConfirmation(Map.of(yellowKey, before, limeKey, before),
                 namedStock, false, false, true, true);
         assertEquals(namedStock, receipt.acceptedServerPlayerSnapshot(key -> 0, key -> 0, true, true)

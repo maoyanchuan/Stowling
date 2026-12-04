@@ -10,9 +10,6 @@ final class DepositBatchConfirmation {
     private static final Duration IN_PLACE_STALL_TIMEOUT = Duration.ofSeconds(2);
     enum Mode { LIVE, SETTLEMENT, SERVER_SNAPSHOT }
 
-    record Counts(int player, int container, long pickups) {
-    }
-
     void observeDestination(java.util.function.ToIntFunction<String> counts) {
         for (var entry : moves.entrySet()) {
             var move = entry.getValue();
@@ -27,16 +24,16 @@ final class DepositBatchConfirmation {
 
     private final Map<String, PendingMove> moves = new LinkedHashMap<>();
 
-    void record(String key, int count, Function<String, Counts> before) {
+    void record(String key, int count, Function<String, ContainerItemCounts> before) {
         moves.computeIfAbsent(key, item -> new PendingMove(before.apply(item))).count += count;
     }
 
-    boolean observe(Mode mode, Function<String, Counts> current) {
+    boolean observe(Mode mode, Function<String, ContainerItemCounts> current) {
         boolean needsSnapshot = false;
         for (var entry : moves.entrySet()) {
             PendingMove move = entry.getValue();
             if (move.observation.stable()) continue;
-            Counts now = current.apply(entry.getKey());
+            ContainerItemCounts now = current.apply(entry.getKey());
             int containerDelta = now.container() - move.before.container();
             int lastDelta = move.observation.delta();
             int polls = move.observation.observations();
@@ -89,7 +86,18 @@ final class DepositBatchConfirmation {
         return accepted;
     }
 
-    String describe(Function<String, Counts> current) {
+    Map<String, Integer> unconfirmed(boolean completeReply) {
+        Map<String, Integer> result = new LinkedHashMap<>();
+        moves.forEach((key, move) -> {
+            int confirmed = move.observation.stable() ? move.observation.delta() : 0;
+            if ((!completeReply || !move.observation.stable()) && confirmed < move.count) {
+                result.put(key, move.count - confirmed);
+            }
+        });
+        return Map.copyOf(result);
+    }
+
+    String describe(Function<String, ContainerItemCounts> current) {
         return moves.entrySet().stream().map(entry -> {
             PendingMove move = entry.getValue();
             return entry.getKey() + " planned=" + move.count + " before=" + move.before
@@ -101,11 +109,11 @@ final class DepositBatchConfirmation {
         private static final DepositTransferPlan.TransferObservation UNOBSERVED =
                 new DepositTransferPlan.TransferObservation(-1, 0, false);
 
-        private final Counts before;
+        private final ContainerItemCounts before;
         private int count;
         private DepositTransferPlan.TransferObservation observation = UNOBSERVED;
 
-        private PendingMove(Counts before) {
+        private PendingMove(ContainerItemCounts before) {
             this.before = before;
         }
     }

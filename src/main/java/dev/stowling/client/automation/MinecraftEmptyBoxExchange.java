@@ -2,7 +2,6 @@ package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
-import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import java.util.Map;
@@ -12,7 +11,7 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 
 /** Exchanges one fully owned stack for an empty box when the player's inventory is full. */
-final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
+final class MinecraftEmptyBoxExchange implements MinecraftContainerModule.ExchangeRequest {
     private final Minecraft minecraft;
     private final TaskExecutionContext context;
     private final ContainerTarget supply;
@@ -22,9 +21,15 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
     private int stashedCount;
     private StorageTransferConfirmation removed;
     private StorageTransferConfirmation acquired;
-    private long pickupsBefore;
-    private long boxPickupsBefore;
+    private ContainerItemCounts stashBefore;
+    private ContainerItemCounts boxBefore;
+    private final java.util.function.BiConsumer<Map<String, Integer>, Map<String, Integer>> onSettlement;
     private boolean opened;
+    private final ContainerTransferReceipt deposits = new ContainerTransferReceipt();
+    private final ContainerTransferReceipt withdrawals = new ContainerTransferReceipt();
+    private ContainerTransferReceipt.Batch depositBatch;
+    private ContainerTransferReceipt.Batch withdrawalBatch;
+    private MinecraftContainerInteractions.Batch clicks;
     private boolean sent;
     private boolean reread;
     private AbstractContainerMenu supplySnapshot;
@@ -33,10 +38,12 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
     private TaskModuleResult terminal;
 
     MinecraftEmptyBoxExchange(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget supply) {
+            ContainerTarget supply,
+            java.util.function.BiConsumer<Map<String, Integer>, Map<String, Integer>> onSettlement) {
         this.minecraft = minecraft;
         this.context = context;
         this.supply = supply;
+        this.onSettlement = onSettlement;
         visit = newVisit();
     }
 
@@ -49,12 +56,9 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
                 classification);
     }
 
-    ItemStack box() {
+    @Override
+    public ItemStack box() {
         return box.copy();
-    }
-
-    Map<String, Integer> stashed() {
-        return Map.of(stashedKey, stashedCount);
     }
 
     @Override
@@ -69,11 +73,7 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
         if (!opened) {
             TaskModuleResult result = visit.tick();
             if (result.state() == TaskModuleState.FAILED) {
-                if (!sent) return finish(false, result.message());
-                visit.cancelNavigation();
-                visit.closeMenu();
-                visit = newVisit();
-                return TaskModuleResult.waiting("空盒交换已发送，等待重新读取供应箱确认");
+                return finish(false, result.message());
             }
             if (result.state() != TaskModuleState.SUCCEEDED) return result;
             opened = true;
@@ -92,10 +92,10 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
         if (!reread) return reopenSupply();
         String boxKey = MinecraftItemIdentity.key(box);
         boolean confirmed = removed.matches(count(menu, true, stashedKey),
-                MinecraftInventoryPickups.count(minecraft, stashedKey) - pickupsBefore,
+                MinecraftInventoryPickups.count(minecraft, stashedKey) - stashBefore.pickups(),
                 true, () -> count(menu, false, stashedKey))
                 && acquired.matches(count(menu, true, boxKey),
-                        MinecraftInventoryPickups.count(minecraft, boxKey) - boxPickupsBefore,
+                        MinecraftInventoryPickups.count(minecraft, boxKey) - boxBefore.pickups(),
                         true, () -> count(menu, false, boxKey));
         if (!confirmed && !removed.matchesServerContainer(true,
                 count(menu, false, stashedKey))) {
@@ -106,9 +106,7 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
             if (current == null) return finish(false, "供应箱已关闭，空盒尚未确认");
             return TaskModuleResult.waiting("等待空潜影盒进入背包");
         }
-        context.workspace().consumeDeposit("managed", stashed(), Map.of());
-        context.inventory().recordWithdrawn(context.workspace().inventoryAccount(),
-                Map.of(boxKey, 1));
+        settle(stashedCount, 1);
         return finish(true, "空盒交换已确认，装盒后取回暂存物品");
     }
 
@@ -144,16 +142,18 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
                 box = empty.copyWithCount(1);
                 stashedKey = key;
                 stashedCount = stack.getCount();
-                removed = StorageTransferConfirmation.exact(count(menu, true, key),
-                        count(menu, false, key), -stashedCount);
+                stashBefore = counts(menu, key);
+                removed = StorageTransferConfirmation.exact(stashBefore.player(), stashBefore.container(), -stashedCount);
                 String boxKey = MinecraftItemIdentity.key(box);
-                acquired = StorageTransferConfirmation.emptyBoxSupply(count(menu, true, boxKey));
-                pickupsBefore = MinecraftInventoryPickups.count(minecraft, key);
-                boxPickupsBefore = MinecraftInventoryPickups.count(minecraft, boxKey);
+                boxBefore = counts(menu, boxKey);
+                acquired = StorageTransferConfirmation.emptyBoxSupply(boxBefore.player());
+                clicks = visit.beginBatch();
+                depositBatch = deposits.beginBatch();
+                withdrawalBatch = withdrawals.beginBatch();
                 sent = true;
-                MinecraftContainerInteractions.click(minecraft, menu, supplySlot, 0, ContainerInput.PICKUP);
-                MinecraftContainerInteractions.click(minecraft, menu, playerSlot, 0, ContainerInput.PICKUP);
-                MinecraftContainerInteractions.click(minecraft, menu, supplySlot, 0, ContainerInput.PICKUP);
+                clicks.click(supplySlot, 0, ContainerInput.PICKUP);
+                clicks.click(playerSlot, 0, ContainerInput.PICKUP);
+                clicks.click(supplySlot, 0, ContainerInput.PICKUP);
                 return TaskModuleResult.waiting("暂存一组任务物品以取出空潜影盒");
             }
         }
@@ -164,8 +164,38 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
         return MinecraftContainerInteractions.serverCount(menu, MinecraftContainerInteractions.slots(menu, player), key);
     }
 
+    private ContainerItemCounts counts(AbstractContainerMenu menu, String key) {
+        return new ContainerItemCounts(count(menu, true, key), count(menu, false, key),
+                MinecraftInventoryPickups.count(minecraft, key));
+    }
+
+    private void settle(int stashed, int taken) {
+        var stored = depositBatch.settle(stashed == 0 ? Map.of() : Map.of(stashedKey, stashed));
+        var received = withdrawalBatch.settle(taken == 0 ? Map.of() : Map.of(MinecraftItemIdentity.key(box), taken));
+        onSettlement.accept(stored, received);
+    }
+
     private TaskModuleResult finish(boolean success, String message) {
         terminal = success ? TaskModuleResult.succeeded(message) : TaskModuleResult.failed(message);
+        if (!success && sent) {
+            String boxKey = MinecraftItemIdentity.key(box);
+            int stashed = 0;
+            int taken = 0;
+            if (minecraft.player != null && clicks.hasResponse()
+                    && MinecraftContainerInteractions.serverCursorEmpty(clicks.menu)) {
+                stashed = stashBefore.confirmedMovement(counts(clicks.menu, stashedKey), stashedCount, false).orElse(0);
+                taken = boxBefore.confirmedWithdrawal(counts(clicks.menu, boxKey), 1).orElse(0);
+            }
+            settle(stashed, taken);
+            if (stashed == stashedCount && taken == 1) {
+                terminal = TaskModuleResult.succeeded("原供应箱回执已确认空盒交换");
+            } else {
+                Map<String, Integer> unresolved = new java.util.LinkedHashMap<>();
+                if (stashed < stashedCount) unresolved.put(stashedKey, stashedCount - stashed);
+                if (taken == 0) unresolved.merge(boxKey, 1, Math::addExact);
+                terminal = TaskModuleResult.unconfirmed(message, unresolved);
+            }
+        }
         visit.cancelNavigation();
         if (minecraft.player != null && minecraft.player.containerMenu.getCarried().isEmpty()) {
             visit.closeMenu();

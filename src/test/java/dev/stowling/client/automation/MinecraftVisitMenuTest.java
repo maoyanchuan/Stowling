@@ -118,10 +118,10 @@ class MinecraftVisitMenuTest {
         assertEquals(15, contents.getFirst().getCount());
     }
 
-    private static DepositBatchConfirmation.Counts before(AbstractContainerMenu menu, String key) {
+    private static ContainerItemCounts before(AbstractContainerMenu menu, String key) {
         int count = MinecraftContainerInteractions.serverCount(menu,
                 MinecraftContainerInteractions.slots(menu, false), key);
-        return new DepositBatchConfirmation.Counts(0, count, 0);
+        return new ContainerItemCounts(0, count, 0);
     }
 
     private static ItemStack stone(int count) {

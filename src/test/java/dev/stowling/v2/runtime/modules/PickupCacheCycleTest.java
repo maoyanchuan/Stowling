@@ -427,7 +427,7 @@ class PickupCacheCycleTest {
                 latePickup = false;
                 gain();
             }
-            return ContainerTransferResult.succeeded("confirmed", left);
+            return ContainerTransferResult.succeeded("confirmed", left, moved);
         }
 
         @Override

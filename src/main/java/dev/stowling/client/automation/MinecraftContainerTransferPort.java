@@ -27,7 +27,7 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
-public final class MinecraftContainerTransferPort
+final class MinecraftContainerTransferPort
         implements ContainerTransferPort {
     private static final Duration TRANSFER_TIMEOUT = Duration.ofSeconds(8);
     private static final int CURSOR_PRIMARY = 0;
@@ -460,12 +460,12 @@ public final class MinecraftContainerTransferPort
         return ContainerTransferResult.pending("等待服务器确认实际存入数量", remaining());
     }
 
-    private Function<String, DepositBatchConfirmation.Counts> inventoryCounts(
+    private Function<String, ContainerItemCounts> inventoryCounts(
             AbstractContainerMenu menu
     ) {
         Map<String, Integer> player = MinecraftContainerInteractions.serverCounts(menu, playerSlots(menu));
         Map<String, Integer> container = MinecraftContainerInteractions.serverCounts(menu, containerSlots(menu));
-        return key -> new DepositBatchConfirmation.Counts(player.getOrDefault(key, 0),
+        return key -> new ContainerItemCounts(player.getOrDefault(key, 0),
                 container.getOrDefault(key, 0), MinecraftInventoryPickups.count(minecraft, key));
     }
 
@@ -578,7 +578,8 @@ public final class MinecraftContainerTransferPort
         if (menu != null && !restoreCarried(menu)) {
             return beginRollback(message);
         }
-        if (active.batch != null && active.clicks.hasResponse()) {
+        if (active.batch != null && active.clicks.hasResponse()
+                && MinecraftContainerInteractions.serverCursorEmpty(active.clicks.menu)) {
             var sentMenu = active.clicks.menu;
             var counts = MinecraftContainerInteractions.serverCounts(sentMenu, containerSlots(sentMenu));
             try {
@@ -586,6 +587,11 @@ public final class MinecraftContainerTransferPort
             } catch (IllegalStateException failure) {
                 message = failure.getMessage();
             }
+        }
+        if (active.batch != null) {
+            active.unconfirmed = active.batch.unconfirmed(active.clicks.answered()
+                    || active.rereadReady && active.batch.settled());
+            if (!active.unconfirmed.isEmpty()) message += "；在途存入未确认 " + active.unconfirmed;
         }
         active.applyConfirmed();
         closeContainer();
@@ -759,7 +765,9 @@ public final class MinecraftContainerTransferPort
         private MinecraftContainerVisit visit;
         private final ContainerTarget target;
         private final Map<String, Integer> remaining;
-        private final Map<String, Integer> transferred = new LinkedHashMap<>();
+        private final ContainerTransferReceipt receipt = new ContainerTransferReceipt();
+        private ContainerTransferReceipt.Batch receiptBatch;
+        private Map<String, Integer> unconfirmed = Map.of();
         private final boolean avoidPickups;
         private final boolean keepOpen;
         private final boolean tightApproach;
@@ -776,22 +784,20 @@ public final class MinecraftContainerTransferPort
         private String rollbackMessage = "";
 
         DepositBatchConfirmation beginBatch() {
+            receiptBatch = receipt.beginBatch();
             batch = new DepositBatchConfirmation();
             return batch;
         }
 
         void applyConfirmed() {
             if (batch == null) return;
-            batch.accepted().forEach((key, count) -> {
-                decrement(remaining, key, count);
-                transferred.merge(key, count, Math::addExact);
-            });
+            receiptBatch.settle(batch.accepted()).forEach((key, count) -> decrement(remaining, key, count));
             batch = null;
             sourceSlot = -1;
         }
 
         ContainerTransferResult result(ContainerTransferState state, String message) {
-            return new ContainerTransferResult(state, message, remaining, transferred);
+            return new ContainerTransferResult(state, message, remaining, receipt.confirmed(), unconfirmed);
         }
 
         static ActiveDeposit ordinary(ContainerTarget target, Map<String, Integer> items,

@@ -10,7 +10,7 @@ import dev.stowling.v2.runtime.modules.TaskModuleState;
 import java.util.Objects;
 import net.minecraft.client.Minecraft;
 
-public final class MinecraftContainerInspectionPort implements ContainerInspectionPort {
+final class MinecraftContainerInspectionPort implements ContainerInspectionPort {
     private final Minecraft minecraft;
     private final ClientActionScheduler scheduler;
     private final NavigationPort navigation;

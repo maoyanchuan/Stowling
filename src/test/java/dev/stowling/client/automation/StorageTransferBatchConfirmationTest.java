@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 class StorageTransferBatchConfirmationTest {
     @Test
     void twentySevenEmptyBoxesUseOneServerReceiptEvenWhenTheHopperDrainsEveryColor() {
-        Map<String, StorageTransferBatchConfirmation.Before> before = new LinkedHashMap<>();
+        Map<String, ContainerItemCounts> before = new LinkedHashMap<>();
         Map<String, Integer> moved = new LinkedHashMap<>();
         var batch = new dev.stowling.automation.ContainerInteractionBatch("", true);
         for (int box = 0; box < 27; box++) {
@@ -20,7 +20,7 @@ class StorageTransferBatchConfirmationTest {
                     + "#empty-" + box;
             assertTrue(batch.accepts(key, 1));
             batch.record(1, 1);
-            before.put(key, new StorageTransferBatchConfirmation.Before(1, 0, 0));
+            before.put(key, new ContainerItemCounts(1, 0, 0));
             moved.put(key, 1);
         }
         var receipt = new StorageTransferBatchConfirmation(before, moved, false, false, true);
@@ -36,7 +36,7 @@ class StorageTransferBatchConfirmationTest {
     @Test
     void emptyBoxReturnUsesFreshServerPlayerCountsWhenAHopperDrainsTheDestination() {
         String key = "minecraft:black_shulker_box";
-        var before = Map.of(key, new StorageTransferBatchConfirmation.Before(2, 0, 2));
+        var before = Map.of(key, new ContainerItemCounts(2, 0, 2));
         var receipt = new StorageTransferBatchConfirmation(before, Map.of(key, 1),
                 false, false, true);
 
@@ -53,7 +53,7 @@ class StorageTransferBatchConfirmationTest {
     @Test
     void rejectedPredictedReturnsDoNotConsumeBoxesAndAnOccupiedCursorDoesNotConfirm() {
         String key = "minecraft:shulker_box";
-        var before = Map.of(key, new StorageTransferBatchConfirmation.Before(2, 0, 0));
+        var before = Map.of(key, new ContainerItemCounts(2, 0, 0));
         var receipt = new StorageTransferBatchConfirmation(before, Map.of(key, 1),
                 false, false, true);
 
@@ -71,8 +71,8 @@ class StorageTransferBatchConfirmationTest {
     void freshPlayerSnapshotsAccountForPickupsAndPartialAcceptancePerEmptyBoxKey() {
         String plain = "minecraft:shulker_box#plain";
         String black = "minecraft:black_shulker_box#black";
-        var before = Map.of(plain, new StorageTransferBatchConfirmation.Before(3, 0, 10),
-                black, new StorageTransferBatchConfirmation.Before(2, 4, 5));
+        var before = Map.of(plain, new ContainerItemCounts(3, 0, 10),
+                black, new ContainerItemCounts(2, 4, 5));
         var receipt = new StorageTransferBatchConfirmation(before, Map.of(plain, 2, black, 1),
                 false, false, true);
         Map<String, Integer> player = Map.of(plain, 3, black, 2);
@@ -87,7 +87,7 @@ class StorageTransferBatchConfirmationTest {
     @Test
     void playerOnlyReceiptsRemainRestrictedToEmptyBoxReturns() {
         String box = "minecraft:shulker_box";
-        var before = Map.of(box, new StorageTransferBatchConfirmation.Before(2, 0, 0));
+        var before = Map.of(box, new ContainerItemCounts(2, 0, 0));
         var ordinary = new StorageTransferBatchConfirmation(before, Map.of(box, 1), false, false);
         assertFalse(ordinary.requiresServerSnapshot(false));
         assertTrue(ordinary.acceptedServerPlayerSnapshot(item -> 1, item -> 0, true, true)
@@ -96,17 +96,17 @@ class StorageTransferBatchConfirmationTest {
                 before, Map.of(box, 1), true, false, true));
         String filled = "minecraft:shulker_box#box@minecraft:stone";
         assertThrows(IllegalArgumentException.class, () -> new StorageTransferBatchConfirmation(
-                Map.of(filled, new StorageTransferBatchConfirmation.Before(1, 0, 0)),
+                Map.of(filled, new ContainerItemCounts(1, 0, 0)),
                 Map.of(filled, 1), false, false, true));
     }
 
     @Test
     void twentySevenDifferentBoxKeysShareOneConfirmationBarrier() {
-        Map<String, StorageTransferBatchConfirmation.Before> before = new LinkedHashMap<>();
+        Map<String, ContainerItemCounts> before = new LinkedHashMap<>();
         Map<String, Integer> moved = new LinkedHashMap<>();
         for (int box = 0; box < 27; box++) {
             String key = "minecraft:shulker_box#" + box + "@minecraft:oak_log";
-            before.put(key, new StorageTransferBatchConfirmation.Before(1, 0, 0));
+            before.put(key, new ContainerItemCounts(1, 0, 0));
             moved.put(key, 1);
         }
         var receipt = new StorageTransferBatchConfirmation(before, moved, false, false);
@@ -120,9 +120,9 @@ class StorageTransferBatchConfirmationTest {
     @Test
     void partialServerAcceptanceKeepsSeparateReceiptsForEachExactKey() {
         var before = Map.of("minecraft:shulker_box#first",
-                new StorageTransferBatchConfirmation.Before(2, 0, 0),
+                new ContainerItemCounts(2, 0, 0),
                 "minecraft:shulker_box#second",
-                new StorageTransferBatchConfirmation.Before(3, 1, 0));
+                new ContainerItemCounts(3, 1, 0));
         var receipt = new StorageTransferBatchConfirmation(before,
                 Map.of("minecraft:shulker_box#first", 2, "minecraft:shulker_box#second", 3),
                 false, false);
@@ -138,7 +138,7 @@ class StorageTransferBatchConfirmationTest {
 
     @Test
     void pickupsAreNormalizedPerKeyAndEmptyBoxSuppliesKeepTheirSpecialConfirmation() {
-        var before = Map.of("minecraft:oak_log", new StorageTransferBatchConfirmation.Before(2240, 0, 100));
+        var before = Map.of("minecraft:oak_log", new ContainerItemCounts(2240, 0, 100));
         var receipt = new StorageTransferBatchConfirmation(before, Map.of("minecraft:oak_log", 512),
                 false, false);
 
@@ -146,7 +146,7 @@ class StorageTransferBatchConfirmationTest {
         assertFalse(receipt.matches(key -> 2240, key -> 512, key -> 599, true));
         assertTrue(receipt.matchesServerContainer(key -> 512, true));
         var supply = new StorageTransferBatchConfirmation(
-                Map.of("box", new StorageTransferBatchConfirmation.Before(0, 54, 0)),
+                Map.of("box", new ContainerItemCounts(0, 54, 0)),
                 Map.of("box", 1), true, true);
         assertTrue(supply.matches(key -> 1, key -> 54, key -> 0, true));
         assertFalse(supply.hasContainerProgress(key -> 53));

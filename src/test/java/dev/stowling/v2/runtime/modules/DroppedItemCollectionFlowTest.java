@@ -177,7 +177,7 @@ class DroppedItemCollectionFlowTest {
                 carried++;
                 remaining--;
             }
-            return ContainerTransferResult.succeeded("cached", Map.of());
+            return ContainerTransferResult.succeeded("cached", Map.of(), items);
         }
 
         @Override

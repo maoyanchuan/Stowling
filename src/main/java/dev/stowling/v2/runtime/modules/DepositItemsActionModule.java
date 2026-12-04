@@ -111,7 +111,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
 
     private TaskModuleResult handlePacking(TaskModuleResult result) {
         if (result.state() == TaskModuleState.FAILED) {
-            boolean safeToSkip = packing.safeToStop()
+            boolean safeToSkip = result.unconfirmed().isEmpty() && packing.safeToStop()
                     && !context.storageAutomation().hasTemporaryResources(
                             context.workspace().inventoryAccount().ownerId());
             if (retryOnFailure && context.workspace().isClassificationStorage(target)
@@ -165,19 +165,11 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         if (result.state() == ContainerTransferState.PENDING) {
             return TaskModuleResult.waiting(result.message());
         }
-        context.workspace().consumeDeposit(
-                itemSource,
-                requested,
-                result.remaining()
-        );
-        Map<String, Integer> deposited = new LinkedHashMap<>();
-        requested.forEach((key, count) -> {
-            int moved = count - result.remaining().getOrDefault(key, 0);
-            if (moved > 0) deposited.put(key, moved);
-        });
+        Map<String, Integer> deposited = result.transferred();
+        context.workspace().consumeDeposit(itemSource, deposited, Map.of());
         context.workspace().recordCacheTransfer(target, deposited, false);
         context.workspace().progress().recordDelivery(target.position(), deposited);
-        recordCacheUpdate(result.remaining());
+        recordCacheUpdate(deposited);
         if (retryOnFailure && "carried".equals(itemSource)
                 && targetReference.type() == ResourceType.OUTPUT
                 && "storage".equals(targetReference.key())
@@ -186,13 +178,13 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         }
         inFlight = false;
         if (result.state() == ContainerTransferState.SUCCEEDED
-                && !madeProgress(requested, result.remaining())) {
+                && deposited.isEmpty()) {
             context.workspace().markTargetUnavailable(target);
         }
         if (result.state() == ContainerTransferState.SUCCEEDED
                 && isCacheDeposit() && !managedCacheReturn
                 && context.workspace().classificationTask()
-                && madeProgress(requested, result.remaining())) {
+                && !deposited.isEmpty()) {
             context.workspace().recordAnomaly(target.position(), "满箱退回缓存",
                     "目标分类箱已满且无可用溢出位置，余物已退回来源缓存");
         }
@@ -200,6 +192,8 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
             context.workspace().recordAnomaly(target.position(),
                     isCacheDeposit() ? "退回缓存" : "分类存入", result.message());
             context.workspace().markTargetUnavailable(target, result.message());
+            if (!result.unconfirmed().isEmpty()) return new TaskModuleResult(
+                    TaskModuleState.FAILED, result.message(), result.unconfirmed());
             if (retryOnFailure && (!itemsForSource(context, itemSource).isEmpty()
                     || context.workspace().classificationTask())) {
                 return TaskModuleResult.succeeded(
@@ -212,18 +206,6 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
             return TaskModuleResult.succeeded("存入已确认，可安全停止");
         }
         return TaskModuleResult.succeeded(result.message());
-    }
-
-    private static boolean madeProgress(
-            Map<String, Integer> requested,
-            Map<String, Integer> remaining
-    ) {
-        for (Map.Entry<String, Integer> entry : requested.entrySet()) {
-            if (remaining.getOrDefault(entry.getKey(), 0) < entry.getValue()) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static Map<String, Integer> filterForTarget(
@@ -259,16 +241,11 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         return value == null ? "collected" : value;
     }
 
-    private void recordCacheUpdate(Map<String, Integer> remaining) {
+    private void recordCacheUpdate(Map<String, Integer> deposited) {
         if (!isCacheDeposit()) {
             return;
         }
-        int deposited = 0;
-        for (Map.Entry<String, Integer> entry : requested.entrySet()) {
-            int left = remaining.getOrDefault(entry.getKey(), 0);
-            deposited += Math.max(0, entry.getValue() - left);
-        }
-        final int totalDeposited = deposited;
+        int totalDeposited = deposited.values().stream().mapToInt(Integer::intValue).sum();
         if (totalDeposited > 0) {
             context.workspace().containerScanRegionId().ifPresent(
                     regionId -> context.workspace().recordCacheUpdate(

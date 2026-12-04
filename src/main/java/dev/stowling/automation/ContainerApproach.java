@@ -53,6 +53,18 @@ public final class ContainerApproach {
         this.tightApproach = tightApproach && standingArea == null;
     }
 
+    public static boolean inPickupRange(NavigationPort navigation, ContainerTarget target) {
+        return navigation.isWithinInteractionRange(target.position(), target.standingArea(), false);
+    }
+
+    /** Range shortcut used by the explicit navigation step, also after a failed approach. */
+    public boolean arrivedAtSingleEntrance(ContainerTarget target) {
+        if (target.partner() != null || !navigation.isWithinInteractionRange(target.position(),
+                standingArea, avoidPickups, classificationStanding)) return false;
+        cancel();
+        return true;
+    }
+
     public NavigationStatus tick() {
         reached = null;
         if (reusePosition) {

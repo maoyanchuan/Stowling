@@ -749,7 +749,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     }
 
     private int findBoxSlot(String key) {
-        for (int index : MinecraftStorageAccess.slots(minecraft.player.inventoryMenu, true)) {
+        for (int index : MinecraftContainerInteractions.transferSlots(minecraft.player.inventoryMenu, true)) {
             Slot slot = minecraft.player.inventoryMenu.getSlot(index);
             if (slot.getContainerSlot() >= 36 || slot.getItem().isEmpty()) {
                 continue;

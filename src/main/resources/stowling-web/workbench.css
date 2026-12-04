@@ -750,7 +750,9 @@ body[data-page] .task-console {
 body[data-page] .task-monitor-rail {
     position: sticky;
     top: 16px;
+    grid-template-rows: auto;
     height: auto;
+    min-height: 0;
     max-height: none;
     gap: 14px;
 }
@@ -761,6 +763,7 @@ body[data-page] :is(.task-queue-panel, .task-log-panel) {
 }
 
 body[data-page] :is(.rail-queue-list, .rail-log-list) {
+    flex: 0 1 auto;
     max-height: min(36dvh, 340px);
     border: 0;
     border-radius: 0;
@@ -2272,8 +2275,11 @@ body[data-page] :is(.coordinate-point-summary,
         order: 1;
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto;
+        align-items: start;
         width: 100%;
         height: auto;
+        min-height: 0;
     }
 
     body[data-page] :is(.move-task-body, .category-zone-editor, .resource-editor-body) {
@@ -2294,7 +2300,9 @@ body[data-page] :is(.coordinate-point-summary,
 
     body[data-page] .task-monitor-rail {
         grid-template-columns: 1fr;
+        grid-template-rows: auto;
         height: auto;
+        min-height: 0;
     }
 }
 

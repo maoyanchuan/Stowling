@@ -306,3 +306,108 @@ def test_task_progress_panel_matches_soft_utility_preview_computed_styles(theme:
         assert result["emptyBg"] == "rgb(46, 49, 56)"
         assert result["firstDotBg"] == "rgb(198, 202, 210)"
         assert result["secondDotBg"] == "rgb(80, 84, 94)"
+
+
+def test_task_queue_panel_shrinks_independently_of_log_panel_height() -> None:
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runtime:
+        browser = None
+        last_error: Exception | None = None
+        try:
+            browser = runtime.chromium.launch()
+        except Exception as error:
+            last_error = error
+            for channel in ("msedge", "chrome"):
+                try:
+                    browser = runtime.chromium.launch(channel=channel)
+                    break
+                except Exception as channel_error:
+                    last_error = channel_error
+        if browser is None:
+            pytest.skip(f"Playwright Chromium is required: {last_error}")
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.emulate_media(reduced_motion="reduce")
+        html = read("tasks.html")
+        html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
+        html = re.sub(r"<link\b[^>]*>", "", html)
+        page.set_content(html)
+        for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
+            page.add_style_tag(content=read(name))
+        metrics = page.evaluate("""() => {
+            document.documentElement.dataset.theme = "green";
+            const logList = document.getElementById("task-log-list");
+            const queueList = document.getElementById("task-queue-list");
+            const queuePanel = document.querySelector(".task-queue-panel");
+            const logPanel = document.querySelector(".task-log-panel");
+
+            // Fill log panel with 12 entries so it hits its scroll cap.
+            logList.replaceChildren(...Array.from({ length: 12 }, (_, idx) => {
+                const entry = document.createElement("article");
+                entry.className = "rail-log-entry";
+                const time = document.createElement("time");
+                time.className = "rail-log-time";
+                time.textContent = `00:50:${String(idx).padStart(2, "0")}`;
+                const strong = document.createElement("strong");
+                strong.textContent = `日志条目 #${idx + 1} · 正在扫描容器与整理库存`;
+                entry.append(time, strong);
+                return entry;
+            }));
+
+            function makeCard(name, state) {
+                const card = document.createElement("article");
+                card.className = "rail-queue-card";
+                const main = document.createElement("div");
+                main.className = "rail-queue-main";
+                const title = document.createElement("strong");
+                title.className = "rail-task-name";
+                title.textContent = name;
+                const badge = document.createElement("span");
+                badge.className = "rail-state";
+                badge.textContent = state;
+                main.append(title, badge);
+                card.append(main);
+                return card;
+            }
+
+            // 1) 4 queue items -> taller queue panel.
+            queueList.replaceChildren(
+                makeCard("任务一", "运行中"),
+                makeCard("任务二", "等待中"),
+                makeCard("任务三", "等待中"),
+                makeCard("任务四", "等待中"),
+            );
+            const fourItemHeight = Math.round(queuePanel.getBoundingClientRect().height);
+
+            // 2) Shrink to 1 item while log panel stays full.
+            queueList.replaceChildren(makeCard("任务一", "运行中"));
+            const oneItemHeight = Math.round(queuePanel.getBoundingClientRect().height);
+            const logHeight = Math.round(logPanel.getBoundingClientRect().height);
+
+            // 3) Shrink to empty state while log panel stays full.
+            const empty = document.createElement("div");
+            empty.className = "empty-state";
+            empty.textContent = "暂无排队或监听任务";
+            queueList.replaceChildren(empty);
+            const emptyHeight = Math.round(queuePanel.getBoundingClientRect().height);
+
+            // 4) Overflow with 12 queue items -> caps and scrolls internally.
+            queueList.replaceChildren(...Array.from({ length: 12 }, (_, idx) => makeCard(`任务 #${idx + 1}`, "等待中")));
+            const overflowClientHeight = Math.round(queueList.clientHeight);
+            const overflowScrollHeight = Math.round(queueList.scrollHeight);
+
+            return {
+                fourItemHeight,
+                oneItemHeight,
+                emptyHeight,
+                logHeight,
+                overflowClientHeight,
+                overflowScrollHeight,
+            };
+        }""")
+        browser.close()
+
+    assert metrics["fourItemHeight"] > metrics["oneItemHeight"] > metrics["emptyHeight"]
+    assert metrics["emptyHeight"] < 200
+    assert metrics["oneItemHeight"] < metrics["logHeight"] - 100
+    assert metrics["overflowClientHeight"] <= 340
+    assert metrics["overflowScrollHeight"] > metrics["overflowClientHeight"]

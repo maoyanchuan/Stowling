@@ -2,7 +2,6 @@ package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 
 /** Owns only menus opened by one independent classification storage subflow. */
 final class MinecraftStorageSession {
@@ -57,8 +56,7 @@ final class MinecraftStorageSession {
     private record ClientAccess(Minecraft minecraft, Object player, Object level) implements Access {
         @Override
         public Object menu() {
-            return minecraft.gui.screen() instanceof AbstractContainerScreen<?> screen
-                    ? screen.getMenu() : null;
+            return MinecraftVisitMenu.displayed(minecraft);
         }
 
         @Override

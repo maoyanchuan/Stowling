@@ -13,33 +13,16 @@ final class DepositBatchConfirmation {
     record Counts(int player, int container, long pickups) {
     }
 
-    private Object batchMenu;
-    private long expectedServerGeneration;
-
-    void awaitServer(Object menu, long generation) {
-        awaitServer(menu, generation, 1);
-    }
-
-    void awaitServer(Object menu, long generation, int snapshots) {
-        if (snapshots <= 0) {
-            throw new IllegalArgumentException("a server batch must expect at least one snapshot");
-        }
-        batchMenu = menu;
-        // Each forced-state quick move produces one ordered full server response.
-        expectedServerGeneration = Math.addExact(generation, snapshots);
-    }
-
-    boolean observeServer(Object menu, long generation, Function<String, Counts> counts) {
-        if (menu != batchMenu || generation < expectedServerGeneration) return false;
+    void observeDestination(java.util.function.ToIntFunction<String> counts) {
         for (var entry : moves.entrySet()) {
             var move = entry.getValue();
-            int delta = counts.apply(entry.getKey()).container() - move.before.container();
+            if (move.observation.stable()) continue;
+            int delta = counts.applyAsInt(entry.getKey()) - move.before.container();
             if (delta < 0 || delta > move.count) {
                 throw new IllegalStateException("服务器容器变化超出本批范围，停止存入以免错误记账");
             }
             move.observation = new DepositTransferPlan.TransferObservation(delta, 1, true);
         }
-        return true;
     }
 
     private final Map<String, PendingMove> moves = new LinkedHashMap<>();

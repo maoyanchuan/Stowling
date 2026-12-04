@@ -14,7 +14,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
@@ -48,13 +47,13 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
     private int age;
     private int settle;
     private String pendingKey;
-    private int pendingCount;
+    private MinecraftContainerInteractions.Batch clicks;
     private final Map<String, Integer> pendingMoves = new LinkedHashMap<>();
     private final Map<String, StorageTransferBatchConfirmation.Before> pendingBefore =
             new LinkedHashMap<>();
     private long pendingStartedAt;
     private boolean rereading;
-    private boolean serverReread;
+    private AbstractContainerMenu rereadMenu;
     private StorageTransferBatchConfirmation pendingConfirmation;
     private TaskModuleResult result;
 
@@ -188,10 +187,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
         if (minecraft.player == null || minecraft.gameMode == null || minecraft.level == null) {
             return finish(false, "当前世界不可用，物品归属已保留");
         }
-        if (++age > 2400) {
-            if (!safeToStop()) {
-                return TaskModuleResult.waiting("存取确认超时，等待在途物品确认后收尾");
-            }
+        if (++age > 2400 && safeToStop()) {
             return finish(false, "容器存取超时");
         }
         if (stop && pendingKey == null) {
@@ -199,6 +195,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
         }
         if (session != null && !sessionStarted) {
             opened = session.begin(target);
+            if (opened) visit.adoptDisplayedMenu();
             sessionStarted = true;
         }
         if (!opened) {
@@ -210,27 +207,30 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
                 return access;
             }
             opened = true;
-            serverReread = rereading;
+            rereadMenu = rereading ? visit.menu() : null;
             rereading = false;
             age = 0;
         }
-        if (!(minecraft.gui.screen() instanceof AbstractContainerScreen<?> screen)) {
-            if (pendingKey != null) {
-                return TaskModuleResult.waiting("等待容器同步，在途存取尚未确认");
+        AbstractContainerMenu current = visit.menu();
+        boolean lostMenu = current == null;
+        boolean serverReread = rereadMenu != null;
+        boolean requiredReread = pendingKey != null && !serverReread
+                && (warehouseConfirmation != null || pendingConfirmation.requiresServerSnapshot(false));
+        if (requiredReread) {
+            if (++settle < 2 || !lostMenu && !current.getCarried().isEmpty()) {
+                return TaskModuleResult.waiting("等待批量存取同步");
             }
-            if (age > 240) {
-                return finish(false, "容器未打开或被关闭");
-            }
-            return TaskModuleResult.waiting("等待容器界面");
+            return reopenForConfirmation();
         }
-        AbstractContainerMenu menu = screen.getMenu();
-        if (!MinecraftContainerInteractions.ready(menu)) {
-            return TaskModuleResult.waiting("等待容器完整槽位数据");
+        if (lostMenu && (pendingKey == null || !serverReread && !clicks.hasResponse())) {
+            return finish(false, "容器已关闭，已确认的存取数量已保留");
         }
-        if (pendingKey != null && ++settle < 2) {
+        AbstractContainerMenu menu = serverReread ? rereadMenu : lostMenu ? clicks.menu : current;
+        if (pendingKey != null && (!lostMenu && !serverReread && !clicks.answered() || ++settle < 2)) {
             return TaskModuleResult.waiting("等待批量存取同步");
         }
         if (pendingKey != null) {
+            boolean cursorEmpty = MinecraftContainerInteractions.serverCursorEmpty(menu);
             dev.stowling.v2.runtime.TaskTrace.event("WAIT", "storage.confirm",
                     "withdraw=" + withdraw + "; planned=" + pendingMoves
                             + "; before=" + pendingBefore
@@ -241,28 +241,17 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
                             + "; pickedUp=" + pendingMoves.keySet().stream().map(key -> key + "="
                                     + (MinecraftInventoryPickups.count(minecraft, key)
                                             - pendingBefore.get(key).pickups())).toList()
-                            + "; cursorEmpty=" + menu.getCarried().isEmpty(),
+                            + "; cursorEmpty=" + cursorEmpty,
                     (System.nanoTime() - pendingStartedAt) / 1_000_000, true);
             boolean confirmed = pendingConfirmation.matches(key -> count(menu, true, key),
                     key -> count(menu, false, key),
                     key -> MinecraftInventoryPickups.count(minecraft, key),
-                    menu.getCarried().isEmpty());
+                    cursorEmpty);
             boolean destinationConfirmed = pendingConfirmation.matchesServerContainer(
-                    key -> count(menu, false, key), menu.getCarried().isEmpty());
-            if (!serverReread && menu.getCarried().isEmpty()
-                    && (warehouseConfirmation != null
-                            || pendingConfirmation.requiresServerSnapshot(serverReread) || !confirmed
-                            && pendingConfirmation.hasContainerProgress(
-                                    key -> count(menu, false, key)))) {
-                dev.stowling.v2.runtime.TaskTrace.event("RESYNC", "storage.reopen",
-                        "读取服务器快照确认容器存取; items=" + pendingMoves, 0, false);
-                minecraft.player.closeContainer();
-                visit = newVisit();
-                opened = false;
-                rereading = true;
-                settle = 0;
-                age = 0;
-                return TaskModuleResult.waiting("立即读取原容器服务器快照，核对整批存取");
+                    key -> count(menu, false, key), cursorEmpty);
+            if (!serverReread && cursorEmpty && !confirmed && !lostMenu
+                    && pendingConfirmation.hasContainerProgress(key -> count(menu, false, key))) {
+                return reopenForConfirmation();
             }
             Map<String, Integer> accepted = Map.copyOf(pendingMoves);
             boolean sourceSnapshot = emptyBoxReturn && serverReread;
@@ -271,11 +260,11 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
                         ? pendingConfirmation.acceptedServerPlayerSnapshot(
                                 key -> count(menu, true, key),
                                 key -> MinecraftInventoryPickups.count(minecraft, key),
-                                menu.getCarried().isEmpty(), serverReread)
-                        : serverReread ? pendingConfirmation.acceptedServerSnapshot(
-                                key -> count(menu, false, key), menu.getCarried().isEmpty())
-                        : java.util.Optional.<Map<String, Integer>>empty();
+                                cursorEmpty, serverReread)
+                        : pendingConfirmation.acceptedServerSnapshot(
+                                key -> count(menu, false, key), cursorEmpty);
                 if (observed.isEmpty()) {
+                    if (lostMenu) return finish(false, "菜单已失效，本批数量未确认");
                     return TaskModuleResult.waiting(emptyBoxSupply
                             ? "等待确认空潜影盒进入背包" : "等待服务器确认精确存取");
                 }
@@ -297,13 +286,13 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
             pendingMoves.clear();
             pendingBefore.clear();
             age = 0;
-            if (emptyBoxReturn) {
-                contents = slots(menu, false).stream()
-                        .map(index -> menu.getSlot(index).getItem().copy()).toList();
+            if (emptyBoxReturn && !lostMenu) {
+                contents = MinecraftContainerInteractions.contents(menu);
             }
             if (warehouseConfirmation != null && !accepted.isEmpty()) {
                 warehouseConfirmation.run();
             }
+            if (lostMenu) return finish(false, "菜单已关闭，已记录本批确认数量");
             if (partial) return finish(false, "服务器仅接受本批部分物品，已记账，剩余物品交给下一容器");
             if (stop) {
                 return finish(true, "精确存取已确认，可安全停止");
@@ -314,16 +303,14 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
             if (!menu.getCarried().isEmpty()) {
                 return TaskModuleResult.waiting("等待鼠标物品归位后离开投料范围");
             }
-            minecraft.player.closeContainer();
+            visit.closeMenu();
             visit = newVisit();
             opened = false;
             return TaskModuleResult.waiting("离开掉落物拾取范围后继续存取");
         }
-        contents = slots(menu, false).stream()
-                .map(index -> menu.getSlot(index).getItem().copy()).toList();
-        if (inspect) {
-            return finish(true, "已读取容器内容");
-        }
+        contents = MinecraftContainerInteractions.contents(menu);
+        if (inspect) return finish(true, "已读取容器内容");
+        if (!menu.getCarried().isEmpty()) return TaskModuleResult.waiting("等待存取光标清空");
         if (withdrawalPlan != null) {
             var planned = withdrawalPlan.apply(contents);
             remaining.putAll(planned);
@@ -333,8 +320,8 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
         Move candidate = findMove(menu, Map.of());
         if (candidate == null) return finish(true, "容器存取已完成");
         pendingKey = candidate.key();
-        serverReread = false;
-        pendingCount = 0;
+        rereadMenu = null;
+        clicks = visit.beginBatch();
         pendingStartedAt = System.nanoTime();
         var batch = new ContainerInteractionBatch(pendingKey, true);
         while (candidate != null && batch.accepts(candidate.key(), candidate.clicks())) {
@@ -343,12 +330,11 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
                     count(menu, true, item), count(menu, false, item),
                     MinecraftInventoryPickups.count(minecraft, item)));
             pendingMoves.merge(key, candidate.amount(), Math::addExact);
-            pendingCount += candidate.amount();
             if (candidate.destination() == -1) {
-                MinecraftContainerInteractions.click(minecraft, menu, candidate.source(), 0,
+                clicks.click(candidate.source(), 0,
                         ContainerInput.QUICK_MOVE);
             } else {
-                MinecraftContainerInteractions.moveExact(minecraft, menu, candidate.source(),
+                clicks.moveExact(candidate.source(),
                         candidate.destination(), candidate.amount());
             }
             batch.record(candidate.amount(), candidate.clicks());
@@ -358,6 +344,18 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
                 withdraw, emptyBoxSupply, emptyBoxReturn, context.workspace().classificationTask());
         settle = 0;
         return TaskModuleResult.waiting("正在批量" + (withdraw ? "取出" : "存入"));
+    }
+
+    private TaskModuleResult reopenForConfirmation() {
+        dev.stowling.v2.runtime.TaskTrace.event("RESYNC", "storage.reopen",
+                "读取服务器快照确认容器存取; items=" + pendingMoves, 0, false);
+        visit.closeMenu();
+        visit = newVisit();
+        opened = false;
+        rereading = true;
+        settle = 0;
+        age = 0;
+        return TaskModuleResult.waiting("立即读取原容器服务器快照，核对整批存取");
     }
 
     private Move findMove(AbstractContainerMenu menu, Map<String, Integer> planned) {
@@ -378,12 +376,12 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
             if (wanted <= 0) continue;
             if (quick && DepositTransferPlan.canQuickMove(wanted, stack.getCount(),
                     destinations.stream().map(menu::getSlot)
-                            .mapToInt(slot -> capacity(slot, stack)).sum())) {
+                            .mapToInt(slot -> MinecraftContainerInteractions.capacity(slot, stack)).sum())) {
                 return new Move(source, -1, key, stack.getCount(), 1);
             }
             for (int destination : destinations) {
                 Slot slot = menu.getSlot(destination);
-                int amount = Math.min(Math.min(wanted, stack.getCount()), capacity(slot, stack));
+                int amount = Math.min(Math.min(wanted, stack.getCount()), MinecraftContainerInteractions.capacity(slot, stack));
                 if (amount > 0) {
                     int clicks = ContainerClickPlan.exact(stack.getCount(), amount).size();
                     return new Move(source, destination, key, amount, clicks);
@@ -391,15 +389,6 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
             }
         }
         return null;
-    }
-
-    private static int capacity(Slot slot, ItemStack stack) {
-        ItemStack current = slot.getItem();
-        if (!slot.mayPlace(stack) || !current.isEmpty()
-                && !ItemStack.isSameItemSameComponents(current, stack)) {
-            return 0;
-        }
-        return Math.max(0, slot.getMaxStackSize(stack) - current.getCount());
     }
 
     private static Set<String> itemBases(Map<String, Integer> requested) {
@@ -412,9 +401,10 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
 
     private TaskModuleResult finish(boolean success, String message) {
         done = true;
-        boolean retain = session != null && success && !stop && session.retain(target);
+        boolean retain = session != null && success && !stop && visit.menu() != null
+                && session.retain(target);
         if (retain) {
-            visit.stopNavigation();
+            visit.handOffMenu();
         } else {
             visit.cancelNavigation();
             if (session != null) session.close();
@@ -423,7 +413,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
                 && minecraft.player.containerMenu.getCarried().isEmpty()) {
             dev.stowling.v2.runtime.TaskTrace.event("CALL", "game.closeContainer",
                     "target=" + target.position() + "; success=" + success, 0, false);
-            minecraft.player.closeContainer();
+            visit.closeMenu();
         }
         result = success ? TaskModuleResult.succeeded(message) : TaskModuleResult.failed(message);
         return result;
@@ -436,8 +426,8 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
 
     @Override
     public boolean safeToStop() {
-        return pendingKey == null && (minecraft.player == null
-                || minecraft.player.containerMenu.getCarried().isEmpty());
+        var menu = visit.menu();
+        return done || pendingKey == null && (menu == null || menu.getCarried().isEmpty());
     }
 
     @Override
@@ -445,7 +435,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
         requestStop();
         if (!emptyBoxReturn || safeToStop()) visit.cancelNavigation();
         if (safeToStop() && minecraft.player != null) {
-            minecraft.player.closeContainer();
+            visit.closeMenu();
         }
     }
 
@@ -454,11 +444,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
     }
 
     private static int count(AbstractContainerMenu menu, boolean player, String key) {
-        String base = ItemIdentity.base(key);
-        return slots(menu, player).stream().map(menu::getSlot).map(Slot::getItem)
-                .filter(stack -> !stack.isEmpty() && base.equals(MinecraftItemIdentity.base(stack))
-                        && MinecraftItemIdentity.key(stack).equals(key))
-                .mapToInt(ItemStack::getCount).sum();
+        return MinecraftContainerInteractions.serverCount(menu, slots(menu, player), key);
     }
 
 }

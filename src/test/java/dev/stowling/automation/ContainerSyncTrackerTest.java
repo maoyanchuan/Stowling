@@ -13,12 +13,13 @@ class ContainerSyncTrackerTest {
         Object replacement = new Object();
         assertFalse(tracker.ready(menu));
         tracker.initialized(menu);
-        long before = tracker.generation(menu);
+        var batch = new ContainerSyncTracker.Batch(menu, tracker.generation(menu));
+        batch.expect(1);
         assertTrue(tracker.ready(menu));
-        assertFalse(tracker.confirmed(menu, menu, before));
+        assertFalse(batch.answered(menu, tracker.generation(menu)));
         tracker.initialized(menu);
-        assertTrue(tracker.confirmed(menu, menu, before));
+        assertTrue(batch.answered(menu, tracker.generation(menu)));
         tracker.initialized(replacement);
-        assertFalse(tracker.confirmed(replacement, menu, before));
+        assertFalse(batch.answered(replacement, tracker.generation(replacement)));
     }
 }

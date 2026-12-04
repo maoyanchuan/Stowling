@@ -7,12 +7,8 @@ import dev.stowling.automation.NavigationPort;
 import dev.stowling.client.interaction.ClientActionScheduler;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
-import java.util.LinkedHashSet;
 import java.util.Objects;
-import java.util.Set;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.core.registries.BuiltInRegistries;
 
 public final class MinecraftContainerInspectionPort implements ContainerInspectionPort {
     private final Minecraft minecraft;
@@ -90,42 +86,31 @@ public final class MinecraftContainerInspectionPort implements ContainerInspecti
         if (result.state() != TaskModuleState.SUCCEEDED) {
             return ContainerInspectionResult.pending(result.message());
         }
-        if (!(minecraft.gui.screen() instanceof AbstractContainerScreen<?> screen)
-                || MinecraftContainerInteractions.slots(screen.getMenu(), false).isEmpty()) {
+        var menu = active.menu();
+        if (menu == null || MinecraftContainerInteractions.slots(menu, false).isEmpty()) {
             cancelInspection();
             return ContainerInspectionResult.failed("容器界面没有可读取的槽位");
         }
-        Set<String> itemIds = new LinkedHashSet<>();
-        var menu = screen.getMenu();
-        for (int index : MinecraftContainerInteractions.slots(menu, false)) {
-            var stack = menu.getSlot(index).getItem();
-            if (!stack.isEmpty()) {
-                itemIds.add(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
-            }
-        }
-        closeOpenedContainer();
+        var itemIds = MinecraftContainerInteractions.itemIds(menu);
+        active.closeMenu();
         active = null;
         return ContainerInspectionResult.success("已读取容器", itemIds);
     }
 
     @Override
     public void cancelInspection() {
-        if (!scheduler.isClientThread()) return;
+        if (!scheduler.isClientThread()) {
+            scheduler.execute(this::cancelInspection);
+            return;
+        }
         if (active != null) {
             active.cancelNavigation();
-            closeOpenedContainer();
+            active.closeMenu();
             active = null;
-        }
-        if (hand != null) {
+        } else if (hand != null) {
             hand.restore();
-            hand = null;
         }
+        hand = null;
     }
 
-    private void closeOpenedContainer() {
-        if (active.requestedOpen() && minecraft.player != null
-                && minecraft.gui.screen() instanceof AbstractContainerScreen<?>) {
-            minecraft.player.closeContainer();
-        }
-    }
 }

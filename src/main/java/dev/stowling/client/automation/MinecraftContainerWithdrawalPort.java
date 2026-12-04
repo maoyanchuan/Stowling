@@ -19,23 +19,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.client.multiplayer.MultiPlayerGameMode;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.Vec3;
 
 public final class MinecraftContainerWithdrawalPort
         implements ContainerWithdrawalPort {
-    private static final Duration OPEN_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration WITHDRAW_TIMEOUT = Duration.ofSeconds(8);
     private static final int CONFIRM_POLLS = 2;
 
@@ -153,10 +143,9 @@ public final class MinecraftContainerWithdrawalPort
                     false
             );
         }
-        active = new ActiveWithdrawal(target, itemIds, classificationBatch);
+        active = new ActiveWithdrawal(itemIds, classificationBatch);
         active.visit = new MinecraftContainerVisit(minecraft, navigation, target,
                 new MinecraftContainerOpenHand(minecraft, handMode), false, false, tightApproach);
-        active.deadline = Instant.now().plus(OPEN_TIMEOUT);
         return ContainerWithdrawalResult.pending("正在打开缓存容器");
     }
 
@@ -176,7 +165,7 @@ public final class MinecraftContainerWithdrawalPort
                     false
             );
         }
-        if (active.visit == null && Instant.now().isAfter(active.deadline)) {
+        if (active.phase != Phase.OPENING && Instant.now().isAfter(active.deadline)) {
             return fail("缓存取出超时");
         }
         return switch (active.phase) {
@@ -188,57 +177,31 @@ public final class MinecraftContainerWithdrawalPort
 
     @Override
     public void cancelWithdrawal() {
-        if (scheduler.isClientThread()) {
-            if (active != null && active.visit != null) {
-                active.visit.cancelNavigation();
-            }
-            closeContainer();
+        if (!scheduler.isClientThread()) {
+            scheduler.execute(this::cancelWithdrawal);
+            return;
         }
+        closeContainer();
         active = null;
     }
 
     private ContainerWithdrawalResult pollOpening() {
-        if (active.visit != null) {
-            TaskModuleResult visit = active.visit.tick();
-            if (visit.state() == TaskModuleState.FAILED) {
-                return fail(visit.message());
-            }
-            if (visit.state() != TaskModuleState.SUCCEEDED) {
-                return ContainerWithdrawalResult.pending(visit.message());
-            }
-            active.visit = null;
-            active.openSent = true;
-            active.deadline = Instant.now().plus(OPEN_TIMEOUT);
+        TaskModuleResult result = active.visit.tick();
+        if (result.state() == TaskModuleState.FAILED) return fail(result.message());
+        if (result.state() != TaskModuleState.SUCCEEDED) {
+            return ContainerWithdrawalResult.pending(result.message());
         }
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen != null) {
-            if (!active.openSent) {
-                closeContainer();
-                return ContainerWithdrawalResult.pending("正在关闭当前界面");
-            }
-            AbstractContainerMenu menu = screen.getMenu();
-            if (!MinecraftContainerInteractions.ready(menu) || playerSlots(menu).isEmpty()
-                    || containerSlots(menu).isEmpty()) {
-                return ContainerWithdrawalResult.pending("等待容器槽位加载");
-            }
-            active.phase = Phase.READY;
-            active.deadline = Instant.now().plus(WITHDRAW_TIMEOUT);
-            return pollReady();
-        }
-        if (!active.openSent) {
-            openBlock(active.target);
-            active.openSent = true;
-            active.deadline = Instant.now().plus(OPEN_TIMEOUT);
-        }
-        return ContainerWithdrawalResult.pending("等待缓存容器界面");
+        active.phase = Phase.READY;
+        active.deadline = Instant.now().plus(WITHDRAW_TIMEOUT);
+        return pollReady();
     }
 
     private ContainerWithdrawalResult pollReady() {
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen == null) {
+        AbstractContainerMenu menu = active.visit.menu();
+        if (menu == null) {
             return fail("缓存容器在取出前关闭");
         }
-        AbstractContainerMenu menu = screen.getMenu();
+        if (!menu.getCarried().isEmpty()) return ContainerWithdrawalResult.pending("等待取出光标清空");
         Candidate candidate = findCandidate(menu, active);
         if (candidate == null) {
             boolean remaining = containerHasMatching(menu, active);
@@ -249,6 +212,7 @@ public final class MinecraftContainerWithdrawalPort
             return complete(message, remaining);
         }
         active.phase = Phase.CONFIRMING;
+        active.clicks = active.visit.beginBatch();
         active.pendingItemId = candidate.itemId();
         active.pendingCount = 0;
         active.playerBefore = playerItemCount(menu, candidate.itemId());
@@ -259,7 +223,7 @@ public final class MinecraftContainerWithdrawalPort
         var batch = new ContainerInteractionBatch(candidate.itemId());
         while (candidate != null && batch.accepts(candidate.itemId(), 1)) {
             active.pendingCount += candidate.count();
-            click(menu, candidate.slot(), ContainerInput.QUICK_MOVE);
+            active.clicks.click(candidate.slot(), 0, ContainerInput.QUICK_MOVE);
             batch.record(candidate.count(), 1);
             // Reserve classification capacity immediately; the ledger is booked on confirmation.
             active.batchPolicy.recordConfirmed(candidate.itemId());
@@ -269,11 +233,11 @@ public final class MinecraftContainerWithdrawalPort
     }
 
     private ContainerWithdrawalResult pollConfirmation() {
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen == null) {
+        AbstractContainerMenu menu = active.visit.menu();
+        if (menu == null) {
             return fail("缓存容器在确认取出前关闭");
         }
-        AbstractContainerMenu menu = screen.getMenu();
+        if (!active.clicks.answered()) return ContainerWithdrawalResult.pending("等待本批服务器槽位快照");
         active.confirmationPolls++;
         int moved = active.pendingCount;
         int playerAfter = playerItemCount(menu, active.pendingItemId);
@@ -302,6 +266,12 @@ public final class MinecraftContainerWithdrawalPort
             active.pendingCount = 0;
             return pollReady();
         }
+        if (active.confirmationPolls >= CONFIRM_POLLS && containerAfter > active.containerBefore - moved
+                && containerAfter <= active.containerBefore && pickedUp >= 0
+                && playerAfter - pickedUp - active.playerBefore == active.containerBefore - containerAfter
+                && menu.getCarried().isEmpty()) {
+            return fail("服务器仅确认部分取出，已记录实际数量");
+        }
         return ContainerWithdrawalResult.pending("等待服务器确认取出");
     }
 
@@ -320,6 +290,15 @@ public final class MinecraftContainerWithdrawalPort
     }
 
     private ContainerWithdrawalResult fail(String message) {
+        if (active != null && active.phase == Phase.CONFIRMING && active.clicks.hasResponse()) {
+            var menu = active.clicks.menu;
+            int moved = active.containerBefore - containerItemCount(menu, active.pendingItemId);
+            long receipts = MinecraftInventoryPickups.count(minecraft, active.pendingItemId) - active.pickupsBefore;
+            int gained = playerItemCount(menu, active.pendingItemId) - active.playerBefore;
+            if (moved > 0 && moved <= active.pendingCount && receipts >= 0 && gained - receipts == moved) {
+                active.withdrawn.merge(active.pendingItemId, moved, Math::addExact);
+            }
+        }
         Map<String, Integer> withdrawn = active == null
                 ? Map.of()
                 : Map.copyOf(active.withdrawn);
@@ -384,22 +363,9 @@ public final class MinecraftContainerWithdrawalPort
         int reservedEmptySlots = 2;
         for (int slotIndex : playerSlots(menu)) {
             Slot slot = menu.getSlot(slotIndex);
-            if (!slot.mayPlace(stack)) {
-                continue;
-            }
-            ItemStack current = slot.getItem();
-            int maximum = slot.getMaxStackSize(stack);
-            if (current.isEmpty()) {
-                if (reservedEmptySlots-- > 0) {
-                    continue;
-                }
-                capacity = Math.addExact(capacity, maximum);
-            } else if (ItemStack.isSameItemSameComponents(current, stack)) {
-                capacity = Math.addExact(
-                        capacity,
-                        Math.max(0, maximum - current.getCount())
-                );
-            }
+            int space = MinecraftContainerInteractions.capacity(slot, stack);
+            if (space > 0 && slot.getItem().isEmpty() && reservedEmptySlots-- > 0) continue;
+            capacity += space;
         }
         return capacity;
     }
@@ -429,70 +395,21 @@ public final class MinecraftContainerWithdrawalPort
             AbstractContainerMenu menu,
             String itemId
     ) {
-        return itemCount(menu, playerSlots(menu), itemId);
+        return MinecraftContainerInteractions.serverCount(menu, playerSlots(menu), itemId);
     }
 
     private static int containerItemCount(
             AbstractContainerMenu menu,
             String itemId
     ) {
-        return itemCount(menu, containerSlots(menu), itemId);
-    }
-
-    private static int itemCount(
-            AbstractContainerMenu menu,
-            List<Integer> slots,
-            String itemId
-    ) {
-        int count = 0;
-        for (int slotIndex : slots) {
-            ItemStack stack = menu.getSlot(slotIndex).getItem();
-            if (!stack.isEmpty() && itemId.equals(itemId(stack))) {
-                count = Math.addExact(count, stack.getCount());
-            }
-        }
-        return count;
-    }
-
-    private void openBlock(ContainerTarget target) {
-        LocalPlayer player = minecraft.player;
-        MultiPlayerGameMode gameMode = minecraft.gameMode;
-        if (player == null || gameMode == null || !ContainerStandingAccess.canOpen(player, target)) {
-            return;
-        }
-        BlockPos position = new BlockPos(
-                target.position().x(),
-                target.position().y(),
-                target.position().z()
-        );
-        BlockHitResult hit = new BlockHitResult(
-                Vec3.atCenterOf(position),
-                Direction.UP,
-                position,
-                false
-        );
-        gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
-    }
-
-    private void click(
-            AbstractContainerMenu menu,
-            int slot,
-            ContainerInput input
-    ) {
-        MinecraftContainerInteractions.click(minecraft, menu, slot, 0, input);
+        return MinecraftContainerInteractions.serverCount(menu, containerSlots(menu), itemId);
     }
 
     private void closeContainer() {
-        LocalPlayer player = minecraft.player;
-        if (player != null) {
-            player.closeContainer();
+        if (active != null) {
+            active.visit.cancelNavigation();
+            active.visit.closeMenu();
         }
-    }
-
-    private AbstractContainerScreen<?> currentContainerScreen() {
-        return minecraft.gui.screen() instanceof AbstractContainerScreen<?> screen
-                ? screen
-                : null;
     }
 
     private static String itemId(ItemStack stack) {
@@ -522,27 +439,24 @@ public final class MinecraftContainerWithdrawalPort
 
     private static final class ActiveWithdrawal {
         private MinecraftContainerVisit visit;
-        private final ContainerTarget target;
         private final Set<String> matchingItemIds;
         private final boolean classificationBatch;
         private final Map<String, Integer> withdrawn = new LinkedHashMap<>();
         private ClassificationBatchPolicy batchPolicy = new ClassificationBatchPolicy(Set.of());
         private Phase phase = Phase.OPENING;
         private Instant deadline;
-        private boolean openSent;
         private String pendingItemId = "";
         private int pendingCount;
         private int playerBefore;
         private long pickupsBefore;
         private int containerBefore;
         private int confirmationPolls;
+        private MinecraftContainerInteractions.Batch clicks;
 
         private ActiveWithdrawal(
-                ContainerTarget target,
                 Set<String> matchingItemIds,
                 boolean classificationBatch
         ) {
-            this.target = target;
             this.matchingItemIds = matchingItemIds;
             this.classificationBatch = classificationBatch;
         }

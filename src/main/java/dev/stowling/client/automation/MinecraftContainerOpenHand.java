@@ -26,7 +26,7 @@ final class MinecraftContainerOpenHand {
     }
 
     MinecraftContainerOpenHand(Minecraft minecraft, Mode mode) {
-        this(new ClientHand(minecraft, mode == Mode.READ_SESSION ? minecraft.player : null), mode, false);
+        this(new ClientHand(minecraft, minecraft.player), mode, false);
     }
 
     MinecraftContainerOpenHand(HandAccess access, boolean reusePrepared) {

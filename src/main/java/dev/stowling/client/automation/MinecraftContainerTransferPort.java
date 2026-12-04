@@ -5,6 +5,7 @@ import dev.stowling.automation.ContainerInteractionBatch;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferPort;
 import dev.stowling.automation.ContainerTransferResult;
+import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.client.interaction.ClientActionScheduler;
 import dev.stowling.v2.runtime.TaskTrace;
@@ -21,22 +22,13 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.client.multiplayer.MultiPlayerGameMode;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.Vec3;
 
 public final class MinecraftContainerTransferPort
         implements ContainerTransferPort {
-    private static final Duration OPEN_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration TRANSFER_TIMEOUT = Duration.ofSeconds(8);
     private static final int CURSOR_PRIMARY = 0;
 
@@ -45,8 +37,7 @@ public final class MinecraftContainerTransferPort
     private final NavigationPort navigation;
     private final MinecraftContainerOpenHand.Mode handMode;
     private ActiveDeposit active;
-    private ContainerTarget retainedTarget;
-    private long nextBatch;
+    private MinecraftContainerVisit retainedVisit;
 
     public MinecraftContainerTransferPort(
             Minecraft minecraft,
@@ -118,12 +109,10 @@ public final class MinecraftContainerTransferPort
 
     @Override
     public boolean isPickupCacheFull(ContainerTarget target) {
-        if (!scheduler.isClientThread() || active != null || !target.equals(retainedTarget)) {
-            return false;
-        }
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen == null || !MinecraftContainerInteractions.ready(screen.getMenu())) return false;
-        AbstractContainerMenu menu = screen.getMenu();
+        if (!scheduler.isClientThread() || active != null || retainedVisit == null
+                || !retainedVisit.targets(target)) return false;
+        var menu = retainedVisit.menu();
+        if (menu == null) return false;
         List<Integer> slots = containerSlots(menu);
         for (int index : slots) {
             Slot slot = menu.getSlot(index);
@@ -152,15 +141,16 @@ public final class MinecraftContainerTransferPort
         }
         active = deposit;
         active.handMode = handMode;
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (active.keepOpen && active.target.equals(retainedTarget) && screen != null
-                && MinecraftContainerInteractions.ready(screen.getMenu())) {
+        if (active.keepOpen && retainedVisit != null && retainedVisit.targets(active.target)
+                && retainedVisit.menu() != null) {
+            active.visit = retainedVisit;
+            retainedVisit = null;
             active.phase = Phase.READY;
             active.deadline = Instant.now().plus(TRANSFER_TIMEOUT);
             return pollReady();
         }
-        active.visit = active.newVisit(minecraft, navigation, new MinecraftContainerOpenHand.ClientHand(minecraft, null));
-        active.deadline = Instant.now().plus(OPEN_TIMEOUT);
+        releaseRetained();
+        active.visit = active.newVisit(minecraft, navigation, new MinecraftContainerOpenHand.ClientHand(minecraft, minecraft.player));
         return ContainerTransferResult.pending("正在打开容器", remaining);
     }
 
@@ -178,10 +168,8 @@ public final class MinecraftContainerTransferPort
                     Map.of()
             );
         }
-        if (active.phase == Phase.RESYNCHRONIZING) {
-            return pollResynchronization();
-        }
-        if (active.visit == null && Instant.now().isAfter(active.deadline)) {
+        if (active.phase != Phase.OPENING && active.phase != Phase.RESYNCHRONIZING
+                && Instant.now().isAfter(active.deadline)) {
             return timeout();
         }
         return switch (active.phase) {
@@ -203,12 +191,10 @@ public final class MinecraftContainerTransferPort
             closeContainer();
             return;
         }
-        if (active.visit != null) {
-            active.visit.cancelNavigation();
-        }
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen != null) {
-            AbstractContainerMenu menu = screen.getMenu();
+        active.cancelled = true;
+        active.visit.cancelNavigation();
+        AbstractContainerMenu menu = active.visit.menu();
+        if (menu != null && (active.batch == null || active.clicks.answered())) {
             restoreCarried(menu);
             if (!menu.getCarried().isEmpty()) {
                 beginRollback("容器存入已取消");
@@ -216,6 +202,7 @@ public final class MinecraftContainerTransferPort
             }
         }
         if (active.batch != null) {
+            if (active.phase == Phase.RESYNCHRONIZING) return;
             active.phase = Phase.ROLLBACK;
             active.rollbackMessage = "容器存入已取消";
             return;
@@ -225,53 +212,21 @@ public final class MinecraftContainerTransferPort
     }
 
     private ContainerTransferResult pollOpening() {
-        if (active.visit != null) {
-            TaskModuleResult visit = active.visit.tick();
-            if (visit.state() == TaskModuleState.FAILED) {
-                return finishFailure(visit.message());
-            }
-            if (visit.state() != TaskModuleState.SUCCEEDED) {
-                return ContainerTransferResult.pending(visit.message(), remaining());
-            }
-            active.visit = null;
-            active.openSent = true;
-            active.deadline = Instant.now().plus(OPEN_TIMEOUT);
+        TaskModuleResult result = active.visit.tick();
+        if (result.state() == TaskModuleState.FAILED) return finishFailure(result.message());
+        if (result.state() != TaskModuleState.SUCCEEDED) {
+            return ContainerTransferResult.pending(result.message(), remaining());
         }
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen != null) {
-            if (!active.openSent) {
-                closeContainer();
-                return ContainerTransferResult.pending(
-                        "正在关闭当前界面",
-                        remaining()
-                );
-            }
-            AbstractContainerMenu menu = screen.getMenu();
-            if (!MinecraftContainerInteractions.ready(menu) || playerSlots(menu).isEmpty()
-                    || containerSlots(menu).isEmpty()) {
-                return ContainerTransferResult.pending(
-                        "等待容器槽位加载",
-                        remaining()
-                );
-            }
-            active.phase = Phase.READY;
-            active.deadline = Instant.now().plus(TRANSFER_TIMEOUT);
-            return pollReady();
-        }
-        if (!active.openSent) {
-            openBlock(active.target);
-            active.openSent = true;
-            active.deadline = Instant.now().plus(OPEN_TIMEOUT);
-        }
-        return ContainerTransferResult.pending("等待容器界面", remaining());
+        active.phase = Phase.READY;
+        active.deadline = Instant.now().plus(TRANSFER_TIMEOUT);
+        return pollReady();
     }
 
     private ContainerTransferResult pollReady() {
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen == null) {
+        AbstractContainerMenu menu = active.visit.menu();
+        if (menu == null) {
             return fail("容器在存入前关闭");
         }
-        AbstractContainerMenu menu = screen.getMenu();
         if (!menu.getCarried().isEmpty()) {
             return ContainerTransferResult.pending(
                     "等待容器光标清空",
@@ -285,16 +240,18 @@ public final class MinecraftContainerTransferPort
             }
             return fail("当前容器没有可安全转移的物品");
         }
-        if (active.keepOpen) return beginOrdinaryBatch(menu, candidate);
+
         active.phase = Phase.CONFIRMING;
-        active.batch = new DepositBatchConfirmation();
+        active.beginBatch();
+        active.clicks = active.visit.beginBatch();
         active.deadline = Instant.now().plus(TRANSFER_TIMEOUT);
         active.pendingStartedAt = System.nanoTime();
         var budget = new ContainerInteractionBatch(candidate.itemId(), true);
         var before = inventoryCounts(menu);
+        Set<Integer> sources = new LinkedHashSet<>();
         Map<String, Integer> request = new LinkedHashMap<>(active.remaining);
         while (candidate != null) {
-            int clicks = candidate.plan().usesQuickMove() ? 1
+            int clicks = active.keepOpen || candidate.plan().usesQuickMove() ? 1
                     : ContainerClickPlan.exact(menu.getSlot(candidate.slot()).getItem().getCount(),
                             candidate.plan().moveCount()).size();
             String key = candidate.itemId();
@@ -302,15 +259,16 @@ public final class MinecraftContainerTransferPort
             active.sourceSlot = candidate.slot();
             int moved = candidate.plan().moveCount();
             active.batch.record(key, moved, before);
-            if (candidate.plan().usesQuickMove()) {
-                click(menu, candidate.slot(), CURSOR_PRIMARY, ContainerInput.QUICK_MOVE);
+            if (active.keepOpen || candidate.plan().usesQuickMove()) {
+                active.clicks.click(candidate.slot(), CURSOR_PRIMARY, ContainerInput.QUICK_MOVE);
             } else {
-                splitDeposit(menu, candidate.slot(), candidate.plan());
+                splitDeposit(candidate.slot(), candidate.plan());
             }
             budget.record(moved, clicks);
             if (!menu.getCarried().isEmpty()) return beginRollback("无法安全完成批量存入");
             decrement(request, key, moved);
-            candidate = findCandidate(menu, request);
+            if (active.keepOpen) sources.add(candidate.slot());
+            candidate = findCandidate(menu, request, sources);
         }
         return ContainerTransferResult.pending(
                 "等待服务器确认存入",
@@ -318,75 +276,39 @@ public final class MinecraftContainerTransferPort
         );
     }
 
-    private ContainerTransferResult beginOrdinaryBatch(AbstractContainerMenu menu,
-            TransferCandidate candidate) {
-        active.phase = Phase.CONFIRMING;
-        active.batch = new DepositBatchConfirmation();
-        active.batchMenu = menu;
-        active.batchId = ++nextBatch;
-        active.deadline = Instant.now().plus(TRANSFER_TIMEOUT);
-        active.pendingStartedAt = System.nanoTime();
-        long generation = MinecraftContainerInteractions.generation(menu);
-        var before = MinecraftContainerInteractions.serverCounts(menu, containerSlots(menu));
-        var budget = new ContainerInteractionBatch(candidate.itemId(), true);
-        Set<Integer> sources = new LinkedHashSet<>();
-        while (candidate != null && budget.accepts(candidate.itemId(), 1)) {
-            active.sourceSlot = candidate.slot();
-            int moved = candidate.plan().moveCount();
-            active.batch.record(candidate.itemId(), moved, item ->
-                    new DepositBatchConfirmation.Counts(0, before.getOrDefault(item, 0), 0));
-            MinecraftContainerInteractions.quickMoveConfirmed(minecraft, menu, candidate.slot());
-            sources.add(candidate.slot());
-            budget.record(moved, 1);
-            candidate = findCandidate(menu, active.remaining, sources);
-        }
-        active.batch.awaitServer(menu, generation, sources.size());
-        TaskTrace.event("CALL", "deposit.batch", "batch=" + active.batchId
-                + "; menu=" + menu.containerId + "; sourceSlots=" + sources
-                + "; transfers=" + sources.size() + "; planned=" + budget.count()
-                + "; expectedGeneration=" + (generation + sources.size()), 0, false);
-        return ContainerTransferResult.pending("等待本批服务器槽位快照", remaining());
-    }
-
-    private ContainerTransferResult confirmOrdinaryBatch(AbstractContainerMenu menu) {
-        if (menu != active.batchMenu) {
-            return finishFailure("存入菜单已失效，本批未确认，剩余物品保留在背包");
+    private ContainerTransferResult confirmPickupBatch(AbstractContainerMenu menu) {
+        if (!active.clicks.answered()) {
+            return ContainerTransferResult.pending("原地等待服务器处理本批存入", remaining());
         }
         var counts = MinecraftContainerInteractions.serverCounts(menu, containerSlots(menu));
         try {
-            active.batch.observeServer(menu, MinecraftContainerInteractions.generation(menu),
-                    key -> new DepositBatchConfirmation.Counts(0, counts.getOrDefault(key, 0), 0));
+            active.batch.observeDestination(key -> counts.getOrDefault(key, 0));
         } catch (IllegalStateException failure) {
             return finishFailure(failure.getMessage());
         }
-        if (!active.batch.settled()) {
-            return ContainerTransferResult.pending("原地等待服务器处理本批存入", remaining());
-        }
-        TaskTrace.event("RETURN", "deposit.batch", "batch=" + active.batchId
-                + "; generation=" + MinecraftContainerInteractions.generation(menu)
-                + "; accepted=" + active.batch.accepted(), 0, false);
         if (!menu.getCarried().isEmpty()) return beginRollback("服务器确认后鼠标仍有物品");
         if (active.batch.accepted().isEmpty()) {
-            return ContainerTransferResult.pending("服务器尚未接受本批存入，原地等待确认", remaining());
+            return Instant.now().isAfter(active.deadline) ? finishFailure("服务器未接受本批存入")
+                    : ContainerTransferResult.pending("等待服务器确认本批存入", remaining());
         }
-        applyConfirmed();
-        return succeed("本批实际存入已由服务器确认，继续核对背包");
+        active.applyConfirmed();
+        return active.phase == Phase.ROLLBACK ? finishFailure(active.rollbackMessage)
+                : succeed("本批实际存入已由服务器确认，继续核对背包");
     }
 
     private ContainerTransferResult pollConfirmation() {
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen == null) {
+        AbstractContainerMenu menu = active.visit.menu();
+        if (menu == null) {
             return awaitResolution("容器已关闭，等待恢复后确认在途物品");
         }
-        AbstractContainerMenu menu = screen.getMenu();
-        if (active.keepOpen) return confirmOrdinaryBatch(menu);
-        if (!menu.getCarried().isEmpty()) {
+        if (active.keepOpen) return confirmPickupBatch(menu);
+        if (active.clicks.answered() && !menu.getCarried().isEmpty()) {
             restoreCarried(menu);
             if (!menu.getCarried().isEmpty()) {
                 return beginRollback("服务器未完成拆分归还");
             }
         }
-        if (observeBatch(menu, DepositBatchConfirmation.Mode.LIVE)) {
+        if (active.clicks.answered() && observeBatch(menu, DepositBatchConfirmation.Mode.LIVE)) {
             return beginResynchronization("箱子数量与拾取回执不一致，立即读取服务器快照");
         }
         if (active.batch.settled()) {
@@ -403,11 +325,13 @@ public final class MinecraftContainerTransferPort
     }
 
     private ContainerTransferResult pollRollback() {
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen == null) {
+        AbstractContainerMenu menu = active.visit.menu();
+        if (menu == null) {
             return awaitResolution("容器已关闭，等待恢复后确认在途物品");
         }
-        AbstractContainerMenu menu = screen.getMenu();
+        if (active.batch != null && !active.clicks.answered() && !Instant.now().isAfter(active.deadline)) {
+            return ContainerTransferResult.pending("等待在途存入完成后归还光标", remaining());
+        }
         if (!restoreCarried(menu)) {
             return rollbackPending();
         }
@@ -417,14 +341,13 @@ public final class MinecraftContainerTransferPort
     private ContainerTransferResult timeout() {
         TaskTrace.event("TIMEOUT", "deposit.deadline", "phase=" + active.phase
                 + "; remaining=" + active.remaining, 0, false);
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen == null) {
+        AbstractContainerMenu menu = active.visit.menu();
+        if (menu == null) {
             if (active.batch != null || active.phase == Phase.ROLLBACK) {
                 return awaitResolution("容器已关闭，等待恢复后确认在途物品");
             }
             return finishFailure("容器操作超时");
         }
-        AbstractContainerMenu menu = screen.getMenu();
         if (!menu.getCarried().isEmpty()) {
             if (active.phase != Phase.ROLLBACK) {
                 active.phase = Phase.ROLLBACK;
@@ -439,12 +362,11 @@ public final class MinecraftContainerTransferPort
     }
 
     private void splitDeposit(
-            AbstractContainerMenu menu,
             int sourceSlot,
             DepositTransferPlan plan
     ) {
         for (DepositTransferPlan.Placement placement : plan.placements()) {
-            MinecraftContainerInteractions.moveExact(minecraft, menu, sourceSlot,
+            active.clicks.moveExact(sourceSlot,
                     placement.slot(), placement.count());
         }
     }
@@ -508,7 +430,8 @@ public final class MinecraftContainerTransferPort
             return finishFailure(accepted == 0 ? failureMessage
                     : "服务器仅确认存入 " + accepted + " 个物品，剩余物品需要换箱");
         }
-        applyConfirmed();
+        active.applyConfirmed();
+        if (active.cancelled) return finishFailure("容器存入已取消");
         active.phase = Phase.READY;
         active.deadline = Instant.now().plus(TRANSFER_TIMEOUT);
         return active.remaining.isEmpty() ? complete() : pollReady();
@@ -522,12 +445,12 @@ public final class MinecraftContainerTransferPort
             return finishFailure(message);
         }
         if (active.keepOpen) {
-            if (Instant.now().isAfter(active.deadline)) {
-                return finishFailure("服务器未在期限内确认存入，停止任务；未确认数量不记为已存入");
+            if (!active.clicks.answered() && Instant.now().isAfter(active.deadline)) {
+                return finishFailure("服务器未在期限内确认存入");
             }
-            return confirmOrdinaryBatch(menu);
+            return confirmPickupBatch(menu);
         }
-        observeBatch(menu, DepositBatchConfirmation.Mode.SETTLEMENT);
+        if (active.clicks.answered()) observeBatch(menu, DepositBatchConfirmation.Mode.SETTLEMENT);
         if (active.batch.settled()) {
             return settleConfirmed(message);
         }
@@ -540,8 +463,8 @@ public final class MinecraftContainerTransferPort
     private Function<String, DepositBatchConfirmation.Counts> inventoryCounts(
             AbstractContainerMenu menu
     ) {
-        Map<String, Integer> player = itemCounts(menu, playerSlots(menu));
-        Map<String, Integer> container = itemCounts(menu, containerSlots(menu));
+        Map<String, Integer> player = MinecraftContainerInteractions.serverCounts(menu, playerSlots(menu));
+        Map<String, Integer> container = MinecraftContainerInteractions.serverCounts(menu, containerSlots(menu));
         return key -> new DepositBatchConfirmation.Counts(player.getOrDefault(key, 0),
                 container.getOrDefault(key, 0), MinecraftInventoryPickups.count(minecraft, key));
     }
@@ -562,39 +485,35 @@ public final class MinecraftContainerTransferPort
                 + "; target=" + active.target.position(),
                 0, false);
         if (minecraft.player == null) return finishFailure("重新核对存入时玩家不可用");
-        if (!minecraft.player.containerMenu.getCarried().isEmpty()) {
+        var menu = active.visit.menu();
+        if (menu != null && !menu.getCarried().isEmpty()) {
             return beginRollback(message);
         }
         closeContainer();
         active.batch.resetUnsettled();
         active.visit = active.reopenForResynchronization(message, minecraft, navigation,
-                new MinecraftContainerOpenHand.ClientHand(minecraft, null));
-        active.deadline = Instant.now().plus(OPEN_TIMEOUT);
+                new MinecraftContainerOpenHand.ClientHand(minecraft, minecraft.player));
         return ContainerTransferResult.pending("正在重新读取原缓存，核对实际存入", remaining());
     }
 
     private ContainerTransferResult pollResynchronization() {
-        if (active.visit == null && Instant.now().isAfter(active.deadline)) {
+        if (active.rereadReady && Instant.now().isAfter(active.deadline)) {
             return finishFailure("重新读取缓存后仍无法核对存入数量，请检查容器或背包变化");
         }
-        if (active.visit != null) {
+        if (!active.rereadReady) {
             TaskModuleResult visit = active.visit.tick();
             if (visit.state() == TaskModuleState.FAILED) return finishFailure(visit.message());
             if (visit.state() != TaskModuleState.SUCCEEDED) {
                 return ContainerTransferResult.pending(visit.message(), remaining());
             }
-            AbstractContainerScreen<?> screen = currentContainerScreen();
-            if (screen == null || !MinecraftContainerInteractions.ready(screen.getMenu())) {
-                return ContainerTransferResult.pending("等待缓存完整服务器快照", remaining());
-            }
-            active.visit = null;
+            active.rereadReady = true;
             active.deadline = Instant.now().plus(TRANSFER_TIMEOUT);
         }
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen == null || !screen.getMenu().getCarried().isEmpty()) {
+        var menu = active.visit.menu();
+        if (menu == null) return finishFailure("重新核对的缓存已关闭");
+        if (!menu.getCarried().isEmpty()) {
             return ContainerTransferResult.pending("等待重新核对的缓存界面", remaining());
         }
-        AbstractContainerMenu menu = screen.getMenu();
         observeBatch(menu, DepositBatchConfirmation.Mode.SERVER_SNAPSHOT);
         if (!active.batch.settled()) {
             return ContainerTransferResult.pending("核对缓存服务器快照中的实际存入量", remaining());
@@ -603,31 +522,25 @@ public final class MinecraftContainerTransferPort
     }
 
     private ContainerTransferResult succeed(String message) {
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen != null) {
-            AbstractContainerMenu menu = screen.getMenu();
+        AbstractContainerMenu menu = active.visit.menu();
+        if (menu != null) {
             if (!restoreCarried(menu)) {
                 return beginRollback("存入完成时仍有持有物");
             }
         }
-        Map<String, Integer> remaining = remaining();
-        if (active.keepOpen) retainedTarget = active.target;
+        if (active.keepOpen) retainedVisit = active.visit;
         else closeContainer();
-        var transferred = Map.copyOf(active.transferred);
-        active = null;
-        return new ContainerTransferResult(dev.stowling.automation.ContainerTransferState.SUCCEEDED,
-                message, remaining, transferred);
+        return end(ContainerTransferState.SUCCEEDED, message);
     }
 
     private ContainerTransferResult fail(String message) {
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen == null) {
+        AbstractContainerMenu menu = active.visit.menu();
+        if (menu == null) {
             if (active.batch != null) {
                 return awaitResolution("容器已关闭，等待恢复后确认在途物品");
             }
             return finishFailure(message);
         }
-        AbstractContainerMenu menu = screen.getMenu();
         if (!restoreCarried(menu)) {
             return beginRollback(message);
         }
@@ -651,39 +564,38 @@ public final class MinecraftContainerTransferPort
     }
 
     private ContainerTransferResult awaitResolution(String message) {
+        if (active.batch != null && active.clicks.answered()) {
+            return finishFailure("存入界面已关闭，已记录服务器确认的数量");
+        }
         if (active.keepOpen) return finishFailure("存入界面已关闭，服务器批次未确认，停止继续拾取");
         if (active.batch != null) return beginResynchronization(message);
-        active.phase = Phase.ROLLBACK;
-        if (active.rollbackMessage.isEmpty()) {
-            active.rollbackMessage = message;
-        }
-        return ContainerTransferResult.pending(message, remaining());
+        return finishFailure(message);
     }
 
     private ContainerTransferResult finishFailure(String message) {
-        if (active.visit != null) active.visit.cancelNavigation();
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen != null && !restoreCarried(screen.getMenu())) {
+        active.visit.cancelNavigation();
+        AbstractContainerMenu menu = active.visit.menu();
+        if (menu != null && !restoreCarried(menu)) {
             return beginRollback(message);
         }
-        applyConfirmed();
-        Map<String, Integer> remaining = remaining();
+        if (active.batch != null && active.clicks.hasResponse()) {
+            var sentMenu = active.clicks.menu;
+            var counts = MinecraftContainerInteractions.serverCounts(sentMenu, containerSlots(sentMenu));
+            try {
+                active.batch.observeDestination(key -> counts.getOrDefault(key, 0));
+            } catch (IllegalStateException failure) {
+                message = failure.getMessage();
+            }
+        }
+        active.applyConfirmed();
         closeContainer();
-        var transferred = Map.copyOf(active.transferred);
-        active = null;
-        return new ContainerTransferResult(dev.stowling.automation.ContainerTransferState.FAILED,
-                message, remaining, transferred);
+        return end(ContainerTransferState.FAILED, message);
     }
 
-    private void applyConfirmed() {
-        if (active.batch != null) {
-            active.batch.accepted().forEach((key, count) -> {
-                decrement(active.remaining, key, count);
-                active.transferred.merge(key, count, Math::addExact);
-            });
-            active.batch = null;
-            active.sourceSlot = -1;
-        }
+    private ContainerTransferResult end(ContainerTransferState state, String message) {
+        var result = active.result(state, message);
+        active = null;
+        return result;
     }
 
     private Map<String, Integer> remaining() {
@@ -758,17 +670,8 @@ public final class MinecraftContainerTransferPort
         List<DepositTransferPlan.Destination> destinations = new ArrayList<>();
         for (int slotIndex : containerSlots(menu)) {
             Slot slot = menu.getSlot(slotIndex);
-            if (!slot.mayPlace(stack)) {
-                continue;
-            }
-            ItemStack current = slot.getItem();
-            int maximum = slot.getMaxStackSize(stack);
-            if (current.isEmpty()) {
-                destinations.add(new DepositTransferPlan.Destination(slotIndex, maximum));
-            } else if (ItemStack.isSameItemSameComponents(current, stack)) {
-                int capacity = Math.max(0, maximum - current.getCount());
-                destinations.add(new DepositTransferPlan.Destination(slotIndex, capacity));
-            }
+            int capacity = MinecraftContainerInteractions.capacity(slot, stack);
+            if (capacity > 0) destinations.add(new DepositTransferPlan.Destination(slotIndex, capacity));
         }
         return destinations;
     }
@@ -781,41 +684,6 @@ public final class MinecraftContainerTransferPort
         return MinecraftContainerInteractions.slots(menu, false);
     }
 
-    private static Map<String, Integer> itemCounts(
-            AbstractContainerMenu menu,
-            List<Integer> slots
-    ) {
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        for (int slotIndex : slots) {
-            ItemStack stack = menu.getSlot(slotIndex).getItem();
-            if (!stack.isEmpty()) counts.merge(itemId(stack), stack.getCount(), Math::addExact);
-        }
-        return counts;
-    }
-
-    private void openBlock(ContainerTarget target) {
-        LocalPlayer player = minecraft.player;
-        MultiPlayerGameMode gameMode = minecraft.gameMode;
-        if (player == null || gameMode == null || !ContainerStandingAccess.canOpen(player, target)) {
-            return;
-        }
-        BlockPos position = new BlockPos(
-                target.position().x(),
-                target.position().y(),
-                target.position().z()
-        );
-        BlockHitResult hit = new BlockHitResult(
-                Vec3.atCenterOf(position),
-                Direction.UP,
-                position,
-                false
-        );
-        TaskTrace.event("CALL", "game.useItemOn", "openContainer=" + target.position(), 0, false);
-        var interaction = gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
-        TaskTrace.event("RETURN", "game.useItemOn",
-                dev.stowling.v2.runtime.TaskTraceValues.describe(interaction), 0, false);
-    }
-
     private void click(
             AbstractContainerMenu menu,
             int slot,
@@ -826,18 +694,15 @@ public final class MinecraftContainerTransferPort
     }
 
     private void closeContainer() {
-        retainedTarget = null;
-        LocalPlayer player = minecraft.player;
-        if (player != null) {
-            TaskTrace.event("CALL", "game.closeContainer", "", 0, false);
-            player.closeContainer();
-        }
+        releaseRetained();
+        if (active != null) active.visit.closeMenu();
     }
 
-    private AbstractContainerScreen<?> currentContainerScreen() {
-        return minecraft.gui.screen() instanceof AbstractContainerScreen<?> screen
-                ? screen
-                : null;
+    private void releaseRetained() {
+        if (retainedVisit != null) {
+            retainedVisit.closeMenu();
+            retainedVisit = null;
+        }
     }
 
     private static String itemId(ItemStack stack) {
@@ -902,13 +767,32 @@ public final class MinecraftContainerTransferPort
         private final boolean reselectOpenHand;
         private Phase phase = Phase.OPENING;
         private Instant deadline;
-        private boolean openSent;
+        private boolean rereadReady;
+        private boolean cancelled;
         private DepositBatchConfirmation batch;
-        private AbstractContainerMenu batchMenu;
-        private long batchId;
+        private MinecraftContainerInteractions.Batch clicks;
         private int sourceSlot = -1;
         private long pendingStartedAt;
         private String rollbackMessage = "";
+
+        DepositBatchConfirmation beginBatch() {
+            batch = new DepositBatchConfirmation();
+            return batch;
+        }
+
+        void applyConfirmed() {
+            if (batch == null) return;
+            batch.accepted().forEach((key, count) -> {
+                decrement(remaining, key, count);
+                transferred.merge(key, count, Math::addExact);
+            });
+            batch = null;
+            sourceSlot = -1;
+        }
+
+        ContainerTransferResult result(ContainerTransferState state, String message) {
+            return new ContainerTransferResult(state, message, remaining, transferred);
+        }
 
         static ActiveDeposit ordinary(ContainerTarget target, Map<String, Integer> items,
                 boolean tightApproach, boolean pickupReturn) {
@@ -928,6 +812,7 @@ public final class MinecraftContainerTransferPort
         MinecraftContainerVisit reopenForResynchronization(String reason, Minecraft minecraft,
                 NavigationPort navigation, MinecraftContainerOpenHand.HandAccess access) {
             phase = Phase.RESYNCHRONIZING;
+            rereadReady = false;
             rollbackMessage = reason;
             return newVisit(minecraft, navigation, access);
         }

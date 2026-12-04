@@ -13,11 +13,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.world.InteractionHand;
@@ -27,15 +24,12 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.Vec3;
 
 public final class MinecraftFoodConsumptionPort
         implements FoodConsumptionPort {
     private static final int EATING_TIMEOUT_TICKS = 100;
     private static final int EATING_START_RETRIES = 4;
     private static final int EATING_RETRY_INTERVAL_TICKS = 3;
-    private static final Duration CONTAINER_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration TAKING_TIMEOUT = Duration.ofSeconds(8);
     private static final Duration CLOSING_TIMEOUT = Duration.ofSeconds(2);
     private static final int CONFIRM_POLLS = 2;
@@ -293,8 +287,7 @@ public final class MinecraftFoodConsumptionPort
         if (minecraft.gui.screen() != null) {
             return FoodConsumptionResult.failed("请先关闭当前界面");
         }
-        acquiring = new ActiveAcquiringFood(target, checkedItemId, count);
-        acquiring.deadline = Instant.now().plus(CONTAINER_TIMEOUT);
+        acquiring = new ActiveAcquiringFood(MinecraftContainerVisit.inPlace(minecraft, target), checkedItemId, count);
         return FoodConsumptionResult.pending("正在打开食物箱");
     }
 
@@ -308,7 +301,7 @@ public final class MinecraftFoodConsumptionPort
         if (acquiring == null) {
             return FoodConsumptionResult.failed("当前没有食物取出操作");
         }
-        if (Instant.now().isAfter(acquiring.deadline)) {
+        if (acquiring.phase != AcquisitionPhase.OPENING && Instant.now().isAfter(acquiring.deadline)) {
             return failAcquiring("从食物箱取出食物超时");
         }
         return switch (acquiring.phase) {
@@ -323,7 +316,11 @@ public final class MinecraftFoodConsumptionPort
 
     @Override
     public void cancelAcquiringFood() {
-        if (scheduler.isClientThread() && acquiring != null && requireContainerScreen() != null) {
+        if (!scheduler.isClientThread()) {
+            scheduler.execute(this::cancelAcquiringFood);
+            return;
+        }
+        if (acquiring != null) {
             returnCarriedToSource();
             closeContainer();
         }
@@ -331,27 +328,17 @@ public final class MinecraftFoodConsumptionPort
     }
 
     private FoodConsumptionResult pollOpeningFoodContainer() {
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        if (screen == null) {
-            if (!acquiring.openSent) {
-                openBlock(acquiring.target);
-                acquiring.openSent = true;
-                acquiring.deadline = Instant.now().plus(CONTAINER_TIMEOUT);
-            }
-            return FoodConsumptionResult.pending("等待食物箱界面");
+        var result = acquiring.visit.tick();
+        if (result.state() == dev.stowling.v2.runtime.modules.TaskModuleState.FAILED) {
+            return failAcquiring(result.message());
         }
-        if (!acquiring.openSent) {
-            return failAcquiring("请先关闭当前界面");
+        if (result.state() != dev.stowling.v2.runtime.modules.TaskModuleState.SUCCEEDED) {
+            return FoodConsumptionResult.pending(result.message());
         }
-        AbstractContainerMenu menu = screen.getMenu();
-        if (playerSlots(menu).isEmpty()
-                || containerSlots(menu).isEmpty()) {
-            return FoodConsumptionResult.pending("等待食物箱槽位加载");
-        }
+        var menu = acquiring.visit.menu();
         if (!menu.getCarried().isEmpty()) {
-            return failAcquiring("请先清空手持槽");
+            return failAcquiring("请先清空鼠标光标上的物品");
         }
-        acquiring.menu = menu;
         return prepareFoodTransfer(menu);
     }
 
@@ -370,35 +357,34 @@ public final class MinecraftFoodConsumptionPort
         }
         acquiring.sourceSlot = sourceSlot;
         acquiring.destinationSlot = destinationSlot;
+        acquiring.destinationInventoryIndex = MinecraftContainerInteractions.inventoryIndex(menu, destinationSlot);
         acquiring.itemKey = MinecraftItemIdentity.key(source);
         Slot destination = menu.getSlot(destinationSlot);
-        int capacity = destination.getMaxStackSize(source) - destination.getItem().getCount();
+        int capacity = MinecraftContainerInteractions.capacity(destination, source);
         acquiring.sourceCount = source.getCount();
         acquiring.takeCount = Math.min(acquiring.remainingCount,
                 Math.min(source.getCount(), capacity));
         acquiring.bulkPlacement = acquiring.takeCount == Math.min(source.getCount(), capacity);
         acquiring.placedCount = 0;
         acquiring.placementSent = false;
-        acquiring.playerBefore = playerItemCount(
-                minecraft.player,
-                acquiring.itemKey
-        );
+        acquiring.playerBefore = menuPlayerCount(menu, acquiring.itemKey);
+        acquiring.destinationBefore = destination.getItem().getCount();
         acquiring.containerBefore = containerItemCount(
                 menu,
                 acquiring.itemKey
         );
-        click(menu, sourceSlot, 0, ContainerInput.PICKUP);
+        acquiring.clicks = acquiring.visit.beginBatch();
+        acquiring.clicks.click(sourceSlot, 0, ContainerInput.PICKUP);
         acquiring.phase = AcquisitionPhase.WAITING_FOR_SOURCE;
         acquiring.deadline = Instant.now().plus(TAKING_TIMEOUT);
         return FoodConsumptionResult.pending("正在从食物箱取出食物");
     }
 
     private FoodConsumptionResult pollSourcePickup() {
-        AbstractContainerScreen<?> screen = requireContainerScreen();
-        if (screen == null) {
+        var menu = acquiring.visit.menu();
+        if (menu == null) {
             return failAcquiring("食物箱在取出食物前关闭");
         }
-        AbstractContainerMenu menu = screen.getMenu();
         ItemStack carried = menu.getCarried();
         if (carried.isEmpty()) {
             return FoodConsumptionResult.pending("等待食物进入手持槽");
@@ -407,14 +393,14 @@ public final class MinecraftFoodConsumptionPort
                 || carried.getCount() != acquiring.sourceCount) {
             return failAcquiring("食物箱取出的物品与目标食物不匹配");
         }
-        placeFood(menu);
+        placeFood();
         acquiring.phase = AcquisitionPhase.WAITING_FOR_PLACEMENT;
         acquiring.placementSent = true;
         return FoodConsumptionResult.pending("正在将食物放入背包");
     }
 
-    private void placeFood(AbstractContainerMenu menu) {
-        click(menu, acquiring.destinationSlot, acquiring.bulkPlacement ? 0 : 1,
+    private void placeFood() {
+        acquiring.clicks.click(acquiring.destinationSlot, acquiring.bulkPlacement ? 0 : 1,
                 ContainerInput.PICKUP);
         acquiring.placedCount = acquiring.bulkPlacement ? acquiring.takeCount
                 : acquiring.placedCount + 1;
@@ -422,11 +408,10 @@ public final class MinecraftFoodConsumptionPort
     }
 
     private FoodConsumptionResult pollFoodPlacement() {
-        AbstractContainerScreen<?> screen = requireContainerScreen();
-        if (screen == null) {
+        var menu = acquiring.visit.menu();
+        if (menu == null) {
             return failAcquiring("食物箱在放入食物前关闭");
         }
-        AbstractContainerMenu menu = screen.getMenu();
         ItemStack carried = menu.getCarried();
         int remaining = acquiring.sourceCount - acquiring.placedCount;
         if (carried.isEmpty() && remaining == 0) {
@@ -444,20 +429,20 @@ public final class MinecraftFoodConsumptionPort
             return FoodConsumptionResult.pending("等待食物放入背包");
         }
         if (acquiring.placedCount < acquiring.takeCount) {
-            placeFood(menu);
+            placeFood();
             return FoodConsumptionResult.pending("正在按指定数量放入食物");
         }
-        click(menu, acquiring.sourceSlot, 0, ContainerInput.PICKUP);
+        acquiring.clicks.click(acquiring.sourceSlot, 0, ContainerInput.PICKUP);
         acquiring.phase = AcquisitionPhase.RETURNING_REMAINDER;
         return FoodConsumptionResult.pending("正在放回剩余食物");
     }
 
     private FoodConsumptionResult pollRemainderReturn() {
-        AbstractContainerScreen<?> screen = requireContainerScreen();
-        if (screen == null) {
+        var menu = acquiring.visit.menu();
+        if (menu == null) {
             return failAcquiring("食物箱在放回剩余食物前关闭");
         }
-        if (!screen.getMenu().getCarried().isEmpty()) {
+        if (!menu.getCarried().isEmpty()) {
             return FoodConsumptionResult.pending("等待剩余食物放回箱子");
         }
         acquiring.phase = AcquisitionPhase.CONFIRMING;
@@ -466,16 +451,13 @@ public final class MinecraftFoodConsumptionPort
     }
 
     private FoodConsumptionResult pollAcquisitionConfirmation() {
-        AbstractContainerScreen<?> screen = requireContainerScreen();
-        if (screen == null) {
+        var menu = acquiring.visit.menu();
+        if (menu == null) {
             return failAcquiring("食物箱在确认取食前关闭");
         }
-        AbstractContainerMenu menu = screen.getMenu();
+        if (!acquiring.clicks.answered()) return FoodConsumptionResult.pending("等待取食批次的服务器快照");
         acquiring.confirmationPolls++;
-        int playerAfter = playerItemCount(
-                minecraft.player,
-                acquiring.itemKey
-        );
+        int playerAfter = menuPlayerCount(menu, acquiring.itemKey);
         int containerAfter = containerItemCount(menu, acquiring.itemKey);
         boolean confirmed = playerAfter == acquiring.playerBefore + acquiring.takeCount
                 && containerAfter == acquiring.containerBefore - acquiring.takeCount;
@@ -500,7 +482,7 @@ public final class MinecraftFoodConsumptionPort
     }
 
     private FoodConsumptionResult pollFoodContainerClosing() {
-        if (requireContainerScreen() != null) {
+        if (MinecraftVisitMenu.displayed(minecraft) == acquiring.clicks.menu) {
             return FoodConsumptionResult.pending("等待食物箱关闭");
         }
         Map<String, Integer> items = Map.copyOf(acquiring.acquiredItems);
@@ -515,18 +497,19 @@ public final class MinecraftFoodConsumptionPort
         String itemKey = acquiring.itemKey;
         Map<String, Integer> items = new LinkedHashMap<>(acquiring.acquiredItems);
         if (acquiring.placementSent) {
-            int current = playerItemCount(minecraft.player, itemKey);
-            int observed = Math.max(
-                    0,
-                    current - acquiring.playerBefore
-            );
-            int acquired = Math.min(observed, acquiring.takeCount);
-            if (acquired > 0) items.merge(itemKey, acquired, Integer::sum);
+            var menu = acquiring.clicks.menu;
+            int atDestination = MinecraftContainerInteractions.serverCount(menu,
+                    java.util.List.of(acquiring.destinationSlot), itemKey);
+            int removed = acquiring.containerBefore - containerItemCount(menu, itemKey);
+            int acquired = Math.min(acquiring.placedCount,
+                    Math.min(atDestination - acquiring.destinationBefore, removed));
+            if (acquired > 0) {
+                items.merge(itemKey, acquired, Integer::sum);
+                acquiring.acquiredSlots.add(acquiring.destinationInventoryIndex);
+            }
         }
         returnCarriedToSource();
-        if (requireContainerScreen() != null) {
-            closeContainer();
-        }
+        closeContainer();
         var acquiredSlots = Set.copyOf(acquiring.acquiredSlots);
         acquiring = null;
         return new FoodConsumptionResult(ContainerTransferState.FAILED,
@@ -537,16 +520,15 @@ public final class MinecraftFoodConsumptionPort
         if (acquiring == null || acquiring.sourceSlot < 0) {
             return;
         }
-        AbstractContainerScreen<?> screen = requireContainerScreen();
-        if (screen == null) {
+        var menu = acquiring.visit.menu();
+        if (menu == null) {
             return;
         }
-        ItemStack carried = screen.getMenu().getCarried();
+        ItemStack carried = menu.getCarried();
         if (carried.isEmpty() || !acquiring.itemKey.equals(MinecraftItemIdentity.key(carried))) {
             return;
         }
-        click(
-                screen.getMenu(),
+        acquiring.clicks.click(
                 acquiring.sourceSlot,
                 0,
                 ContainerInput.PICKUP
@@ -637,41 +619,19 @@ public final class MinecraftFoodConsumptionPort
     private static java.util.List<Integer> playerSlots(
             AbstractContainerMenu menu
     ) {
-        return menu.slots.stream()
-                .filter(slot -> slot.container instanceof Inventory)
-                .map(menu.slots::indexOf)
-                .toList();
+        return MinecraftContainerInteractions.slots(menu, true);
     }
 
-    private static java.util.List<Integer> containerSlots(
-            AbstractContainerMenu menu
-    ) {
-        return menu.slots.stream()
-                .filter(slot -> !(slot.container instanceof Inventory))
-                .map(menu.slots::indexOf)
-                .toList();
+    private static java.util.List<Integer> containerSlots(AbstractContainerMenu menu) {
+        return MinecraftContainerInteractions.slots(menu, false);
     }
 
-    private static int containerItemCount(
-            AbstractContainerMenu menu,
-            String itemId
-    ) {
-        return itemCount(menu, containerSlots(menu), itemId);
+    private static int containerItemCount(AbstractContainerMenu menu, String itemId) {
+        return MinecraftContainerInteractions.serverCount(menu, containerSlots(menu), itemId);
     }
 
-    private static int itemCount(
-            AbstractContainerMenu menu,
-            java.util.List<Integer> slots,
-            String itemId
-    ) {
-        int count = 0;
-        for (int slotIndex : slots) {
-            ItemStack stack = menu.getSlot(slotIndex).getItem();
-            if (!stack.isEmpty() && itemId.equals(MinecraftItemIdentity.key(stack))) {
-                count = Math.addExact(count, stack.getCount());
-            }
-        }
-        return count;
+    private static int menuPlayerCount(AbstractContainerMenu menu, String itemId) {
+        return MinecraftContainerInteractions.serverCount(menu, playerSlots(menu), itemId);
     }
 
     private static boolean foodMatches(ItemStack stack, String itemId, Set<String> allowedKeys) {
@@ -774,51 +734,8 @@ public final class MinecraftFoodConsumptionPort
         }
     }
 
-    private void openBlock(ContainerTarget target) {
-        LocalPlayer player = minecraft.player;
-        MultiPlayerGameMode gameMode = minecraft.gameMode;
-        if (player == null || gameMode == null || !ContainerStandingAccess.canOpen(player, target)) {
-            return;
-        }
-        BlockPos position = new BlockPos(
-                target.position().x(),
-                target.position().y(),
-                target.position().z()
-        );
-        BlockHitResult hit = new BlockHitResult(
-                Vec3.atCenterOf(position),
-                Direction.UP,
-                position,
-                false
-        );
-        gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
-    }
-
-    private void click(
-            AbstractContainerMenu menu,
-            int slot,
-            int button,
-            ContainerInput input
-    ) {
-        MinecraftContainerInteractions.click(minecraft, menu, slot, button, input);
-    }
-
     private void closeContainer() {
-        LocalPlayer player = minecraft.player;
-        if (player != null) {
-            player.closeContainer();
-        }
-    }
-
-    private AbstractContainerScreen<?> currentContainerScreen() {
-        return minecraft.gui.screen() instanceof AbstractContainerScreen<?> screen
-                ? screen
-                : null;
-    }
-
-    private AbstractContainerScreen<?> requireContainerScreen() {
-        AbstractContainerScreen<?> screen = currentContainerScreen();
-        return screen != null && screen.getMenu() == acquiring.menu ? screen : null;
+        acquiring.visit.closeMenu();
     }
 
     private record FoodSlot(
@@ -873,19 +790,20 @@ public final class MinecraftFoodConsumptionPort
     }
 
     private static final class ActiveAcquiringFood {
-        private final ContainerTarget target;
+        private final MinecraftContainerVisit visit;
         private final String itemId;
         private final Map<String, Integer> acquiredItems = new LinkedHashMap<>();
         private final Set<Integer> acquiredSlots = new java.util.LinkedHashSet<>();
         private int remainingCount;
-        private AbstractContainerMenu menu;
         private String itemKey;
         private AcquisitionPhase phase = AcquisitionPhase.OPENING;
         private Instant deadline;
-        private boolean openSent;
         private int sourceSlot = -1;
+        private MinecraftContainerInteractions.Batch clicks;
+        private int destinationInventoryIndex;
         private int destinationSlot = -1;
         private int playerBefore;
+        private int destinationBefore;
         private int containerBefore;
         private int sourceCount;
         private int takeCount;
@@ -895,11 +813,11 @@ public final class MinecraftFoodConsumptionPort
         private int confirmationPolls;
 
         private ActiveAcquiringFood(
-                ContainerTarget target,
+                MinecraftContainerVisit visit,
                 String itemId,
                 int count
         ) {
-            this.target = target;
+            this.visit = visit;
             this.itemId = itemId;
             remainingCount = count;
         }

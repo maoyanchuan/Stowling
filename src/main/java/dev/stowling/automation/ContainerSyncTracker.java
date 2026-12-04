@@ -19,7 +19,28 @@ public final class ContainerSyncTracker {
         return snapshots.getOrDefault(menu, 0L);
     }
 
-    public synchronized boolean confirmed(Object menu, Object batchMenu, long generation) {
-        return menu == batchMenu && generation(menu) > generation;
+    /** Window numbers can repeat. Only ordered full replies for this menu finish the wave. */
+    public static final class Batch {
+        private final Object menu;
+        private final long initial;
+        private int responses;
+
+        public Batch(Object menu, long generation) {
+            this.menu = menu;
+            initial = generation;
+        }
+
+        public void expect(int snapshots) {
+            if (snapshots < 1) throw new IllegalArgumentException("expected a server response");
+            responses = Math.addExact(responses, snapshots);
+        }
+
+        public boolean hasResponse(Object candidate, long generation) {
+            return candidate == menu && responses > 0 && generation > initial;
+        }
+
+        public boolean answered(Object candidate, long generation) {
+            return candidate == menu && responses > 0 && generation >= initial + responses;
+        }
     }
 }

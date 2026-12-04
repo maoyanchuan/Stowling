@@ -378,6 +378,23 @@ class MinecraftContainerOpenHandTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void foodUsesTheCurrentHandAtMostOnceWithoutRetryingStandingOrSelectingASlot(boolean inPlace) {
+        var visit = MinecraftContainerVisit.inPlace(null, new ContainerTarget(CHEST, "minecraft:chest"));
+        var uses = new AtomicInteger();
+        var standingChecks = new AtomicInteger();
+        for (int tick = 0; tick < 5; tick++) {
+            visit.openInPlace(false, () -> {
+                standingChecks.incrementAndGet();
+                return inPlace;
+            }, uses::incrementAndGet);
+        }
+        assertEquals(1, standingChecks.get());
+        assertEquals(inPlace ? 1 : 0, uses.get());
+        assertEquals(inPlace, visit.requestedOpen());
+    }
+
     private static class Inventory implements MinecraftContainerOpenHand.HandAccess {
         private final List<Boolean> safe = new ArrayList<>(Collections.nCopies(36, false));
         private int selected;

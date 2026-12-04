@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.automation.ContainerInteractionBatch;
+import dev.stowling.automation.ContainerSyncTracker;
 import dev.stowling.client.automation.DepositBatchConfirmation.Counts;
 import java.time.Duration;
 import java.util.Map;
@@ -25,17 +26,18 @@ class DepositBatchConfirmationTest {
             batch.record("oak_log", 64, key -> new Counts(2176, 128, 0));
         }
         assertEquals(2176, budget.count());
-        batch.awaitServer(menu, 10, 34);
+        var batchReplies = new ContainerSyncTracker.Batch(menu, 10);
+        batchReplies.expect(34);
 
         for (int response = 1; response < 34; response++) {
             int containerCount = 128 + response * 64;
-            assertFalse(batch.observeServer(menu, 10 + response,
+            assertFalse(observe(batch, batchReplies, menu, 10 + response,
                     key -> new Counts(2176, containerCount, 0)));
             assertFalse(batch.settled());
             assertTrue(batch.accepted().isEmpty());
         }
 
-        assertTrue(batch.observeServer(menu, 44, key -> new Counts(2176, 2304, 0)));
+        assertTrue(observe(batch, batchReplies, menu, 44, key -> new Counts(2176, 2304, 0)));
         assertTrue(batch.fullyAccepted());
         assertEquals(Map.of("oak_log", 2176), batch.accepted());
     }
@@ -50,14 +52,15 @@ class DepositBatchConfirmationTest {
         batch.record("disc#a", 1, before::get);
         batch.record("stone", 64, before::get);
         batch.record("disc#b", 1, before::get);
-        batch.awaitServer(menu, 5, 4);
+        var batchReplies = new ContainerSyncTracker.Batch(menu, 5);
+        batchReplies.expect(4);
         var after = Map.of("stone", new Counts(63, 85, 0),
                 "disc#a", new Counts(0, 1, 0), "disc#b", new Counts(1, 0, 0));
 
-        assertFalse(batch.observeServer(menu, 8, after::get));
+        assertFalse(observe(batch, batchReplies, menu, 8, after::get));
         assertFalse(batch.settled());
         assertTrue(batch.accepted().isEmpty());
-        assertTrue(batch.observeServer(menu, 9, after::get));
+        assertTrue(observe(batch, batchReplies, menu, 9, after::get));
         assertTrue(batch.settled());
         assertFalse(batch.fullyAccepted());
         assertEquals(Map.of("stone", 65, "disc#a", 1), batch.accepted());
@@ -68,21 +71,21 @@ class DepositBatchConfirmationTest {
         Object menu = new Object();
         var batch = new DepositBatchConfirmation();
         batch.record("stone", 128, key -> new Counts(128, 2176, 0));
-        batch.awaitServer(menu, 44, 2);
+        var batchReplies = new ContainerSyncTracker.Batch(menu, 44);
+        batchReplies.expect(2);
 
-        assertFalse(batch.observeServer(menu, 44, key -> new Counts(0, 2304, 0)));
-        assertFalse(batch.observeServer(menu, 45, key -> new Counts(0, 2304, 0)));
-        assertFalse(batch.observeServer(new Object(), 100, key -> new Counts(0, 2304, 0)));
+        assertFalse(observe(batch, batchReplies, menu, 44, key -> new Counts(0, 2304, 0)));
+        assertFalse(observe(batch, batchReplies, menu, 45, key -> new Counts(0, 2304, 0)));
+        assertFalse(observe(batch, batchReplies, new Object(), 100, key -> new Counts(0, 2304, 0)));
         assertTrue(batch.accepted().isEmpty());
-        assertTrue(batch.observeServer(menu, 46, key -> new Counts(0, 2304, 0)));
+        assertTrue(observe(batch, batchReplies, menu, 46, key -> new Counts(0, 2304, 0)));
         assertEquals(Map.of("stone", 128), batch.accepted());
     }
 
     @Test
     void aServerWaveMustIncludeAtLeastOneResponse() {
-        var batch = new DepositBatchConfirmation();
-        assertThrows(IllegalArgumentException.class,
-                () -> batch.awaitServer(new Object(), 1, 0));
+        var replies = new ContainerSyncTracker.Batch(new Object(), 1);
+        assertThrows(IllegalArgumentException.class, () -> replies.expect(0));
     }
 
     @Test
@@ -90,9 +93,10 @@ class DepositBatchConfirmationTest {
         Object menu = new Object();
         var batch = new DepositBatchConfirmation();
         batch.record("stone", 64, key -> new Counts(64, 0, 0));
-        batch.awaitServer(menu, 1);
+        var batchReplies = new ContainerSyncTracker.Batch(menu, 1);
+        batchReplies.expect(1);
         for (int tick = 0; tick < 100; tick++) {
-            assertFalse(batch.observeServer(menu, 1, key -> new Counts(0, 64, 0)));
+            assertFalse(observe(batch, batchReplies, menu, 1, key -> new Counts(0, 64, 0)));
         }
         assertFalse(batch.settled());
         assertTrue(batch.accepted().isEmpty());
@@ -103,8 +107,9 @@ class DepositBatchConfirmationTest {
         Object menu = new Object();
         var batch = new DepositBatchConfirmation();
         batch.record("stone", 64, key -> new Counts(64, 20, 0));
-        batch.awaitServer(menu, 3);
-        assertTrue(batch.observeServer(menu, 4, key -> new Counts(128, 84, 0)));
+        var batchReplies = new ContainerSyncTracker.Batch(menu, 3);
+        batchReplies.expect(1);
+        assertTrue(observe(batch, batchReplies, menu, 4, key -> new Counts(128, 84, 0)));
         assertTrue(batch.fullyAccepted());
         assertEquals(Map.of("stone", 64), batch.accepted());
     }
@@ -115,9 +120,10 @@ class DepositBatchConfirmationTest {
         Object second = new Object();
         var batch = new DepositBatchConfirmation();
         batch.record("stone", 64, key -> new Counts(64, 0, 0));
-        batch.awaitServer(second, 2);
-        assertFalse(batch.observeServer(first, 99, key -> new Counts(0, 64, 0)));
-        assertFalse(batch.observeServer(second, 2, key -> new Counts(0, 64, 0)));
+        var batchReplies = new ContainerSyncTracker.Batch(second, 2);
+        batchReplies.expect(1);
+        assertFalse(observe(batch, batchReplies, first, 99, key -> new Counts(0, 64, 0)));
+        assertFalse(observe(batch, batchReplies, second, 2, key -> new Counts(0, 64, 0)));
         assertTrue(batch.accepted().isEmpty());
     }
 
@@ -126,17 +132,26 @@ class DepositBatchConfirmationTest {
         Object menu = new Object();
         var partial = new DepositBatchConfirmation();
         partial.record("stone", 64, key -> new Counts(64, 20, 0));
-        partial.awaitServer(menu, 1);
-        partial.observeServer(menu, 2, key -> new Counts(61, 23, 0));
+        var partialReplies = new ContainerSyncTracker.Batch(menu, 1);
+        partialReplies.expect(1);
+        observe(partial, partialReplies, menu, 2, key -> new Counts(61, 23, 0));
         assertTrue(partial.settled());
         assertFalse(partial.fullyAccepted());
         assertEquals(Map.of("stone", 3), partial.accepted());
         var rejected = new DepositBatchConfirmation();
         rejected.record("stone", 64, key -> new Counts(64, 23, 0));
-        rejected.awaitServer(menu, 2);
-        rejected.observeServer(menu, 3, key -> new Counts(64, 23, 0));
+        var rejectedReplies = new ContainerSyncTracker.Batch(menu, 2);
+        rejectedReplies.expect(1);
+        observe(rejected, rejectedReplies, menu, 3, key -> new Counts(64, 23, 0));
         assertTrue(rejected.settled());
         assertTrue(rejected.accepted().isEmpty());
+    }
+
+    private static boolean observe(DepositBatchConfirmation batch, ContainerSyncTracker.Batch replies,
+            Object menu, long generation, java.util.function.Function<String, Counts> counts) {
+        if (!replies.answered(menu, generation)) return false;
+        batch.observeDestination(key -> counts.apply(key).container());
+        return true;
     }
 
     @Test

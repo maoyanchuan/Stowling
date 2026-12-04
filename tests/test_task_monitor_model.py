@@ -179,6 +179,7 @@ def test_task_progress_stays_cleared_when_older_poll_responses_arrive() -> None:
             }};
             const renderRuntime = () => {{}};
             const renderQueue = () => {{}};
+            const renderTaskProgress = () => {{}};
             const showMonitorSync = () => {{}};
             const renderMonitorLogs = () => {{}};
             const updateMoveControls = () => {{}};
@@ -283,6 +284,7 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
         (() => {{
             const taskLogs = window.StowlingTaskMonitorModel.createLogBuffer(10);
             const state = {{ clearingLogs: false, scans: [] }};
+            const canManageRuntime = () => true;
             function makeNode(tag, className = "", text = "") {{
                 return {{
                     tag, className, textContent: text, children: [],
@@ -301,29 +303,31 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
             const elements = {{
                 logList,
                 logCount: {{ textContent: "" }},
-                clearLogs: {{ disabled: false }}
+                exportLogs: {{ hidden: false }},
+                clearLogs: {{ hidden: false, disabled: false }}
             }};
             const Stowling = {{
                 element: makeNode,
                 emptyState: text => makeNode("div", "empty-state", text),
                 handleError: () => {{}}
             }};
-            const runStateLabel = s => s;
+            const runStateLabel = s => ({{ SUCCEEDED: "已完成", RUNNING: "运行中" }}[s] || s);
             const runStateMessage = entry => entry.message || "";
             {render_fn}
 
             taskLogs.ingest([
-                {{ runId: "r1", taskName: "旧任务", state: "SUCCEEDED", updatedAt: "2026-12-02T16:08:00Z" }},
+                {{ runId: "r1", taskName: "旧任务", state: "SUCCEEDED", message: "任务已完成", updatedAt: "2026-12-02T16:08:00Z" }},
                 {{ runId: "r2", taskName: "较新任务", state: "SUCCEEDED", updatedAt: "2026-12-02T16:09:00Z" }}
             ]);
             renderMonitorLogs();
             const initialOrder = logList.children.map(row => row.children[1].textContent);
+            const initialChildTags = logList.children[0].children.map(child => child.tag);
             const initialScroll = logList.scrollTop;
 
             // Near top with subpixel DPI offset (e.g. 2.5px): stay pinned to top when new log arrives
             logList.scrollTop = 2.5;
             taskLogs.ingest([
-                {{ runId: "r3", taskName: "最新任务", state: "RUNNING", updatedAt: "2026-12-02T16:10:00Z" }}
+                {{ runId: "r3", taskName: "最新任务", state: "RUNNING", message: "抵达北岸收集区", updatedAt: "2026-12-02T16:10:00Z" }}
             ]);
             renderMonitorLogs();
             const pinnedOrder = logList.children.map(row => row.children[1].textContent);
@@ -332,23 +336,94 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
             // Scrolled down reading older entries: keep reading offset when newer row prepends at top
             logList.scrollTop = 50;
             taskLogs.ingest([
-                {{ runId: "r4", taskName: "刚刚完成", state: "SUCCEEDED", updatedAt: "2026-12-02T16:11:00Z" }}
+                {{ runId: "r4", taskName: "刚刚完成", state: "SUCCEEDED", message: "已取出第 6 个容器中的物资", updatedAt: "2026-12-02T16:11:00Z" }}
             ]);
             renderMonitorLogs();
             const readingOrder = logList.children.map(row => row.children[1].textContent);
             const readingScroll = logList.scrollTop;
 
-            return {{ initialOrder, initialScroll, pinnedOrder, pinnedScroll, readingOrder, readingScroll }};
+            return {{ initialOrder, initialChildTags, initialScroll, pinnedOrder, pinnedScroll, readingOrder, readingScroll }};
         }})()
         """
     )
     assert result == {
-        "initialOrder": ["较新任务", "旧任务"],
+        "initialOrder": ["较新任务 · 已完成", "旧任务 · 任务已完成"],
+        "initialChildTags": ["time", "strong"],
         "initialScroll": 0,
-        "pinnedOrder": ["最新任务", "较新任务", "旧任务"],
+        "pinnedOrder": ["最新任务 · 抵达北岸收集区", "较新任务 · 已完成", "旧任务 · 任务已完成"],
         "pinnedScroll": 0,
-        "readingOrder": ["刚刚完成", "最新任务", "较新任务", "旧任务"],
+        "readingOrder": [
+            "刚刚完成 · 已取出第 6 个容器中的物资",
+            "最新任务 · 抵达北岸收集区",
+            "较新任务 · 已完成",
+            "旧任务 · 任务已完成",
+        ],
         "readingScroll": 110,
+    }
+
+
+def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
+    tasks = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
+    start = tasks.index("    function progressTargetRun()")
+    end = tasks.index("    /**\n     * @returns {void}\n     */\n    function appendMonitorLogs()", start)
+    helpers = tasks[start:end]
+    result = _run_model(
+        f"""
+        (() => {{
+            const state = {{ runs: [] }};
+            const isActiveRun = run => ["RUNNING", "WAITING", "INTERRUPTING", "INTERRUPTION_FAILED"].includes(run.state);
+            const segments = Array.from({{ length: 8 }}, () => ({{
+                filled: false,
+                classList: {{
+                    remove(name) {{ if (name === "is-filled") this.owner.filled = false; }},
+                    toggle(name, force) {{ if (name === "is-filled") this.owner.filled = Boolean(force); }}
+                }}
+            }}));
+            segments.forEach(seg => {{ seg.classList.owner = seg; }});
+            const elements = {{
+                progressLabel: {{ textContent: "" }},
+                progressValue: {{ textContent: "" }},
+                progressSegments: {{ children: segments }}
+            }};
+            {helpers}
+            function snapshot() {{
+                return {{
+                    label: elements.progressLabel.textContent,
+                    value: elements.progressValue.textContent,
+                    filled: segments.filter(s => s.filled).length
+                }};
+            }}
+
+            renderTaskProgress();
+            const idle = snapshot();
+
+            state.runs = [
+                {{ runId: "r1", taskName: "自动进食", state: "SUCCEEDED", completedSteps: 1, totalSteps: 1, updatedAt: "2026-12-02T16:12:00Z" }},
+                {{ runId: "r2", taskName: "分类", state: "WAITING", completedSteps: 11, totalSteps: 12, updatedAt: "2026-12-02T16:11:00Z" }}
+            ];
+            renderTaskProgress();
+            const active = snapshot();
+
+            state.runs = [
+                {{ runId: "r1", taskName: "自动进食", state: "SUCCEEDED", completedSteps: 1, totalSteps: 1, updatedAt: "2026-12-02T16:12:00Z" }},
+                {{ runId: "r2", taskName: "分类", state: "SUCCEEDED", completedSteps: 12, totalSteps: 12, updatedAt: "2026-12-02T16:11:00Z" }}
+            ];
+            renderTaskProgress();
+            const latestCompleted = snapshot();
+
+            state.runs = [];
+            renderTaskProgress();
+            const cleared = snapshot();
+
+            return {{ idle, active, latestCompleted, cleared }};
+        }})()
+        """
+    )
+    assert result == {
+        "idle": {"label": "当前步骤", "value": "0 / 0", "filled": 0},
+        "active": {"label": "分类", "value": "11 / 12", "filled": 7},
+        "latestCompleted": {"label": "自动进食", "value": "1 / 1", "filled": 8},
+        "cleared": {"label": "当前步骤", "value": "0 / 0", "filled": 0},
     }
 
 

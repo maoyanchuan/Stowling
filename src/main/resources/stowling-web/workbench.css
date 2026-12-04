@@ -761,6 +761,13 @@ body[data-page] .rail-heading-title {
     gap: 9px;
 }
 
+body[data-page] .rail-heading-title h2 {
+    margin: 0;
+    font-size: 18px;
+    line-height: 1.4;
+    font-weight: 600;
+}
+
 body[data-page] .rail-heading-title > svg {
     flex: none;
     width: 19px;
@@ -771,6 +778,87 @@ body[data-page] .rail-heading-title > svg {
     stroke-width: 1.65;
     stroke-linecap: round;
     stroke-linejoin: round;
+}
+
+body[data-page] .rail-progress {
+    margin: 4px 0 20px;
+}
+
+body[data-page] .rail-progress-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+    line-height: 1.45;
+}
+
+body[data-page] .rail-progress-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+}
+
+body[data-page] .rail-progress-num {
+    flex: none;
+    color: var(--text);
+    font-family: var(--mono);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+body[data-page] .rail-meter {
+    display: flex;
+    gap: 4px;
+    height: 7px;
+    margin-top: 8px;
+}
+
+body[data-page] .rail-meter i {
+    flex: 1;
+    border-radius: 2px;
+    background: var(--meter-track, var(--theme-subtle));
+    transition: background-color 160ms ease-out;
+}
+
+body[data-page] .rail-meter i.is-filled {
+    background: var(--meter-fill, var(--accent));
+}
+
+body[data-page] :is(.rail-queue-list, .rail-log-list)::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+body[data-page] :is(.rail-queue-list, .rail-log-list)::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+body[data-page] :is(.rail-queue-list, .rail-log-list)::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: var(--line);
+}
+
+body[data-page] :is(.rail-queue-list, .rail-log-list)::-webkit-scrollbar-button {
+    display: none;
+}
+
+body[data-page] .rail-log-action {
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+    border-radius: 8px;
+}
+
+body[data-page] .rail-log-action svg {
+    width: 16px;
+    height: 16px;
+}
+
+body[data-page] .rail-log-action:hover:not(:disabled) {
+    background: var(--row-hover, var(--theme-hover));
 }
 
 body[data-page] .rail-footer {
@@ -833,7 +921,7 @@ body[data-page] .rail-queue-card:last-child {
 body[data-page] .rail-log-entry {
     position: relative;
     margin-left: 3px;
-    padding: 0 0 14px 17px;
+    padding: 0 0 15px 17px;
     border-bottom: 0;
     border-left: 1px solid var(--line);
 }
@@ -853,9 +941,36 @@ body[data-page] .rail-log-entry:first-child::before {
     background: var(--accent);
 }
 
+body[data-page] .rail-log-entry.is-error::before {
+    background: var(--danger);
+}
+
 body[data-page] .rail-log-entry:last-child {
     padding-bottom: 0;
     border-left-color: transparent;
+}
+
+body[data-page] .rail-log-entry > .rail-log-time {
+    display: block;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+}
+
+body[data-page] .rail-log-entry > strong {
+    display: block;
+    margin-top: 1px;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+body[data-page] .rail-log-entry.is-error > strong {
+    color: var(--danger);
 }
 
 body[data-page="tasks"] .task-display-placeholder > :is(.panel-heading, .field-message, .move-placeholder) {
@@ -2153,7 +2268,7 @@ body[data-page] .storage-slot[aria-pressed="true"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    body[data-page] :is(.move-task-chevron, .settings-chevron) {
+    body[data-page] :is(.move-task-chevron, .settings-chevron, .rail-meter i) {
         transition: none;
     }
 

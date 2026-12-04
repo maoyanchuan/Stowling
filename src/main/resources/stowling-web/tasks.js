@@ -66,6 +66,9 @@
         queueList: document.querySelector("#task-queue-list"),
         refreshRuns: document.querySelector("#refresh-runs-button"),
         monitorMessage: document.querySelector("#task-monitor-message"),
+        progressLabel: document.querySelector("#task-progress-label"),
+        progressValue: document.querySelector("#task-progress-value"),
+        progressSegments: document.querySelector("#task-progress-segments"),
         logList: document.querySelector("#task-log-list"),
         exportLogs: document.querySelector("#export-task-logs"),
         clearLogs: document.querySelector("#clear-task-logs"),
@@ -997,9 +1000,70 @@
     }
 
     /**
+     * @returns {object | null}
+     */
+    function progressTargetRun() {
+        const runs = state.runs.filter((run) => run && run.state !== "QUEUED");
+        const active = runs.find(isActiveRun);
+        if (active) {
+            return active;
+        }
+        let latest = null;
+        let latestMs = -Infinity;
+        for (const run of runs) {
+            const ms = Date.parse(run.updatedAt || run.startedAt || "");
+            const score = Number.isFinite(ms) ? ms : 0;
+            if (!latest || score >= latestMs) {
+                latest = run;
+                latestMs = score;
+            }
+        }
+        return latest;
+    }
+
+    /**
+     * @returns {void}
+     */
+    function renderTaskProgress() {
+        if (!elements.progressLabel || !elements.progressValue || !elements.progressSegments) {
+            return;
+        }
+        const run = progressTargetRun();
+        const segments = Array.from(elements.progressSegments.children);
+        const segmentCount = segments.length;
+        if (!run) {
+            elements.progressLabel.textContent = "当前步骤";
+            elements.progressValue.textContent = "0 / 0";
+            for (const segment of segments) {
+                segment.classList.remove("is-filled");
+            }
+            return;
+        }
+        const completed = Number.isFinite(Number(run.completedSteps))
+            ? Math.max(0, Number(run.completedSteps)) : 0;
+        const total = Number.isFinite(Number(run.totalSteps))
+            ? Math.max(0, Number(run.totalSteps)) : 0;
+        elements.progressLabel.textContent = String(run.taskName || "当前步骤");
+        elements.progressValue.textContent = `${completed} / ${total}`;
+        let filled = 0;
+        if (total > 0 && completed > 0) {
+            if (completed >= total) {
+                filled = segmentCount;
+            } else {
+                filled = Math.min(segmentCount - 1,
+                    Math.max(1, Math.round((completed / total) * segmentCount)));
+            }
+        }
+        segments.forEach((segment, index) => {
+            segment.classList.toggle("is-filled", index < filled);
+        });
+    }
+
+    /**
      * @returns {void}
      */
     function appendMonitorLogs() {
+        renderTaskProgress();
         const admin = canManageRuntime();
         elements.exportLogs.hidden = !admin;
         elements.clearLogs.hidden = !admin;
@@ -1045,17 +1109,23 @@
             );
             const status = entry.kind === "scan" ? window.StowlingScanDiagnostics.label(entry)
                 : runStateLabel(entry.state);
-            const heading = Stowling.element("div", "rail-log-heading");
-            heading.append(time, Stowling.element("span", "rail-state", status));
-            row.append(heading, Stowling.element("strong", "", entry.taskName));
-            const message = entry.kind === "scan" ? entry.message : runStateMessage(entry);
-            if (message && message !== status) {
-                row.append(Stowling.element("p", "rail-log-message", message));
-            }
+            const message = entry.kind === "scan" ? String(entry.message || "").trim()
+                : String(runStateMessage(entry) || "").trim();
+            const taskName = String(entry.taskName || "").trim();
+            const detail = message || status;
+            const summaryText = !taskName ? detail
+                : (!detail || detail === taskName) ? taskName
+                : detail.startsWith(taskName) ? detail
+                : `${taskName} · ${detail}`;
+            const titleParts = [];
+            if (status) titleParts.push(status);
             if (entry.completedSteps !== undefined) {
-                const progress = `${entry.completedSteps} / ${entry.totalSteps ?? "—"} 步`;
-                row.append(Stowling.element("span", "rail-log-time", progress));
+                titleParts.push(`${entry.completedSteps} / ${entry.totalSteps ?? "—"} 步`);
             }
+            if (titleParts.length > 0) {
+                row.title = titleParts.join(" · ");
+            }
+            row.append(time, Stowling.element("strong", "", summaryText));
             if (entry.kind === "scan" && admin) {
                 const button = Stowling.element("button", "ghost rail-scan-export", "导出扫描日志");
                 button.type = "button";
@@ -1112,6 +1182,7 @@
             taskLogs.clear();
             renderRuntime();
             renderQueue();
+            renderTaskProgress();
             elements.exportLogs.disabled = Monitor.exportRuns(state.runs).length === 0
                 && state.scans.length === 0;
             renderMonitorLogs();
@@ -1351,6 +1422,7 @@
         }
     });
     renderQueue();
+    renderTaskProgress();
     renderMonitorLogs();
     syncMoveForm();
     Stowling.onConnected(async () => {

@@ -109,6 +109,15 @@
                                 <h2 id="task-log-title">任务进度</h2>
                             </div>
                         </div>
+                        <div id="task-progress-meter" class="rail-progress">
+                            <div class="rail-progress-row">
+                                <span id="task-progress-label" class="rail-progress-label">当前步骤</span>
+                                <b id="task-progress-value" class="rail-progress-num">0 / 0</b>
+                            </div>
+                            <div id="task-progress-segments" class="rail-meter" aria-hidden="true">
+                                <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                            </div>
+                        </div>
                         <div id="task-log-list" class="rail-log-list" role="log"
                              aria-label="任务进度与扫描记录" aria-live="off" tabindex="0"></div>
                         <div class="rail-footer">
@@ -118,7 +127,7 @@
                                         type="button" aria-label="导出日志"
                                         title="导出最近一次任务或扫描日志" disabled>
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                         stroke-width="2" stroke-linecap="round"
+                                         stroke-width="1.8" stroke-linecap="round"
                                          stroke-linejoin="round" aria-hidden="true">
                                         <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
                                     </svg>
@@ -126,7 +135,7 @@
                                 <button id="clear-task-logs" class="ghost rail-log-action"
                                         type="button" aria-label="清空日志" title="清空日志" disabled>
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                         stroke-width="2" stroke-linecap="round"
+                                         stroke-width="1.8" stroke-linecap="round"
                                          stroke-linejoin="round" aria-hidden="true">
                                         <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />
                                         <path d="M10 11v5m4-5v5" />

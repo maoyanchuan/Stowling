@@ -1,4 +1,7 @@
+import re
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,11 +70,20 @@ def test_log_panel_has_only_export_and_clear_icon_buttons() -> None:
     html = read("tasks.html")
     panel = between(html, 'class="panel task-log-panel"', "</section>")
     assert 'id="task-log-title">任务进度</h2>' in panel
+    assert 'id="task-progress-meter"' in panel
+    assert 'id="task-progress-label"' in panel
+    assert 'id="task-progress-value"' in panel
+    segments = between(panel, 'id="task-progress-segments"', "</div>")
+    assert segments.count("<i></i>") == 8
+    assert panel.index('id="task-progress-meter"') < panel.index('id="task-log-list"')
     assert panel.count("<button ") == 2
-    for button_id, label in (("export-task-logs", "导出日志"), ("clear-task-logs", "清空日志")):
+    for button_id, label, title in (
+        ("export-task-logs", "导出日志", "导出最近一次任务或扫描日志"),
+        ("clear-task-logs", "清空日志", "清空日志"),
+    ):
         button = between(panel, f'<button id="{button_id}"', "</button>")
         assert f'aria-label="{label}"' in button
-        assert f'title="{label}"' in button
+        assert f'title="{title}"' in button
         assert "<svg " in button
     assert "<select " not in panel
     assert "<input " not in panel
@@ -192,3 +204,99 @@ def test_monitor_and_move_resources_load_independently_then_connect_together() -
         javascript
     )
     assert "updateRunActions" not in javascript
+
+
+@pytest.mark.parametrize("theme", ["green", "gray"])
+def test_task_progress_panel_matches_soft_utility_preview_computed_styles(theme: str) -> None:
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runtime:
+        browser = None
+        last_error: Exception | None = None
+        try:
+            browser = runtime.chromium.launch()
+        except Exception as error:
+            last_error = error
+            for channel in ("msedge", "chrome"):
+                try:
+                    browser = runtime.chromium.launch(channel=channel)
+                    break
+                except Exception as channel_error:
+                    last_error = channel_error
+        if browser is None:
+            pytest.skip(f"Playwright Chromium is required: {last_error}")
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.emulate_media(reduced_motion="reduce")
+        html = read("tasks.html")
+        html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
+        html = re.sub(r"<link\b[^>]*>", "", html)
+        page.set_content(html)
+        for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
+            page.add_style_tag(content=read(name))
+        result = page.evaluate("""(theme) => {
+            document.documentElement.dataset.theme = theme;
+            document.getElementById("task-progress-label").textContent = "仓库物资拾取";
+            document.getElementById("task-progress-value").textContent = "6 / 8";
+            const segs = Array.from(document.querySelectorAll("#task-progress-segments i"));
+            segs.forEach((seg, index) => seg.classList.toggle("is-filled", index < 6));
+            const list = document.getElementById("task-log-list");
+            const samples = [
+                ["14:32:18", "仓库物资拾取 · 已取出第 6 个容器中的物资"],
+                ["14:32:04", "仓库物资拾取 · 抵达北岸收集区"],
+                ["14:31:52", "仓库物资拾取 · 开始仓库物资拾取"]
+            ];
+            list.replaceChildren(...samples.map(([ts, text]) => {
+                const entry = document.createElement("article");
+                entry.className = "rail-log-entry";
+                const time = document.createElement("time");
+                time.className = "rail-log-time";
+                time.textContent = ts;
+                const strong = document.createElement("strong");
+                strong.textContent = text;
+                entry.append(time, strong);
+                return entry;
+            }));
+            const title = getComputedStyle(document.getElementById("task-log-title"));
+            const row = getComputedStyle(document.querySelector(".rail-progress-row"));
+            const meter = getComputedStyle(document.querySelector(".rail-meter"));
+            const filledSeg = getComputedStyle(segs[0]);
+            const emptySeg = getComputedStyle(segs[7]);
+            const firstEntry = document.querySelector(".rail-log-entry");
+            const firstTime = getComputedStyle(firstEntry.querySelector("time"));
+            const firstStrong = getComputedStyle(firstEntry.querySelector("strong"));
+            const firstDot = getComputedStyle(firstEntry, "::before");
+            const secondDot = getComputedStyle(list.children[1], "::before");
+            return {
+                titleSize: title.fontSize,
+                titleWeight: title.fontWeight,
+                rowSize: row.fontSize,
+                meterHeight: meter.height,
+                meterGap: meter.gap,
+                filledBg: filledSeg.backgroundColor,
+                emptyBg: emptySeg.backgroundColor,
+                timeSize: firstTime.fontSize,
+                strongSize: firstStrong.fontSize,
+                strongWeight: firstStrong.fontWeight,
+                firstDotBg: firstDot.backgroundColor,
+                secondDotBg: secondDot.backgroundColor,
+            };
+        }""", theme)
+        browser.close()
+
+    assert result["titleSize"] == "18px"
+    assert result["titleWeight"] == "600"
+    assert result["rowSize"] == "13px"
+    assert result["meterHeight"] == "7px"
+    assert result["meterGap"] == "4px"
+    assert result["timeSize"] == "12px"
+    assert result["strongSize"] == "14px"
+    assert result["strongWeight"] == "600"
+    if theme == "green":
+        assert result["filledBg"] == "rgb(96, 132, 116)"
+        assert result["emptyBg"] == "rgb(226, 231, 223)"
+        assert result["firstDotBg"] == "rgb(45, 91, 99)"
+        assert result["secondDotBg"] == "rgb(181, 194, 181)"
+    else:
+        assert result["filledBg"] == "rgb(154, 160, 172)"
+        assert result["emptyBg"] == "rgb(46, 49, 56)"
+        assert result["firstDotBg"] == "rgb(198, 202, 210)"
+        assert result["secondDotBg"] == "rgb(80, 84, 94)"

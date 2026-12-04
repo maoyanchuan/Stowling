@@ -29,8 +29,8 @@ body[data-page="tasks"] .pickup-task-module {
     display: flex;
     align-items: center;
     gap: 14px;
-    min-height: 76px;
-    padding: 12px var(--pickup-padding);
+    min-height: 86px;
+    padding: 16px var(--pickup-padding);
     border-radius: calc(var(--radius) - 1px);
     border-bottom: 1px solid var(--line);
     border-bottom-left-radius: 0;
@@ -44,21 +44,38 @@ body[data-page="tasks"] .pickup-task-module {
     border-bottom-right-radius: calc(var(--radius) - 1px);
 }
 
-.pickup-task-title {
+body[data-page="tasks"] .pickup-task-title {
     display: flex;
     align-items: center;
     flex: 1;
-    gap: 8px;
+    gap: 14px;
     min-width: 0;
     margin: 0;
-    font-size: 16px;
+    font-size: 18px;
+    line-height: 1.3;
     font-weight: 600;
     overflow-wrap: anywhere;
 }
 
 .pickup-task-title svg {
     flex: none;
-    color: var(--warning);
+    width: 48px;
+    height: 48px;
+    padding: 11px;
+    border-radius: 12px;
+    background: var(--tile-bg, var(--accent-soft));
+    color: var(--tile-stroke, var(--accent-strong));
+    stroke-width: 1.65;
+}
+
+.pickup-task-module[data-task-kind="CLASSIFICATION"] .pickup-task-title svg {
+    background: var(--tile-gold-bg, var(--tile-bg, var(--accent-soft)));
+    color: var(--tile-gold-stroke, var(--tile-stroke, var(--accent-strong)));
+}
+
+:is(.refresh-cache-task-module, .coordinate-task-module) .pickup-task-title svg {
+    background: var(--tile-blue-bg, var(--tile-bg, var(--accent-soft)));
+    color: var(--tile-blue-stroke, var(--tile-stroke, var(--accent-strong)));
 }
 
 :is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form) {
@@ -137,11 +154,13 @@ body[data-page="tasks"] #auto-remainder-settings
 }
 
 #auto-remainder-settings .classification-overflow-chevron svg {
-    transition: transform 160ms ease-out;
+    width: 17px;
+    height: 17px;
+    transition: transform 150ms ease-out;
 }
 
 #auto-remainder-settings [aria-expanded="true"] > .classification-overflow-chevron svg {
-    transform: rotate(90deg);
+    transform: rotate(180deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -175,11 +194,13 @@ body[data-page] .pickup-task-expand {
 }
 
 .pickup-task-expand svg {
-    transition: transform 160ms ease-out;
+    width: 17px;
+    height: 17px;
+    transition: transform 150ms ease-out;
 }
 
 .pickup-task-expand[aria-expanded="true"] svg {
-    transform: rotate(90deg);
+    transform: rotate(180deg);
 }
 
 body[data-page] .pickup-task-expand:hover:not(:disabled) {
@@ -397,13 +418,23 @@ body[data-page] .refresh-cache-task-form input[type="time"] {
     height: 42px;
     min-height: 42px;
     padding: 0 14px;
-    border-radius: 10px;
+    border-radius: 9px;
     font: inherit;
+    font-family: var(--mono);
     font-variant-numeric: tabular-nums;
-    caret-color: var(--text);
+    caret-color: var(--accent, var(--text));
 }
 
-body[data-page] .pickup-task-module input.settings-switch,
+body[data-page] .auto-eat-task-form input[type="text"] {
+    font-family: inherit;
+}
+
+body[data-page] .pickup-task-module input.settings-switch {
+    --switch-width: 56px;
+    --switch-height: 32px;
+    --switch-pad: 5px;
+}
+
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
     .auto-eat-task-form, .refresh-cache-task-form) .auto-switch-track {
     flex: 0 0 56px;
@@ -411,13 +442,6 @@ body[data-page] .pickup-task-module input.settings-switch,
     min-width: 56px;
     height: 32px;
     min-height: 32px;
-    background-size: 28px 32px;
-    background-image: none;
-}
-
-body[data-page] .pickup-task-module input.settings-switch {
-    background-image:
-        radial-gradient(circle, var(--theme-switch-thumb, #f6f6f8) 0 11px, transparent 11.5px);
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
@@ -474,14 +498,14 @@ body[data-page] .task-select-trigger {
     flex: none;
     width: 8px;
     height: 8px;
-    border-right: 2px solid currentColor;
-    border-bottom: 2px solid currentColor;
+    border-right: 1.8px solid currentColor;
+    border-bottom: 1.8px solid currentColor;
     transform: rotate(45deg);
 }
 
 .task-select-arrow {
     color: var(--muted);
-    transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform 150ms ease-out;
 }
 
 .task-select-trigger[aria-expanded="true"] .task-select-arrow {
@@ -570,8 +594,8 @@ body[data-page] .task-select-option[aria-selected="true"] {
 
 body[data-page] :is(.pickup-task-module, .task-select-menu)
     :is(button, input):focus-visible {
-    outline: 2px solid var(--theme-focus, #a7acb6);
-    outline-offset: 4px;
+    outline: 3px solid var(--theme-focus, #a7acb6);
+    outline-offset: 3px;
 }
 
 body[data-page] .task-select-option:focus-visible {
@@ -621,7 +645,21 @@ body[data-page] .task-select-option:focus-visible {
     }
 
     .pickup-task-header {
-        gap: 9px;
+        min-height: 76px;
+        gap: 10px;
+        padding: 14px 16px;
+    }
+
+    body[data-page="tasks"] .pickup-task-title {
+        gap: 10px;
+        font-size: 16px;
+    }
+
+    .pickup-task-title svg {
+        width: 40px;
+        height: 40px;
+        padding: 9px;
+        border-radius: 10px;
     }
 
     body[data-page]
@@ -729,14 +767,9 @@ body[data-page="tasks"] .task-experiments-section > .settings-detail {
 }
 
 body[data-page="tasks"] .task-experiments-section input.settings-switch {
-    flex: 0 0 56px;
-    width: 56px;
-    min-width: 56px;
-    height: 32px;
-    min-height: 32px;
-    background-size: 28px 32px;
-    background-image:
-        radial-gradient(circle, var(--theme-switch-thumb, #f6f6f8) 0 11px, transparent 11.5px);
+    --switch-width: 56px;
+    --switch-height: 32px;
+    --switch-pad: 5px;
 }
 
 @media (max-width: 480px) {

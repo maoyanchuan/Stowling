@@ -150,7 +150,7 @@ def test_reveal_uses_template_timing_and_cancels_stale_closing_animation() -> No
         "hidden": False,
         "overflow": "",
         "durations": [150, 200],
-        "easing": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "easing": "ease-out",
         "opacity": "0.4",
     }
 

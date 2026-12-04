@@ -224,7 +224,7 @@
                 void window.StowlingSettings.reveal(body,
                     state.moveDraft.id === task.id && state.moveFormOpen);
                 button.setAttribute("aria-controls", body.id);
-                button.append(moveIcon("m9 5 7 7-7 7"));
+                button.append(moveIcon("m6 9 6 6 6-6"));
                 button.addEventListener("click", () => {
                     selectMoveTask(state.moveTasks.find((item) => item.id === task.id));
                 });

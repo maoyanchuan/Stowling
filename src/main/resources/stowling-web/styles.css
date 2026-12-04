@@ -15,7 +15,7 @@
     --radius: 18px;
     --page-max-width: 1420px;
     --page-gutter: 1rem;
-    font-family: Inter, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-family: Inter, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
     color: var(--text);
     background: var(--bg);
 }
@@ -1018,7 +1018,7 @@ select[aria-invalid="true"] {
 .coordinate-identity span {
     overflow-wrap: anywhere;
     color: var(--muted);
-    font-family: "Cascadia Code", Consolas, monospace;
+    font-family: var(--mono, "IBM Plex Mono", Consolas, "Liberation Mono", monospace);
     font-size: 0.68rem;
     line-height: 1.45;
 }
@@ -1088,7 +1088,7 @@ select[aria-invalid="true"] {
 
 .task-id {
     overflow-wrap: anywhere;
-    font-family: "Cascadia Code", Consolas, monospace;
+    font-family: var(--mono, "IBM Plex Mono", Consolas, "Liberation Mono", monospace);
     font-size: 0.73rem;
 }
 
@@ -3620,11 +3620,9 @@ button:active:not(:disabled) {
 @keyframes ui-reveal {
     from {
         opacity: 0;
-        transform: translateY(5px);
     }
     to {
         opacity: 1;
-        transform: translateY(0);
     }
 }
 
@@ -3639,16 +3637,26 @@ button:active:not(:disabled) {
 
 @supports (interpolate-size: allow-keywords) {
     :is(.coordinate-point-editor, .category-binding-card, .resource-options,
-        .category-binding-settings, .task-settings, .module-library)::details-content {
+        .category-binding-settings, .task-settings, .module-library) {
         interpolate-size: allow-keywords;
+    }
+
+    :is(.coordinate-point-editor, .category-binding-card, .resource-options,
+        .category-binding-settings, .task-settings, .module-library)::details-content {
         block-size: 0;
         overflow: clip;
-        transition: block-size 200ms ease, content-visibility 200ms allow-discrete;
+        opacity: 0;
+        transition:
+            block-size 150ms ease-out,
+            opacity 150ms ease-out,
+            content-visibility 150ms allow-discrete;
     }
 
     :is(.coordinate-point-editor, .category-binding-card, .resource-options,
         .category-binding-settings, .task-settings, .module-library)[open]::details-content {
         block-size: auto;
+        opacity: 1;
+        transition-duration: 200ms;
     }
 }
 
@@ -4651,7 +4659,7 @@ button:active:not(:disabled) {
     height: 1.35rem;
     border-radius: 999px;
     background: #a6aca8;
-    transition: background 140ms ease;
+    transition: background-color 160ms ease-out;
 }
 
 .auto-switch-track::after {
@@ -4664,7 +4672,7 @@ button:active:not(:disabled) {
     background: #ffffff;
     box-shadow: 0 1px 3px rgba(24, 35, 28, 0.22);
     content: "";
-    transition: transform 140ms ease;
+    transition: transform 160ms ease-out;
 }
 
 .auto-phase-switch input:checked + .auto-switch-track {

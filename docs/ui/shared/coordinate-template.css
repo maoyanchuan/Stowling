@@ -313,23 +313,38 @@ body[data-active-template="coordinates"] .page-main {
     position: relative;
     display: grid;
     align-items: center;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1px;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 11px;
     width: 100%;
-    min-height: 46px;
-    padding: 7px 11px 7px 13px;
+    min-height: 48px;
+    padding: 9px 11px;
     border: 1px solid transparent;
-    border-radius: 9px;
+    border-radius: 10px;
     color: var(--text);
     background: transparent;
     text-align: left;
     cursor: grab;
     transition:
-        background-color 150ms ease,
-        border-color 150ms ease,
-        color 150ms ease,
-        box-shadow 150ms ease,
-        transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+        background-color 140ms ease-out,
+        border-color 140ms ease-out,
+        color 140ms ease-out;
+}
+
+:where(#template-coordinates-panel) .coordinate-item-icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    color: var(--muted);
+}
+
+:where(#template-coordinates-panel) .coordinate-item[aria-current="true"] .coordinate-item-icon {
+    color: currentColor;
+}
+
+:where(#template-coordinates-panel) .coordinate-item-copy {
+    display: grid;
+    min-width: 0;
+    gap: 1px;
 }
 
 :where(#template-coordinates-panel) button.coordinate-item:hover:not(:disabled) {
@@ -366,7 +381,7 @@ body[data-active-template="coordinates"] .page-main {
     background: color-mix(in srgb, var(--theme-selected, var(--accent-soft)) 72%, transparent);
     font-size: 12px;
     font-weight: 600;
-    animation: coordinate-placeholder-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    animation: coordinate-placeholder-in 150ms ease-out;
 }
 
 @keyframes coordinate-placeholder-in {
@@ -453,8 +468,8 @@ body[data-active-template="coordinates"] .page-main {
     flex: 0 0 auto;
     color: var(--muted);
     transition:
-        transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
-        color 150ms ease;
+        transform 150ms ease-out,
+        color 140ms ease-out;
 }
 
 :where(#template-coordinates-panel) .coordinate-folder[data-collapsed="false"] .coordinate-folder-chevron {
@@ -706,8 +721,8 @@ body[data-active-template="coordinates"] .page-main {
     grid-template-rows: 1fr;
     opacity: 1;
     transition:
-        grid-template-rows 200ms cubic-bezier(0.16, 1, 0.3, 1),
-        opacity 160ms ease;
+        grid-template-rows 200ms ease-out,
+        opacity 150ms ease-out;
 }
 
 :where(
@@ -717,8 +732,8 @@ body[data-active-template="coordinates"] .page-main {
     opacity: 0;
     pointer-events: none;
     transition:
-        grid-template-rows 150ms cubic-bezier(0.16, 1, 0.3, 1),
-        opacity 120ms ease;
+        grid-template-rows 150ms ease-out,
+        opacity 120ms ease-out;
 }
 
 :where(#template-coordinates-panel) .coordinate-folder-body-clip {
@@ -900,7 +915,7 @@ body[data-active-template="coordinates"] .page-main {
 :where(#template-coordinates-panel) .coordinate-corner-fields input[type="number"],
 :where(#template-coordinates-panel) .editor-fields input[type="number"] {
     font-family: var(--mono);
-    font-size: 15px;
+    font-size: 16px;
     font-variant-numeric: tabular-nums;
     text-align: right;
 }
@@ -1057,7 +1072,7 @@ body[data-active-template="coordinates"] .page-main {
 :where(
     #template-coordinates-panel
 ) .category-binding-card[data-collapsed="false"] .category-binding-toggle svg {
-    transform: rotate(90deg);
+    transform: rotate(180deg);
 }
 
 :where(#template-coordinates-panel) .category-binding-name {
@@ -1071,7 +1086,7 @@ body[data-active-template="coordinates"] .page-main {
     background: transparent;
     color: var(--text);
     font-size: 14px;
-    font-weight: 650;
+    font-weight: 600;
 }
 
 :where(#template-coordinates-panel) .category-binding-name:focus {
@@ -1162,7 +1177,7 @@ body[data-active-template="coordinates"] .page-main {
     min-width: 0;
     color: var(--text);
     font-size: 13px;
-    font-weight: 650;
+    font-weight: 400;
     overflow-wrap: anywhere;
 }
 
@@ -1186,11 +1201,11 @@ body[data-active-template="coordinates"] .page-main {
 :where(#template-coordinates-panel) .category-group-trigger svg {
     flex: 0 0 auto;
     color: var(--muted);
-    transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform 150ms ease-out;
 }
 
 :where(#template-coordinates-panel) .category-group-trigger[aria-expanded="true"] svg {
-    transform: rotate(90deg);
+    transform: rotate(180deg);
 }
 
 :where(#template-coordinates-panel) .category-option-summary {
@@ -1241,7 +1256,7 @@ body[data-active-template="coordinates"] .page-main {
     min-height: 42px;
     color: var(--text);
     font-size: 13px;
-    font-weight: 650;
+    font-weight: 400;
 }
 
 :where(#template-coordinates-panel) .category-option-expand {
@@ -1265,11 +1280,11 @@ body[data-active-template="coordinates"] .page-main {
 }
 
 :where(#template-coordinates-panel) .category-option-expand svg {
-    transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform 150ms ease-out;
 }
 
 :where(#template-coordinates-panel) .category-option-expand[aria-expanded="true"] svg {
-    transform: rotate(90deg);
+    transform: rotate(180deg);
 }
 
 :where(#template-coordinates-panel) .category-support-block-input {
@@ -1336,7 +1351,7 @@ body[data-active-template="coordinates"] .page-main {
     min-width: 0;
     border-color: transparent;
     background: transparent;
-    font-weight: 650;
+    font-weight: 600;
 }
 
 :where(#template-coordinates-panel) .category-rule-heading input:focus {
@@ -1365,13 +1380,13 @@ body[data-active-template="coordinates"] .page-main {
 }
 
 :where(#template-coordinates-panel) .category-rule-toggle svg {
-    transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform 150ms ease-out;
 }
 
 :where(
     #template-coordinates-panel
 ) .category-rule-form[data-collapsed="false"] .category-rule-toggle svg {
-    transform: rotate(90deg);
+    transform: rotate(180deg);
 }
 
 :where(#template-coordinates-panel) .category-rule-body {

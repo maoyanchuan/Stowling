@@ -31,7 +31,7 @@ def test_pages_render_workspace_and_navigation_immediately_while_keeping_tab_ani
             assert f'data-page="{active_page}" aria-current="page"' in nav
 
     workbench = (WEB / "workbench.css").read_text(encoding="utf-8")
-    assert "@keyframes workspace-tab-arrive" in workbench
+    assert "@keyframes workspace-tab-arrive" not in workbench
     assert ":is(.task-card-header, .pickup-task-header)" in workbench
     assert 'input.settings-switch[aria-busy="true"]' in workbench
 

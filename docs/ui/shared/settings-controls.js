@@ -53,7 +53,7 @@
             ];
             const animation = content.animate(frames, {
                 duration: expanded ? 200 : 150,
-                easing: "cubic-bezier(0.16, 1, 0.3, 1)"
+                easing: "ease-out"
             });
             current.animation = animation;
             current.done = animation.finished.then(() => {

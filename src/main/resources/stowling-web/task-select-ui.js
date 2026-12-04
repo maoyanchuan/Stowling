@@ -110,9 +110,9 @@
             menu.dataset.placement = upwards ? "above" : "below";
             if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
                 view.animation = menu.animate([
-                    {opacity: 0, transform: `translateY(${upwards ? 4 : -4}px)`},
+                    {opacity: 0, transform: `translateY(${upwards ? 2 : -2}px)`},
                     {opacity: 1, transform: "none"}
-                ], {duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)"});
+                ], {duration: 150, easing: "ease-out"});
             }
             if (focus) {
                 (choices.find(item => item.getAttribute("aria-selected") === "true")

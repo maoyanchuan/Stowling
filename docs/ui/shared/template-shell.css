@@ -8,8 +8,8 @@ body {
     margin: 0;
     color: var(--text);
     background: var(--bg);
-    font-family: Inter, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
-    line-height: 1.5;
+    font-family: Inter, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    line-height: 1.55;
 }
 
 [hidden] {
@@ -31,7 +31,7 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-    outline: 2px solid var(--theme-focus, #a7acb6);
+    outline: 3px solid var(--theme-focus, #a7acb6);
     outline-offset: 3px;
 }
 
@@ -90,7 +90,7 @@ body {
     text-align: left;
 }
 
-.template-tabs button { font-weight: 600; }
+.template-tabs button { font-size: 15px; font-weight: 600; transition: background-color 140ms ease-out, color 140ms ease-out; }
 .template-tabs button:hover, .shell-button:hover { background: var(--sidebar-hover, var(--theme-hover)); }
 .template-theme-toggle:hover { background: var(--row-hover, var(--theme-hover)); }
 .template-tabs button[aria-selected="true"] { background: var(--sidebar-active, var(--theme-selected)); color: var(--theme-selected-text); }
@@ -109,6 +109,7 @@ body {
     border-top: 1px solid var(--sidebar-border, var(--line));
 }
 #sidebar-toggle { width: 100%; color: var(--muted); font-size: 13px; }
+#sidebar-toggle svg { transition: transform 150ms ease-out; }
 #drawer-open, #drawer-close { display: none; }
 #template-drawer {
     position: fixed;

@@ -67,7 +67,8 @@
     --radius: 15px;
     --page-max-width: 1680px;
     --page-gutter: clamp(12px, 1.4vw, 18px);
-    font-size: 14px;
+    font-size: 15px;
+    line-height: 1.55;
     background-color: var(--bg);
 }
 

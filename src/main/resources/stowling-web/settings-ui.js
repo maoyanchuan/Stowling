@@ -29,7 +29,7 @@
         const animation = content.animate([
             {height: `${height}px`, opacity},
             {height: `${end}px`, opacity: expanded ? 1 : 0}
-        ], {duration: expanded ? 200 : 150, easing: "cubic-bezier(0.16, 1, 0.3, 1)"});
+        ], {duration: expanded ? 200 : 150, easing: "ease-out"});
         current.animation = animation;
         current.done = animation.finished.catch(() => {}).then(() => {
             if (reveals.get(content) !== current) return;

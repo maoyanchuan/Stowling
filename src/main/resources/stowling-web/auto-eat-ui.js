@@ -143,7 +143,7 @@
                 body.id = `auto-eat-task-body-${task.id}`;
                 void Settings.reveal(body, editor?.id === task.id && editor.expanded);
                 button.setAttribute("aria-controls", body.id);
-                button.append(icon("m9 5 7 7-7 7"));
+                button.append(icon("m6 9 6 6 6-6"));
                 const title = S.element("h3", "pickup-task-title");
                 const titleText = S.element("span", "", settings.name);
                 title.append(

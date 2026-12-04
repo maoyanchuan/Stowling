@@ -44,7 +44,7 @@
                 icon.setAttribute(name, value);
             }
             const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-            path.setAttribute("d", "m9 6 6 6-6 6");
+            path.setAttribute("d", "m6 9 6 6 6-6");
             icon.append(path);
             arrow.replaceChildren(icon);
         }

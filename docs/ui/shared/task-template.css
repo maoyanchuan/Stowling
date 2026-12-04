@@ -15,9 +15,9 @@
     --sample-label: var(--muted);
     width: 100%;
     color: var(--sample-text);
-    font-family: Inter, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-family: Inter, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
     font-size: var(--sample-font-size);
-    line-height: 1.5;
+    line-height: 1.55;
     text-align: left;
 }
 #stowling-settings-standard *,
@@ -107,13 +107,13 @@
     opacity: 0.35;
 }
 #stowling-settings-standard .sample-icon-button > svg {
-    transition: transform 160ms ease-out;
+    width: 17px;
+    height: 17px;
+    transition: transform 150ms ease-out;
 }
-#stowling-settings-standard .sample-expand[aria-expanded="true"] > svg {
-    transform: rotate(90deg);
-}
-#stowling-settings-standard .sample-collapse[aria-expanded="false"] > svg {
-    transform: rotate(-90deg);
+#stowling-settings-standard .sample-expand[aria-expanded="true"] > svg,
+#stowling-settings-standard .sample-collapse[aria-expanded="true"] > svg {
+    transform: rotate(180deg);
 }
 #stowling-settings-standard .sample-body {
     min-width: 0;
@@ -275,8 +275,8 @@
     }
 }
 #stowling-settings-standard :is(button, input, select):focus-visible {
-    outline: 2px solid var(--theme-focus, #a7acb6);
-    outline-offset: 4px;
+    outline: 3px solid var(--theme-focus, #a7acb6);
+    outline-offset: 3px;
 }
 #stowling-settings-standard input::selection {
     color: var(--sample-header);
@@ -349,10 +349,12 @@
 }
 #stowling-settings-standard .sample-experiments-toggle > svg {
     flex-shrink: 0;
-    transition: transform 160ms ease-out;
+    width: 17px;
+    height: 17px;
+    transition: transform 150ms ease-out;
 }
 #stowling-settings-standard .sample-experiments-toggle[aria-expanded="true"] > svg {
-    transform: rotate(90deg);
+    transform: rotate(180deg);
 }
 @media (prefers-reduced-motion: reduce) {
     #stowling-settings-standard *,

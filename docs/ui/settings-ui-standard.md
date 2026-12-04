@@ -151,7 +151,10 @@
 构件位置保存于 previewPieces／appliedPieces，预览标注保存于 previewBindings，仅供离线模板。
 
 - reveal 首次初始化不播放动画；展开 200ms，收起 150ms，
-  使用 `cubic-bezier(0.16, 1, 0.3, 1)`。
+  使用 `ease-out`。
+  折叠与下拉箭头统一使用向下 SVG 箭头（展开旋转 180°，`150ms ease-out`；目录树文件夹箭头保持向右转 90°）。
+  全站字体栈统一为 `15px / 1.55 Inter, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif` 与 `--mono` 等宽数字，
+  字重收口为 `400` / `600`，去除侧栏缩放弹跳与按钮按压缩放。
   动画只裁切零内边距外层，完成后释放裁切；快速反向操作取消旧动画，
   旧回调不能隐藏重新打开的内容。减少动态效果时即时切换。
 - 下拉支持方向键、Home／End、Enter／空格、Escape、Tab 和点击外部关闭。

@@ -196,13 +196,12 @@ def test_navigation_motion_avoids_cross_document_snapshots() -> None:
     assert "link.dataset.page = item.page;" in common
     assert "@view-transition" not in workbench
     assert "view-transition-name" not in workbench
-    assert "@keyframes workspace-tab-arrive" in workbench
+    assert "@keyframes workspace-tab-arrive" not in workbench
     assert "@keyframes workspace-arrive" not in workbench
-    assert 'body[data-page] .workspace-nav a:active::before' in workbench
-    assert (
-        "body[data-page] .workspace-nav a::before {\n"
-        "        animation: none;"
-    ) in workbench
+    assert 'font-family: Inter, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;' in workbench
+    assert "body[data-page] button:active:not(:disabled) {\n    transform: none;\n}" in workbench
+    assert "body[data-page] input.settings-switch::after," in workbench
+    assert "transition: transform 160ms ease-out;" in workbench
 
 
 def test_pages_restore_theme_before_styles_and_show_static_loading_state() -> None:

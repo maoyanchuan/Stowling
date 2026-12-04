@@ -434,6 +434,7 @@
                 row = {card, button, body, status, standard, classification,
                     overviewTitle, overviewDesc, priorityBadge, titleText: null};
                 if (standard) {
+                    card.dataset.taskKind = classification ? "CLASSIFICATION" : "PICKUP";
                     header.className = "pickup-task-header";
                     const title = Stowling.element("h3", "pickup-task-title");
                     const titleText = Stowling.element("span", "", item.name);
@@ -524,7 +525,7 @@
     /** @returns {SVGElement} */
     function disclosureIcon() {
         const icon = pickupIcon();
-        icon.firstElementChild.setAttribute("d", "m9 5 7 7-7 7");
+        icon.firstElementChild.setAttribute("d", "m6 9 6 6 6-6");
         return icon;
     }
 
@@ -581,6 +582,7 @@
         remainderSettings?.refresh({robotEnabled: elements.warehouseEnabled.checked,
             packingEnabled: classification && elements.overflowPacking.checked, classification});
         elements.form.dataset.kind = kind || "COMBINED";
+        elements.draft.dataset.taskKind = classification ? "CLASSIFICATION" : (pickup ? "PICKUP" : "COMBINED");
         elements.draft.classList.toggle("pickup-task-module", pickup || classification);
         elements.draftBody.classList.toggle("pickup-task-body", pickup || classification);
         elements.draftTitle.textContent = classification ? "新建 · 分类" : "新建 · 掉落物拾取";

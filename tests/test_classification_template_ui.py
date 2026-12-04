@@ -384,7 +384,7 @@ def test_overflow_arrows_match_template_and_align_with_independent_switches(
         button = page.locator("#" + button_id)
         arrow = button.locator(".classification-overflow-chevron")
         icon = arrow.locator("svg")
-        assert icon.locator("path").get_attribute("d") == "m9 6 6 6-6 6"
+        assert icon.locator("path").get_attribute("d") == "m6 9 6 6 6-6"
         assert icon.evaluate("node => getComputedStyle(node).transform") == "none"
         assert arrow.evaluate("node => getComputedStyle(node).borderRightWidth") == "0px"
         bounds = arrow.bounding_box()
@@ -402,7 +402,7 @@ def test_overflow_arrows_match_template_and_align_with_independent_switches(
         button.press("Space")
         settle(page)
         transform = icon.evaluate("node => getComputedStyle(node).transform")
-        assert transform == "matrix(0, 1, -1, 0, 0, 0)"
+        assert transform == "matrix(-1, 0, 0, -1, 0, 0)"
         assert switch.is_checked()
         button.press("Space")
         settle(page)

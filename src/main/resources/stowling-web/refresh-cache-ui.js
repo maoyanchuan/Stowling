@@ -345,7 +345,7 @@
                 title.append(icon("M20 11a8 8 0 1 0-2 6M20 4v7h-7"), titleText);
                 const edit = S.element("button", "pickup-task-expand");
                 edit.type = "button";
-                edit.append(icon("m9 5 7 7-7 7"));
+                edit.append(icon("m6 9 6 6 6-6"));
                 const body = S.element("div", "pickup-task-body");
                 body.id = "refresh-cache-body-" + task.id;
                 void Settings.reveal(body, current?.task?.id === task.id && current.expanded);

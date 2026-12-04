@@ -211,7 +211,7 @@
         if (kind === "panel") content.style.overflow = "hidden";
         const animation = content.animate(frames, {
             duration: expanded ? 200 : 150,
-            easing: "cubic-bezier(0.16, 1, 0.3, 1)"
+            easing: "ease-out"
         });
         current.animation = animation;
         animation.finished.then(() => {
@@ -1109,7 +1109,7 @@
         toggle.type = "button";
         toggle.innerHTML = "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" "
             + "viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" "
-            + "stroke-width=\"1.8\"><path d=\"m9 6 6 6-6 6\"/></svg>";
+            + "stroke-width=\"1.8\"><path d=\"m6 9 6 6 6-6\"/></svg>";
         toggle.addEventListener("click", () => {
             setCategoryBindingOpen(card, card.dataset.collapsed === "true");
         });
@@ -1501,7 +1501,13 @@
         item.setAttribute("role", "option");
         item.setAttribute("aria-selected", String(coordinate.id === state.selectedId));
         item.setAttribute("aria-current", String(coordinate.id === state.selectedId));
-        item.innerHTML = "<strong></strong><span class=\"coordinate-item-meta\"></span>";
+        const iconPath = coordinate.kind === "point"
+            ? "<path d=\"M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z\"/><circle cx=\"12\" cy=\"10\" r=\"2.3\"/>"
+            : "<path d=\"m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4\"/>";
+        item.innerHTML = `<svg class="coordinate-item-icon" aria-hidden="true" viewBox="0 0 24 24" `
+            + `fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" `
+            + `stroke-linejoin="round">${iconPath}</svg>`
+            + `<span class="coordinate-item-copy"><strong></strong><span class="coordinate-item-meta"></span></span>`;
         item.querySelector("strong").textContent = coordinate.name;
         item.querySelector(".coordinate-item-meta").textContent = kindLabel(coordinate.kind);
         item.addEventListener("click", () => {

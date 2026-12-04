@@ -13,8 +13,6 @@
     --sample-control: var(--theme-input, #161719);
     --sample-text: var(--text);
     --sample-label: var(--muted);
-    --sample-rail: var(--theme-switch-on, #91989c);
-    --sample-rail-width: 5px;
     width: 100%;
     color: var(--sample-text);
     font-family: Inter, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
@@ -33,38 +31,24 @@
 #stowling-settings-standard .sample-module {
     position: relative;
     overflow: visible;
-    padding-left: var(--sample-rail-width);
     border: 1px solid var(--line);
     border-radius: var(--sample-radius);
     background: var(--sample-body);
-}
-#stowling-settings-standard .sample-module::before {
-    content: "";
-    position: absolute;
-    z-index: 1;
-    inset: 0;
-    border-radius: calc(var(--sample-radius) - 1px);
-    background: linear-gradient(
-        90deg,
-        var(--sample-rail) 0 var(--sample-rail-width),
-        transparent var(--sample-rail-width)
-    );
-    pointer-events: none;
 }
 #stowling-settings-standard .sample-header {
     display: flex;
     align-items: center;
     gap: 13px;
     min-height: var(--sample-header-height);
-    margin-left: calc(-1 * var(--sample-rail-width));
     padding: 10px var(--sample-padding);
-    padding-left: calc(var(--sample-padding) + var(--sample-rail-width));
     border-radius: calc(var(--sample-radius) - 1px);
+    border-bottom: 1px solid var(--line);
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
     background: var(--sample-header);
 }
 #stowling-settings-standard .sample-header:has(+ .sample-body[hidden]) {
+    border-bottom: 0;
     border-bottom-left-radius: calc(var(--sample-radius) - 1px);
     border-bottom-right-radius: calc(var(--sample-radius) - 1px);
 }
@@ -82,7 +66,13 @@
 #stowling-settings-standard .sample-title-icon {
     display: inline-flex;
     flex: 0 0 auto;
-    color: var(--warning);
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
 }
 #stowling-settings-standard .sample-icon-button {
     display: inline-flex;
@@ -227,12 +217,35 @@
     pointer-events: none;
 }
 #stowling-settings-standard .sample-run-status {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+    padding: 3px 9px;
+    border-radius: 99px;
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--theme-subtle);
     white-space: nowrap;
+}
+#stowling-settings-standard .sample-header > :is(.sample-collapse, .sample-switch) {
+    order: 1;
+}
+#stowling-settings-standard .sample-header:has(.sample-switch:checked) .sample-run-status {
+    color: var(--accent-strong);
+    background: var(--accent-soft);
+}
+@container (max-width: 480px) {
+    #stowling-settings-standard .sample-header {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        gap: 4px 8px;
+        padding-inline: 12px;
+    }
+    #stowling-settings-standard .sample-run-status {
+        grid-column: 1;
+        grid-row: 2;
+        width: fit-content;
+    }
+    #stowling-settings-standard .sample-header > :is(.sample-collapse, .sample-switch) {
+        grid-row: 1 / 3;
+    }
 }
 #stowling-settings-standard :is(button, input, select):focus-visible {
     outline: 2px solid var(--theme-focus, #a6bbb0);

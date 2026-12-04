@@ -10,10 +10,7 @@
     position: sticky;
     top: 16px;
     display: grid;
-    grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr);
     gap: 12px;
-    height: min(900px, calc(100vh - 32px));
-    min-height: 480px;
     min-width: 0;
 }
 
@@ -55,6 +52,8 @@
     font-size: 16px;
     font-weight: 700;
 }
+
+.template-saved-heading h2 { font-size: 22px; font-weight: 600; }
 
 .template-monitor-rail .template-heading-actions {
     gap: 4px;
@@ -116,14 +115,13 @@
 .template-rail-caption {
     margin: 4px 0 8px;
     color: var(--muted);
-    font-size: 10px;
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
 }
 
 .template-queue-list,
 .template-log-list {
-    flex: 1;
-    min-height: 0;
+    max-height: min(32dvh, 300px);
     overflow: auto;
     overscroll-behavior: contain;
     background: var(--theme-subtle, #151619);
@@ -157,7 +155,7 @@
 
 .template-entry-heading strong,
 .template-log-entry > strong {
-    font-size: 11px;
+    font-size: 13px;
     overflow-wrap: anywhere;
 }
 
@@ -165,12 +163,21 @@
 .template-entry-message,
 .template-empty {
     color: var(--muted);
-    font-size: 10px;
+    font-size: 12px;
 }
 
 .template-entry-state {
+    display: inline-block;
+    padding: 2px 8px;
     color: var(--accent-strong);
-    font-size: 10px;
+    background: var(--accent-soft);
+    border-radius: 99px;
+    font-size: 12px;
+}
+
+.template-entry-state.is-idle {
+    color: var(--muted);
+    background: var(--bg);
 }
 
 .template-entry-message {
@@ -297,14 +304,14 @@
     }
 }
 
-@media (max-width: 1000px) {
+@container workspace (max-width: 1000px) {
     #stowling-settings-standard.template-task-console {
         grid-template-columns: 230px minmax(0, 1fr);
         gap: 14px;
     }
 }
 
-@media (max-width: 780px) {
+@container workspace (max-width: 780px) {
     #stowling-settings-standard.template-task-console {
         display: flex;
         flex-direction: column;
@@ -321,7 +328,6 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
         grid-template-rows: minmax(0, 1fr);
         width: 100%;
-        height: 340px;
         min-height: 0;
     }
 }
@@ -329,8 +335,7 @@
 @media (max-width: 540px) {
     .template-monitor-rail {
         grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr);
-        height: 600px;
+        grid-template-rows: auto auto;
     }
 
     .template-saved-heading {

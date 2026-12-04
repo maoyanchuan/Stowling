@@ -7,7 +7,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "docs" / "ui" / "settings-standard.html"
-WORKBENCH = ROOT / "src" / "main" / "resources" / "stowling-web" / "workbench.css"
 
 
 class SampleMarkup(HTMLParser):
@@ -55,16 +54,14 @@ def theme_tokens(source: str, selector: str) -> dict[str, str]:
     return dict(re.findall(r"(--[\w-]+):\s*([^;]+);", match.group(1)))
 
 
-@pytest.mark.parametrize("selector", [":root", ':root[data-theme="green"]'])
-def test_sample_palette_matches_the_project(selector: str) -> None:
-    project = WORKBENCH.read_text(encoding="utf-8")
-    parser = SampleMarkup()
-    parser.feed(read_sample())
-    theme = next(source for source in parser.external_sources
-                 if source.endswith("settings-theme.css"))
-    assert theme_tokens((SAMPLE.parent / theme).read_text("utf-8"), selector) == theme_tokens(
-        project, selector,
-    )
+@pytest.mark.parametrize(("selector", "ground", "accent"), [
+    (":root", "#202725", "#a9d8cc"),
+    (':root[data-theme="green"]', "#eeefe7", "#2d5b63"),
+])
+def test_offline_template_uses_soft_utility_palette(selector: str, ground: str, accent: str) -> None:
+    tokens = theme_tokens((SAMPLE.parent / "shared/settings-theme.css").read_text("utf-8"), selector)
+    assert tokens["--bg"] == ground
+    assert tokens["--accent"] == accent
 
 
 def test_standalone_page_has_no_missing_labels_or_external_assets() -> None:

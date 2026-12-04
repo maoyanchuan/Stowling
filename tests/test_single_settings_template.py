@@ -68,7 +68,7 @@ def test_tab_keyboard_navigation_keeps_one_focus_stop_and_hides_inactive_control
     task = page.get_by_role("tab", name="任务", exact=True)
     coordinates = page.get_by_role("tab", name="坐标", exact=True)
     task.focus()
-    for key, selected in [("ArrowRight", coordinates), ("ArrowRight", task),
+    for key, selected in [("ArrowDown", coordinates), ("ArrowUp", task), ("ArrowRight", coordinates), ("ArrowLeft", task),
                           ("End", coordinates), ("Home", task)]:
         page.keyboard.press(key)
         assert selected.get_attribute("aria-selected") == "true"
@@ -83,7 +83,7 @@ def test_tab_keyboard_navigation_keeps_one_focus_stop_and_hides_inactive_control
 
 
 @pytest.mark.parametrize("theme", ["green", "gray"])
-@pytest.mark.parametrize("width", [390, 1440])
+@pytest.mark.parametrize("width", [390, 820, 1440])
 def test_theme_and_layout_stay_shared_across_tabs(
     template_page: Any, theme: str, width: int,
 ) -> None:
@@ -91,30 +91,48 @@ def test_theme_and_layout_stay_shared_across_tabs(
     page.set_viewport_size({"width": width, "height": 1100})
     if page.locator("html").get_attribute("data-theme") != theme:
         page.locator("#template-theme-toggle").click()
-    tab_bounds = page.get_by_role("tablist").bounding_box()
-    main_bounds = page.locator(".page-main").bounding_box()
-    panel_bounds = page.get_by_role("tabpanel").bounding_box()
-    header_bounds = page.locator(".page-header").bounding_box()
-    assert tab_bounds is not None and main_bounds is not None and panel_bounds is not None
-    assert tab_bounds["x"] == pytest.approx(main_bounds["x"])
-    assert tab_bounds["width"] == pytest.approx(main_bounds["width"])
-    assert tab_bounds["y"] + tab_bounds["height"] <= panel_bounds["y"]
-    assert header_bounds is not None
-    assert tab_bounds["y"] - header_bounds["y"] - header_bounds["height"] == pytest.approx(14)
-    assert panel_bounds["y"] - tab_bounds["y"] - tab_bounds["height"] == pytest.approx(32)
-    if width <= 540:
-        task_bounds = page.get_by_role("tab", name="任务", exact=True).bounding_box()
-        coordinate_bounds = page.get_by_role("tab", name="坐标", exact=True).bounding_box()
-        assert task_bounds is not None and coordinate_bounds is not None
-        assert task_bounds["width"] == pytest.approx(coordinate_bounds["width"])
+    opener = page.get_by_role("button", name="打开导航")
+    sidebar = page.locator("#template-sidebar")
     for name in ["坐标", "任务", "坐标"]:
+        if width < 768:
+            assert not sidebar.is_visible()
+            opener.click()
+            assert page.locator("#template-drawer").evaluate("dialog => dialog.matches(':modal')")
+        else:
+            bounds = sidebar.bounding_box()
+            assert bounds["width"] == (240 if width >= 1024 else 64)
+            assert bounds["x"] + bounds["width"] <= page.locator(".page-main").bounding_box()["x"]
         page.get_by_role("tab", name=name, exact=True).click()
-        assert page.get_by_role("tablist").bounding_box() == tab_bounds
+        assert page.get_by_role("heading", level=1).inner_text() == name + "管理"
+        if width < 768:
+            assert not sidebar.is_visible()
+            assert opener.evaluate("button => button === document.activeElement")
+        assert page.locator(".template-scroll").evaluate("node => node.scrollWidth <= node.clientWidth")
         assert page.locator("html").get_attribute("data-theme") == theme
         assert page.locator("#template-theme-toggle").get_attribute("aria-pressed") == str(
             theme == "green"
         ).lower()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_sidebar_toggle_and_mobile_escape_preserve_the_current_panel(template_page: Any) -> None:
+    page = template_page
+    toggle = page.locator("#sidebar-toggle")
+    toggle.click()
+    sidebar = page.locator("#template-sidebar")
+    assert sidebar.bounding_box()["width"] == 64
+    assert toggle.get_attribute("aria-expanded") == "false"
+    page.get_by_role("tab", name="坐标").click()
+    toggle.click()
+    assert sidebar.bounding_box()["width"] == 240
+    page.set_viewport_size({"width": 390, "height": 844})
+    opener = page.get_by_role("button", name="打开导航")
+    opener.click()
+    assert page.get_by_role("tab", selected=True).evaluate("tab => tab === document.activeElement")
+    page.keyboard.press("Escape")
+    page.locator('#drawer-open[aria-expanded="false"]').wait_for()
+    assert opener.evaluate("button => button === document.activeElement")
+    assert page.get_by_role("heading", level=1).inner_text() == "坐标管理"
 
 
 def test_switching_tabs_closes_open_popups_without_resetting_values(template_page: Any) -> None:
@@ -148,25 +166,25 @@ def test_header_theme_toggle_and_subtitle_follow_both_panels(template_page: Any)
     toggle = page.get_by_role("button", name="浅绿色主题", exact=True)
     assert toggle.count() == 1
     assert toggle.inner_text() == "主题：浅绿"
-    assert page.get_by_role("heading", level=1).inner_text() == "Stowling 控制台"
+    assert page.get_by_role("heading", level=1).inner_text() == "任务管理"
     assert page.locator(".template-connection").inner_text() == "离线预览"
     toggle.click()
     assert toggle.inner_text() == "主题：深灰"
     assert toggle.get_attribute("title") == "切换为浅绿主题"
     assert toggle.get_attribute("aria-pressed") == "false"
     page.get_by_role("tab", name="坐标", exact=True).click()
-    assert page.locator("#template-page-subtitle").inner_text() == "坐标管理 · 坐标资源与分类区"
+    assert page.locator("#template-page-subtitle").inner_text() == "坐标资源与分类区"
     page.reload()
     assert page.get_by_role("tab", selected=True).inner_text() == "坐标"
     assert toggle.inner_text() == "主题：深灰"
     page.get_by_role("tab", name="任务", exact=True).click()
-    assert page.locator("#template-page-subtitle").inner_text() == "任务管理 · 已保存任务与运行队列"
+    assert page.locator("#template-page-subtitle").inner_text() == "已保存任务与运行队列"
     toggle.click()
     assert toggle.inner_text() == "主题：浅绿"
 
 
 @pytest.mark.parametrize("theme", ["green", "gray"])
-@pytest.mark.parametrize("width", [320, 780, 1440])
+@pytest.mark.parametrize("width", [320, 780, 1024, 1440])
 def test_console_modules_follow_desktop_and_narrow_layout(
     template_page: Any, theme: str, width: int,
 ) -> None:
@@ -177,7 +195,7 @@ def test_console_modules_follow_desktop_and_narrow_layout(
     rail = page.locator(".template-monitor-rail").bounding_box()
     workbench = page.locator(".template-task-workbench").bounding_box()
     assert rail is not None and workbench is not None
-    if width > 780:
+    if page.locator(".page-main").bounding_box()["width"] > 780:
         assert rail["x"] + rail["width"] < workbench["x"]
         assert rail["y"] == pytest.approx(workbench["y"])
     else:
@@ -395,6 +413,8 @@ def test_coordinate_content_fills_available_page_width_and_desktop_height(
 ) -> None:
     page = template_page
     page.set_viewport_size({"width": width, "height": 1400})
+    if width < 768:
+        page.get_by_role("button", name="打开导航").click()
     page.get_by_role("tab", name="坐标", exact=True).click()
     if page.locator("html").get_attribute("data-theme") != theme:
         page.locator("#template-theme-toggle").click()

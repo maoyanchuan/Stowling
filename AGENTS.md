@@ -51,7 +51,7 @@
 
 ## Web 控制台与 UI 规范（路由）
 - 涉及 `src/main/resources/stowling-web/` 或 `docs/ui/` 的任何改动前，**必须先读取**：
-  - [docs/ui/AGENTS.md](docs/ui/AGENTS.md)（前端 DOM／样式契约、实验性子菜单规则与计算样式校验）
+  - [docs/ui/AGENTS.md](docs/ui/AGENTS.md)（柔和工具风标准模板、固定侧栏、实验性子菜单与计算样式校验）
   - `docs/ui/settings-ui-standard.md`、`docs/ui/task-ui-prompt.md`、`docs/ui/settings-standard.html`
 - 核心红线：正式页按 `settings-standard.html` 对应选项卡实现，不直接接入 `docs/ui/shared/` 离线资源，不复制示例数据；
   实验性设置均按任务／坐标资源粒度放在对应底部折叠子菜单，并校验关键计算样式；不自动授权全量测试或代码检查。

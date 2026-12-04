@@ -120,9 +120,9 @@
     <rect class="classic-grid" fill="url(#block-grid)"/>
     </svg>
 </template>
-<header class="page-header">
-        <div class="page-brand">
-            <img alt="" width="36" height="36" src="data:image/png;base64,
+<aside id="template-sidebar" aria-label="控制台导航">
+    <div class="sidebar-brand">
+        <img alt="" width="36" height="36" src="data:image/png;base64,
 iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAYAAAD0eNT6AAAQAElEQVR4nOy9CbBtyVUduPLVr6qP
 BigxYwYXkxCDZTcyYGQN30DTxmZ0owiaBlMIkN0O08w2dDcd5cAYVAxygNsO04MdYTzKbTCmLZro
 bhRuY4XVCIwxGGRhK8A2iMECpJJUw3/Z9717Mvdae+/Mc859v6QafoZU+fPeczJzr73Wzr3Pub/q
@@ -2427,10 +2427,26 @@ LrHgw1pwebYslzc3N3/wuvqPcaK3kfgTgGpVjBtlCmiVa9TMVC1rChhzEUkgSvo7KErKOQajDcQT
 EeK06yv/lAJifMSnwXV7e/1z+9/nrtbh1Sr/xarH1Xr3qtbDtY3XFevv679LfbFguXoHZ+v4navX
 eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
 ">
-            <div>
-                <h1>Stowling 控制台</h1>
-                <span id="template-page-subtitle">任务管理 · 已保存任务与运行队列</span>
-            </div>
+        <div class="nav-label"><strong>Stowling</strong><small>控制台</small></div>
+        <button id="drawer-close" class="shell-button" type="button" aria-label="关闭导航"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="template-tabs" role="tablist" aria-label="模板类型" aria-orientation="vertical">
+        <button id="template-tab-task" type="button" role="tab" data-template-tab="task" title="任务" aria-label="任务"
+                aria-controls="template-task-panel" aria-selected="true"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="m3 6 2 2 3-4M11 6h10M3 13l2 2 3-4M11 13h10M11 19h10"/></svg><span class="nav-label">任务</span></button>
+        <button id="template-tab-coordinates" type="button" role="tab" data-template-tab="coordinates" title="坐标" aria-label="坐标"
+                aria-controls="template-coordinates-panel" aria-selected="false" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0ZM14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg><span class="nav-label">坐标</span></button>
+    </div>
+    <button id="sidebar-toggle" class="shell-button" type="button" aria-label="收起侧栏" title="收起侧栏" aria-expanded="true"
+            aria-controls="template-sidebar"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M3 4h18v16H3zM9 4v16"/></svg><span class="nav-label">收起侧栏</span></button>
+</aside>
+<dialog id="template-drawer" aria-label="控制台导航"></dialog>
+<div class="template-workspace">
+    <header class="page-header">
+        <button id="drawer-open" class="shell-button" type="button" aria-label="打开导航" aria-haspopup="dialog"
+                aria-controls="template-drawer" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+        <div class="page-heading">
+            <h1 id="template-page-title">任务管理</h1>
+            <span id="template-page-subtitle">已保存任务与运行队列</span>
         </div>
         <div class="template-header-controls">
             <button id="template-theme-toggle" class="template-theme-toggle" type="button"
@@ -2442,14 +2458,8 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             </span>
         </div>
     </header>
+    <div class="template-scroll">
     <main class="page-main">
-        <div class="template-tabs" role="tablist" aria-label="模板类型">
-            <button id="template-tab-task" type="button" role="tab" data-template-tab="task"
-                    aria-controls="template-task-panel" aria-selected="true">任务</button>
-            <button id="template-tab-coordinates" type="button" role="tab"
-                    data-template-tab="coordinates" aria-controls="template-coordinates-panel"
-                    aria-selected="false" tabindex="-1">坐标</button>
-        </div>
         <section id="template-task-panel" class="template-panel" role="tabpanel"
                  aria-labelledby="template-tab-task">
 <div id="stowling-settings-standard" class="template-task-console" aria-label="任务模块布局">
@@ -3784,6 +3794,8 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
     
         </section>
     </main>
+    </div>
+</div>
     <script data-template-script="task">
 
 (() => {

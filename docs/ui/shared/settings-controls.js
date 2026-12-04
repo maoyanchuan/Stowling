@@ -74,8 +74,9 @@
     function positionMenu(trigger, menu) {
         menu.hidden = false;
         const bounds = trigger.getBoundingClientRect();
-        const below = window.innerHeight - bounds.bottom - 12;
-        const above = bounds.top - 12;
+        const viewport = document.querySelector(".template-scroll").getBoundingClientRect();
+        const below = viewport.bottom - bounds.bottom - 12;
+        const above = bounds.top - viewport.top - 12;
         const upwards = below < Math.min(menu.scrollHeight, 320) && above > below;
         menu.dataset.placement = upwards ? "above" : "below";
         menu.style.maxHeight = `${Math.max(0, Math.min(360, upwards ? above : below))}px`;

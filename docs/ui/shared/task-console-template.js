@@ -62,8 +62,9 @@
         list.replaceChildren(...logs.map(log => {
             const entry = element("article", "template-log-entry");
             const heading = element("div", "template-entry-heading");
-            heading.append(element("small", "", log.time),
-                element("span", "template-entry-state", log.state));
+            const badge = element("span", "template-entry-state", log.state);
+            badge.classList.toggle("is-idle", log.state === "未启动" || log.state === "已关闭");
+            heading.append(element("small", "", log.time), badge);
             entry.append(heading, element("strong", "", log.name),
                 element("p", "template-entry-message", log.message));
             return entry;

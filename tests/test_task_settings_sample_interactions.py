@@ -89,6 +89,9 @@ const themes = ["green", "gray"].map(value => {
 });
 const document = {
     documentElement: {dataset: {theme: "green"}},
+    querySelector(selector) {
+        if (selector === ".template-scroll") return {getBoundingClientRect: () => ({top: 84, bottom: window.innerHeight})};
+    },
     listeners: {},
     /** @param {string} id @returns {Element} */
     getElementById(id) {return nodes.get(id);},

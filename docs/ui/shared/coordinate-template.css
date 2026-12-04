@@ -1,18 +1,15 @@
 :where(#template-coordinates-panel) {
     position: relative;
-    --radius: 18px;
 }
 
-@media (min-width: 761px) {
-    body[data-active-template="coordinates"] {
-        display: flex;
-        flex-direction: column;
-    }
+body[data-active-template="coordinates"] .page-main {
+    display: flex;
+    flex-direction: column;
+}
 
-    body[data-active-template="coordinates"] .page-main {
-        display: flex;
-        flex: 1;
-        flex-direction: column;
+@container workspace (min-width: 761px) {
+    :where(#template-coordinates-panel) .coordinate-list {
+        contain: size;
     }
 
     body[data-active-template="coordinates"] #template-coordinates-panel {
@@ -34,7 +31,6 @@
     border-radius: var(--radius);
     background: var(--panel);
     box-shadow: var(--shadow);
-    backdrop-filter: blur(18px);
 }
 
 :where(#template-coordinates-panel) .coordinate-column {
@@ -1480,7 +1476,7 @@
     display: none !important;
 }
 
-@media (max-width: 760px) {
+@container workspace (max-width: 760px) {
     :where(#template-coordinates-panel) .coordinate-shell {
         grid-template-columns: minmax(0, 1fr);
     }

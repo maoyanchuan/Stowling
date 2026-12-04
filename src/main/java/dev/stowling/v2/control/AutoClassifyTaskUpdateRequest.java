@@ -26,8 +26,7 @@ public record AutoClassifyTaskUpdateRequest(
         Boolean followUpEnabled,
         dev.stowling.v2.model.ClassificationRemainderPolicy remainderPolicy,
         Boolean robotWarehouseMixedBoxes,
-        Boolean pickupCacheOpenHandReselectEnabled,
-        Boolean classificationOnDemandHandEnabled
+        Boolean pickupCacheOpenHandReselectEnabled
 ) {
 
     public AutoClassifyTaskUpdateRequest(
@@ -53,7 +52,7 @@ public record AutoClassifyTaskUpdateRequest(
         this(revision, name, enabled, collectionEnabled, classificationEnabled, detection,
                 cacheLocationRef, classificationAreas, collectionPriority, overflowEnabled,
                 cleanupPolicy, overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
-                followUpDelaySeconds, followUpEnabled, remainderPolicy, null, null, null);
+                followUpDelaySeconds, followUpEnabled, remainderPolicy, null, null);
     }
 
     public AutoClassifyTaskUpdateRequest(

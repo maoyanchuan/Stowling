@@ -7,30 +7,22 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 /** Owns only menus opened by one independent classification storage subflow. */
 final class MinecraftStorageSession {
     private final Access access;
-    private final MinecraftContainerOpenHand hand;
     private ContainerTarget retainedTarget;
     private Object retainedMenu;
 
     MinecraftStorageSession(Minecraft minecraft) {
-        this(new ClientAccess(minecraft, minecraft.player, minecraft.level),
-                new MinecraftContainerOpenHand(minecraft, true));
+        this(new ClientAccess(minecraft, minecraft.player, minecraft.level));
     }
 
-    MinecraftStorageSession(Access access, MinecraftContainerOpenHand hand) {
+    MinecraftStorageSession(Access access) {
         this.access = access;
-        this.hand = hand;
     }
 
-    MinecraftContainerOpenHand hand() {
-        return hand;
-    }
-
-    boolean begin(ContainerTarget target, boolean inspect) {
+    boolean begin(ContainerTarget target) {
         boolean reuse = target.equals(retainedTarget) && access.valid(target, retainedMenu);
         if (!reuse) closeMenu();
         retainedTarget = null;
         retainedMenu = null;
-        if (!inspect) hand.restore();
         return reuse;
     }
 
@@ -46,7 +38,6 @@ final class MinecraftStorageSession {
 
     void close() {
         closeMenu();
-        hand.restore();
     }
 
     private void closeMenu() {

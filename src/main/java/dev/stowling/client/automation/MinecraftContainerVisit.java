@@ -102,7 +102,7 @@ final class MinecraftContainerVisit {
         if (openRequested != null) {
             if (minecraft.gui.screen() instanceof AbstractContainerScreen<?>) {
                 if (!MinecraftContainerInteractions.ready(minecraft.player.containerMenu)) {
-                    return TaskModuleResult.waiting("等待容器槽位同步后还原手持槽位");
+                    return TaskModuleResult.waiting("等待容器槽位同步");
                 }
                 if (restoreHandOnOpen) hand.restore();
                 return TaskModuleResult.succeeded("已打开容器 " + target.position());

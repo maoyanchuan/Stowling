@@ -41,11 +41,12 @@ final class MinecraftEmptyBoxExchange implements TaskModuleExecutor {
     }
 
     private MinecraftContainerVisit newVisit() {
-        var mode = context.workspace().classificationOnDemandHandEnabled()
+        boolean classification = context.workspace().classificationTask();
+        var mode = classification
                 ? MinecraftContainerOpenHand.Mode.ON_DEMAND : MinecraftContainerOpenHand.Mode.TEMPORARY;
         return new MinecraftContainerVisit(minecraft, context.navigation(), supply,
                 new MinecraftContainerOpenHand(minecraft, mode), false, false,
-                context.workspace().classificationTask());
+                classification);
     }
 
     ItemStack box() {

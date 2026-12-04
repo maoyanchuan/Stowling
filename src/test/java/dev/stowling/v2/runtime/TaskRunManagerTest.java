@@ -65,7 +65,6 @@ class TaskRunManagerTest {
             @Override
             public TaskModuleExecutor settleEmptyBoxes(TaskExecutionContext context) {
                 normal.add(context.workspace().classificationTask());
-                assertEquals(context.workspace().classificationTask(), context.workspace().classificationOnDemandHandEnabled());
                 reselect.add(context.workspace().pickupCacheOpenHandReselectEnabled());
                 return ports.create(step(point), context);
             }
@@ -78,7 +77,6 @@ class TaskRunManagerTest {
             @Override
             public TaskModuleExecutor cleanup(TaskExecutionContext context) {
                 cleanup.add(context.workspace().classificationTask());
-                assertEquals(context.workspace().classificationTask(), context.workspace().classificationOnDemandHandEnabled());
                 assertFalse(context.workspace().pickupCacheOpenHandReselectEnabled());
                 return ports.create(step(point), context);
             }
@@ -94,7 +92,7 @@ class TaskRunManagerTest {
                 "coordinate:" + point, null, "region:" + UUID.randomUUID(),
                 List.of(new AutoClassifyAreaDefinition("category-zone:" + UUID.randomUUID())),
                 TaskPriority.NORMAL, false, null, null, null, null, kind, null,
-                null, null, null, null, null, true, true);
+                null, null, null, null, null, true);
         var action = TaskStep.action(UUID.randomUUID(), EmptyBoxWarehousePolicy.SETTLE_MODULE, Map.of());
         var taskId = kind == AutoClassifyDefinition.Kind.PICKUP ? owner.id() : owner.classificationTaskId();
         var task = new TaskDefinition(taskId, owner.name(), List.of(action));

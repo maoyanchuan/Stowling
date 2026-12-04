@@ -22,11 +22,7 @@ final class MinecraftContainerOpenHand {
     private boolean prepared;
 
     MinecraftContainerOpenHand(Minecraft minecraft) {
-        this(minecraft, false);
-    }
-
-    MinecraftContainerOpenHand(Minecraft minecraft, boolean reusePrepared) {
-        this(minecraft, reusePrepared ? Mode.READ_SESSION : Mode.TEMPORARY);
+        this(minecraft, Mode.TEMPORARY);
     }
 
     MinecraftContainerOpenHand(Minecraft minecraft, Mode mode) {

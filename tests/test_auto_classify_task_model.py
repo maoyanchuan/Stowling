@@ -1004,7 +1004,7 @@ def test_target_selection_order_survives_payload_save_and_reload() -> None:
 def test_retired_classification_fields_are_not_sent_or_restored(legacy_value: bool) -> None:
     fields = ["sameCategoryBoxBatching", "classificationBaselineEnabled",
               "classificationFullTargetHandoffEnabled", "classificationPartialCacheOnDemandEnabled",
-              "classificationCachedEmptyBoxSettlementEnabled"]
+              "classificationCachedEmptyBoxSettlementEnabled", "classificationOnDemandHandEnabled"]
     result = _run("""(() => {
         const model = window.StowlingAutoClassifyTaskModel;
         const fields = """ + json.dumps(fields) + """;

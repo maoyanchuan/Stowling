@@ -345,7 +345,6 @@ public final class ConfigStore {
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
         allowed.add("pickupCacheOpenHandReselectEnabled");
-        allowed.add("classificationOnDemandHandEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
@@ -353,7 +352,8 @@ public final class ConfigStore {
             for (String retired : List.of(
                     "pickupFullInventoryOpenFallbackEnabled",
                     "standingSubregionsEnabled", "standingRangeEnabled", "shulkerRecoveryStandingRangeEnabled",
-                    "shulkerSiteRecoveryCheckEnabled", "tightContainerApproachEnabled", "mixedLooseRefillEnabled",
+                    "shulkerSiteRecoveryCheckEnabled", "classificationOnDemandHandEnabled",
+                    "tightContainerApproachEnabled", "mixedLooseRefillEnabled",
                     "foodPauseResumeEnabled", "unifiedOverflowRoutingEnabled",
                     "namedUnstackablesEnabled", "avoidEntitiesOnShulkerPlacement", "protectOnlyNamedLooseItems",
                     "unstackableZoneRoutingEnabled", "continuousContainerAccessEnabled",
@@ -368,7 +368,6 @@ public final class ConfigStore {
             removeRetiredErrorSettings(definition);
             requireFields(definition, path, allowed, fields);
             requireOptionalBoolean(definition, "pickupCacheOpenHandReselectEnabled", path);
-            requireOptionalBoolean(definition, "classificationOnDemandHandEnabled", path);
             JsonElement mixedBoxes = definition.get("robotWarehouseMixedBoxes");
             if (mixedBoxes != null && (!mixedBoxes.isJsonPrimitive() || !mixedBoxes.getAsJsonPrimitive().isBoolean())) {
                 throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");

@@ -151,6 +151,7 @@ class ConfigStoreTest {
             definition.add("protectOnlyNamedLooseItems", JsonParser.parseString(legacy));
             definition.add("shulkerRecoveryStandingRangeEnabled", JsonParser.parseString(legacy));
             definition.add("shulkerSiteRecoveryCheckEnabled", JsonParser.parseString(legacy));
+            definition.add("classificationOnDemandHandEnabled", JsonParser.parseString(legacy));
             definition.add("namedUnstackablesEnabled", JsonParser.parseString(legacy));
             definition.add("avoidEntitiesOnShulkerPlacement", JsonParser.parseString(legacy));
             Files.writeString(path, json.toString());
@@ -160,6 +161,7 @@ class ConfigStoreTest {
             assertFalse(Files.readString(path).contains("protectOnlyNamedLooseItems"));
             assertFalse(Files.readString(path).contains("shulkerRecoveryStandingRangeEnabled"));
             assertFalse(Files.readString(path).contains("shulkerSiteRecoveryCheckEnabled"));
+            assertFalse(Files.readString(path).contains("classificationOnDemandHandEnabled"));
             assertFalse(Files.readString(path).contains("namedUnstackablesEnabled"));
             assertFalse(Files.readString(path).contains("avoidEntitiesOnShulkerPlacement"));
         }

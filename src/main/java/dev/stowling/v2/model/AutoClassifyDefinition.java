@@ -28,8 +28,7 @@ public record AutoClassifyDefinition(
         Boolean followUpEnabled,
         ClassificationRemainderPolicy remainderPolicy,
         Boolean robotWarehouseMixedBoxes,
-        boolean pickupCacheOpenHandReselectEnabled,
-        boolean classificationOnDemandHandEnabled
+        boolean pickupCacheOpenHandReselectEnabled
 ) {
 
     public AutoClassifyDefinition(UUID id, String name, boolean enabled,
@@ -44,7 +43,7 @@ public record AutoClassifyDefinition(
                 pickupRadius, cacheLocationRef, areas, priority, overflowEnabled, cleanupPolicy,
                 unstackableRegionRef, overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
                 detectionIntervalSeconds, followUpDelaySeconds, followUpEnabled, remainderPolicy,
-                robotWarehouseMixedBoxes, false, false);
+                robotWarehouseMixedBoxes, false);
     }
 
     public AutoClassifyDefinition(
@@ -246,7 +245,6 @@ public record AutoClassifyDefinition(
         robotWarehouseMixedBoxes = robotWarehouseMixedBoxes == null
                 || robotWarehouseMixedBoxes;
         kind = kind == null ? Kind.COMBINED : kind;
-        classificationOnDemandHandEnabled = kind == Kind.CLASSIFICATION && classificationOnDemandHandEnabled;
         pickupCacheOpenHandReselectEnabled = kind == Kind.PICKUP && pickupCacheOpenHandReselectEnabled;
         remainderPolicy = remainderPolicy == null
                 ? ClassificationRemainderPolicy.DEFAULT : remainderPolicy;

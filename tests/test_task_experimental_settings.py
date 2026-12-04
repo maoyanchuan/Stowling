@@ -50,10 +50,7 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert "hidden" in page.attrs["auto-experiments-body"]
     assert "inert" in page.attrs["auto-experiments-body"]
     assert "auto-experiments-body" in page.parents["auto-packing-settings"]
-    hand = "auto-classification-on-demand-hand"
-    assert "auto-experiments-body" in page.parents[hand]
-    assert page.attrs[hand]["role"] == "switch"
-    assert "checked" not in page.attrs[hand]
+    assert "auto-classification-on-demand-hand" not in page.attrs
     reselect = "auto-cache-hand-reselect"
     assert "auto-experiments-body" in page.parents[reselect]
     assert "auto-packing-settings" not in page.parents[reselect]

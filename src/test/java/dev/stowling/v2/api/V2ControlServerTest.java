@@ -49,30 +49,23 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 
 class V2ControlServerTest {
-    @ParameterizedTest
-    @CsvSource({"PICKUP,pickupCacheOpenHandReselectEnabled",
-            "CLASSIFICATION,classificationOnDemandHandEnabled"})
-    void handSettingsRoundTripPerInstanceAndDefaultOffForOldFiles(String kind, String field) throws Exception {
+    @Test
+    void pickupHandReselectRoundTripsPerInstanceAndDefaultsOffForOldFiles() throws Exception {
         var file = directory.resolve("pickup-hand.json");
         var store = new ConfigStore(file);
         var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 0, 64, 0);
         var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 1, 64, 0);
-        var markers = new AreaBounds(4, 64, 0, 4, 64, 0);
-        var storage = new AreaBounds(4, 64, 1, 4, 64, 1);
-        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Storage", List.of(
-                new CategoryBindingDefinition(UUID.randomUUID(), markers, storage, "DIRECT_BLOCK_ID")));
         store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
-                List.of(point), List.of(), List.of(cache), List.of(zone)));
+                List.of(point), List.of(), List.of(cache), List.of()));
         var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        String field = "pickupCacheOpenHandReselectEnabled";
         String endpoint = "/v1/auto-classify-tasks";
         var body = JsonParser.parseString("""
-                {"kind":"%s","detection":{"coordinateRef":"coordinate:%s"},
-                 "cacheLocationRef":"region:%s","classificationAreas":[{"categoryZoneRef":"category-zone:%s"}]}
-                """.formatted(kind, point.id(), cache.id(), zone.id())).getAsJsonObject();
+                {"kind":"PICKUP","detection":{"coordinateRef":"coordinate:%s"},
+                 "cacheLocationRef":"region:%s","classificationAreas":[]}
+                """.formatted(point.id(), cache.id())).getAsJsonObject();
         try (var fixture = new Fixture(service)) {
             body.addProperty(field, "true");
             assertEquals(400, fixture.send(endpoint, "POST", body.toString()).statusCode());
@@ -107,7 +100,7 @@ class V2ControlServerTest {
             assertEquals(200, disabled.statusCode(), disabled.body());
             assertFalse(object(disabled).getAsJsonObject("item").get(field).getAsBoolean());
             assertTrue(new ConfigStore(file).read().config().autoClassifyTasks().stream()
-                    .noneMatch(task -> task.pickupCacheOpenHandReselectEnabled() || task.classificationOnDemandHandEnabled()));
+                    .noneMatch(task -> task.pickupCacheOpenHandReselectEnabled()));
         }
     }
 
@@ -690,6 +683,7 @@ class V2ControlServerTest {
             assertFalse(item.has("standingRangeEnabled"));
             assertFalse(item.has("shulkerRecoveryStandingRangeEnabled"));
             assertFalse(item.has("shulkerSiteRecoveryCheckEnabled"));
+            assertFalse(item.has("classificationOnDemandHandEnabled"));
             assertFalse(item.has("tightContainerApproachEnabled"));
             assertFalse(item.has("mixedLooseRefillEnabled"));
             assertFalse(item.has("namedUnstackablesEnabled"));
@@ -704,6 +698,7 @@ class V2ControlServerTest {
             var updated = fixture.send(taskPath, "PUT", patch.toString());
             assertEquals(200, updated.statusCode());
             assertFalse(object(updated).getAsJsonObject("item").has("shulkerSiteRecoveryCheckEnabled"));
+            assertFalse(object(updated).getAsJsonObject("item").has("classificationOnDemandHandEnabled"));
             assertFalse(object(updated).getAsJsonObject("item").has("protectOnlyNamedLooseItems"));
             assertFalse(object(updated).getAsJsonObject("item")
                     .has("continuousContainerAccessEnabled"));
@@ -718,7 +713,7 @@ class V2ControlServerTest {
                 for (String field : List.of("continuousContainerAccessEnabled",
                         "standingRangeEnabled", "shulkerRecoveryStandingRangeEnabled",
                         "shulkerSiteRecoveryCheckEnabled", "tightContainerApproachEnabled",
-                        "mixedLooseRefillEnabled", "namedUnstackablesEnabled",
+                        "classificationOnDemandHandEnabled", "mixedLooseRefillEnabled", "namedUnstackablesEnabled",
                         "avoidEntitiesOnShulkerPlacement", "protectOnlyNamedLooseItems")) {
                     task.addProperty(field, retired);
                     assertEquals(400, fixture.send("/v1/auto-classify-tasks", "POST",

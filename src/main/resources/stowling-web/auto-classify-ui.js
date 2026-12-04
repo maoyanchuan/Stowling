@@ -55,7 +55,6 @@
         cacheMode: document.querySelector("#auto-cache-mode"),
         cacheThreshold: document.querySelector("#auto-cache-threshold"),
         cacheEnabled: document.querySelector("#auto-cache-packing-enabled"),
-        onDemandHand: document.querySelector("#auto-classification-on-demand-hand"),
         cacheHandReselect: document.querySelector("#auto-cache-hand-reselect"),
         pickupHeader: document.querySelector("#auto-pickup-toggle"),
         pickupBody: document.querySelector("#auto-pickup-body"),
@@ -286,7 +285,6 @@
         elements.cacheMode.value = draft.cachePolicy.mode;
         elements.cacheThreshold.value = draft.cachePolicy.thresholdPercent;
         elements.cacheEnabled.checked = draft.cachePolicy.enabled;
-        elements.onDemandHand.checked = draft.classificationOnDemandHandEnabled === true;
         elements.cacheHandReselect.checked = draft.pickupCacheOpenHandReselectEnabled === true;
         populateSelect(elements.point, state.resources.coordinates, draft.coordinateId,
             "请选择坐标页面的检测点");
@@ -349,8 +347,6 @@
             collectionEnabled: kind ? kind === "PICKUP" : elements.collectEnabled.checked,
             classificationEnabled: kind ? kind === "CLASSIFICATION"
                 : elements.classifyEnabled.checked,
-            ...(kind === "CLASSIFICATION" ? {
-                classificationOnDemandHandEnabled: elements.onDemandHand.checked} : {}),
             ...(kind === "PICKUP" ? {pickupCacheOpenHandReselectEnabled: elements.cacheHandReselect.checked,
                 followUpTaskRef: elements.followUp.value,
                 followUpEnabled: elements.followUpEnabled.checked,
@@ -537,9 +533,6 @@
         if (task.kind !== "CLASSIFICATION" && task.cachePolicy?.enabled) {
             labels.push("打包缓存（cachePolicy.enabled）");
         }
-        if (task.kind === "CLASSIFICATION" && task.classificationOnDemandHandEnabled) {
-            labels.push("分类开箱按需选手（classification-on-demand-hand）");
-        }
         if (task.kind === "PICKUP" && task.pickupCacheOpenHandReselectEnabled) {
             labels.push("缓存开箱前重选安全手持槽（pickup-cache-open-hand-reselect）");
         }
@@ -572,9 +565,6 @@
         const packing = elements.cacheEnabled.closest("section");
         packing.hidden = classification;
         packing.inert = classification;
-        const handRow = elements.onDemandHand.closest("label");
-        handRow.hidden = !classification;
-        handRow.inert = !classification;
         const reselectRow = elements.cacheHandReselect.closest("label");
         reselectRow.hidden = !pickup;
         reselectRow.inert = !pickup;
@@ -753,7 +743,8 @@
      */
     function phaseEnabled(phase) {
         if (phase === "experiments") {
-            return window.StowlingTaskDebugMode?.enabled() === true;
+            return state.draft.kind !== "CLASSIFICATION"
+                && window.StowlingTaskDebugMode?.enabled() === true;
         }
         if (phase === "pickup") return elements.collectEnabled.checked;
         if (phase === "packing") return elements.cacheEnabled.checked;

@@ -138,7 +138,8 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
         this.context = context;
         this.target = target;
         this.emptyBoxReturn = emptyBoxReturn;
-        this.returnHand = emptyBoxReturn ? new MinecraftContainerOpenHand(minecraft) : null;
+        this.returnHand = emptyBoxReturn && !context.workspace().classificationTask()
+                ? new MinecraftContainerOpenHand(minecraft) : null;
         this.session = session;
         this.remaining = new LinkedHashMap<>(requested);
         this.requestedBases = itemBases(requested);
@@ -152,22 +153,14 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
     }
 
     private MinecraftContainerVisit newVisit() {
-        boolean tightApproach = context.workspace().classificationTask();
-        if (context.workspace().classificationOnDemandHandEnabled()) {
+        if (context.workspace().classificationTask()) {
             return new MinecraftContainerVisit(minecraft, context.navigation(), target,
                     new MinecraftContainerOpenHand(minecraft, MinecraftContainerOpenHand.Mode.ON_DEMAND),
-                    false, session != null && target.standingArea() == null, tightApproach);
-        }
-        if (session != null) {
-            return new MinecraftContainerVisit(minecraft, context.navigation(), target,
-                    inspect ? session.hand() : new MinecraftContainerOpenHand(minecraft),
-                    inspect, target.standingArea() == null, tightApproach);
+                    false, session != null && target.standingArea() == null, true);
         }
         return returnHand == null
-                ? new MinecraftContainerVisit(minecraft, context.navigation(), target, true,
-                        tightApproach)
-                : new MinecraftContainerVisit(minecraft, context.navigation(), target, returnHand,
-                        true, false, tightApproach);
+                ? new MinecraftContainerVisit(minecraft, context.navigation(), target)
+                : new MinecraftContainerVisit(minecraft, context.navigation(), target, returnHand);
     }
 
     List<ItemStack> contents() {
@@ -205,7 +198,7 @@ final class MinecraftStorageAccess implements TaskModuleExecutor {
             return finish(true, "容器操作已安全停止");
         }
         if (session != null && !sessionStarted) {
-            opened = session.begin(target, inspect);
+            opened = session.begin(target);
             sessionStarted = true;
         }
         if (!opened) {

@@ -13,8 +13,8 @@
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--panel);
-    box-shadow: var(--theme-shadow, none);
-    backdrop-filter: var(--theme-backdrop, none);
+    box-shadow: none;
+    backdrop-filter: none;
 }
 
 .auth-card-eyebrow {
@@ -230,6 +230,11 @@
 
 .accounts-password-row input {
     flex: 1 1 auto;
+}
+
+.accounts-password-row button {
+    flex: none;
+    white-space: nowrap;
 }
 
 .accounts-toggle-grid {

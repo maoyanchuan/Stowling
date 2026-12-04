@@ -8,7 +8,7 @@
     const taskName = "售卖弹性物资";
     /** @type {PreviewLog[]} */
     const logs = [{name: taskName, state: runSwitch.checked ? "运行中" : "未启动",
-        message: "离线界面示例，未执行游戏任务。", time: time()}];
+        message: runSwitch.checked ? `开始${taskName}` : `${taskName} · 等待启动`, time: time()}];
     const dialog = document.getElementById("template-run-dialog");
 
     /**
@@ -39,7 +39,15 @@
         const entry = element("article", "template-queue-entry");
         const heading = element("div", "template-entry-heading");
         heading.append(element("strong", "", taskName), element("small", "", "普通"));
-        entry.append(heading, element("span", "template-entry-state", "运行中（示例）"),
+        const state = element("span", "template-entry-state");
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", "M2 13h5l3-8 4 14 3-8 2 2h3");
+        svg.append(path);
+        state.append(svg, document.createTextNode("运行中"));
+        entry.append(heading, state,
             element("p", "template-entry-message", "按当前地区、售卖策略与数量预览任务状态。"));
         return entry;
     }
@@ -52,32 +60,39 @@
             list.replaceChildren(running ? queueEntry()
                 : element("p", "template-empty", "暂无运行任务"));
         }
-        document.getElementById("template-queue-count").textContent = running ? "1" : "0";
-        document.getElementById("template-queue-status").textContent = `预览已刷新 · ${time()}`;
+        document.getElementById("template-queue-status").textContent = time();
+    }
+
+    /** @returns {void} */
+    function renderProgress() {
+        const filled = runSwitch.checked ? 6 : 0;
+        const value = document.getElementById("template-progress-value");
+        const meter = document.getElementById("template-progress-segments");
+        if (value) value.textContent = `${filled} / 8`;
+        if (meter) {
+            Array.from(meter.children).forEach((segment, index) => {
+                segment.classList.toggle("is-filled", index < filled);
+            });
+        }
     }
 
     /** @returns {void} */
     function renderLogs() {
+        renderProgress();
         const list = document.getElementById("template-log-list");
         list.replaceChildren(...logs.map(log => {
             const entry = element("article", "template-log-entry");
-            const heading = element("div", "template-entry-heading");
-            const badge = element("span", "template-entry-state", log.state);
-            badge.classList.toggle("is-idle", log.state === "未启动" || log.state === "已关闭");
-            heading.append(element("small", "", log.time), badge);
-            entry.append(heading, element("strong", "", log.name),
-                element("p", "template-entry-message", log.message));
+            entry.append(element("time", "", log.time), element("strong", "", log.message));
             return entry;
         }));
         if (!logs.length) list.append(element("p", "template-empty", "暂无任务进度"));
-        document.getElementById("template-log-count").textContent = String(logs.length);
         document.getElementById("template-export-logs").disabled = !logs.length;
         document.getElementById("template-clear-logs").disabled = !logs.length;
     }
 
     runSwitch.addEventListener("change", () => {
         logs.unshift({name: taskName, state: runSwitch.checked ? "已开启" : "已关闭",
-            message: "仅切换离线预览状态，未执行游戏任务。", time: time()});
+            message: runSwitch.checked ? `已开始${taskName}` : `已停止${taskName}`, time: time()});
         renderQueue();
         renderLogs();
     });

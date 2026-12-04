@@ -26,7 +26,8 @@ def test_configuration_notice_appears_inside_the_connected_console() -> None:
     assert connection.index('await request("/v1/status")') < connection.index(
         "renderConfigurationStatus(status)"
     )
-    assert 'workspace.querySelector("#app-nav")?.after(panel)' in common
+    assert 'const nav = workspace.querySelector("#app-nav")' in common
+    assert "workspace.prepend(panel)" in common
     assert "configurationNotice" in common
     assert "if (!configurationUnavailable)" in connection
     assert "Authorization" not in common
@@ -526,23 +527,26 @@ def test_pages_share_console_heading_with_contextual_subtitles() -> None:
         ("index.html", "状态概览"),
         ("coordinates.html", "坐标管理"),
         ("tasks.html", "任务管理"),
+        ("backpack.html", "背包管理"),
         ("category-zones.html", "分类区管理"),
         ("storage.html", "库存管理"),
+        ("accounts.html", "账号管理"),
     )
     for name, label in pages:
         html = read(name)
+        sidebar = html.split('<aside id="app-sidebar"', 1)[1].split("</aside>", 1)[0]
         header = html.split('<header class="topbar">', 1)[1].split("</header>", 1)[0]
-        assert "<h1>Stowling 控制台</h1>" in header
-        assert f"<p>{label} · " in header
+        assert "<strong>Stowling</strong><small>控制台</small>" in sidebar
+        assert f"<h1>{label}</h1>" in header
+        assert "<p>" in header
         assert f"<title>{label} · Stowling</title>" in html
 
 
 def test_console_pages_use_the_packaged_brand_icon() -> None:
     for path in sorted(WEB.glob("*.html")):
         html = read(path.name)
-        header = html.split('<header class="topbar">', 1)[1].split("</header>", 1)[0]
         assert '<link rel="icon" type="image/png" href="/icon.png">' in html
-        assert '<img class="brand-mark" src="/icon.png"' in header
+        assert '<img class="brand-mark" src="/icon.png"' in html
 
 
 def test_coordinate_navigation_uses_one_entry_and_preserves_old_resource_links() -> None:

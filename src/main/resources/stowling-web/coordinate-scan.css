@@ -49,8 +49,8 @@
 
 :root[data-theme="gray"] .classic-slice {
     --glass-edge: #b8c2cd;
-    --storage-color: #f0b861;
-    --marker-color: #74ced0;
+    --storage-color: #e8b366;
+    --marker-color: #8ab4d8;
 }
 
 .classic-slice figcaption {
@@ -178,7 +178,7 @@ body[data-page="coordinates"] .classic-slice .classic-zoom button:hover:not(:dis
 
 .classic-board svg {
     display: block;
-    width: var(--board-width);
+    width: min(var(--board-width), max(100%, calc(var(--board-width) * 0.68)));
     max-width: none;
     height: auto;
     margin: 16px auto;

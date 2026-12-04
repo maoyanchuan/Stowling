@@ -148,27 +148,45 @@ def test_invalid_saved_theme_and_blocked_storage_allow_switching() -> None:
     """)
 
 
-def test_light_palette_keeps_original_colors_and_page_gradients() -> None:
-    legacy = (WEB / "styles.css").read_text(encoding="utf-8")
+def test_workbench_uses_soft_utility_light_and_neutral_gray_dark_palettes() -> None:
     workbench = (WEB / "workbench.css").read_text(encoding="utf-8")
+    dark = workbench.split(":root {", 1)[1].split("}", 1)[0]
     light = workbench.split(':root[data-theme="green"] {', 1)[1].split("}", 1)[0]
-    original = legacy.split(":root {", 1)[1].split("}", 1)[0]
-    colors = re.findall(r"(--[\w-]+): ([^;]+);", original)
-    for name, value in colors:
-        if name in {"--page-max-width", "--page-gutter"}:
-            continue
-        assert f"{name}: {value};" in light
-    for gradient in (
-        "radial-gradient(circle at 8% 5%, rgba(108, 158, 122, 0.24), transparent 31rem)",
-        "radial-gradient(circle at 92% 4%, rgba(220, 189, 113, 0.19), transparent 27rem)",
-        "linear-gradient(145deg, var(--bg), var(--bg-accent))",
-    ):
-        assert gradient in light
-        assert gradient in legacy
+    dark_tokens = dict(re.findall(r"(--[\w-]+):\s*([^;]+);", dark))
+    light_tokens = dict(re.findall(r"(--[\w-]+):\s*([^;]+);", light))
+
+    assert light_tokens["--bg"] == "#eeefe7"
+    assert light_tokens["--panel"] == "#fffef8"
+    assert light_tokens["--accent"] == "#2d5b63"
+    assert light_tokens["--sidebar-ground"] == "#e4e8de"
     assert "color-scheme: light;" in light
-    assert "--theme-grid: block;" in light
+    assert "--theme-grid: none;" in light
+
+    assert dark_tokens["--bg"] == "#17181a"
+    assert dark_tokens["--panel"] == "#222427"
+    assert dark_tokens["--accent"] == "#c6cad2"
+    assert dark_tokens["--sidebar-ground"] == "#1c1e21"
+    for name in ("--bg", "--panel", "--panel-solid", "--sidebar-ground", "--accent", "--accent-soft",
+                 "--theme-switch-on", "--theme-switch-off", "--texture-dot"):
+        raw = dark_tokens[name].lstrip("#")
+        r, g, b = int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16)
+        assert g <= max(r, b), f"Dark gray token {name}={dark_tokens[name]} should not have green tint"
+
     assert "background: var(--theme-page, var(--bg));" in workbench
     assert "background-color: var(--bg);" in workbench
+    assert ".console-sidebar {" in workbench
+    assert ".console-drawer {" in workbench
+
+
+def test_sidebar_collapse_state_restores_before_paint_from_theme_script() -> None:
+    run_theme("""
+        saved.set("stowling.sidebar", "compact");
+        const tasks = openPage("tasks");
+        assert.equal(tasks.root.dataset.sidebar, "compact");
+        saved.delete("stowling.sidebar");
+        const coords = openPage("coordinates");
+        assert.equal(coords.root.dataset.sidebar, undefined);
+    """)
 
 
 def test_navigation_motion_avoids_cross_document_snapshots() -> None:
@@ -194,6 +212,7 @@ def test_pages_restore_theme_before_styles_and_show_static_loading_state() -> No
         "tasks.html",
         "backpack.html",
         "storage.html",
+        "accounts.html",
         "category-zones.html",
     )
 
@@ -204,3 +223,7 @@ def test_pages_restore_theme_before_styles_and_show_static_loading_state() -> No
         assert theme < html.index('<link rel="stylesheet"')
         assert theme < html.index('<script src="/common.js" defer>')
         assert 'class="route-loading" role="status"' in html
+        assert 'id="app-sidebar" class="console-sidebar"' in html
+        assert 'id="app-drawer" class="console-drawer"' in html
+        assert 'id="sidebar-toggle"' in html
+        assert 'id="drawer-open"' in html

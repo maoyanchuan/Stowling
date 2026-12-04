@@ -2436,12 +2436,15 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
         <button id="template-tab-coordinates" type="button" role="tab" data-template-tab="coordinates" title="坐标" aria-label="坐标"
                 aria-controls="template-coordinates-panel" aria-selected="false" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0ZM14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg><span class="nav-label">坐标</span></button>
     </div>
-    <button id="sidebar-toggle" class="shell-button" type="button" aria-label="收起侧栏" title="收起侧栏" aria-expanded="true"
-            aria-controls="template-sidebar"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M3 4h18v16H3zM9 4v16"/></svg><span class="nav-label">收起侧栏</span></button>
+    <div class="sidebar-footer">
+        <button id="sidebar-toggle" class="shell-button" type="button" aria-label="收起侧栏" title="收起侧栏" aria-expanded="true"
+                aria-controls="template-sidebar"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-11-3 3 3 3"/></svg><span class="nav-label">收起侧栏</span></button>
+    </div>
 </aside>
 <dialog id="template-drawer" aria-label="控制台导航"></dialog>
 <div class="template-workspace">
     <header class="page-header">
+        <div class="page-header-inner">
         <button id="drawer-open" class="shell-button" type="button" aria-label="打开导航" aria-haspopup="dialog"
                 aria-controls="template-drawer" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
         <div class="page-heading">
@@ -2454,11 +2457,13 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                 主题：浅绿
             </button>
             <span class="template-connection" title="离线界面示例，未连接游戏服务">
-                <span class="template-connection-dot" aria-hidden="true"></span>离线预览
+                <svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6m-3-4v4"/></svg>离线预览
             </span>
+        </div>
         </div>
     </header>
     <div class="template-scroll">
+    <div class="template-canvas">
     <main class="page-main">
         <section id="template-task-panel" class="template-panel" role="tabpanel"
                  aria-labelledby="template-tab-task">
@@ -2467,27 +2472,46 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
         <section class="template-console-panel template-queue-panel"
                  aria-labelledby="template-queue-title">
             <div class="template-console-heading">
-                <h2 id="template-queue-title">运行队列</h2>
+                <div class="template-heading-title">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/></svg>
+                    <h2 id="template-queue-title">运行队列</h2>
+                </div>
+            </div>
+            <div id="template-queue-list" class="template-queue-list" aria-live="polite"></div>
+            <div class="template-rail-footer">
+                <span id="template-queue-status" class="template-rail-sync" role="status">
+                    离线示例
+                </span>
                 <div class="template-heading-actions">
-                    <span id="template-queue-count" class="template-count">0</span>
                     <button id="template-run-details" class="template-text-button"
                             type="button">运行详情</button>
                     <button id="template-refresh-queue" class="template-text-button"
                             type="button">刷新</button>
                 </div>
             </div>
-            <p class="template-rail-caption">紧急 → 普通 → 后台 · 排队与监听</p>
-            <p id="template-queue-status" class="template-rail-caption" role="status">
-                离线示例 · 等待预览操作
-            </p>
-            <div id="template-queue-list" class="template-queue-list" aria-live="polite"></div>
         </section>
         <section class="template-console-panel template-progress-panel"
                  aria-labelledby="template-progress-title">
             <div class="template-console-heading">
-                <h2 id="template-progress-title">任务进度</h2>
+                <div class="template-heading-title">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 13h5l3-8 4 14 3-8 2 2h3"/></svg>
+                    <h2 id="template-progress-title">任务进度</h2>
+                </div>
+            </div>
+            <div class="template-progress-meter">
+                <div class="template-progress-row">
+                    <span>已访问容器</span>
+                    <b id="template-progress-value" class="template-progress-num">0 / 8</b>
+                </div>
+                <div id="template-progress-segments" class="template-meter" aria-hidden="true">
+                    <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+            </div>
+            <div id="template-log-list" class="template-log-list" role="log"
+                 aria-label="任务进度示例" tabindex="0"></div>
+            <div class="template-rail-footer">
+                <span class="template-rail-sync">示例日志</span>
                 <div class="template-heading-actions">
-                    <span id="template-log-count" class="template-count">1</span>
                     <button id="template-export-logs" class="template-icon-button"
                             type="button" aria-label="导出示例日志" title="导出示例日志">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -2506,8 +2530,6 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                     </button>
                 </div>
             </div>
-            <div id="template-log-list" class="template-log-list" role="log"
-                 aria-label="任务进度示例" tabindex="0"></div>
         </section>
     </aside>
     <div class="template-task-workbench">
@@ -2530,16 +2552,18 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             <div id="template-saved-list" class="template-saved-list">
     <section class="sample-module" aria-labelledby="sample-module-title">
         <header class="sample-header">
-            <h2 id="sample-module-title" class="sample-title">
-                <span class="sample-title-icon" aria-hidden="true">
-                    <svg 
-    width="18" height="18" viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
-    stroke-linejoin="round"><circle cx="8" cy="8" r="6"/>
-<path d="M18 7a6 6 0 1 1-11 10M8 5v6m-2-2h4m7 4v5m-2-2h4"/></svg>
-                </span>
-                售卖弹性物资
-            </h2>
+            <span class="sample-title-icon" aria-hidden="true">
+                <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                    <path fill="var(--tile-top)" d="m3 10 13-6 13 6-13 6Z"/>
+                    <path fill="var(--tile-left)" d="M3 10l13 6v12L3 22Z"/>
+                    <path fill="var(--tile-right)" d="m16 16 13-6v12l-13 6Z"/>
+                    <path d="m9 7 13 6v5l-3 1v-5"/>
+                </svg>
+            </span>
+            <div class="sample-title-copy">
+                <h2 id="sample-module-title" class="sample-title">售卖弹性物资</h2>
+                <small class="sample-title-meta">售卖任务</small>
+            </div>
             <button id="sample-collapse" type="button"
                 class="sample-icon-button sample-collapse cursor-interaction"
                 aria-label="收起售卖弹性物资设置" aria-expanded="true"
@@ -2784,10 +2808,15 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
                 <button id="sample-experiments-expand" type="button"
                     class="sample-row sample-experiments-toggle cursor-interaction"
                     aria-expanded="false" aria-controls="sample-experiments-detail">
-                    <span class="sample-setting-copy">
-                        <span class="sample-row-label">实验性设置</span>
-                        <span id="sample-experiments-summary" class="sample-description">
-                            未启用实验性设置
+                    <span class="sample-experiments-lead">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M3 7h6m4 0h8M3 17h11m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>
+                        </svg>
+                        <span class="sample-setting-copy">
+                            <span class="sample-row-label">实验性设置</span>
+                            <span id="sample-experiments-summary" class="sample-description">
+                                未启用实验性设置
+                            </span>
                         </span>
                     </span>
                     <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
@@ -2857,7 +2886,10 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
             <aside class="coordinate-column coordinate-library" aria-labelledby="library-title">
                 <div class="column-heading">
                     <div>
-                        <h2 id="library-title">坐标管理</h2>
+                        <div class="column-heading-title">
+                            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.3"/></svg>
+                            <h2 id="library-title">坐标管理</h2>
+                        </div>
                         <p>选择一个坐标点、区域或分类区开始编辑</p>
                     </div>
                     <div class="column-actions">
@@ -3794,6 +3826,7 @@ eHX1/P0n/8GJTpSg/wEAAP//qggfMQAAAAZJREFUAwC3RwRKsXfrggAAAABJRU5ErkJggg==
     
         </section>
     </main>
+    </div>
     </div>
 </div>
     <script data-template-script="task">

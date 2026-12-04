@@ -65,10 +65,8 @@
         runtime: document.querySelector("#runtime-list"),
         queueList: document.querySelector("#task-queue-list"),
         refreshRuns: document.querySelector("#refresh-runs-button"),
-        queueCount: document.querySelector("#task-queue-count"),
         monitorMessage: document.querySelector("#task-monitor-message"),
         logList: document.querySelector("#task-log-list"),
-        logCount: document.querySelector("#task-log-count"),
         exportLogs: document.querySelector("#export-task-logs"),
         clearLogs: document.querySelector("#clear-task-logs"),
         showRunDetails: document.querySelector("#show-run-details"),
@@ -913,7 +911,6 @@
         const entries = Monitor.queueEntries(
             state.runs, state.queue, state.triggerStatuses
         );
-        elements.queueCount.textContent = String(entries.length);
         if (entries.length === 0) {
             elements.queueList.append(Stowling.emptyState("暂无排队或监听任务"));
         }
@@ -1028,7 +1025,6 @@
         const followLatest = previousCount === 0 || scrollTop <= 4;
         const entries = taskLogs.entries().reverse();
         elements.logList.replaceChildren();
-        elements.logCount.textContent = String(entries.length);
         elements.exportLogs.hidden = !admin;
         elements.clearLogs.hidden = !admin;
         elements.clearLogs.disabled = !admin || state.clearingLogs || entries.length === 0;

@@ -55,13 +55,19 @@ def theme_tokens(source: str, selector: str) -> dict[str, str]:
 
 
 @pytest.mark.parametrize(("selector", "ground", "accent"), [
-    (":root", "#202725", "#a9d8cc"),
+    (":root", "#17181a", "#c6cad2"),
     (':root[data-theme="green"]', "#eeefe7", "#2d5b63"),
 ])
 def test_offline_template_uses_soft_utility_palette(selector: str, ground: str, accent: str) -> None:
     tokens = theme_tokens((SAMPLE.parent / "shared/settings-theme.css").read_text("utf-8"), selector)
     assert tokens["--bg"] == ground
     assert tokens["--accent"] == accent
+    if selector == ":root":
+        for name in ("--bg", "--panel", "--panel-solid", "--sidebar-ground", "--accent", "--accent-soft",
+                     "--theme-switch-on", "--theme-switch-off", "--texture-dot"):
+            raw = tokens[name].lstrip("#")
+            r, g, b = int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16)
+            assert g <= max(r, b), f"Dark gray token {name}={tokens[name]} should not have green tint"
 
 
 def test_standalone_page_has_no_missing_labels_or_external_assets() -> None:

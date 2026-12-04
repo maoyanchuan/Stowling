@@ -35,7 +35,10 @@ def test_narrow_rail_has_queue_above_logs_and_move_workbench_on_the_right() -> N
     assert html.index("</aside>") < html.index('id="task-selection-area"')
     assert "data-task-tab=" not in html
     assert "data-task-panel=" not in html
-    assert "紧急 → 普通 → 后台" in rail
+    assert 'class="rail-heading-title"' in rail
+    assert 'class="rail-footer"' in rail
+    assert 'id="task-queue-count"' not in rail
+    assert 'id="task-log-count"' not in rail
     assert 'role="log"' in rail
     assert 'aria-live="off"' in rail
     assert 'tabindex="0"' in rail

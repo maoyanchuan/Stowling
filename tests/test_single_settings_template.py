@@ -201,8 +201,10 @@ def test_console_modules_follow_desktop_and_narrow_layout(
     else:
         assert workbench["y"] + workbench["height"] <= rail["y"]
     assert page.locator("#template-saved-count").inner_text() == "1"
-    assert page.locator("#template-queue-count").inner_text() == "0"
-    assert page.locator("#template-log-count").inner_text() == "1"
+    assert page.locator("#template-queue-count").count() == 0
+    assert page.locator("#template-log-count").count() == 0
+    assert page.locator("#template-queue-list .template-queue-entry").count() == 0
+    assert page.locator("#template-log-list .template-log-entry").count() == 1
     assert page.locator(".template-task-options button").count() == 1
     assert page.locator("#template-saved-list > .sample-module").count() == 1
     assert page.locator("#template-saved-list #sample-maximum").is_visible()
@@ -220,11 +222,11 @@ def test_preview_running_and_disclosure_states_remain_independent(template_page:
     page.locator("#sample-maximum").fill("180")
     toggle.check()
     assert expand.get_attribute("aria-expanded") == "true"
-    assert page.locator("#template-queue-count").inner_text() == "1"
+    assert page.locator("#template-queue-list .template-queue-entry").count() == 1
     expand.click()
     toggle.uncheck()
     assert expand.get_attribute("aria-expanded") == "false"
-    assert page.locator("#template-queue-count").inner_text() == "0"
+    assert page.locator("#template-queue-list .template-queue-entry").count() == 0
     page.locator("#template-select-selling-task").click()
     assert card.locator("#sample-module-body").is_visible()
     assert page.locator("#sample-maximum").input_value() == "180"
@@ -236,8 +238,8 @@ def test_preview_running_and_disclosure_states_remain_independent(template_page:
     assert toggle.is_checked()
     assert expand.get_attribute("aria-expanded") == "true"
     assert card.locator("#sample-module-body").is_visible()
-    assert page.locator("#template-queue-count").inner_text() == "1"
-    assert page.locator("#template-log-count").inner_text() == "4"
+    assert page.locator("#template-queue-list .template-queue-entry").count() == 1
+    assert page.locator("#template-log-list .template-log-entry").count() == 4
 
 
 def test_task_selection_opens_existing_selling_task_without_losing_drafts(
@@ -253,7 +255,7 @@ def test_task_selection_opens_existing_selling_task_without_losing_drafts(
         assert page.locator("#sample-collapse").evaluate("node => node === document.activeElement")
     assert page.locator("#template-saved-count").inner_text() == "1"
     assert page.locator("#template-saved-list > .sample-module").count() == 1
-    assert page.locator("#template-queue-count").inner_text() == "0"
+    assert page.locator("#template-queue-list .template-queue-entry").count() == 0
     assert page.locator("#sample-maximum").input_value() == "180"
 
 
@@ -271,11 +273,11 @@ def test_preview_details_and_log_actions_handle_empty_states(template_page: Any)
         page.get_by_role("button", name="导出示例日志", exact=True).click()
     assert download.value.suggested_filename == "stowling-template-example-logs.json"
     page.get_by_role("button", name="清空示例日志", exact=True).click()
-    assert page.locator("#template-log-count").inner_text() == "0"
+    assert page.locator("#template-log-list .template-log-entry").count() == 0
     assert page.get_by_text("暂无任务进度", exact=True).is_visible()
     assert page.get_by_role("button", name="导出示例日志", exact=True).is_disabled()
     page.locator("#sample-enabled").uncheck()
-    assert page.locator("#template-queue-count").inner_text() == "0"
+    assert page.locator("#template-queue-list .template-queue-entry").count() == 0
     assert page.locator("#template-queue-list").inner_text() == "暂无运行任务"
 
 

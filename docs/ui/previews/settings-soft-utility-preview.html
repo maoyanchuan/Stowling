@@ -70,7 +70,6 @@ h2 { font-size: 18px; font-weight: 600; line-height: 1.4; }
 .workhead { justify-content: space-between; min-height: 36px; margin: 1px 0 14px; }
 .workhead h2 { font-size: 24px; }
 .count { font: 12px/1.7 var(--mono); background: #e1e6dc; color: #4a5a51; padding: 0 7px; border-radius: 5px; }
-.rail .heading .count { margin-left: auto; }
 .queue { margin: 16px 0 0; padding: 0; list-style: none; }
 .queue li { padding-block: 12px; display: grid; gap: 3px; }
 .queue li + li { border-top: 1px solid var(--line); }
@@ -231,7 +230,7 @@ select { color: var(--teal); }
   <main class="scrollpane"><div class="wrap">
   <section class="layout task-layout" id="tasks-panel" role="tabpanel" aria-labelledby="task-tab">
     <aside class="rail">
-      <section class="panel"><div class="heading"><svg aria-hidden="true"><use href="#layers"/></svg><h2>运行队列</h2><span class="count">2</span></div><ol id="queue" class="queue"></ol></section>
+      <section class="panel"><div class="heading"><svg aria-hidden="true"><use href="#layers"/></svg><h2>运行队列</h2></div><ol id="queue" class="queue"></ol></section>
       <section class="panel"><div class="heading"><svg aria-hidden="true"><use href="#pulse"/></svg><h2>任务进度</h2></div>
         <div class="progress"><div class="row"><span>已访问容器</span><b class="num">6 / 8</b></div><div class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
         <ol class="log"><li><time>14:32:18</time><strong>已取出第 6 个容器中的物资</strong></li><li><time>14:32:04</time><strong>抵达北岸收集区</strong></li><li><time>14:31:52</time><strong>开始仓库物资拾取</strong></li></ol>

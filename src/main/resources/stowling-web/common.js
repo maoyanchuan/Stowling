@@ -2,6 +2,7 @@
     "use strict";
 
     const THEME_KEY = "stowling.theme";
+    const SIDEBAR_KEY = "stowling.sidebar";
     const NAV_ITEMS = Object.freeze([
         { page: "dashboard", href: "/index.html", label: "状态概览" },
         { page: "coordinates", href: "/coordinates.html", label: "坐标" },
@@ -13,6 +14,14 @@
         page: "accounts",
         href: "/accounts.html",
         label: "账号管理"
+    });
+    const NAV_ICON_PATHS = Object.freeze({
+        dashboard: "M3 13h8V3H3v10Zm10 8h8V11h-8v10ZM3 21h8v-6H3v6Zm10-18v6h8V3h-8Z",
+        coordinates: "M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0ZM14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
+        tasks: "m3 6 1.5 1.5L7 4.5M10 6h10M3 12l1.5 1.5L7 10.5M10 12h10M3 18l1.5 1.5L7 16.5M10 18h10",
+        backpack: "M9 6V5a3 3 0 0 1 6 0v1M5 10a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-9Zm4 4h6",
+        storage: "m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4",
+        accounts: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm11 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"
     });
     const connectedHandlers = new Set();
     const itemIcons = new Map();
@@ -321,6 +330,28 @@
     }
 
     /**
+     * @param {string} page
+     * @returns {SVGElement | null}
+     */
+    function navigationIcon(page) {
+        if (typeof document.createElementNS !== "function") {
+            return null;
+        }
+        const pathData = NAV_ICON_PATHS[page];
+        if (!pathData) {
+            return null;
+        }
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("class", "shell-icon");
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", pathData);
+        svg.append(path);
+        return svg;
+    }
+
+    /**
      * @param {object} item
      * @param {string} activePage
      * @returns {HTMLElement}
@@ -330,7 +361,14 @@
         link.className = "workspace-nav-link";
         link.href = item.href;
         link.dataset.page = item.page;
-        link.textContent = item.label;
+        link.title = item.label;
+        link.setAttribute("aria-label", item.label);
+        const icon = navigationIcon(item.page);
+        if (icon) {
+            link.append(icon, element("span", "nav-label", item.label));
+        } else {
+            link.textContent = item.label;
+        }
         if (navigationItemActive(item, activePage)) {
             link.classList.add("active");
             link.setAttribute("aria-current", "page");
@@ -514,7 +552,12 @@
         panel.setAttribute("role", configurationUnavailable ? "alert" : "status");
         if (!configurationUnavailable) {
             panel.textContent = status.configurationNotice;
-            workspace.querySelector("#app-nav")?.after(panel);
+            const nav = workspace.querySelector("#app-nav");
+            if (nav) {
+                nav.after(panel);
+            } else {
+                workspace.prepend(panel);
+            }
             return;
         }
         panel.append(
@@ -533,7 +576,12 @@
         }
         errors.append(list);
         panel.append(errors);
-        workspace.querySelector("#app-nav")?.after(panel);
+        const nav = workspace.querySelector("#app-nav");
+        if (nav) {
+            nav.after(panel);
+        } else {
+            workspace.prepend(panel);
+        }
     }
 
     /**
@@ -681,6 +729,96 @@
         document.body.prepend(link);
     }
 
+    /** @returns {void} */
+    function mountSidebar() {
+        const sidebar = document.querySelector("#app-sidebar");
+        const drawer = document.querySelector("#app-drawer");
+        const opener = document.querySelector("#drawer-open");
+        const closer = document.querySelector("#drawer-close");
+        const toggle = document.querySelector("#sidebar-toggle");
+        if (!sidebar) {
+            return;
+        }
+
+        /** @param {boolean} compact @param {boolean} [persist] @returns {void} */
+        function applyCompact(compact, persist = true) {
+            if (compact) {
+                document.documentElement.dataset.sidebar = "compact";
+            } else {
+                delete document.documentElement.dataset.sidebar;
+            }
+            if (toggle) {
+                const label = compact ? "展开侧栏" : "收起侧栏";
+                toggle.title = label;
+                toggle.setAttribute("aria-label", label);
+                toggle.setAttribute("aria-expanded", String(!compact));
+                const textNode = toggle.querySelector(".nav-label");
+                if (textNode) {
+                    textNode.textContent = label;
+                }
+            }
+            if (!persist) {
+                return;
+            }
+            try {
+                window.localStorage.setItem(SIDEBAR_KEY, compact ? "compact" : "expanded");
+            } catch {
+                // Keep toggling available when browser storage is blocked.
+            }
+        }
+
+        applyCompact(document.documentElement.dataset.sidebar === "compact", false);
+
+        toggle?.addEventListener("click", () => {
+            applyCompact(document.documentElement.dataset.sidebar !== "compact");
+        });
+
+        window.addEventListener("storage", (event) => {
+            if (event.key === SIDEBAR_KEY || event.key === null) {
+                applyCompact(event.newValue === "compact", false);
+            }
+        });
+
+        if (!drawer || !opener || typeof window.matchMedia !== "function") {
+            return;
+        }
+        const mobile = window.matchMedia("(max-width: 767px)");
+        const placeSidebar = () => {
+            if (mobile.matches) {
+                drawer.append(sidebar);
+            } else {
+                if (drawer.open) {
+                    drawer.close();
+                }
+                drawer.before(sidebar);
+            }
+        };
+        placeSidebar();
+        mobile.addEventListener("change", placeSidebar);
+
+        opener.addEventListener("click", () => {
+            drawer.showModal();
+            opener.setAttribute("aria-expanded", "true");
+            const active = sidebar.querySelector('[aria-current="page"]')
+                || sidebar.querySelector(".workspace-nav-link");
+            active?.focus();
+        });
+        closer?.addEventListener("click", () => drawer.close());
+        drawer.addEventListener("close", () => {
+            opener.setAttribute("aria-expanded", "false");
+        });
+        drawer.addEventListener("click", (event) => {
+            if (event.target === drawer && event.clientX >= drawer.getBoundingClientRect().right) {
+                drawer.close();
+            }
+        });
+        sidebar.addEventListener("click", (event) => {
+            if (drawer.open && event.target?.closest?.("a")) {
+                drawer.close();
+            }
+        });
+    }
+
     /**
      * @param {string} page
      * @returns {void}
@@ -688,6 +826,7 @@
     function mountPage(page) {
         mountSkipLink();
         document.body.dataset.page = page;
+        mountSidebar();
         mountTheme();
         mountNavigation();
         window.addEventListener("hashchange", mountNavigation);

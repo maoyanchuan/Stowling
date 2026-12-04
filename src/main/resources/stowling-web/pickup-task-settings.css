@@ -2,30 +2,14 @@
 body[data-page="tasks"] .pickup-task-module {
     --pickup-padding: 20px;
     --pickup-control-height: 42px;
-    --pickup-rail-width: 5px;
     position: relative;
     min-width: 0;
     overflow: visible;
-    padding-left: var(--pickup-rail-width);
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    background: var(--theme-surface, #252629);
+    background: var(--theme-surface, #222427);
     color: var(--text);
     font-size: 16px;
-}
-
-body[data-page="tasks"] .pickup-task-module::before {
-    content: "";
-    position: absolute;
-    z-index: 1;
-    inset: 0;
-    border-radius: calc(var(--radius) - 1px);
-    background: linear-gradient(
-        90deg,
-        var(--theme-switch-on, #91989c) 0 var(--pickup-rail-width),
-        transparent var(--pickup-rail-width)
-    );
-    pointer-events: none;
 }
 
 .pickup-task-module[hidden],
@@ -44,21 +28,18 @@ body[data-page="tasks"] .pickup-task-module::before {
     --pickup-padding: 20px;
     display: flex;
     align-items: center;
-    gap: 13px;
-    min-height: 70px;
-    padding: 10px var(--pickup-padding);
+    gap: 14px;
+    min-height: 76px;
+    padding: 12px var(--pickup-padding);
     border-radius: calc(var(--radius) - 1px);
-    background: var(--theme-surface, #191a1d);
-}
-
-.pickup-task-module > .pickup-task-header {
-    margin-left: calc(-1 * var(--pickup-rail-width));
-    padding-left: calc(var(--pickup-padding) + var(--pickup-rail-width));
+    border-bottom: 1px solid var(--line);
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
+    background: var(--theme-surface, #222427);
 }
 
 .pickup-task-module > .pickup-task-header:has(+ .pickup-task-body[hidden]) {
+    border-bottom: 0;
     border-bottom-left-radius: calc(var(--radius) - 1px);
     border-bottom-right-radius: calc(var(--radius) - 1px);
 }
@@ -473,10 +454,10 @@ body[data-page] .task-select-trigger {
     min-width: 0;
     height: 42px;
     padding: 0 14px;
-    border: 1px solid var(--theme-border, #37383e);
-    border-radius: 10px;
-    color: var(--text);
-    background: var(--theme-input, #161719);
+    border: 1px solid var(--input-border, var(--line));
+    border-radius: 9px;
+    color: var(--select-text, var(--text));
+    background: var(--theme-input, #1a1c1f);
     font: inherit;
     text-align: left;
 }
@@ -589,7 +570,7 @@ body[data-page] .task-select-option[aria-selected="true"] {
 
 body[data-page] :is(.pickup-task-module, .task-select-menu)
     :is(button, input):focus-visible {
-    outline: 2px solid var(--theme-focus, #a6bbb0);
+    outline: 2px solid var(--theme-focus, #a7acb6);
     outline-offset: 4px;
 }
 

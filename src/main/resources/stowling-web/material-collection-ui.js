@@ -269,6 +269,34 @@
         notifyCount();
     }
 
+    /** @returns {SVGElement} */
+    function materialTaskIcon() {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        for (const [key, value] of Object.entries({width: "32", height: "32",
+            viewBox: "0 0 32 32", fill: "none", stroke: "currentColor",
+            "stroke-width": "1.65", "stroke-linecap": "round", "stroke-linejoin": "round",
+            "aria-hidden": "true"})) {
+            svg.setAttribute(key, value);
+        }
+        const sheet = document.createElementNS(ns, "rect");
+        for (const [k, v] of Object.entries({x: "4", y: "5", width: "19", height: "22",
+            rx: "2.5", fill: "var(--tile-left)"})) sheet.setAttribute(k, v);
+        svg.append(sheet);
+        for (const [fill, d] of [
+            ["", "M8.5 11h10M8.5 15.5h8M8.5 20h5.5"],
+            ["var(--tile-top)", "m17 17 6-3 6 3-6 3Z"],
+            ["var(--tile-left)", "m17 17 6 3v7l-6-3Z"],
+            ["var(--tile-right)", "m23 20 6-3v7l-6 3Z"]
+        ]) {
+            const path = document.createElementNS(ns, "path");
+            if (fill) path.setAttribute("fill", fill);
+            path.setAttribute("d", d);
+            svg.append(path);
+        }
+        return svg;
+    }
+
     /** @returns {void} */
     function renderRows() {
         const keep = new Set(rows.map((task) => task.id));
@@ -304,7 +332,8 @@
                 const titleNode = S.element("strong", "", task.name);
                 const descNode = S.element("span", "", desc);
                 overview.append(titleNode, descNode);
-                const kind = S.element("span", "move-task-kind", "料");
+                const kind = S.element("span", "move-task-kind");
+                kind.append(materialTaskIcon());
                 const state = S.element("span", "move-task-state", "已保存");
                 const chevron = S.element("span", "move-task-chevron", "⌄");
                 kind.setAttribute("aria-hidden", "true");

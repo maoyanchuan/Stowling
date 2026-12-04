@@ -186,11 +186,16 @@
                                  class="pickup-task-module refresh-cache-task-module" hidden>
                             <div class="pickup-task-header">
                                 <h3 class="pickup-task-title">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                                         stroke="currentColor" stroke-width="1.8"
+                                    <svg width="32" height="32" viewBox="0 0 32 32" fill="none"
+                                         stroke="currentColor" stroke-width="1.65"
                                          stroke-linecap="round" stroke-linejoin="round"
                                          aria-hidden="true">
-                                        <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7" />
+                                        <rect x="4" y="10" width="24" height="17" rx="2.5"
+                                              fill="var(--tile-top)" />
+                                        <rect x="3" y="6" width="26" height="6" rx="1.8"
+                                              fill="var(--tile-left)" />
+                                        <path d="M12.5 18.5a3.5 3.5 0 0 1 6.2-2.2M19.5 18.5a3.5 3.5 0 0 1-6.2 2.2" />
+                                        <path d="M19 14.3v2.3h-2.3M13 22.7v-2.3h2.3" />
                                     </svg>
                                     新建 · 刷新缓存
                                 </h3>
@@ -399,7 +404,18 @@
                             <button id="toggle-material-draft" class="move-task-summary"
                                     type="button" aria-expanded="false"
                                     aria-controls="material-draft-body">
-                                <span class="move-task-kind" aria-hidden="true">料</span>
+                                <span class="move-task-kind" aria-hidden="true">
+                                    <svg width="32" height="32" viewBox="0 0 32 32" fill="none"
+                                         stroke="currentColor" stroke-width="1.65"
+                                         stroke-linecap="round" stroke-linejoin="round">
+                                        <rect x="4" y="5" width="19" height="22" rx="2.5"
+                                              fill="var(--tile-left)" />
+                                        <path d="M8.5 11h10M8.5 15.5h8M8.5 20h5.5" />
+                                        <path fill="var(--tile-top)" d="m17 17 6-3 6 3-6 3Z" />
+                                        <path fill="var(--tile-left)" d="m17 17 6 3v7l-6-3Z" />
+                                        <path fill="var(--tile-right)" d="m23 20 6-3v7l-6 3Z" />
+                                    </svg>
+                                </span>
                                 <span class="move-task-overview">
                                     <strong>新建 · 自动收集材料</strong>
                                     <span>上传投影并选择交付位置</span>
@@ -582,12 +598,16 @@
                                  class="pickup-task-module auto-eat-task-module" hidden>
                             <div class="pickup-task-header">
                                 <h3 class="pickup-task-title">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                                         stroke="currentColor" stroke-width="1.8"
+                                    <svg width="32" height="32" viewBox="0 0 32 32" fill="none"
+                                         stroke="currentColor" stroke-width="1.65"
                                          stroke-linecap="round" stroke-linejoin="round"
                                          aria-hidden="true">
-                                        <path d="M4 3v5a3 3 0 0 0 6 0V3M7 3v18" />
-                                        <path d="M20 3c-4 0-4 9 0 9V3v18" />
+                                        <path fill="var(--tile-top)"
+                                              d="M16 10.5c-2.2-1.8-6.5-1.6-8.4 1.6-2 3.3-1.2 9.4 2.1 13.4 1.5 1.8 3.6 2.2 5.3 1.2a2 2 0 0 1 2 0c1.7 1 3.8.6 5.3-1.2 3.3-4 4.1-10.1 2.1-13.4-1.9-3.2-6.2-3.4-8.4-1.6Z" />
+                                        <path fill="var(--tile-left)"
+                                              d="M16.5 9.2c.6-3 3.2-4.8 6-4.7-.1 2.8-2 5-5 5.2" />
+                                        <path d="M16 10.5c-.2-2.4-1.2-4.5-2.8-5.5" />
+                                        <path d="M10.8 14.2c-.8 1.5-.9 3.6-.3 5.2" />
                                     </svg>
                                     新建 · 自动进食
                                 </h3>
@@ -741,14 +761,17 @@
                                 </form>
                             </div>
                         </article>
-                        <article id="move-task-draft" class="pickup-task-module" hidden>
+                        <article id="move-task-draft" class="pickup-task-module coordinate-task-module" hidden>
                             <div class="pickup-task-header">
                                 <h3 class="pickup-task-title">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                                         stroke="currentColor" stroke-width="1.8"
+                                    <svg width="32" height="32" viewBox="0 0 32 32" fill="none"
+                                         stroke="currentColor" stroke-width="1.65"
                                          stroke-linecap="round" stroke-linejoin="round"
                                          aria-hidden="true">
-                                        <path d="m12 3 8 18-8-4-8 4 8-18Z" />
+                                        <path fill="var(--tile-left)" d="m5 24 11-4.5L27 24l-11 4.5Z" />
+                                        <path fill="var(--tile-top)"
+                                              d="M16 4c-4.4 0-8 3.4-8 7.8 0 4.8 8 11.7 8 11.7s8-6.9 8-11.7C24 7.4 20.4 4 16 4Z" />
+                                        <circle cx="16" cy="11.8" r="2.7" fill="var(--tile-left)" />
                                     </svg>
                                     新建 · 移动到坐标
                                 </h3>
@@ -819,12 +842,14 @@
                         <article id="auto-task-draft" class="move-saved-task is-draft" hidden>
                             <div class="pickup-task-header">
                                 <h3 class="pickup-task-title">
-                                    <svg aria-hidden="true" viewBox="0 0 24 24" width="20"
-                                         height="20" fill="none" stroke="currentColor"
-                                         stroke-width="1.8" stroke-linejoin="round">
-                                        <path id="auto-draft-icon"
-                                              d="M12 3 3 7.5v9L12 21l9-4.5v-9L12 3Z
-                                                 M3 7.5l9 4.5 9-4.5M12 12v9"/>
+                                    <svg id="auto-draft-icon" aria-hidden="true" viewBox="0 0 32 32"
+                                         width="32" height="32" fill="none" stroke="currentColor"
+                                         stroke-width="1.65" stroke-linecap="round"
+                                         stroke-linejoin="round">
+                                        <path fill="var(--tile-top)" d="m3 10 13-6 13 6-13 6Z" />
+                                        <path fill="var(--tile-left)" d="M3 10l13 6v12L3 22Z" />
+                                        <path fill="var(--tile-right)" d="m16 16 13-6v12l-13 6Z" />
+                                        <path d="m9 7 13 6v5l-3 1v-5" />
                                     </svg>
                                     <strong id="auto-draft-title">新建 · 掉落物拾取</strong>
                                 </h3>

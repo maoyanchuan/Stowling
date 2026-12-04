@@ -321,6 +321,30 @@
         return svg;
     }
 
+    /** @returns {SVGElement} */
+    function refreshTaskIcon() {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        for (const [key, value] of Object.entries({width: "32", height: "32",
+            viewBox: "0 0 32 32", fill: "none", stroke: "currentColor",
+            "stroke-width": "1.65", "stroke-linecap": "round", "stroke-linejoin": "round",
+            "aria-hidden": "true"})) {
+            svg.setAttribute(key, value);
+        }
+        const body = document.createElementNS(ns, "rect");
+        for (const [k, v] of Object.entries({x: "4", y: "10", width: "24", height: "17",
+            rx: "2.5", fill: "var(--tile-top)"})) body.setAttribute(k, v);
+        const lid = document.createElementNS(ns, "rect");
+        for (const [k, v] of Object.entries({x: "3", y: "6", width: "26", height: "6",
+            rx: "1.8", fill: "var(--tile-left)"})) lid.setAttribute(k, v);
+        const arcs = document.createElementNS(ns, "path");
+        arcs.setAttribute("d", "M12.5 18.5a3.5 3.5 0 0 1 6.2-2.2M19.5 18.5a3.5 3.5 0 0 1-6.2 2.2");
+        const heads = document.createElementNS(ns, "path");
+        heads.setAttribute("d", "M19 14.3v2.3h-2.3M13 22.7v-2.3h2.3");
+        svg.append(body, lid, arcs, heads);
+        return svg;
+    }
+
     /** @returns {void} */
     function renderRows() {
         const refreshTasks = tasks.filter(isRefreshTask);
@@ -342,7 +366,7 @@
                 const header = S.element("div", "pickup-task-header");
                 const title = S.element("h3", "pickup-task-title");
                 const titleText = S.element("span", "", task.name);
-                title.append(icon("M20 11a8 8 0 1 0-2 6M20 4v7h-7"), titleText);
+                title.append(refreshTaskIcon(), titleText);
                 const edit = S.element("button", "pickup-task-expand");
                 edit.type = "button";
                 edit.append(icon("m6 9 6 6 6-6"));

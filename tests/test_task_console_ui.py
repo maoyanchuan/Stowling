@@ -51,17 +51,20 @@ def test_monitor_uses_shared_model_and_static_task_names() -> None:
     html = read("tasks.html")
     javascript = read("tasks.js")
     queue = between(javascript, "function renderQueue()", "function railAction")
+    stop_flow = between(javascript, "function queueStopButton(entry)", "function renderQueue()")
 
     assert html.index('src="/task-monitor-model.js"') < html.index('src="/tasks.js"')
     assert "Monitor.queueEntries(" in queue
     assert "state.runs, state.queue, state.triggerStatuses" in queue
     assert 'Stowling.element("strong", "rail-task-name", entry.taskName)' in queue
+    assert "rail-card-message" not in queue
     assert "selectTask" not in queue
     assert "selectTask" not in javascript
     assert "retryInterruption(entry.run.runId)" in queue
     assert "skipInterruption(entry.run.runId)" in queue
-    assert "cancelRun(entry.run.runId)" in queue
-    assert 'entry.state === "QUEUED" ? "取消排队" : "取消任务"' in queue
+    assert "queueStopButton(entry)" in queue
+    assert "cancelRun(runId)" in stop_flow
+    assert "forceStopRun(runId, { confirm: false })" in stop_flow
     assert "elements.queueList.scrollTop = scrollTop" in queue
     assert 'QUEUED: "排队中"' in javascript
 
@@ -139,16 +142,19 @@ def test_task_details_use_static_names_and_keep_interruption_recovery() -> None:
 
 def test_force_stop_is_available_for_active_runs_in_both_monitor_views() -> None:
     javascript = read("tasks.js")
-    runtime = between(javascript, "function runtimeCard(run)", "function renderQueue")
+    runtime = between(javascript, "function runtimeCard(run)", "function queueStateInfo")
     queue = between(javascript, "function renderQueue()", "function railAction")
+    stop_flow = between(javascript, "function queueStopButton(entry)", "function renderQueue()")
     button = between(javascript, "function forceStopButton(runId)", "function listeningStateLabel")
-    action = between(javascript, "async function forceStopRun(runId)", "document.addEventListener")
+    action = between(javascript, "async function forceStopRun(runId", "document.addEventListener")
 
     assert "if (isActiveRun(run)) {\n            actions.append(forceStopButton(run.runId))" in (
         runtime
     )
-    assert "if (entry.run && isActiveRun(entry.run))" in queue
-    assert "actions.append(forceStopButton(entry.run.runId))" in queue
+    assert "if (canManageRuntime() && entry.run) {\n                card.append(queueStopButton(entry))" in queue
+    assert 'data-stop-stage' not in queue
+    assert 'button.dataset.stopStage = armed ? "force" : "stop"' in stop_flow
+    assert "forceStopRun(runId, { confirm: false })" in stop_flow
     assert 'railAction("强制停止", () => void forceStopRun(runId))' in button
     assert action.index("if (!confirmed) return;") < action.index("Stowling.request(")
     assert "/v1/task-runs/${encodeURIComponent(runId)}/force-stop" in action

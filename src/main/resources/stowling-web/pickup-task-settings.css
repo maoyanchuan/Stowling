@@ -61,21 +61,37 @@ body[data-page="tasks"] .pickup-task-title {
     flex: none;
     width: 48px;
     height: 48px;
-    padding: 11px;
+    padding: 8px;
     border-radius: 12px;
     background: var(--tile-bg, var(--accent-soft));
     color: var(--tile-stroke, var(--accent-strong));
     stroke-width: 1.65;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 .pickup-task-module[data-task-kind="CLASSIFICATION"] .pickup-task-title svg {
     background: var(--tile-gold-bg, var(--tile-bg, var(--accent-soft)));
     color: var(--tile-gold-stroke, var(--tile-stroke, var(--accent-strong)));
+    --tile-top: var(--tile-gold-top);
+    --tile-left: var(--tile-gold-left);
+    --tile-right: var(--tile-gold-right);
 }
 
 :is(.refresh-cache-task-module, .coordinate-task-module) .pickup-task-title svg {
     background: var(--tile-blue-bg, var(--tile-bg, var(--accent-soft)));
     color: var(--tile-blue-stroke, var(--tile-stroke, var(--accent-strong)));
+    --tile-top: var(--tile-blue-top);
+    --tile-left: var(--tile-blue-left);
+    --tile-right: var(--tile-blue-right);
+}
+
+.auto-eat-task-module .pickup-task-title svg {
+    background: var(--tile-amber-bg, var(--tile-bg, var(--accent-soft)));
+    color: var(--tile-amber-stroke, var(--tile-stroke, var(--accent-strong)));
+    --tile-top: var(--tile-amber-top);
+    --tile-left: var(--tile-amber-left);
+    --tile-right: var(--tile-amber-right);
 }
 
 :is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form) {
@@ -658,7 +674,7 @@ body[data-page] .task-select-option:focus-visible {
     .pickup-task-title svg {
         width: 40px;
         height: 40px;
-        padding: 9px;
+        padding: 6px;
         border-radius: 10px;
     }
 

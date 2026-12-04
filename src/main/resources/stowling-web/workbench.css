@@ -41,10 +41,24 @@
     --resource-active-border: #525763;
     --tile-bg: #2e3138;
     --tile-stroke: #d4d8df;
+    --tile-top: #4b505c;
+    --tile-left: #3a3e48;
+    --tile-right: #2f333b;
     --tile-gold-bg: #2e3138;
     --tile-gold-stroke: #d4d8df;
+    --tile-gold-top: #4b505c;
+    --tile-gold-left: #3a3e48;
+    --tile-gold-right: #2f333b;
     --tile-blue-bg: #2e3138;
     --tile-blue-stroke: #d4d8df;
+    --tile-blue-top: #4b505c;
+    --tile-blue-left: #3a3e48;
+    --tile-blue-right: #2f333b;
+    --tile-amber-bg: #2e3138;
+    --tile-amber-stroke: #d4d8df;
+    --tile-amber-top: #4b505c;
+    --tile-amber-left: #3a3e48;
+    --tile-amber-right: #2f333b;
     --meter-track: #2e3138;
     --meter-fill: #9aa0ac;
     --timeline-dot: #50545e;
@@ -123,10 +137,24 @@
     --resource-active-border: #2d5b63;
     --tile-bg: #deece2;
     --tile-stroke: #35675a;
+    --tile-top: #bad9c5;
+    --tile-left: #eaf3e9;
+    --tile-right: #97bea9;
     --tile-gold-bg: #f5e8cf;
     --tile-gold-stroke: #85643a;
+    --tile-gold-top: #e8cc98;
+    --tile-gold-left: #faf0d9;
+    --tile-gold-right: #dfb97e;
     --tile-blue-bg: #e4ebef;
     --tile-blue-stroke: #4d6476;
+    --tile-blue-top: #ccdae2;
+    --tile-blue-left: #edf3f6;
+    --tile-blue-right: #adc2cf;
+    --tile-amber-bg: #f6e6dc;
+    --tile-amber-stroke: #8c523b;
+    --tile-amber-top: #e7c0aa;
+    --tile-amber-left: #fbf1ea;
+    --tile-amber-right: #d7a185;
     --meter-track: #e2e7df;
     --meter-fill: #608474;
     --timeline-dot: #b5c2b5;
@@ -897,7 +925,12 @@ body[data-page] :is(.rail-queue-card, .metric, .task-run-card, .task-card) {
 }
 
 body[data-page] .rail-queue-card {
-    padding: 12px 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    padding: 13px 0;
     border: 0;
     border-top: 1px solid var(--line);
     border-radius: 0;
@@ -911,6 +944,85 @@ body[data-page] .rail-queue-card:first-child {
 
 body[data-page] .rail-queue-card:last-child {
     padding-bottom: 0;
+}
+
+body[data-page] .rail-queue-main {
+    display: grid;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+}
+
+body[data-page] .rail-task-name {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--text);
+}
+
+body[data-page] .rail-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: fit-content;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.4;
+    color: var(--muted);
+}
+
+body[data-page] .rail-state > svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+}
+
+body[data-page] .rail-state[data-tone="running"] {
+    color: var(--status-running-text, var(--accent-strong));
+}
+
+body[data-page] .rail-state[data-tone="waiting"] {
+    color: var(--warning);
+}
+
+body[data-page] .rail-state[data-tone="stopping"],
+body[data-page] .rail-state[data-tone="error"] {
+    color: var(--danger);
+}
+
+body[data-page] .rail-stop-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: var(--danger);
+    background: transparent;
+}
+
+body[data-page] .rail-stop-button > svg {
+    width: 15px;
+    height: 15px;
+}
+
+body[data-page] .rail-stop-button:hover:not(:disabled) {
+    background: var(--theme-error-bg);
+}
+
+body[data-page] .rail-stop-button[data-stop-stage="force"] {
+    border-color: var(--danger);
+    background: var(--theme-error-bg);
+    color: var(--danger);
+}
+
+body[data-page] .rail-queue-card > .rail-card-actions {
+    flex-basis: 100%;
+    margin-top: 2px;
 }
 
 body[data-page] .rail-log-entry {
@@ -1070,12 +1182,28 @@ body[data-page] :is(.move-task-summary, .coordinate-point-summary):hover {
 }
 
 body[data-page] .move-task-kind {
-    width: 29px;
-    height: 29px;
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 48px;
+    height: 48px;
     border: 0;
-    border-radius: 8px;
-    color: var(--theme-text, #c1c6c9);
-    background: var(--theme-selected, #34363b);
+    border-radius: 12px;
+    color: var(--tile-blue-stroke, var(--tile-stroke, var(--accent-strong)));
+    background: var(--tile-blue-bg, var(--tile-bg, var(--accent-soft)));
+    --tile-top: var(--tile-blue-top);
+    --tile-left: var(--tile-blue-left);
+    --tile-right: var(--tile-blue-right);
+}
+
+body[data-page] .move-task-kind > svg {
+    width: 32px;
+    height: 32px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.65;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 body[data-page] :is(.move-task-overview strong, .resource-summary-text strong) {

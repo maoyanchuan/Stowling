@@ -118,6 +118,33 @@
         }));
     }
 
+    /** @returns {SVGElement} */
+    function eatTaskIcon() {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        for (const [key, value] of Object.entries({width: "32", height: "32",
+            viewBox: "0 0 32 32", fill: "none", stroke: "currentColor",
+            "stroke-width": "1.65", "stroke-linecap": "round", "stroke-linejoin": "round",
+            "aria-hidden": "true"})) {
+            svg.setAttribute(key, value);
+        }
+        for (const [fill, d] of [
+            ["var(--tile-top)",
+                "M16 10.5c-2.2-1.8-6.5-1.6-8.4 1.6-2 3.3-1.2 9.4 2.1 13.4"
+                + " 1.5 1.8 3.6 2.2 5.3 1.2a2 2 0 0 1 2 0c1.7 1 3.8.6 5.3-1.2"
+                + " 3.3-4 4.1-10.1 2.1-13.4-1.9-3.2-6.2-3.4-8.4-1.6Z"],
+            ["var(--tile-left)", "M16.5 9.2c.6-3 3.2-4.8 6-4.7-.1 2.8-2 5-5 5.2"],
+            ["", "M16 10.5c-.2-2.4-1.2-4.5-2.8-5.5"],
+            ["", "M10.8 14.2c-.8 1.5-.9 3.6-.3 5.2"]
+        ]) {
+            const path = document.createElementNS(ns, "path");
+            if (fill) path.setAttribute("fill", fill);
+            path.setAttribute("d", d);
+            svg.append(path);
+        }
+        return svg;
+    }
+
     /** @returns {void} */
     function renderTasks() {
         const keep = new Set(tasks.map((task) => task.id));
@@ -146,10 +173,7 @@
                 button.append(icon("m6 9 6 6 6-6"));
                 const title = S.element("h3", "pickup-task-title");
                 const titleText = S.element("span", "", settings.name);
-                title.append(
-                    icon("M4 3v5a3 3 0 0 0 6 0V3M7 3v18M20 3c-4 0-4 9 0 9V3v18"),
-                    titleText
-                );
+                title.append(eatTaskIcon(), titleText);
                 const state = S.element("span", "visually-hidden");
                 state.id = `auto-eat-task-status-${task.id}`;
                 state.setAttribute("role", "status");

@@ -348,7 +348,8 @@ def test_move_disclosure_uses_row_controls_and_guards_disconnected_actions() -> 
 def test_queue_and_details_use_static_task_names_and_keep_recovery() -> None:
     javascript = read("tasks.js")
     queue = between(javascript, "function renderQueue()", "function railAction")
-    runtime = between(javascript, "function runtimeCard(run)", "function renderQueue")
+    stop_flow = between(javascript, "function queueStopButton(entry)", "function renderQueue()")
+    runtime = between(javascript, "function runtimeCard(run)", "function queueStateInfo")
 
     assert 'Stowling.element("strong", "rail-task-name", entry.taskName)' in queue
     assert 'Stowling.element("strong", "", run.taskName)' in runtime
@@ -356,10 +357,11 @@ def test_queue_and_details_use_static_task_names_and_keep_recovery() -> None:
     for retained in (
         "retryInterruption(entry.run.runId)",
         "skipInterruption(entry.run.runId)",
-        "cancelRun(entry.run.runId)",
-        'entry.state === "QUEUED" ? "取消排队" : "取消任务"',
+        "queueStopButton(entry)",
     ):
         assert retained in queue
+    assert "cancelRun(runId)" in stop_flow
+    assert "forceStopRun(runId, { confirm: false })" in stop_flow
     for retained in (
         "失败原因：",
         "retryInterruption(run.runId)",

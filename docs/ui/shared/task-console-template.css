@@ -260,10 +260,16 @@
     stroke-linejoin: round;
 }
 
+.template-queue-list .template-entry-heading strong {
+    font-size: 15px;
+    font-weight: 600;
+}
+
 .template-queue-list .template-entry-state {
     padding: 0;
     background: none;
     border-radius: 0;
+    font-size: 13px;
 }
 
 .template-entry-state.is-idle {

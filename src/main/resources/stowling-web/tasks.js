@@ -42,7 +42,8 @@
         moveSaving: false,
         moveEditVersion: 0,
         moveDirty: false,
-        movePendingRuns: new Map()
+        movePendingRuns: new Map(),
+        stopArmedRuns: new Set()
     };
 
     const elements = {
@@ -230,7 +231,7 @@
                 });
                 const title = Stowling.element("h3", "pickup-task-title");
                 const titleText = Stowling.element("span", "", task.name);
-                title.append(moveIcon("m12 3 8 18-8-4-8 4 8-18Z"), titleText);
+                title.append(moveTaskIcon(), titleText);
                 const status = Stowling.element("span", "visually-hidden");
                 status.id = `move-task-status-${task.id}`;
                 status.setAttribute("role", "status");
@@ -262,6 +263,32 @@
             elements.moveList.replaceChildren(...ordered);
         }
         updateMoveControls();
+    }
+
+    /** @returns {SVGElement} */
+    function moveTaskIcon() {
+        const ns = "http://www.w3.org/2000/svg";
+        const icon = document.createElementNS(ns, "svg");
+        for (const [key, value] of Object.entries({width: "32", height: "32",
+            viewBox: "0 0 32 32", fill: "none", stroke: "currentColor",
+            "stroke-width": "1.65", "stroke-linecap": "round", "stroke-linejoin": "round",
+            "aria-hidden": "true"})) {
+            icon.setAttribute(key, value);
+        }
+        const pad = document.createElementNS(ns, "path");
+        pad.setAttribute("fill", "var(--tile-left)");
+        pad.setAttribute("d", "m5 24 11-4.5L27 24l-11 4.5Z");
+        const pin = document.createElementNS(ns, "path");
+        pin.setAttribute("fill", "var(--tile-top)");
+        pin.setAttribute("d",
+            "M16 4c-4.4 0-8 3.4-8 7.8 0 4.8 8 11.7 8 11.7s8-6.9 8-11.7C24 7.4 20.4 4 16 4Z");
+        const hole = document.createElementNS(ns, "circle");
+        hole.setAttribute("cx", "16");
+        hole.setAttribute("cy", "11.8");
+        hole.setAttribute("r", "2.7");
+        hole.setAttribute("fill", "var(--tile-left)");
+        icon.append(pad, pin, hole);
+        return icon;
     }
 
     /** @param {string} path @returns {SVGElement} */
@@ -783,6 +810,16 @@
             state.triggerStatuses = Array.isArray(response?.triggers)
                 ? response.triggers
                 : [];
+            const liveRunIds = new Set(
+                [...state.runs.filter(isActiveRun), ...state.queue]
+                    .map((run) => String(run?.runId || ""))
+                    .filter(Boolean)
+            );
+            for (const runId of [...state.stopArmedRuns]) {
+                if (!liveRunIds.has(runId)) {
+                    state.stopArmedRuns.delete(runId);
+                }
+            }
             renderRuntime();
             renderQueue();
             appendMonitorLogs();
@@ -900,6 +937,129 @@
     }
 
     /**
+     * @param {object} entry
+     * @returns {{label: string, tone: string, icon: string}}
+     */
+    function queueStateInfo(entry) {
+        if (entry.kind === "trigger") {
+            if (entry.state === "RUNNING") {
+                return { label: "运行中", tone: "running", icon: "pulse" };
+            }
+            if (entry.state === "ERROR") {
+                return { label: "异常", tone: "error", icon: "stop" };
+            }
+            return { label: "等待中", tone: "waiting", icon: "clock" };
+        }
+        if (entry.state === "RUNNING") {
+            return { label: "运行中", tone: "running", icon: "pulse" };
+        }
+        if (entry.state === "INTERRUPTING") {
+            return { label: "正在停止", tone: "stopping", icon: "stop" };
+        }
+        if (entry.state === "INTERRUPTION_FAILED") {
+            return { label: "停止失败", tone: "error", icon: "stop" };
+        }
+        return { label: "等待中", tone: "waiting", icon: "clock" };
+    }
+
+    /**
+     * @param {string} kind
+     * @returns {SVGElement}
+     */
+    function queueStatusIcon(kind) {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "2");
+        svg.setAttribute("stroke-linecap", "round");
+        svg.setAttribute("stroke-linejoin", "round");
+        if (kind === "pulse") {
+            const path = document.createElementNS(ns, "path");
+            path.setAttribute("d", "M2 13h5l3-8 4 14 3-8 2 2h3");
+            svg.append(path);
+        } else {
+            const circle = document.createElementNS(ns, "circle");
+            circle.setAttribute("cx", "12");
+            circle.setAttribute("cy", "12");
+            circle.setAttribute("r", "8.5");
+            const path = document.createElementNS(ns, "path");
+            path.setAttribute("d", kind === "clock" ? "M12 7v5l3 2" : "M9 12h6");
+            svg.append(circle, path);
+        }
+        return svg;
+    }
+
+    /**
+     * @param {object | null | undefined} run
+     * @returns {boolean}
+     */
+    function isStopArmed(run) {
+        if (!run?.runId) return false;
+        return state.stopArmedRuns.has(run.runId)
+            || run.state === "INTERRUPTING"
+            || run.state === "INTERRUPTION_FAILED";
+    }
+
+    /**
+     * @param {object} entry
+     * @returns {HTMLButtonElement}
+     */
+    function queueStopButton(entry) {
+        const run = entry.run;
+        const armed = isStopArmed(run);
+        const button = Stowling.element("button", "rail-stop-button");
+        button.type = "button";
+        button.dataset.stopStage = armed ? "force" : "stop";
+        const label = armed
+            ? `强制停止：${entry.taskName}`
+            : `停止任务：${entry.taskName}`;
+        button.setAttribute("aria-label", label);
+        button.title = armed ? "再次点击强制停止" : "停止任务（再次点击强制停止）";
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "2.2");
+        svg.setAttribute("stroke-linecap", "round");
+        const path = document.createElementNS(ns, "path");
+        path.setAttribute("d", "M6 6 18 18M18 6 6 18");
+        svg.append(path);
+        button.append(svg);
+        button.addEventListener("click", () => { void stopQueueRun(entry); });
+        return button;
+    }
+
+    /**
+     * @param {object} entry
+     * @returns {Promise<void>}
+     */
+    async function stopQueueRun(entry) {
+        const run = entry?.run;
+        if (!run?.runId) return;
+        const runId = run.runId;
+        if (isStopArmed(run)) {
+            await forceStopRun(runId, { confirm: false });
+            return;
+        }
+        state.stopArmedRuns.add(runId);
+        renderQueue();
+        const ok = await cancelRun(runId);
+        if (!ok) {
+            state.stopArmedRuns.delete(runId);
+            renderQueue();
+            return;
+        }
+        if (state.stopArmedRuns.has(runId)) {
+            Stowling.showToast("已请求停止，再次点击 × 可强制停止");
+        }
+    }
+
+    /**
      * @returns {void}
      */
     function renderQueue() {
@@ -921,34 +1081,26 @@
             const card = Stowling.element("article", "rail-queue-card");
             card.dataset.priority = entry.priority;
             card.dataset.kind = entry.kind;
-            const heading = Stowling.element("div", "rail-card-heading");
-            const name = Stowling.element("strong", "rail-task-name", entry.taskName);
-            heading.append(name, Stowling.element(
-                "span", "rail-priority", Model.priorityLabel(entry.priority)
-            ));
-            const status = entry.kind === "trigger"
-                ? listeningStateLabel(entry.state)
-                : runStateLabel(entry.state);
-            card.append(heading, Stowling.element("span", "rail-state", status));
-            card.append(Stowling.element("p", "rail-card-message", entry.message));
-            const actions = Stowling.element("div", "rail-card-actions");
-            if (canManageRuntime()) {
-                if (entry.run?.state === "INTERRUPTION_FAILED") {
-                    actions.append(
-                        railAction("重试收尾", () => void retryInterruption(entry.run.runId)),
-                        railAction("尝试跳过", () => void skipInterruption(entry.run.runId))
-                    );
-                } else if (entry.run) {
-                    actions.append(railAction(
-                        entry.state === "QUEUED" ? "取消排队" : "取消任务",
-                        () => void cancelRun(entry.run.runId)
-                    ));
-                }
-                if (entry.run && isActiveRun(entry.run)) {
-                    actions.append(forceStopButton(entry.run.runId));
-                }
+            if (entry.message) {
+                card.title = entry.message;
             }
-            if (actions.childElementCount > 0) {
+            const main = Stowling.element("div", "rail-queue-main");
+            const name = Stowling.element("strong", "rail-task-name", entry.taskName);
+            const info = queueStateInfo(entry);
+            const stateNode = Stowling.element("span", "rail-state");
+            stateNode.dataset.tone = info.tone;
+            stateNode.append(queueStatusIcon(info.icon), document.createTextNode(info.label));
+            main.append(name, stateNode);
+            card.append(main);
+            if (canManageRuntime() && entry.run) {
+                card.append(queueStopButton(entry));
+            }
+            if (canManageRuntime() && entry.run?.state === "INTERRUPTION_FAILED") {
+                const actions = Stowling.element("div", "rail-card-actions");
+                actions.append(
+                    railAction("重试收尾", () => void retryInterruption(entry.run.runId)),
+                    railAction("尝试跳过", () => void skipInterruption(entry.run.runId))
+                );
                 card.append(actions);
             }
             elements.queueList.append(card);
@@ -1293,7 +1445,7 @@
 
     /**
      * @param {string} runId
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>}
      */
     async function cancelRun(runId) {
         try {
@@ -1302,26 +1454,32 @@
                 { method: "POST" }
             );
             await loadRuns();
+            return true;
         } catch (error) {
             Stowling.handleError(error, "取消任务失败");
+            return false;
         }
     }
 
     /**
      * @param {string} runId
+     * @param {{confirm?: boolean}} [options]
      * @returns {Promise<void>}
      */
-    async function forceStopRun(runId) {
-        const confirmed = window.confirm(
-            "强制停止将结束本次运行并跳过剩余收尾。请确认已接手背包、"
-            + "光标上的物品和临时潜影盒。已发往服务器的操作仍可能生效。"
-        );
-        if (!confirmed) return;
+    async function forceStopRun(runId, options = {}) {
+        if (options.confirm !== false) {
+            const confirmed = window.confirm(
+                "强制停止将结束本次运行并跳过剩余收尾。请确认已接手背包、"
+                + "光标上的物品和临时潜影盒。已发往服务器的操作仍可能生效。"
+            );
+            if (!confirmed) return;
+        }
         try {
             await Stowling.request(
                 `/v1/task-runs/${encodeURIComponent(runId)}/force-stop`,
                 { method: "POST" }
             );
+            state.stopArmedRuns.delete(runId);
             await loadRuns();
             Stowling.showToast("已请求强制停止");
         } catch (error) {

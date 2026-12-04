@@ -438,11 +438,7 @@
                     header.className = "pickup-task-header";
                     const title = Stowling.element("h3", "pickup-task-title");
                     const titleText = Stowling.element("span", "", item.name);
-                    const titleIcon = pickupIcon();
-                    if (classification) {
-                        titleIcon.firstElementChild.setAttribute("d",
-                            "M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z");
-                    }
+                    const titleIcon = pickupIcon(classification);
                     title.append(titleIcon, titleText);
                     row.titleText = titleText;
                     button.className = "pickup-task-expand";
@@ -505,27 +501,55 @@
         updateControls();
     }
 
-    /** @returns {SVGElement} */
-    function pickupIcon() {
-        const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        icon.setAttribute("viewBox", "0 0 24 24");
-        icon.setAttribute("width", "20");
-        icon.setAttribute("height", "20");
+    /** @param {boolean} [classification] @returns {SVGElement} */
+    function pickupIcon(classification = false) {
+        const ns = "http://www.w3.org/2000/svg";
+        const icon = document.createElementNS(ns, "svg");
+        icon.setAttribute("viewBox", "0 0 32 32");
+        icon.setAttribute("width", "32");
+        icon.setAttribute("height", "32");
         icon.setAttribute("fill", "none");
         icon.setAttribute("stroke", "currentColor");
-        icon.setAttribute("stroke-width", "1.8");
+        icon.setAttribute("stroke-width", "1.65");
+        icon.setAttribute("stroke-linecap", "round");
         icon.setAttribute("stroke-linejoin", "round");
         icon.setAttribute("aria-hidden", "true");
-        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        path.setAttribute("d", "M12 3 3 7.5v9L12 21l9-4.5v-9L12 3ZM3 7.5l9 4.5 9-4.5M12 12v9");
-        icon.append(path);
+        const shapes = classification ? [
+            ["var(--tile-top)", "m3 10 13-6 13 6-13 6Z"],
+            ["var(--tile-left)", "M3 10l13 6v5L3 15Z"],
+            ["var(--tile-right)", "m16 16 13-6v5l-13 6Z"],
+            ["", "m3 20 13 6 13-6"]
+        ] : [
+            ["var(--tile-top)", "m3 10 13-6 13 6-13 6Z"],
+            ["var(--tile-left)", "M3 10l13 6v12L3 22Z"],
+            ["var(--tile-right)", "m16 16 13-6v12l-13 6Z"],
+            ["", "m9 7 13 6v5l-3 1v-5"]
+        ];
+        for (const [fill, d] of shapes) {
+            const path = document.createElementNS(ns, "path");
+            if (fill) path.setAttribute("fill", fill);
+            path.setAttribute("d", d);
+            icon.append(path);
+        }
         return icon;
     }
 
     /** @returns {SVGElement} */
     function disclosureIcon() {
-        const icon = pickupIcon();
-        icon.firstElementChild.setAttribute("d", "m6 9 6 6 6-6");
+        const ns = "http://www.w3.org/2000/svg";
+        const icon = document.createElementNS(ns, "svg");
+        icon.setAttribute("viewBox", "0 0 24 24");
+        icon.setAttribute("width", "18");
+        icon.setAttribute("height", "18");
+        icon.setAttribute("fill", "none");
+        icon.setAttribute("stroke", "currentColor");
+        icon.setAttribute("stroke-width", "1.8");
+        icon.setAttribute("stroke-linecap", "round");
+        icon.setAttribute("stroke-linejoin", "round");
+        icon.setAttribute("aria-hidden", "true");
+        const path = document.createElementNS(ns, "path");
+        path.setAttribute("d", "m6 9 6 6 6-6");
+        icon.append(path);
         return icon;
     }
 
@@ -586,9 +610,12 @@
         elements.draft.classList.toggle("pickup-task-module", pickup || classification);
         elements.draftBody.classList.toggle("pickup-task-body", pickup || classification);
         elements.draftTitle.textContent = classification ? "新建 · 分类" : "新建 · 掉落物拾取";
-        elements.draftIcon.setAttribute("d", classification
-            ? "M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z"
-            : "M12 3 3 7.5v9L12 21l9-4.5v-9L12 3ZM3 7.5l9 4.5 9-4.5M12 12v9");
+        const draftSvg = elements.draftIcon?.closest?.("svg") || elements.draftIcon;
+        if (draftSvg && typeof draftSvg.replaceChildren === "function") {
+            const replacement = pickupIcon(classification);
+            draftSvg.setAttribute("viewBox", "0 0 32 32");
+            draftSvg.replaceChildren(...Array.from(replacement.children));
+        }
         elements.draftRun.hidden = !classification;
         elements.combinedPreview.hidden = Boolean(kind);
         elements.cacheLabel.textContent = classification ? "物品来源" : "缓存位置";

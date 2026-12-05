@@ -8,7 +8,8 @@ public record ContainerTransferResult(
         String message,
         Map<String, Integer> remaining,
         Map<String, Integer> transferred,
-        Map<String, Integer> unconfirmed
+        Map<String, Integer> unconfirmed,
+        java.util.Optional<ContainerStockSnapshot> observedStock
 ) {
     public ContainerTransferResult(ContainerTransferState state, String message,
             Map<String, Integer> remaining, Map<String, Integer> transferred) {
@@ -18,6 +19,18 @@ public record ContainerTransferResult(
     public ContainerTransferResult(ContainerTransferState state, String message,
             Map<String, Integer> remaining) {
         this(state, message, remaining, Map.of());
+    }
+
+    public ContainerTransferResult(ContainerTransferState state, String message, Map<String, Integer> remaining,
+            Map<String, Integer> transferred, Map<String, Integer> unconfirmed) {
+        this(state, message, remaining, transferred, unconfirmed, java.util.Optional.empty());
+    }
+
+    public Map<String, Integer> confirmedUnmoved() {
+        var unmoved = new java.util.LinkedHashMap<>(remaining);
+        unconfirmed.forEach((key, count) -> unmoved.computeIfPresent(key, (ignored, left) ->
+                left > count ? left - count : null));
+        return Map.copyOf(unmoved);
     }
 
     public ContainerTransferResult {

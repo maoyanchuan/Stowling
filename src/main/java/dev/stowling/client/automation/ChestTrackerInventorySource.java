@@ -131,7 +131,7 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
                     continue;
                 }
                 positions.forEach(point -> seen.add(dimensionId + ":" + point));
-                String id = dimensionId + ":" + positions.getFirst();
+                String id = containerId(dimensionId, positions);
                 CachedContainer existing = cached.get(id);
                 if (existing == null || existing.memory() != memory
                         || !java.util.Objects.equals(existing.timestamp(), memory.realTimestamp())) {
@@ -276,7 +276,7 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
         var name = memory.renderName();
         Instant recorded = memory.realTimestamp();
         int slots = RecordedContainerCapacity.slots(blockId, positions.size());
-        return new WarehouseInventory.Container(dimension + ":" + positions.getFirst(),
+        return new WarehouseInventory.Container(containerId(dimension, positions),
                 name == null ? "已记录容器" : name.getString(), dimension, positions,
                 recorded == null || recorded.equals(Instant.EPOCH) ? null : recorded,
                 slots, occupied, full, partial, empty,
@@ -294,6 +294,10 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
                 stack.getHoverName().getString(), loose + (boxed ? 0 : count),
                 packed + (boxed ? count : 0), stack.getMaxStackSize(),
                 MinecraftItemIdentity.iconModel(stack)));
+    }
+
+    private static String containerId(String dimension, List<BlockPosition> positions) {
+        return dimension + ":" + positions.stream().min(dev.stowling.automation.ContainerTarget.POSITION_ORDER).orElseThrow();
     }
 
     private static BlockPosition position(net.minecraft.core.BlockPos position) {

@@ -8,9 +8,15 @@ import java.util.Set;
 public record ContainerInspectionResult(
         ContainerTransferState state,
         Set<String> itemIds,
-        String message
+        String message,
+        java.util.Optional<java.util.Map<String, Integer>> observedStock
 ) {
+    public ContainerInspectionResult(ContainerTransferState state, Set<String> itemIds, String message) {
+        this(state, itemIds, message, java.util.Optional.empty());
+    }
+
     public ContainerInspectionResult {
+        observedStock = observedStock.map(java.util.Map::copyOf);
         state = Objects.requireNonNull(state, "state");
         itemIds = Collections.unmodifiableSet(new LinkedHashSet<>(
                 Objects.requireNonNull(itemIds, "itemIds")));

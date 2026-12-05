@@ -260,13 +260,19 @@ final class MinecraftContainerFoodAccess {
 
     private FoodConsumptionResult failAcquiring(String message) {
         String itemKey = acquiring.itemKey;
+        Map<String, Integer> unresolved = Map.of();
         if (acquiring.placementSent) {
             var menu = acquiring.clicks.menu;
             int atDestination = MinecraftContainerInteractions.serverCount(menu,
                     java.util.List.of(acquiring.destinationSlot), itemKey);
             int removed = acquiring.before.container() - containerItemCount(menu, itemKey);
-            int acquired = Math.min(acquiring.placedCount,
-                    Math.min(atDestination - acquiring.destinationBefore, removed));
+            int acquired = acquiring.clicks.hasResponse() ? Math.max(0, Math.min(acquiring.placedCount,
+                    Math.min(atDestination - acquiring.destinationBefore, removed))) : 0;
+            if (acquired < acquiring.placedCount && (!acquiring.clicks.answered()
+                    || !MinecraftContainerInteractions.serverCursorEmpty(menu)
+                    || atDestination - acquiring.destinationBefore != removed)) {
+                unresolved = Map.of(itemKey, acquiring.placedCount - acquired);
+            }
             if (acquired > 0) {
                 acquiring.receiptBatch.settle(Map.of(itemKey, acquired));
                 acquiring.acquiredSlots.add(acquiring.destinationInventoryIndex);
@@ -278,7 +284,7 @@ final class MinecraftContainerFoodAccess {
         var acquiredSlots = Set.copyOf(acquiring.acquiredSlots);
         acquiring = null;
         return new FoodConsumptionResult(ContainerTransferState.FAILED,
-                message, items, acquiredSlots);
+                message, items, acquiredSlots, unresolved);
     }
 
     private void returnCarriedToSource() {

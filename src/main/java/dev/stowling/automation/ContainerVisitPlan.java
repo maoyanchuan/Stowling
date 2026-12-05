@@ -12,7 +12,7 @@ public final class ContainerVisitPlan {
     private final Map<BlockPosition, ContainerTarget> pending = new LinkedHashMap<>();
 
     public ContainerVisitPlan(Collection<ContainerTarget> scannedContainers) {
-        for (ContainerTarget target : scannedContainers) {
+        for (ContainerTarget target : ContainerTarget.distinct(scannedContainers)) {
             pending.putIfAbsent(target.position(), target);
         }
     }

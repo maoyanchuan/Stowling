@@ -40,8 +40,26 @@ public record ContainerTarget(
         this(position, type, null);
     }
 
+    public BlockPosition physicalPosition() {
+        return partner == null || POSITION_ORDER.compare(position, partner) <= 0 ? position : partner;
+    }
+
+    public static final java.util.Comparator<BlockPosition> POSITION_ORDER =
+            java.util.Comparator.comparingInt(BlockPosition::x).thenComparingInt(BlockPosition::y)
+                    .thenComparingInt(BlockPosition::z);
+
     public List<BlockPosition> entrances() {
         return partner == null ? List.of(position) : List.of(position, partner);
+    }
+
+    public static List<ContainerTarget> distinct(java.util.Collection<ContainerTarget> candidates) {
+        var seen = new java.util.HashSet<BlockPosition>();
+        var result = new java.util.ArrayList<ContainerTarget>();
+        for (var target : candidates) {
+            if (target.entrances().stream().noneMatch(seen::contains)) result.add(target);
+            seen.addAll(target.entrances());
+        }
+        return List.copyOf(result);
     }
 
     public ContainerTarget withStandingArea(AreaBounds area, StoragePolicy policy) {

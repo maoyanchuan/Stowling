@@ -47,7 +47,7 @@ final class ScanContainersInRegionModule implements TaskModuleExecutor {
             return TaskModuleResult.succeeded(scan.message());
         }
         var unread = scan.containers().stream()
-                .filter(target -> context.workspace().cacheContents(target).isEmpty()).toList();
+                .filter(target -> !context.storageAutomation().hasCacheInspection(context, target)).toList();
         if (unread.isEmpty()) {
             return TaskModuleResult.succeeded("已复用本轮确认的缓存库存");
         }

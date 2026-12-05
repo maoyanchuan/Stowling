@@ -76,6 +76,7 @@ public record TaskExecutionContext(
         inventory = Objects.requireNonNull(inventory, "inventory");
         storageAutomation = Objects.requireNonNull(storageAutomation);
         warehouses = Map.copyOf(warehouses);
+        workspace.useWarehouse(storageAutomation.warehouse(workspace));
         inventory.register(workspace.inventoryAccount());
         if (workspace.diagnostics() != null) {
             navigation = TaskTracePorts.wrap(NavigationPort.class, navigation);

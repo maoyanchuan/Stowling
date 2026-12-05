@@ -16,6 +16,7 @@ public final class ContainerBatchWithdrawal implements TaskModuleExecutor {
     private TaskModuleResult terminal;
     private boolean started;
     private boolean inFlight;
+    private WarehouseAccess visit;
     private boolean stopRequested;
     private boolean matchingItemsRemain;
 
@@ -45,10 +46,10 @@ public final class ContainerBatchWithdrawal implements TaskModuleExecutor {
             terminal = TaskModuleResult.succeeded("取物前已停止");
             return terminal;
         }
+        visit = new WarehouseAccess(context, target);
         inFlight = true;
-        return handle(context.containerWithdrawals().startClassificationBatch(target, items,
-                Set.of(), context.workspace().classificationItemOrder(items), stackLimit, false,
-                context.workspace().classificationTask()));
+        return handle(visit.startBatch(items,
+                Set.of(), context.workspace().classificationItemOrder(items), stackLimit, false));
     }
 
     @Override
@@ -56,7 +57,7 @@ public final class ContainerBatchWithdrawal implements TaskModuleExecutor {
         if (!started) {
             return start();
         }
-        return terminal == null ? handle(context.containerWithdrawals().pollWithdrawal()) : terminal;
+        return terminal == null ? handle(visit.pollWithdrawal()) : terminal;
     }
 
     public Map<String, Integer> withdrawn() {
@@ -73,8 +74,6 @@ public final class ContainerBatchWithdrawal implements TaskModuleExecutor {
         }
         withdrawn = result.withdrawn();
         matchingItemsRemain = result.matchingItemsRemain();
-        context.workspace().recordCacheTransfer(target, withdrawn, true);
-        context.inventory().recordWithdrawn(context.workspace().inventoryAccount(), withdrawn);
         inFlight = false;
         if (!result.unconfirmed().isEmpty()) {
             terminal = TaskModuleResult.unconfirmed(result.message(), result.unconfirmed());

@@ -25,6 +25,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
     private TaskModuleExecutor packing;
     private boolean started;
     private boolean inFlight;
+    private WarehouseAccess visit;
     private boolean stopRequested;
 
     DepositItemsActionModule(
@@ -87,12 +88,10 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
             packing = context.storageAutomation().deposit(context, target, requested);
             return handlePacking(packing.start());
         }
+        visit = new WarehouseAccess(context, target);
         inFlight = true;
-        return handle(isCacheDeposit()
-                ? context.containerTransfers().startCollectedCacheDeposit(target, requested,
-                        allowFullInventoryOpenFallback)
-                : context.containerTransfers().startDeposit(target, requested,
-                        context.workspace().classificationTask(), allowFullInventoryOpenFallback));
+        var mode = isCacheDeposit() ? WarehouseAccess.DepositMode.COLLECTED_CACHE : WarehouseAccess.DepositMode.ORDINARY;
+        return handle(visit.startDeposit(itemSource, requested, mode, allowFullInventoryOpenFallback));
     }
 
     @Override
@@ -106,7 +105,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         if (!inFlight) {
             return TaskModuleResult.succeeded("存入操作已完成");
         }
-        return handle(context.containerTransfers().pollDeposit());
+        return handle(visit.pollDeposit(itemSource));
     }
 
     private TaskModuleResult handlePacking(TaskModuleResult result) {
@@ -166,9 +165,6 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
             return TaskModuleResult.waiting(result.message());
         }
         Map<String, Integer> deposited = result.transferred();
-        context.workspace().consumeDeposit(itemSource, deposited, Map.of());
-        context.workspace().recordCacheTransfer(target, deposited, false);
-        context.workspace().progress().recordDelivery(target.position(), deposited);
         recordCacheUpdate(deposited);
         if (retryOnFailure && "carried".equals(itemSource)
                 && targetReference.type() == ResourceType.OUTPUT

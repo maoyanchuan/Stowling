@@ -6,11 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.automation.CategoryMarkerCachePort;
-import dev.stowling.automation.CategoryZonePort;
 import dev.stowling.automation.CategoryZoneResult;
 import dev.stowling.automation.ContainerInspectionPort;
 import dev.stowling.automation.ContainerRecoveryDrop;
-import dev.stowling.automation.ContainerRegionPort;
 import dev.stowling.automation.ContainerScanResult;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferPort;
@@ -856,6 +854,19 @@ class TaskInterruptionLifecycleTest {
     }
 
     @Test
+    void unconfirmedWarehouseQuantityBlocksAutomaticRedispatchToCleanup() {
+        var navigation = new RecordingNavigation();
+        var manager = new TaskRunManager(navigation, registry(navigation, factory("UNCERTAIN_DEPOSIT")));
+        var cleanup = task("Return cargo", TaskPriority.NORMAL, TaskInterruptionMode.NONE, actionStep(CLEAR_MANAGED));
+        var main = withCleanup(task("Deposit", TaskPriority.NORMAL, TaskInterruptionMode.NONE,
+                actionStep(ADD_MANAGED), actionStep("UNCERTAIN_DEPOSIT")), cleanup, false);
+        var run = manager.start(main, config(List.of(), List.of(main, cleanup)), null);
+        for (int tick = 0; tick < 12; tick++) manager.tick();
+        assertEquals(TaskRunState.INTERRUPTION_FAILED, runState(manager, run.runId()));
+        assertTrue(manager.status().orElseThrow().message().contains("minecraft:iron_ingot"));
+    }
+
+    @Test
     void cleanupFailureKeepsTheSlotAndDoesNotStartQueuedTask() {
         UUID cleanupPoint = UUID.randomUUID();
         UUID urgentPoint = UUID.randomUUID();
@@ -1468,6 +1479,12 @@ class TaskInterruptionLifecycleTest {
                     TaskExecutionContext context
             ) {
                 return switch (moduleId) {
+                    case "UNCERTAIN_DEPOSIT" -> new TestAction(context) {
+                        @Override
+                        public TaskModuleResult start() {
+                            return TaskModuleResult.unconfirmed("interrupted", Map.of("minecraft:iron_ingot", 1));
+                        }
+                    };
                     case ADD_MANAGED -> new TestAction(context) {
                         @Override
                         public TaskModuleResult start() {

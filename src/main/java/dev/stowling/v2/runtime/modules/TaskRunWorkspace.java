@@ -1,8 +1,8 @@
 package dev.stowling.v2.runtime.modules;
 
-import dev.stowling.automation.ClassificationRoutePlanner;
 import dev.stowling.automation.ClassificationLayoutEntry;
 import dev.stowling.automation.ContainerScanResult;
+import dev.stowling.automation.ContainerStockSnapshot;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ItemIdentity;
 import dev.stowling.automation.PlayerInventorySnapshot;
@@ -146,8 +146,7 @@ public final class TaskRunWorkspace {
     public synchronized Set<String> classificationDemand(List<ContainerTarget> sources,
             Set<String> categories) {
         Set<String> stock = new LinkedHashSet<>(inventoryAccount.managedItems().keySet());
-        sources.forEach(source -> stock.addAll(cacheInventory
-                .getOrDefault(source.position(), Map.of()).keySet()));
+        sources.forEach(source -> stock.addAll(cacheContents(source).orElse(Map.of()).keySet()));
         Set<String> result = new LinkedHashSet<>();
         for (String category : categories) {
             if (stock.stream().anyMatch(key -> matchesClassificationItem(key, Set.of(category))
@@ -207,7 +206,7 @@ public final class TaskRunWorkspace {
             dev.stowling.v2.model.TaskCleanupPolicy.DEFAULT;
     private final TaskProgress progress = new TaskProgress();
     private Map<UUID, dev.stowling.v2.model.TaskDefinition> knownTasks = Map.of();
-    private final Map<BlockPosition, int[]> cacheCapacity = new LinkedHashMap<>();
+    private final Set<BlockPosition> inspectedCapacity = new LinkedHashSet<>();
 
     public synchronized void configureTasks(
             Map<UUID, dev.stowling.v2.model.TaskDefinition> tasks) {
@@ -222,25 +221,25 @@ public final class TaskRunWorkspace {
         if (slots <= 0 || occupied < 0 || occupied > slots) {
             throw new IllegalArgumentException("invalid cache capacity");
         }
-        cacheCapacity.put(target.position(), new int[] {slots, occupied});
+        warehouse.observeCapacity(target, slots, occupied);
+        inspectedCapacity.add(warehouse.position(target));
     }
 
     public synchronized boolean hasCacheCapacity(ContainerTarget target) {
-        return cacheCapacity.containsKey(target.position());
+        return inspectedCapacity.contains(warehouse.position(target)) && warehouse.capacity(target).isPresent();
     }
 
     public synchronized void invalidateCacheCapacity(List<ContainerTarget> targets) {
-        targets.forEach(target -> cacheCapacity.remove(target.position()));
+        targets.forEach(target -> inspectedCapacity.remove(warehouse.position(target)));
     }
 
     public synchronized boolean cacheAtThreshold(List<ContainerTarget> targets, int percent) {
         long slots = 0;
         long occupied = 0;
-        for (ContainerTarget target : targets) {
-            int[] capacity = cacheCapacity.get(target.position());
-            if (capacity == null) throw new IllegalStateException("缓存容量尚未完成盘点");
-            slots += capacity[0];
-            occupied += capacity[1];
+        for (ContainerTarget target : ContainerTarget.distinct(targets)) {
+            var capacity = warehouse.capacity(target).orElseThrow(() -> new IllegalStateException("缓存容量尚未完成盘点"));
+            slots += capacity.slots();
+            occupied += capacity.occupied();
         }
         return slots > 0 && occupied * 100 >= slots * percent;
     }
@@ -290,7 +289,20 @@ public final class TaskRunWorkspace {
     private final List<MarkerContainerScanAction.Target> markerTargets =
             new ArrayList<>();
     private ContainerScanResult containerScan;
-    private Map<BlockPosition, Map<String, Integer>> cacheInventory = Map.of();
+    private WarehouseStock warehouse = new WarehouseStock();
+    private final Set<BlockPosition> inspected = new LinkedHashSet<>();
+
+    public WarehouseStock warehouse() {
+        return warehouse;
+    }
+
+    public void useWarehouse(WarehouseStock stock) {
+        if (warehouse != stock) {
+            warehouse = stock;
+            inspected.clear();
+            inspectedCapacity.clear();
+        }
+    }
     private UUID containerScanRegionId;
     private PlayerInventorySnapshot initialInventory;
     private Map<UUID, Map<BlockPosition, Set<String>>> markerCache = Map.of();
@@ -299,8 +311,7 @@ public final class TaskRunWorkspace {
     private ContainerTarget selectedMarkerContainer;
     private boolean storageUsesCacheFallback;
     private int containerCursor;
-    private final Set<BlockPosition> triedStorage = new LinkedHashSet<>();
-    private final List<ContainerTarget> storageRoute = new ArrayList<>();
+    private final WarehouseStorageRoute storageRoute = new WarehouseStorageRoute();
     private final Set<String> deferredCacheCategories = new LinkedHashSet<>();
     private int markerCursor;
     private UUID markerZoneId;
@@ -334,7 +345,7 @@ public final class TaskRunWorkspace {
     }
 
     public synchronized void invalidateCacheInventory() {
-        cacheInventory = Map.of();
+        inspected.clear();
         deferredCacheCategories.clear();
     }
 
@@ -418,7 +429,7 @@ public final class TaskRunWorkspace {
         containerScan = scan;
         classificationLayout = List.of();
         unstackableClassification = false;
-        cacheInventory = Map.of();
+        inspected.clear();
         cacheContainers.clear();
         unavailableTargets.clear();
         containerCandidates.clear();
@@ -426,7 +437,6 @@ public final class TaskRunWorkspace {
             containerCandidates.addAll(scan.containers());
         }
         containerCursor = 0;
-        triedStorage.clear();
         storageRoute.clear();
         selectedContainer = null;
         selectedStorageTarget = null;
@@ -440,43 +450,26 @@ public final class TaskRunWorkspace {
     }
 
     public synchronized void refreshContainerScan(UUID regionId, ContainerScanResult scan) {
-        Map<BlockPosition, Map<String, Integer>> known = new LinkedHashMap<>();
+        Set<BlockPosition> known = new LinkedHashSet<>();
         if (regionId.equals(containerScanRegionId) && scan.succeeded() && containerScan != null
                 && containerScan.succeeded()) {
             for (ContainerTarget target : scan.containers()) {
-                if (containerScan.containers().contains(target)
-                        && cacheInventory.containsKey(target.position())) {
-                    known.put(target.position(), cacheInventory.get(target.position()));
+                if (containerScan.containers().contains(target) && cacheContents(target).isPresent()) {
+                    known.add(warehouse.position(target));
                 }
             }
         }
         setContainerScan(regionId, scan);
-        recordCacheInventory(known);
+        inspected.addAll(known);
     }
 
     public synchronized Optional<Map<String, Integer>> cacheContents(ContainerTarget target) {
-        return Optional.ofNullable(cacheInventory.get(target.position()));
+        return inspected.contains(warehouse.position(target)) ? warehouse.contents(target) : Optional.empty();
     }
 
     public synchronized void recordCacheTransfer(ContainerTarget target, Map<String, Integer> moved,
             boolean withdraw) {
-        Map<String, Integer> previous = cacheInventory.get(target.position());
-        if (previous == null) return;
-        if (withdraw && moved.entrySet().stream().anyMatch(entry ->
-                entry.getValue() > previous.getOrDefault(entry.getKey(), 0))) {
-            Map<BlockPosition, Map<String, Integer>> remaining = new LinkedHashMap<>(cacheInventory);
-            remaining.remove(target.position());
-            cacheInventory = Map.copyOf(remaining);
-            return;
-        }
-        Map<String, Integer> items = new LinkedHashMap<>(previous);
-        for (var entry : moved.entrySet()) {
-            int count = items.getOrDefault(entry.getKey(), 0)
-                    + (withdraw ? -entry.getValue() : entry.getValue());
-            if (count > 0) items.put(entry.getKey(), count);
-            else items.remove(entry.getKey());
-        }
-        recordCacheContents(target, items);
+        warehouse.begin(target, withdraw).settle(moved);
     }
 
     public synchronized Optional<UUID> containerScanRegionId() {
@@ -485,9 +478,8 @@ public final class TaskRunWorkspace {
 
     public synchronized void recordCacheInventory(
             Map<BlockPosition, Map<String, Integer>> contents) {
-        Map<BlockPosition, Map<String, Integer>> copy = new LinkedHashMap<>();
-        contents.forEach((position, items) -> copy.put(position, Map.copyOf(items)));
-        cacheInventory = Map.copyOf(copy);
+        inspected.clear();
+        contents.forEach((position, items) -> recordCacheContents(new ContainerTarget(position, "container"), items));
     }
 
     public synchronized boolean hasRecordedClassifiableStock(ContainerTarget target,
@@ -496,7 +488,7 @@ public final class TaskRunWorkspace {
         if (classificationTask) usable.retainAll(classificationDemand);
         if (classificationTask) usable.removeIf(this::confirmedFullCategory);
         if (classificationTask && usable.isEmpty()) return false;
-        Map<String, Integer> items = cacheInventory.get(target.position());
+        Map<String, Integer> items = cacheContents(target).orElse(null);
         boolean exactItems = usable.stream().anyMatch(key -> key.startsWith("="));
         return items == null || items.keySet().stream()
                 .anyMatch(key -> (exactItems
@@ -513,15 +505,21 @@ public final class TaskRunWorkspace {
     }
 
     public synchronized boolean hasMixedCacheStock(ContainerTarget target) {
-        return cacheInventory.getOrDefault(target.position(), Map.of()).keySet().stream()
+        return cacheContents(target).orElse(Map.of()).keySet().stream()
                 .anyMatch(this::isMixedClassificationBox);
+    }
+
+    public synchronized void recordCacheContents(ContainerTarget target, ContainerStockSnapshot contents) {
+        warehouse.observe(target, contents);
+        var position = warehouse.position(target);
+        inspected.add(position);
+        inspectedCapacity.add(position);
     }
 
     public synchronized void recordCacheContents(ContainerTarget target,
             Map<String, Integer> items) {
-        Map<BlockPosition, Map<String, Integer>> copy = new LinkedHashMap<>(cacheInventory);
-        copy.put(target.position(), Map.copyOf(items));
-        cacheInventory = Map.copyOf(copy);
+        warehouse.observe(target, items);
+        inspected.add(warehouse.position(target));
     }
 
     public synchronized void setCategoryMatch(
@@ -544,7 +542,6 @@ public final class TaskRunWorkspace {
         }
         classifiedItemIds = Set.copyOf(itemIds);
         unavailableTargets.clear();
-        triedStorage.clear();
         storageRoute.clear();
         selectedStorageTarget = null;
         storageUsesCacheFallback = false;
@@ -596,7 +593,6 @@ public final class TaskRunWorkspace {
         classifiedItemIds = Set.copyOf(itemIds);
         unavailableTargets.clear();
         containerCursor = 0;
-        triedStorage.clear();
         storageRoute.clear();
         selectedContainer = classificationTask && containerScan != null
                 ? containerScan.containers().stream().findFirst().orElse(null) : null;
@@ -701,7 +697,6 @@ public final class TaskRunWorkspace {
         selectedContainer = containerCandidates.get(containerCursor++);
         storageFailureReason = "";
         deferredCacheCategories.clear();
-        triedStorage.clear();
         storageRoute.clear();
         selectedStorageTarget = null;
         storageUsesCacheFallback = false;
@@ -827,37 +822,18 @@ public final class TaskRunWorkspace {
             return Optional.empty();
         }
         List<ContainerTarget> candidates = targetContainers.stream()
-                .filter(candidate -> !triedStorage.contains(candidate.position()))
                 .filter(candidate -> !isUnavailable(candidate))
                 .filter(candidate -> selectedContainer == null
-                        || !selectedContainer.position().equals(candidate.position()))
+                        || !warehouse.position(selectedContainer).equals(warehouse.position(candidate)))
                 .filter(candidate -> items.keySet().stream().anyMatch(itemId ->
                         matchesClassificationItem(itemId,
                                 acceptedItemsByContainer.getOrDefault(candidate, Set.of()))))
                 .toList();
-        Optional<ContainerTarget> next;
-        if (!classificationLayout.isEmpty()) {
-            next = ClassificationRoutePlanner.planLayout(classificationLayout, candidates,
-                    acceptedItemsByContainer, items.keySet(), order, classificationTask)
-                    .stream().findFirst();
-        } else if ("carried".equals(itemSource) && selectedContainer != null
-                && !cacheContainers.isEmpty()) {
-            storageRoute.removeIf(target -> !candidates.contains(target));
-            if (storageRoute.isEmpty()) {
-                BlockPosition start = selectedStorageTarget == null
-                        ? selectedContainer.position() : selectedStorageTarget.position();
-                storageRoute.addAll(ClassificationRoutePlanner.plan(start,
-                        selectedContainer.position(), candidates, acceptedItemsByContainer,
-                        items.keySet(), order, classificationTask));
-            }
-            next = storageRoute.isEmpty() ? Optional.empty()
-                    : Optional.of(storageRoute.removeFirst());
-        } else {
-            next = candidates.stream().min(order);
-        }
+        var next = storageRoute.next(candidates, classificationLayout, acceptedItemsByContainer, items.keySet(),
+                order, classificationTask, selectedContainer, selectedStorageTarget,
+                "carried".equals(itemSource) && !cacheContainers.isEmpty(), warehouse);
         if (next.isPresent()) {
             selectedStorageTarget = next.orElseThrow();
-            triedStorage.add(selectedStorageTarget.position());
             storageUsesCacheFallback = false;
             return next;
         }
@@ -891,7 +867,6 @@ public final class TaskRunWorkspace {
 
     public synchronized void resetStorageSelection() {
         storageFailureReason = "";
-        triedStorage.clear();
         storageRoute.clear();
         selectedStorageTarget = null;
         storageUsesCacheFallback = false;

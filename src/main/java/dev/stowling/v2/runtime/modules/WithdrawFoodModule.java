@@ -8,7 +8,6 @@ import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
 import dev.stowling.v2.model.TaskStep;
-import java.util.Map;
 
 final class WithdrawFoodModule implements TaskModuleExecutor {
     private final TaskExecutionContext context;
@@ -18,6 +17,7 @@ final class WithdrawFoodModule implements TaskModuleExecutor {
     private final Integer refillCount;
     private boolean started;
     private boolean inFlight;
+    private WarehouseAccess visit;
 
     WithdrawFoodModule(TaskExecutionContext context, TaskStep step) {
         this.context = context;
@@ -54,16 +54,9 @@ final class WithdrawFoodModule implements TaskModuleExecutor {
             return tick();
         }
         started = true;
+        visit = new WarehouseAccess(context, target);
         inFlight = true;
-        if (refillCount != null) {
-            return handle(context.foodConsumption().startAcquiringFood(
-                    target, foodItemId, reserveFood, refillCount));
-        }
-        return handle(context.foodConsumption().startAcquiringFood(
-                target,
-                foodItemId,
-                reserveFood
-        ));
+        return handle(visit.startFood(foodItemId, reserveFood, refillCount));
     }
 
     @Override
@@ -74,7 +67,7 @@ final class WithdrawFoodModule implements TaskModuleExecutor {
         if (!inFlight) {
             return TaskModuleResult.succeeded("食物获取已完成");
         }
-        return handle(context.foodConsumption().pollAcquiringFood());
+        return handle(visit.pollFood(reserveFood));
     }
 
     @Override
@@ -99,18 +92,7 @@ final class WithdrawFoodModule implements TaskModuleExecutor {
             return TaskModuleResult.waiting(result.message());
         }
         inFlight = false;
-        if (reserveFood) {
-            context.inventory().reserveAcquiredFood(result.acquiredSlots());
-            return result.state() == ContainerTransferState.FAILED
-                    ? TaskModuleResult.failed(result.message())
-                    : TaskModuleResult.succeeded(result.message());
-        }
-        for (Map.Entry<String, Integer> entry : result.items().entrySet()) {
-            context.workspace().recordManagedAcquired(
-                    entry.getKey(),
-                    entry.getValue()
-            );
-        }
+        if (!result.unconfirmed().isEmpty()) return TaskModuleResult.unconfirmed(result.message(), result.unconfirmed());
         return result.state() == ContainerTransferState.FAILED
                 ? TaskModuleResult.failed(result.message())
                 : TaskModuleResult.succeeded(result.message());

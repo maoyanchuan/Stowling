@@ -42,6 +42,13 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
     private final MinecraftStorageSession session;
     private boolean sessionStarted;
     private List<ItemStack> contents = List.of();
+    private boolean finalObservation;
+
+    @Override
+    public boolean hasFinalObservation() {
+        return finalObservation;
+    }
+
     private boolean opened;
     private boolean stop;
     private boolean done;
@@ -276,7 +283,7 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
 
     private void recordConfirmed(Map<String, Integer> accepted) {
         var booked = receiptBatch.settle(accepted);
-        if (!booked.isEmpty()) confirmed.accept(target, withdraw, booked);
+        if (!booked.isEmpty()) confirmed.accept(withdraw, receipt.confirmed());
         booked.forEach((key, amount) -> remaining.compute(key,
                 (ignored, value) -> Math.max(0, value - amount)));
         pendingKey = null;
@@ -340,6 +347,12 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
 
     private TaskModuleResult finish(boolean success, String message) {
         done = true;
+        var finalMenu = visit.menu();
+        if (opened && finalMenu != null && MinecraftContainerInteractions.ready(finalMenu)
+                && (pendingKey == null || clicks.answered() && clicks.menu == finalMenu)) {
+            contents = MinecraftContainerInteractions.serverContents(finalMenu);
+            finalObservation = true;
+        }
         boolean retain = session != null && success && !stop && visit.menu() != null
                 && session.retain(target);
         if (retain) {

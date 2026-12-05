@@ -31,7 +31,7 @@ class PickupCacheCycleTest {
     private static final String TOOL = "minecraft:diamond_pickaxe";
     private static final String STONE = "minecraft:stone";
     private static final BlockPosition PICKUP = new BlockPosition(0, 64, 0);
-    private static final ContainerTarget NEAR = new ContainerTarget(PICKUP, "minecraft:chest");
+    private static final ContainerTarget NEAR = new ContainerTarget(PICKUP, "minecraft:chest", null, null, PICKUP.offset(1, 0, 0));
     private static final ContainerTarget FAR = new ContainerTarget(
             new BlockPosition(10, 64, 0), "minecraft:chest");
 
@@ -102,6 +102,57 @@ class PickupCacheCycleTest {
         assertEquals(1, scenario.containerMoves);
         assertEquals(1, scenario.scans);
         assertEquals(Map.of(DISC, 2, TOOL, 1), scenario.items);
+    }
+
+    @Test
+    void pickupAndClassificationUseOnePhysicalStockWithSeparateSourceScopes() {
+        var scenario = new Scenario(4);
+        scenario.inPlace = true;
+        scenario.capacity.put(NEAR, 3);
+        var sorting = new TaskRunWorkspace();
+        sorting.useWarehouse(scenario.workspace.warehouse());
+        var otherEntrance = new ContainerTarget(NEAR.partner(), NEAR.type(), null, null, PICKUP);
+        sorting.refreshContainerScan(UUID.randomUUID(), ContainerScanResult.success(List.of(otherEntrance)));
+        sorting.recordCacheContents(otherEntrance, Map.of(DISC, 5));
+
+        assertEquals(TaskModuleState.SUCCEEDED, scenario.run().state());
+        assertEquals(List.of(NEAR, FAR), scenario.targets);
+        assertEquals(Map.of(DISC, 8), sorting.cacheContents(otherEntrance).orElseThrow());
+        assertTrue(sorting.cacheContents(FAR).isEmpty());
+        assertEquals(List.of(otherEntrance), sorting.containerScan().orElseThrow().containers());
+        assertEquals(Map.of(DISC, 3), scenario.workspace.progress().deliveredTo(PICKUP));
+        assertTrue(sorting.progress().deliveredTo(PICKUP).isEmpty());
+    }
+
+    @Test
+    void cumulativeReceiptUpdatesStockOwnershipAndDeliveryOnlyOnce() {
+        var scenario = new Scenario(0);
+        var workspace = scenario.workspace;
+        workspace.recordManagedAcquired(STONE, 50);
+        workspace.recordCacheContents(NEAR, Map.of(STONE, 5));
+        var visit = new WarehouseAccess(scenario.context, NEAR);
+
+        visit.deposit("managed", Map.of(STONE, 40), true);
+        visit.deposit("managed", Map.of(STONE, 40), true);
+        visit.deposit("managed", Map.of(STONE, 42), true);
+
+        assertEquals(Map.of(STONE, 47), workspace.warehouse().contents(NEAR).orElseThrow());
+        assertEquals(Map.of(STONE, 8), workspace.managedItems());
+        assertEquals(Map.of(STONE, 42), workspace.progress().deliveredTo(PICKUP));
+    }
+
+    @Test
+    void stopReturnsUnconfirmedCargoWithoutSendingItToAnotherCache() {
+        var scenario = new Scenario(4);
+        scenario.confirmationTicks = 4;
+        while (scenario.pending == null) scenario.tick();
+        scenario.cycle.requestStop();
+        scenario.interrupted = true;
+        var result = scenario.run();
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertEquals(Map.of(DISC, 1), result.unconfirmed());
+        assertEquals(Map.of(DISC, 2), scenario.workspace.progress().deliveredTo(scenario.targets.getFirst().position()));
+        assertEquals(1, scenario.targets.size());
     }
 
     @Test
@@ -233,6 +284,7 @@ class PickupCacheCycleTest {
         private final PlayerInventoryManager inventory;
         private final TaskRunWorkspace workspace;
         private final PickupCacheCycle cycle;
+        private final TaskExecutionContext context;
         private int remaining;
         private int scans;
         private int ticks;
@@ -248,6 +300,7 @@ class PickupCacheCycleTest {
         private Map<String, Integer> pending;
 
         private String openFailure;
+        private boolean interrupted;
 
         private Scenario(int remaining) {
             this.remaining = remaining;
@@ -262,7 +315,7 @@ class PickupCacheCycleTest {
             var point = new CoordinatePoint(UUID.randomUUID(), "Pickup", 0, 64, 0);
             var region = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 10, 64, 0);
             var ports = TaskModuleRuntimeRegistry.unavailablePorts(this);
-            var context = new TaskExecutionContext(this, this, (area, types, volume) -> {
+            context = new TaskExecutionContext(this, this, (area, types, volume) -> {
                 scans++;
                 return ContainerScanResult.success(List.of(FAR, NEAR));
             }, this, ports.containerWithdrawals(), ports.containerInspections(),
@@ -389,6 +442,11 @@ class PickupCacheCycleTest {
 
         @Override
         public ContainerTransferResult pollDeposit() {
+            if (interrupted) {
+                pending = null;
+                return new ContainerTransferResult(dev.stowling.automation.ContainerTransferState.FAILED,
+                        "interrupted", Map.of(DISC, 2), Map.of(DISC, 2), Map.of(DISC, 1));
+            }
             if (openFailure != null) {
                 var failed = ContainerTransferResult.failed(openFailure, pending);
                 pending = null;

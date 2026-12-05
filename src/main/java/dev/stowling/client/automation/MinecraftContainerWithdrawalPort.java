@@ -266,13 +266,12 @@ final class MinecraftContainerWithdrawalPort
             boolean matchingItemsRemain
     ) {
         Map<String, Integer> withdrawn = active.receipt.confirmed();
+        var menu = active.visit.menu();
+        var observed = java.util.Optional.ofNullable(menu).map(MinecraftContainerInteractions::stockSnapshot);
         closeContainer();
         active = null;
-        return ContainerWithdrawalResult.succeeded(
-                message,
-                withdrawn,
-                matchingItemsRemain
-        );
+        return new ContainerWithdrawalResult(ContainerTransferState.SUCCEEDED, message, withdrawn,
+                matchingItemsRemain, Map.of(), observed);
     }
 
     private ContainerWithdrawalResult fail(String message) {

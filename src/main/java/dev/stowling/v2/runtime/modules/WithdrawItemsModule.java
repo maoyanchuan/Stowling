@@ -27,6 +27,7 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
     private boolean unpackingStarted;
     private boolean started;
     private boolean inFlight;
+    private WarehouseAccess visit;
     private boolean stopRequested;
 
     WithdrawItemsModule(TaskExecutionContext context, TaskStep step) {
@@ -65,21 +66,22 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
             context.workspace().setCacheHasMore(false);
             return TaskModuleResult.succeeded("缓存已无可取出的分类物品");
         }
+        visit = new WarehouseAccess(context, target);
         inFlight = true;
         boolean independentClassification = context.workspace().classificationTask();
         return handle(classificationBatch
-                ? context.containerWithdrawals().startClassificationBatch(target, selected,
+                ? visit.startBatch(selected,
                         fullBoxCategories(), context.workspace()
                                 .classificationItemOrder(selected), 27,
-                        independentClassification, independentClassification)
-                : context.containerWithdrawals().startWithdrawal(target, matchingItemIds));
+                        independentClassification)
+                : visit.startWithdrawal(matchingItemIds));
     }
 
     private TaskModuleResult handleUnpacking(TaskModuleResult result) {
         if (result.state() != TaskModuleState.SUCCEEDED) {
             if (result.state() == TaskModuleState.FAILED
                     && context.workspace().classificationTask()
-                    && unpacking.safeToStop()
+                    && result.unconfirmed().isEmpty() && unpacking.safeToStop()
                     && !context.storageAutomation().hasTemporaryResources(
                             context.workspace().inventoryAccount().ownerId())) {
                 context.workspace().recordAnomaly(target.position(), "来源拆盒", result.message());
@@ -140,7 +142,7 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
         if (!inFlight) {
             return TaskModuleResult.succeeded("取出操作已完成");
         }
-        return handle(context.containerWithdrawals().pollWithdrawal());
+        return handle(visit.pollWithdrawal());
     }
 
     @Override
@@ -171,7 +173,9 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
         if (result.state() == ContainerTransferState.PENDING) {
             return TaskModuleResult.waiting(result.message());
         }
-        applyWithdrawn(result.withdrawn());
+        if (!result.withdrawn().isEmpty()) {
+            context.workspace().resetStorageSelection();
+        }
         context.workspace().setCacheHasMore(result.matchingItemsRemain()
                 && (!classificationBatch || !result.withdrawn().isEmpty()));
         inFlight = false;
@@ -192,14 +196,6 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
         return matchingItemIds.isEmpty()
                 ? TaskModuleResult.succeeded("没有需要取出的物品")
                 : TaskModuleResult.succeeded(result.message());
-    }
-
-    private void applyWithdrawn(Map<String, Integer> withdrawn) {
-        context.workspace().recordCacheTransfer(target, withdrawn, true);
-        context.inventory().recordWithdrawn(context.workspace().inventoryAccount(), withdrawn);
-        if (!withdrawn.isEmpty()) {
-            context.workspace().resetStorageSelection();
-        }
     }
 
     private static Set<String> matchingItems(

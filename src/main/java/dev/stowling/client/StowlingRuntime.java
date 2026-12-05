@@ -120,10 +120,11 @@ public final class StowlingRuntime implements AutoCloseable {
                 moduleRuntime.inventory()::lockedSlots);
         var warehouse = new dev.stowling.client.automation.ChestTrackerInventorySource(
                 minecraft, scheduler, configs, storageSettings, categoryMarkerCache);
+        var warehouses = new dev.stowling.client.automation.MinecraftWarehouseManagement(
+                minecraft, warehouse, warehouse::getForMaterial, warehouse::getForDisplay);
         moduleRuntime.setStorageAutomation(
                 new dev.stowling.client.automation.MinecraftStorageAutomation(
-                        minecraft, storageSettings, containerScanner, warehouse,
-                        warehouse::getForMaterial, containers));
+                        minecraft, storageSettings, containerScanner, warehouses, containers));
         TaskRunManager taskRuns = new TaskRunManager(
                 navigationPort,
                 moduleRuntime,
@@ -140,7 +141,7 @@ public final class StowlingRuntime implements AutoCloseable {
                 taskRuns,
                 () -> inventory(inventories),
                 storageSettings,
-                warehouse::getForDisplay
+                warehouses::display
         ).withCategoryScanner(new dev.stowling.client.automation.MinecraftCategoryScan(
                 minecraft, scheduler)::read, versions);
 

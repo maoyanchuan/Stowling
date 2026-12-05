@@ -258,6 +258,9 @@ final class MinecraftContainerTransferPort
             if (!budget.accepts(key, clicks)) break;
             active.sourceSlot = candidate.slot();
             int moved = candidate.plan().moveCount();
+            if (active.keepOpen && moved > request.getOrDefault(key, 0)) {
+                active.remaining.merge(key, moved - request.getOrDefault(key, 0), Math::addExact);
+            }
             active.batch.record(key, moved, before);
             if (active.keepOpen || candidate.plan().usesQuickMove()) {
                 active.clicks.click(candidate.slot(), CURSOR_PRIMARY, ContainerInput.QUICK_MOVE);
@@ -528,6 +531,9 @@ final class MinecraftContainerTransferPort
                 return beginRollback("存入完成时仍有持有物");
             }
         }
+        if (menu != null && MinecraftContainerInteractions.ready(menu)) {
+            active.observedStock = java.util.Optional.of(MinecraftContainerInteractions.stockSnapshot(menu));
+        }
         if (active.keepOpen) retainedVisit = active.visit;
         else closeContainer();
         return end(ContainerTransferState.SUCCEEDED, message);
@@ -592,6 +598,10 @@ final class MinecraftContainerTransferPort
             active.unconfirmed = active.batch.unconfirmed(active.clicks.answered()
                     || active.rereadReady && active.batch.settled());
             if (!active.unconfirmed.isEmpty()) message += "；在途存入未确认 " + active.unconfirmed;
+        }
+        if (menu != null && MinecraftContainerInteractions.ready(menu) && active.unconfirmed.isEmpty()
+                && (active.batch == null || active.clicks.answered() || active.rereadReady && active.batch.settled())) {
+            active.observedStock = java.util.Optional.of(MinecraftContainerInteractions.stockSnapshot(menu));
         }
         active.applyConfirmed();
         closeContainer();
@@ -768,6 +778,7 @@ final class MinecraftContainerTransferPort
         private final ContainerTransferReceipt receipt = new ContainerTransferReceipt();
         private ContainerTransferReceipt.Batch receiptBatch;
         private Map<String, Integer> unconfirmed = Map.of();
+        private java.util.Optional<dev.stowling.automation.ContainerStockSnapshot> observedStock = java.util.Optional.empty();
         private final boolean avoidPickups;
         private final boolean keepOpen;
         private final boolean tightApproach;
@@ -797,7 +808,7 @@ final class MinecraftContainerTransferPort
         }
 
         ContainerTransferResult result(ContainerTransferState state, String message) {
-            return new ContainerTransferResult(state, message, remaining, receipt.confirmed(), unconfirmed);
+            return new ContainerTransferResult(state, message, remaining, receipt.confirmed(), unconfirmed, observedStock);
         }
 
         static ActiveDeposit ordinary(ContainerTarget target, Map<String, Integer> items,

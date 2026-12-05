@@ -12,11 +12,9 @@ import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleIds;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
-import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 public final class TaskFlowExecutor {
@@ -155,7 +153,7 @@ public final class TaskFlowExecutor {
         ActionState stopping = action;
         action = null;
         return result.state() == TaskModuleState.FAILED
-                ? failAt(stopping, result.message())
+                ? failAt(stopping, result)
                 : TaskModuleResult.succeeded("当前动作已确认，可安全停止");
     }
 
@@ -233,7 +231,7 @@ public final class TaskFlowExecutor {
         if (result.state() == TaskModuleState.FAILED) {
             ActionState failed = action;
             action = null;
-            return failAt(failed, result.message());
+            return failAt(failed, result);
         }
         if (result.state() == TaskModuleState.SKIPPED) {
             action = null;
@@ -469,9 +467,10 @@ public final class TaskFlowExecutor {
 
     private static TaskModuleResult failAt(
             ActionState failedAction,
-            String message
+            TaskModuleResult result
     ) {
-        return failAt(failedAction.frame.location(), message);
+        var failure = failAt(failedAction.frame.location(), result.message());
+        return new TaskModuleResult(failure.state(), failure.message(), result.unconfirmed());
     }
 
     private static TaskModuleResult failAt(Frame frame, String message) {

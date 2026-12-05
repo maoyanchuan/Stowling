@@ -92,9 +92,11 @@ final class MinecraftContainerInspectionPort implements ContainerInspectionPort 
             return ContainerInspectionResult.failed("容器界面没有可读取的槽位");
         }
         var itemIds = MinecraftContainerInteractions.itemIds(menu);
+        var counts = MinecraftContainerInteractions.serverCounts(menu, MinecraftContainerInteractions.slots(menu, false));
         active.closeMenu();
         active = null;
-        return ContainerInspectionResult.success("已读取容器", itemIds);
+        return new ContainerInspectionResult(dev.stowling.automation.ContainerTransferState.SUCCEEDED, itemIds,
+                "已读取容器", java.util.Optional.of(counts));
     }
 
     @Override

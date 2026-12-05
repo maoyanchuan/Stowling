@@ -95,6 +95,15 @@ public final class MinecraftContainerInteractions {
         return slots(menu, false).stream().map(i -> menu.getSlot(i).getItem().copy()).toList();
     }
 
+    static dev.stowling.automation.ContainerStockSnapshot stockSnapshot(AbstractContainerMenu menu) {
+        return CacheSnapshot.from(serverContents(menu));
+    }
+
+    static List<ItemStack> serverContents(AbstractContainerMenu menu) {
+        var stacks = SERVER.get(menu).slots();
+        return slots(menu, false).stream().map(i -> stacks.get(i).copy()).toList();
+    }
+
     static int serverCount(AbstractContainerMenu menu, List<Integer> indices, String key) {
         var stacks = SERVER.get(menu).slots();
         int count = 0;

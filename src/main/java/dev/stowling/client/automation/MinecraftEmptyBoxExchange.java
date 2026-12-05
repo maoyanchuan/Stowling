@@ -1,6 +1,8 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ContainerTransferResult;
+import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
@@ -23,7 +25,7 @@ final class MinecraftEmptyBoxExchange implements MinecraftContainerModule.Exchan
     private StorageTransferConfirmation acquired;
     private ContainerItemCounts stashBefore;
     private ContainerItemCounts boxBefore;
-    private final java.util.function.BiConsumer<Map<String, Integer>, Map<String, Integer>> onSettlement;
+    private final java.util.function.Consumer<MinecraftContainerModule.ExchangeSettlement> onSettlement;
     private boolean opened;
     private final ContainerTransferReceipt deposits = new ContainerTransferReceipt();
     private final ContainerTransferReceipt withdrawals = new ContainerTransferReceipt();
@@ -39,7 +41,7 @@ final class MinecraftEmptyBoxExchange implements MinecraftContainerModule.Exchan
 
     MinecraftEmptyBoxExchange(Minecraft minecraft, TaskExecutionContext context,
             ContainerTarget supply,
-            java.util.function.BiConsumer<Map<String, Integer>, Map<String, Integer>> onSettlement) {
+            java.util.function.Consumer<MinecraftContainerModule.ExchangeSettlement> onSettlement) {
         this.minecraft = minecraft;
         this.context = context;
         this.supply = supply;
@@ -80,6 +82,9 @@ final class MinecraftEmptyBoxExchange implements MinecraftContainerModule.Exchan
             if (reread) supplySnapshot = visit.menu();
         }
         var current = visit.menu();
+        if (stop && sent && (supplySnapshot != null || current == null)) {
+            return finish(false, "已停止空盒交换并结算在途操作");
+        }
         if (current == null && supplySnapshot == null) {
             if (sent && !reread) return reopenSupply();
             return finish(false, "空盒供应箱已关闭或被替换");
@@ -91,22 +96,20 @@ final class MinecraftEmptyBoxExchange implements MinecraftContainerModule.Exchan
         }
         if (!reread) return reopenSupply();
         String boxKey = MinecraftItemIdentity.key(box);
-        boolean confirmed = removed.matches(count(menu, true, stashedKey),
-                MinecraftInventoryPickups.count(minecraft, stashedKey) - stashBefore.pickups(),
-                true, () -> count(menu, false, stashedKey))
-                && acquired.matches(count(menu, true, boxKey),
+        var stashed = stashBefore.confirmedMovement(counts(menu, stashedKey), stashedCount, false);
+        var taken = boxBefore.confirmedWithdrawal(counts(menu, boxKey), 1);
+        if (stashed.isPresent() && taken.isPresent()
+                && (stashed.getAsInt() != stashedCount || taken.getAsInt() != 1)) {
+            return finish(false, "重开供应箱后确认交换未全部成交");
+        }
+        if (!removed.matchesServerContainer(true, count(menu, false, stashedKey))
+                || !acquired.matches(count(menu, true, boxKey),
                         MinecraftInventoryPickups.count(minecraft, boxKey) - boxBefore.pickups(),
-                        true, () -> count(menu, false, boxKey));
-        if (!confirmed && !removed.matchesServerContainer(true,
-                count(menu, false, stashedKey))) {
-            if (current == null) return finish(false, "供应箱已关闭，暂存物品尚未确认");
-            return TaskModuleResult.waiting("等待服务器确认空盒交换，暂存物品尚未记账");
+                        true, () -> count(menu, false, boxKey))) {
+            if (current == null) return finish(false, "供应箱已关闭，交换尚未确认");
+            return TaskModuleResult.waiting("等待服务器确认暂存物品与空盒交换");
         }
-        if (count(menu, true, boxKey) < acquired.expectedPlayer()) {
-            if (current == null) return finish(false, "供应箱已关闭，空盒尚未确认");
-            return TaskModuleResult.waiting("等待空潜影盒进入背包");
-        }
-        settle(stashedCount, 1);
+        settle(stashedCount, 1, true, true);
         return finish(true, "空盒交换已确认，装盒后取回暂存物品");
     }
 
@@ -169,31 +172,49 @@ final class MinecraftEmptyBoxExchange implements MinecraftContainerModule.Exchan
                 MinecraftInventoryPickups.count(minecraft, key));
     }
 
-    private void settle(int stashed, int taken) {
+    private void settle(int stashed, int taken, boolean depositKnown, boolean withdrawalKnown) {
+        String boxKey = MinecraftItemIdentity.key(box);
         var stored = depositBatch.settle(stashed == 0 ? Map.of() : Map.of(stashedKey, stashed));
-        var received = withdrawalBatch.settle(taken == 0 ? Map.of() : Map.of(MinecraftItemIdentity.key(box), taken));
-        onSettlement.accept(stored, received);
+        var received = withdrawalBatch.settle(taken == 0 ? Map.of() : Map.of(boxKey, taken));
+        onSettlement.accept(new MinecraftContainerModule.ExchangeSettlement(
+                side(stored, stashedKey, stashedCount - stashed, depositKnown),
+                side(received, boxKey, 1 - taken, withdrawalKnown)));
+    }
+
+    private static ContainerTransferResult side(Map<String, Integer> moved, String key, int left, boolean known) {
+        var remaining = left == 0 ? Map.<String, Integer>of() : Map.of(key, left);
+        return new ContainerTransferResult(known ? ContainerTransferState.SUCCEEDED : ContainerTransferState.FAILED,
+                known ? "已核对交换数量" : "交换数量仍待确认", remaining, moved, known ? Map.of() : remaining);
     }
 
     private TaskModuleResult finish(boolean success, String message) {
         terminal = success ? TaskModuleResult.succeeded(message) : TaskModuleResult.failed(message);
         if (!success && sent) {
             String boxKey = MinecraftItemIdentity.key(box);
-            int stashed = 0;
-            int taken = 0;
-            if (minecraft.player != null && clicks.hasResponse()
-                    && MinecraftContainerInteractions.serverCursorEmpty(clicks.menu)) {
-                stashed = stashBefore.confirmedMovement(counts(clicks.menu, stashedKey), stashedCount, false).orElse(0);
-                taken = boxBefore.confirmedWithdrawal(counts(clicks.menu, boxKey), 1).orElse(0);
+            var evidence = supplySnapshot != null ? supplySnapshot : clicks.menu;
+            boolean complete = supplySnapshot != null || clicks.answered();
+            var stash = java.util.OptionalInt.empty();
+            var take = java.util.OptionalInt.empty();
+            if (minecraft.player != null && (complete || clicks.hasResponse())
+                    && MinecraftContainerInteractions.serverCursorEmpty(evidence)) {
+                stash = stashBefore.confirmedMovement(counts(evidence, stashedKey), stashedCount, false);
+                take = boxBefore.confirmedWithdrawal(counts(evidence, boxKey), 1);
             }
-            settle(stashed, taken);
+            int stashed = stash.orElse(0);
+            int taken = take.orElse(0);
+            boolean stashKnown = stashed == stashedCount || complete && stash.isPresent();
+            boolean takeKnown = taken == 1 || complete && take.isPresent();
+            settle(stashed, taken, stashKnown, takeKnown);
             if (stashed == stashedCount && taken == 1) {
                 terminal = TaskModuleResult.succeeded("原供应箱回执已确认空盒交换");
             } else {
                 Map<String, Integer> unresolved = new java.util.LinkedHashMap<>();
-                if (stashed < stashedCount) unresolved.put(stashedKey, stashedCount - stashed);
-                if (taken == 0) unresolved.merge(boxKey, 1, Math::addExact);
-                terminal = TaskModuleResult.unconfirmed(message, unresolved);
+                if (!stashKnown) unresolved.put(stashedKey, stashedCount - stashed);
+                if (!takeKnown) unresolved.merge(boxKey, 1, Math::addExact);
+                if (!unresolved.isEmpty()) {
+                    terminal = TaskModuleResult.unconfirmed(message, unresolved);
+                }
+                else if (stashed > 0 || taken > 0) terminal = TaskModuleResult.failed(message + "；交换仅部分成交");
             }
         }
         visit.cancelNavigation();

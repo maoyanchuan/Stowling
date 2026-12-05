@@ -2,12 +2,10 @@ package dev.stowling.v2.runtime.modules;
 
 import dev.stowling.automation.ContainerScanResult;
 import dev.stowling.automation.ContainerTarget;
-import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -24,7 +22,6 @@ public final class CacheLocations {
         List<ResourceReference> locations = ref.type() == ResourceType.WAREHOUSE
                 ? warehouse.members().stream().map(ResourceReference::parse).toList()
                 : List.of(ref);
-        var seen = new HashSet<BlockPosition>();
         var containers = new ArrayList<ContainerTarget>();
         for (var location : locations) {
             var region = bounds(context, location);
@@ -34,17 +31,13 @@ public final class CacheLocations {
             if (!result.succeeded()) {
                 return ContainerScanResult.failure(region.name() + "：" + result.message());
             }
-            for (var container : result.containers()) {
-                boolean distinct = container.entrances().stream().noneMatch(seen::contains);
-                seen.addAll(container.entrances());
-                if (distinct) containers.add(container);
-            }
+            containers.addAll(result.containers());
         }
         if (ref.type() != ResourceType.REGION && containers.isEmpty()) {
             String name = warehouse == null ? "所选点位" : warehouse.name();
             return ContainerScanResult.failure(name + "在当前维度没有可用容器");
         }
-        return ContainerScanResult.success(containers);
+        return ContainerScanResult.success(ContainerTarget.distinct(containers));
     }
 
     private static RegionDefinition bounds(TaskExecutionContext context, ResourceReference ref) {

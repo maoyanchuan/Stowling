@@ -33,6 +33,10 @@ public interface StorageAutomationPort {
 
     TaskModuleExecutor cleanup(TaskExecutionContext context);
 
+    default WarehouseStock warehouse(TaskRunWorkspace workspace) {
+        return workspace.warehouse();
+    }
+
     default TaskModuleExecutor settleEmptyBoxes(TaskExecutionContext context) {
         throw new IllegalStateException("当前环境不支持空盒仓库归还");
     }
@@ -94,6 +98,10 @@ public interface StorageAutomationPort {
             ResourceReference cache, ResourceReference destination, boolean mixedBoxes) {
         if (!mixedBoxes) throw new IllegalStateException("当前环境不支持机器人仓库纯盒储存");
         return robotWarehouseForCache(context, cache, destination);
+    }
+
+    default boolean hasCacheInspection(TaskExecutionContext context, ContainerTarget target) {
+        return context.workspace().cacheContents(target).isPresent();
     }
 
     default TaskModuleExecutor scanCacheContents(TaskExecutionContext context,

@@ -78,7 +78,7 @@ final class SelectStorageTargetModule implements TaskModuleExecutor {
         if (result.state() == TaskModuleState.FAILED
                 && context.workspace().classificationTask()
                 && preparedTarget != null
-                && preparation.safeToStop()
+                && result.unconfirmed().isEmpty() && preparation.safeToStop()
                 && !context.storageAutomation().hasTemporaryResources(
                         context.workspace().inventoryAccount().ownerId())) {
             context.workspace().recordAnomaly(preparedTarget.position(), "存前准备",

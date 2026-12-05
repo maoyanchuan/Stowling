@@ -7,14 +7,21 @@ public record FoodConsumptionResult(
         ContainerTransferState state,
         String message,
         Map<String, Integer> items,
-        java.util.Set<Integer> acquiredSlots
+        java.util.Set<Integer> acquiredSlots,
+        Map<String, Integer> unconfirmed
 ) {
     public FoodConsumptionResult(ContainerTransferState state, String message,
             Map<String, Integer> items) {
         this(state, message, items, java.util.Set.of());
     }
 
+    public FoodConsumptionResult(ContainerTransferState state, String message, Map<String, Integer> items,
+            java.util.Set<Integer> acquiredSlots) {
+        this(state, message, items, acquiredSlots, Map.of());
+    }
+
     public FoodConsumptionResult {
+        unconfirmed = Map.copyOf(unconfirmed);
         acquiredSlots = java.util.Set.copyOf(acquiredSlots);
         if (acquiredSlots.stream().anyMatch(index -> index < 0 || index >= 36)) {
             throw new IllegalArgumentException("食物落点必须为主背包或快捷栏索引");

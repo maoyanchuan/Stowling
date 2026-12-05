@@ -8,11 +8,17 @@ public record ContainerWithdrawalResult(
         String message,
         Map<String, Integer> withdrawn,
         boolean matchingItemsRemain,
-        Map<String, Integer> unconfirmed
+        Map<String, Integer> unconfirmed,
+        java.util.Optional<ContainerStockSnapshot> observedStock
 ) {
     public ContainerWithdrawalResult(ContainerTransferState state, String message,
             Map<String, Integer> withdrawn, boolean matchingItemsRemain) {
         this(state, message, withdrawn, matchingItemsRemain, Map.of());
+    }
+
+    public ContainerWithdrawalResult(ContainerTransferState state, String message,
+            Map<String, Integer> withdrawn, boolean matchingItemsRemain, Map<String, Integer> unconfirmed) {
+        this(state, message, withdrawn, matchingItemsRemain, unconfirmed, java.util.Optional.empty());
     }
 
     public ContainerWithdrawalResult {

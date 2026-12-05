@@ -17,12 +17,16 @@ import net.minecraft.world.item.ItemStack;
 
 /** Entry point for world container requests. Each operation owns its visit and confirmations. */
 public final class MinecraftContainerModule {
-    interface StorageRequest extends TaskModuleExecutor {
+    interface StorageRequest extends dev.stowling.v2.runtime.modules.WarehouseDepositRange.Visit {
         ContainerTarget target();
         List<ItemStack> contents();
+        boolean hasFinalObservation();
         Map<String, Integer> transferred();
         Map<String, Integer> remaining();
     }
+
+    record ExchangeSettlement(dev.stowling.automation.ContainerTransferResult deposit,
+            dev.stowling.automation.ContainerTransferResult withdrawal) {}
 
     interface ExchangeRequest extends TaskModuleExecutor {
         ItemStack box();
@@ -56,18 +60,18 @@ public final class MinecraftContainerModule {
 
     @FunctionalInterface
     interface StorageConfirmation {
-        void accept(ContainerTarget target, boolean withdraw, Map<String, Integer> items);
+        void accept(boolean withdraw, Map<String, Integer> cumulative);
     }
 
-    Storage storage(TaskExecutionContext context, StorageConfirmation confirmed) {
+    Storage storage(TaskExecutionContext context, Function<ContainerTarget, StorageConfirmation> confirmed) {
         return new Storage(context, confirmed);
     }
 
     final class Storage {
         private final TaskExecutionContext context;
-        private final StorageConfirmation confirmed;
+        private final Function<ContainerTarget, StorageConfirmation> confirmed;
 
-        private Storage(TaskExecutionContext context, StorageConfirmation confirmed) {
+        private Storage(TaskExecutionContext context, Function<ContainerTarget, StorageConfirmation> confirmed) {
             this.context = context;
             this.confirmed = confirmed;
         }
@@ -104,7 +108,7 @@ public final class MinecraftContainerModule {
         }
 
         ExchangeRequest exchangeEmptyBox(ContainerTarget supply,
-                java.util.function.BiConsumer<Map<String, Integer>, Map<String, Integer>> onSettlement) {
+                java.util.function.Consumer<ExchangeSettlement> onSettlement) {
             return new MinecraftEmptyBoxExchange(minecraft, context, supply, onSettlement);
         }
 
@@ -112,7 +116,7 @@ public final class MinecraftContainerModule {
                 Operation operation, Function<List<ItemStack>, Map<String, Integer>> plan,
                 Runnable warehouseConfirmation, MinecraftStorageSession session) {
             return new MinecraftStorageAccess(minecraft, context, target, items, operation,
-                    plan, confirmed, warehouseConfirmation, session);
+                    plan, confirmed.apply(target), warehouseConfirmation, session);
         }
     }
 }

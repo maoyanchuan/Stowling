@@ -441,6 +441,7 @@ public final class TaskRunManager {
             throw new IllegalStateException("当前运行没有可重试的收尾流程");
         }
         active.interruptionFailed = false;
+        active.unconfirmedStorage = Map.of();
         active.stopRequested = true;
         active.interruptionRunning = false;
         active.interruptionRecovery = true;
@@ -720,6 +721,7 @@ public final class TaskRunManager {
                 );
                 case SKIPPED -> startTermination(TaskRunState.SKIPPED, result.message());
                 case FAILED -> {
+                    active.unconfirmedStorage = result.unconfirmed();
                     if (active.prepared.interruptionTask == null && !requiresGlobalCleanup()) {
                         finishRun(
                                 TaskRunState.FAILED,
@@ -853,6 +855,7 @@ public final class TaskRunManager {
                 }
                 if (result.state() == TaskModuleState.FAILED) {
                     active.stopWarning = result.message();
+                    active.unconfirmedStorage = result.unconfirmed();
                 }
             } catch (RuntimeException exception) {
                 active.stopWarning = "停止当前动作失败: "
@@ -894,6 +897,10 @@ public final class TaskRunManager {
     }
 
     private void beginInterruption() {
+        if (!active.unconfirmedStorage.isEmpty()) {
+            markInterruptionFailed("仍有未确认的存取数量 " + active.unconfirmedStorage + "，请核对后再办理收尾", false);
+            return;
+        }
         if (active.workspace.retainsPickupCargoOnFailure()
                 && !registry.storageAutomation().hasTemporaryResources(
                         active.workspace.inventoryAccount().ownerId())) {
@@ -1906,6 +1913,7 @@ public final class TaskRunManager {
         private boolean retryAfterRecovery;
         private boolean stopFailurePending;
         private boolean interruptionFailed;
+        private Map<String, Integer> unconfirmedStorage = Map.of();
         private String interruptionFailureMessage = "";
         private boolean navigationStopRequested;
         private boolean navigationStopConfirmed;

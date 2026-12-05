@@ -2,7 +2,6 @@ package dev.stowling.automation;
 
 import dev.stowling.domain.BlockPosition;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -83,14 +82,6 @@ public final class EmptyBoxSupplyPlan {
         }
         candidates.addAll(caches);
         facilities.forEach(position -> candidates.add(new ContainerTarget(position, "container")));
-        Set<BlockPosition> seen = new LinkedHashSet<>();
-        List<ContainerTarget> result = new ArrayList<>();
-        for (ContainerTarget target : candidates) {
-            if (target.entrances().stream().noneMatch(seen::contains)) {
-                result.add(target);
-                seen.addAll(target.entrances());
-            }
-        }
-        return List.copyOf(result);
+        return ContainerTarget.distinct(candidates);
     }
 }

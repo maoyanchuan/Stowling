@@ -38,10 +38,19 @@ public final class MinecraftContainerRegionScanner
             "minecraft:shulker_box",
             "minecraft:hopper"
     );
-    private static final Comparator<BlockPosition> POSITION_ORDER =
-            Comparator.comparingInt(BlockPosition::x)
-                    .thenComparingInt(BlockPosition::y)
-                    .thenComparingInt(BlockPosition::z);
+    static BlockPosition physicalPosition(ClientLevel level, ContainerTarget target) {
+        if (target.partner() != null) return target.physicalPosition();
+        var point = target.position();
+        var pos = new BlockPos(point.x(), point.y(), point.z());
+        if (level.isLoaded(pos)) {
+            var state = level.getBlockState(pos);
+            if (state.getBlock() instanceof ChestBlock && state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
+                var partner = blockPosition(ChestBlock.getConnectedBlockPos(pos, state));
+                if (ContainerTarget.POSITION_ORDER.compare(partner, point) < 0) return partner;
+            }
+        }
+        return point;
+    }
 
     private final Minecraft minecraft;
     private final ClientActionScheduler scheduler;
@@ -193,7 +202,7 @@ public final class MinecraftContainerRegionScanner
                 result.add(container);
                 continue;
             }
-            BlockPosition representative = POSITION_ORDER.compare(
+            BlockPosition representative = ContainerTarget.POSITION_ORDER.compare(
                     container.position(),
                     partnerPosition
             ) <= 0 ? container.position() : partnerPosition;

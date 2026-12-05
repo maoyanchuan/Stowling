@@ -20,7 +20,6 @@ import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import java.time.Instant;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
@@ -363,6 +362,7 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
             selected = null;
             return TaskModuleResult.running("开箱失败，继续刷新");
         }
+        if (needsInventory) result.observedStock().ifPresent(items -> context.workspace().warehouse().observe(selected, items));
         lastItems = result.itemIds();
         if (markerOnlyTarget) {
             markerPositions.addAll(selected.entrances());

@@ -141,12 +141,15 @@ public final class TaskFlowNormalizer {
         for (TaskDefinition task : config.tasks()) {
             originalTasks.put(task.id(), task);
         }
+        Set<UUID> generatedCleanups = new HashSet<>();
+        config.autoClassifyTasks().forEach(owner -> generatedCleanups.add(owner.interruptionTaskId()));
+        config.tasks().forEach(owner -> generatedCleanups.add(generatedInterruptionId(owner.id())));
         List<TaskDefinition> baseTasks = config.tasks().stream()
                 .map(task -> independentClassifications.containsKey(task.id())
                         ? rebuildAutoClassification(task, independentClassifications.get(task.id()),
                                 "classification-mainline") : task)
                 .map(task -> normalizeTask(task, autoCollections.containsKey(task.id())
-                        || autoClassifications.containsKey(task.id())))
+                        || autoClassifications.containsKey(task.id()), generatedCleanups.contains(task.id())))
                 .map(task -> upgradeAutoCollection(task, autoCollections.get(task.id())))
                 .map(task -> inheritLayoutRecognition(task, autoClassifications.get(task.id())))
                 .map(task -> upgradeAutoClassification(task, autoClassifications.get(task.id())))
@@ -459,8 +462,11 @@ public final class TaskFlowNormalizer {
                 task.cleanupPolicy(), task.autoEatOptions());
     }
 
-    private static TaskDefinition normalizeTask(TaskDefinition task, boolean autoClassify) {
+    private static TaskDefinition normalizeTask(TaskDefinition task, boolean autoClassify, boolean generatedCleanup) {
         List<TaskStep> steps = normalizeSteps(task.steps(), autoClassify);
+        if (autoClassify || generatedCleanup || task.autoEatOptions() != null) {
+            steps = removeGeneratedVisitMoves(steps, autoClassify || generatedCleanup);
+        }
         if (autoClassify) {
             steps = upgradeMarkerRefresh(steps);
         }
@@ -478,6 +484,34 @@ public final class TaskFlowNormalizer {
                 task.cleanupPolicy(),
                 task.autoEatOptions()
         );
+    }
+
+    /** Only auto-owned flows have identifiable generated movement; custom actions keep their IDs and order. */
+    private static List<TaskStep> removeGeneratedVisitMoves(List<TaskStep> steps, boolean classification) {
+        List<TaskStep> result = new ArrayList<>();
+        for (int index = 0; index < steps.size(); index++) {
+            TaskStep step = steps.get(index);
+            if (ConfigValidator.MOVE_TO_COORDINATE.equals(step.moduleId()) && index + 1 < steps.size()) {
+                TaskStep visit = steps.get(index + 1);
+                String target = step.parameters().get(ConfigValidator.TARGET_REF);
+                if (target == null) {
+                    result.add(step);
+                    continue;
+                }
+                boolean generated = classification
+                        ? Set.of("output:container", "output:storage", "output:marker").contains(target)
+                            && Set.of(ConfigValidator.READ_CONTAINER, ConfigValidator.WITHDRAW_ITEMS,
+                                    ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS).contains(visit.moduleId())
+                        : ConfigValidator.WITHDRAW_FOOD.equals(visit.moduleId())
+                            && "true".equals(step.parameters().get(ConfigValidator.INTERACT_WITH_TARGET));
+                if (generated && target.equals(visit.parameters().get(ConfigValidator.TARGET_REF))) continue;
+            }
+            result.add(step.kind() == TaskStepKind.ACTION ? step
+                    : new TaskStep(step.id(), step.kind(), step.moduleId(), step.parameters(),
+                            removeGeneratedVisitMoves(step.steps(), classification),
+                            removeGeneratedVisitMoves(step.otherwise(), classification)));
+        }
+        return List.copyOf(result);
     }
 
     private static List<TaskStep> upgradeMarkerRefresh(List<TaskStep> steps) {
@@ -509,11 +543,8 @@ public final class TaskFlowNormalizer {
                 && TaskCondition.HAS_MARKER_CONTAINERS.name().equals(
                         loop.parameters().get(TaskFlowTemplates.CONDITION))
                 && loop.steps().stream().map(TaskStep::moduleId).toList().equals(List.of(
-                        ConfigValidator.SELECT_MARKER_CONTAINER, ConfigValidator.MOVE_TO_COORDINATE,
-                        ConfigValidator.READ_CONTAINER))
+                        ConfigValidator.SELECT_MARKER_CONTAINER, ConfigValidator.READ_CONTAINER))
                 && "output:marker".equals(loop.steps().get(1).parameters()
-                        .get(ConfigValidator.TARGET_REF))
-                && "output:marker".equals(loop.steps().get(2).parameters()
                         .get(ConfigValidator.TARGET_REF));
     }
 
@@ -551,9 +582,6 @@ public final class TaskFlowNormalizer {
         if (autoClassify && overflow) {
             parameters = new LinkedHashMap<>(parameters);
             parameters.remove(ConfigValidator.TARGET_REF);
-        }
-        if (autoClassify && isGeneratedCollectedDepositLoop(step, nested)) {
-            nested = List.of(nested.getFirst(), nested.getLast());
         }
         if (step.kind() != TaskStepKind.ACTION) {
             return List.of(new TaskStep(
@@ -651,22 +679,6 @@ public final class TaskFlowNormalizer {
                 ),
                 step.id()
         );
-    }
-
-    private static boolean isGeneratedCollectedDepositLoop(TaskStep step, List<TaskStep> body) {
-        if (step.kind() != TaskStepKind.REPEAT || !TaskCondition.HAS_CONTAINERS.name()
-                .equals(step.parameters().get(TaskFlowTemplates.CONDITION))
-                || !body.stream().map(TaskStep::moduleId).toList().equals(List.of(
-                        ConfigValidator.SELECT_CONTAINER, ConfigValidator.MOVE_TO_COORDINATE,
-                        ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS))) {
-            return false;
-        }
-        String container = ResourceReference.output("container").encode();
-        var deposit = body.getLast().parameters();
-        return container.equals(body.get(1).parameters().get(ConfigValidator.TARGET_REF))
-                && container.equals(deposit.get(ConfigValidator.TARGET_REF))
-                && "collected".equals(deposit.get(ConfigValidator.ITEM_SOURCE))
-                && "true".equals(deposit.get(ConfigValidator.RETRY_ON_FAILURE));
     }
 
     private static List<TaskStep> normalizeDeposit(

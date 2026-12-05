@@ -34,7 +34,7 @@ def test_deposit_to_region_steps_reuse_basic_actions() -> None:
     assert 'repeatStep("HAS_CONTAINERS", [' in steps
     assert 'actionStep("SELECT_CONTAINER", {' in steps
     assert 'resetCacheHasMore: "true"' in steps
-    assert 'actionStep("MOVE_TO_COORDINATE", { targetRef })' in steps
+    assert 'actionStep("MOVE_TO_COORDINATE"' not in steps
     assert 'actionStep("DEPOSIT_ITEMS_TO_CONTAINERS", {' in steps
     assert 'const targetRef = "output:container";' in steps
     assert 'actionStep("ASSERT_NO_MANAGED_ITEMS", { itemSource })' in steps

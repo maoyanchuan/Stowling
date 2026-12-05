@@ -1,5 +1,6 @@
 package dev.stowling.client.automation;
 
+import dev.stowling.automation.MovementRequest;
 import dev.stowling.automation.ContainerApproach;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.NavigationPort;
@@ -12,7 +13,6 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -32,8 +32,7 @@ final class MinecraftContainerVisit {
     private final boolean avoidPickups;
     private MinecraftVisitMenu menus;
     private ContainerApproach approach;
-    private boolean directAttempted;
-    private Instant directDeadline;
+    private Instant foodOpenDeadline;
     private BlockPosition openRequested;
     private int openTicks;
     private int visitTicks;
@@ -78,27 +77,13 @@ final class MinecraftContainerVisit {
         this.tightApproach = tightApproach;
         this.allowFullInventoryOpenFallback = allowFullInventoryOpenFallback;
         entrances = new ArrayList<>(target.entrances());
-        approach = new ContainerApproach(this.navigation, target.standingArea(), entrances,
+        approach = MovementRequest.toInteraction(this.navigation, entrances, target.standingArea(),
                 avoidPickups, reusePosition, target.classificationStanding(), tightApproach);
     }
 
-    /** The food task owns navigation and intentionally uses the already selected hand. */
-    static MinecraftContainerVisit inPlace(Minecraft minecraft, ContainerTarget target) {
-        return new MinecraftContainerVisit(minecraft, target);
-    }
-
-    private MinecraftContainerVisit(Minecraft minecraft, ContainerTarget target) {
-        this.minecraft = minecraft;
-        this.target = target;
-        navigation = null;
-        entrances = List.of(target.position());
-        avoidPickups = false;
-        hand = null;
-        restoreHandOnOpen = false;
-        reusePosition = false;
-        tightApproach = false;
-        allowFullInventoryOpenFallback = false;
-        directDeadline = Instant.now().plusSeconds(5);
+    /** Food uses the current hand and keeps its original five-second menu deadline after click. */
+    static MinecraftContainerVisit food(Minecraft minecraft, NavigationPort navigation, ContainerTarget target) {
+        return new MinecraftContainerVisit(minecraft, navigation, target, true, null, false, false, false, false);
     }
 
     AbstractContainerMenu menu() {
@@ -123,23 +108,8 @@ final class MinecraftContainerVisit {
         if (menu != null) minecraft.player.closeContainer();
     }
 
-    TaskModuleResult openInPlace(boolean screenOpen, BooleanSupplier canOpen, Runnable send) {
-        if (!directAttempted) {
-            if (screenOpen) {
-                return TaskModuleResult.failed("请先关闭当前界面");
-            }
-            directAttempted = true;
-            directDeadline = Instant.now().plusSeconds(5);
-            if (canOpen.getAsBoolean()) {
-                openRequested = target.position();
-                send.run();
-            }
-        }
-        return TaskModuleResult.waiting("等待食物箱界面");
-    }
-
     TaskModuleResult tick() {
-        if (directDeadline != null && Instant.now().isAfter(directDeadline)) {
+        if (foodOpenDeadline != null && Instant.now().isAfter(foodOpenDeadline)) {
             return TaskModuleResult.failed("打开食物箱超时");
         }
         if (requestedOpen()) {
@@ -148,13 +118,6 @@ final class MinecraftContainerVisit {
                 return TaskModuleResult.succeeded("已打开容器 " + target.position());
             }
             if (menus.ended()) return TaskModuleResult.failed("容器菜单已关闭或被替换");
-        }
-        if (directDeadline != null) {
-            var point = target.position();
-            return openInPlace(minecraft.gui.screen() instanceof AbstractContainerScreen<?>,
-                    () -> minecraft.player != null && minecraft.gameMode != null
-                            && ContainerStandingAccess.canOpen(minecraft.player, target),
-                    () -> useItemOn(new BlockPos(point.x(), point.y(), point.z())));
         }
         if (minecraft.player == null || minecraft.gameMode == null || minecraft.level == null
                 || ++visitTicks > VISIT_TIMEOUT_TICKS) {
@@ -168,11 +131,11 @@ final class MinecraftContainerVisit {
             }
             entrances.remove(openRequested);
             if (entrances.isEmpty()) {
-                hand.restore();
+                cancelNavigation();
                 return TaskModuleResult.failed("已到操作位置，但容器未打开 " + target.position());
             }
             openTicks = 0;
-            approach = new ContainerApproach(navigation, target.standingArea(), entrances,
+            approach = MovementRequest.toInteraction(navigation, entrances, target.standingArea(),
                     avoidPickups, reusePosition, target.classificationStanding(), tightApproach);
             openRequested = null;
         }
@@ -187,7 +150,7 @@ final class MinecraftContainerVisit {
         }
         NavigationStatus status = approach.tick();
         if (status == NavigationStatus.FAILED) {
-            return TaskModuleResult.failed("无法到达容器操作位置 " + target.position());
+            return TaskModuleResult.unreachable(target.position());
         }
         if (status == NavigationStatus.NAVIGATING) {
             return TaskModuleResult.waiting("正在前往容器 " + target.position());
@@ -195,7 +158,7 @@ final class MinecraftContainerVisit {
         BlockPosition reached = approach.reached();
         BlockPos position = new BlockPos(reached.x(), reached.y(), reached.z());
         if (!minecraft.player.isWithinBlockInteractionRange(position, 0.0D)) {
-            hand.restore();
+            cancelNavigation();
             return TaskModuleResult.failed("最终站位够不到容器 " + reached);
         }
         return openWhenPrepared(reached, minecraft.player::isSecondaryUseActive,
@@ -206,6 +169,12 @@ final class MinecraftContainerVisit {
 
     TaskModuleResult openWhenPrepared(BlockPosition reached, BooleanSupplier sneaking,
             Supplier<String> blockType, Runnable useItemOn) {
+        if (hand == null) {
+            openRequested = reached;
+            foodOpenDeadline = Instant.now().plusSeconds(5);
+            useItemOn.run();
+            return TaskModuleResult.waiting("等待食物箱界面");
+        }
         MinecraftContainerOpenHand.Preparation preparation;
         try {
             preparation = hand.prepare(allowFullInventoryOpenFallback);

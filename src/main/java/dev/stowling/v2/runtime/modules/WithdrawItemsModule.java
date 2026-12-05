@@ -4,8 +4,6 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.ContainerWithdrawalResult;
 import dev.stowling.automation.ItemIdentity;
-import dev.stowling.domain.BlockPosition;
-import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
 import dev.stowling.v2.model.StorageMode;
@@ -142,6 +140,10 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
         if (!inFlight) {
             return TaskModuleResult.succeeded("取出操作已完成");
         }
+        if (stopRequested && context.containerWithdrawals().cancelApproach()) {
+            inFlight = false;
+            return TaskModuleResult.succeeded("已在开箱前停止");
+        }
         return handle(visit.pollWithdrawal());
     }
 
@@ -231,16 +233,7 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
             );
         }
         if (reference.type() == ResourceType.COORDINATE) {
-            CoordinatePoint coordinate = ResourceReferenceSupport.coordinate(
-                    context,
-                    reference
-            );
-            BlockPosition position = new BlockPosition(
-                    coordinate.x(),
-                    coordinate.y(),
-                    coordinate.z()
-            );
-            return new ContainerTarget(position, "container");
+            return ResourceReferenceSupport.coordinateContainer(context, reference, "container");
         }
         throw new IllegalArgumentException(
                 "WITHDRAW_ITEMS target must be a container output"

@@ -12,6 +12,30 @@ class ContainerRecoveryPathPlanTest {
     private static final BlockPosition SITE = new BlockPosition(9, -44, 34);
 
     @Test
+    void trackingRejectsBlockedFeetAndHonorsTheRetryDelayOnTheSameDrop() {
+        var goals = new java.util.ArrayList<BlockPosition>();
+        var nav = new NavigationPort() {
+            public NavigationStatus start(BlockPosition target) { throw new AssertionError(); }
+            public NavigationStatus startWithinRadius(BlockPosition target, int radius) {
+                assertEquals(0, radius);
+                goals.add(target);
+                return NavigationStatus.NAVIGATING;
+            }
+            public NavigationStatus status(BlockPosition target) { return NavigationStatus.FAILED; }
+            public void cancel() {}
+        };
+        var route = new CoordinateStandRoute(nav);
+        var alternate = SITE.offset(1, 0, 0);
+        var supported = List.of(SITE, alternate);
+        for (int tick = 0; tick <= 20; tick++) {
+            route.trackRecovery(SITE, SITE, SITE, supported::contains, -64, 320, tick);
+        }
+        assertEquals(List.of(SITE), goals);
+        route.trackRecovery(SITE, SITE, SITE, supported::contains, -64, 320, 21);
+        assertEquals(List.of(SITE, alternate), goals);
+    }
+
+    @Test
     void fallingDropNeverTurnsIntoAVoidDestination() {
         for (int y = -65; y >= -129; y--) {
             BlockPosition drop = new BlockPosition(9, y, 30);

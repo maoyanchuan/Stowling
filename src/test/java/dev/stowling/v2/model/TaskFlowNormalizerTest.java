@@ -76,9 +76,26 @@ class TaskFlowNormalizerTest {
         assertEquals(TaskStepKind.IF, normalized.steps().getFirst().kind());
         assertEquals(
                 "coordinate:" + coordinate,
-                normalized.steps().getFirst().steps().getFirst()
+                normalized.steps().getFirst().steps().getFirst().steps().getFirst()
                         .parameters().get(ConfigValidator.TARGET_REF)
         );
+    }
+
+    @Test
+    void savedFoodVisitsMigrateOnlyForAnOwnedMeal() {
+        UUID chest = UUID.randomUUID();
+        String target = "coordinate:" + chest;
+        TaskStep move = TaskStep.action(UUID.randomUUID(), ConfigValidator.MOVE_TO_COORDINATE,
+                Map.of(ConfigValidator.TARGET_REF, target, ConfigValidator.INTERACT_WITH_TARGET, "true"));
+        TaskStep food = TaskStep.action(UUID.randomUUID(), ConfigValidator.WITHDRAW_FOOD,
+                Map.of(ConfigValidator.TARGET_REF, target, ConfigValidator.FOOD_ITEM_ID, "minecraft:bread"));
+        TaskDefinition custom = task(move, food);
+        assertEquals(custom.steps(), TaskFlowNormalizer.normalize(config(custom)).tasks().getFirst().steps());
+        var meal = new TaskDefinition(custom.id(), custom.name(), custom.priority(), false, custom.steps(),
+                custom.interruptionMode(), null, false, false, null, null, new AutoEatOptions(true, chest, 64, true));
+        AppConfig migrated = TaskFlowNormalizer.normalize(config(meal));
+        assertEquals(List.of(food), migrated.tasks().getFirst().steps());
+        assertEquals(migrated, TaskFlowNormalizer.normalize(migrated));
     }
 
     @Test
@@ -107,7 +124,7 @@ class TaskFlowNormalizerTest {
     }
 
     @Test
-    void expandsLegacyDepositIntoSelectMoveDepositLoop() {
+    void expandsLegacyDepositIntoSingleVisitLoop() {
         UUID region = UUID.randomUUID();
         TaskDefinition task = task(new TaskStep(
                 UUID.randomUUID(),
@@ -134,11 +151,11 @@ class TaskFlowNormalizerTest {
                 steps.get(2).moduleId());
         List<TaskStep> loop = steps.get(1).steps();
         assertEquals(ConfigValidator.SELECT_CONTAINER, loop.get(0).moduleId());
-        assertEquals(ConfigValidator.MOVE_TO_COORDINATE, loop.get(1).moduleId());
+        assertEquals(2, loop.size());
         assertEquals(ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
-                loop.get(2).moduleId());
+                loop.getLast().moduleId());
         assertEquals("collected",
-                loop.get(2).parameters().get(ConfigValidator.ITEM_SOURCE));
+                loop.getLast().parameters().get(ConfigValidator.ITEM_SOURCE));
     }
 
     @Test

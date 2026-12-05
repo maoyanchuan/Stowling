@@ -175,6 +175,13 @@ final class MinecraftContainerWithdrawalPort
     }
 
     @Override
+    public boolean cancelApproach() {
+        if (active.phase != Phase.OPENING || active.visit.requestedOpen()) return false;
+        cancelWithdrawal();
+        return true;
+    }
+
+    @Override
     public void cancelWithdrawal() {
         if (!scheduler.isClientThread()) {
             scheduler.execute(this::cancelWithdrawal);

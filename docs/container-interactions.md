@@ -29,7 +29,7 @@
 
 模块测试覆盖本次改动涉及的真实交互结果，例如容量不足时部分成交，或中断时保留此前已确认的数量。任务侧验证它提交的请求，以及它如何使用结果继续、换箱或停止。评审时沿实际调用路径核对菜单归属、点击发出位置、成交量确认以及关闭和中断处理，确保这些职责都落在模块内。
 
-运行时通过 `MinecraftContainerModule` 提交读、存、取、交换和原地取食请求。模块内部的 `MinecraftContainerVisit` 管理打开或复用的菜单，`MinecraftContainerInteractions` 提供槽位、点击和服务端快照，具体操作保留各自的选槽与确认条件。每个请求用 `ContainerTransferReceipt` 汇总已确认的批次，向调用方交付精确物品数量；业务按结果维护任务归属与进度。各入口及重开、停止时的处理见[游戏内容器访问记录](task-flows/container-menu-access.md)。
+运行时通过 `MinecraftContainerModule` 提交读、存、取、交换和食物补给请求。模块内部的 `MinecraftContainerVisit` 管理打开或复用的菜单，`MinecraftContainerInteractions` 提供槽位、点击和服务端快照，具体操作保留各自的选槽与确认条件。每个请求用 `ContainerTransferReceipt` 汇总已确认的批次，向调用方交付精确物品数量；业务按结果维护任务归属与进度。各入口及重开、停止时的处理见[游戏内容器访问记录](task-flows/container-menu-access.md)。
 
 ## 现有底层实现约定
 

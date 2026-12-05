@@ -407,13 +407,6 @@ public final class TaskInteractionCompiler {
                 ConfigValidator.SELECT_MARKER_CONTAINER,
                 Map.of()
         );
-        TaskStep move = action(
-                ConfigValidator.MOVE_TO_COORDINATE,
-                Map.of(
-                        ConfigValidator.TARGET_REF,
-                        ResourceReference.output("marker").encode()
-                )
-        );
         TaskStep read = action(
                 ConfigValidator.READ_CONTAINER,
                 Map.of(
@@ -424,7 +417,7 @@ public final class TaskInteractionCompiler {
         TaskStep repeat = TaskStep.repeat(
                 UUID.randomUUID(),
                 condition(TaskCondition.HAS_MARKER_CONTAINERS),
-                List.of(select, move, read)
+                List.of(select, read)
         );
         TaskStep save = action(
                 ConfigValidator.SAVE_CATEGORY_MARKER_CACHE,
@@ -441,10 +434,6 @@ public final class TaskInteractionCompiler {
         String target = required(step.parameters(), ConfigValidator.TARGET_REF);
         return List.of(
                 action(
-                        ConfigValidator.MOVE_TO_COORDINATE,
-                        Map.of(ConfigValidator.TARGET_REF, target)
-                ),
-                action(
                         ConfigValidator.READ_CONTAINER,
                         Map.of(ConfigValidator.TARGET_REF, target)
                 )
@@ -454,10 +443,6 @@ public final class TaskInteractionCompiler {
     private static List<TaskStep> withdraw(TaskStep step) {
         String target = required(step.parameters(), ConfigValidator.TARGET_REF);
         return List.of(
-                action(
-                        ConfigValidator.MOVE_TO_COORDINATE,
-                        Map.of(ConfigValidator.TARGET_REF, target)
-                ),
                 action(
                         ConfigValidator.WITHDRAW_ITEMS,
                         Map.of(
@@ -495,10 +480,6 @@ public final class TaskInteractionCompiler {
             String source
     ) {
         return List.of(
-                action(
-                        ConfigValidator.MOVE_TO_COORDINATE,
-                        Map.of(ConfigValidator.TARGET_REF, target)
-                ),
                 depositStep(target, source),
                 assertSource(source)
         );
@@ -522,10 +503,6 @@ public final class TaskInteractionCompiler {
                 UUID.randomUUID(),
                 sourceCondition(source),
                 List.of(
-                        action(
-                                ConfigValidator.MOVE_TO_COORDINATE,
-                                Map.of(ConfigValidator.TARGET_REF, output)
-                        ),
                         depositStep(output, source)
                 ),
                 List.of()
@@ -567,10 +544,6 @@ public final class TaskInteractionCompiler {
                         action(
                                 ConfigValidator.SELECT_STORAGE_TARGET,
                                 Map.of(ConfigValidator.ITEM_SOURCE, source)
-                        ),
-                        action(
-                                ConfigValidator.MOVE_TO_COORDINATE,
-                                Map.of(ConfigValidator.TARGET_REF, storage)
                         ),
                         depositStep(storage, source)
                 )

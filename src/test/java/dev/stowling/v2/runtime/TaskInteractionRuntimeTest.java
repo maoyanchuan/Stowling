@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.stowling.automation.ContainerInspectionPort;
+import dev.stowling.automation.ContainerInspectionResult;
+import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.domain.BlockPosition;
@@ -17,6 +20,12 @@ import dev.stowling.v2.model.TaskInteractionCompiler;
 import dev.stowling.v2.model.TaskInterruptionMode;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStep;
+import dev.stowling.v2.runtime.modules.StandardTaskModuleFactories;
+import dev.stowling.v2.runtime.modules.TaskExecutionContext;
+import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
+import dev.stowling.v2.runtime.modules.TaskModuleResult;
+import dev.stowling.v2.runtime.modules.TaskModuleRuntimeFactory;
+import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -73,17 +82,15 @@ class TaskInteractionRuntimeTest {
 
         TaskRunSnapshot startedChild = manager.status().orElseThrow();
         assertEquals(child.id(), startedChild.taskId());
-        assertEquals(2, startedChild.totalSteps());
+        assertEquals(1, startedChild.totalSteps());
     }
 
     @Test
     void defaultInterruptionFlowIsCompiledBeforeExecution() {
         UUID mainCoordinateId = UUID.randomUUID();
         UUID cleanupCoordinateId = UUID.randomUUID();
-        TaskDefinition main = task(
-                "Main",
-                moveStep(mainCoordinateId)
-        );
+        TaskDefinition main = new TaskDefinition(UUID.randomUUID(), "Main", List.of(
+                TaskStep.action(UUID.randomUUID(), "SEED_CARGO", Map.of()), moveStep(mainCoordinateId)));
         TaskDefinition cleanup = new TaskDefinition(
                 UUID.randomUUID(),
                 "Default cleanup",
@@ -119,7 +126,36 @@ class TaskInteractionRuntimeTest {
         );
         AppConfig config = config(coordinates, List.of(main, cleanup));
         TestNavigation navigation = new TestNavigation();
-        TaskRunManager manager = new TaskRunManager(navigation);
+        var base = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
+        List<ContainerTarget> inspected = new ArrayList<>();
+        var inspections = new ContainerInspectionPort() {
+            public ContainerInspectionResult startInspection(ContainerTarget target) {
+                inspected.add(target);
+                return ContainerInspectionResult.success("read", java.util.Set.of());
+            }
+            public ContainerInspectionResult pollInspection() { throw new AssertionError(); }
+            public void cancelInspection() {}
+        };
+        var factories = new ArrayList<>(StandardTaskModuleFactories.create());
+        factories.add(new TaskModuleRuntimeFactory() {
+            public String moduleId() { return "SEED_CARGO"; }
+            public TaskModuleExecutor create(TaskStep step,
+                    TaskExecutionContext context) {
+                context.workspace().recordWithdrawn("minecraft:stone", 1);
+                return new TaskModuleExecutor() {
+                    public TaskModuleResult start() { return tick(); }
+                    public TaskModuleResult tick() {
+                        return TaskModuleResult.succeeded("seeded");
+                    }
+                    public void cancel() {}
+                };
+            }
+        });
+        var registry = new TaskModuleRuntimeRegistry(navigation, base.droppedItems(),
+                base.containerRegions(), base.containerTransfers(), base.containerWithdrawals(), inspections,
+                base.categoryMarkerCache(), base.foodConsumption(), base.categoryZones(),
+                factories);
+        TaskRunManager manager = new TaskRunManager(navigation, registry);
 
         TaskRunSnapshot run = manager.start(main, config, null);
         manager.tick();
@@ -128,9 +164,9 @@ class TaskInteractionRuntimeTest {
             manager.tick();
         }
 
-        assertTrue(navigation.positions.contains(
-                new BlockPosition(1, 64, 1)
-        ));
+        assertEquals(List.of(new BlockPosition(1, 64, 1)), inspected.stream()
+                .map(ContainerTarget::position).toList());
+        assertEquals(List.of(new BlockPosition(0, 64, 0)), navigation.positions);
     }
 
     private static AppConfig config(

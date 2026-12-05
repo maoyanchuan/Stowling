@@ -1,5 +1,6 @@
 package dev.stowling.client.automation;
 
+import dev.stowling.automation.CoordinateMovement;
 import dev.stowling.automation.ContainerInspectionPort;
 import dev.stowling.automation.ContainerInspectionResult;
 import dev.stowling.automation.ContainerScanResult;
@@ -56,6 +57,7 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
     private List<AreaBounds> markerAreas = List.of();
     private List<AreaBounds> scanAreas;
     private String scope;
+    private final CoordinateMovement travel;
     private BlockPosition travelTarget;
     private int travelTicks;
     private ContainerTarget selected;
@@ -83,6 +85,7 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
 
     MinecraftContainerCacheRefresh(TaskExecutionContext context, ContainerCacheRefresh options,
             RefreshWorld world) {
+        travel = CoordinateMovement.horizontal(context.navigation());
         this.world = world;
         this.context = context;
         this.options = options;
@@ -262,14 +265,11 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
         if (travelTarget == null) {
             travelTarget = center;
             travelTicks = 0;
-            if (context.navigation().startHorizontal(center) == NavigationStatus.FAILED) {
-                return skipChunk(center);
-            }
         } else {
-            NavigationStatus status = context.navigation().status(center);
-            if (status == NavigationStatus.FAILED || ++travelTicks > CHUNK_TIMEOUT_TICKS) {
-                return skipChunk(center);
-            }
+            travelTicks++;
+        }
+        if (travel.tick(center) == NavigationStatus.FAILED || travelTicks > CHUNK_TIMEOUT_TICKS) {
+            return skipChunk(center);
         }
         return TaskModuleResult.waiting("正在前往未加载区块 " + center.x() + ", " + center.z());
     }
@@ -284,7 +284,7 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
 
     private void stopTravel() {
         if (travelTarget != null) {
-            context.navigation().cancel();
+            travel.cancel();
             travelTarget = null;
         }
     }

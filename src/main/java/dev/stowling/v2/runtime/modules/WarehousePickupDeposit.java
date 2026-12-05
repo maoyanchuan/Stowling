@@ -41,6 +41,12 @@ final class WarehousePickupDeposit {
         return inFlight;
     }
 
+    boolean cancelApproach() {
+        if (!context.containerTransfers().cancelApproach()) return false;
+        inFlight = false;
+        return true;
+    }
+
     TaskModuleResult poll() {
         return confirmDeposit(transfer.pollDeposit("managed"));
     }

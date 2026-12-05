@@ -727,11 +727,11 @@ class BasicModuleSemanticsTest {
     }
 
     @Test
-    void pureBoxClassificationDefersTheStorageTripUntilABoxNeedsDepositing() {
+    void explicitMovementToStorageIsIndependentOfTheStoragePolicy() {
         for (StorageMode mode : StorageMode.values()) {
             ContainerTarget cache = target(0, 64, 0, "cache");
             ContainerTarget storage = new ContainerTarget(new BlockPosition(50, 64, 0), "chest",
-                    null, new StoragePolicy(mode, 50, false, null));
+                    null, new StoragePolicy(mode, 50, false, null, false, 2, null));
             TaskRunWorkspace workspace = new TaskRunWorkspace();
             workspace.setResolvedCategories(List.of(storage),
                     Map.of(storage, Set.of("minecraft:stone")), List.of(cache));
@@ -745,9 +745,8 @@ class BasicModuleSemanticsTest {
                     Map.of(TaskModuleIds.TARGET_REF, "output:storage")));
 
             TaskModuleState result = move.start().state();
-            assertEquals(mode == StorageMode.BOX_ONLY
-                    ? TaskModuleState.SUCCEEDED : TaskModuleState.RUNNING, result);
-            assertEquals(mode == StorageMode.BOX_ONLY ? List.of() : List.of(storage.position()),
+            assertEquals(TaskModuleState.RUNNING, result);
+            assertEquals(List.of(storage.position()),
                     navigation.containerPositions);
             assertEquals(Map.of("minecraft:stone", 1), workspace.carriedItems());
         }
@@ -1236,32 +1235,19 @@ class BasicModuleSemanticsTest {
         workspace.recordWithdrawn(item, 2);
         assertEquals(blocked, workspace.selectStorageTarget("carried", true).orElseThrow());
 
-        RecordingTransfers transfers = new RecordingTransfers();
-        TaskExecutionContext context = context(new NavigationPort() {
+        var transfers = new RecordingTransfers() {
             @Override
-            public NavigationStatus start(BlockPosition position) {
-                return NavigationStatus.FAILED;
+            public ContainerTransferResult startDeposit(ContainerTarget target, Map<String, Integer> items) {
+                return new ContainerTransferResult(ContainerTransferState.FAILED, "blocked", items,
+                        Map.of(), Map.of(), java.util.Optional.empty(), target.position());
             }
-
-            @Override
-            public NavigationStatus status(BlockPosition position) {
-                return NavigationStatus.FAILED;
-            }
-
-            @Override
-            public void cancel() {
-            }
-        }, transfers, new FailedWithdrawals(), new FoodPort(), workspace);
-        MoveToCoordinateModule move = new MoveToCoordinateModule(context, TaskStep.action(
-                UUID.randomUUID(), TaskModuleIds.MOVE_TO_COORDINATE,
-                Map.of(TaskModuleIds.TARGET_REF, "output:storage")));
+        };
+        var context = context(new ForbiddenNavigation(), transfers, new FailedWithdrawals(), new FoodPort(), workspace);
         DepositItemsActionModule deposit = new DepositItemsActionModule(context, TaskStep.action(
                 UUID.randomUUID(), TaskModuleIds.DEPOSIT_ITEMS_TO_CONTAINERS,
                 Map.of(TaskModuleIds.TARGET_REF, "output:storage",
-                        TaskModuleIds.ITEM_SOURCE, "carried", TaskModuleIds.RETRY_ON_FAILURE,
-                        "true")));
+                        TaskModuleIds.ITEM_SOURCE, "carried")));
 
-        assertEquals(TaskModuleState.SUCCEEDED, move.start().state());
         assertEquals(TaskModuleState.SUCCEEDED, deposit.start().state());
         assertEquals(Map.of(item, 2), workspace.carriedItems());
         assertEquals(reachable, workspace.selectStorageTarget("carried", true).orElseThrow());
@@ -3416,6 +3402,29 @@ class BasicModuleSemanticsTest {
     }
 
     @Test
+    void stoppingOnTheWayToFoodCompletesWithoutAWithdrawal() {
+        UUID coordinate = UUID.randomUUID();
+        var food = new AcquiringFoodPort() {
+            boolean stopped;
+            @Override public void stopApproachingFood() { stopped = true; }
+            @Override public FoodConsumptionResult pollAcquiringFood() {
+                assertTrue(stopped);
+                return FoodConsumptionResult.succeeded("开箱前停止", Map.of());
+            }
+        };
+        var workspace = new TaskRunWorkspace();
+        var context = context(new ForbiddenNavigation(), new RecordingTransfers(), new FailedWithdrawals(),
+                food, workspace, Map.of(coordinate, new CoordinatePoint(coordinate, "Food", 0, 64, 0)));
+        var module = new WithdrawFoodModule(context, TaskStep.action(UUID.randomUUID(), TaskModuleIds.WITHDRAW_FOOD,
+                Map.of(TaskModuleIds.TARGET_REF, "coordinate:" + coordinate, TaskModuleIds.FOOD_ITEM_ID, "minecraft:bread")));
+        assertEquals(TaskModuleState.WAITING, module.start().state());
+        module.requestStop();
+        assertEquals(TaskModuleState.SUCCEEDED, module.tick().state());
+        assertTrue(module.safeToStop());
+        assertTrue(workspace.managedItems().isEmpty());
+    }
+
+    @Test
     void foodStopDrainsTheIssuedBatchOnlyForTheEnabledTask() {
         UUID coordinate = UUID.randomUUID();
         for (boolean enabled : List.of(false, true)) {
@@ -3437,7 +3446,7 @@ class BasicModuleSemanticsTest {
         }
     }
 
-    private static final class AcquiringFoodPort
+    private static class AcquiringFoodPort
             implements FoodConsumptionPort {
         private boolean acquiring;
         private boolean stopAfterBatch;

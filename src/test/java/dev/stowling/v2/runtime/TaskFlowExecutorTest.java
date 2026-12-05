@@ -79,6 +79,26 @@ class TaskFlowExecutorTest {
     }
 
     @Test
+    void pauseAfterConfirmedWithdrawalResumesAtTheNextContainerVisit() {
+        var deposits = new AtomicInteger();
+        var flow = flow(new TaskRunWorkspace(), Map.of(
+                "WITHDRAW_ITEMS", (context, step) -> action(() -> TaskModuleResult.waiting("pending"),
+                        () -> TaskModuleResult.succeeded("confirmed")),
+                "DEPOSIT_ITEMS_TO_CONTAINERS", (context, step) -> action(() ->
+                        success("deposited", deposits.incrementAndGet()))
+        ), List.of(actionStep("WITHDRAW_ITEMS"), actionStep("DEPOSIT_ITEMS_TO_CONTAINERS")));
+        flow.tick();
+        flow.requestPauseAtSafeNode();
+        assertEquals(TaskModuleState.WAITING, flow.tick().state());
+        assertTrue(flow.pausedAtSafeNode());
+        assertEquals(1, flow.completedTopLevelSteps());
+        assertEquals(0, deposits.get());
+        flow.resumeFromPause();
+        assertEquals(TaskModuleState.SUCCEEDED, flow.tick().state());
+        assertEquals(1, deposits.get());
+    }
+
+    @Test
     void foodPauseBeforeFirstModuleDoesNotCreateOrCancelAnAction() {
         var calls = new AtomicInteger();
         var flow = flow(new TaskRunWorkspace(), Map.of("COUNT", (context, step) ->

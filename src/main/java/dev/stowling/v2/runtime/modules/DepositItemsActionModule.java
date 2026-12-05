@@ -3,9 +3,7 @@ package dev.stowling.v2.runtime.modules;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferResult;
 import dev.stowling.automation.ContainerTransferState;
-import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.config.ConfigValidator;
-import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
 import dev.stowling.v2.model.TaskStep;
@@ -105,7 +103,16 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         if (!inFlight) {
             return TaskModuleResult.succeeded("存入操作已完成");
         }
+        if (stopRequested && context.containerTransfers().cancelApproach()) {
+            inFlight = false;
+            return TaskModuleResult.succeeded("已在开箱前停止");
+        }
         return handle(visit.pollDeposit(itemSource));
+    }
+
+    private boolean blockedSelectedStorage(dev.stowling.domain.BlockPosition unreachable) {
+        return target.position().equals(unreachable) && targetReference.type() == ResourceType.OUTPUT
+                && "storage".equals(targetReference.key()) && context.workspace().isClassificationStorage(target);
     }
 
     private TaskModuleResult handlePacking(TaskModuleResult result) {
@@ -113,8 +120,8 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
             boolean safeToSkip = result.unconfirmed().isEmpty() && packing.safeToStop()
                     && !context.storageAutomation().hasTemporaryResources(
                             context.workspace().inventoryAccount().ownerId());
-            if (retryOnFailure && context.workspace().isClassificationStorage(target)
-                    && safeToSkip) {
+            if (safeToSkip && (blockedSelectedStorage(result.unreachableTarget())
+                    || retryOnFailure && context.workspace().isClassificationStorage(target))) {
                 context.workspace().recordAnomaly(target.position(), "分类存入", result.message());
                 context.workspace().markTargetUnavailable(target, result.message());
                 if (context.workspace().classificationTask()
@@ -190,7 +197,8 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
             context.workspace().markTargetUnavailable(target, result.message());
             if (!result.unconfirmed().isEmpty()) return new TaskModuleResult(
                     TaskModuleState.FAILED, result.message(), result.unconfirmed());
-            if (retryOnFailure && (!itemsForSource(context, itemSource).isEmpty()
+            if (blockedSelectedStorage(result.unreachableTarget())
+                    || retryOnFailure && (!itemsForSource(context, itemSource).isEmpty()
                     || context.workspace().classificationTask())) {
                 return TaskModuleResult.succeeded(
                         "目标容器已满或不可用，尝试下一个同类容器"
@@ -299,16 +307,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
             );
         }
         if (reference.type() == ResourceType.COORDINATE) {
-            CoordinatePoint coordinate = ResourceReferenceSupport.coordinate(
-                    context,
-                    reference
-            );
-            BlockPosition position = new BlockPosition(
-                    coordinate.x(),
-                    coordinate.y(),
-                    coordinate.z()
-            );
-            return new ContainerTarget(position, "container");
+            return ResourceReferenceSupport.coordinateContainer(context, reference, "container");
         }
         throw new IllegalArgumentException(
                 "DEPOSIT_ITEMS_TO_CONTAINERS target must be a container output"

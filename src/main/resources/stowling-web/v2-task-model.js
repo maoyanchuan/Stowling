@@ -847,7 +847,6 @@
                 actionStep("SELECT_CONTAINER", {
                     resetCacheHasMore: "true"
                 }),
-                actionStep("MOVE_TO_COORDINATE", { targetRef }),
                 actionStep("DEPOSIT_ITEMS_TO_CONTAINERS", {
                     targetRef,
                     itemSource
@@ -892,9 +891,6 @@
         });
         const deposit = repeatStep("HAS_CARRIED_ITEMS", [
             actionStep("SELECT_STORAGE_TARGET", {}),
-            actionStep("MOVE_TO_COORDINATE", {
-                targetRef: "output:storage"
-            }),
             actionStep("DEPOSIT_ITEMS_TO_CONTAINERS", {
                 targetRef: "output:storage",
                 itemSource: "carried"
@@ -905,9 +901,6 @@
                 resetCacheHasMore: "true"
             }),
             repeatStep("CACHE_HAS_MORE", [
-                actionStep("MOVE_TO_COORDINATE", {
-                    targetRef: "output:container"
-                }),
                 withdraw,
                 deposit
             ])
@@ -949,7 +942,6 @@
         const gate = ifStep(
             "FOOD_BELOW_THRESHOLD",
             [
-                actionStep("MOVE_TO_COORDINATE", { targetRef }),
                 eatLoop
             ],
             [],
@@ -967,9 +959,6 @@
             actionStep("SCAN_CATEGORY_MARKERS", { categoryZoneRef: "" }),
             repeatStep("HAS_MARKER_CONTAINERS", [
                 actionStep("SELECT_MARKER_CONTAINER", {}),
-                actionStep("MOVE_TO_COORDINATE", {
-                    targetRef: "output:marker"
-                }),
                 actionStep("READ_CONTAINER", {
                     targetRef: "output:marker"
                 })

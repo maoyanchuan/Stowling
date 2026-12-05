@@ -123,10 +123,12 @@ class TaskInteractionCompilerTest {
     }
 
     @Test
-    void readAndWithdrawCompileCoordinateIntoMoveThenExistingAction() {
+    void readAndWithdrawUseOneVisitEachAndPreserveAnExplicitMove() {
         UUID readId = UUID.randomUUID();
         UUID withdrawId = UUID.randomUUID();
-        TaskDefinition task = task(
+        TaskStep move = TaskStep.action(UUID.randomUUID(), ConfigValidator.MOVE_TO_COORDINATE,
+                Map.of(ConfigValidator.TARGET_REF, "coordinate:" + readId));
+        TaskDefinition task = task(move,
                 interaction("READ", Map.of(
                         ConfigValidator.TARGET_REF,
                         "coordinate:" + readId
@@ -139,22 +141,12 @@ class TaskInteractionCompilerTest {
 
         TaskDefinition compiled = TaskInteractionCompiler.compile(task, List.of());
 
-        assertEquals(4, compiled.steps().size());
-        assertEquals(
-                ConfigValidator.MOVE_TO_COORDINATE,
-                compiled.steps().get(0).moduleId()
-        );
-        assertEquals(
-                ConfigValidator.READ_CONTAINER,
-                compiled.steps().get(1).moduleId()
-        );
-        assertEquals(
-                ConfigValidator.MOVE_TO_COORDINATE,
-                compiled.steps().get(2).moduleId()
-        );
+        assertEquals(move, compiled.steps().getFirst());
+        assertEquals(List.of(ConfigValidator.MOVE_TO_COORDINATE, ConfigValidator.READ_CONTAINER, ConfigValidator.WITHDRAW_ITEMS),
+                moduleIds(compiled.steps()));
         assertEquals(
                 "classified",
-                compiled.steps().get(3)
+                compiled.steps().getLast()
                         .parameters()
                         .get(ConfigValidator.ITEM_SOURCE)
         );
@@ -186,7 +178,6 @@ class TaskInteractionCompilerTest {
 
         assertEquals(
                 List.of(
-                        ConfigValidator.MOVE_TO_COORDINATE,
                         ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
                         ConfigValidator.ASSERT_NO_MANAGED_ITEMS
                 ),
@@ -194,7 +185,7 @@ class TaskInteractionCompilerTest {
         );
         assertEquals(
                 "collected",
-                singleSteps.get(1).parameters().get(ConfigValidator.ITEM_SOURCE)
+                singleSteps.getFirst().parameters().get(ConfigValidator.ITEM_SOURCE)
         );
         assertEquals(
                 List.of(
@@ -222,7 +213,7 @@ class TaskInteractionCompilerTest {
         );
         assertEquals(
                 ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
-                guardedDeposit.steps().get(1).moduleId()
+                guardedDeposit.steps().getFirst().moduleId()
         );
         assertEquals(
                 "carried",
@@ -270,7 +261,7 @@ class TaskInteractionCompilerTest {
         );
         assertEquals(
                 "output:storage",
-                loop.steps().get(2)
+                loop.steps().getLast()
                         .parameters()
                         .get(ConfigValidator.TARGET_REF)
         );

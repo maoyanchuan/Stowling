@@ -1,9 +1,9 @@
 package dev.stowling.v2.runtime.modules;
 
+import dev.stowling.automation.CoordinateMovement;
 import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.PlayerInventorySnapshot;
-import dev.stowling.domain.BlockPosition;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,7 +22,6 @@ final class DroppedItemCollectionEngine {
     }
 
     private static final int INVENTORY_SETTLE_TICKS = 20;
-    private static final int PICKUP_ARRIVAL_RADIUS = 0;
     private static final int NAVIGATION_RETRIES = 2;
     private static final Duration NAVIGATION_RETRY_DELAY = Duration.ofMillis(500);
     private static final Duration STOP_CONFIRMATION_TIMEOUT = Duration.ofSeconds(5);
@@ -38,9 +37,7 @@ final class DroppedItemCollectionEngine {
     private Instant stopRequestedAt;
     private PlayerInventorySnapshot currentInventory;
     private DroppedItem current;
-    private BlockPosition navigationTarget;
-    private Instant navigationRetryAt;
-    private int navigationRetries;
+    private final CoordinateMovement movement;
     private boolean arrivedAtCurrent;
     private boolean stopping;
     private boolean pickupConfirmed;
@@ -91,6 +88,7 @@ final class DroppedItemCollectionEngine {
         this.itemFilter = Set.copyOf(itemFilter);
         this.inventory = inventory;
         this.clock = clock;
+        movement = CoordinateMovement.tracking(context.navigation(), NAVIGATION_RETRIES, NAVIGATION_RETRY_DELAY, clock);
         this.cacheCycle = cacheCycle;
         this.lastProgressAt = clock.instant();
         context.workspace().inventoryAccount().beginCollection(itemFilter);
@@ -124,7 +122,7 @@ final class DroppedItemCollectionEngine {
                         + "; carried=" + context.workspace().collectedItems()
                         + "; current=" + (current == null ? "none" : current.itemId()));
         if (!drops.isEmpty() && available.isEmpty()) {
-            context.navigation().cancel();
+            movement.cancel();
             current = null;
             if (cacheCycle) inventory.claimAllUnprotectedForCollection(account);
             if (cacheCycle ? !inventory.unlockedItems().isEmpty()
@@ -145,7 +143,7 @@ final class DroppedItemCollectionEngine {
             return TaskModuleResult.failed("拾取掉落物超时");
         }
         if (current != null && !source.canPickUp(current)) {
-            context.navigation().cancel();
+            movement.cancel();
             current = null;
         }
         if (current != null) {
@@ -155,7 +153,6 @@ final class DroppedItemCollectionEngine {
             return confirmEmpty();
         }
         current = available.getFirst();
-        navigationTarget = null;
         arrivedAtCurrent = false;
         pickupConfirmed = false;
         resetStableConfirmation();
@@ -165,7 +162,7 @@ final class DroppedItemCollectionEngine {
     void requestStop() {
         if (!stopping) stopRequestedAt = clock.instant();
         stopping = true;
-        context.navigation().cancel();
+        movement.cancel();
     }
 
     boolean safeToStop() {
@@ -182,7 +179,7 @@ final class DroppedItemCollectionEngine {
 
     private TaskModuleResult tickWhileStopping() {
         stopping = true;
-        context.navigation().cancel();
+        movement.cancel();
         PlayerInventoryManager.Observation observation = inventory.observe()
                 .orElse(null);
         if (observation != null) {
@@ -217,7 +214,7 @@ final class DroppedItemCollectionEngine {
                 .findFirst()
                 .orElse(null);
         if (observed == null) {
-            context.navigation().cancel();
+            movement.cancel();
             current = null;
             arrivedAtCurrent = false;
             pickupConfirmed = false;
@@ -229,41 +226,17 @@ final class DroppedItemCollectionEngine {
     }
 
     private TaskModuleResult navigateToCurrent() {
-        BlockPosition position = current.position();
-        NavigationStatus status;
-        if (!position.equals(navigationTarget)) {
-            if (navigationTarget != null) {
-                context.navigation().cancel();
-            }
-            navigationTarget = position;
-            navigationRetryAt = null;
-            navigationRetries = 0;
-            status = context.navigation().start(navigationTarget);
-        } else if (navigationRetryAt != null) {
-            if (clock.instant().isBefore(navigationRetryAt)) {
-                return TaskModuleResult.running("等待重试掉落物寻路");
-            }
-            navigationRetryAt = null;
-            status = context.navigation().start(navigationTarget);
-        } else {
-            status = context.navigation().status(navigationTarget, PICKUP_ARRIVAL_RADIUS);
-        }
+        NavigationStatus status = movement.tick(current.position());
         arrivedAtCurrent = status == NavigationStatus.ARRIVED;
         return switch (status) {
             case ARRIVED -> TaskModuleResult.running("等待拾取 " + current.itemId());
             case NAVIGATING -> TaskModuleResult.running("正在前往掉落物");
-            case FAILED -> retryNavigation();
+            case FAILED -> TaskModuleResult.failed("无法前往掉落物");
         };
     }
 
-    private TaskModuleResult retryNavigation() {
-        context.navigation().cancel();
-        if (navigationRetries >= NAVIGATION_RETRIES) {
-            return TaskModuleResult.failed("无法前往掉落物");
-        }
-        navigationRetries++;
-        navigationRetryAt = clock.instant().plus(NAVIGATION_RETRY_DELAY);
-        return TaskModuleResult.running("等待重试掉落物寻路");
+    void endMovement() {
+        movement.cancel();
     }
 
     private List<DroppedItem> matches() {

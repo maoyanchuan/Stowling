@@ -30,7 +30,10 @@ final class PickupCacheCycle implements TaskModuleExecutor {
     public TaskModuleResult tick() {
         if (terminal != null) return terminal;
         if (collection != null) return collect();
-        if (deposits.inFlight()) return handle(deposits.poll());
+        if (deposits.inFlight()) {
+            if (stopping && deposits.cancelApproach()) return finish("已在缓存开箱前停止", false);
+            return handle(deposits.poll());
+        }
         if (stopping) return finish("拾取与缓存存放已安全停止", false);
         if (!refreshCargo()) return finish("无法读取缓存存入前的真实背包", true);
         if (context.inventory().unlockedItems().isEmpty()) {
@@ -63,6 +66,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
         if (context.inventory().unlockedItems().isEmpty()) {
             return finish("掉落物已全部消失，未锁定物品已全部存入缓存", false);
         }
+        collection.endMovement();
         collection = null;
         if (deposits == null) {
             var scan = CacheLocations.scan(context, cache, TaskModuleSupport.containerTypes(step),
@@ -91,7 +95,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
     }
 
     private TaskModuleResult finish(String message, boolean failed) {
-        context.navigation().cancel();
+        if (collection != null) collection.endMovement();
         context.containerTransfers().finishPickupCacheDeposit();
         if (failed) context.workspace().retainPickupCargoOnFailure();
         terminal = failed ? TaskModuleResult.failed(message) : TaskModuleResult.succeeded(message);

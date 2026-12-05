@@ -235,7 +235,7 @@ class MinecraftShulkerActionTest {
     @Test
     void placingABoxUsesSideStancesWithoutStandingInItsColumn() {
         BlockPosition box = new BlockPosition(5, -43, 32);
-        var stances = MinecraftShulkerAction.placementStances(box);
+        var stances = dev.stowling.automation.CoordinateStandRoute.placementStances(box);
 
         assertTrue(stances.contains(box.offset(1, 0, 0)));
         assertTrue(stances.contains(box.offset(0, -1, -1)));

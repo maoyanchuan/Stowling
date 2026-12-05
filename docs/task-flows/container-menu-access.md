@@ -12,7 +12,7 @@
 | READ_CONTAINER、标记读取、缓存刷新 | InspectionPort 经 Visit 开箱，从容器槽读去重基础 ID。批量刷新可借用跨箱只读手持和当前位置，另等 Chest Tracker 更新。 | 每箱读完即关。会话持有者结束时归还借槽。普通读取输出到 TaskRunWorkspace，刷新按既有流程更新历史记录。 |
 | 缓存打包、已放置潜影盒、仓储和溢出 | StorageAutomation 选择目标和计划，StorageAccess 经 Visit 读取逐槽物品副本，按组件、容量、任务所有权存取；按原条件重开核账。 | 精确存取结束关箱，独立分类的 StorageSession 可交还同箱继续；仓储回调在记账后执行。 |
 | 空盒供应、归还与满包交换 | StorageAccess 处理普通空盒存取；EmptyBoxExchange 经 Visit 在供应箱执行三次点击，再重开核对暂存物和空盒。 | 同笔重读不重复点击，确认后才登记暂存与取盒。非分类空盒归还可跨重读保留手持。 |
-| 自动取食（WithdrawFoodModule） | 业务已到位，用当前主手向目标发一次交互，等界面和槽位，按指定数量拿取、归还光标余量、核对箱内和背包数量。 | FoodConsumptionPort 将取食请求交给容器模块的原地入口，沿用 5 秒开箱期限，不切槽、不导航、不重试。关箱后交还食物数量及背包槽。 |
+| 自动取食（WithdrawFoodModule） | 需要补给时由 Visit 请求到交互位置，用当前主手发一次开箱交互，等待界面和完整槽位。按指定数量拿取，归还光标余量并核对箱内和背包数量。 | 途中停止可在开箱前取消。点击后沿用 5 秒开箱期限和原批次结算条件，关箱后交还食物数量及背包槽。 |
 
 原有普通存取端口中的 openBlock 是 Visit 成功后遗留的第二套开箱分支。实际方块交互另有自动取食开箱和 MinecraftShulkerAction 放盒。迁移后开箱统一由 Visit 发送，放盒及挖盒由 ShulkerAction 管理，开始和重试进食仍调用 useItem。
 

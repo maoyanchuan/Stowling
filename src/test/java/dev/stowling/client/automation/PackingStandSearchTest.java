@@ -102,6 +102,10 @@ class PackingStandSearchTest {
             return status;
         }
 
+        public boolean isWithinInteractionRange(BlockPosition target, AreaBounds area, boolean avoid, boolean classify) {
+            return status == NavigationStatus.ARRIVED;
+        }
+
         public NavigationStatus start(BlockPosition target) { throw new AssertionError(); }
         public NavigationStatus status(BlockPosition target) { return status; }
         public void cancel() { cancelled = true; }

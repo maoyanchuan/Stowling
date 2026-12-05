@@ -1,5 +1,6 @@
 package dev.stowling.client.automation;
 
+import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.FoodConsumptionResult;
@@ -16,7 +17,7 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
-/** In-place container withdrawal with the food request's destination-slot policy. */
+/** Food supply visit with the current hand and the food request's destination-slot policy. */
 final class MinecraftContainerFoodAccess {
     private static final Duration TAKING_TIMEOUT = Duration.ofSeconds(8);
     private static final Duration CLOSING_TIMEOUT = Duration.ofSeconds(2);
@@ -24,11 +25,13 @@ final class MinecraftContainerFoodAccess {
 
     private final Minecraft minecraft;
     private final ClientActionScheduler scheduler;
+    private final NavigationPort navigation;
     private ActiveAcquiringFood acquiring;
 
-    MinecraftContainerFoodAccess(Minecraft minecraft, ClientActionScheduler scheduler) {
+    MinecraftContainerFoodAccess(Minecraft minecraft, ClientActionScheduler scheduler, NavigationPort navigation) {
         this.minecraft = minecraft;
         this.scheduler = scheduler;
+        this.navigation = navigation;
     }
 
     boolean busy() {
@@ -59,7 +62,7 @@ final class MinecraftContainerFoodAccess {
         if (minecraft.gui.screen() != null) {
             return FoodConsumptionResult.failed("请先关闭当前界面");
         }
-        acquiring = new ActiveAcquiringFood(MinecraftContainerVisit.inPlace(minecraft, target), checkedItemId, count);
+        acquiring = new ActiveAcquiringFood(MinecraftContainerVisit.food(minecraft, navigation, target), checkedItemId, count);
         return FoodConsumptionResult.pending("正在打开食物箱");
     }
 
@@ -83,6 +86,12 @@ final class MinecraftContainerFoodAccess {
             case CONFIRMING -> pollAcquisitionConfirmation();
             case CLOSING -> pollFoodContainerClosing();
         };
+    }
+
+    void stopApproach() {
+        if (acquiring.phase == AcquisitionPhase.OPENING && !acquiring.visit.requestedOpen()) {
+            acquiring.stopAfterBatch = true;
+        }
     }
 
     void stopAfterBatch() {
@@ -386,6 +395,7 @@ final class MinecraftContainerFoodAccess {
     }
 
     private void closeContainer() {
+        acquiring.visit.cancelNavigation();
         acquiring.visit.closeMenu();
     }
 

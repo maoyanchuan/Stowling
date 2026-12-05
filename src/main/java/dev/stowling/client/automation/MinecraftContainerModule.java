@@ -50,8 +50,8 @@ public final class MinecraftContainerModule {
         return new MinecraftContainerInspectionPort(minecraft, scheduler, navigation);
     }
 
-    MinecraftContainerFoodAccess food(ClientActionScheduler scheduler) {
-        return new MinecraftContainerFoodAccess(minecraft, scheduler);
+    MinecraftContainerFoodAccess food(ClientActionScheduler scheduler, NavigationPort navigation) {
+        return new MinecraftContainerFoodAccess(minecraft, scheduler, navigation);
     }
 
     MinecraftStorageSession storageSession() {

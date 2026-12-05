@@ -186,8 +186,15 @@ public final class TaskFlowExecutor {
         // Resume through a fresh navigation action, never between arrival and transfer.
         boolean beforeNavigation = step.kind() == TaskStepKind.ACTION
                 && TaskModuleIds.MOVE_TO_COORDINATE.equals(step.moduleId());
+        boolean beforeVisit = switch (step.moduleId()) {
+            case TaskModuleIds.READ_CONTAINER, TaskModuleIds.WITHDRAW_ITEMS,
+                    TaskModuleIds.DEPOSIT_ITEMS_TO_CONTAINERS, TaskModuleIds.WITHDRAW_FOOD ->
+                    frame.index == 0 || !TaskModuleIds.MOVE_TO_COORDINATE.equals(
+                            frame.steps.get(frame.index - 1).moduleId());
+            default -> false;
+        };
         boolean beforeFirstModule = frame.isRoot() && frame.index == 0;
-        return (beforeNavigation || beforeFirstModule)
+        return (beforeNavigation || beforeVisit || beforeFirstModule)
                 && !context.storageAutomation().hasTemporaryResources(
                         context.workspace().inventoryAccount().ownerId());
     }

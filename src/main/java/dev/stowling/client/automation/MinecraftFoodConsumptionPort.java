@@ -1,5 +1,6 @@
 package dev.stowling.client.automation;
 
+import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.FoodConsumptionPort;
 import dev.stowling.automation.FoodConsumptionResult;
@@ -30,16 +31,9 @@ public final class MinecraftFoodConsumptionPort
     private ActiveEating active;
     private final MinecraftContainerFoodAccess foodAccess;
 
-    public MinecraftFoodConsumptionPort(
-            Minecraft minecraft,
-            ClientActionScheduler scheduler
-    ) {
-        this(minecraft, scheduler, new MinecraftContainerModule(minecraft));
-    }
-
     public MinecraftFoodConsumptionPort(Minecraft minecraft, ClientActionScheduler scheduler,
-            MinecraftContainerModule containers) {
-        foodAccess = containers.food(scheduler);
+            MinecraftContainerModule containers, NavigationPort navigation) {
+        foodAccess = containers.food(scheduler, navigation);
         this.minecraft = Objects.requireNonNull(minecraft, "minecraft");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.useGuard = ((MinecraftFoodUseAccess) minecraft).stowling$foodUseGuard();
@@ -266,6 +260,11 @@ public final class MinecraftFoodConsumptionPort
     @Override
     public FoodConsumptionResult pollAcquiringFood() {
         return foodAccess.poll();
+    }
+
+    @Override
+    public void stopApproachingFood() {
+        foodAccess.stopApproach();
     }
 
     @Override

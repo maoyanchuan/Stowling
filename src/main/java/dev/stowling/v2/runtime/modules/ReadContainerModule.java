@@ -3,8 +3,6 @@ package dev.stowling.v2.runtime.modules;
 import dev.stowling.automation.ContainerInspectionResult;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferState;
-import dev.stowling.domain.BlockPosition;
-import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
 import dev.stowling.v2.model.TaskStep;
@@ -14,6 +12,7 @@ final class ReadContainerModule implements TaskModuleExecutor {
     private final ContainerTarget target;
     private boolean started;
     private boolean inFlight;
+    private boolean stopRequested;
 
     ReadContainerModule(TaskExecutionContext context, TaskStep step) {
         this.context = context;
@@ -36,18 +35,7 @@ final class ReadContainerModule implements TaskModuleExecutor {
             return;
         }
         if (reference.type() == ResourceType.COORDINATE) {
-            CoordinatePoint coordinate = ResourceReferenceSupport.coordinate(
-                    context,
-                    reference
-            );
-            this.target = new ContainerTarget(
-                    new BlockPosition(
-                            coordinate.x(),
-                            coordinate.y(),
-                            coordinate.z()
-                    ),
-                    "container"
-            );
+            this.target = ResourceReferenceSupport.coordinateContainer(context, reference, "container");
             return;
         }
         throw new IllegalArgumentException(
@@ -74,11 +62,16 @@ final class ReadContainerModule implements TaskModuleExecutor {
         if (!inFlight) {
             return TaskModuleResult.succeeded("容器读取已完成");
         }
+        if (stopRequested && context.containerInspections().cancelApproach()) {
+            inFlight = false;
+            return TaskModuleResult.succeeded("已在开箱前停止");
+        }
         return handle(context.containerInspections().pollInspection());
     }
 
     @Override
     public void requestStop() {
+        stopRequested = true;
     }
 
     @Override

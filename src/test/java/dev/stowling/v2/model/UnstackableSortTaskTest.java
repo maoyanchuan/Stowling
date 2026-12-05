@@ -34,9 +34,10 @@ class UnstackableSortTaskTest {
                 .findFirst().orElseThrow();
         assertEquals(reference(storage), resolve.parameters().get(ConfigValidator.REGION_REF));
         assertTrue(modules.containsAll(List.of(ConfigValidator.SELECT_CONTAINER,
-                ConfigValidator.MOVE_TO_COORDINATE, ConfigValidator.WITHDRAW_ITEMS,
+                ConfigValidator.WITHDRAW_ITEMS,
                 ConfigValidator.SELECT_STORAGE_TARGET, ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
                 ConfigValidator.ASSERT_NO_MANAGED_ITEMS)));
+        assertFalse(modules.contains(ConfigValidator.MOVE_TO_COORDINATE));
         assertFalse(modules.contains(ConfigValidator.SORT_UNSTACKABLE_ITEMS));
         assertFalse(modules.contains(ConfigValidator.SCAN_CATEGORY_MARKERS));
         TaskStep target = steps.stream()

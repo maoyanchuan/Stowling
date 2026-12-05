@@ -1,5 +1,6 @@
 package dev.stowling.automation;
 
+import dev.stowling.domain.BlockPosition;
 import java.util.Map;
 import java.util.Objects;
 
@@ -9,8 +10,15 @@ public record ContainerTransferResult(
         Map<String, Integer> remaining,
         Map<String, Integer> transferred,
         Map<String, Integer> unconfirmed,
-        java.util.Optional<ContainerStockSnapshot> observedStock
+        java.util.Optional<ContainerStockSnapshot> observedStock,
+        BlockPosition unreachableTarget
 ) {
+    public ContainerTransferResult(ContainerTransferState state, String message, Map<String, Integer> remaining,
+            Map<String, Integer> transferred, Map<String, Integer> unconfirmed,
+            java.util.Optional<ContainerStockSnapshot> observedStock) {
+        this(state, message, remaining, transferred, unconfirmed, observedStock, null);
+    }
+
     public ContainerTransferResult(ContainerTransferState state, String message,
             Map<String, Integer> remaining, Map<String, Integer> transferred) {
         this(state, message, remaining, transferred, Map.of());

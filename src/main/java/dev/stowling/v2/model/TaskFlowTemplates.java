@@ -29,11 +29,6 @@ public final class TaskFlowTemplates {
                 TaskCondition.FOOD_BELOW_THRESHOLD,
                 Map.of(ConfigValidator.FOOD_LEVEL_THRESHOLD, threshold)
         );
-        TaskStep move = TaskStep.action(
-                UUID.randomUUID(),
-                ConfigValidator.MOVE_TO_COORDINATE,
-                Map.of(ConfigValidator.TARGET_REF, coordinateRef)
-        );
         TaskStep withdraw = TaskStep.action(
                 UUID.randomUUID(),
                 ConfigValidator.WITHDRAW_FOOD,
@@ -55,7 +50,7 @@ public final class TaskFlowTemplates {
         return List.of(TaskStep.conditional(
                 UUID.randomUUID(),
                 condition,
-                List.of(move, eatUntilFull),
+                List.of(eatUntilFull),
                 List.of()
         ));
     }
@@ -74,25 +69,20 @@ public final class TaskFlowTemplates {
         List<TaskStep> meal = new ArrayList<>();
         List<TaskStep> beforeMeal = new ArrayList<>();
         if (coordinateRef != null) {
-            TaskStep move = TaskStep.action(UUID.randomUUID(), ConfigValidator.MOVE_TO_COORDINATE,
-                    Map.of(ConfigValidator.TARGET_REF, coordinateRef,
-                            ConfigValidator.INTERACT_WITH_TARGET, "true"));
             TaskStep withdraw = TaskStep.action(UUID.randomUUID(), ConfigValidator.WITHDRAW_FOOD,
                     Map.of(ConfigValidator.TARGET_REF, coordinateRef,
                             ConfigValidator.FOOD_ITEM_ID, foodItemId,
                             ConfigValidator.RESERVE_FOOD, "true",
                             ConfigValidator.REFILL_COUNT, Integer.toString(refillCount)));
             if (!preferInventory) {
-                beforeMeal.add(move);
                 beforeMeal.add(withdraw);
-                move = TaskStep.action(UUID.randomUUID(), move.moduleId(), move.parameters());
                 withdraw = TaskStep.action(UUID.randomUUID(), withdraw.moduleId(),
                         withdraw.parameters());
             }
             meal.add(TaskStep.conditional(UUID.randomUUID(),
                     conditionParameters(TaskCondition.HAS_PROTECTED_FOOD,
                             Map.of(ConfigValidator.FOOD_ITEM_ID, foodItemId, NEGATE, "true")),
-                    List.of(move, withdraw), List.of()));
+                    List.of(withdraw), List.of()));
         }
         meal.add(TaskStep.action(UUID.randomUUID(), ConfigValidator.EAT_FOOD,
                 Map.of(ConfigValidator.FOOD_ITEM_ID, foodItemId,
@@ -365,14 +355,6 @@ public final class TaskFlowTemplates {
                 ConfigValidator.SELECT_CONTAINER,
                 Map.of(RESET_CACHE_HAS_MORE, "true")
         );
-        TaskStep move = TaskStep.action(
-                UUID.randomUUID(),
-                ConfigValidator.MOVE_TO_COORDINATE,
-                Map.of(
-                        ConfigValidator.TARGET_REF,
-                        ResourceReference.output("container").encode()
-                )
-        );
         TaskStep deposit = TaskStep.action(
                 UUID.randomUUID(),
                 ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
@@ -385,7 +367,7 @@ public final class TaskFlowTemplates {
         result.add(TaskStep.repeat(
                 UUID.randomUUID(),
                 conditionParameters(TaskCondition.HAS_CONTAINERS, Map.of()),
-                List.of(select, move, deposit)
+                List.of(select, deposit)
         ));
         result.add(TaskStep.action(
                 UUID.randomUUID(),
@@ -453,14 +435,6 @@ public final class TaskFlowTemplates {
                 ConfigValidator.SELECT_MARKER_CONTAINER,
                 Map.of()
         );
-        TaskStep move = TaskStep.action(
-                UUID.randomUUID(),
-                ConfigValidator.MOVE_TO_COORDINATE,
-                Map.of(
-                        ConfigValidator.TARGET_REF,
-                        ResourceReference.output("marker").encode()
-                )
-        );
         TaskStep read = TaskStep.action(
                 UUID.randomUUID(),
                 ConfigValidator.READ_CONTAINER,
@@ -475,7 +449,7 @@ public final class TaskFlowTemplates {
                         TaskCondition.HAS_MARKER_CONTAINERS,
                         Map.of()
                 ),
-                List.of(selectMarker, move, read)
+                List.of(selectMarker, read)
         );
         TaskStep save = TaskStep.action(
                 UUID.randomUUID(),
@@ -504,14 +478,6 @@ public final class TaskFlowTemplates {
                 ConfigValidator.SELECT_CONTAINER,
                 Map.of(RESET_CACHE_HAS_MORE, "true")
         );
-        TaskStep move = TaskStep.action(
-                UUID.randomUUID(),
-                ConfigValidator.MOVE_TO_COORDINATE,
-                Map.of(
-                        ConfigValidator.TARGET_REF,
-                        ResourceReference.output("container").encode()
-                )
-        );
         TaskStep deposit = TaskStep.action(
                 UUID.randomUUID(),
                 ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
@@ -520,7 +486,7 @@ public final class TaskFlowTemplates {
         TaskStep depositManaged = TaskStep.repeat(
                 UUID.randomUUID(),
                 conditionParameters(TaskCondition.HAS_MANAGED_ITEMS, Map.of()),
-                List.of(select, move, deposit)
+                List.of(select, deposit)
         );
         TaskStep assertClean = TaskStep.action(
                 UUID.randomUUID(),
@@ -553,14 +519,6 @@ public final class TaskFlowTemplates {
                 ConfigValidator.SELECT_CONTAINER,
                 Map.of(RESET_CACHE_HAS_MORE, "true")
         );
-        TaskStep moveToContainer = TaskStep.action(
-                UUID.randomUUID(),
-                ConfigValidator.MOVE_TO_COORDINATE,
-                Map.of(
-                        ConfigValidator.TARGET_REF,
-                        ResourceReference.output("container").encode()
-                )
-        );
         TaskStep withdraw = TaskStep.action(
                 UUID.randomUUID(),
                 ConfigValidator.WITHDRAW_ITEMS,
@@ -575,14 +533,6 @@ public final class TaskFlowTemplates {
                 ConfigValidator.SELECT_STORAGE_TARGET,
                 Map.of(ConfigValidator.ALLOW_CACHE_FALLBACK, "true")
         );
-        TaskStep moveToStorage = TaskStep.action(
-                UUID.randomUUID(),
-                ConfigValidator.MOVE_TO_COORDINATE,
-                Map.of(
-                        ConfigValidator.TARGET_REF,
-                        ResourceReference.output("storage").encode()
-                )
-        );
         TaskStep deposit = TaskStep.action(
                 UUID.randomUUID(),
                 ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
@@ -596,12 +546,12 @@ public final class TaskFlowTemplates {
         TaskStep depositCarried = TaskStep.repeat(
                 UUID.randomUUID(),
                 conditionParameters(TaskCondition.HAS_CARRIED_ITEMS, Map.of()),
-                List.of(selectStorage, moveToStorage, deposit)
+                List.of(selectStorage, deposit)
         );
         TaskStep withdrawFromContainer = TaskStep.repeat(
                 UUID.randomUUID(),
                 conditionParameters(TaskCondition.CACHE_HAS_MORE, Map.of()),
-                List.of(moveToContainer, withdraw, depositCarried)
+                List.of(withdraw, depositCarried)
         );
         TaskStep processContainers = TaskStep.repeat(
                 UUID.randomUUID(),
@@ -617,8 +567,6 @@ public final class TaskFlowTemplates {
         TaskStep deliverRetained = TaskStep.repeat(UUID.randomUUID(), depositCarried.parameters(),
                 List.of(TaskStep.action(UUID.randomUUID(), selectStorage.moduleId(),
                                 selectStorage.parameters()),
-                        TaskStep.action(UUID.randomUUID(), moveToStorage.moduleId(),
-                                moveToStorage.parameters()),
                         TaskStep.action(UUID.randomUUID(), deposit.moduleId(), deposit.parameters())));
         return List.of(deliverRetained, processContainers, assertClean);
     }

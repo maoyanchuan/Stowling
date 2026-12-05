@@ -100,6 +100,13 @@ final class MinecraftContainerInspectionPort implements ContainerInspectionPort 
     }
 
     @Override
+    public boolean cancelApproach() {
+        if (active.requestedOpen()) return false;
+        cancelInspection();
+        return true;
+    }
+
+    @Override
     public void cancelInspection() {
         if (!scheduler.isClientThread()) {
             scheduler.execute(this::cancelInspection);

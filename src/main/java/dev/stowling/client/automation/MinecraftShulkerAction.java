@@ -1,5 +1,8 @@
 package dev.stowling.client.automation;
 
+import dev.stowling.automation.MovementRequest;
+import dev.stowling.automation.CoordinateStandRoute;
+import dev.stowling.automation.ContainerApproach;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerRecoveryReceipt;
 import dev.stowling.automation.ContainerRecoveryPathPlan;
@@ -15,7 +18,6 @@ import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
@@ -107,13 +109,8 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     private boolean swapping;
     private TaskModuleResult terminal;
     boolean verifiedSiteChanged;
-    private BlockPosition placementFeet;
-    private final Set<BlockPosition> rejectedPlacementStances = new java.util.HashSet<>();
-    private BlockPosition pickupTarget;
-    private int pickupRadius;
-    private int pickupRetries;
-    private int nextPickupRetry;
-    private final Set<BlockPosition> rejectedPickupTargets = new java.util.HashSet<>();
+    private final CoordinateStandRoute stands;
+    private final ContainerApproach recoveryApproach;
 
     MinecraftShulkerAction(Minecraft minecraft, TaskExecutionContext context,
             Resource resource, boolean place) {
@@ -121,6 +118,9 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         this.context = context;
         this.resource = resource;
         this.place = place;
+        stands = new CoordinateStandRoute(context.navigation());
+        recoveryApproach = MovementRequest.toInteraction(context.navigation(), List.of(resource.position),
+                recoveryArea(), true, false, context.workspace().classificationTask(), false);
         if (!place) resource.recoveryWorkspace = context.workspace();
     }
 
@@ -172,7 +172,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             return waitFor("正在前往潜影盒操作点");
         }
         if (phase == 1) {
-            NavigationStatus navigation = context.navigation().status(resource.position);
+            NavigationStatus navigation = recoveryApproach.tick();
             if (navigation == NavigationStatus.FAILED) {
                 return fail("潜影盒操作点不可达");
             }
@@ -206,43 +206,15 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             return waitFor("正在关闭界面");
         }
         if (canPlaceFromHere(site)) {
-            if (placementFeet != null) context.navigation().cancel();
+            stands.cancel();
             return prepareHand(site);
         }
-        if (placementFeet != null) {
-            if (context.navigation().status(placementFeet, 0) == NavigationStatus.NAVIGATING) {
-                return waitFor("正在前往潜影盒旁的操作站位");
-            }
-            rejectedPlacementStances.add(placementFeet);
+        NavigationStatus status = stands.approachPlacement(resource.position, playerFeet(), this::canStandAt);
+        if (status == NavigationStatus.FAILED) {
+            return fail("放置点旁没有可到达的站位；放盒点=" + resource.position);
         }
-        BlockPos player = minecraft.player.blockPosition();
-        List<BlockPosition> candidates = placementStances(resource.position).stream()
-                .filter(feet -> !rejectedPlacementStances.contains(feet))
-                .filter(feet -> canStandAt(blockPos(feet)))
-                .sorted(Comparator.comparingDouble(feet -> blockPos(feet).distSqr(player)))
-                .toList();
-        for (BlockPosition candidate : candidates) {
-            if (context.navigation().startWithinRadius(candidate, 0) != NavigationStatus.FAILED) {
-                placementFeet = candidate;
-                phase = 1;
-                return waitFor("正在前往潜影盒旁的操作站位");
-            }
-            rejectedPlacementStances.add(candidate);
-        }
-        return fail("放置点旁没有可到达的站位；放盒点=" + resource.position);
-    }
-
-    static List<BlockPosition> placementStances(BlockPosition site) {
-        List<BlockPosition> stances = new ArrayList<>();
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) {
-                if (dx == 0 && dz == 0) continue;
-                for (int dy = -1; dy <= 1; dy++) {
-                    stances.add(site.offset(dx, dy, dz));
-                }
-            }
-        }
-        return stances;
+        phase = 1;
+        return waitFor("正在前往潜影盒旁的操作站位");
     }
 
     private boolean readyAtVerifiedStand(BlockPos site) {
@@ -341,8 +313,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     }
 
     NavigationStatus startRecoveryApproach() {
-        return context.navigation().startInteraction(resource.position, recoveryArea(),
-                true, context.workspace().classificationTask());
+        return recoveryApproach.tick();
     }
 
     boolean withinMiningRange() {
@@ -450,7 +421,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         String acquired = inventory.acquiredKey(resource);
         if (acquired != null) {
             missingDropTicks = 0;
-            context.navigation().cancel();
+            stands.cancel();
             if (inventory.onlyOffhandIncreased(resource, acquired)) {
                 terminal = TaskModuleResult.skipped("已确认回收的潜影盒在副手，结束本轮并结算其余物品");
                 return terminal;
@@ -481,42 +452,16 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             return fail("潜影盒掉落物已离开安全回收范围，已停止追踪；放盒点="
                     + resource.position + "；掉落物=" + observed + "；保留回收登记");
         }
-        BlockPosition target = pickupFeet(observed);
-        if (target == null) {
-            if (pickupTarget != null) context.navigation().cancel();
-            pickupTarget = null;
-            return waitFor("掉落物附近没有可站立的拾取位置，等待落稳；掉落物=" + observed);
-        }
-        if (pickupTarget == null || !pickupTarget.equals(target)) {
-            if (ticks < nextPickupRetry) return waitFor("等待切换潜影盒安全拾取站位");
-            pickupTarget = target;
-            pickupRadius = 0;
-            dev.stowling.v2.runtime.TaskTrace.event("DECISION", "shulker.pickupTarget",
-                    "site=" + resource.position + "; drop=" + observed + "; feet=" + target,
-                    0, false);
-            context.navigation().startWithinRadius(pickupTarget, pickupRadius);
-        }
-        if (context.navigation().status(pickupTarget, pickupRadius) == NavigationStatus.FAILED
-                && ticks >= nextPickupRetry) {
-            if (pickupRetries >= 2) {
-                return fail("潜影盒安全拾取站位不可达，已停止寻路；掉落物=" + observed
-                        + "；保留回收登记");
-            }
-            context.navigation().cancel();
-            rejectedPickupTargets.add(pickupTarget);
-            pickupTarget = null;
-            pickupRetries++;
-            nextPickupRetry = ticks + 20;
+        if (stands.trackRecovery(resource.position, observed, playerFeet(), this::canStandAt,
+                minecraft.level.getMinY(), minecraft.level.getMaxY(), ticks) == NavigationStatus.FAILED) {
+            return fail("潜影盒安全拾取站位不可达，已停止寻路；掉落物=" + observed + "；保留回收登记");
         }
         phase = 5;
         return waitFor("等待拾取并核对潜影盒内容");
     }
 
     TaskModuleResult waitForMissingDrop() {
-        if (pickupTarget != null) {
-            context.navigation().cancel();
-            pickupTarget = null;
-        }
+        stands.cancel();
         return observeMissingDrop(false) ? terminal : waitFor("等待潜影盒掉落物或本机拾取回执");
     }
 
@@ -529,31 +474,18 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         if (++missingDropTicks < MISSING_DROP_TICKS) return false;
         resource.dropLost = true;
         context.workspace().recordLostShulker(resource.position, LOST_DROP_REASON + "，已跳过本次回收");
-        context.navigation().cancel();
+        stands.cancel();
         terminal = TaskModuleResult.skipped(LOST_DROP_REASON);
         return true;
     }
 
-    private BlockPosition pickupFeet(BlockPosition drop) {
-        List<BlockPosition> supported = new java.util.ArrayList<>();
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) {
-                for (int dy = -1; dy <= 0; dy++) {
-                    BlockPosition feet = drop.offset(dx, dy, dz);
-                    BlockPos position = new BlockPos(feet.x(), feet.y(), feet.z());
-                    if (!rejectedPickupTargets.contains(feet) && canStandAt(position)) {
-                        supported.add(feet);
-                    }
-                }
-            }
-        }
-        BlockPos player = minecraft.player.blockPosition();
-        return ContainerRecoveryPathPlan.select(resource.position, drop,
-                new BlockPosition(player.getX(), player.getY(), player.getZ()), supported,
-                minecraft.level.getMinY(), minecraft.level.getMaxY()).orElse(null);
+    private BlockPosition playerFeet() {
+        BlockPos feet = minecraft.player.blockPosition();
+        return new BlockPosition(feet.getX(), feet.getY(), feet.getZ());
     }
 
-    private boolean canStandAt(BlockPos position) {
+    private boolean canStandAt(BlockPosition feet) {
+        BlockPos position = blockPos(feet);
         return minecraft.level.hasChunkAt(position)
                 && minecraft.level.hasChunkAt(position.below())
                 && minecraft.level.getBlockState(position).getCollisionShape(
@@ -825,7 +757,8 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     }
 
     private TaskModuleResult fail(String message) {
-        context.navigation().cancel();
+        stands.cancel();
+        recoveryApproach.cancel();
         if (minecraft.gameMode != null) {
             minecraft.gameMode.stopDestroyBlock();
         }
@@ -845,11 +778,13 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
 
     @Override
     public void requestStop() {
-        // Finish the placement or recovery acknowledgement before handing off to global cleanup.
+        // Wait for the registered placement or recovery before handing it to cleanup.
     }
 
     @Override
     public void cancel() {
+        stands.cancel();
+        recoveryApproach.cancel();
         if (terminal != null) {
             restore();
         } else if (!place && phase == 3 && minecraft.gameMode != null) {

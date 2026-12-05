@@ -57,5 +57,8 @@ public interface ContainerTransferPort {
 
     ContainerTransferResult pollDeposit();
 
+    /** Called on the client tick. An issued opening or transfer still needs its normal settlement. */
+    default boolean cancelApproach() { return false; }
+
     void cancelDeposit();
 }

@@ -95,7 +95,7 @@ class ClassificationMixedLooseRefillTest {
     }
 
     @Test
-    void unreachableSourceContainerSkipsOnlyForIndependentClassification() {
+    void explicitSourceMoveReportsFailureWithoutChangingClassificationState() {
         var source = new ContainerTarget(new BlockPosition(228, -29, -35), "minecraft:chest");
         var step = TaskStep.action(UUID.randomUUID(), ConfigValidator.MOVE_TO_COORDINATE,
                 Map.of("targetRef", "output:container"));
@@ -109,10 +109,8 @@ class ClassificationMixedLooseRefillTest {
         var logOn = new TaskAnomalyLog();
         var ctxOn = moveContext(true, logOn, source);
         var on = new MoveToCoordinateModule(ctxOn, step).start();
-        assertEquals(TaskModuleState.SUCCEEDED, on.state());
-        assertFalse(ctxOn.workspace().cacheHasMore());
-        assertEquals(1, logOn.list().size());
-        assertEquals("228, -29, -35", logOn.list().getFirst().location());
+        assertEquals(TaskModuleState.FAILED, on.state());
+        assertTrue(logOn.list().isEmpty());
     }
 
     @Test

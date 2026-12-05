@@ -1,5 +1,6 @@
 package dev.stowling.v2.runtime.modules;
 
+import dev.stowling.domain.BlockPosition;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CoordinatePoint;
@@ -107,6 +108,15 @@ final class ResourceReferenceSupport {
                 zone,
                 "category zone does not exist: " + reference
         );
+    }
+
+    static ContainerTarget coordinateContainer(TaskExecutionContext context,
+            ResourceReference reference, String type) {
+        CoordinatePoint point = coordinate(context, reference);
+        if (!TaskModuleSupport.dimensionMatches(context, point)) {
+            throw new IllegalStateException("无法前往 " + point.name() + "：维度不匹配");
+        }
+        return new ContainerTarget(new BlockPosition(point.x(), point.y(), point.z()), type);
     }
 
     static ContainerTarget output(

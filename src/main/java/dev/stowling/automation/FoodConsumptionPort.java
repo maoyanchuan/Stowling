@@ -39,6 +39,9 @@ public interface FoodConsumptionPort {
         return FoodConsumptionResult.failed("食物补给组件不支持指定拿取数量");
     }
 
+    /** Stop a trip before opening the food container. */
+    default void stopApproachingFood() {}
+
     /** Finish the issued transfer and return its receipt without starting another batch. */
     default void stopAcquiringAfterBatch() {
         throw new UnsupportedOperationException("食物补给组件不支持按批次停止");

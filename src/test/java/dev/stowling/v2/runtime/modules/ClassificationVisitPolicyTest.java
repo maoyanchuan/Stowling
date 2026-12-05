@@ -73,7 +73,7 @@ class ClassificationVisitPolicyTest {
                     dev.stowling.automation.FoodConsumptionPort.UNAVAILABLE,
                     unused(dev.stowling.automation.CategoryZonePort.class),
                     Map.of(), Map.of(), Map.of(), ws, inventory,
-                    unused(StorageAutomationPort.class));
+                    StorageAutomationPort.UNAVAILABLE);
             var move = dev.stowling.v2.model.TaskStep.action(java.util.UUID.randomUUID(),
                     "MOVE_TO_COORDINATE", Map.of("targetRef", "output:container"));
             assertEquals(TaskModuleState.RUNNING,

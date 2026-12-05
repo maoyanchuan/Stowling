@@ -3,8 +3,6 @@ package dev.stowling.v2.runtime.modules;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.FoodConsumptionResult;
-import dev.stowling.domain.BlockPosition;
-import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
 import dev.stowling.v2.model.TaskStep;
@@ -17,7 +15,7 @@ final class WithdrawFoodModule implements TaskModuleExecutor {
     private final Integer refillCount;
     private boolean started;
     private boolean inFlight;
-    private boolean stopAfterBatch;
+    private boolean stopRequested;
     private WarehouseAccess visit;
 
     WithdrawFoodModule(TaskExecutionContext context, TaskStep step) {
@@ -28,18 +26,7 @@ final class WithdrawFoodModule implements TaskModuleExecutor {
                 ResourceType.COORDINATE,
                 TaskModuleIds.COORDINATE_ID
         );
-        CoordinatePoint coordinate = ResourceReferenceSupport.coordinate(
-                context,
-                reference
-        );
-        this.target = new ContainerTarget(
-                new BlockPosition(
-                        coordinate.x(),
-                        coordinate.y(),
-                        coordinate.z()
-                ),
-                "food-container"
-        );
+        this.target = ResourceReferenceSupport.coordinateContainer(context, reference, "food-container");
         this.foodItemId = ResourceReferenceSupport.parameter(
                 step,
                 TaskModuleIds.FOOD_ITEM_ID
@@ -68,16 +55,19 @@ final class WithdrawFoodModule implements TaskModuleExecutor {
         if (!inFlight) {
             return TaskModuleResult.succeeded("食物获取已完成");
         }
-        if (stopAfterBatch) {
-            visit.stopFoodAfterBatch();
-            stopAfterBatch = false;
+        if (stopRequested) {
+            context.foodConsumption().stopApproachingFood();
+            if (context.workspace().cleanupPolicy().storageExperiments().stopFoodAfterBatch()) {
+                visit.stopFoodAfterBatch();
+            }
+            stopRequested = false;
         }
         return handle(visit.pollFood(reserveFood));
     }
 
     @Override
     public void requestStop() {
-        stopAfterBatch = inFlight && context.workspace().cleanupPolicy().storageExperiments().stopFoodAfterBatch();
+        stopRequested = inFlight;
     }
 
     @Override

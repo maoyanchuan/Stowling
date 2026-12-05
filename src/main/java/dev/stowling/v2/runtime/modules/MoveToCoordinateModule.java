@@ -1,5 +1,6 @@
 package dev.stowling.v2.runtime.modules;
 
+import dev.stowling.automation.MovementRequest;
 import dev.stowling.automation.ContainerApproach;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.NavigationStatus;
@@ -14,11 +15,9 @@ final class MoveToCoordinateModule implements TaskModuleExecutor {
     private final TaskExecutionContext context;
     private final ResourceReference targetReference;
     private CoordinatePoint coordinate;
-    private ContainerTarget container;
-    private ContainerApproach approach;
     private BlockPosition position;
     private String targetName = "目标";
-    private boolean navigationStarted;
+    private MovementRequest movement;
     private boolean stopped;
 
     MoveToCoordinateModule(TaskExecutionContext context, TaskStep step) {
@@ -42,74 +41,29 @@ final class MoveToCoordinateModule implements TaskModuleExecutor {
         if (stopped) {
             return TaskModuleResult.succeeded("寻路已停止");
         }
-        if (container != null && targetReference.type() == ResourceType.OUTPUT
-                && "storage".equals(targetReference.key())
-                && !context.workspace().selectedStorageUsesCacheFallback()
-                && context.workspace().isClassificationStorage(container)
-                && container.storagePolicy().mode() == dev.stowling.v2.model.StorageMode.BOX_ONLY) {
-            return TaskModuleResult.succeeded("纯盒模式先补盒，存入时再前往对应储存位置");
-        }
         if (coordinate != null
                 && !TaskModuleSupport.dimensionMatches(context, coordinate)) {
             return TaskModuleResult.failed(
                     "无法前往 " + coordinate.name() + "：维度不匹配"
             );
         }
-        if (isAtContainer()) {
-            return TaskModuleResult.succeeded(
-                    "已在容器交互范围内 " + position
-            );
-        }
-        NavigationStatus status;
-        if (approach != null) {
-            status = approach.tick();
-        } else if (!navigationStarted) {
-            navigationStarted = true;
-            status = context.navigation().start(position);
-        } else {
-            status = context.navigation().status(position, 0);
-        }
+        NavigationStatus status = movement.tick();
         return switch (status) {
             case ARRIVED -> TaskModuleResult.succeeded("已到达 " + targetName);
             case NAVIGATING -> TaskModuleResult.running("正在前往 " + targetName);
-            case FAILED -> isAtContainer()
-                    ? TaskModuleResult.succeeded(
-                            "已在容器交互范围内 " + position
-                    )
-                    : unreachable();
+            case FAILED -> TaskModuleResult.failed("无法前往 " + targetName + " " + position);
         };
-    }
-
-    private boolean isAtContainer() {
-        return approach != null && approach.arrivedAtSingleEntrance(container);
-    }
-
-    private TaskModuleResult unreachable() {
-        if (container != null && "storage".equals(targetReference.key())
-                && context.workspace().isClassificationStorage(container)) {
-            context.workspace().recordAnomaly(position, "容器寻路", "无法前往分类箱，已跳过");
-            context.workspace().markTargetUnavailable(container);
-            return TaskModuleResult.succeeded("无法前往分类箱 " + position + "，尝试同组下一箱");
-        }
-        if (container != null && "container".equals(targetReference.key())
-                && context.workspace().classificationTask()) {
-            context.workspace().recordAnomaly(position, "来源寻路", "无法前往来源容器，已跳过");
-            context.workspace().setCacheHasMore(false);
-            return TaskModuleResult.succeeded("无法前往来源容器 " + position + "，已跳过");
-        }
-        return TaskModuleResult.failed("无法前往 " + targetName + " " + position);
     }
 
     @Override
     public void requestStop() {
-        stopped = true;
-        context.navigation().cancel();
+        cancel();
     }
 
     @Override
     public void cancel() {
         stopped = true;
-        context.navigation().cancel();
+        movement.cancel();
     }
 
     private void resolveTarget(TaskStep step) {
@@ -118,6 +72,7 @@ final class MoveToCoordinateModule implements TaskModuleExecutor {
             int y = manualCoordinate(step, TaskModuleIds.Y);
             int z = manualCoordinate(step, TaskModuleIds.Z);
             position = new BlockPosition(x, y, z);
+            movement = MovementRequest.toCoordinate(context.navigation(), position);
             targetName = "手动坐标 (" + x + ", " + y + ", " + z + ")";
             return;
         }
@@ -133,8 +88,9 @@ final class MoveToCoordinateModule implements TaskModuleExecutor {
             );
             targetName = coordinate.name();
             if (Boolean.parseBoolean(step.parameters().get(ConfigValidator.INTERACT_WITH_TARGET))) {
-                container = new ContainerTarget(position, targetName);
-                approach = new ContainerApproach(context.navigation(), null, container.entrances());
+                movement = ContainerApproach.explicit(context.navigation(), new ContainerTarget(position, targetName), false);
+            } else {
+                movement = MovementRequest.toCoordinate(context.navigation(), position);
             }
             return;
         }
@@ -143,15 +99,13 @@ final class MoveToCoordinateModule implements TaskModuleExecutor {
                     "MOVE_TO_COORDINATE only accepts coordinate or output refs"
             );
         }
-        container = ResourceReferenceSupport.output(
+        ContainerTarget container = ResourceReferenceSupport.output(
                 context.workspace(),
                 targetReference
         );
         position = container.position();
         targetName = container.type();
-        approach = new ContainerApproach(context.navigation(), container.standingArea(),
-                container.entrances(), true, false, container.classificationStanding(),
-                context.workspace().classificationTask());
+        movement = ContainerApproach.explicit(context.navigation(), container, context.workspace().classificationTask());
     }
 
     private static int manualCoordinate(TaskStep step, String key) {

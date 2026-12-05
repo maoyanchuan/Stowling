@@ -1,13 +1,23 @@
 package dev.stowling.v2.runtime.modules;
 
+import dev.stowling.domain.BlockPosition;
 import java.util.Map;
 import java.util.Objects;
 
 public record TaskModuleResult(
         TaskModuleState state,
         String message,
-        Map<String, Integer> unconfirmed
+        Map<String, Integer> unconfirmed,
+        BlockPosition unreachableTarget
 ) {
+    public TaskModuleResult(TaskModuleState state, String message, Map<String, Integer> unconfirmed) {
+        this(state, message, unconfirmed, null);
+    }
+
+    public static TaskModuleResult unreachable(BlockPosition target) {
+        return new TaskModuleResult(TaskModuleState.FAILED, "无法到达容器操作位置 " + target, Map.of(), target);
+    }
+
     public TaskModuleResult(TaskModuleState state, String message) {
         this(state, message, Map.of());
     }

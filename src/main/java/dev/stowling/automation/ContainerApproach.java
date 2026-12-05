@@ -6,7 +6,7 @@ import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Deque;
 
-public final class ContainerApproach {
+public final class ContainerApproach implements MovementRequest {
     private final NavigationPort navigation;
     private final AreaBounds standingArea;
     private final Deque<BlockPosition> entrances;
@@ -17,6 +17,7 @@ public final class ContainerApproach {
     private final boolean tightApproach;
     private BlockPosition navigating;
     private BlockPosition reached;
+    private ContainerTarget explicitTarget;
 
     public ContainerApproach(NavigationPort navigation, AreaBounds standingArea,
             Collection<BlockPosition> entrances) {
@@ -57,16 +58,34 @@ public final class ContainerApproach {
         return navigation.isWithinInteractionRange(target.position(), target.standingArea(), false);
     }
 
+    public static ContainerApproach explicit(NavigationPort navigation, ContainerTarget target, boolean tightApproach) {
+        ContainerApproach request = MovementRequest.toInteraction(navigation, target.entrances(),
+                target.standingArea(), true, false, target.classificationStanding(), tightApproach);
+        request.explicitTarget = target;
+        return request;
+    }
+
     /** Range shortcut used by the explicit navigation step, also after a failed approach. */
-    public boolean arrivedAtSingleEntrance(ContainerTarget target) {
+    private boolean arrivedAtSingleEntrance(ContainerTarget target) {
         if (target.partner() != null || !navigation.isWithinInteractionRange(target.position(),
                 standingArea, avoidPickups, classificationStanding)) return false;
         cancel();
+        reached = target.position();
         return true;
     }
 
+    @Override
     public NavigationStatus tick() {
         reached = null;
+        if (explicitTarget != null && arrivedAtSingleEntrance(explicitTarget)) return NavigationStatus.ARRIVED;
+        NavigationStatus status = approach();
+        if (status == NavigationStatus.FAILED && explicitTarget != null && arrivedAtSingleEntrance(explicitTarget)) {
+            return NavigationStatus.ARRIVED;
+        }
+        return status;
+    }
+
+    private NavigationStatus approach() {
         if (reusePosition) {
             for (BlockPosition entrance : entrances) {
                 if (navigation.isWithinInteractionRange(entrance, null, avoidPickups)) {

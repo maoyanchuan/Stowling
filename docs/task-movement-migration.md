@@ -23,3 +23,21 @@
 2. **保持已确认的行为。** 迁移前对照对应任务流程，保留既有站位、避让、等待重试、菜单复用和中断结果。确需调整执行行为时，按根规范记录差异并接入受影响任务实例默认关闭的实验开关。改动 Web 生成器前遵循 UI 阅读路由。[分类流程](task-flows/classification.md) · [刷新缓存](task-flows/refresh-cache.md) · [自动进食](task-flows/auto-eat.md) · [中断收尾](task-cleanup.md)
 3. **沿实际调用复核覆盖。** 搜索 `MOVE_TO_COORDINATE` 的生成和消费，以及 `NavigationPort`、`context.navigation()`、`startInteraction`、`startHorizontal`、`startWithinRadius`、`ContainerApproach` 和直接驱动 Baritone 的调用。逐个核对普通、实验、恢复分支。任务侧仅保留请求和业务结果处理；线程调度、追踪和底层寻路属于公共实现。每一行都应能指出实际调用公共模块的位置。
 4. **按路径验证和交付。** 公共入口可从 `BasicModuleSemanticsTest`、`ContainerApproachTest` 入手。拾取、刷新、打包和暂停可分别定位 `DroppedItemCollectionEngineTest`、`MinecraftContainerCacheRefreshTest`、`PackingStandSearchTest`、`ClassificationFoodPauseTest`。按实际改动选择最小定向用例，补足表中涉及的回归路径。最后运行 `.\gradlew.bat assemble`，按根规范交付，并说明各路径的验证结果、实验开关和待用户游戏验证项。
+
+
+## alpha.425 逐项验收
+
+下表记录自动化验收及运行时代码入口。游戏验证待用户执行。本次统一移动实现，没有新增实验字段。分类站位、打包站位实验、刷新原地读取、进食优先级及收尾的业务条件沿用各任务配置。
+
+| 路径 | 运行时入口 | 已核对的结果 |
+| --- | --- | --- |
+| 普通及自定义移动 | `MoveToCoordinateModule → MovementRequest` | 手动与保存坐标精确到格，保存点核对维度。交互标志与步骤输出使用容器入口。显式步骤独立完成或报告不可达。 |
+| 拾取与返缓存 | `DroppedItemCollectionEngine → CoordinateMovement`，`PickupCacheCycle → WarehousePickupDeposit` | 实体换格重定向，拾取回执独立确认，达到重试上限报告失败。返缓存取消追踪，按可达性和原顺序选箱，保留部分成交和满箱条件。 |
+| 分类、组合及不可堆叠分类 | `WithdrawItemsModule / DepositItemsActionModule → 仓储访问 → MinecraftContainerVisit` | 实际读写时请求接近，纯盒补给先于投递。来源受阻由取料阶段处理，储存受阻保留余量并重新选箱。绑定站位、双箱入口和原有容量确认分别验收。 |
+| 缓存与内部标记刷新 | `MinecraftContainerCacheRefresh → CoordinateMovement.horizontal`，读箱进入 `MinecraftContainerVisit` | 区块加载后停走并扫描。手动就近读取和分类内部标记读取继续使用各自的站位约束。 |
+| 自动进食及补给 | `WithdrawFoodModule → WarehouseAccess → MinecraftContainerFoodAccess → MinecraftContainerVisit` | 身上已有自用食物时可先吃；配置先补给时首先取食。开箱前停止返回零成交，已发批次按原设置结算。 |
+| 材料、打包及临时盒回收 | `MinecraftStorageAutomation → PackingStandSearch / MinecraftShulkerAction → MovementRequest / CoordinateStandRoute` | 存取走容器访问，放盒复核、低支撑面、失败换位、掉落盒安全范围和追踪间隔均有定向覆盖。正常与中断回收入包沿用同一归属确认。 |
+| 自定义、旧任务及 Web 生成步骤 | `TaskInteractionCompiler / TaskFlowTemplates / v2-task-model.js`，旧配置经 `TaskFlowNormalizer` | 读、取、存和查找标记按实际访问接近。测试覆盖生成和重新读取、自动流程去除重复移动、自定义显式移动保留及已持有菜单的访问路径。 |
+| 暂停、抢占、中断及恢复 | `TaskFlowExecutor.safePauseNode`，`TaskRunManager → NavigationPort.requestStop / pollStop` | 在下一次访问前暂停，已开始的批次先结算。恢复沿原运行继续。正在停止和状态未知时保留执行权，确认停妥后再交接。 |
+
+本轮通过 266 项定向 Java 用例与 3 项定向 pytest，`gradlew.bat assemble` 独立构建安装包和源码包。实机验收重点为双箱绑定站位、实体换格与区块中途加载、取食途中停止，以及有临时盒或在途批次时的抢占与恢复。

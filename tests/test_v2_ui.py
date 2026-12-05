@@ -160,15 +160,12 @@ def test_task_templates_use_recursive_basic_actions() -> None:
     assert "CREATE_TASK" not in collect
 
 
-def test_sort_task_navigates_to_cache_inside_each_cache_iteration() -> None:
+def test_sort_task_visits_cache_inside_each_cache_iteration() -> None:
     model = read("v2-task-model.js")
     sort = model.split("function sortTask(", 1)[1].split("function eatTask(", 1)[0]
 
     assert (
         '''repeatStep("CACHE_HAS_MORE", [
-                actionStep("MOVE_TO_COORDINATE", {
-                    targetRef: "output:container"
-                }),
                 withdraw,
                 deposit
             ])'''
@@ -177,11 +174,7 @@ def test_sort_task_navigates_to_cache_inside_each_cache_iteration() -> None:
         '''sortContainers,
             actionStep("ASSERT_NO_MANAGED_ITEMS", {})'''
     ) in sort
-    cache_start = sort.index('repeatStep("CACHE_HAS_MORE"')
-    assert sort.index(
-        'actionStep("MOVE_TO_COORDINATE"',
-        cache_start
-    ) < sort.index("withdraw,", cache_start)
+    assert 'actionStep("MOVE_TO_COORDINATE"' not in sort
 
 
 def test_task_editor_supports_recursive_conditions_loops_and_task_creation() -> None:

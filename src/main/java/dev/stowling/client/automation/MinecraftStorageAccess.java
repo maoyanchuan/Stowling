@@ -151,7 +151,11 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         if (!opened) {
             TaskModuleResult access = visit.tick();
             if (access.state() == TaskModuleState.FAILED) {
-                return finish(false, access.message());
+                TaskModuleResult settled = finish(false, access.message());
+                if (access.unreachableTarget() != null && !rereading && settled.unconfirmed().isEmpty()) {
+                    result = access;
+                }
+                return result;
             }
             if (access.state() != TaskModuleState.SUCCEEDED) {
                 return access;

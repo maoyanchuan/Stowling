@@ -182,6 +182,13 @@ final class MinecraftContainerTransferPort
     }
 
     @Override
+    public boolean cancelApproach() {
+        if (active.phase != Phase.OPENING || active.visit.requestedOpen()) return false;
+        cancelDeposit();
+        return true;
+    }
+
+    @Override
     public void cancelDeposit() {
         if (!scheduler.isClientThread()) {
             scheduler.execute(this::cancelDeposit);
@@ -213,7 +220,10 @@ final class MinecraftContainerTransferPort
 
     private ContainerTransferResult pollOpening() {
         TaskModuleResult result = active.visit.tick();
-        if (result.state() == TaskModuleState.FAILED) return finishFailure(result.message());
+        if (result.state() == TaskModuleState.FAILED) {
+            active.unreachableTarget = result.unreachableTarget();
+            return finishFailure(result.message());
+        }
         if (result.state() != TaskModuleState.SUCCEEDED) {
             return ContainerTransferResult.pending(result.message(), remaining());
         }
@@ -788,6 +798,7 @@ final class MinecraftContainerTransferPort
         private Instant deadline;
         private boolean rereadReady;
         private boolean cancelled;
+        private dev.stowling.domain.BlockPosition unreachableTarget;
         private DepositBatchConfirmation batch;
         private MinecraftContainerInteractions.Batch clicks;
         private int sourceSlot = -1;
@@ -808,7 +819,8 @@ final class MinecraftContainerTransferPort
         }
 
         ContainerTransferResult result(ContainerTransferState state, String message) {
-            return new ContainerTransferResult(state, message, remaining, receipt.confirmed(), unconfirmed, observedStock);
+            return new ContainerTransferResult(state, message, remaining, receipt.confirmed(), unconfirmed,
+                    observedStock, unreachableTarget);
         }
 
         static ActiveDeposit ordinary(ContainerTarget target, Map<String, Integer> items,

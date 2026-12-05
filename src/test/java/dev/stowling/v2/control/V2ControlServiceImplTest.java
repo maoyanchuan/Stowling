@@ -184,9 +184,9 @@ class V2ControlServiceImplTest {
         assertEquals(enabled, updated.items().getFirst().settings());
         assertNull(restored.taskTriggers().triggers().getFirst().requiredProtectedFood());
         var flow = restored.tasks().tasks().getFirst().steps().getFirst().steps();
-        assertEquals(ConfigValidator.MOVE_TO_COORDINATE, flow.getFirst().moduleId());
-        assertEquals("17", flow.get(1).parameters().get(ConfigValidator.REFILL_COUNT));
-        assertEquals("true", flow.get(1).parameters().get(ConfigValidator.RESERVE_FOOD));
+        assertEquals(ConfigValidator.WITHDRAW_FOOD, flow.getFirst().moduleId());
+        assertEquals("17", flow.getFirst().parameters().get(ConfigValidator.REFILL_COUNT));
+        assertEquals("true", flow.getFirst().parameters().get(ConfigValidator.RESERVE_FOOD));
     }
 
     @Test

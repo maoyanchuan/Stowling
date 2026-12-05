@@ -1,5 +1,6 @@
 package dev.stowling.client.automation;
 
+import dev.stowling.automation.MovementRequest;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.domain.BlockPosition;
@@ -38,6 +39,7 @@ final class PackingStandSearch implements TaskModuleExecutor {
     private int attemptTicks;
     private Candidate current;
     private Candidate lastAttempt;
+    private MovementRequest movement;
 
     PackingStandSearch(List<Range> ranges, Scanner scanner, NavigationPort navigation,
             Predicate<Candidate> ready) {
@@ -90,14 +92,13 @@ final class PackingStandSearch implements TaskModuleExecutor {
                     + batch.placeableSites() + "; pairs=" + pending.size());
             if (pending.isEmpty()) return TaskModuleResult.waiting("正在检查下一打包范围");
         }
-        NavigationStatus status;
-        if (current == null) {
-            current = pending.removeFirst();
+        if (current == null || movement == null) {
+            if (current == null) current = pending.removeFirst();
             attemptTicks = 0;
-            status = navigation.startInteraction(current.site(), current.standingArea(), true, true);
-        } else {
-            status = navigation.status(current.site());
+            // The exact feet cell must also be grounded, settled, pickup-safe and in reach of the site.
+            movement = MovementRequest.toStandingCoordinate(navigation, current.stand(), current.site());
         }
+        NavigationStatus status = movement.tick();
         if (status == NavigationStatus.ARRIVED && ready.test(current)) {
             TaskTrace.event("DECISION", "packing.stand.ready", current.toString());
             return TaskModuleResult.succeeded("已到达放盒及回收站位");
@@ -113,11 +114,12 @@ final class PackingStandSearch implements TaskModuleExecutor {
         TaskTrace.event("DECISION", "packing.stand.rejected", current.toString());
         lastAttempt = current;
         current = null;
-        navigation.cancel();
+        if (movement != null) movement.cancel();
     }
 
     @Override
     public void cancel() {
-        navigation.cancel();
+        if (movement != null) movement.cancel();
+        movement = null;
     }
 }

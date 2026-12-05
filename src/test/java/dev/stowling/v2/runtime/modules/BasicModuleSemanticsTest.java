@@ -1,5 +1,7 @@
 package dev.stowling.v2.runtime.modules;
 
+import dev.stowling.v2.model.TaskStorageExperiments;
+import dev.stowling.v2.model.TaskCleanupPolicy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -3413,9 +3415,37 @@ class BasicModuleSemanticsTest {
         }
     }
 
+    @Test
+    void foodStopDrainsTheIssuedBatchOnlyForTheEnabledTask() {
+        UUID coordinate = UUID.randomUUID();
+        for (boolean enabled : List.of(false, true)) {
+            var food = new AcquiringFoodPort();
+            var workspace = new TaskRunWorkspace();
+            workspace.configureCleanup(new TaskCleanupPolicy(null, null, List.of(), null, null,
+                    new TaskStorageExperiments(false, false, false, false, enabled)));
+            var context = context(new ForbiddenNavigation(), new RecordingTransfers(), new FailedWithdrawals(),
+                    food, workspace, Map.of(coordinate, new CoordinatePoint(coordinate, "Food", 0, 64, 0)));
+            var action = new WithdrawFoodModule(context, TaskStep.action(UUID.randomUUID(), TaskModuleIds.WITHDRAW_FOOD,
+                    Map.of(TaskModuleIds.TARGET_REF, "coordinate:" + coordinate, TaskModuleIds.FOOD_ITEM_ID, "minecraft:bread")));
+            assertEquals(TaskModuleState.WAITING, action.start().state());
+            action.requestStop();
+            assertFalse(action.safeToStop());
+            assertEquals(TaskModuleState.SUCCEEDED, action.tick().state());
+            assertEquals(enabled, food.stopAfterBatch);
+            assertTrue(action.safeToStop());
+            assertEquals(Map.of("minecraft:bread", 1), workspace.managedItems());
+        }
+    }
+
     private static final class AcquiringFoodPort
             implements FoodConsumptionPort {
         private boolean acquiring;
+        private boolean stopAfterBatch;
+
+        @Override
+        public void stopAcquiringAfterBatch() {
+            stopAfterBatch = true;
+        }
 
         @Override
         public FoodStatus observe() {

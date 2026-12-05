@@ -1,5 +1,7 @@
 package dev.stowling.v2.runtime;
 
+import dev.stowling.v2.model.TaskStorageExperiments;
+import dev.stowling.v2.model.TaskCleanupPolicy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -159,7 +161,7 @@ class TaskInterruptionLifecycleTest {
                 };
             }
         });
-        var policy = new dev.stowling.v2.model.TaskCleanupPolicy(destination,
+        var policy = new TaskCleanupPolicy(destination,
                 dev.stowling.v2.model.TaskResumeMode.CONTINUE);
         TaskDefinition background = new TaskDefinition(UUID.randomUUID(), "Gather",
                 TaskPriority.BACKGROUND, false, List.of(
@@ -864,6 +866,37 @@ class TaskInterruptionLifecycleTest {
         for (int tick = 0; tick < 12; tick++) manager.tick();
         assertEquals(TaskRunState.INTERRUPTION_FAILED, runState(manager, run.runId()));
         assertTrue(manager.status().orElseThrow().message().contains("minecraft:iron_ingot"));
+    }
+
+    @Test
+    void retryRequiresMatchingRestoredQuantitiesFromTheMainOrCleanupVisit() {
+        for (boolean failsInCleanup : List.of(false, true)) {
+            var nav = new RecordingNavigation();
+            var manager = new TaskRunManager(nav, registry(nav, factory("UNCERTAIN_DEPOSIT")));
+            var cleanup = task("Return cargo", TaskPriority.NORMAL, TaskInterruptionMode.NONE,
+                    actionStep(failsInCleanup ? "UNCERTAIN_DEPOSIT" : CLEAR_MANAGED));
+            var policy = new TaskCleanupPolicy(null, null, List.of(), null, null,
+                    new TaskStorageExperiments(false, false, true, false, false));
+            var task = new TaskDefinition(UUID.randomUUID(), "Deposit", TaskPriority.NORMAL, false,
+                    List.of(actionStep(ADD_MANAGED), actionStep(failsInCleanup ? SLOW : "UNCERTAIN_DEPOSIT")),
+                    TaskInterruptionMode.CUSTOM, "task:" + cleanup.id(), false, false, null, policy);
+            var run = manager.start(task, config(List.of(), List.of(task, cleanup)), null);
+            if (failsInCleanup) {
+                manager.tick();
+                manager.tick();
+                manager.cancel(run.runId());
+            }
+            for (int i = 0; i < 20; i++) manager.tick();
+            var unresolved = Map.of("minecraft:iron_ingot", 1);
+            assertEquals(TaskRunState.INTERRUPTION_FAILED, runState(manager, run.runId()));
+            assertEquals(unresolved, manager.status().orElseThrow().storageToVerify());
+            assertThrows(IllegalStateException.class, () -> manager.retryInterruption(run.runId()));
+            assertThrows(IllegalStateException.class, () -> manager.retryInterruption(run.runId(),
+                    Map.of("minecraft:iron_ingot", 2)));
+            assertEquals(unresolved, manager.status().orElseThrow().storageToVerify());
+            manager.retryInterruption(run.runId(), unresolved);
+            assertEquals(TaskRunState.INTERRUPTING, runState(manager, run.runId()));
+        }
     }
 
     @Test

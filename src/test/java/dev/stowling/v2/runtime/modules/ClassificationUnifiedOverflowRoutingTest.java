@@ -1,5 +1,7 @@
 package dev.stowling.v2.runtime.modules;
 
+import dev.stowling.v2.model.TaskStorageExperiments;
+import dev.stowling.v2.model.TaskCleanupPolicy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -185,10 +187,20 @@ class ClassificationUnifiedOverflowRoutingTest {
                 Map.of(
                         ConfigValidator.CACHE_LOCATION_REF, "region:" + source.id(),
                         ConfigValidator.CATEGORY_ZONE_REF, "category-zone:" + configuredZone.id()));
-        var configuredResult = new UnstackableZoneRemaindersModule(
-                unstackableContext(configuredWorkspace, source, configuredZone, Set.of(sword),
-                        destRegion, routedKind), configuredStep).start();
-        assertEquals(TaskModuleState.SUCCEEDED, configuredResult.state());
+        for (boolean enabled : List.of(false, true)) {
+            configuredWorkspace.configureCleanup(new TaskCleanupPolicy(null, null, List.of(), null, null,
+                    new TaskStorageExperiments(false, enabled, false, false, false)));
+            var action = new UnstackableZoneRemaindersModule(
+                    unstackableContext(configuredWorkspace, source, configuredZone, Set.of(sword),
+                            destRegion, routedKind), configuredStep);
+            assertEquals(TaskModuleState.WAITING, action.start().state());
+            action.requestStop();
+            assertEquals(!enabled, action.safeToStop());
+            if (enabled) {
+                assertEquals(TaskModuleState.FAILED, action.tick().state());
+                assertTrue(action.safeToStop());
+            }
+        }
         assertEquals(UnstackableZoneRouting.KIND, routedKind.get());
         assertFalse(configuredWorkspace.zoneOwnsUnstackable(sword));
     }
@@ -295,16 +307,17 @@ class ClassificationUnifiedOverflowRoutingTest {
                     ResourceReference cache, ResourceReference destination, String kind) {
                 if (routedKind != null) routedKind.set(kind);
                 return new TaskModuleExecutor() {
-                    @Override
-                    public TaskModuleResult start() {
-                        return TaskModuleResult.succeeded("zone-routed");
-                    }
-                    @Override
+                    private boolean stopping;
+                    private boolean done;
+
+                    public TaskModuleResult start() { return TaskModuleResult.waiting("待回执"); }
+                    public void requestStop() { stopping = true; }
+                    public boolean safeToStop() { return done; }
+                    public void cancel() { done = true; }
                     public TaskModuleResult tick() {
-                        return start();
-                    }
-                    @Override
-                    public void cancel() {
+                        assertTrue(stopping);
+                        done = true;
+                        return TaskModuleResult.unconfirmed("回执不完整", Map.of("minecraft:diamond_sword", 1));
                     }
                 };
             }

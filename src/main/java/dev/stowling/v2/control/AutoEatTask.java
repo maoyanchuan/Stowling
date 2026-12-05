@@ -1,5 +1,6 @@
 package dev.stowling.v2.control;
 
+import dev.stowling.v2.model.TaskStorageExperiments;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.AutoEatOptions;
 import dev.stowling.v2.model.ResourceReference;
@@ -12,13 +13,23 @@ import dev.stowling.v2.model.TaskStepKind;
 import dev.stowling.v2.model.TaskTriggerDefinition;
 import dev.stowling.v2.model.TaskTriggerType;
 import java.nio.charset.StandardCharsets;
+import dev.stowling.v2.model.TaskCleanupPolicy;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
 public record AutoEatTask(UUID id, Settings settings) {
     public record Settings(String name, String foodItemId, UUID coordinateId,
             int foodLevelThreshold, int intervalSeconds, boolean enabled,
-            TaskPriority priority, boolean autoRefill, int refillCount, boolean preferInventory) {
+            TaskPriority priority, boolean autoRefill, int refillCount, boolean preferInventory,
+            TaskStorageExperiments storageExperiments) {
+        public Settings(String name, String foodItemId, UUID coordinateId, int foodLevelThreshold,
+                int intervalSeconds, boolean enabled, TaskPriority priority, boolean autoRefill,
+                int refillCount, boolean preferInventory) {
+            this(name, foodItemId, coordinateId, foodLevelThreshold, intervalSeconds, enabled, priority,
+                    autoRefill, refillCount, preferInventory, TaskStorageExperiments.OFF);
+        }
+
         public Settings(String name, String foodItemId, UUID coordinateId,
                 int foodLevelThreshold, int intervalSeconds, boolean enabled) {
             this(name, foodItemId, coordinateId, foodLevelThreshold, intervalSeconds, enabled,
@@ -45,7 +56,8 @@ public record AutoEatTask(UUID id, Settings settings) {
             return new TaskDefinition(id, taskName, priority, false,
                     TaskFlowTemplates.scheduledEating(target, foodItemId, foodLevelThreshold,
                             refillCount, preferInventory),
-                    null, null, false, false, null, null,
+                    null, null, false, false, null,
+                    new TaskCleanupPolicy(null, null, List.of(), null, null, storageExperiments),
                     new AutoEatOptions(autoRefill, coordinateId, refillCount, preferInventory));
         }
 
@@ -90,7 +102,7 @@ public record AutoEatTask(UUID id, Settings settings) {
                     eat.parameters().get(ConfigValidator.FOOD_ITEM_ID), options.coordinateId(),
                     trigger.foodLevelThreshold(), trigger.intervalTicks() / 20, trigger.enabled(),
                     task.priority(), options.autoRefill(), options.refillCount(),
-                    options.preferInventory()));
+                    options.preferInventory(), task.cleanupPolicy().storageExperiments()));
         }
         UUID coordinate = null;
         if (meals.steps().size() == 2) {

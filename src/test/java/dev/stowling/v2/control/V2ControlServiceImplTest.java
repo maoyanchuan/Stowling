@@ -1,5 +1,6 @@
 package dev.stowling.v2.control;
 
+import dev.stowling.v2.model.TaskStorageExperiments;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -152,7 +153,8 @@ class V2ControlServiceImplTest {
                 new TaskRunManager(new FailedNavigation()), List::of);
         var chest = createPoint(service, "Food chest");
         var settings = new AutoEatTask.Settings("Meal", "minecraft:bread", chest.id(), 15, 3,
-                false, TaskPriority.NORMAL, true, 17, false);
+                false, TaskPriority.NORMAL, true, 17, false,
+                new TaskStorageExperiments(false, false, true, false, true));
         var created = service.saveAutoEatTask(null, service.autoEatTasks().revision(), settings);
         assertEquals(settings, created.items().getFirst().settings());
         assertEquals(TaskPriority.NORMAL, service.tasks().tasks().getFirst().priority());

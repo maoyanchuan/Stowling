@@ -17,6 +17,7 @@ final class WithdrawFoodModule implements TaskModuleExecutor {
     private final Integer refillCount;
     private boolean started;
     private boolean inFlight;
+    private boolean stopAfterBatch;
     private WarehouseAccess visit;
 
     WithdrawFoodModule(TaskExecutionContext context, TaskStep step) {
@@ -67,11 +68,16 @@ final class WithdrawFoodModule implements TaskModuleExecutor {
         if (!inFlight) {
             return TaskModuleResult.succeeded("食物获取已完成");
         }
+        if (stopAfterBatch) {
+            visit.stopFoodAfterBatch();
+            stopAfterBatch = false;
+        }
         return handle(visit.pollFood(reserveFood));
     }
 
     @Override
     public void requestStop() {
+        stopAfterBatch = inFlight && context.workspace().cleanupPolicy().storageExperiments().stopFoodAfterBatch();
     }
 
     @Override

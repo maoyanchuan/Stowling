@@ -80,6 +80,19 @@ final class UnstackableZoneRemaindersModule implements TaskModuleExecutor {
     }
 
     @Override
+    public void requestStop() {
+        if (delegate == null) return;
+        if (context.workspace().cleanupPolicy().storageExperiments().drainUnstackableOnStop()) delegate.requestStop();
+        else delegate.cancel();
+    }
+
+    @Override
+    public boolean safeToStop() {
+        return delegate == null || !context.workspace().cleanupPolicy().storageExperiments().drainUnstackableOnStop()
+                || delegate.safeToStop();
+    }
+
+    @Override
     public void cancel() {
         if (delegate != null) delegate.cancel();
     }

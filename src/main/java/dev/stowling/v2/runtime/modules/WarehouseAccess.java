@@ -74,6 +74,10 @@ public final class WarehouseAccess {
         return settleFood(result, reserve);
     }
 
+    void stopFoodAfterBatch() {
+        context.foodConsumption().stopAcquiringAfterBatch();
+    }
+
     FoodConsumptionResult pollFood(boolean reserve) {
         return settleFood(context.foodConsumption().pollAcquiringFood(), reserve);
     }

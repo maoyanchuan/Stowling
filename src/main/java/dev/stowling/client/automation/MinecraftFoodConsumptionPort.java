@@ -269,6 +269,11 @@ public final class MinecraftFoodConsumptionPort
     }
 
     @Override
+    public void stopAcquiringAfterBatch() {
+        foodAccess.stopAfterBatch();
+    }
+
+    @Override
     public void cancelAcquiringFood() {
         foodAccess.cancel();
     }

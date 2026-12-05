@@ -1,5 +1,6 @@
 package dev.stowling.v2.config;
 
+import dev.stowling.v2.model.TaskStorageExperiments;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -264,7 +265,18 @@ public final class ConfigStore {
         JsonObject policy = requireObject(value, "cleanupPolicy");
         requireFields(policy, "cleanupPolicy",
                 Set.of("destinationRef", "resumeMode", "emptyBoxRefs", "packingPositionRef",
-                        "emptyBoxWarehouse"), Set.of());
+                        "emptyBoxWarehouse", "storageExperiments"), Set.of());
+        JsonElement experimentValue = policy.get("storageExperiments");
+        if (experimentValue != null && !experimentValue.isJsonNull()) {
+            var flags = requireObject(experimentValue, "storageExperiments");
+            requireFields(flags, "storageExperiments", TaskStorageExperiments.FIELDS, Set.of());
+            for (var field : flags.entrySet()) {
+                var flag = field.getValue();
+                if (!flag.isJsonPrimitive() || !flag.getAsJsonPrimitive().isBoolean()) {
+                    throw new V2ValidationException("storageExperiments." + field.getKey() + " 必须是布尔值");
+                }
+            }
+        }
         JsonElement boxValue = policy.get("emptyBoxWarehouse");
         if (boxValue != null && !boxValue.isJsonNull()) {
             var boxes = requireObject(boxValue, "emptyBoxWarehouse");

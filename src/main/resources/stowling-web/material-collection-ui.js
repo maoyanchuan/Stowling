@@ -9,6 +9,8 @@
     /** @param {string} id @returns {HTMLElement} */
     const byId = (id) => document.getElementById(id);
     const form = byId("material-task-form");
+    const experiments = StowlingStorageExperiments.create(byId("material-storage-experiments"),
+        StowlingStorageExperiments.fields("MATERIAL"));
     const draft = byId("material-editor");
     const draftToggle = byId("toggle-material-draft");
     const draftBody = byId("material-draft-body");
@@ -98,7 +100,9 @@
         draft.hidden = !isDraft;
         draftToggle.disabled = disabled;
         disclose(draftToggle, draftBody, isDraft && current.expanded);
-        for (const [id, {button, body, state, run}] of taskRows) {
+        experiments.scope("MATERIAL");
+        for (const [id, {button, body, state, run, badge, flags}] of taskRows) {
+            StowlingStorageExperiments.setBadge(badge, "MATERIAL", current?.id === id ? experiments.read() : flags);
             const selected = current?.id === id;
             button.disabled = disabled;
             run.disabled = disabled || !runAllowed || (selected && current.dirty);
@@ -220,6 +224,7 @@
         renderDestinations(params?.targetRef || "");
         renderSources(params?.sourceZoneRef || "");
         const policy = task?.cleanupPolicy || {};
+        experiments.set("MATERIAL", policy.storageExperiments);
         facilities.set({...policy, destinationRef: policy.destinationRef === params?.targetRef
             ? null : policy.destinationRef});
         boxedDelivery.checked = params?.boxedDelivery?.toLowerCase() === "true";
@@ -348,14 +353,17 @@
                 run.setAttribute("aria-label", `运行：${task.name}`);
                 run.addEventListener("click", () => void runTask(task.id));
                 head.append(summary, run);
-                card.append(head, body);
-                row = {card, titleNode, descNode, button: summary, body, state, run};
+                const badge = S.element("p", "task-experiment-active field-message");
+                badge.setAttribute("role", "status");
+                card.append(head, badge, body);
+                row = {card, badge, titleNode, descNode, button: summary, body, state, run};
                 taskRows.set(task.id, row);
             } else {
                 row.titleNode.textContent = task.name;
                 row.descNode.textContent = desc;
                 row.run.setAttribute("aria-label", `运行：${task.name}`);
             }
+            row.flags = task.cleanupPolicy?.storageExperiments;
             if (current?.id === task.id) {
                 targetHost = row.body;
             }
@@ -513,7 +521,7 @@
                     collectMinecarts: String(!skipMinecarts.checked)
                 }
             }],
-            cleanupPolicy: {...cleanup, destinationRef: cleanup.destinationRef || targetRef}
+            cleanupPolicy: {...cleanup, storageExperiments: experiments.read(), destinationRef: cleanup.destinationRef || targetRef}
         };
         saving = true;
         showStatus("正在自动保存…");

@@ -85,6 +85,10 @@ final class MinecraftContainerFoodAccess {
         };
     }
 
+    void stopAfterBatch() {
+        acquiring.stopAfterBatch = true;
+    }
+
     void cancel() {
         if (!scheduler.isClientThread()) {
             scheduler.execute(this::cancel);
@@ -98,6 +102,7 @@ final class MinecraftContainerFoodAccess {
     }
 
     private FoodConsumptionResult pollOpeningFoodContainer() {
+        if (acquiring.stopAfterBatch && !acquiring.visit.requestedOpen()) return finishStoppedOpening();
         var result = acquiring.visit.tick();
         if (result.state() == dev.stowling.v2.runtime.modules.TaskModuleState.FAILED) {
             return failAcquiring(result.message());
@@ -105,11 +110,18 @@ final class MinecraftContainerFoodAccess {
         if (result.state() != dev.stowling.v2.runtime.modules.TaskModuleState.SUCCEEDED) {
             return FoodConsumptionResult.pending(result.message());
         }
+        if (acquiring.stopAfterBatch) return finishStoppedOpening();
         var menu = acquiring.visit.menu();
         if (!menu.getCarried().isEmpty()) {
             return failAcquiring("请先清空鼠标光标上的物品");
         }
         return prepareFoodTransfer(menu);
+    }
+
+    private FoodConsumptionResult finishStoppedOpening() {
+        closeContainer();
+        acquiring = null;
+        return new FoodConsumptionResult(ContainerTransferState.SUCCEEDED, "已停止食物补给", Map.of(), Set.of());
     }
 
     private FoodConsumptionResult prepareFoodTransfer(AbstractContainerMenu menu) {
@@ -234,7 +246,7 @@ final class MinecraftContainerFoodAccess {
                     menu, acquiring.destinationSlot));
             acquiring.remainingCount -= acquiring.takeCount;
             acquiring.placementSent = false;
-            return acquiring.remainingCount > 0 ? prepareFoodTransfer(menu) : closeAcquisition();
+            return !acquiring.stopAfterBatch && acquiring.remainingCount > 0 ? prepareFoodTransfer(menu) : closeAcquisition();
         }
         return FoodConsumptionResult.pending("等待服务器确认取食");
     }
@@ -407,6 +419,7 @@ final class MinecraftContainerFoodAccess {
         private int placedCount;
         private boolean bulkPlacement;
         private boolean placementSent;
+        private boolean stopAfterBatch;
         private int confirmationPolls;
 
         private ActiveAcquiringFood(

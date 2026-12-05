@@ -249,6 +249,8 @@ def console(request):
                 state["revision"] = str(int(state["revision"]) + 1)
                 for item in state["autoClassify"]:
                     if item["id"] == task_id:
+                        if "cleanupPolicy" in body:
+                            item["cleanupPolicy"] = body["cleanupPolicy"]
                         if "cachePolicy" in body:
                             item["cachePolicy"] = body["cachePolicy"]
                         if "packingRecoveryStandBeforePlaceEnabled" in body:
@@ -268,8 +270,17 @@ def console(request):
                 for task in state["tasks"]:
                     if task["id"] == task_id and body.get("steps"):
                         task["steps"][0]["parameters"] = body["steps"][0]["parameters"]
+                        task["cleanupPolicy"] = body.get("cleanupPolicy", {})
                 route.fulfill(json={"revision": state["revision"], "taskId": task_id,
                                     "tasks": state["tasks"], "schedules": {}, "enabledSchedules": []})
+            elif path.startswith("/v1/auto-eat-tasks/") and method == "PUT":
+                task_id = path.split("/")[-1]
+                body = route.request.post_data_json
+                writes.append((method, path, body))
+                state["revision"] = str(int(state["revision"]) + 1)
+                item = next(item for item in state["autoEat"] if item["id"] == task_id)
+                item["settings"].update({key: value for key, value in body.items() if key != "revision"})
+                route.fulfill(json={"revision": state["revision"], "taskId": task_id, "items": state["autoEat"]})
             elif path == "/v1/auto-eat-tasks":
                 route.fulfill(json={"revision": state["revision"], "items": state["autoEat"]})
             elif path == "/v1/task-anomalies" or path.startswith("/v1/task-anomalies/"):
@@ -389,9 +400,9 @@ def test_retained_experimental_menus_and_removed_empty_menus(console):
     card_move.locator(".pickup-task-expand").click()
     assert card_move.locator(".task-experiments-section").count() == 0
     card_eat.locator(".pickup-task-expand").click()
-    assert card_eat.locator(".task-experiments-section").count() == 0
+    expect(card_eat.locator(".task-experiments-section")).to_be_hidden()
     card_material.locator(".move-task-summary").click()
-    assert card_material.locator(".task-experiments-section").count() == 0
+    expect(card_material.locator(".task-experiments-section")).to_be_visible()
     card_classify.locator(".pickup-task-expand").click()
     expect(page.locator("#auto-experiments-settings")).to_be_visible()
     mode.uncheck()
@@ -600,3 +611,43 @@ def test_packing_recovery_stand_is_saved_for_one_task(console):
     first.locator(".pickup-task-expand").click()
     menu.click()
     expect(toggle).to_be_checked()
+
+def test_storage_experiments_follow_the_selected_task_and_save(console):
+    page, state, writes, _, _, _, _, eat, classify, pickup, material = console
+    state["autoEat"][0]["settings"].update(autoRefill=True, coordinateId="11111111-1111-1111-1111-111111111111")
+    page.goto("http://stowling.test/tasks.html")
+    page.locator("#task-debug-mode").check()
+    for task_id, card_selector, header, menu, key, api in [
+        (classify, "#auto-task-list", ".pickup-task-expand", "#auto-experiments-toggle",
+         "confirmedOverflowHandoff", "auto-classify-tasks"),
+        (pickup, "#auto-task-list", ".pickup-task-expand", "#auto-experiments-toggle",
+         "verifyCleanupRetry", "auto-classify-tasks"),
+        (eat, "#auto-eat-list", ".pickup-task-expand", "#auto-eat-storage-experiments summary",
+         "stopFoodAfterBatch", "auto-eat-tasks"),
+        (material, "#material-task-list", ".move-task-summary", "#material-storage-experiments summary",
+         "verifyCleanupRetry", "tasks"),
+    ]:
+        cards = page.locator(f"{card_selector} article")
+        card = (cards.filter(has=page.locator(f"#material-task-body-{task_id}")) if api == "tasks"
+                else page.locator(f'{card_selector} article[data-task-id="{task_id}"]'))
+        card.locator(header).click()
+        card.locator(menu).click()
+        control = card.locator(f'[data-storage-experiment="{key}"]')
+        expect(control).not_to_be_checked()
+        with page.expect_response(lambda response: response.request.method == "PUT"
+                                  and response.url.endswith(f"/v1/{api}/{task_id}")):
+            control.check()
+        payload = writes[-1][2]
+        flags = payload["storageExperiments"] if api == "auto-eat-tasks" else payload["cleanupPolicy"]["storageExperiments"]
+        assert flags[key] is True
+        expect(card.locator(".task-experiment-active")).to_contain_text(key)
+        if api == "auto-eat-tasks":
+            assert_experiment_row_matches_template(
+                page, menu, menu + " strong", f'label:has([data-storage-experiment="{key}"])',
+                f'[data-storage-experiment="{key}"]', card.locator(".task-experiment-active"))
+    page.reload()
+    classification = page.locator(f'#auto-task-list article[data-task-id="{classify}"]')
+    classification.locator(".pickup-task-expand").click()
+    classification.locator("#auto-experiments-toggle").click()
+    expect(classification.locator('[data-storage-experiment="confirmedOverflowHandoff"]')).to_be_checked()
+    expect(classification.locator('[data-storage-experiment="verifyCleanupRetry"]')).not_to_be_checked()

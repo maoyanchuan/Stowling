@@ -35,7 +35,8 @@ final class OverflowItemsModule {
                     dev.stowling.v2.model.ClassificationRemainderPolicy.TOTAL_OVERFLOW_FOLLOWS, false)
                     ? new RobotWarehouseOverflowHandoff(robot, () -> !context.storageAutomation()
                             .hasTemporaryResources(
-                                    context.workspace().inventoryAccount().ownerId()))
+                                    context.workspace().inventoryAccount().ownerId()),
+                            context.workspace().cleanupPolicy().storageExperiments().confirmedOverflowHandoff())
                     : robot;
         }
         var region = reference == null ? null : ResourceReferenceSupport.region(context, reference);

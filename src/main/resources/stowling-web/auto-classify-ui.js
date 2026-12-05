@@ -6,6 +6,8 @@
     const Autosave = window.StowlingTaskAutosave;
     const Picker = window.StowlingResourcePicker;
     const endpoint = "/v1/auto-classify-tasks";
+    const storageExperiments = StowlingStorageExperiments.create(
+        document.querySelector("#auto-experiments-body"), StowlingStorageExperiments.fields("CLASSIFICATION"), true);
     const cleanup = window.StowlingTaskCleanupSettings.create(
         document.querySelector("#auto-cleanup-settings"),
         {allowContinue: false, facilities: true, defaultLabel: "使用本任务缓存位置"});
@@ -286,6 +288,7 @@
         elements.cacheMode.value = draft.cachePolicy.mode;
         elements.cacheThreshold.value = draft.cachePolicy.thresholdPercent;
         elements.cacheEnabled.checked = draft.cachePolicy.enabled;
+        storageExperiments.set(draft.kind || "COMBINED", draft.facilities.storageExperiments);
         elements.packingRecoveryStand.checked = draft.packingRecoveryStandBeforePlaceEnabled === true;
         elements.cacheHandReselect.checked = draft.pickupCacheOpenHandReselectEnabled === true;
         populateSelect(elements.point, state.resources.coordinates, draft.coordinateId,
@@ -362,7 +365,7 @@
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
             },
-            facilities: {...cleanup.read(), ...(kind === "CLASSIFICATION" && boxSettings
+            facilities: {...cleanup.read(), storageExperiments: storageExperiments.read(), ...(kind === "CLASSIFICATION" && boxSettings
                 ? {emptyBoxWarehouse: boxSettings.read()} : {})},
             cleanupDestinationRef: cleanup.read().destinationRef || ""
         };
@@ -558,7 +561,8 @@
     }
 
     function activeExperimentLabels(task) {
-        const labels = [];
+        const flags = (task.facilities || task.cleanupPolicy)?.storageExperiments;
+        const labels = StowlingStorageExperiments.labels(task.kind || "COMBINED", flags);
         if (task.kind !== "CLASSIFICATION" && task.cachePolicy?.enabled) {
             labels.push("打包缓存（cachePolicy.enabled）");
         }

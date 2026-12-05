@@ -915,9 +915,9 @@
             return card;
         }
         if (run.state === "INTERRUPTION_FAILED") {
-            const retry = Stowling.element("button", "primary compact", "重试收尾");
+            const retry = Stowling.element("button", "primary compact", retryLabel(run));
             retry.type = "button";
-            retry.addEventListener("click", () => { void retryInterruption(run.runId); });
+            retry.addEventListener("click", () => { void retryInterruption(run); });
             const skip = Stowling.element("button", "secondary compact", "尝试跳过收尾");
             skip.type = "button";
             skip.addEventListener("click", () => { void skipInterruption(run.runId); });
@@ -1098,7 +1098,7 @@
             if (canManageRuntime() && entry.run?.state === "INTERRUPTION_FAILED") {
                 const actions = Stowling.element("div", "rail-card-actions");
                 actions.append(
-                    railAction("重试收尾", () => void retryInterruption(entry.run.runId)),
+                    railAction(retryLabel(entry.run), () => void retryInterruption(entry.run)),
                     railAction("尝试跳过", () => void skipInterruption(entry.run.runId))
                 );
                 card.append(actions);
@@ -1403,12 +1403,20 @@
      * @param {string} runId
      * @returns {Promise<void>}
      */
-    async function retryInterruption(runId) {
+    function retryLabel(run) {
+        return Object.keys(run.storageToVerify || {}).length ? "核对后重试" : "重试收尾";
+    }
+
+    async function retryInterruption(run) {
+        const runId = run.runId;
+        const items = Object.entries(run.storageToVerify || {});
+        if (items.length && !window.confirm("请核对箱子和背包，将以下未确认物品还原至本批操作前的位置，再确认重试。\n"
+                + items.map(([item, count]) => item + " × " + count).join("\n"))) return;
         try {
             await Stowling.request(
                 `/v1/task-runs/${encodeURIComponent(runId)}`
                     + "/retry-interruption",
-                { method: "POST" }
+                { method: "POST", ...(items.length ? {headers: {"Content-Type": "application/json"}, body: JSON.stringify({restoredStorage: run.storageToVerify})} : {}) }
             );
             await loadRuns();
             Stowling.showToast("正在重新执行中断收尾");

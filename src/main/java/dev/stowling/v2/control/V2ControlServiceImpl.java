@@ -1784,6 +1784,11 @@ public final class V2ControlServiceImpl implements V2ControlService {
     }
 
     @Override
+    public void retryInterruption(UUID runId, Map<String, Integer> restoredStorage) {
+        runs.retryInterruption(runId, restoredStorage);
+    }
+
+    @Override
     public void retryInterruption(UUID runId) {
         runs.retryInterruption(runId);
     }

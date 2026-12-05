@@ -430,6 +430,10 @@ public final class TaskRunManager {
     }
 
     public synchronized void retryInterruption(UUID runId) {
+        retryInterruption(runId, Map.of());
+    }
+
+    public synchronized void retryInterruption(UUID runId, Map<String, Integer> restoredStorage) {
         if (active == null || !active.snapshot.runId().equals(runId)) {
             throw new TaskRunNotFoundException();
         }
@@ -439,6 +443,10 @@ public final class TaskRunManager {
         if (active.prepared.interruptionTask == null && !requiresGlobalCleanup()
                 && !active.stopFailurePending) {
             throw new IllegalStateException("当前运行没有可重试的收尾流程");
+        }
+        if (active.workspace.cleanupPolicy().storageExperiments().verifyCleanupRetry()
+                && !active.unconfirmedStorage.equals(restoredStorage)) {
+            throw new IllegalStateException("请先核对并还原未确认的存取数量 " + active.unconfirmedStorage);
         }
         active.interruptionFailed = false;
         active.unconfirmedStorage = Map.of();
@@ -945,9 +953,10 @@ public final class TaskRunManager {
                         TaskRunState.INTERRUPTING,
                         result.message()
                 );
-                case FAILED -> failInterruption(
-                        "中断收尾失败: " + result.message()
-                );
+                case FAILED -> {
+                    rememberCleanupReceipt(result);
+                    failInterruption("中断收尾失败: " + result.message());
+                }
                 case SUCCEEDED, SKIPPED -> {
                     if (result.state() == TaskModuleState.SKIPPED
                             && active.terminalState == TaskRunState.SUCCEEDED) {
@@ -969,6 +978,13 @@ public final class TaskRunManager {
             failInterruption(
                     "中断收尾异常: " + safeMessage(exception)
             );
+        }
+    }
+
+    private void rememberCleanupReceipt(TaskModuleResult result) {
+        if (active.workspace.cleanupPolicy().storageExperiments().verifyCleanupRetry()
+                && !result.unconfirmed().isEmpty()) {
+            active.unconfirmedStorage = result.unconfirmed();
         }
     }
 
@@ -1018,6 +1034,7 @@ public final class TaskRunManager {
                     return;
                 }
                 if (result.state() == TaskModuleState.FAILED) {
+                    rememberCleanupReceipt(result);
                     active.interruptionFailureMessage = result.message();
                 }
             } catch (RuntimeException exception) {
@@ -1682,7 +1699,9 @@ public final class TaskRunManager {
                 old.totalSteps(),
                 message,
                 old.startedAt(),
-                Instant.now()
+                Instant.now(),
+                state == TaskRunState.INTERRUPTION_FAILED && active.workspace.cleanupPolicy().storageExperiments().verifyCleanupRetry()
+                        ? active.unconfirmedStorage : Map.of()
         );
         replaceRetained(active.snapshot);
     }

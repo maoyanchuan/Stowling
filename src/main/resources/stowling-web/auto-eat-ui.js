@@ -14,6 +14,8 @@
     const draftToggle = $("toggle-auto-eat-draft");
     const draftBody = $("auto-eat-draft-body");
     const form = $("auto-eat-form");
+    const experiments = StowlingStorageExperiments.create($("auto-eat-storage-experiments"),
+        StowlingStorageExperiments.fields("FOOD"));
     const fields = form.querySelector("fieldset");
     const remove = $("delete-auto-eat");
     const source = Settings.switchControl($("auto-eat-refill"));
@@ -90,6 +92,9 @@
             ? "收起自动进食设置" : "展开自动进食设置");
         for (const [id, row] of rows) {
             const selected = editor?.id === id;
+            const refill = selected ? source.checked : row.settings.autoRefill;
+            StowlingStorageExperiments.setBadge(row.badge, refill ? "FOOD" : null,
+                selected ? experiments.read() : row.settings.storageExperiments);
             const pending = pendingSwitch?.id === id;
             const stopBlocked = row.enabled && !admin;
             row.button.disabled = disabled;
@@ -109,6 +114,7 @@
                 : row.enabled ? "监听中" : "已暂停";
         }
         updateSource();
+        experiments.scope(source.checked ? "FOOD" : null);
     }
 
     /** @returns {void} */
@@ -190,8 +196,10 @@
                     void setListening(task.id, listening.checked);
                 });
                 header.append(title, button, listening);
-                card.append(header, body, state);
-                row = {card, titleText, button, body, status: state, listening,
+                const badge = S.element("p", "task-experiment-active field-message");
+                badge.setAttribute("role", "status");
+                card.append(header, badge, body, state);
+                row = {card, badge, titleText, button, body, status: state, listening,
                     name: settings.name, enabled: settings.enabled, settings};
                 rows.set(task.id, row);
             } else {
@@ -309,6 +317,7 @@
         $("auto-eat-interval").value = settings?.intervalSeconds ?? 60;
         $("auto-eat-priority").value = settings?.priority ?? "URGENT";
         source.checked = settings?.autoRefill ?? Boolean(settings?.coordinateId);
+        experiments.set(source.checked ? "FOOD" : null, settings?.storageExperiments);
         refillCount.value = settings?.refillCount ?? 64;
         preferInventory.checked = settings?.preferInventory ?? true;
         refillExpanded = source.checked;
@@ -425,6 +434,7 @@
                 priority: $("auto-eat-priority").value,
                 autoRefill: source.checked,
                 refillCount: refillCount.valueAsNumber,
+                storageExperiments: experiments.read("FOOD"),
                 preferInventory: preferInventory.checked
             });
             if (!body.foodItemId || !form.checkValidity()) {

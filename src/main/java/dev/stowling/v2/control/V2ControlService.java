@@ -238,5 +238,7 @@ public interface V2ControlService {
 
     void retryInterruption(UUID runId);
 
+    void retryInterruption(UUID runId, Map<String, Integer> restoredStorage);
+
     void skipInterruption(UUID runId);
 }

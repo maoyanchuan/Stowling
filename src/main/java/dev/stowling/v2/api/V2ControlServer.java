@@ -1,5 +1,6 @@
 package dev.stowling.v2.api;
 
+import dev.stowling.v2.model.TaskStorageExperiments;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -728,14 +729,26 @@ public final class V2ControlServer implements AutoCloseable {
         if (path.startsWith("/v1/task-runs/")
                 && path.endsWith("/retry-interruption")) {
             requireMethod(method, "POST");
-            requireEmpty(body);
             String prefix = "/v1/task-runs/";
             String suffix = "/retry-interruption";
             String value = path.substring(
                     prefix.length(),
                     path.length() - suffix.length()
             );
-            service.retryInterruption(uuid(value));
+            if (body.isBlank()) {
+                service.retryInterruption(uuid(value));
+            } else {
+                var request = object(body);
+                requireFieldsAny(request, Set.of("restoredStorage"), Set.of("restoredStorage"));
+                var items = jsonObject(request.get("restoredStorage"), "restoredStorage");
+                Map<String, Integer> restored = new java.util.LinkedHashMap<>();
+                for (String item : items.keySet()) {
+                    int count = integer(items, item);
+                    if (count <= 0) throw invalid("核对数量必须为正整数");
+                    restored.put(item, count);
+                }
+                service.retryInterruption(uuid(value), restored);
+            }
             sendJson(exchange, 200, Map.of("retried", true));
             return;
         }
@@ -1011,17 +1024,27 @@ public final class V2ControlServer implements AutoCloseable {
         if (!json.has("cleanupPolicy") || json.get("cleanupPolicy").isJsonNull()) return null;
         JsonObject policy = jsonObject(json.get("cleanupPolicy"), "cleanupPolicy");
         requireFieldsAny(policy, Set.of("destinationRef", "resumeMode", "emptyBoxRefs",
-                "packingPositionRef", "emptyBoxWarehouse"), Set.of());
+                "packingPositionRef", "emptyBoxWarehouse", "storageExperiments"), Set.of());
         String mode = optionalString(policy, "resumeMode");
         try {
             return new dev.stowling.v2.model.TaskCleanupPolicy(
                     optionalString(policy, "destinationRef"), mode == null || mode.isBlank() ? null
                             : dev.stowling.v2.model.TaskResumeMode.valueOf(mode),
                     policy.has("emptyBoxRefs") ? stringArray(policy, "emptyBoxRefs") : List.of(),
-                    optionalString(policy, "packingPositionRef"), emptyBoxWarehousePolicy(policy));
+                    optionalString(policy, "packingPositionRef"), emptyBoxWarehousePolicy(policy), storageExperiments(policy));
         } catch (IllegalArgumentException exception) {
             throw invalid("cleanupPolicy: " + exception.getMessage());
         }
+    }
+
+    private static TaskStorageExperiments storageExperiments(JsonObject policy) {
+        var value = policy.get("storageExperiments");
+        if (value == null || value.isJsonNull()) return TaskStorageExperiments.OFF;
+        var flags = jsonObject(value, "storageExperiments");
+        requireFieldsAny(flags, TaskStorageExperiments.FIELDS, Set.of());
+        return new TaskStorageExperiments(optionalBoolean(flags, "confirmedOverflowHandoff"),
+                optionalBoolean(flags, "drainUnstackableOnStop"), optionalBoolean(flags, "verifyCleanupRetry"),
+                optionalBoolean(flags, "checkPartialBoxDimension"), optionalBoolean(flags, "stopFoodAfterBatch"));
     }
 
     private static dev.stowling.v2.model.EmptyBoxWarehousePolicy emptyBoxWarehousePolicy(
@@ -1069,7 +1092,7 @@ public final class V2ControlServer implements AutoCloseable {
                 "intervalSeconds");
         requireFieldsAny(json, Set.of("revision", "name", "foodItemId", "coordinateId",
                 "foodLevelThreshold", "intervalSeconds", "enabled", "priority", "autoRefill",
-                "refillCount", "preferInventory"), required);
+                "refillCount", "preferInventory", "storageExperiments"), required);
         UUID coordinate = optionalUuid(json, "coordinateId");
         Boolean autoRefill = optionalBooleanValue(json, "autoRefill");
         Integer refillCount = optionalInteger(json, "refillCount");
@@ -1081,7 +1104,7 @@ public final class V2ControlServer implements AutoCloseable {
                         : autoRefill,
                 refillCount == null
                         ? dev.stowling.v2.model.AutoEatOptions.DEFAULT_REFILL_COUNT : refillCount,
-                preferInventory == null || preferInventory);
+                preferInventory == null || preferInventory, storageExperiments(json));
     }
 
     private static AutoClassifyTaskRequest autoClassifyRequest(
@@ -2207,6 +2230,7 @@ public final class V2ControlServer implements AutoCloseable {
                         "/settings-ui.js",
                         read("stowling-web/settings-ui.js", js)
                 ),
+                Map.entry("/storage-experiments.js", read("stowling-web/storage-experiments.js", js)),
                 Map.entry(
                         "/task-debug-mode.js",
                         read("stowling-web/task-debug-mode.js", js)

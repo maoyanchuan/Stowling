@@ -1,5 +1,6 @@
 package dev.stowling.v2.runtime.modules;
 
+import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.automation.ContainerScanResult;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.v2.model.RegionDefinition;
@@ -40,12 +41,16 @@ public final class CacheLocations {
         return ContainerScanResult.success(ContainerTarget.distinct(containers));
     }
 
+    public static boolean inCurrentDimension(TaskExecutionContext context, CoordinatePoint point) {
+        return TaskModuleSupport.dimensionMatches(context, point);
+    }
+
     private static RegionDefinition bounds(TaskExecutionContext context, ResourceReference ref) {
         if (ref.type() == ResourceType.REGION) {
             return ResourceReferenceSupport.region(context, ref);
         }
         var point = ResourceReferenceSupport.coordinate(context, ref);
-        if (!TaskModuleSupport.dimensionMatches(context, point)) return null;
+        if (!inCurrentDimension(context, point)) return null;
         return new RegionDefinition(point.id(), point.name(), point.x(), point.y(), point.z(),
                 point.x(), point.y(), point.z());
     }

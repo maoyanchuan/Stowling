@@ -124,7 +124,7 @@ final class WarehouseLocations {
 
     BlockPosition taskPoint(TaskExecutionContext context, String ref) {
         var point = context.coordinates().get(ResourceReference.parse(ref).uuid());
-        if (point.dimension() != null && !context.navigation().isInDimension(point.dimension())) {
+        if (!CacheLocations.inCurrentDimension(context, point)) {
             return null;
         }
         return new BlockPosition(point.x(), point.y(), point.z());
@@ -150,9 +150,7 @@ final class WarehouseLocations {
         List<BlockPosition> points = List.of();
         List<dev.stowling.v2.model.RegionDefinition> regions = List.of();
         if (ref.type() == dev.stowling.v2.model.ResourceType.COORDINATE) {
-            var point = context.coordinates().get(ref.uuid());
-            if (point == null) throw new IllegalStateException("未满盒存放坐标不存在");
-            points = List.of(new BlockPosition(point.x(), point.y(), point.z()));
+            points = List.of(partialBoxPoint(context, ref));
         } else {
             var region = context.regions().get(ref.uuid());
             if (region == null) throw new IllegalStateException("未满盒存放区域不存在");
@@ -160,6 +158,17 @@ final class WarehouseLocations {
         }
         return resolve(points, regions, Set.copyOf(configuration.emptyBoxContainers()),
                 "未满盒存放");
+    }
+
+    static BlockPosition partialBoxPoint(TaskExecutionContext context, ResourceReference ref) {
+        var point = context.coordinates().get(ref.uuid());
+        if (point == null) throw new IllegalStateException("未满盒存放坐标不存在");
+        if (context.workspace().cleanupPolicy().storageExperiments().checkPartialBoxDimension()
+                && !CacheLocations.inCurrentDimension(context, point)) {
+            throw new IllegalStateException("未满盒存放点「" + point.name() + "」位于 " + point.dimension()
+                    + "，与当前维度不符");
+        }
+        return new BlockPosition(point.x(), point.y(), point.z());
     }
 
     String robotWarehouseScope() {

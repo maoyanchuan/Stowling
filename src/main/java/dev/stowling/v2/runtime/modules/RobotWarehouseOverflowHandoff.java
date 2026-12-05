@@ -8,9 +8,11 @@ final class RobotWarehouseOverflowHandoff implements TaskModuleExecutor {
     private final BooleanSupplier resourcesRecovered;
     private TaskModuleResult terminal;
     private boolean stopping;
+    private final boolean requireConfirmed;
 
     RobotWarehouseOverflowHandoff(TaskModuleExecutor warehouse,
-            BooleanSupplier resourcesRecovered) {
+            BooleanSupplier resourcesRecovered, boolean requireConfirmed) {
+        this.requireConfirmed = requireConfirmed;
         this.warehouse = warehouse;
         this.resourcesRecovered = resourcesRecovered;
     }
@@ -27,7 +29,7 @@ final class RobotWarehouseOverflowHandoff implements TaskModuleExecutor {
 
     private TaskModuleResult accept(TaskModuleResult result) {
         if (result.state() == TaskModuleState.FAILED && !stopping && warehouse.safeToStop()
-                && resourcesRecovered.getAsBoolean()) {
+                && (!requireConfirmed || result.unconfirmed().isEmpty()) && resourcesRecovered.getAsBoolean()) {
             warehouse.cancel();
             terminal = TaskModuleResult.succeeded("机器人仓库未能接收余量，继续总溢出；"
                     + result.message());

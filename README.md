@@ -17,7 +17,7 @@ Stowling 是一款用于自动分类和搬运物品的 Minecraft Fabric 模组�
 
 ## 任务 UI 模板
 
-[标准 HTML 模板](docs/ui/task-settings-standard.html) 可直接用浏览器离线打开。
+[标准 HTML 模板](docs/ui/settings-standard.html) 可直接用浏览器离线打开。
 [项目提示词](docs/ui/task-ui-prompt.md) 已接入 `AGENTS.md`，供 AI 每次处理任务 UI 时读取。
 
 ## Minecraft 26.2 必装模组

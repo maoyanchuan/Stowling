@@ -1,8 +1,8 @@
 # 全任务移动模块迁移执行单
 
-> 在 Stowling 仓库按 `docs/task-movement-migration.md` 完成所有任务的移动模块迁移，逐项验收并按项目规范构建、提交和推送。
+> **已归档（历史迁移执行单）**：全任务移动模块迁移已于 `alpha.425` 完成自动化验收，仅作历史记录，不作为现行开发规范或待执行指令；现行规范见 [项目开发规范](../../AGENTS.md) 与 [移动模块开发流程](../navigation-and-standing.md)。
 
-**交付目标**是让所有任务的玩家移动都经同一公共移动模块执行。任务或动作模块选业务目标、提交坐标和类型、更新或停止请求、消费结果。启动寻路、选择可达站位、避让、移动重试、到达判定和停止确认统一在公共模块实现和修复。执行时先同步当前分支，保留工作区已有修改。盘点基于 `52cc829`，以下类名用于定位当前入口。[项目规范](../AGENTS.md) · [移动模块](navigation-and-standing.md) · [容器交互](container-interactions.md) · [仓库管理](warehouse-management.md)
+**交付目标**是让所有任务的玩家移动都经同一公共移动模块执行。任务或动作模块选业务目标、提交坐标和类型、更新或停止请求、消费结果。启动寻路、选择可达站位、避让、移动重试、到达判定和停止确认统一在公共模块实现和修复。执行时先同步当前分支，保留工作区已有修改。盘点基于 `52cc829`，以下类名用于定位当前入口。[项目规范](../../AGENTS.md) · [移动模块](../navigation-and-standing.md) · [容器交互](../container-interactions.md) · [仓库管理](../warehouse-management.md)
 
 ## 逐项迁移
 
@@ -20,7 +20,7 @@
 ## 实施与完成条件
 
 1. **先统一公共入口，再逐行迁移。** 复用 `NavigationPort`、`BaritoneAutomationNavigation`、`ContainerApproach` 及客户端线程适配。用普通坐标和分类受阻先跑通两种请求，然后继续完成表中其余路径。同一能力只实现一次，场景差异由请求约束表达。
-2. **保持已确认的行为。** 迁移前对照对应任务流程，保留既有站位、避让、等待重试、菜单复用和中断结果。确需调整执行行为时，按根规范记录差异并接入受影响任务实例默认关闭的实验开关。改动 Web 生成器前遵循 UI 阅读路由。[分类流程](task-flows/classification.md) · [刷新缓存](task-flows/refresh-cache.md) · [自动进食](task-flows/auto-eat.md) · [中断收尾](task-cleanup.md)
+2. **保持已确认的行为。** 迁移前对照对应任务流程，保留既有站位、避让、等待重试、菜单复用和中断结果。确需调整执行行为时，按根规范记录差异并接入受影响任务实例默认关闭的实验开关。改动 Web 生成器前遵循 UI 阅读路由。[分类流程](../task-flows/classification.md) · [刷新缓存](../task-flows/refresh-cache.md) · [自动进食](../task-flows/auto-eat.md) · [中断收尾](../task-cleanup.md)
 3. **沿实际调用复核覆盖。** 搜索 `MOVE_TO_COORDINATE` 的生成和消费，以及 `NavigationPort`、`context.navigation()`、`startInteraction`、`startHorizontal`、`startWithinRadius`、`ContainerApproach` 和直接驱动 Baritone 的调用。逐个核对普通、实验、恢复分支。任务侧仅保留请求和业务结果处理；线程调度、追踪和底层寻路属于公共实现。每一行都应能指出实际调用公共模块的位置。
 4. **按路径验证和交付。** 公共入口可从 `BasicModuleSemanticsTest`、`ContainerApproachTest` 入手。拾取、刷新、打包和暂停可分别定位 `DroppedItemCollectionEngineTest`、`MinecraftContainerCacheRefreshTest`、`PackingStandSearchTest`、`ClassificationFoodPauseTest`。按实际改动选择最小定向用例，补足表中涉及的回归路径。最后运行 `.\gradlew.bat assemble`，按根规范交付，并说明各路径的验证结果、实验开关和待用户游戏验证项。
 

@@ -1,6 +1,8 @@
 # 分类区自动扫描识别后端交接
 
-基线 `3ee96b6` · `mod_version=0.1.0-alpha.403` · 2026-12-02。本文供接手重构时定位实现、核对协议、复验现场。已确认的分类规则见[坐标分类交接](coordinate-classification-handoff.md)，扫描主流程及各版本验证状态见[分类区扫描生成流程](task-flows/category-scan-generation.md)。其中 `.395` 已将「跳过片内空组」并入主流程。本文的重构建议待确认，尚未接入执行开关。
+> **已归档（历史交接记录）**：本交接基于 `0.1.0-alpha.403`，其中建议的「角色与附着槽识别」已于 `0.1.0-alpha.406` 并入主流程（详见 [分类区扫描生成流程](../task-flows/category-scan-generation.md)）。本文件仅作历史记录，不作为现行开发规范或待执行指令。
+
+基线 `3ee96b6` · `mod_version=0.1.0-alpha.403` · 2026-12-02。本文原供接手重构时定位实现、核对协议、复验现场。已确认的分类规则见[坐标分类交接](coordinate-classification-handoff.md)，扫描主流程及各版本验证状态见[分类区扫描生成流程](../task-flows/category-scan-generation.md)。其中 `.395` 已将「跳过片内空组」并入主流程。
 
 ## 1. 背景与重构目标
 

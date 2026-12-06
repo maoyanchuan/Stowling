@@ -52,4 +52,4 @@
 2. 玩家站在绑定范围外但能够到箱子时，指定站位的分类请求继续移动，允许原地读取的刷新请求可返回入口。双箱返回实际可用的一侧。
 3. 移动中请求停止时，调用方能区分正在停止和已停妥。恢复后重建本次移动，实际开箱、存取和回执仍由容器交互负责。
 
-alpha.425 已接入两种移动请求。普通坐标、水平区块和移动实体由 `CoordinateMovement` 推进。容器访问和挖盒通过 `ContainerApproach` 提交入口及站位约束。作业预选的回收站位额外提供需要够到的盒子，保留低支撑面落稳和避让要求。客户端通过 `ClientThreadNavigationPort` 调用同一 `BaritoneAutomationNavigation`，调度器继续通过该端口确认停止。逐项验收和待游戏验证内容见[迁移执行单](task-movement-migration.md)。
+alpha.425 已接入两种移动请求。普通坐标、水平区块和移动实体由 `CoordinateMovement` 推进。容器访问和挖盒通过 `ContainerApproach` 提交入口及站位约束。作业预选的回收站位额外提供需要够到的盒子，保留低支撑面落稳和避让要求。客户端通过 `ClientThreadNavigationPort` 调用同一 `BaritoneAutomationNavigation`，调度器继续通过该端口确认停止。逐项验收和待游戏验证内容见[迁移执行单（归档）](archive/task-movement-migration.md)。

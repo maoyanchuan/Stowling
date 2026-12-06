@@ -13,13 +13,6 @@ public final class ClassificationLooseBatchPlan {
             Map<ContainerTarget, Map<String, Integer>> sources, Map<String, Integer> looseLimits,
             List<ShulkerTransferPlanner.Slot> inventory, int inventorySlots,
             Map<String, Integer> stackSizes, int stackLimit) {
-        return plan(sources, looseLimits, inventory, inventorySlots, stackSizes, stackLimit, false);
-    }
-
-    public static Map<ContainerTarget, Map<String, Integer>> plan(
-            Map<ContainerTarget, Map<String, Integer>> sources, Map<String, Integer> looseLimits,
-            List<ShulkerTransferPlanner.Slot> inventory, int inventorySlots,
-            Map<String, Integer> stackSizes, int stackLimit, boolean independentClassification) {
         Map<String, Integer> total = new LinkedHashMap<>();
         sources.values().forEach(items -> items.forEach((key, count) ->
                 total.merge(key, count, Math::addExact)));
@@ -28,7 +21,7 @@ public final class ClassificationLooseBatchPlan {
         }
         Map<String, Integer> categories = new LinkedHashMap<>();
         total.forEach((key, count) -> categories.merge(
-                ItemIdentity.classificationCategory(key, independentClassification), count, Math::addExact));
+                ItemIdentity.category(key), count, Math::addExact));
         if (categories.entrySet().stream().anyMatch(entry -> entry.getValue()
                 > looseLimits.getOrDefault(entry.getKey(), 0))) return Map.of();
         long stacks = total.entrySet().stream().mapToLong(entry -> {

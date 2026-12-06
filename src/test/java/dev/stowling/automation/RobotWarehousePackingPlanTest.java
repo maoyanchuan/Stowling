@@ -51,6 +51,16 @@ class RobotWarehousePackingPlanTest {
     }
 
     @Test
+    void ordinaryAndNamedStoneCannotShareAPureBox() {
+        var stone = new Slot("minecraft:stone", 16, 64);
+        String named = stone.key() + "#sample@" + ItemIdentity.NAMED_ITEM_CATEGORY;
+        assertFalse(RobotWarehousePackingPlan.acceptsIntact(List.of(stone, new Slot(named, 1, 64)), false));
+        assertTrue(RobotWarehousePackingPlan.fitting(List.of(stone), 27, Map.of(named, 1), Map.of(), false).isEmpty());
+        assertEquals(Map.of(named, 1), RobotWarehousePackingPlan.fitting(
+                List.of(stone), 27, Map.of(named, 1), Map.of(), true));
+    }
+
+    @Test
     void pureModeOnlyReusesABoxWithMatchingContents() {
         var mixed = new Box("mixed", List.of(new Slot("minecraft:stone", 64, 64),
                 new Slot("minecraft:dirt", 64, 64)));

@@ -54,7 +54,7 @@ class GlobalPlayerInventoryTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void reconcilesRecoveredNamedBoxAfterOverflow(boolean secondCacheHasSpace) {
-        String box = "minecraft:yellow_shulker_box#s1-2a~minecraft:yellow_shulker_box@stowling:named_item";
+        String box = "minecraft:yellow_shulker_box#s1-2a@minecraft:stone";
         var source = new InventorySource(Map.of(BREAD, 5, box, 1));
         var registry = registry(source);
         var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 1, 64, 0, 2, 64, 0);

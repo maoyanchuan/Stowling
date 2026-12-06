@@ -39,7 +39,8 @@
 | 上报单 | 模块 | 类型 | 状态 |
 | --- | --- | --- | --- |
 | [指定食物箱取出隐含开箱与落格策略](2026-12-06-container-food-withdrawal-contract.md) | 仓库管理、容器交互 | 缺少请求约束 | 已修复 |
-| [批量取出按任务身份选择物品匹配规则](2026-12-06-warehouse-classification-batch-policy.md) | 仓库管理、容器交互 | 模块按任务分支 | 待审核 |
+| [批量取出按任务身份选择物品匹配规则](2026-12-06-warehouse-classification-batch-policy.md) | 仓库管理、容器交互 | 模块按任务分支 | 部分已修复（匹配分叉已修复；上限改名延后） |
+| [全项目统一命名物与潜影盒处理规则](2026-12-06-unified-named-item-and-shulker-rules.md) | 仓库管理、容器交互 | 模块按任务分支 + 契约统一 | 已修复 |
 | [机器人仓库有未确认数量时仍转交总溢出](2026-12-06-warehouse-unconfirmed-overflow-handoff.md) | 仓库管理 | 结果与契约不符 | 待审核 |
 | [不可堆叠余物处理在停止时不等待在途回执](2026-12-06-cleanup-unstackable-stop-without-drain.md) | 中断收尾 | 结果与契约不符 | 待审核 |
 | [未满盒存放坐标不核对维度](2026-12-06-warehouse-partial-box-dimension.md) | 仓库管理 | 结果与契约不符 | 待审核 |

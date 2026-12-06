@@ -14,7 +14,7 @@ public final class RobotWarehousePackingPlan {
     public static boolean acceptsIntact(List<ShulkerTransferPlanner.Slot> contents,
             boolean mixedBoxes) {
         return mixedBoxes || contents.stream().filter(slot -> slot.count() > 0)
-                .map(slot -> ItemIdentity.base(slot.key())).distinct().limit(2).count() <= 1;
+                .map(slot -> ItemIdentity.category(slot.key())).distinct().limit(2).count() <= 1;
     }
 
     public static Optional<String> select(List<Box> boxes, Map<String, Integer> incoming,
@@ -54,17 +54,17 @@ public final class RobotWarehousePackingPlan {
             Map<String, Integer> incoming, Map<String, Integer> stackSizes, boolean mixedBoxes) {
         if (mixedBoxes) return ShulkerTransferPlanner.fitting(contents, slots, incoming, stackSizes);
         var categories = contents.stream().filter(slot -> slot.count() > 0)
-                .map(slot -> ItemIdentity.base(slot.key())).distinct().toList();
+                .map(slot -> ItemIdentity.category(slot.key())).distinct().toList();
         if (categories.size() > 1) return Map.of();
         var choices = categories.isEmpty() ? incoming.keySet().stream()
-                .filter(key -> !ItemIdentity.isBox(key)).map(ItemIdentity::base).distinct()
+                .filter(key -> !ItemIdentity.isBox(key)).map(ItemIdentity::category).distinct()
                 .sorted().toList() : categories;
         Map<String, Integer> best = Map.of();
         int mostFitting = 0;
         for (String category : choices) {
             Map<String, Integer> matching = new LinkedHashMap<>();
             incoming.forEach((key, count) -> {
-                if (category.equals(ItemIdentity.base(key))) matching.put(key, count);
+                if (category.equals(ItemIdentity.category(key))) matching.put(key, count);
             });
             var fitting = ShulkerTransferPlanner.fitting(contents, slots, matching, stackSizes);
             int count = fitting.values().stream().mapToInt(Integer::intValue).sum();

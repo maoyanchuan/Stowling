@@ -238,7 +238,7 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
                         markerAreas.stream().anyMatch(area -> area.contains(position)));
     }
 
-    private static WarehouseInventory.Container container(String dimension,
+    static WarehouseInventory.Container container(String dimension,
             List<BlockPosition> positions, Memory memory, String blockId) {
         Map<String, WarehouseInventory.Entry> items = new LinkedHashMap<>();
         List<WarehouseInventory.Box> boxes = new ArrayList<>();

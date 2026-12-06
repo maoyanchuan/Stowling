@@ -50,14 +50,9 @@ public final class ShulkerTransferPlanner {
 
     public static int remainingBatchSlots(Map<String, Integer> owned,
             Map<String, Integer> stackSizes, int capacity) {
-        return remainingBatchSlots(owned, stackSizes, capacity, false);
-    }
-
-    public static int remainingBatchSlots(Map<String, Integer> owned,
-            Map<String, Integer> stackSizes, int capacity, boolean useNamedEmptyBoxes) {
         long used = 0;
         for (var entry : owned.entrySet()) {
-            if (ItemIdentity.isEmptyBox(entry.getKey(), useNamedEmptyBoxes)) continue;
+            if (ItemIdentity.isEmptyBox(entry.getKey())) continue;
             int limit = ItemIdentity.isBox(entry.getKey()) ? 1
                     : Math.max(1, stackSizes.getOrDefault(entry.getKey(), 64));
             used += (entry.getValue() + (long) limit - 1) / limit;

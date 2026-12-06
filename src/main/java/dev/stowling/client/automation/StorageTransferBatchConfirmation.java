@@ -23,13 +23,8 @@ final class StorageTransferBatchConfirmation {
 
     StorageTransferBatchConfirmation(Map<String, ContainerItemCounts> before, Map<String, Integer> moved,
             boolean withdraw, boolean emptyBoxSupply, boolean emptyBoxReturn) {
-        this(before, moved, withdraw, emptyBoxSupply, emptyBoxReturn, false);
-    }
-
-    StorageTransferBatchConfirmation(Map<String, ContainerItemCounts> before, Map<String, Integer> moved,
-            boolean withdraw, boolean emptyBoxSupply, boolean emptyBoxReturn, boolean useNamedEmptyBoxes) {
         if (emptyBoxReturn && (withdraw || emptyBoxSupply
-                || moved.keySet().stream().anyMatch(key -> !ItemIdentity.isEmptyBox(key, useNamedEmptyBoxes)))) {
+                || moved.keySet().stream().anyMatch(key -> !ItemIdentity.isEmptyBox(key)))) {
             throw new IllegalArgumentException("背包服务器回执仅用于归还空潜影盒");
         }
         this.before = Map.copyOf(before);

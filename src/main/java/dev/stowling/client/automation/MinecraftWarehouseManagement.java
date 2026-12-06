@@ -1,6 +1,7 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ItemIdentity;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.inventory.WarehouseInventory;
 import dev.stowling.v2.cache.RobotWarehouseCache;
@@ -106,7 +107,7 @@ public final class MinecraftWarehouseManagement {
     private static Map<String, Integer> boxContents(ItemStack box) {
         Map<String, Integer> contents = new LinkedHashMap<>();
         MinecraftItemIdentity.contents(box).nonEmptyItemCopyStream().forEach(item ->
-                contents.merge(MinecraftItemIdentity.base(item), item.getCount(), Math::addExact));
+                contents.merge(MinecraftItemIdentity.category(item), item.getCount(), Math::addExact));
         return contents;
     }
 
@@ -149,7 +150,9 @@ public final class MinecraftWarehouseManagement {
             var positions = container.positions();
             var target = new ContainerTarget(positions.getFirst(), "container", null, null,
                     positions.size() > 1 ? positions.get(1) : null);
-            var items = container.items().stream().map(WarehouseInventory.Entry::itemId)
+            var items = container.items().stream()
+                    .filter(entry -> !ItemIdentity.isNamedLooseSelector(entry.key()))
+                    .map(WarehouseInventory.Entry::itemId)
                     .collect(java.util.stream.Collectors.toUnmodifiableSet());
             return new MaterialSource(target, items);
         }

@@ -50,13 +50,9 @@ public final class MinecraftItemIdentity {
         DataComponentPatch patch = normalizedPatch(stack, box);
         if (patch.isEmpty()) return base;
         return VARIANT_KEYS.computeIfAbsent(new Variant(base, patch), variant -> {
-            String category = box ? boxCategory(stack) : excludedByCustomName(stack, false)
-                    ? ItemIdentity.NAMED_ITEM_CATEGORY : "";
-            // Retain both task types' routing categories on the exact inventory key.
-            String alternative = box ? boxCategory(stack, true)
-                    : stack.getMaxStackSize() == 1 && !category.isEmpty() ? base : category;
+            String category = box ? boxCategory(stack)
+                    : excludedByCustomName(stack) ? ItemIdentity.NAMED_ITEM_CATEGORY : "";
             return variant.base() + "#s" + SESSION + "-" + Long.toString(NEXT_ID.incrementAndGet(), 36)
-                    + (alternative.equals(category) ? "" : "~" + alternative)
                     + (category.isEmpty() ? "" : "@" + category);
         });
     }
@@ -113,30 +109,24 @@ public final class MinecraftItemIdentity {
     }
 
     public static String boxCategory(ItemStack stack) {
-        return boxCategory(stack, false);
-    }
-
-    static String boxCategory(ItemStack stack, boolean independentClassification) {
         if (!isBox(stack)) return "";
-        if (excludedByCustomName(stack, independentClassification)) return ItemIdentity.NAMED_ITEM_CATEGORY;
         Set<String> categories = contents(stack).nonEmptyItemCopyStream()
-                .map(item -> category(item, independentClassification)).collect(Collectors.toSet());
+                .map(MinecraftItemIdentity::category).collect(Collectors.toSet());
         return ItemIdentity.boxContentsCategory(categories);
     }
 
-    /** Returns the loose item category used outside independent classification. */
     public static String category(ItemStack stack) {
-        return category(stack, false);
-    }
-
-    static String category(ItemStack stack, boolean independentClassification) {
-        return excludedByCustomName(stack, independentClassification)
+        if (isBox(stack)) {
+            String contents = boxCategory(stack);
+            return contents.isEmpty() ? base(stack) : contents;
+        }
+        return excludedByCustomName(stack)
                 ? ItemIdentity.NAMED_ITEM_CATEGORY : base(stack);
     }
 
-    static boolean excludedByCustomName(ItemStack stack, boolean independentClassification) {
+    static boolean excludedByCustomName(ItemStack stack) {
         return stack.has(DataComponents.CUSTOM_NAME)
-                && (!independentClassification || stack.getMaxStackSize() != 1);
+                && stack.getMaxStackSize() > 1 && !isBox(stack);
     }
 
     public static ItemContainerContents contents(ItemStack stack) {

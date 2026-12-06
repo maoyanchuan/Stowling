@@ -185,6 +185,7 @@ class BasicModuleSemanticsTest {
                 base.containerInspections(), base.categoryMarkerCache(), base.foodConsumption(),
                 (selected, types, volume) -> CategoryZoneResult.success(Map.of(
                         "minecraft:stone", List.of(normal),
+                        ItemIdentity.exact("minecraft:stone#sample@" + ItemIdentity.NAMED_ITEM_CATEGORY), List.of(normal),
                         UnstackableCategoryRule.CATEGORY, List.of(cache, fallback),
                         UnstackableCategoryRule.familyCategory("minecraft:splash_potion"),
                         List.of(potions))), base.coordinates(), base.regions(),
@@ -228,6 +229,40 @@ class BasicModuleSemanticsTest {
         workspace.deferReturnedCacheItems(Map.of(potion, 1), Map.of());
         assertEquals(Set.of(otherPotion), workspace.mixedBoxWithdrawalItems(cache,
                 Set.of(potion, otherPotion, stackablePotion)));
+    }
+
+    @Test
+    void warehouseBatchSettlesTheSameNamedCandidatesInBothWorkspaces() {
+        String tool = "minecraft:diamond_pickaxe#tool";
+        String box = "minecraft:black_shulker_box#loaded@minecraft:stone";
+        String sample = "minecraft:stone#sample@" + ItemIdentity.NAMED_ITEM_CATEGORY;
+        var candidates = List.of(sample, box, tool);
+        var port = new FailedWithdrawals() {
+            @Override
+            public ContainerWithdrawalResult startClassificationBatch(ContainerTarget target,
+                    Set<String> selected, Set<String> fullBoxes, List<String> order, int limit, boolean tightApproach) {
+                var policy = new ClassificationBatchPolicy(fullBoxes, order, limit);
+                var moved = new java.util.LinkedHashMap<String, Integer>();
+                for (String key : candidates) {
+                    if (policy.matches(key, selected) && policy.accepts(key) && policy.hasCapacity()) {
+                        policy.recordConfirmed(key);
+                        moved.put(key, 1);
+                    }
+                }
+                return ContainerWithdrawalResult.succeeded("withdrawn", moved, false);
+            }
+        };
+        var target = target(10, 64, 0, "minecraft:chest");
+        var order = List.of("minecraft:diamond_pickaxe", "minecraft:stone");
+        for (boolean classification : List.of(false, true)) {
+            var workspace = new TaskRunWorkspace();
+            workspace.configureClassificationTask(classification);
+            var context = context(new ForbiddenNavigation(), new RecordingTransfers(), port, new FoodPort(), workspace);
+            var batch = new WarehouseAccess(context, target).startBatch(Set.copyOf(order), Set.of(),
+                    order, 2, classification);
+            assertEquals(Map.of(tool, 1, box, 1), batch.withdrawn());
+            assertEquals(batch.withdrawn(), workspace.managedItems());
+        }
     }
 
     @Test
@@ -3369,7 +3404,7 @@ class BasicModuleSemanticsTest {
         }
     }
 
-    private static final class FailedWithdrawals
+    private static class FailedWithdrawals
             implements ContainerWithdrawalPort {
         @Override
         public ContainerWithdrawalResult startWithdrawal(

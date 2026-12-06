@@ -24,13 +24,13 @@ final class WarehouseStorageRoute {
 
     Optional<ContainerTarget> next(List<ContainerTarget> eligible, List<ClassificationLayoutEntry> classificationLayout,
             Map<ContainerTarget, Set<String>> acceptedItemsByContainer, Set<String> items,
-            Comparator<ContainerTarget> order, boolean classificationTask, ContainerTarget selectedContainer,
+            Comparator<ContainerTarget> order, ContainerTarget selectedContainer,
             ContainerTarget selectedStorageTarget, boolean routeFromCache, WarehouseStock stock) {
         var candidates = eligible.stream().filter(target -> !tried.contains(stock.position(target))).toList();
         Optional<ContainerTarget> next;
         if (!classificationLayout.isEmpty()) {
             next = ClassificationRoutePlanner.planLayout(classificationLayout, candidates,
-                    acceptedItemsByContainer, items, order, classificationTask)
+                    acceptedItemsByContainer, items, order)
                     .stream().findFirst();
         } else if (routeFromCache && selectedContainer != null) {
             storageRoute.removeIf(target -> !candidates.contains(target));
@@ -39,7 +39,7 @@ final class WarehouseStorageRoute {
                         ? selectedContainer.position() : selectedStorageTarget.position();
                 storageRoute.addAll(ClassificationRoutePlanner.plan(start,
                         selectedContainer.position(), candidates, acceptedItemsByContainer,
-                        items, order, classificationTask));
+                        items, order));
             }
             next = storageRoute.isEmpty() ? Optional.empty()
                     : Optional.of(storageRoute.removeFirst());

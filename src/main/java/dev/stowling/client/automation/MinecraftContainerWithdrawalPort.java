@@ -81,16 +81,8 @@ final class MinecraftContainerWithdrawalPort
     public ContainerWithdrawalResult startClassificationBatch(ContainerTarget target,
             Set<String> matchingItemIds, Set<String> fullBoxCategories, List<String> itemOrder,
             int stackLimit, boolean tightApproach) {
-        return startClassificationBatch(target, matchingItemIds, fullBoxCategories, itemOrder,
-                stackLimit, tightApproach, false);
-    }
-
-    @Override
-    public ContainerWithdrawalResult startClassificationBatch(ContainerTarget target,
-            Set<String> matchingItemIds, Set<String> fullBoxCategories, List<String> itemOrder,
-            int stackLimit, boolean tightApproach, boolean independentClassification) {
         ClassificationBatchPolicy policy = new ClassificationBatchPolicy(fullBoxCategories,
-                itemOrder, stackLimit, independentClassification);
+                itemOrder, stackLimit);
         ContainerWithdrawalResult result = startWithdrawal(target, matchingItemIds, true,
                 tightApproach);
         if (result.state() == ContainerTransferState.PENDING) {

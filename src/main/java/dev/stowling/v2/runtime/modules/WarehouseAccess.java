@@ -51,7 +51,7 @@ public final class WarehouseAccess {
     ContainerWithdrawalResult startBatch(Set<String> selected, Set<String> fullBoxes, List<String> order,
             int stackLimit, boolean tightApproach) {
         return settleWithdrawal(context.containerWithdrawals().startClassificationBatch(target, selected, fullBoxes,
-                order, stackLimit, tightApproach, context.workspace().classificationTask()));
+                order, stackLimit, tightApproach));
     }
 
     ContainerWithdrawalResult pollWithdrawal() {

@@ -308,7 +308,7 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         }
         if (counted == null) {
             pendingConfirmation = new StorageTransferBatchConfirmation(pendingBefore, pendingMoves,
-                    withdraw, emptyBoxSupply, emptyBoxReturn, context.workspace().classificationTask());
+                    withdraw, emptyBoxSupply, emptyBoxReturn);
         }
         settle = 0;
         return TaskModuleResult.waiting("正在批量" + (withdraw ? "取出" : "存入"));

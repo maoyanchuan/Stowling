@@ -66,12 +66,12 @@ final class WithdrawItemsModule implements TaskModuleExecutor {
         }
         visit = new WarehouseAccess(context, target);
         inFlight = true;
-        boolean independentClassification = context.workspace().classificationTask();
+        boolean tightApproach = context.workspace().classificationTask();
         return handle(classificationBatch
                 ? visit.startBatch(selected,
                         fullBoxCategories(), context.workspace()
                                 .classificationItemOrder(selected), 27,
-                        independentClassification)
+                        tightApproach)
                 : visit.startWithdrawal(matchingItemIds));
     }
 

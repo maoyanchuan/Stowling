@@ -23,7 +23,7 @@ public final class ClassificationOverflowCapacity {
         int otherLooseSlots = 0;
         for (var slot : stock) {
             if (ItemIdentity.isBox(slot.key())) continue;
-            if (ItemIdentity.base(slot.key()).equals(ItemIdentity.base(key))) {
+            if (ItemIdentity.category(slot.key()).equals(ItemIdentity.category(key))) {
                 sameCategory += slot.count();
                 if (slot.key().equals(key)) matchingSlack += slot.stackSize() - slot.count();
             } else {

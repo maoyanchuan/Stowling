@@ -14,7 +14,13 @@ import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.StorageMode;
 import dev.stowling.v2.model.StoragePolicy;
 import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
+import dev.stowling.client.automation.MinecraftStorageAutomation.MaterialCollection;
+import dev.stowling.v2.model.MaterialRequirements;
+import dev.stowling.v2.runtime.modules.TaskProgress;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -27,6 +33,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import red.jackf.chesttracker.api.memory.Memory;
 
 class MinecraftNamedItemClassificationTest {
     @BeforeAll
@@ -95,18 +102,19 @@ class MinecraftNamedItemClassificationTest {
     }
 
     @Test
-    void legacyRoutingTreatsRenamedBoxesAsUnclassifiableAndKeepsThemOutOfSupplies() {
+    void renamedEmptyBoxesKeepTheirColorAndExactIdentity() {
         ItemStack box = named(box(List.of()), "Team 3");
         String key = MinecraftItemIdentity.key(box);
 
-        assertEquals(ItemIdentity.NAMED_ITEM_CATEGORY, ItemIdentity.category(key));
-        assertEquals(ItemIdentity.NAMED_ITEM_CATEGORY, MinecraftItemIdentity.boxCategory(box));
-        assertFalse(ItemIdentity.isEmptyBox(key));
+        assertEquals("minecraft:black_shulker_box", ItemIdentity.category(key));
+        assertEquals("", MinecraftItemIdentity.boxCategory(box));
+        assertTrue(ItemIdentity.isEmptyBox(key));
+        assertFalse(key.equals(MinecraftItemIdentity.key(box(List.of()))));
         assertFalse(ItemIdentity.matches(key, Set.of("minecraft:stone")));
     }
 
     @Test
-    void independentClassificationRoutesNamedPickaxesAndBoxesWithoutLosingTheirKeys() {
+    void allWorkspacesRouteNamedPickaxesAndBoxesWithoutLosingTheirKeys() {
         String pickaxe = MinecraftItemIdentity.key(named(new ItemStack(Items.DIAMOND_PICKAXE),
                 "Excavation"));
         String loadedBox = MinecraftItemIdentity.key(named(box(List.of(new ItemStack(Items.STONE))),
@@ -118,6 +126,7 @@ class MinecraftNamedItemClassificationTest {
         Set<String> categories = Set.of("minecraft:diamond_pickaxe", "minecraft:stone",
                 "minecraft:black_shulker_box");
         Set<String> stock = Set.of(pickaxe, loadedBox, emptyBox, namedStone);
+        assertTrue(stock.stream().noneMatch(key -> key.contains("~")));
         for (boolean independent : List.of(false, true)) {
             var workspace = new TaskRunWorkspace();
             workspace.configureClassificationTask(independent);
@@ -127,19 +136,20 @@ class MinecraftNamedItemClassificationTest {
                     namedStone, 1));
             workspace.setClassificationDemand(workspace.classificationDemand(List.of(cache),
                     categories));
-            assertEquals(independent ? Set.of(pickaxe, loadedBox, emptyBox) : Set.of(),
+            assertEquals(Set.of(pickaxe, loadedBox, emptyBox),
                     workspace.mixedBoxWithdrawalItems(cache, stock));
-            assertEquals(independent ? List.of(target) : List.of(),
+            assertEquals(List.of(target),
                     workspace.resolvedStorageTargets(loadedBox));
             var withdrawal = new ClassificationBatchPolicy(Set.of(), List.copyOf(categories),
-                    27, workspace.classificationTask());
-            assertEquals(independent, withdrawal.matches(pickaxe, categories));
-            assertEquals(independent, withdrawal.matches(loadedBox, categories));
+                    27);
+            assertTrue(withdrawal.matches(pickaxe, categories));
+            assertTrue(withdrawal.matches(loadedBox, categories));
+            assertFalse(withdrawal.matches(namedStone, categories));
             assertTrue(workspace.resolvedStorageTargets(namedStone).isEmpty());
             assertTrue(workspace.matchesClassificationItem(pickaxe,
                     Set.of(ItemIdentity.exact(pickaxe))));
         }
-        assertFalse(ItemIdentity.isEmptyBox(emptyBox));
+        assertTrue(ItemIdentity.isEmptyBox(emptyBox));
     }
 
     @Test
@@ -149,18 +159,22 @@ class MinecraftNamedItemClassificationTest {
         ItemStack namedStone = named(new ItemStack(Items.STONE), "Sample");
         ItemStack loadedBox = named(box(List.of(helmet, namedStone)), "Box One");
         ItemStack emptyBox = named(box(List.of()), "Box Two");
-        assertEquals(Set.of(), MinecraftStorageAutomation.unstackableKeys(
-                Stream.of(pickaxe, loadedBox, emptyBox, namedStone), false));
         assertEquals(Set.of(MinecraftItemIdentity.key(pickaxe), MinecraftItemIdentity.key(helmet)),
                 MinecraftStorageAutomation.unstackableKeys(
-                        Stream.of(pickaxe, loadedBox, emptyBox, namedStone), true));
+                        Stream.of(pickaxe, loadedBox, emptyBox, namedStone)));
     }
 
     @Test
-    void namedLoadedBoxesSupplyLooseStockInIndependentClassification() {
+    void namedLoadedBoxesRouteByTheirContents() {
         var coalBox = named(box(List.of(new ItemStack(Items.COAL_ORE, 8))), "煤矿石");
-        assertEquals("minecraft:coal_ore", MinecraftItemIdentity.boxCategory(coalBox, true));
-        assertEquals(ItemIdentity.NAMED_ITEM_CATEGORY, MinecraftItemIdentity.boxCategory(coalBox, false));
+        assertEquals("minecraft:coal_ore", MinecraftItemIdentity.category(coalBox));
+        assertEquals("minecraft:coal_ore", MinecraftItemIdentity.boxCategory(coalBox));
+        assertEquals("minecraft:coal_ore", ItemIdentity.category(MinecraftItemIdentity.key(coalBox)));
+        var sample = named(new ItemStack(Items.COAL_ORE), "Sample");
+        var protectedBox = named(box(List.of(sample)), "Protected");
+        assertEquals(ItemIdentity.NAMED_ITEM_CATEGORY, MinecraftItemIdentity.boxCategory(protectedBox));
+        var mixed = named(box(List.of(sample, new ItemStack(Items.COAL_ORE))), "Mixed");
+        assertTrue(ItemIdentity.isMixedBox(MinecraftItemIdentity.key(mixed)));
     }
 
     @Test
@@ -176,7 +190,7 @@ class MinecraftNamedItemClassificationTest {
             String key = MinecraftItemIdentity.key(renamed);
             assertTrue(workspace.matchesClassificationItem(key, Set.of(ordinary)));
             assertEquals(Set.of(ordinary, key), MinecraftStorageAutomation.unstackableKeys(
-                    Stream.of(stack, renamed, emptyBucket), true));
+                    Stream.of(stack, renamed, emptyBucket)));
         }
         assertTrue(ItemIdentity.isNamedLooseSelector(MinecraftItemIdentity.key(emptyBucket)));
         assertFalse(workspace.matchesClassificationItem(MinecraftItemIdentity.key(emptyBucket),
@@ -184,7 +198,7 @@ class MinecraftNamedItemClassificationTest {
     }
 
     @Test
-    void namedEmptyBoxesJoinSupplyAndSettlementInIndependentClassification() {
+    void namedEmptyBoxesJoinSupplyAndSettlementInAllWorkspaces() {
         var plain = box(List.of());
         var yellow = named(new ItemStack(Items.DYED_SHULKER_BOX.yellow()), "黄盒");
         var lime = named(new ItemStack(Items.DYED_SHULKER_BOX.lime()), "绿盒");
@@ -200,16 +214,16 @@ class MinecraftNamedItemClassificationTest {
             assertTrue(workspace.isEmptyBox(MinecraftItemIdentity.key(plain)));
             assertFalse(workspace.isEmptyBox(loadedKey));
             for (ItemStack empty : List.of(yellow, lime)) {
-                assertEquals(independent, workspace.isEmptyBox(MinecraftItemIdentity.key(empty)));
+                assertTrue(workspace.isEmptyBox(MinecraftItemIdentity.key(empty)));
             }
-            assertEquals(independent ? 2 : 0, EmptyBoxSupplyPlan.emptyCount(stock, independent));
-            assertEquals(independent ? namedStock : Map.of(), EmptyBoxSupplyPlan.surplus(stock, 0, 2, independent));
-            assertEquals(independent ? 1 : 0, EmptyBoxSupplyPlan.surplus(stock, 1, 2, independent).size());
-            assertEquals(independent ? 26 : 24, ShulkerTransferPlanner.remainingBatchSlots(stock, Map.of(), 27, independent));
+            assertEquals(2, EmptyBoxSupplyPlan.emptyCount(stock));
+            assertEquals(namedStock, EmptyBoxSupplyPlan.surplus(stock, 0, 2));
+            assertEquals(1, EmptyBoxSupplyPlan.surplus(stock, 1, 2).size());
+            assertEquals(26, ShulkerTransferPlanner.remainingBatchSlots(stock, Map.of(), 27));
         }
         var before = new ContainerItemCounts(1, 0, 0);
         var receipt = new StorageTransferBatchConfirmation(Map.of(yellowKey, before, limeKey, before),
-                namedStock, false, false, true, true);
+                namedStock, false, false, true);
         assertEquals(namedStock, receipt.acceptedServerPlayerSnapshot(key -> 0, key -> 0, true, true)
                 .orElseThrow());
     }
@@ -224,6 +238,77 @@ class MinecraftNamedItemClassificationTest {
         assertFalse(ItemIdentity.isNamedLooseSelector(ItemIdentity.exact(tool)));
         assertFalse(ItemIdentity.isNamedLooseSelector(ItemIdentity.exact(loaded)));
         assertFalse(ItemIdentity.isNamedLooseSelector("minecraft:stone"));
+    }
+
+    @Test
+    void emptyPackingLimitsSelectOnlyOrdinaryStoneFromMixedBox() {
+        var ordinary = new ItemStack(Items.STONE, 5);
+        var reserved = named(new ItemStack(Items.STONE, 64), "Reserved");
+        var mixed = named(box(List.of(reserved, ordinary)), "Storage");
+        var contents = MinecraftItemIdentity.contents(mixed).nonEmptyItemCopyStream().toList();
+        assertEquals(Map.of("minecraft:stone", 5), MinecraftStorageAutomation.CacheBoxBatch.packingRequest(
+                "minecraft:stone", contents, Map.of(), List.of(), 1, 64));
+    }
+
+    @Test
+    void materialCollectionCreditsAndWithdrawsOnlyUsableLooseAndBoxedStock() {
+        var stone = new ItemStack(Items.STONE, 4);
+        var sample = named(new ItemStack(Items.STONE, 32), "Sample");
+        var bucket = named(new ItemStack(Items.BUCKET), "Sample");
+        var pick = named(new ItemStack(Items.DIAMOND_PICKAXE), "Pick");
+        var water = named(new ItemStack(Items.WATER_BUCKET), "Water");
+        var empty = named(box(List.of()), "Packaging");
+        empty.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        var loaded = named(box(List.of(stone, sample, bucket)), "Supplies");
+        var requested = Map.of("minecraft:stone", 8, "minecraft:bucket", 1,
+                "minecraft:water_bucket", 1, "minecraft:diamond_pickaxe", 1,
+                "minecraft:black_shulker_box", 1);
+        var demand = new MaterialDeliveryDemand(requested, new TaskProgress());
+        var contents = List.of(sample, bucket, pick, water, empty, loaded);
+        MaterialCollection.creditDestination(contents, demand);
+        assertEquals(Map.of("minecraft:stone", 4, "minecraft:bucket", 1), demand.remaining());
+
+        var remaining = new LinkedHashMap<>(requested);
+        var byKey = new LinkedHashMap<String, String>();
+        assertEquals(Map.of(MinecraftItemIdentity.key(pick), 1, MinecraftItemIdentity.key(water), 1,
+                MinecraftItemIdentity.key(empty), 1), MaterialCollection.matching(contents, remaining, byKey));
+        assertEquals(1, EmptyBoxSupplyPlan.emptyCount(Map.of(MinecraftItemIdentity.key(empty), 1)));
+        var materials = MaterialCollection.materialsInBox(loaded);
+        assertFalse(MaterialRequirements.canDeliverBox("minecraft:stone", remaining, materials, false, false));
+        assertEquals(0, MaterialRequirements.reserveBoxes(remaining, materials, 1));
+        assertEquals(Map.of("minecraft:stone", 4), MaterialCollection.matching(
+                MinecraftItemIdentity.contents(loaded).nonEmptyItemCopyStream().toList(), remaining, byKey));
+        var pure = named(box(List.of(stone)), "Stone");
+        assertEquals(1, MaterialRequirements.reserveBoxes(remaining, MaterialCollection.materialsInBox(pure), 1));
+    }
+
+    @Test
+    void historyMatchesLiveBoxCategoriesAndExcludesProtectedMaterialsFromSources() {
+        var sample = named(new ItemStack(Items.STONE), "Sample");
+        var bucket = named(new ItemStack(Items.BUCKET), "Sample");
+        var pick = named(new ItemStack(Items.DIAMOND_PICKAXE), "Pick");
+        var empty = named(box(List.of()), "Empty");
+        var ordinary = named(box(List.of(new ItemStack(Items.STONE))), "Stone");
+        var protectedBox = named(box(List.of(sample, bucket)), "Reserved");
+        var history = history(List.of(sample, bucket, protectedBox, empty, pick));
+        assertEquals(ItemIdentity.category(MinecraftItemIdentity.key(protectedBox)),
+                history.boxes().getFirst().category());
+        assertEquals(1, history.emptyBoxes());
+        var source = MinecraftWarehouseManagement.MaterialSource.from(history);
+        assertFalse(source.has("minecraft:stone"));
+        assertFalse(source.has("minecraft:bucket"));
+        assertTrue(source.has("minecraft:diamond_pickaxe"));
+        assertTrue(source.has("minecraft:black_shulker_box"));
+
+        var ordinaryStock = history(List.of(ordinary));
+        assertEquals("minecraft:stone", ordinaryStock.boxes().getFirst().category());
+        assertTrue(MinecraftWarehouseManagement.MaterialSource.from(ordinaryStock).has("minecraft:stone"));
+    }
+
+    private static dev.stowling.inventory.WarehouseInventory.Container history(List<ItemStack> stacks) {
+        var memory = new Memory(stacks, null, List.of(), Optional.empty(), 0, 0, Instant.EPOCH, null, null);
+        return ChestTrackerInventorySource.container("minecraft:overworld",
+                List.of(new BlockPosition(0, 64, 0)), memory, "minecraft:chest");
     }
 
     private static ItemStack named(ItemStack stack, String name) {

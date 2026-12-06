@@ -22,22 +22,11 @@ public final class ClassificationRoutePlanner {
             Set<String> items,
             Comparator<ContainerTarget> preference
     ) {
-        return planLayout(layout, candidates, accepted, items, preference, false);
-    }
-
-    public static List<ContainerTarget> planLayout(
-            List<ClassificationLayoutEntry> layout,
-            List<ContainerTarget> candidates,
-            Map<ContainerTarget, Set<String>> accepted,
-            Set<String> items,
-            Comparator<ContainerTarget> preference,
-            boolean independentClassification
-    ) {
         Set<String> remaining = new LinkedHashSet<>(items);
         List<ContainerTarget> route = new ArrayList<>();
         for (ClassificationLayoutEntry entry : layout) {
             if (remaining.stream().noneMatch(key ->
-                    ItemIdentity.matches(key, Set.of(entry.itemId()), independentClassification))) {
+                    ItemIdentity.matches(key, Set.of(entry.itemId())))) {
                 continue;
             }
             ContainerTarget target = entry.containers().stream().filter(candidates::contains)
@@ -45,7 +34,7 @@ public final class ClassificationRoutePlanner {
             if (target == null) continue;
             if (!route.contains(target)) route.add(target);
             remaining.removeIf(key -> ItemIdentity.matches(key,
-                    accepted.getOrDefault(target, Set.of()), independentClassification));
+                    accepted.getOrDefault(target, Set.of())));
         }
         return List.copyOf(route);
     }
@@ -58,25 +47,13 @@ public final class ClassificationRoutePlanner {
             Set<String> items,
             Comparator<ContainerTarget> preference
     ) {
-        return plan(start, cache, candidates, accepted, items, preference, false);
-    }
-
-    public static List<ContainerTarget> plan(
-            BlockPosition start,
-            BlockPosition cache,
-            List<ContainerTarget> candidates,
-            Map<ContainerTarget, Set<String>> accepted,
-            Set<String> items,
-            Comparator<ContainerTarget> preference,
-            boolean independentClassification
-    ) {
         // Keep the existing capacity preference when choosing between same-category boxes.
         Set<String> remaining = new LinkedHashSet<>(items.stream().sorted().toList());
         List<ContainerTarget> pending = new ArrayList<>();
         List<ContainerTarget> preferred = candidates.stream().sorted(preference).toList();
         for (ContainerTarget target : preferred) {
             Set<String> categories = accepted.getOrDefault(target, Set.of());
-            if (remaining.removeIf(key -> ItemIdentity.matches(key, categories, independentClassification))) {
+            if (remaining.removeIf(key -> ItemIdentity.matches(key, categories))) {
                 pending.add(target);
             }
         }

@@ -39,13 +39,6 @@ public interface ContainerWithdrawalPort {
                 stackLimit);
     }
 
-    default ContainerWithdrawalResult startClassificationBatch(ContainerTarget target,
-            Set<String> matchingItemIds, Set<String> fullBoxCategories, List<String> itemOrder,
-            int stackLimit, boolean tightApproach, boolean independentClassification) {
-        return startClassificationBatch(target, matchingItemIds, fullBoxCategories, itemOrder,
-                stackLimit, tightApproach);
-    }
-
     /** Called on the client tick. An issued opening or transfer still needs its normal settlement. */
     default boolean cancelApproach() { return false; }
 

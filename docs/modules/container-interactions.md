@@ -44,7 +44,7 @@
 | 单箱定量取出 | 按基础物品 ID 共用一个件数上限，可要求可食用组件；按公共主手直开规则开箱，按菜单顺序取入有容量的未锁定格 | 仓库透传 `CountedWithdrawal` |
 | 定量取出停止时机 | 开箱交互前均可停止；交互发出后，根据 `stopAfterBatch` 完成这次取出或结算已发批次即停止 | 调用方 |
 | 背包预留 | 取出时保留的空格数（现行实现中普通取出与批取均固定预留 2 空格，尚未参数化） | 任务（待参数化） |
-| 分类数量上限 | 批量取出上限（现行单位为堆叠数 `stackLimit`，改名及移除按任务类型匹配的分支见[批取策略上报单](../module-issues/2026-12-06-warehouse-classification-batch-policy.md)） | 调用方 |
+| 分类数量上限 | 批量取出上限（现行单位为堆叠数 `stackLimit`，按任务分叉的物品匹配已随[统一命名物与潜影盒规则](../module-issues/2026-12-06-unified-named-item-and-shulker-rules.md)移除，改名延后见 [02 号清单](../tmp-issues/02-batch-matching-and-reserve-slots.md)） | 调用方 |
 | 站位约束 | 交给移动模块的指定站位、接地落稳、避让等要求 | 调用方，见[移动模块](navigation-and-standing.md) |
 | 留箱或关箱 | 访问结束后保留菜单供连续访问，或关闭 | 调用方 |
 

@@ -68,7 +68,7 @@ public final class TaskRunWorkspace {
     }
 
     public synchronized boolean isEmptyBox(String key) {
-        return ItemIdentity.isEmptyBox(key, classificationTask);
+        return ItemIdentity.isEmptyBox(key);
     }
 
     public synchronized boolean classificationTask() {
@@ -76,11 +76,11 @@ public final class TaskRunWorkspace {
     }
 
     public synchronized String classificationCategory(String key) {
-        return ItemIdentity.classificationCategory(key, classificationTask);
+        return ItemIdentity.category(key);
     }
 
     public synchronized boolean matchesClassificationItem(String key, Set<String> categories) {
-        return ItemIdentity.matches(key, categories, classificationTask);
+        return ItemIdentity.matches(key, categories);
     }
 
     public synchronized boolean isMixedClassificationBox(String key) {
@@ -812,7 +812,7 @@ public final class TaskRunWorkspace {
                                 acceptedItemsByContainer.getOrDefault(candidate, Set.of()))))
                 .toList();
         var next = storageRoute.next(candidates, classificationLayout, acceptedItemsByContainer, items.keySet(),
-                order, classificationTask, selectedContainer, selectedStorageTarget,
+                order, selectedContainer, selectedStorageTarget,
                 "carried".equals(itemSource) && !cacheContainers.isEmpty(), warehouse);
         if (next.isPresent()) {
             selectedStorageTarget = next.orElseThrow();

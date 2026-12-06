@@ -104,17 +104,16 @@ final class ResolveContainerCategoriesModule implements TaskModuleExecutor {
                 .anyMatch(UnstackableCategoryRule::isLayoutCategory)) {
             result = expandUnstackableCategories(result, cacheScan);
         }
+        var routable = new LinkedHashMap<>(result.categories());
+        routable.keySet().removeIf(ItemIdentity::isNamedLooseSelector);
+        var layout = result.layout().stream().filter(entry -> !ItemIdentity.isNamedLooseSelector(entry.itemId()));
         if (context.workspace().classificationTask()) {
-            Map<String, List<ContainerTarget>> scoped = new LinkedHashMap<>();
-            result.categories().forEach((key, values) -> scoped.put(key, values.stream()
-                    .map(ContainerTarget::forClassificationStanding).toList()));
-            scoped.keySet().removeIf(ItemIdentity::isNamedLooseSelector);
-            var layout = result.layout().stream()
-                    .filter(entry -> !ItemIdentity.isNamedLooseSelector(entry.itemId()));
-            result = CategoryZoneResult.success(scoped, layout.map(entry ->
-                    new ClassificationLayoutEntry(entry.itemId(), entry.containers().stream()
-                            .map(ContainerTarget::forClassificationStanding).toList())).toList());
+            routable.replaceAll((key, targets) -> targets.stream()
+                    .map(ContainerTarget::forClassificationStanding).toList());
+            layout = layout.map(entry -> new ClassificationLayoutEntry(entry.itemId(), entry.containers()
+                    .stream().map(ContainerTarget::forClassificationStanding).toList()));
         }
+        result = CategoryZoneResult.success(routable, layout.toList());
         Map<ContainerTarget, Set<String>> accepted = new LinkedHashMap<>();
         List<ContainerTarget> targets = new ArrayList<>();
         for (Map.Entry<String, List<ContainerTarget>> entry

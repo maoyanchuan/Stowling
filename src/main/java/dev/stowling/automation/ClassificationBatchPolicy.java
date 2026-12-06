@@ -11,7 +11,6 @@ public final class ClassificationBatchPolicy {
     private final Set<String> fullBoxCategories;
     private final List<String> itemOrder;
     private final int stackLimit;
-    private final boolean independentClassification;
     private final Map<String, Integer> stacksByCategory = new LinkedHashMap<>();
     private String dedicatedCategory;
     private int confirmedStacks;
@@ -26,18 +25,12 @@ public final class ClassificationBatchPolicy {
 
     public ClassificationBatchPolicy(Set<String> fullBoxCategories, List<String> itemOrder,
             int stackLimit) {
-        this(fullBoxCategories, itemOrder, stackLimit, false);
-    }
-
-    public ClassificationBatchPolicy(Set<String> fullBoxCategories, List<String> itemOrder,
-            int stackLimit, boolean independentClassification) {
         if (stackLimit < 0 || stackLimit > StoragePackingPlanner.BOX_SLOTS) {
             throw new IllegalArgumentException("invalid classification batch capacity");
         }
         this.fullBoxCategories = Set.copyOf(fullBoxCategories);
         this.itemOrder = List.copyOf(itemOrder);
         this.stackLimit = stackLimit;
-        this.independentClassification = independentClassification;
     }
 
     public boolean hasCapacity() {
@@ -45,11 +38,11 @@ public final class ClassificationBatchPolicy {
     }
 
     public boolean matches(String key, Set<String> selectors) {
-        return ItemIdentity.matches(key, selectors, independentClassification);
+        return ItemIdentity.matches(key, selectors);
     }
 
     public boolean accepts(String key) {
-        String category = ItemIdentity.classificationCategory(key, independentClassification);
+        String category = ItemIdentity.category(key);
         if (dedicatedCategory != null) {
             return dedicatedCategory.equals(category);
         }
@@ -64,11 +57,11 @@ public final class ClassificationBatchPolicy {
             }
             return Integer.MAX_VALUE;
         }
-        return stacksByCategory.getOrDefault(ItemIdentity.classificationCategory(key, independentClassification), 0);
+        return stacksByCategory.getOrDefault(ItemIdentity.category(key), 0);
     }
 
     public void recordConfirmed(String key) {
-        String category = ItemIdentity.classificationCategory(key, independentClassification);
+        String category = ItemIdentity.category(key);
         if (confirmedStacks == 0 && !ItemIdentity.isBox(key)
                 && fullBoxCategories.contains(category)) {
             dedicatedCategory = category;

@@ -92,6 +92,10 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             this.original = original.copyWithCount(1);
             this.expected = this.original.copy();
         }
+
+        ContainerTarget containerTarget() {
+            return new ContainerTarget(position, MinecraftItemIdentity.base(original));
+        }
     }
 
     private final Minecraft minecraft;

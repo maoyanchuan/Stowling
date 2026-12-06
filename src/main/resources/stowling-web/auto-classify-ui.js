@@ -58,7 +58,6 @@
         cacheThreshold: document.querySelector("#auto-cache-threshold"),
         cacheEnabled: document.querySelector("#auto-cache-packing-enabled"),
         packingRecoveryStand: document.querySelector("#auto-packing-recovery-stand"),
-        cacheHandReselect: document.querySelector("#auto-cache-hand-reselect"),
         pickupHeader: document.querySelector("#auto-pickup-toggle"),
         pickupBody: document.querySelector("#auto-pickup-body"),
         packingHeader: document.querySelector("#auto-packing-toggle"),
@@ -290,7 +289,6 @@
         elements.cacheEnabled.checked = draft.cachePolicy.enabled;
         storageExperiments.set(draft.kind || "COMBINED", draft.facilities.storageExperiments);
         elements.packingRecoveryStand.checked = draft.packingRecoveryStandBeforePlaceEnabled === true;
-        elements.cacheHandReselect.checked = draft.pickupCacheOpenHandReselectEnabled === true;
         populateSelect(elements.point, state.resources.coordinates, draft.coordinateId,
             "请选择坐标页面的检测点");
         Picker.group(elements.point, "coordinate");
@@ -354,8 +352,7 @@
                 : elements.classifyEnabled.checked,
             ...(kind === "CLASSIFICATION" ? {
                 packingRecoveryStandBeforePlaceEnabled: elements.packingRecoveryStand.checked} : {}),
-            ...(kind === "PICKUP" ? {pickupCacheOpenHandReselectEnabled: elements.cacheHandReselect.checked,
-                followUpTaskRef: elements.followUp.value,
+            ...(kind === "PICKUP" ? {followUpTaskRef: elements.followUp.value,
                 followUpEnabled: elements.followUpEnabled.checked,
                 followUpDelaySeconds: elements.followUpDelay.value} : {}),
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
@@ -566,9 +563,6 @@
         if (task.kind !== "CLASSIFICATION" && task.cachePolicy?.enabled) {
             labels.push("打包缓存（cachePolicy.enabled）");
         }
-        if (task.kind === "PICKUP" && task.pickupCacheOpenHandReselectEnabled) {
-            labels.push("缓存开箱前重选安全手持槽（pickup-cache-open-hand-reselect）");
-        }
         if (task.kind === "CLASSIFICATION" && task.packingRecoveryStandBeforePlaceEnabled) {
             labels.push("放盒前先到达回收站位（packing-recovery-stand-before-place）");
         }
@@ -604,9 +598,6 @@
         const recoveryRow = elements.packingRecoveryStand.closest("label");
         recoveryRow.hidden = !classification;
         recoveryRow.inert = !classification;
-        const reselectRow = elements.cacheHandReselect.closest("label");
-        reselectRow.hidden = !pickup;
-        reselectRow.inert = !pickup;
         const overflowPackingRow = elements.overflowPacking.closest("label");
         overflowPackingRow.hidden = !classification;
         overflowPackingRow.inert = !classification;

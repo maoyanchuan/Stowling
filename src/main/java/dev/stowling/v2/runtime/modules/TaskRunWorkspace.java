@@ -18,8 +18,6 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class TaskRunWorkspace {
-    private Set<UUID> pickupCacheDeposits = Set.of();
-    private boolean pickupCacheOpenHandReselectEnabled;
     private boolean classificationTask;
     private boolean packingRecoveryStandBeforePlaceEnabled;
     private boolean classificationDeliveryActive;
@@ -53,22 +51,6 @@ public final class TaskRunWorkspace {
 
     synchronized void endInlineClassification() {
         inlineRecoveryOwner = null;
-    }
-
-    public synchronized void setPickupCacheDeposits(Set<UUID> stepIds) {
-        pickupCacheDeposits = Set.copyOf(stepIds);
-    }
-
-    public synchronized boolean isPickupCacheDeposit(UUID stepId) {
-        return pickupCacheDeposits.contains(stepId);
-    }
-
-    public synchronized void setPickupCacheOpenHandReselectEnabled(boolean enabled) {
-        pickupCacheOpenHandReselectEnabled = enabled;
-    }
-
-    public synchronized boolean pickupCacheOpenHandReselectEnabled() {
-        return pickupCacheOpenHandReselectEnabled;
     }
 
     /** Identifies an independent classification run, never a persisted execution switch. */

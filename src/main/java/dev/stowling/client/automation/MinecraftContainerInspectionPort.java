@@ -14,39 +14,25 @@ final class MinecraftContainerInspectionPort implements ContainerInspectionPort 
     private final Minecraft minecraft;
     private final ClientActionScheduler scheduler;
     private final NavigationPort navigation;
-    private final MinecraftContainerOpenHand.Mode handMode;
-    private final boolean retainHand;
     private final boolean reusePosition;
-    private MinecraftContainerOpenHand hand;
     private MinecraftContainerVisit active;
 
     public MinecraftContainerInspectionPort(Minecraft minecraft, ClientActionScheduler scheduler,
             NavigationPort navigation) {
-        this(minecraft, scheduler, navigation, false, false, MinecraftContainerOpenHand.Mode.TEMPORARY);
+        this(minecraft, scheduler, navigation, false);
     }
 
     private MinecraftContainerInspectionPort(Minecraft minecraft, ClientActionScheduler scheduler,
-            NavigationPort navigation, boolean retainHand, boolean reusePosition,
-            MinecraftContainerOpenHand.Mode handMode) {
+            NavigationPort navigation, boolean reusePosition) {
         this.minecraft = Objects.requireNonNull(minecraft, "minecraft");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.navigation = Objects.requireNonNull(navigation, "navigation");
-        this.handMode = handMode;
-        this.retainHand = retainHand;
         this.reusePosition = reusePosition;
     }
 
     @Override
-    public ContainerInspectionPort withOnDemandHand() {
-        return new MinecraftContainerInspectionPort(minecraft, scheduler, navigation, false, false,
-                MinecraftContainerOpenHand.Mode.ON_DEMAND);
-    }
-
-    @Override
     public ContainerInspectionPort openReadSession() {
-        var mode = handMode == MinecraftContainerOpenHand.Mode.ON_DEMAND
-                ? handMode : MinecraftContainerOpenHand.Mode.READ_SESSION;
-        return new MinecraftContainerInspectionPort(minecraft, scheduler, navigation, true, true, mode);
+        return new MinecraftContainerInspectionPort(minecraft, scheduler, navigation, true);
     }
 
     @Override
@@ -63,10 +49,7 @@ final class MinecraftContainerInspectionPort implements ContainerInspectionPort 
         if (active != null) {
             return ContainerInspectionResult.failed("已有容器检查正在进行");
         }
-        if (retainHand && hand == null) hand = new MinecraftContainerOpenHand(minecraft, handMode);
-        var visitHand = retainHand ? hand : new MinecraftContainerOpenHand(minecraft, handMode);
-        active = new MinecraftContainerVisit(minecraft, navigation, target, visitHand,
-                retainHand, reusePosition, tightApproach);
+        active = new MinecraftContainerVisit(minecraft, navigation, target, reusePosition, tightApproach);
         return ContainerInspectionResult.pending("准备前往容器");
     }
 
@@ -116,10 +99,7 @@ final class MinecraftContainerInspectionPort implements ContainerInspectionPort 
             active.cancelNavigation();
             active.closeMenu();
             active = null;
-        } else if (hand != null) {
-            hand.restore();
         }
-        hand = null;
     }
 
 }

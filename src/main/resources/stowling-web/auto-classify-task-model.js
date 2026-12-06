@@ -75,7 +75,7 @@
             classificationEnabled: kind !== "PICKUP",
             ...(kind !== "COMBINED" ? {kind} : {}),
             ...(kind === "CLASSIFICATION" ? {packingRecoveryStandBeforePlaceEnabled: false} : {}),
-            ...(kind === "PICKUP" ? {pickupCacheOpenHandReselectEnabled: false, followUpEnabled: false,
+            ...(kind === "PICKUP" ? {followUpEnabled: false,
                 followUpTaskRef: "", followUpDelaySeconds: "30"} : {})
         };
     }
@@ -121,7 +121,6 @@
             ...(item?.kind === "CLASSIFICATION" ? {
                 packingRecoveryStandBeforePlaceEnabled: item.packingRecoveryStandBeforePlaceEnabled === true} : {}),
             ...(item?.kind === "PICKUP" ? {
-                pickupCacheOpenHandReselectEnabled: item.pickupCacheOpenHandReselectEnabled === true,
                 followUpEnabled: item.followUpEnabled ?? Boolean(item.followUpTaskRef),
                 followUpTaskRef: item.followUpTaskRef || "",
                 followUpDelaySeconds: String(item.followUpDelaySeconds ?? 30)} : {})
@@ -298,7 +297,6 @@
             ...(draft.kind === "CLASSIFICATION" ? {
                 packingRecoveryStandBeforePlaceEnabled: draft.packingRecoveryStandBeforePlaceEnabled === true} : {}),
             ...(draft.kind === "PICKUP" ? {
-                pickupCacheOpenHandReselectEnabled: draft.pickupCacheOpenHandReselectEnabled === true,
                 followUpEnabled: draft.followUpEnabled === true,
                 followUpTaskRef: draft.followUpTaskRef || "",
                 followUpDelaySeconds: validSeconds(draft.followUpDelaySeconds ?? 30, 0, 86400)

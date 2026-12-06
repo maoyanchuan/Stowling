@@ -7,12 +7,12 @@
 | 业务入口 | 原开箱、读取与确认 | 收尾及迁移入口 |
 | --- | --- | --- |
 | 普通存入、拾取后存缓存（DepositItemsActionModule） | Visit 按目标站位开箱，后者保留原地规则。按精确身份选整组或拆分，核对背包、拾取回执和箱内增量，必要时重读原箱。 | 完成或部分失败交回已存和剩余数量。TransferPort 委托 Visit，重读只核账，不重发原批。 |
-| 独立拾取（PickupCacheCycle） | Visit 准备安全手持，符合条件时满包核对目标并等解除潜行。快捷移动后等待本批完整服务端快照。原留箱只记目标。 | TransferPort 保留目标和本次菜单，连续批次直接使用。界面失效时结束旧批，任务收尾释放留箱。 |
+| 独立拾取（PickupCacheCycle） | Visit 核对目标方块并等待非潜行后以当前主手直开。快捷移动后等待本批完整服务端快照。原留箱只记目标。 | TransferPort 保留目标和本次菜单，连续批次直接使用。界面失效时结束旧批，任务收尾释放留箱。 |
 | 普通取出、分类批次（WithdrawItemsModule、ContainerBatchWithdrawal） | Visit 开箱，按精确身份、分类策略、背包容量选源，连续轮询背包、拾取回执和箱内减量。 | WithdrawalPort 经 Visit，完成、失败、取消释放菜单。保留分类批量上限和预留两空格。 |
-| READ_CONTAINER、标记读取、缓存刷新 | InspectionPort 经 Visit 开箱，从容器槽读去重基础 ID。批量刷新可借用跨箱只读手持和当前位置，另等 Chest Tracker 更新。 | 每箱读完即关。会话持有者结束时归还借槽。普通读取输出到 TaskRunWorkspace，刷新按既有流程更新历史记录。 |
+| READ_CONTAINER、标记读取、缓存刷新 | InspectionPort 经 Visit 开箱，从容器槽读去重基础 ID。批量刷新通过只读会话保留原地读取能力，开箱统一核对方块并非潜行主手直开，另等 Chest Tracker 更新。 | 每箱读完即关。会话持有者结束时释放会话（不切换手持）。普通读取输出到 TaskRunWorkspace，刷新按既有流程更新历史记录。 |
 | 缓存打包、已放置潜影盒、仓储和溢出 | StorageAutomation 选择目标和计划，StorageAccess 经 Visit 读取逐槽物品副本，按组件、容量、任务所有权存取；按原条件重开核账。 | 精确存取结束关箱，独立分类的 StorageSession 可交还同箱继续；仓储回调在记账后执行。 |
-| 空盒供应、归还与满包交换 | StorageAccess 处理普通空盒存取；EmptyBoxExchange 经 Visit 在供应箱执行三次点击，再重开核对暂存物和空盒。 | 同笔重读不重复点击，确认后才登记暂存与取盒。非分类空盒归还可跨重读保留手持。 |
-| 自动取食（WithdrawFoodModule） | 向仓库请求从指定单箱定量取出。StorageAccess 调用 Visit 接近并用普通手持开箱，精确取入可用背包格。 | 按服务端回执交回精确数量、落格及未确认量，仓库按实取结算。 |
+| 空盒供应、归还与满包交换 | StorageAccess 处理普通空盒存取；EmptyBoxExchange 经 Visit 在供应箱执行三次点击，再重开核对暂存物和空盒。 | 同笔重读不重复点击，确认后才登记暂存与取盒。所有访问统一核对方块并非潜行主手直开，不再切手或恢复手持。 |
+| 自动取食（WithdrawFoodModule） | 向仓库请求从指定单箱定量取出。StorageAccess 调用 Visit 接近并按统一“核对方块 + 非潜行主手直开”规则开箱，精确取入可用背包格。 | 按服务端回执交回精确数量、落格及未确认量，仓库按实取结算。 |
 
 原有普通存取端口中的 openBlock 是 Visit 成功后遗留的第二套开箱分支。实际方块交互另有自动取食开箱和 MinecraftShulkerAction 放盒。迁移后开箱统一由 Visit 发送，放盒及挖盒由 ShulkerAction 管理，开始和重试进食仍调用 useItem。
 
@@ -22,7 +22,7 @@
 
 菜单不持有跨任务库存；运行步骤通过 TaskRunWorkspace 传递结果，Chest Tracker 和分类标记缓存按原用途保留历史。
 
-实验标识 `pickup-cache-open-hand-reselect`，归属沿用独立拾取实例的 `pickupCacheOpenHandReselectEnabled`（默认关闭）。它仅在缓存开箱准备阶段生效，满包直开仍检查目标及潜行。分类按需选手；普通存取与当前自动取食使用公共临时手持。此次统一入口不新增配置字段。
+全项目所有任务（分类、拾取、普通存取、只读刷新、空盒交换/归还、自动取食）均已彻底移除开箱安全手（空手或镐），统一为“核对目标方块 + 潜行原地等待 + 非潜行主手直开”。拾取实验 `pickup-cache-open-hand-reselect`（`pickupCacheOpenHandReselectEnabled`）与拾取满包直开特判已彻底退役清理。
 
 alpha.420 定向验证覆盖同箱两批、菜单替换、按组件计数、64 个中实际存入 40 个、停止和重开、拾取重选隔离及原地取食。
 

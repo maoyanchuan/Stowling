@@ -219,14 +219,14 @@ class MinecraftContainerCacheRefreshTest {
     }
 
     @Test
-    void inspectionExceptionReleasesTheRetainedHandSession() {
+    void inspectionExceptionReleasesTheReadSession() {
         var world = new World();
         var inspection = new Inspection();
         var refresh = refresh(world, inspection);
         refresh.start();
         refresh.tick();
         refresh.tick();
-        inspection.session.pollFailure = new IllegalStateException("unsafe hand");
+        inspection.session.pollFailure = new IllegalStateException("inspection failed");
         assertThrows(IllegalStateException.class, refresh::tick);
         assertEquals(1, inspection.session.canceled);
     }

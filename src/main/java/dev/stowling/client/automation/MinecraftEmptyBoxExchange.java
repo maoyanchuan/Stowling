@@ -1,6 +1,5 @@
 package dev.stowling.client.automation;
 
-import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferResult;
 import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
@@ -16,7 +15,6 @@ import net.minecraft.world.item.ItemStack;
 final class MinecraftEmptyBoxExchange implements MinecraftContainerModule.ExchangeRequest {
     private final Minecraft minecraft;
     private final TaskExecutionContext context;
-    private final ContainerTarget supply;
     private MinecraftContainerVisit visit;
     private ItemStack box = ItemStack.EMPTY;
     private String stashedKey;
@@ -40,22 +38,12 @@ final class MinecraftEmptyBoxExchange implements MinecraftContainerModule.Exchan
     private TaskModuleResult terminal;
 
     MinecraftEmptyBoxExchange(Minecraft minecraft, TaskExecutionContext context,
-            ContainerTarget supply,
+            MinecraftContainerVisit visit,
             java.util.function.Consumer<MinecraftContainerModule.ExchangeSettlement> onSettlement) {
         this.minecraft = minecraft;
         this.context = context;
-        this.supply = supply;
         this.onSettlement = onSettlement;
-        visit = newVisit();
-    }
-
-    private MinecraftContainerVisit newVisit() {
-        boolean classification = context.workspace().classificationTask();
-        var mode = classification
-                ? MinecraftContainerOpenHand.Mode.ON_DEMAND : MinecraftContainerOpenHand.Mode.TEMPORARY;
-        return new MinecraftContainerVisit(minecraft, context.navigation(), supply,
-                new MinecraftContainerOpenHand(minecraft, mode), false, false,
-                classification);
+        this.visit = visit;
     }
 
     @Override
@@ -115,7 +103,7 @@ final class MinecraftEmptyBoxExchange implements MinecraftContainerModule.Exchan
 
     private TaskModuleResult reopenSupply() {
         visit.closeMenu();
-        visit = newVisit();
+        visit = visit.reopen();
         opened = false;
         reread = true;
         settle = 0;

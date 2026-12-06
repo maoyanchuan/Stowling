@@ -38,7 +38,6 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
     private final boolean inspect;
     private final boolean emptyBoxSupply;
     private final boolean emptyBoxReturn;
-    private final MinecraftContainerOpenHand returnHand;
     private final Runnable warehouseConfirmation;
     private final MinecraftStorageSession session;
     private boolean sessionStarted;
@@ -81,8 +80,6 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         this.context = context;
         this.target = target;
         emptyBoxReturn = operation == Operation.EMPTY_BOX_RETURN;
-        this.returnHand = emptyBoxReturn && !context.workspace().classificationTask()
-                ? new MinecraftContainerOpenHand(minecraft) : null;
         this.session = session;
         this.remaining = new LinkedHashMap<>(requested);
         this.requestedBases = itemBases(requested);
@@ -96,14 +93,9 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
     }
 
     private MinecraftContainerVisit newVisit() {
-        if (counted == null && context.workspace().classificationTask()) {
-            return new MinecraftContainerVisit(minecraft, context.navigation(), target,
-                    new MinecraftContainerOpenHand(minecraft, MinecraftContainerOpenHand.Mode.ON_DEMAND),
-                    false, session != null && target.standingArea() == null, true);
-        }
-        return returnHand == null
-                ? new MinecraftContainerVisit(minecraft, context.navigation(), target)
-                : new MinecraftContainerVisit(minecraft, context.navigation(), target, returnHand);
+        boolean tightApproach = counted == null && context.workspace().classificationTask();
+        boolean reusePosition = tightApproach && session != null && target.standingArea() == null;
+        return new MinecraftContainerVisit(minecraft, context.navigation(), target, reusePosition, tightApproach);
     }
 
     @Override
@@ -146,8 +138,9 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
             return finish(true, "容器操作已安全停止");
         }
         if (session != null && !sessionStarted) {
-            opened = session.begin(target);
-            if (opened) visit.adoptDisplayedMenu();
+            String retainedType = session.begin(target);
+            opened = retainedType != null;
+            if (opened) visit.adoptDisplayedMenu(MinecraftVisitMenu.forClient(minecraft), retainedType);
             sessionStarted = true;
         }
         if (!opened) {
@@ -264,7 +257,7 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
                 return TaskModuleResult.waiting("等待鼠标物品归位后离开投料范围");
             }
             visit.closeMenu();
-            visit = newVisit();
+            visit = visit.reopen();
             opened = false;
             return TaskModuleResult.waiting("离开掉落物拾取范围后继续存取");
         }
@@ -339,7 +332,7 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         dev.stowling.v2.runtime.TaskTrace.event("RESYNC", "storage.reopen",
                 "读取服务器快照确认容器存取; items=" + pendingMoves, 0, false);
         visit.closeMenu();
-        visit = newVisit();
+        visit = visit.reopen();
         opened = false;
         rereading = true;
         settle = 0;
@@ -410,7 +403,7 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
             finalObservation = true;
         }
         boolean retain = session != null && success && !stop && visit.menu() != null
-                && session.retain(target);
+                && session.retain(target, visit.expectedBlockType());
         if (retain) {
             visit.handOffMenu();
         } else {

@@ -1,8 +1,7 @@
 package dev.stowling.client.automation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.domain.BlockPosition;
@@ -16,18 +15,18 @@ class MinecraftStorageSessionTest {
     void readThenTransferAndRepeatedTransfersReuseOnlyTheOwnedMenu() {
         var access = new Access();
         var session = new MinecraftStorageSession(access);
-        assertFalse(session.begin(FIRST));
+        assertNull(session.begin(FIRST));
         access.menu = new Object();
-        session.retain(FIRST);
-        assertTrue(session.begin(FIRST));
-        session.retain(FIRST);
-        assertTrue(session.begin(FIRST));
+        session.retain(FIRST, "minecraft:chest");
+        assertEquals("minecraft:chest", session.begin(FIRST));
+        session.retain(FIRST, "minecraft:chest");
+        assertEquals("minecraft:chest", session.begin(FIRST));
         assertEquals(0, access.closed);
-        session.retain(FIRST);
+        session.retain(FIRST, "minecraft:chest");
         session.close();
         session.close();
         assertEquals(1, access.closed);
-        assertFalse(session.begin(FIRST));
+        assertNull(session.begin(FIRST));
     }
 
     @Test
@@ -35,15 +34,15 @@ class MinecraftStorageSessionTest {
         var access = new Access();
         var session = new MinecraftStorageSession(access);
         access.menu = new Object();
-        session.retain(FIRST);
-        assertFalse(session.begin(SECOND));
+        session.retain(FIRST, "minecraft:chest");
+        assertNull(session.begin(SECOND));
         assertEquals(1, access.closed);
         access.menu = new Object();
-        session.retain(SECOND);
+        session.retain(SECOND, "minecraft:barrel");
         access.menu = new Object();
-        assertFalse(session.begin(SECOND));
+        assertNull(session.begin(SECOND));
         assertEquals(1, access.closed);
-        assertFalse(new MinecraftStorageSession(access).begin(SECOND));
+        assertNull(new MinecraftStorageSession(access).begin(SECOND));
     }
 
     @Test
@@ -51,14 +50,14 @@ class MinecraftStorageSessionTest {
         var access = new Access();
         var session = new MinecraftStorageSession(access);
         access.menu = new Object();
-        session.retain(FIRST);
+        session.retain(FIRST, "minecraft:chest");
         access.valid = false;
-        assertFalse(session.begin(FIRST));
+        assertNull(session.begin(FIRST));
         session.close();
     }
 
     private static ContainerTarget target(int x) {
-        return new ContainerTarget(new BlockPosition(x, 64, 0), "minecraft:chest");
+        return new ContainerTarget(new BlockPosition(x, 64, 0), "container");
     }
 
     private static final class Access implements MinecraftStorageSession.Access {

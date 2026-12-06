@@ -51,11 +51,6 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert "inert" in page.attrs["auto-experiments-body"]
     assert "auto-experiments-body" in page.parents["auto-packing-settings"]
     assert "auto-classification-on-demand-hand" not in page.attrs
-    reselect = "auto-cache-hand-reselect"
-    assert "auto-experiments-body" in page.parents[reselect]
-    assert "auto-packing-settings" not in page.parents[reselect]
-    assert page.attrs[reselect]["role"] == "switch"
-    assert "checked" not in page.attrs[reselect]
 
     assert page.order.index("refresh-interval-field") < page.order.index(
         "refresh-experiments-settings"
@@ -92,6 +87,9 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
         "auto-pickup-full-inventory-open-fallback-row",
         "auto-pickup-full-inventory-open-fallback",
         "auto-pickup-full-inventory-open-fallback-help",
+        "auto-cache-hand-reselect",
+        "auto-cache-hand-reselect-title",
+        "auto-cache-hand-reselect-help",
     ):
         assert removed not in page.attrs
     assert page.order.index("move-priority") < page.order.index("delete-move-task")

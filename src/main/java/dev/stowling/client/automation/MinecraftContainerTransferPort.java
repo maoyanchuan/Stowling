@@ -35,7 +35,6 @@ final class MinecraftContainerTransferPort
     private final Minecraft minecraft;
     private final ClientActionScheduler scheduler;
     private final NavigationPort navigation;
-    private final MinecraftContainerOpenHand.Mode handMode;
     private ActiveDeposit active;
     private MinecraftContainerVisit retainedVisit;
 
@@ -44,20 +43,9 @@ final class MinecraftContainerTransferPort
             ClientActionScheduler scheduler,
             NavigationPort navigation
     ) {
-        this(minecraft, scheduler, navigation, MinecraftContainerOpenHand.Mode.TEMPORARY);
-    }
-
-    private MinecraftContainerTransferPort(Minecraft minecraft, ClientActionScheduler scheduler,
-            NavigationPort navigation, MinecraftContainerOpenHand.Mode handMode) {
         this.minecraft = Objects.requireNonNull(minecraft, "minecraft");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.navigation = Objects.requireNonNull(navigation, "navigation");
-        this.handMode = handMode;
-    }
-
-    @Override
-    public ContainerTransferPort withOnDemandHand() {
-        return new MinecraftContainerTransferPort(minecraft, scheduler, navigation, MinecraftContainerOpenHand.Mode.ON_DEMAND);
     }
 
     @Override
@@ -74,37 +62,19 @@ final class MinecraftContainerTransferPort
             Map<String, Integer> items,
             boolean tightApproach
     ) {
-        return startDeposit(target, items, tightApproach, false);
-    }
-
-    @Override
-    public ContainerTransferResult startDeposit(ContainerTarget target, Map<String, Integer> items,
-            boolean tightApproach, boolean allowFullInventoryOpenFallback) {
-        return startDeposit(ActiveDeposit.ordinary(target, items, tightApproach, allowFullInventoryOpenFallback));
+        return startDeposit(ActiveDeposit.ordinary(target, items, tightApproach));
     }
 
     @Override
     public ContainerTransferResult startCollectedCacheDeposit(ContainerTarget target,
             Map<String, Integer> items) {
-        return startCollectedCacheDeposit(target, items, false);
-    }
-
-    @Override
-    public ContainerTransferResult startCollectedCacheDeposit(ContainerTarget target,
-            Map<String, Integer> items, boolean allowFullInventoryOpenFallback) {
-        return startDeposit(ActiveDeposit.collectedCache(target, items, allowFullInventoryOpenFallback));
+        return startDeposit(ActiveDeposit.collectedCache(target, items));
     }
 
     @Override
     public ContainerTransferResult startPickupCacheDeposit(ContainerTarget target,
             Map<String, Integer> items) {
-        return startPickupCacheDeposit(target, items, false);
-    }
-
-    @Override
-    public ContainerTransferResult startPickupCacheDeposit(ContainerTarget target,
-            Map<String, Integer> items, boolean reselectOpenHand) {
-        return startDeposit(ActiveDeposit.pickupCache(target, items, reselectOpenHand));
+        return startDeposit(ActiveDeposit.pickupCache(target, items));
     }
 
     @Override
@@ -140,7 +110,6 @@ final class MinecraftContainerTransferPort
             );
         }
         active = deposit;
-        active.handMode = handMode;
         if (active.keepOpen && retainedVisit != null && retainedVisit.targets(active.target)
                 && retainedVisit.menu() != null) {
             active.visit = retainedVisit;
@@ -150,7 +119,8 @@ final class MinecraftContainerTransferPort
             return pollReady();
         }
         releaseRetained();
-        active.visit = active.newVisit(minecraft, navigation, new MinecraftContainerOpenHand.ClientHand(minecraft, minecraft.player));
+        active.visit = new MinecraftContainerVisit(minecraft, navigation, active.target,
+                active.avoidPickups, false, active.tightApproach);
         return ContainerTransferResult.pending("正在打开容器", remaining);
     }
 
@@ -504,8 +474,10 @@ final class MinecraftContainerTransferPort
         }
         closeContainer();
         active.batch.resetUnsettled();
-        active.visit = active.reopenForResynchronization(message, minecraft, navigation,
-                new MinecraftContainerOpenHand.ClientHand(minecraft, minecraft.player));
+        active.phase = Phase.RESYNCHRONIZING;
+        active.rereadReady = false;
+        active.rollbackMessage = message;
+        active.visit = active.visit.reopen();
         return ContainerTransferResult.pending("正在重新读取原缓存，核对实际存入", remaining());
     }
 
@@ -781,7 +753,6 @@ final class MinecraftContainerTransferPort
     }
 
     static final class ActiveDeposit {
-        private MinecraftContainerOpenHand.Mode handMode = MinecraftContainerOpenHand.Mode.TEMPORARY;
         private MinecraftContainerVisit visit;
         private final ContainerTarget target;
         private final Map<String, Integer> remaining;
@@ -792,8 +763,6 @@ final class MinecraftContainerTransferPort
         private final boolean avoidPickups;
         private final boolean keepOpen;
         private final boolean tightApproach;
-        private final boolean allowFullInventoryOpenFallback;
-        private final boolean reselectOpenHand;
         private Phase phase = Phase.OPENING;
         private Instant deadline;
         private boolean rereadReady;
@@ -824,33 +793,16 @@ final class MinecraftContainerTransferPort
         }
 
         static ActiveDeposit ordinary(ContainerTarget target, Map<String, Integer> items,
-                boolean tightApproach, boolean pickupReturn) {
-            return new ActiveDeposit(target, items, true, false, tightApproach, pickupReturn, false);
+                boolean tightApproach) {
+            return new ActiveDeposit(target, items, true, false, tightApproach);
         }
 
-        static ActiveDeposit collectedCache(ContainerTarget target, Map<String, Integer> items,
-                boolean pickupDeposit) {
-            return new ActiveDeposit(target, items, false, false, false, pickupDeposit, false);
+        static ActiveDeposit collectedCache(ContainerTarget target, Map<String, Integer> items) {
+            return new ActiveDeposit(target, items, false, false, false);
         }
 
-        static ActiveDeposit pickupCache(ContainerTarget target, Map<String, Integer> items,
-                boolean reselectOpenHand) {
-            return new ActiveDeposit(target, items, false, true, false, true, reselectOpenHand);
-        }
-
-        MinecraftContainerVisit reopenForResynchronization(String reason, Minecraft minecraft,
-                NavigationPort navigation, MinecraftContainerOpenHand.HandAccess access) {
-            phase = Phase.RESYNCHRONIZING;
-            rereadReady = false;
-            rollbackMessage = reason;
-            return newVisit(minecraft, navigation, access);
-        }
-
-        MinecraftContainerVisit newVisit(Minecraft minecraft, NavigationPort navigation,
-                MinecraftContainerOpenHand.HandAccess access) {
-            var hand = new MinecraftContainerOpenHand(access, handMode, reselectOpenHand);
-            return new MinecraftContainerVisit(minecraft, navigation, target, avoidPickups, hand,
-                    true, false, tightApproach, allowFullInventoryOpenFallback);
+        static ActiveDeposit pickupCache(ContainerTarget target, Map<String, Integer> items) {
+            return new ActiveDeposit(target, items, false, true, false);
         }
 
         private ActiveDeposit(
@@ -858,17 +810,13 @@ final class MinecraftContainerTransferPort
                 Map<String, Integer> remaining,
                 boolean avoidPickups,
                 boolean keepOpen,
-                boolean tightApproach,
-                boolean allowFullInventoryOpenFallback,
-                boolean reselectOpenHand
+                boolean tightApproach
         ) {
             this.target = Objects.requireNonNull(target, "target");
             this.remaining = checkedItems(Objects.requireNonNull(remaining, "items"));
             this.avoidPickups = avoidPickups;
             this.keepOpen = keepOpen;
             this.tightApproach = tightApproach;
-            this.allowFullInventoryOpenFallback = allowFullInventoryOpenFallback;
-            this.reselectOpenHand = reselectOpenHand;
         }
     }
 }

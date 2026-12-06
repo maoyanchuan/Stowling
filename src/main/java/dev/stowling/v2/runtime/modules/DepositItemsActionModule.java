@@ -13,7 +13,6 @@ import java.util.Set;
 
 final class DepositItemsActionModule implements TaskModuleExecutor {
     private final TaskExecutionContext context;
-    private final boolean allowFullInventoryOpenFallback;
     private final ContainerTarget target;
     private final ResourceReference targetReference;
     private final String itemSource;
@@ -31,7 +30,6 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
             TaskStep step
     ) {
         this.context = context;
-        allowFullInventoryOpenFallback = context.workspace().isPickupCacheDeposit(step.id());
         this.targetReference = targetReference(step);
         this.target = target(context, targetReference);
         this.itemSource = itemSource(step);
@@ -89,7 +87,7 @@ final class DepositItemsActionModule implements TaskModuleExecutor {
         visit = new WarehouseAccess(context, target);
         inFlight = true;
         var mode = isCacheDeposit() ? WarehouseAccess.DepositMode.COLLECTED_CACHE : WarehouseAccess.DepositMode.ORDINARY;
-        return handle(visit.startDeposit(itemSource, requested, mode, allowFullInventoryOpenFallback));
+        return handle(visit.startDeposit(itemSource, requested, mode));
     }
 
     @Override

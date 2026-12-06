@@ -46,5 +46,5 @@
 | [收尾失败后重试可能重发未确认数量](2026-12-06-cleanup-retry-unconfirmed.md) | 中断收尾 | 结果与契约不符 + 新增交互 | 待审核 |
 | [自动进食补给中断时不响应停止](2026-12-06-container-food-stop-after-batch.md) | 容器交互 | 缺少请求约束 | 待审核 |
 | [公共模块直接读取任务配置 storageExperiments](2026-12-06-modules-read-storage-experiments.md) | 仓库管理、中断收尾、容器交互 | 模块读取任务配置 | 待审核 |
-| [容器交互按任务类型决定开箱手持](2026-12-06-container-hand-policy-by-task.md) | 容器交互 | 模块按任务分支 | 待审核 |
+| [容器交互按任务类型决定开箱手持](2026-12-06-container-hand-policy-by-task.md) | 容器交互 | 模块按任务分支 | 已修复 |
 | [分类流程中记载的模块级执行规则](2026-12-06-classification-module-rules-in-task.md) | 容器交互、移动 | 任务侧存在模块逻辑 | 待审核 |

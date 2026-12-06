@@ -252,7 +252,7 @@ class PickupCacheCycleTest {
         for (int tick = 0; tick < 60 && scenario.pending == null; tick++) scenario.tick();
         assertFalse(scenario.cycle.safeToStop());
         scenario.cycle.requestStop();
-        scenario.openFailure = "打开容器需要一个空背包槽位或镐，避免误放任务物品";
+        scenario.openFailure = "目标方块不匹配";
         var result = scenario.tick();
         assertEquals(TaskModuleState.FAILED, result.state());
         assertTrue(result.message().contains(scenario.openFailure));
@@ -263,13 +263,9 @@ class PickupCacheCycleTest {
 
     @Test
     void consecutiveBatchesUseThePickupDepositEntryPointWithoutStepOptions() {
-        for (boolean enabled : List.of(false, true)) {
-            var scenario = new Scenario(5);
-            scenario.workspace.setPickupCacheOpenHandReselectEnabled(enabled);
-            assertEquals(TaskModuleState.SUCCEEDED, scenario.run().state());
-            assertEquals(List.of(4, 1), scenario.discDeposits());
-            assertEquals(List.of(enabled, enabled), scenario.reselectOptions);
-        }
+        var scenario = new Scenario(5);
+        assertEquals(TaskModuleState.SUCCEEDED, scenario.run().state());
+        assertEquals(List.of(4, 1), scenario.discDeposits());
     }
 
     private static final class Scenario
@@ -279,7 +275,6 @@ class PickupCacheCycleTest {
         private final Map<ContainerTarget, Integer> capacity = new LinkedHashMap<>();
         private final List<Map<String, Integer>> requests = new ArrayList<>();
         private final List<Map<String, Integer>> deposits = new ArrayList<>();
-        private final List<Boolean> reselectOptions = new ArrayList<>();
         private final List<ContainerTarget> targets = new ArrayList<>();
         private final PlayerInventoryManager inventory;
         private final TaskRunWorkspace workspace;
@@ -422,8 +417,7 @@ class PickupCacheCycleTest {
 
         @Override
         public ContainerTransferResult startPickupCacheDeposit(ContainerTarget target,
-                Map<String, Integer> cargo, boolean reselectOpenHand) {
-            reselectOptions.add(reselectOpenHand);
+                Map<String, Integer> cargo) {
             assertTrue(pending == null, "never reset an unconfirmed batch");
             if (!open || !target.equals(opened)) {
                 opens++;

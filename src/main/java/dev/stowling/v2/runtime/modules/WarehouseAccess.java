@@ -30,12 +30,12 @@ public final class WarehouseAccess {
     enum DepositMode { ORDINARY, COLLECTED_CACHE, PICKUP_CACHE }
 
     ContainerTransferResult startDeposit(String source, Map<String, Integer> items,
-            DepositMode mode, boolean openHandOption) {
+            DepositMode mode) {
         var port = context.containerTransfers();
         var result = switch (mode) {
-            case ORDINARY -> port.startDeposit(target, items, context.workspace().classificationTask(), openHandOption);
-            case COLLECTED_CACHE -> port.startCollectedCacheDeposit(target, items, openHandOption);
-            case PICKUP_CACHE -> port.startPickupCacheDeposit(target, items, openHandOption);
+            case ORDINARY -> port.startDeposit(target, items, context.workspace().classificationTask());
+            case COLLECTED_CACHE -> port.startCollectedCacheDeposit(target, items);
+            case PICKUP_CACHE -> port.startPickupCacheDeposit(target, items);
         };
         return settleDeposit(source, result);
     }

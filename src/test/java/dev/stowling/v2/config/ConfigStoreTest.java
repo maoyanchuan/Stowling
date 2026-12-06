@@ -68,18 +68,22 @@ class ConfigStoreTest {
             rootStep.getAsJsonArray(child).get(0).getAsJsonObject().getAsJsonObject("parameters")
                     .addProperty(parameter, false);
         }
-        String field = "pickupFullInventoryOpenFallbackEnabled";
+        var fields = List.of("pickupFullInventoryOpenFallbackEnabled", "pickupCacheOpenHandReselectEnabled");
         var definition = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
         for (String value : List.of("true", "false", "null", "absent")) {
-            if (value.equals("absent")) definition.remove(field);
-            else definition.add(field, JsonParser.parseString(value));
+            for (String field : fields) {
+                if (value.equals("absent")) definition.remove(field);
+                else definition.add(field, JsonParser.parseString(value));
+            }
             byte[] legacy = json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
             Files.write(path, legacy);
             var loaded = store.read();
             assertEquals(expected, loaded.config());
             org.junit.jupiter.api.Assertions.assertArrayEquals(legacy, Files.readAllBytes(path));
             store.save(loaded.revision(), loaded.config());
-            assertFalse(Files.readString(path).contains(parameter));
+            var saved = Files.readString(path);
+            assertFalse(saved.contains(parameter));
+            for (String field : fields) assertFalse(saved.contains(field));
             assertEquals(expected, new ConfigStore(path).read().config());
         }
     }

@@ -1,0 +1,152 @@
+package dev.stowling.client.automation;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.NavigationPort;
+import dev.stowling.automation.NavigationStatus;
+import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.runtime.modules.TaskModuleState;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Stream;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntityEquipment;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.DecoratedPotBlockEntity;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class MinecraftContainerVisitTest {
+    private static final BlockPosition POINT = new BlockPosition(3, 64, 2);
+    private static final NavigationPort NAVIGATION = new NavigationPort() {
+        public NavigationStatus start(BlockPosition target) { throw new AssertionError(); }
+        public NavigationStatus status(BlockPosition target) { throw new AssertionError(); }
+        public void cancel() {}
+    };
+
+    @BeforeAll
+    static void initialize() {
+        MinecraftTestBootstrap.initialize();
+    }
+
+    static Stream<ItemStack> mainHands() {
+        return Stream.of(new ItemStack(Items.STONE), new ItemStack(Items.WATER_BUCKET),
+                new ItemStack(Items.IRON_AXE), new ItemStack(Items.IRON_PICKAXE), ItemStack.EMPTY);
+    }
+
+    @ParameterizedTest
+    @MethodSource("mainHands")
+    void firstTickUsesCurrentMainHand(ItemStack held) {
+        var inventory = new Inventory(null, new EntityEquipment());
+        inventory.setSelectedSlot(4);
+        inventory.setItem(4, held);
+        var pickaxe = new ItemStack(Items.DIAMOND_PICKAXE);
+        inventory.setItem(20, pickaxe);
+        var visit = visit("minecraft:chest");
+        var uses = new ArrayList<InteractionHand>();
+        var result = visit.openAt(POINT, Blocks.CHEST.defaultBlockState(), null, false, hand -> {
+            uses.add(hand);
+            assertEquals(4, inventory.getSelectedSlot());
+            assertSame(held, inventory.getItem(inventory.getSelectedSlot()));
+        });
+        assertEquals(TaskModuleState.WAITING, result.state());
+        assertTrue(visit.requestedOpen());
+        assertEquals(List.of(InteractionHand.MAIN_HAND), uses);
+        assertSame(pickaxe, inventory.getItem(20));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void replacedBlockFailsEvenWhenSneaking(boolean sneaking) {
+        var visit = visit("minecraft:chest");
+        var result = visit.openAt(POINT, Blocks.BARREL.defaultBlockState(), null, sneaking,
+                hand -> fail("unexpected interaction"));
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertTrue(result.message().contains("minecraft:chest"));
+        assertTrue(result.message().contains("minecraft:barrel"));
+        assertFalse(visit.requestedOpen());
+    }
+
+    @Test
+    void sneakReleaseOpensOnlyThePreviouslyObservedContainer() {
+        var chest = Blocks.CHEST.defaultBlockState();
+        var barrel = Blocks.BARREL.defaultBlockState();
+        var pos = new BlockPos(POINT.x(), POINT.y(), POINT.z());
+        var entity = new ChestBlockEntity(pos, chest);
+        var visit = visit("container");
+        for (int tick = 0; tick < 3; tick++) {
+            assertEquals(TaskModuleState.WAITING, visit.openAt(POINT, chest, entity, true,
+                    hand -> fail("interaction while sneaking")).state());
+            assertFalse(visit.requestedOpen());
+        }
+        var uses = new ArrayList<InteractionHand>();
+        visit.openAt(POINT, chest, entity, false, uses::add);
+        assertEquals(List.of(InteractionHand.MAIN_HAND), uses);
+        var reopen = visit.reopen();
+        assertEquals(TaskModuleState.FAILED, reopen.openAt(POINT, barrel, new BarrelBlockEntity(pos, barrel),
+                false, hand -> fail("reopened a replacement")).state());
+    }
+
+    @Test
+    void emptyBoxExchangeUsesTheOpenedSupplyMenuWithAFullInventory() {
+        var inventory = new Inventory(null, new EntityEquipment());
+        for (int slot = 0; slot < 36; slot++) inventory.setItem(slot, new ItemStack(Items.STONE, 64));
+        var menu = ChestMenu.threeRows(1, inventory);
+        menu.setCarried(new ItemStack(Items.STONE));
+        MinecraftContainerInteractions.contentsInitialized(menu,
+                menu.slots.stream().map(slot -> slot.getItem()).toList(), menu.getCarried());
+
+        var visit = visit("minecraft:chest");
+        var exchange = new MinecraftEmptyBoxExchange(null, null, visit, receipt -> fail("premature settlement"));
+        visit.openAt(POINT, Blocks.CHEST.defaultBlockState(), null, false, hand -> {
+            assertEquals(InteractionHand.MAIN_HAND, hand);
+            visit.adoptDisplayedMenu(new MinecraftVisitMenu(() -> menu), "minecraft:chest");
+        });
+        var result = exchange.start();
+        assertEquals(TaskModuleState.WAITING, result.state());
+        assertTrue(result.message().contains("鼠标"));
+        assertTrue(exchange.box().isEmpty());
+        assertEquals(64, inventory.getItem(inventory.getSelectedSlot()).getCount());
+    }
+
+    @Test
+    void coordinateOnlyRequestRejectsANonContainer() {
+        var visit = visit("container");
+        assertEquals(TaskModuleState.FAILED, visit.openAt(POINT, Blocks.STONE.defaultBlockState(), null,
+                false, hand -> fail("opened stone")).state());
+        var pot = Blocks.DECORATED_POT.defaultBlockState();
+        assertEquals(TaskModuleState.FAILED, visit.openAt(POINT, pot, new DecoratedPotBlockEntity(BlockPos.ZERO, pot),
+                false, hand -> fail("used a held item on a pot")).state());
+        assertFalse(visit.requestedOpen());
+    }
+
+    @Test
+    void replacedBoxFailsOnSneakRelease() {
+        var resource = new MinecraftShulkerAction.Resource(POINT, new ItemStack(Items.DYED_SHULKER_BOX.red()));
+        var visit = visit(resource.containerTarget().type());
+        assertEquals(TaskModuleState.WAITING, visit.openAt(POINT, Blocks.DYED_SHULKER_BOX.red().defaultBlockState(),
+                null, true, hand -> fail("interaction while sneaking")).state());
+        assertEquals(TaskModuleState.FAILED, visit.openAt(POINT, Blocks.SHULKER_BOX.defaultBlockState(),
+                null, false, hand -> fail("opened different box")).state());
+        assertFalse(visit.requestedOpen());
+    }
+
+    private static MinecraftContainerVisit visit(String type) {
+        return new MinecraftContainerVisit(null, NAVIGATION, new ContainerTarget(POINT, type), false, false);
+    }
+}

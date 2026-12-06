@@ -1114,7 +1114,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             if (resource.broken) {
                 breakBox.run();
             } else {
-                read(new ContainerTarget(resource.position, "minecraft:shulker_box"), contents -> {
+                read(resource.containerTarget(), contents -> {
                     resource.expected = resource.original.copyWithCount(1);
                     resource.expected.set(DataComponents.CONTAINER,
                             ItemContainerContents.fromItems(contents));
@@ -1136,7 +1136,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                             () -> restoreIntakeStash(stash, after)));
                     return;
                 }
-                var placed = new ContainerTarget(resource.position, "minecraft:shulker_box");
+                var placed = resource.containerTarget();
                 read(placed, contents -> {
                     Map<String, Integer> raw = new LinkedHashMap<>();
                     owned().forEach((key, count) -> {
@@ -1317,7 +1317,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private void place(ItemStack empty) {
             var resource = new MinecraftShulkerAction.Resource(site, empty);
             resources.put(owner(), resource);
-            var target = new ContainerTarget(site, "minecraft:shulker_box");
+            var target = resource.containerTarget();
             steps.add(new Step(new MinecraftShulkerAction(minecraft, context, resource, true),
                     () -> read(target, contents -> {
                         Map<String, Integer> fitting = ShulkerTransferPlanner.fitting(
@@ -1714,7 +1714,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 }
                 var resource = new MinecraftShulkerAction.Resource(site, box);
                 resources.put(owner(), resource);
-                var boxTarget = new ContainerTarget(site, "minecraft:shulker_box");
+                var boxTarget = resource.containerTarget();
                 steps.add(new Step(new MinecraftShulkerAction(minecraft, context, resource, true),
                         () -> takeBoxMaterials(source, boxTarget, resource)));
             }));
@@ -1810,7 +1810,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             BlockPosition site = chooseSite(context, destinations.getFirst(), null, configuration);
             var resource = new MinecraftShulkerAction.Resource(site, box);
             resources.put(owner(), resource);
-            var boxTarget = new ContainerTarget(site, "minecraft:shulker_box");
+            var boxTarget = resource.containerTarget();
             steps.add(new Step(new MinecraftShulkerAction(minecraft, context, resource, true),
                     () -> transfer(boxTarget, items, false,
                             () -> recover(() -> finishPacking(resource, after)))));
@@ -2697,7 +2697,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     donorProgress = false;
                 }
                 placement.place(box, resource -> {
-                    var source = new ContainerTarget(resource.position, "minecraft:shulker_box");
+                    var source = resource.containerTarget();
                     if (packingCategory != null) {
                         Map<String, Integer> requested = packingRequest(
                                 MinecraftItemIdentity.contents(box).nonEmptyItemCopyStream().toList());
@@ -3302,7 +3302,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private void placeBox() {
             placement.place(box, resource -> {
-                boxTarget = new ContainerTarget(resource.position, "minecraft:shulker_box");
+                boxTarget = resource.containerTarget();
                 fillBox();
             });
         }
@@ -3572,7 +3572,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private void placeRefillBox(BoxPlacement placement) {
             madeProgress = false;
             placement.place(box, resource -> {
-                boxTarget = new ContainerTarget(resource.position, "minecraft:shulker_box");
+                boxTarget = resource.containerTarget();
                 extractLoose();
             });
         }
@@ -4066,7 +4066,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             var target = currentSource == null ? destinations.getFirst() : currentSource;
             planPlacement(target, null).place(box, resource -> {
                 var drain = new ContainerBatchWithdrawal(context,
-                        new ContainerTarget(resource.position, "minecraft:shulker_box"), items,
+                        resource.containerTarget(), items,
                         Math.min(StoragePackingPlanner.BOX_SLOTS, remainingBatchSlots() + 1));
                 steps.add(new Step(drain, () -> recover(() -> {
                     box = resource.expected;
@@ -4091,7 +4091,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private void placeOverflowBox() {
             var target = reusedFrom == null ? destinations.getFirst() : reusedFrom;
             planPlacement(target, null).place(box, resource -> {
-                boxTarget = new ContainerTarget(resource.position, "minecraft:shulker_box");
+                boxTarget = resource.containerTarget();
                 fillOverflowBox();
             });
         }

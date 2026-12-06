@@ -2422,9 +2422,7 @@ class BasicModuleSemanticsTest {
     @Test
     void pickupCacheDepositsPreserveCollectedAndOrdinaryReturnTransferModes() {
         for (String source : List.of("collected", "managed")) {
-            for (String owner : List.of("pickup", "classification", "unowned")) {
-                boolean pickup = owner.equals("pickup");
-                boolean classification = owner.equals("classification");
+            for (boolean classification : List.of(false, true)) {
                 var workspace = new TaskRunWorkspace();
                 workspace.configureClassificationTask(classification);
                 var cache = target(1, 64, 1, "minecraft:chest");
@@ -2435,18 +2433,16 @@ class BasicModuleSemanticsTest {
                 var transfers = new RecordingTransfers() {
                     @Override
                     public ContainerTransferResult startCollectedCacheDeposit(ContainerTarget target,
-                            Map<String, Integer> items, boolean fallback) {
+                            Map<String, Integer> items) {
                         calls.add("collected");
-                        assertEquals(pickup, fallback);
                         return super.startDeposit(target, items);
                     }
 
                     @Override
                     public ContainerTransferResult startDeposit(ContainerTarget target,
-                            Map<String, Integer> items, boolean tightApproach, boolean fallback) {
+                            Map<String, Integer> items, boolean tightApproach) {
                         calls.add("managed");
                         assertEquals(classification, tightApproach);
-                        assertEquals(pickup, fallback);
                         return super.startDeposit(target, items);
                     }
                 };
@@ -2457,7 +2453,6 @@ class BasicModuleSemanticsTest {
                 if (classification && source.equals("managed")) parameters.put(ConfigValidator.CACHE_RETURN, "true");
                 var step = TaskStep.action(UUID.randomUUID(), TaskModuleIds.DEPOSIT_ITEMS_TO_CONTAINERS,
                         parameters);
-                if (pickup) workspace.setPickupCacheDeposits(Set.of(step.id()));
                 assertEquals(TaskModuleState.SUCCEEDED, new DepositItemsActionModule(context, step).start().state());
                 assertEquals(List.of(classification ? "collected" : source), calls);
             }

@@ -113,7 +113,9 @@ public final class MinecraftContainerModule {
 
         ExchangeRequest exchangeEmptyBox(ContainerTarget supply,
                 java.util.function.Consumer<ExchangeSettlement> onSettlement) {
-            return new MinecraftEmptyBoxExchange(minecraft, context, supply, onSettlement);
+            var visit = new MinecraftContainerVisit(minecraft, context.navigation(), supply,
+                    false, context.workspace().classificationTask());
+            return new MinecraftEmptyBoxExchange(minecraft, context, visit, onSettlement);
         }
 
         private StorageRequest request(ContainerTarget target, Map<String, Integer> items,

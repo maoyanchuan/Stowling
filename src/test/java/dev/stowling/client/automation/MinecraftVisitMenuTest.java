@@ -41,7 +41,7 @@ class MinecraftVisitMenuTest {
         chest.receive(12);
         assertTrue(visit.ready());
         var deposit = MinecraftContainerTransferPort.ActiveDeposit.ordinary(
-                CHEST, Map.of(STONE, 64), false, false);
+                CHEST, Map.of(STONE, 64), false);
         var first = deposit.beginBatch();
         first.record(STONE, 32, key -> before(chest, key));
         var reply = new ContainerSyncTracker.Batch(chest, MinecraftContainerInteractions.generation(chest));

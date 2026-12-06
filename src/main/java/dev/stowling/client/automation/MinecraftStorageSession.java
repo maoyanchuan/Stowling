@@ -8,6 +8,7 @@ final class MinecraftStorageSession {
     private final Access access;
     private ContainerTarget retainedTarget;
     private Object retainedMenu;
+    private String retainedBlockType;
 
     MinecraftStorageSession(Minecraft minecraft) {
         this(new ClientAccess(minecraft, minecraft.player, minecraft.level));
@@ -17,19 +18,24 @@ final class MinecraftStorageSession {
         this.access = access;
     }
 
-    boolean begin(ContainerTarget target) {
-        boolean reuse = target.equals(retainedTarget) && access.valid(target, retainedMenu);
-        if (!reuse) closeMenu();
+    String begin(ContainerTarget target) {
+        if (!target.equals(retainedTarget) || !access.valid(target, retainedMenu)) {
+            closeMenu();
+            return null;
+        }
+        String blockType = retainedBlockType;
         retainedTarget = null;
         retainedMenu = null;
-        return reuse;
+        retainedBlockType = null;
+        return blockType;
     }
 
-    boolean retain(ContainerTarget target) {
+    boolean retain(ContainerTarget target, String blockType) {
         Object menu = access.menu();
         if (access.valid(target, menu)) {
             retainedTarget = target;
             retainedMenu = menu;
+            retainedBlockType = blockType;
             return true;
         }
         return false;
@@ -43,6 +49,7 @@ final class MinecraftStorageSession {
         if (retainedMenu != null) access.close(retainedMenu);
         retainedTarget = null;
         retainedMenu = null;
+        retainedBlockType = null;
     }
 
     interface Access {

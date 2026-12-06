@@ -70,7 +70,8 @@ final class WarehousePickupDeposit {
                         + "; knownFull=" + fullCaches.size() + "; unavailable=" + unavailable.size()
                         + "; requested=" + requested, 0, false);
         inFlight = true;
-        return confirmDeposit(transfer.startDeposit("managed", requested, WarehouseAccess.DepositMode.PICKUP_CACHE, context.workspace().pickupCacheOpenHandReselectEnabled()));
+        return confirmDeposit(transfer.startDeposit("managed", requested,
+                WarehouseAccess.DepositMode.PICKUP_CACHE));
     }
 
     private TaskModuleResult confirmDeposit(ContainerTransferResult result) {

@@ -1206,10 +1206,6 @@ public final class TaskRunManager {
             boolean allowTaskCreation
     ) {
         Objects.requireNonNull(task, "task");
-        run.workspace.setPickupCacheDeposits(pickupCacheDeposits(run.prepared, task));
-        run.workspace.setPickupCacheOpenHandReselectEnabled(run.prepared.savedPickupFlow
-                && task.id().equals(run.prepared.taskSettings.id())
-                && run.prepared.taskSettings.pickupCacheOpenHandReselectEnabled());
         return new TaskFlowExecutor(
                 task.steps(),
                 run.context,
@@ -1236,33 +1232,6 @@ public final class TaskRunManager {
                 allowTaskCreation,
                 allowTaskCreation ? run.startStep : 0
         );
-    }
-
-    private static Set<UUID> pickupCacheDeposits(PreparedRun run, TaskDefinition flow) {
-        if (!run.savedPickupFlow) return Set.of();
-        String source;
-        if (flow.id().equals(run.taskSettings.id())) {
-            source = "collected";
-        } else if (flow.id().equals(run.taskSettings.interruptionTaskId())) {
-            source = "managed";
-        } else {
-            return Set.of();
-        }
-        Set<UUID> deposits = new LinkedHashSet<>();
-        collectCacheDepositIds(run.tasks.get(flow.id()).steps(), source, deposits);
-        return deposits;
-    }
-
-    private static void collectCacheDepositIds(List<TaskStep> steps, String source, Set<UUID> deposits) {
-        for (TaskStep step : steps) {
-            if (ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS.equals(step.moduleId())
-                    && "output:container".equals(step.parameters().get(ConfigValidator.TARGET_REF))
-                    && source.equals(step.parameters().get(ConfigValidator.ITEM_SOURCE))) {
-                deposits.add(step.id());
-            }
-            collectCacheDepositIds(step.steps(), source, deposits);
-            collectCacheDepositIds(step.otherwise(), source, deposits);
-        }
     }
 
     private void createIndependentTask(
@@ -1437,10 +1406,6 @@ public final class TaskRunManager {
                         || definition.classificationTaskId().equals(task.id())
                         || definition.interruptionTaskId().equals(task.id()))
                 .findFirst().orElse(null);
-        // Background inventory recovery borrows the owner's task ID but supplies its own flow.
-        boolean savedPickupFlow = owner != null && owner.kind() != AutoClassifyDefinition.Kind.CLASSIFICATION
-                && (owner.id().equals(task.id()) || owner.interruptionTaskId().equals(task.id()))
-                && task.equals(frozenTasks.get(task.id()));
         return new PreparedRun(
                 compiledTask,
                 List.copyOf(compiledTask.steps()),
@@ -1454,7 +1419,6 @@ public final class TaskRunManager {
                 repeating,
                 interruptionTask,
                 owner,
-                savedPickupFlow,
                 owner != null && owner.classificationTaskId().equals(task.id())
                         && (task.equals(frozenTasks.get(task.id())) || task == knownTasks.get(task.id()))
         );
@@ -1652,14 +1616,13 @@ public final class TaskRunManager {
             Map<UUID, CategoryZoneDefinition> categoryZones
     ) {
         workspace.configureTasks(prepared.tasks);
-        boolean classification = workspace.classificationTask();
         return new TaskExecutionContext(
                 navigation,
                 registry.droppedItems(),
                 registry.containerRegions(),
-                classification ? registry.containerTransfers().withOnDemandHand() : registry.containerTransfers(),
-                classification ? registry.containerWithdrawals().withOnDemandHand() : registry.containerWithdrawals(),
-                classification ? registry.containerInspections().withOnDemandHand() : registry.containerInspections(),
+                registry.containerTransfers(),
+                registry.containerWithdrawals(),
+                registry.containerInspections(),
                 registry.categoryMarkerCache(),
                 registry.foodConsumption(),
                 registry.categoryZones(),
@@ -1870,7 +1833,6 @@ public final class TaskRunManager {
             boolean repeating,
             TaskDefinition interruptionTask,
             AutoClassifyDefinition taskSettings,
-            boolean savedPickupFlow,
             boolean savedClassificationFlow
     ) {
     }

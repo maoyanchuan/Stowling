@@ -51,11 +51,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class V2ControlServerTest {
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({
-            "PICKUP,pickupCacheOpenHandReselectEnabled",
-            "CLASSIFICATION,packingRecoveryStandBeforePlaceEnabled"})
-    void placementAndPickupOptionsRoundTripPerInstanceAndDefaultOff(String kind, String field) throws Exception {
+    @Test
+    void placementOptionRoundTripsPerInstanceAndDefaultsOff() throws Exception {
+        String kind = "CLASSIFICATION";
+        String field = "packingRecoveryStandBeforePlaceEnabled";
         var file = directory.resolve("task-options.json");
         var store = new ConfigStore(file);
         var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 0, 64, 0);
@@ -106,13 +105,14 @@ class V2ControlServerTest {
             assertEquals(200, disabled.statusCode(), disabled.body());
             assertFalse(object(disabled).getAsJsonObject("item").get(field).getAsBoolean());
             assertTrue(new ConfigStore(file).read().config().autoClassifyTasks().stream()
-                    .noneMatch(task -> task.pickupCacheOpenHandReselectEnabled()
-                            || task.packingRecoveryStandBeforePlaceEnabled()));
+                    .noneMatch(task -> task.packingRecoveryStandBeforePlaceEnabled()));
         }
     }
 
-    @Test
-    void autoTaskApiRejectsRetiredPickupOpenFieldAndOmitsItFromResponses() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"pickupFullInventoryOpenFallbackEnabled",
+            "pickupCacheOpenHandReselectEnabled"})
+    void autoTaskApiRejectsRetiredPickupOpenFieldAndOmitsItFromResponses(String field) throws Exception {
         var file = directory.resolve("pickup-open-api.json");
         var store = new ConfigStore(file);
         var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 0, 64, 0);
@@ -124,7 +124,6 @@ class V2ControlServerTest {
         store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                 List.of(point), List.of(), List.of(cache), List.of(zone)));
         var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
-        String field = "pickupFullInventoryOpenFallbackEnabled";
         String endpoint = "/v1/auto-classify-tasks";
         try (var fixture = new Fixture(service)) {
             for (String kind : List.of("PICKUP", "CLASSIFICATION")) {
@@ -133,7 +132,9 @@ class V2ControlServerTest {
                          "cacheLocationRef":"region:%s","classificationAreas":[{"categoryZoneRef":"category-zone:%s"}]}
                         """.formatted(kind, point.id(), cache.id(), zone.id())).getAsJsonObject();
                 body.addProperty(field, true);
-                assertEquals(400, fixture.send(endpoint, "POST", body.toString()).statusCode());
+                var rejectedCreate = fixture.send(endpoint, "POST", body.toString());
+                assertEquals(400, rejectedCreate.statusCode());
+                assertTrue(rejectedCreate.body().contains("unknown JSON field"), rejectedCreate.body());
                 body.remove(field);
                 var created = fixture.send(endpoint, "POST", body.toString());
                 assertEquals(201, created.statusCode(), created.body());
@@ -144,7 +145,9 @@ class V2ControlServerTest {
                 body.add("revision", response.get("revision"));
                 body.addProperty("name", kind + " updated");
                 body.addProperty(field, false);
-                assertEquals(400, fixture.send(path, "PUT", body.toString()).statusCode());
+                var rejectedUpdate = fixture.send(path, "PUT", body.toString());
+                assertEquals(400, rejectedUpdate.statusCode());
+                assertTrue(rejectedUpdate.body().contains("unknown JSON field"), rejectedUpdate.body());
                 body.remove(field);
                 var updated = fixture.send(path, "PUT", body.toString());
                 assertEquals(200, updated.statusCode(), updated.body());

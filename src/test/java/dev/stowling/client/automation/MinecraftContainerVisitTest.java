@@ -125,6 +125,36 @@ class MinecraftContainerVisitTest {
     }
 
     @Test
+    void narrowSnapshotReadsServerSlotsAndClosesItsVisitWithoutAWarehouseSession() {
+        var target = new ContainerTarget(POINT, "minecraft:shulker_box");
+        for (int count : List.of(0, 3)) {
+            var menu = ChestMenu.threeRows(1, new Inventory(null, new EntityEquipment()));
+            var received = new ArrayList<>(menu.slots.stream().map(slot -> slot.getItem()).toList());
+            if (count > 0) received.set(0, new ItemStack(Items.STONE, count));
+            MinecraftContainerInteractions.contentsInitialized(menu, received, ItemStack.EMPTY);
+            var visit = visit(target.type());
+            visit.openAt(POINT, Blocks.SHULKER_BOX.defaultBlockState(), null, false,
+                    hand -> visit.adoptDisplayedMenu(new MinecraftVisitMenu(() -> menu), target.type()));
+            var closed = new ArrayList<>();
+            var session = new MinecraftStorageSession(new MinecraftStorageSession.Access() {
+                public Object menu() { return menu; }
+                public boolean valid(ContainerTarget owner, Object current) {
+                    return target.equals(owner) && current == menu;
+                }
+                public void close(Object current) { closed.add(current); }
+            });
+            var read = new MinecraftContainerSnapshot(visit, session, target, () -> true);
+            var result = read.tick(false);
+            assertEquals(MinecraftContainerSnapshot.Status.READ, result.status());
+            assertEquals(27, result.contents().size());
+            assertEquals(count, result.contents().getFirst().getCount());
+            assertTrue(menu.getSlot(0).getItem().isEmpty());
+            assertSame(result, read.tick(false));
+            assertEquals(List.of(menu), closed);
+        }
+    }
+
+    @Test
     void coordinateOnlyRequestRejectsANonContainer() {
         var visit = visit("container");
         assertEquals(TaskModuleState.FAILED, visit.openAt(POINT, Blocks.STONE.defaultBlockState(), null,

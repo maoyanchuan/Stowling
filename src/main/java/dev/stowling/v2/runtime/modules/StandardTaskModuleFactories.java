@@ -57,7 +57,7 @@ public final class StandardTaskModuleFactories {
                 ),
                 factory(
                         TaskModuleIds.WITHDRAW_ITEMS,
-                        WithdrawItemsModule::new
+                        WithdrawItemsModule::create
                 ),
                 factory(
                         TaskModuleIds.SELECT_STORAGE_TARGET,

@@ -487,6 +487,9 @@ public final class TaskRunManager {
                     "仍有受管物品，不能跳过中断收尾"
             );
         }
+        if (hasPendingTemporaryResources()) {
+            throw new IllegalStateException("仍有临时潜影盒或暂存物，不能跳过中断收尾");
+        }
         finishRun(
                 TaskRunState.FAILED,
                 "用户显式跳过失败的中断收尾，无受管物品残留"
@@ -578,8 +581,7 @@ public final class TaskRunManager {
     }
 
     public synchronized void receivedPickup(PickupReceipt receipt) {
-        if (active != null && registry.storageAutomation().confirmRecoveryPickup(
-                        active.workspace.currentRecoveryOwner(), receipt)) return;
+        if (registry.storageAutomation().receivedPickup(receipt)) return;
         UUID task = triggers.collectionOwner(receipt);
         if (task != null) {
             registry.inventory().recordPickup(task, receipt.itemId(), receipt.count());
@@ -744,8 +746,7 @@ public final class TaskRunManager {
                 }
                 case SUCCEEDED -> {
                     if (requiresGlobalCleanup() && (active.workspace.hasManagedItems()
-                            || registry.storageAutomation().hasTemporaryResources(
-                                    active.workspace.inventoryAccount().ownerId()))) {
+                            || hasPendingTemporaryResources())) {
                         startTermination(TaskRunState.SUCCEEDED, "任务完成，正在全局收尾");
                     } else {
                         finishRun(
@@ -816,6 +817,13 @@ public final class TaskRunManager {
         }
 
         var account = active.workspace.inventoryAccount();
+        UUID recoveryOwner = active.workspace.currentRecoveryOwner();
+        if (!recoveryOwner.equals(account.ownerId())) {
+            registry.storageAutomation().releaseTemporaryResources(recoveryOwner);
+            var child = registry.inventory().account(recoveryOwner);
+            registry.inventory().transferManaged(child, account);
+            registry.inventory().closeAccount(child);
+        }
         registry.storageAutomation().releaseTemporaryResources(account.ownerId());
         if (active.workspace.hasManagedItems() && registry.inventory().observe().isPresent()) {
             registry.inventory().reconcileMissingItems(account);
@@ -895,13 +903,19 @@ public final class TaskRunManager {
         beginInterruption();
     }
 
+    private boolean hasPendingTemporaryResources() {
+        UUID owner = active.workspace.inventoryAccount().ownerId();
+        UUID recoveryOwner = active.workspace.currentRecoveryOwner();
+        return registry.storageAutomation().hasTemporaryResources(owner)
+                || !owner.equals(recoveryOwner) && registry.storageAutomation().hasTemporaryResources(recoveryOwner);
+    }
+
     private boolean requiresGlobalCleanup() {
         return registry.storageAutomation().cleanupEnabled()
                 || active != null && active.prepared.task.cleanupPolicy().destinationRef() != null
                 || active != null && active.prepared.task.cleanupPolicy().resumeMode()
                         == dev.stowling.v2.model.TaskResumeMode.CONTINUE
-                || active != null && registry.storageAutomation().hasTemporaryResources(
-                        active.workspace.inventoryAccount().ownerId());
+                || active != null && hasPendingTemporaryResources();
     }
 
     private void beginInterruption() {
@@ -910,15 +924,13 @@ public final class TaskRunManager {
             return;
         }
         if (active.workspace.retainsPickupCargoOnFailure()
-                && !registry.storageAutomation().hasTemporaryResources(
-                        active.workspace.inventoryAccount().ownerId())) {
+                && !hasPendingTemporaryResources()) {
             finishTerminated();
             return;
         }
         if (requiresGlobalCleanup()) {
             registry.inventory().observe();
-            if (!registry.storageAutomation().hasTemporaryResources(
-                    active.workspace.inventoryAccount().ownerId())) {
+            if (!hasPendingTemporaryResources()) {
                 registry.inventory().claimForCleanup(active.workspace.inventoryAccount());
             }
         }
@@ -929,8 +941,7 @@ public final class TaskRunManager {
                             TaskCleanupRouting.fromSteps(active.prepared.steps).parameters())));
         }
         if (cleanup == null || !active.workspace.hasManagedItems()
-                && !registry.storageAutomation().hasTemporaryResources(
-                        active.workspace.inventoryAccount().ownerId())) {
+                && !hasPendingTemporaryResources()) {
             finishTerminated();
             return;
         }
@@ -969,6 +980,8 @@ public final class TaskRunManager {
                                         + active.workspace.managedItemCount()
                                         + " 个受管物品"
                         );
+                    } else if (hasPendingTemporaryResources()) {
+                        failInterruption("中断收尾结束但仍有临时潜影盒或暂存物待处理");
                     } else {
                         finishTerminated();
                     }
@@ -1632,7 +1645,8 @@ public final class TaskRunManager {
                 workspace,
                 registry.inventory(),
                 registry.storageAutomation(),
-                prepared.warehouses
+                prepared.warehouses,
+                workspace.shulkerPolicy()
         );
     }
 

@@ -5,12 +5,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dev.stowling.client.automation.MinecraftStorageAutomation.RecoveryAccess;
+import dev.stowling.client.automation.MinecraftShulkerAction.RecoveryAccess;
+import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.domain.BlockPosition;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 import java.util.function.Function;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -30,71 +35,102 @@ class MinecraftShulkerSiteRecoveryTest {
     }
 
     @Test
-    void nonClassificationTasksUseDistanceAndFallbackWithoutInspectingRecoverySpace() {
-        Function<BlockPosition, RecoveryAccess> noChecks = site -> {
-            throw new AssertionError("Non-classification task inspected recovery space at " + site);
-        };
-        assertEquals(DISTANT, select(List.of(CARDINAL, DISTANT, DIAGONAL), null, false, noChecks));
-        assertEquals(DIAGONAL, select(List.of(), DIAGONAL, false, noChecks));
-        assertEquals("原选址错误", assertThrows(IllegalStateException.class,
-                () -> select(List.of(), null, false, noChecks)).getMessage());
+    void availabilityScansTheSameSiteAgainWithoutReservingItAndDistinguishesMissingStands() {
+        var region = List.of(new BlockPos(CARDINAL.x(), CARDINAL.y(), CARDINAL.z()));
+        var c = placement("world");
+        var stand = CARDINAL.offset(0, 0, 1);
+        var blocked = new java.util.HashSet<BlockPosition>();
+        var rejected = new java.util.HashSet<MinecraftShulkerSites.Candidate>();
+        java.util.function.Supplier<MinecraftShulkerSites.Selection> scan = () -> MinecraftShulkerSites.selectRange(
+                region, site -> !blocked.contains(site), site -> MinecraftShulkerSites.candidates(site, c,
+                        () -> { throw new AssertionError("request requires a recovery stand"); },
+                        cell -> stand.equals(cell) && !blocked.contains(cell)),
+                rejected, java.util.Comparator.comparingInt(pair -> pair.site().x()));
+        var candidate = new MinecraftShulkerSites.Candidate(CARDINAL, stand);
+        assertEquals(candidate, scan.get().candidate());
+        assertEquals(new SiteCheckResult(Availability.AVAILABLE, null), scan.get().availability());
+        assertTrue(rejected.isEmpty());
+        blocked.add(stand);
+        assertEquals(new SiteCheckResult(Availability.UNAVAILABLE, PlacementFailure.NO_REACHABLE_STAND),
+                scan.get().availability());
+        blocked.add(CARDINAL);
+        assertEquals(new SiteCheckResult(Availability.UNAVAILABLE, PlacementFailure.NO_VALID_SITE),
+                scan.get().availability());
     }
 
     @Test
-    void diagonalOnlyOpeningIsBlockedEvenWhenThePlayerIsSettledThere() {
-        var onlyOpening = DIAGONAL.offset(1, 0, 1);
-        for (boolean settled : List.of(false, true)) {
-            assertEquals(RecoveryAccess.BLOCKED, MinecraftShulkerAction.recoveryAccess(
-                    DIAGONAL, PLAYER_FEET, settled, settled, onlyOpening::equals));
+    void ownerCanHoldMultipleBoxesAndSiteChecksProtectOnlyCellsInTheRequestedDimension() {
+        var registry = new MinecraftShulkerOperations.Control(null);
+        UUID inline = UUID.randomUUID(), parent = UUID.randomUUID();
+        var constraints = placement("world");
+        var first = new MinecraftShulkerAction.Resource(CARDINAL, new ItemStack(Items.SHULKER_BOX));
+        var stand = CARDINAL.offset(0, 0, 1);
+        first.verifiedStand = PackingStandSearch.bounds(stand, 0, 0);
+        var a = registry.register(inline, constraints, first);
+        var b = registry.register(inline, constraints,
+                new MinecraftShulkerAction.Resource(DISTANT, new ItemStack(Items.SHULKER_BOX)));
+        var other = registry.register(parent, placement("other"),
+                new MinecraftShulkerAction.Resource(DIAGONAL, new ItemStack(Items.SHULKER_BOX)));
+        var occupied = Set.of(CARDINAL, CARDINAL.offset(0, 1, 0), stand, DISTANT, DISTANT.offset(0, 1, 0));
+        assertEquals(occupied, registry.occupied("world"));
+        assertEquals(Set.of(DIAGONAL, DIAGONAL.offset(0, 1, 0)), registry.occupied("other"));
+        var excluded = MinecraftShulkerSites.exclusions(constraints, registry.occupied("world"));
+        assertTrue(excluded.containsAll(occupied));
+        assertTrue(excluded.containsAll(constraints.reservedStandPositions()));
+        assertTrue(excluded.containsAll(constraints.forbiddenPositions()));
+        assertEquals(List.of(a, b), registry.handles(inline));
+        first.receipt.begin(java.util.Map.of(), Set.of(), Set.of());
+        registry.transfer(inline, parent);
+        var handles = registry.takeOver(parent).toCompletableFuture().join();
+        assertEquals(List.of(a.handleId(), b.handleId(), other.handleId()),
+                handles.stream().map(ShulkerHandle::handleId).toList());
+        assertTrue(handles.getFirst().recoveryBegun());
+        assertTrue(handles.stream().allMatch(h -> h.owner().equals(parent)));
+        registry.release(inline, Set.of(parent));
+        assertTrue(registry.handles(parent).isEmpty());
+    }
+
+    private static PlacementConstraints placement(String dimension) {
+        return new PlacementConstraints(dimension, CARDINAL, SiteSearchScope.BASELINE, null,
+                new FallbackPolicy(List.of()), SiteScoreOrder.NEAREST_ANCHOR, true, true, false, true,
+                false, Set.of(DIAGONAL.offset(0, 0, 3)), Set.of(DIAGONAL.offset(0, 0, 4)));
+    }
+
+    @Test
+    void ordinarySitesRequirePlacementReachAndNeverRequestRecoveryStands() {
+        var c = MinecraftStorageAutomation.constraints(new dev.stowling.v2.runtime.modules.TaskRunWorkspace().shulkerPolicy(),
+                "world", new dev.stowling.automation.ContainerTarget(DISTANT, "chest"), null, DIAGONAL, Set.of(), Set.of());
+        assertEquals(List.of(DIAGONAL), c.fallbackPolicy().positions());
+        for (boolean reachable : List.of(true, false)) {
+            var pairs = MinecraftShulkerSites.candidates(DISTANT, c, () -> reachable,
+                    stand -> { throw new AssertionError("unexpected recovery stand"); });
+            assertEquals(reachable ? List.of(new MinecraftShulkerSites.Candidate(DISTANT, null)) : List.of(), pairs);
         }
-        assertEquals(CARDINAL, select(List.of(DIAGONAL), CARDINAL, true, site ->
-                MinecraftShulkerAction.recoveryAccess(site, PLAYER_FEET, true, true, onlyOpening::equals)));
     }
 
     @Test
-    void anySingleCardinalOpeningWithThinSupportIsOpen() {
-        for (var stand : List.of(DISTANT.offset(1, 0, 0), DISTANT.offset(-1, 0, 0),
-                DISTANT.offset(0, 0, 1), DISTANT.offset(0, 0, -1))) {
-            var support = Shapes.box(stand.x(), stand.y() - 1, stand.z(),
-                    stand.x() + 1, stand.y() - 15.0 / 16.0, stand.z() + 1);
-            assertEquals(RecoveryAccess.OPEN, MinecraftShulkerAction.recoveryAccess(
-                    DISTANT, PLAYER_FEET, false, false, candidate ->
-                            canStand(DISTANT, candidate, List.of(support), List.of())));
+    void independentClassificationRequiresACardinalStandAndLimitsExperimentalFallback() {
+        var workspace = new dev.stowling.v2.runtime.modules.TaskRunWorkspace();
+        var target = new dev.stowling.automation.ContainerTarget(DISTANT, "chest");
+        var area = PackingStandSearch.bounds(DISTANT, 1, 0);
+        for (boolean approach : List.of(false, true)) {
+            workspace.configureClassificationTask(true, approach);
+            var c = MinecraftStorageAutomation.constraints(workspace.shulkerPolicy(), "world", target, area, CARDINAL, Set.of(), Set.of());
+            assertEquals(SiteSearchScope.SPECIFIED_AREA, c.siteSearchScope());
+            assertEquals(approach ? List.of() : List.of(CARDINAL), c.fallbackPolicy().positions());
+            assertTrue(c.requireSameLevelRecoveryStand());
+            assertTrue(c.avoidEntities());
+            assertTrue(c.avoidDroppedItems());
+            assertEquals(approach, c.standBeforePlace());
+            assertEquals(approach, c.reselectOnPreClickInvalid());
+            assertTrue(MinecraftShulkerSites.candidates(DISTANT, c, () -> true, DISTANT.offset(1, 0, 1)::equals).isEmpty());
+            var stand = DISTANT.offset(1, 0, 0);
+            assertEquals(List.of(new MinecraftShulkerSites.Candidate(DISTANT, stand)),
+                    MinecraftShulkerSites.candidates(DISTANT, c, () -> false, stand::equals));
+            var unrestricted = MinecraftStorageAutomation.constraints(workspace.shulkerPolicy(), "world", target, null, CARDINAL, Set.of(), Set.of());
+            assertEquals(approach ? SiteSearchScope.LAYERED : SiteSearchScope.BASELINE, unrestricted.siteSearchScope());
+            assertEquals(List.of(CARDINAL), unrestricted.fallbackPolicy().positions());
         }
-    }
-
-    @Test
-    void standaloneClassificationPrefersCurrentCardinalStandOverSitesWithBetterDistanceScores() {
-        var openStands = List.of(DIAGONAL.offset(0, 0, -1), DISTANT.offset(-1, 0, 0));
-        Function<BlockPosition, RecoveryAccess> access = site -> {
-            boolean settled = !site.equals(DISTANT);
-            return MinecraftShulkerAction.recoveryAccess(site, PLAYER_FEET, settled, settled, openStands::contains);
-        };
-        assertEquals(RecoveryAccess.OPEN, access.apply(DIAGONAL));
-        assertEquals(RecoveryAccess.OPEN, access.apply(DISTANT));
-        assertEquals(RecoveryAccess.FROM_HERE, access.apply(CARDINAL));
-        assertEquals(CARDINAL, select(List.of(DISTANT, DIAGONAL, CARDINAL), null, true, access));
-        assertEquals(DISTANT, select(List.of(DIAGONAL, DISTANT), CARDINAL, true, access));
-        assertEquals(RecoveryAccess.OPEN, MinecraftShulkerAction.recoveryAccess(
-                CARDINAL, PLAYER_FEET, true, false, openStands::contains));
-        assertEquals(RecoveryAccess.BLOCKED, MinecraftShulkerAction.recoveryAccess(
-                CARDINAL, PLAYER_FEET, false, false, openStands::contains));
-    }
-
-    @Test
-    void standaloneClassificationRejectsCandidatesAndFallbackWithOnlyDiagonalOpenings() {
-        var fallback = new BlockPosition(1, 64, 1);
-        var onlyOpening = new BlockPosition(0, 64, 0);
-        var error = assertThrows(IllegalStateException.class,
-                () -> select(List.of(DIAGONAL), fallback, true, site -> MinecraftShulkerAction.recoveryAccess(
-                        site, PLAYER_FEET, true, true, onlyOpening::equals)));
-        assertEquals("原选址错误。放盒点东南西北四面同层至少需要一个可站立的回收空间", error.getMessage());
-    }
-
-    private static BlockPosition select(List<BlockPosition> sites, BlockPosition fallback,
-            boolean classificationTask, Function<BlockPosition, RecoveryAccess> access) {
-        return MinecraftStorageAutomation.selectPackingSite(sites, () -> Optional.ofNullable(fallback),
-                classificationTask, access, site -> site.x(), () -> "原选址错误");
     }
 
     @Test

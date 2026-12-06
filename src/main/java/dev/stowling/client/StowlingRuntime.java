@@ -4,6 +4,7 @@ import baritone.api.BaritoneAPI;
 import dev.stowling.Stowling;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.client.automation.MinecraftCategoryZoneResolver;
+import dev.stowling.client.automation.MinecraftShulkerOperations;
 import dev.stowling.client.automation.MinecraftContainerModule;
 import dev.stowling.client.automation.MinecraftContainerRegionScanner;
 import dev.stowling.client.automation.ClientThreadNavigationPort;
@@ -40,13 +41,15 @@ public final class StowlingRuntime implements AutoCloseable {
     public static final int DEFAULT_CONTROL_PORT = 8765;
 
     private final TaskRunManager taskRuns;
+    private final MinecraftShulkerOperations shulkers;
     private final ClientShutdownSequence shutdownSequence;
 
     private StowlingRuntime(
-            TaskRunManager taskRuns,
+            TaskRunManager taskRuns, MinecraftShulkerOperations shulkers,
             List<ClientShutdownSequence.ShutdownStep> shutdownSteps
     ) {
         this.taskRuns = taskRuns;
+        this.shulkers = shulkers;
         this.shutdownSequence = new ClientShutdownSequence(shutdownSteps);
     }
 
@@ -61,7 +64,7 @@ public final class StowlingRuntime implements AutoCloseable {
             server.start();
             Stowling.LOGGER.warn("Stowling configuration requires repair. Open the console "
                     + "on loopback port {} for details.", port);
-            return new StowlingRuntime(null, List.of(httpShutdown(server)));
+            return new StowlingRuntime(null, null, List.of(httpShutdown(server)));
         }
         var configs = configuration.configs();
         var storageSettings = configuration.storageSettings();
@@ -122,9 +125,10 @@ public final class StowlingRuntime implements AutoCloseable {
                 minecraft, scheduler, configs, storageSettings, categoryMarkerCache);
         var warehouses = new dev.stowling.client.automation.MinecraftWarehouseManagement(
                 minecraft, warehouse, warehouse::getForMaterial, warehouse::getForDisplay);
+        var shulkers = new MinecraftShulkerOperations(minecraft, containers);
         moduleRuntime.setStorageAutomation(
                 new dev.stowling.client.automation.MinecraftStorageAutomation(
-                        minecraft, storageSettings, containerScanner, warehouses, containers));
+                        minecraft, storageSettings, containerScanner, warehouses, containers, shulkers));
         TaskRunManager taskRuns = new TaskRunManager(
                 navigationPort,
                 moduleRuntime,
@@ -148,7 +152,7 @@ public final class StowlingRuntime implements AutoCloseable {
         V2ControlServer server = V2ControlServer.loopback(service, port, auth, taskRuns);
         var baritoneCleanup = new BaritoneClientCleanup(
                 BaritoneAPI.getProvider().getPrimaryBaritone());
-        StowlingRuntime runtime = new StowlingRuntime(taskRuns, List.of(
+        StowlingRuntime runtime = new StowlingRuntime(taskRuns, shulkers, List.of(
                 new ClientShutdownSequence.ShutdownStep("Baritone", baritoneCleanup::close),
                 httpShutdown(server)
         ));
@@ -163,6 +167,7 @@ public final class StowlingRuntime implements AutoCloseable {
 
     public void tick() {
         if (taskRuns != null) {
+            shulkers.shulkerControl().tick();
             taskRuns.tick();
         }
     }

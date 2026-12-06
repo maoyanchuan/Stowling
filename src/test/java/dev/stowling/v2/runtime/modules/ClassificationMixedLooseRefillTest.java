@@ -121,12 +121,12 @@ class ClassificationMixedLooseRefillTest {
 
         var logOff = new TaskAnomalyLog();
         var ctxOff = withdrawContext(false, logOff, source);
-        assertEquals(TaskModuleState.FAILED, new WithdrawItemsModule(ctxOff, step).start().state());
+        assertEquals(TaskModuleState.FAILED, WithdrawItemsModule.create(ctxOff, step).start().state());
         assertTrue(logOff.list().isEmpty());
 
         var logOn = new TaskAnomalyLog();
         var ctxOn = withdrawContext(true, logOn, source);
-        assertEquals(TaskModuleState.SUCCEEDED, new WithdrawItemsModule(ctxOn, step).start().state());
+        assertEquals(TaskModuleState.SUCCEEDED, WithdrawItemsModule.create(ctxOn, step).start().state());
         assertFalse(ctxOn.workspace().cacheHasMore());
         assertEquals(1, logOn.list().size());
         assertEquals("228, -29, -35", logOn.list().getFirst().location());

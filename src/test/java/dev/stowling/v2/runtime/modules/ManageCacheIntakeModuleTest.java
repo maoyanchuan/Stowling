@@ -10,8 +10,12 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.PlayerInventorySnapshot;
+import dev.stowling.automation.ShulkerOperationsPort.ShulkerHandle;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.EmptyBoxWarehousePolicy;
+import dev.stowling.v2.runtime.TaskRunManager;
+import dev.stowling.v2.runtime.TaskRunState;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStep;
@@ -108,12 +112,42 @@ class ManageCacheIntakeModuleTest {
         assertEquals("DANGER", log.list().getFirst().severity());
     }
 
+    @Test
+    void forceStopReleasesBothOwnersWhileInlineRecoveryCannotStopSafely() {
+        var scenario = new Scenario(100, true);
+        var registry = TaskModuleRuntimeRegistry.unavailablePorts(scenario);
+        var child = new TaskDefinition(UUID.randomUUID(), "Child", List.of(TaskStep.action(
+                UUID.randomUUID(), EmptyBoxWarehousePolicy.SETTLE_MODULE, Map.of())));
+        var parent = new TaskDefinition(UUID.randomUUID(), "Parent", List.of(
+                TaskStep.action(UUID.randomUUID(), EmptyBoxWarehousePolicy.SETTLE_MODULE, Map.of()),
+                TaskStep.action(UUID.randomUUID(), "MANAGE_CACHE_INTAKE", Map.of(
+                        "cacheIntakeMode", "CLASSIFY_FIRST", "cacheThresholdPercent", "80",
+                        "classificationTaskRef", "task:" + child.id()))));
+        registry.setStorageAutomation(scenario);
+        var manager = new TaskRunManager(scenario, registry);
+        var run = manager.startOnce(parent, new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                List.of(), List.of(parent, child)));
+        scenario.parent = run.runId();
+        for (int tick = 0; tick < 20 && scenario.sorting == null; tick++) manager.tick();
+        UUID inline = scenario.sorting.inventoryAccount().ownerId();
+        assertNotEquals(run.runId(), inline);
+        assertEquals(List.of(inline), scenario.activeBoxes.stream().map(ShulkerHandle::owner).toList());
+        manager.forceStop(run.runId());
+        manager.tick();
+        assertEquals(TaskRunState.CANCELLED, manager.runs().getFirst().state());
+        assertTrue(scenario.activeBoxes.isEmpty());
+        assertTrue(scenario.released.containsAll(List.of(run.runId(), inline)));
+    }
+
     private static final class Scenario implements StorageAutomationPort, NavigationPort {
         private final TaskRunWorkspace workspace = new TaskRunWorkspace();
         private final List<String> events = new ArrayList<>();
         private final int occupied;
         private boolean blocked;
         private TaskRunWorkspace sorting;
+        private UUID parent;
+        private final List<ShulkerHandle> activeBoxes = new ArrayList<>();
+        private final List<UUID> released = new ArrayList<>();
         private TaskModuleResult recoveryResult = TaskModuleResult.waiting("回收中");
         private List<UUID> adoption;
 
@@ -164,7 +198,17 @@ class ManageCacheIntakeModuleTest {
 
         @Override
         public TaskModuleExecutor settleEmptyBoxes(TaskExecutionContext context) {
+            if (context.workspace().inventoryAccount().ownerId().equals(parent)) {
+                return action(() -> {
+                    context.workspace().setContainerScan(ContainerScanResult.success(List.of(CACHE)));
+                    context.workspace().recordCacheCapacity(CACHE, 100, occupied);
+                });
+            }
             sorting = context.workspace();
+            assertEquals(new ShulkerPolicy(false, false, false, false, true, false),
+                    context.shulkerPolicy());
+            activeBoxes.add(new ShulkerHandle(UUID.randomUUID(), sorting.inventoryAccount().ownerId(),
+                    "overworld", CACHE.position(), BOX, Map.of(STONE, 64), null, true));
             return new TaskModuleExecutor() {
                 public TaskModuleResult start() { return recoveryResult; }
                 public TaskModuleResult tick() { return recoveryResult; }
@@ -172,6 +216,12 @@ class ManageCacheIntakeModuleTest {
                 public void requestStop() {}
                 public void cancel() {}
             };
+        }
+
+        @Override
+        public void releaseTemporaryResources(UUID owner) {
+            released.add(owner);
+            activeBoxes.removeIf(handle -> handle.owner().equals(owner));
         }
 
         @Override
@@ -227,6 +277,12 @@ class ManageCacheIntakeModuleTest {
             events.add("classify");
             blocked = false;
             return NavigationStatus.ARRIVED;
+        }
+
+        @Override
+        public dev.stowling.schedule.StopOutcome requestStop() {
+            cancel();
+            return dev.stowling.schedule.StopOutcome.CLEAN;
         }
 
         @Override

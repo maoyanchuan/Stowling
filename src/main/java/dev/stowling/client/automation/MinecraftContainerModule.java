@@ -58,6 +58,13 @@ public final class MinecraftContainerModule {
                 Operation.WITHDRAW, null, null, null, null, slots);
     }
 
+    MinecraftContainerSnapshot snapshot(NavigationPort navigation, ContainerTarget target, boolean avoidDroppedItems) {
+        var visit = new MinecraftContainerVisit(minecraft, navigation, target, avoidDroppedItems, false, false);
+        return new MinecraftContainerSnapshot(visit, storageSession(), target,
+                () -> !avoidDroppedItems || MinecraftPickupSafety.safe(minecraft.player.getBoundingBox(),
+                        MinecraftPickupSafety.hazards(minecraft.player, target.position())));
+    }
+
     MinecraftStorageSession storageSession() {
         return new MinecraftStorageSession(minecraft);
     }

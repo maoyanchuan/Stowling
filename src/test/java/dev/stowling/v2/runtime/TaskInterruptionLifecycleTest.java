@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.stowling.automation.CategoryMarkerCachePort;
 import dev.stowling.automation.CategoryZoneResult;
 import dev.stowling.automation.ContainerInspectionPort;
-import dev.stowling.automation.ContainerRecoveryDrop;
 import dev.stowling.automation.ContainerScanResult;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferPort;
@@ -351,7 +350,7 @@ class TaskInterruptionLifecycleTest {
 
             @Override
             public boolean isRecoveryDrop(DroppedItem item) {
-                return ContainerRecoveryDrop.matches(item, site, box);
+                return item.entityId().equals(ownedBox.entityId());
             }
 
             @Override
@@ -397,9 +396,43 @@ class TaskInterruptionLifecycleTest {
         assertEquals(0, cleaned.get());
 
         observed.set(List.of(ownedBox,
-                new DroppedItem(UUID.randomUUID(), "minecraft:dirt", 1, site)));
+                new DroppedItem(UUID.randomUUID(), box, 1, site)));
         manager.tick();
         assertTrue(manager.runs().stream().anyMatch(snapshot -> snapshot.taskId().equals(pickup.id())));
+    }
+
+    @Test
+    void emptyInventoryCannotCompleteOrSkipCleanupWithOutstandingTemporaryResources() {
+        var navigation = new RecordingNavigation();
+        var registry = registry(navigation);
+        var pending = new ArrayList<>(List.of("first handle", "second handle", "intake stash"));
+        registry.setStorageAutomation(new dev.stowling.v2.runtime.modules.StorageAutomationPort() {
+            public boolean hasTemporaryResources(UUID owner) { return !pending.isEmpty(); }
+            public TaskModuleExecutor cleanup(TaskExecutionContext context) {
+                return new TestAction(context) {
+                    public TaskModuleResult start() {
+                        pending.removeFirst();
+                        return TaskModuleResult.succeeded("one recovery complete");
+                    }
+                };
+            }
+            public TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
+                    Map<String, Integer> items) { throw new AssertionError(); }
+        });
+        var manager = new TaskRunManager(navigation, registry);
+        var task = task("Cleanup", TaskPriority.NORMAL, TaskInterruptionMode.NONE, actionStep(NOOP));
+        var run = manager.startOnce(task, config(List.of(), List.of(task)));
+        for (int remaining = 2; remaining >= 0; remaining--) {
+            for (int tick = 0; tick < 12; tick++) manager.tick();
+            assertEquals(remaining, pending.size());
+            if (remaining > 0) {
+                assertEquals(TaskRunState.INTERRUPTION_FAILED, runState(manager, run.runId()));
+                org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                        () -> manager.skipInterruption(run.runId()));
+                manager.retryInterruption(run.runId());
+            }
+        }
+        assertEquals(TaskRunState.SUCCEEDED, runState(manager, run.runId()));
     }
 
     @Test
@@ -1311,7 +1344,7 @@ class TaskInterruptionLifecycleTest {
 
                     @Override
                     public TaskModuleResult tick() {
-                        throw new IllegalStateException("stop boom");
+                        return TaskModuleResult.waiting("awaiting in-flight acknowledgement");
                     }
 
                     @Override

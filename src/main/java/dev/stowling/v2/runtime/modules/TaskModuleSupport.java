@@ -187,7 +187,7 @@ final class TaskModuleSupport {
     }
 
     static boolean itemMatches(String itemId, Set<String> filter) {
-        if (filter.isEmpty()) {
+        if (filter.isEmpty() || filter.contains(itemId)) {
             return true;
         }
         itemId = dev.stowling.automation.ItemIdentity.category(itemId);

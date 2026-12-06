@@ -66,7 +66,9 @@ class MinecraftShulkerActionTest {
                 Map.of(), Map.of(), Map.of(), workspace);
         var box = new MinecraftShulkerAction.Resource(new BlockPosition(3, 64, 2),
                 new ItemStack(Items.SHULKER_BOX));
-        var action = new MinecraftShulkerAction(null, context, box, false);
+        var action = new MinecraftShulkerAction(null, new MinecraftShulkerAction.Access(
+                context.navigation(), context.droppedItems(), context.inventory(), workspace), box, false,
+                new MinecraftShulkerAction.Constraints(false, false, true, false), sitePos -> true);
         box.receipt.begin(Map.of(), Set.of(), Set.of());
         box.broken = false;
         for (int i = 0; i < 100; i++) assertFalse(action.observeMissingDrop(false));
@@ -78,10 +80,11 @@ class MinecraftShulkerActionTest {
         for (int i = 0; i < 79; i++) assertFalse(action.observeMissingDrop(false));
         assertFalse(box.dropLost);
         assertTrue(anomalies.list().isEmpty());
-        var resources = new LinkedHashMap<UUID, MinecraftShulkerAction.Resource>();
-        resources.put(workspace.inventoryAccount().ownerId(), box);
-        assertFalse(MinecraftStorageAutomation.finishResolvedRecovery(resources, workspace,
-                () -> { throw new AssertionError("仍需回收"); }));
+        var control = new MinecraftShulkerOperations.Control(null);
+        var handle = control.register(workspace.inventoryAccount().ownerId(), MinecraftStorageAutomation.constraints(
+                workspace.shulkerPolicy(), "world", box.containerTarget(), null, null, Set.of(), Set.of()), box);
+        var reason = dev.stowling.automation.ShulkerOperationsPort.RecoveryFailureReason.DROP_NOT_CONFIRMED;
+        assertFalse(control.retireSkipped(handle, reason));
         assertEquals(TaskModuleState.SKIPPED, action.waitForMissingDrop().state());
         assertEquals(TaskModuleState.SKIPPED, action.tick().state());
         assertTrue(box.dropLost);
@@ -90,14 +93,51 @@ class MinecraftShulkerActionTest {
         assertEquals(1, record.occurrences());
         assertEquals("3, 64, 2", record.location());
         workspace.recordWithdrawn("minecraft:stone", 3);
-        assertTrue(MinecraftStorageAutomation.finishResolvedRecovery(resources, workspace, () -> {
-            assertTrue(resources.isEmpty());
-            assertEquals(Map.of("minecraft:stone", 3), workspace.managedItems());
-            workspace.consumeDeposit("managed", workspace.managedItems(), Map.of());
-        }));
-        assertFalse(workspace.hasManagedItems());
-        assertTrue(MinecraftStorageAutomation.finishResolvedRecovery(resources, workspace,
-                () -> assertTrue(resources.isEmpty())));
+        assertTrue(control.retireSkipped(handle, reason));
+        assertTrue(control.handles(workspace.inventoryAccount().ownerId()).isEmpty());
+        assertEquals(Map.of("minecraft:stone", 3), workspace.managedItems());
+    }
+
+    @Test
+    void lockedSlotPolicyGovernsBothCapacityAndTheObservedPickup() {
+        var box = new ItemStack(Items.SHULKER_BOX);
+        var stone = new ItemStack(Items.STONE, 64);
+        var resource = new MinecraftShulkerAction.Resource(new BlockPosition(2, 64, 2), box);
+        var main = List.of(stone, ItemStack.EMPTY);
+        new MinecraftShulkerAction.RecoveryInventory(main, ItemStack.EMPTY).begin(resource, Set.of());
+        String key = MinecraftItemIdentity.key(box);
+        var lockedPickup = new MinecraftShulkerAction.RecoveryInventory(List.of(stone, box), ItemStack.EMPTY);
+        var offhandPickup = new MinecraftShulkerAction.RecoveryInventory(main, box);
+        var unlockedPickup = new MinecraftShulkerAction.RecoveryInventory(List.of(box, stone), ItemStack.EMPTY);
+        for (boolean strict : List.of(true, false)) {
+            assertEquals(!strict, MinecraftShulkerAction.hasCapacity(main, box, strict, i -> i == 1));
+            assertEquals(key, lockedPickup.acquiredKey(resource));
+            assertEquals(!strict, lockedPickup.usablePickup(resource, key, strict, i -> i == 1));
+            assertTrue(unlockedPickup.usablePickup(resource, key, strict, i -> i == 1));
+            assertFalse(offhandPickup.usablePickup(resource, key, strict, i -> i == 1));
+        }
+    }
+
+    @Test
+    void queryingDropsDoesNotBindAnEntityAndOnlyOneLocalReceiptCanClaimIt() {
+        var resource = new MinecraftShulkerAction.Resource(new BlockPosition(2, 64, 2), new ItemStack(Items.SHULKER_BOX));
+        var old = UUID.randomUUID();
+        var first = UUID.randomUUID();
+        var second = UUID.randomUUID();
+        resource.receipt.begin(Map.of(), Set.of(), Set.of(old));
+        assertFalse(MinecraftShulkerAction.isRecoveryDrop(resource, old, () -> true, () -> old));
+        assertFalse(MinecraftShulkerAction.isRecoveryDrop(resource, first, () -> false, () -> first));
+        resource.broken = true;
+        for (var id : List.of(first, second, first)) {
+            assertTrue(MinecraftShulkerAction.isRecoveryDrop(resource, id, () -> false, () -> id));
+            assertFalse(resource.receipt.tracksDrop(id));
+        }
+        resource.recoveryWorkspace = new TaskRunWorkspace();
+        var pickup = new dev.stowling.automation.PickupReceipt(second, "minecraft:shulker_box", 1, "world", 2, 64, 2);
+        assertTrue(MinecraftShulkerAction.recordRecoveryPickup(resource, pickup));
+        assertFalse(MinecraftShulkerAction.recordRecoveryPickup(resource, pickup));
+        assertFalse(MinecraftShulkerAction.isRecoveryDrop(resource, first, () -> false, () -> first));
+        assertTrue(MinecraftShulkerAction.isRecoveryDrop(resource, second, () -> false, () -> null));
     }
 
     @Test
@@ -280,7 +320,9 @@ class MinecraftShulkerActionTest {
                 Map.of(), Map.of(), Map.of(), workspace);
         var resource = new MinecraftShulkerAction.Resource(site, new ItemStack(Items.SHULKER_BOX));
         if (verified) resource.verifiedStand = side;
-        var recovery = new MinecraftShulkerAction(null, context, resource, false);
+        var recovery = new MinecraftShulkerAction(null, new MinecraftShulkerAction.Access(
+                context.navigation(), context.droppedItems(), context.inventory(), workspace), resource, false,
+                new MinecraftShulkerAction.Constraints(classification, classification, true, false), sitePos -> true);
         assertEquals(classification ? NavigationStatus.ARRIVED : NavigationStatus.NAVIGATING,
                 recovery.startRecoveryApproach());
         assertEquals(classification, recovery.withinMiningRange());

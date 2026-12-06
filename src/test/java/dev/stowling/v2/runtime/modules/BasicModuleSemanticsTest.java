@@ -311,7 +311,7 @@ class BasicModuleSemanticsTest {
         RecordingLayoutWithdrawal withdrawal = new RecordingLayoutWithdrawal();
         TaskExecutionContext context = context(new ForbiddenNavigation(), new RecordingTransfers(),
                 withdrawal, new FoodPort(), workspace);
-        var module = new WithdrawItemsModule(context, TaskStep.action(UUID.randomUUID(),
+        var module = WithdrawItemsModule.create(context, TaskStep.action(UUID.randomUUID(),
                 TaskModuleIds.WITHDRAW_ITEMS, Map.of(TaskModuleIds.TARGET_REF, "output:container")));
 
         assertEquals(TaskModuleState.SUCCEEDED, module.start().state());
@@ -337,7 +337,7 @@ class BasicModuleSemanticsTest {
         RecordingLayoutWithdrawal withdrawal = new RecordingLayoutWithdrawal();
         TaskExecutionContext context = context(new ForbiddenNavigation(), new RecordingTransfers(),
                 withdrawal, new FoodPort(), workspace);
-        var module = new WithdrawItemsModule(context, TaskStep.action(UUID.randomUUID(),
+        var module = WithdrawItemsModule.create(context, TaskStep.action(UUID.randomUUID(),
                 TaskModuleIds.WITHDRAW_ITEMS, Map.of(TaskModuleIds.TARGET_REF, "output:container")));
 
         assertEquals(TaskModuleState.SUCCEEDED, module.start().state());
@@ -599,7 +599,12 @@ class BasicModuleSemanticsTest {
                 new FailedWithdrawals(), new FoodPort(), workspace);
         StorageAutomationPort storage = new StorageAutomationPort() {
             @Override
-            public Optional<TaskModuleExecutor> unpackMixedBox(TaskExecutionContext context,
+            public TaskModuleExecutor withdrawItems(TaskExecutionContext context, WithdrawalRequest request,
+                    java.util.function.Consumer<WithdrawalBatchResult> settled) {
+                return new WarehouseWithdrawal(context, request, () -> unpack(context, request.target()), settled);
+            }
+
+            private Optional<TaskModuleExecutor> unpack(TaskExecutionContext context,
                     ContainerTarget source) {
                 assertEquals(cache, source);
                 return Optional.of(new TaskModuleExecutor() {
@@ -632,7 +637,7 @@ class BasicModuleSemanticsTest {
                 throw new AssertionError("successful unpacking does not invoke global cleanup");
             }
         };
-        var module = new WithdrawItemsModule(contextWithStorage(base, storage),
+        var module = WithdrawItemsModule.create(contextWithStorage(base, storage),
                 TaskStep.action(UUID.randomUUID(), TaskModuleIds.WITHDRAW_ITEMS,
                         Map.of(TaskModuleIds.TARGET_REF, "output:container")));
         assertEquals(TaskModuleState.WAITING, module.start().state());
@@ -663,7 +668,12 @@ class BasicModuleSemanticsTest {
                 withdrawal, new FoodPort(), workspace);
         StorageAutomationPort storage = new StorageAutomationPort() {
             @Override
-            public Optional<TaskModuleExecutor> unpackMixedBox(TaskExecutionContext context,
+            public TaskModuleExecutor withdrawItems(TaskExecutionContext context, WithdrawalRequest request,
+                    java.util.function.Consumer<WithdrawalBatchResult> settled) {
+                return new WarehouseWithdrawal(context, request, () -> unpack(context, request.target()), settled);
+            }
+
+            private Optional<TaskModuleExecutor> unpack(TaskExecutionContext context,
                     ContainerTarget source) {
                 String next = categories.stream().filter(context.workspace()
                         .remainingCacheCategories(source)::contains).findFirst().orElse(null);
@@ -698,7 +708,7 @@ class BasicModuleSemanticsTest {
                 throw new AssertionError("no cleanup needed");
             }
         };
-        var module = new WithdrawItemsModule(contextWithStorage(base, storage),
+        var module = WithdrawItemsModule.create(contextWithStorage(base, storage),
                 TaskStep.action(UUID.randomUUID(), TaskModuleIds.WITHDRAW_ITEMS,
                         Map.of(TaskModuleIds.TARGET_REF, "output:container")));
         assertEquals(TaskModuleState.WAITING, module.start().state());
@@ -796,7 +806,7 @@ class BasicModuleSemanticsTest {
         CapturingWithdrawal withdrawal = new CapturingWithdrawal();
         TaskExecutionContext context = context(new ForbiddenNavigation(), new RecordingTransfers(),
                 withdrawal, new FoodPort(), workspace);
-        var module = new WithdrawItemsModule(context, TaskStep.action(UUID.randomUUID(),
+        var module = WithdrawItemsModule.create(context, TaskStep.action(UUID.randomUUID(),
                 TaskModuleIds.WITHDRAW_ITEMS, Map.of(TaskModuleIds.TARGET_REF, "output:container")));
         assertEquals(TaskModuleState.SUCCEEDED, module.start().state());
         return withdrawal.fullBoxCategories;
@@ -2617,12 +2627,12 @@ class BasicModuleSemanticsTest {
 
         assertEquals(TaskModuleState.SUCCEEDED, deposit.start().state());
         assertTrue(workspace.cacheHasMore());
-        assertEquals(TaskModuleState.SUCCEEDED, new WithdrawItemsModule(context, withdraw)
+        assertEquals(TaskModuleState.SUCCEEDED, WithdrawItemsModule.create(context, withdraw)
                 .start().state());
         assertEquals(Set.of(next, last), withdrawal.matchingItemIds());
 
         assertEquals(otherCache, workspace.selectNextContainer().orElseThrow());
-        assertEquals(TaskModuleState.SUCCEEDED, new WithdrawItemsModule(context, withdraw)
+        assertEquals(TaskModuleState.SUCCEEDED, WithdrawItemsModule.create(context, withdraw)
                 .start().state());
         assertEquals(Set.of(blocked, next, last), withdrawal.matchingItemIds());
     }
@@ -2671,7 +2681,7 @@ class BasicModuleSemanticsTest {
                 )
         );
 
-        WithdrawItemsModule requestedModule = new WithdrawItemsModule(
+        TaskModuleExecutor requestedModule = WithdrawItemsModule.create(
                 context,
                 TaskStep.action(
                         UUID.randomUUID(),
@@ -2693,7 +2703,7 @@ class BasicModuleSemanticsTest {
                 withdrawal.matchingItemIds()
         );
 
-        WithdrawItemsModule unclassifiedModule = new WithdrawItemsModule(
+        TaskModuleExecutor unclassifiedModule = WithdrawItemsModule.create(
                 context,
                 TaskStep.action(
                         UUID.randomUUID(),
@@ -2736,7 +2746,7 @@ class BasicModuleSemanticsTest {
                 new FoodPort(),
                 workspace
         );
-        WithdrawItemsModule module = new WithdrawItemsModule(
+        TaskModuleExecutor module = WithdrawItemsModule.create(
                 context,
                 TaskStep.action(
                         UUID.randomUUID(),

@@ -50,8 +50,8 @@ public final class MinecraftPickupSafety {
                 .forEach(entity -> result.add(entity.getBoundingBox()));
         if (player.level() == recentLevel) {
             long now = player.level().getGameTime();
-            RECENT.values().removeIf(source -> source.until() < now);
-            RECENT.values().stream().map(Source::bounds).filter(area::intersects)
+            RECENT.values().stream().filter(source -> source.until() >= now)
+                    .map(Source::bounds).filter(area::intersects)
                     .forEach(result::add);
         }
         return result;

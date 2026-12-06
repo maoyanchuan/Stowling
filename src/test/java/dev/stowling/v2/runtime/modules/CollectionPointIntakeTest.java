@@ -71,6 +71,35 @@ class CollectionPointIntakeTest {
     }
 
     @Test
+    void recoveryReceiptsBypassCollectionWhileAnIdenticalForeignBoxStillStartsIt() {
+        var own = receipt(box(1), WORLD, 0.5);
+        var foreign = receipt(box(1), WORLD, 0.5);
+        var delivered = new ArrayList<UUID>();
+        var warehouse = new Warehouse(0, new StorageAutomationPort() {
+            public boolean receivedPickup(PickupReceipt event) {
+                delivered.add(event.entityId());
+                return event.entityId().equals(own.entityId());
+            }
+            public boolean isRecoveryDrop(DroppedItem item) {
+                return own.entityId().equals(item.entityId());
+            }
+            public TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
+                    Map<String, Integer> items) { throw new AssertionError(); }
+            public TaskModuleExecutor cleanup(TaskExecutionContext context) { throw new AssertionError(); }
+        });
+        warehouse.runs.receivedPickup(own);
+        warehouse.backpack.merge(own.itemId(), 1, Integer::sum);
+        for (int tick = 0; tick < 25; tick++) warehouse.runs.tick();
+        assertTrue(warehouse.runs.runs().isEmpty());
+        warehouse.runs.receivedPickup(foreign);
+        warehouse.backpack.merge(foreign.itemId(), 1, Integer::sum);
+        warehouse.finish();
+        assertEquals(List.of(own.entityId(), foreign.entityId()), delivered);
+        assertEquals(List.of(1), warehouse.deposits);
+        assertEquals(1, warehouse.backpack.get(own.itemId()));
+    }
+
+    @Test
     void receiptsAfterAnIdleFullSnapshotCanStillUnloadTheFirstBatch() {
         Warehouse warehouse = new Warehouse(52);
         for (int i = 0; i < 34; i++) warehouse.backpack.merge(box(i), 1, Integer::sum);
@@ -155,6 +184,10 @@ class CollectionPointIntakeTest {
         private boolean atPickup;
 
         private Warehouse(int total) {
+            this(total, StorageAutomationPort.UNAVAILABLE);
+        }
+
+        private Warehouse(int total, StorageAutomationPort storage) {
             this.total = total;
             var point = new CoordinatePoint(UUID.randomUUID(), "Input", 0, 64, 0, WORLD, 2);
             var region = new RegionDefinition(UUID.randomUUID(), "Cache", 10, 64, 0, 10, 64, 0);
@@ -168,6 +201,7 @@ class CollectionPointIntakeTest {
                     (area, types, volume) -> ContainerScanResult.success(List.of(chest)), this,
                     base.containerWithdrawals(), base.categoryZones(),
                     StandardTaskModuleFactories.create());
+            registry.setStorageAutomation(storage);
             runs = new TaskRunManager(this, registry);
             runs.refreshTriggers(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point),
                     AutoClassifyTaskFactory.tasks(task, List.of()), List.of(region), List.of(),

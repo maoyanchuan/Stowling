@@ -67,6 +67,11 @@ public final class TaskRunWorkspace {
         return packingRecoveryStandBeforePlaceEnabled;
     }
 
+    public synchronized StorageAutomationPort.ShulkerPolicy shulkerPolicy() {
+        return new StorageAutomationPort.ShulkerPolicy(classificationTask, classificationTask,
+                packingRecoveryStandBeforePlaceEnabled, packingRecoveryStandBeforePlaceEnabled, true, false);
+    }
+
     public synchronized boolean isEmptyBox(String key) {
         return ItemIdentity.isEmptyBox(key);
     }

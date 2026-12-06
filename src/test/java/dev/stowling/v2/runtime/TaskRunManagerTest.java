@@ -58,8 +58,9 @@ class TaskRunManagerTest {
             @Override
             public TaskModuleExecutor settleEmptyBoxes(TaskExecutionContext context) {
                 normal.add(context.workspace().classificationTask());
-                assertEquals(context.workspace().classificationTask(),
-                        context.workspace().packingRecoveryStandBeforePlaceEnabled());
+                boolean standalone = context.workspace().classificationTask();
+                assertEquals(new ShulkerPolicy(standalone, standalone, standalone, standalone, true, false),
+                        context.shulkerPolicy());
                 return ports.create(step(point), context);
             }
 
@@ -71,8 +72,9 @@ class TaskRunManagerTest {
             @Override
             public TaskModuleExecutor cleanup(TaskExecutionContext context) {
                 cleanup.add(context.workspace().classificationTask());
-                assertEquals(context.workspace().classificationTask(),
-                        context.workspace().packingRecoveryStandBeforePlaceEnabled());
+                boolean standalone = context.workspace().classificationTask();
+                assertEquals(new ShulkerPolicy(standalone, standalone, standalone, standalone, true, false),
+                        context.shulkerPolicy());
                 return ports.create(step(point), context);
             }
 
@@ -147,7 +149,7 @@ class TaskRunManagerTest {
         var firstContext = manager.diagnostics().readRun(first.runId()).context();
 
         settings.set(new dev.stowling.v2.model.StorageAutomationSettings(
-                true, List.of(), List.of(), null));
+                true, List.of(new BlockPosition(4, 64, 0)), List.of(), null));
         manager.configureDiagnostics(Map.of("stowling", "second-version"), settings::get);
         var edited = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                 List.of(new CoordinatePoint(point, "Edited", 40, 70, 20)), List.of(task));
@@ -200,7 +202,8 @@ class TaskRunManagerTest {
             var manager = new TaskRunManager(navigation, registry);
             var shared = new CategoryBindingDefinition(UUID.randomUUID(), area, area,
                     "DIRECT_BLOCK_ID", List.of(), List.of(), null,
-                    new StoragePolicy(mode, 50, true, null));
+                    new StoragePolicy(mode, 50, true, null, false,
+                            mode == StorageMode.PER_ITEM_MIXED ? 1 : null, null));
             var zone = new CategoryZoneDefinition(zoneId, "Storage", List.of(shared, local));
             var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point),
                     List.of(task), List.of(cache), List.of(zone), List.of(), List.of(),
@@ -616,7 +619,7 @@ class TaskRunManagerTest {
     }
 
     @Test
-    void passesConfiguredRadiusToNavigation() {
+    void movingToASavedCoordinateRequiresExactArrivalEvenWithAPickupRadius() {
         UUID coordinateId = UUID.randomUUID();
         RecordingNavigation navigation = new RecordingNavigation(
                 NavigationStatus.ARRIVED
@@ -636,7 +639,7 @@ class TaskRunManagerTest {
         manager.tick();
         manager.tick();
 
-        assertEquals(List.of(7), navigation.radii());
+        assertEquals(List.of(0), navigation.radii());
     }
 
     private static TaskDefinition task(TaskStep... steps) {

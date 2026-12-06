@@ -1,6 +1,10 @@
 package dev.stowling.v2.runtime.modules;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ShulkerOperationsPort.RecoverRequest;
+import dev.stowling.automation.ShulkerOperationsPort.RecoveredBox;
+import dev.stowling.automation.ShulkerOperationsPort.RecoveryFailureReason;
+import dev.stowling.automation.ShulkerOperationsPort.ShulkerHandle;
 import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.PickupReceipt;
 import dev.stowling.v2.model.RegionDefinition;
@@ -8,6 +12,7 @@ import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.model.TaskCleanupRouting;
 import java.util.Comparator;
+import java.util.function.Consumer;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -28,12 +33,36 @@ public interface StorageAutomationPort {
         }
     };
 
+    record ShulkerPolicy(boolean avoidEntities, boolean requireSameLevelRecoveryStand,
+            boolean standBeforePlace, boolean reselectOnPreClickInvalid, boolean avoidDroppedItems,
+            boolean excludeLockedSlots) {}
+
     TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
             Map<String, Integer> items);
 
     default TaskModuleExecutor withdrawUpTo(TaskExecutionContext context, ContainerTarget target,
             CountedWithdrawal request, java.util.function.Consumer<CountedWithdrawal.Receipt> settled) {
         throw new IllegalStateException("当前环境不支持指定单箱定量取出");
+    }
+
+    enum BatchRecoveryStatus { ALL_RECOVERED, RECOVERY_SPACE_EXHAUSTED, UNCONFIRMED, STOPPED }
+    record BatchRecoveryResult(BatchRecoveryStatus status, List<RecoveredBox> recoveredItems,
+            ShulkerHandle unconfirmedHandle, RecoveryFailureReason reason, List<ShulkerHandle> remainingHandles,
+            Map<String, Integer> unconfirmedDeposit) {
+        public BatchRecoveryResult {
+            recoveredItems = List.copyOf(recoveredItems);
+            remainingHandles = List.copyOf(remainingHandles);
+            unconfirmedDeposit = Map.copyOf(unconfirmedDeposit);
+        }
+        public BatchRecoveryResult(BatchRecoveryStatus status, List<RecoveredBox> recoveredItems,
+                ShulkerHandle unconfirmedHandle, RecoveryFailureReason reason, List<ShulkerHandle> remainingHandles) {
+            this(status, recoveredItems, unconfirmedHandle, reason, remainingHandles, Map.of());
+        }
+    }
+
+    default TaskModuleExecutor recoverShulkers(TaskExecutionContext context, RecoverRequest request,
+            List<ContainerTarget> depositRange, java.util.function.Consumer<BatchRecoveryResult> settled) {
+        throw new UnsupportedOperationException("当前环境不支持整批收盒");
     }
 
     TaskModuleExecutor cleanup(TaskExecutionContext context);
@@ -140,9 +169,19 @@ public interface StorageAutomationPort {
         return java.util.Optional.empty();
     }
 
-    default java.util.Optional<TaskModuleExecutor> unpackMixedBox(
-            TaskExecutionContext context, ContainerTarget cache) {
-        return java.util.Optional.empty();
+    record WithdrawalRequest(ContainerTarget target, Set<String> matchingItemIds, boolean classificationBatch,
+            Set<String> fullBoxCategories, boolean tightApproach, boolean skipFailedSource) {
+        public WithdrawalRequest {
+            matchingItemIds = Set.copyOf(matchingItemIds);
+            fullBoxCategories = Set.copyOf(fullBoxCategories);
+        }
+    }
+
+    record WithdrawalBatchResult(boolean hasCargo, boolean cacheHasMore) {}
+
+    default TaskModuleExecutor withdrawItems(TaskExecutionContext context, WithdrawalRequest request,
+            Consumer<WithdrawalBatchResult> settled) {
+        return new WarehouseWithdrawal(context, request, java.util.Optional::empty, settled);
     }
 
     default boolean cleanupEnabled() {
@@ -177,7 +216,7 @@ public interface StorageAutomationPort {
         return false;
     }
 
-    default boolean confirmRecoveryPickup(UUID owner, PickupReceipt receipt) {
+    default boolean receivedPickup(PickupReceipt receipt) {
         return false;
     }
 }

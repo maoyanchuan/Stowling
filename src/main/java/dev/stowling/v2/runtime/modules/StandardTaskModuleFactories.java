@@ -69,7 +69,7 @@ public final class StandardTaskModuleFactories {
                 ),
                 factory(
                         TaskModuleIds.WITHDRAW_FOOD,
-                        WithdrawFoodModule::new
+                        WithdrawFoodModule::create
                 ),
                 factory(
                         TaskModuleIds.EAT_FOOD,

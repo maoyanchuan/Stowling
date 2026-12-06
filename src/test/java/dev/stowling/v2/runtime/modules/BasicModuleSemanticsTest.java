@@ -2736,7 +2736,8 @@ class BasicModuleSemanticsTest {
     void acquiredFoodIsManagedAndConsumedWithoutTouchingOriginalInventory() {
         UUID coordinateId = UUID.randomUUID();
         TaskRunWorkspace workspace = new TaskRunWorkspace();
-        AcquiringFoodPort food = new AcquiringFoodPort();
+        var storage = new RecordingWithdrawalStorage();
+        var food = new FoodPort();
         TaskExecutionContext context = context(
                 new ForbiddenNavigation(),
                 new RecordingTransfers(),
@@ -2754,8 +2755,8 @@ class BasicModuleSemanticsTest {
                         )
                 )
         );
-        WithdrawFoodModule withdraw = new WithdrawFoodModule(
-                context,
+        var withdraw = WithdrawFoodModule.create(
+                contextWithStorage(context, storage),
                 TaskStep.action(
                         UUID.randomUUID(),
                         TaskModuleIds.WITHDRAW_FOOD,
@@ -3403,102 +3404,69 @@ class BasicModuleSemanticsTest {
 
     @Test
     void stoppingOnTheWayToFoodCompletesWithoutAWithdrawal() {
-        UUID coordinate = UUID.randomUUID();
-        var food = new AcquiringFoodPort() {
-            boolean stopped;
-            @Override public void stopApproachingFood() { stopped = true; }
-            @Override public FoodConsumptionResult pollAcquiringFood() {
-                assertTrue(stopped);
-                return FoodConsumptionResult.succeeded("开箱前停止", Map.of());
-            }
-        };
+        var storage = new RecordingWithdrawalStorage();
+        storage.onApproach = true;
         var workspace = new TaskRunWorkspace();
-        var context = context(new ForbiddenNavigation(), new RecordingTransfers(), new FailedWithdrawals(),
-                food, workspace, Map.of(coordinate, new CoordinatePoint(coordinate, "Food", 0, 64, 0)));
-        var module = new WithdrawFoodModule(context, TaskStep.action(UUID.randomUUID(), TaskModuleIds.WITHDRAW_FOOD,
-                Map.of(TaskModuleIds.TARGET_REF, "coordinate:" + coordinate, TaskModuleIds.FOOD_ITEM_ID, "minecraft:bread")));
-        assertEquals(TaskModuleState.WAITING, module.start().state());
-        module.requestStop();
-        assertEquals(TaskModuleState.SUCCEEDED, module.tick().state());
-        assertTrue(module.safeToStop());
+        var action = mealWithdrawal(storage, workspace);
+        action.start();
+        action.requestStop();
+        assertEquals(TaskModuleState.SUCCEEDED, action.tick().state());
+        assertTrue(action.safeToStop());
         assertTrue(workspace.managedItems().isEmpty());
     }
 
     @Test
-    void foodStopDrainsTheIssuedBatchOnlyForTheEnabledTask() {
-        UUID coordinate = UUID.randomUUID();
+    void foodStopPassesTheInstanceConstraintToTheCountedWithdrawal() {
         for (boolean enabled : List.of(false, true)) {
-            var food = new AcquiringFoodPort();
+            var storage = new RecordingWithdrawalStorage();
             var workspace = new TaskRunWorkspace();
             workspace.configureCleanup(new TaskCleanupPolicy(null, null, List.of(), null, null,
                     new TaskStorageExperiments(false, false, false, false, enabled)));
-            var context = context(new ForbiddenNavigation(), new RecordingTransfers(), new FailedWithdrawals(),
-                    food, workspace, Map.of(coordinate, new CoordinatePoint(coordinate, "Food", 0, 64, 0)));
-            var action = new WithdrawFoodModule(context, TaskStep.action(UUID.randomUUID(), TaskModuleIds.WITHDRAW_FOOD,
-                    Map.of(TaskModuleIds.TARGET_REF, "coordinate:" + coordinate, TaskModuleIds.FOOD_ITEM_ID, "minecraft:bread")));
+            var action = mealWithdrawal(storage, workspace);
             assertEquals(TaskModuleState.WAITING, action.start().state());
             action.requestStop();
             assertFalse(action.safeToStop());
             assertEquals(TaskModuleState.SUCCEEDED, action.tick().state());
-            assertEquals(enabled, food.stopAfterBatch);
+            assertEquals(new CountedWithdrawal("minecraft:bread", 1, true, enabled), storage.request);
             assertTrue(action.safeToStop());
             assertEquals(Map.of("minecraft:bread", 1), workspace.managedItems());
         }
     }
 
-    private static class AcquiringFoodPort
-            implements FoodConsumptionPort {
-        private boolean acquiring;
-        private boolean stopAfterBatch;
+    private static TaskModuleExecutor mealWithdrawal(RecordingWithdrawalStorage storage, TaskRunWorkspace workspace) {
+        UUID coordinate = UUID.randomUUID();
+        var base = context(new ForbiddenNavigation(), new RecordingTransfers(), new FailedWithdrawals(),
+                new FoodPort(), workspace, Map.of(coordinate, new CoordinatePoint(coordinate, "Food", 0, 64, 0)));
+        return WithdrawFoodModule.create(contextWithStorage(base, storage),
+                TaskStep.action(UUID.randomUUID(), TaskModuleIds.WITHDRAW_FOOD,
+                        Map.of(TaskModuleIds.TARGET_REF, "coordinate:" + coordinate,
+                                TaskModuleIds.FOOD_ITEM_ID, "minecraft:bread")));
+    }
+
+    private static class RecordingWithdrawalStorage implements CountedWithdrawalTestPort {
+        private CountedWithdrawal request;
+        private boolean onApproach;
 
         @Override
-        public void stopAcquiringAfterBatch() {
-            stopAfterBatch = true;
-        }
+        public TaskModuleExecutor withdrawUpTo(TaskExecutionContext context, ContainerTarget target,
+                CountedWithdrawal request, java.util.function.Consumer<CountedWithdrawal.Receipt> settled) {
+            this.request = request;
+            return new TaskModuleExecutor() {
+                boolean done;
+                boolean stop;
 
-        @Override
-        public FoodStatus observe() {
-            return new FoodStatus(true, 10, 0);
-        }
-
-        @Override
-        public FoodConsumptionResult startEating(String itemId) {
-            return FoodConsumptionResult.pending("eating");
-        }
-
-        @Override
-        public FoodConsumptionResult pollEating() {
-            return FoodConsumptionResult.succeeded("eaten");
-        }
-
-        @Override
-        public void cancelEating() {
-        }
-
-        @Override
-        public FoodConsumptionResult startAcquiringFood(
-                ContainerTarget target,
-                String itemId
-        ) {
-            acquiring = true;
-            return FoodConsumptionResult.pending("acquiring");
-        }
-
-        @Override
-        public FoodConsumptionResult pollAcquiringFood() {
-            if (!acquiring) {
-                return FoodConsumptionResult.failed("not acquiring");
-            }
-            acquiring = false;
-            return FoodConsumptionResult.succeeded(
-                    "acquired",
-                    Map.of("minecraft:bread", 1)
-            );
-        }
-
-        @Override
-        public void cancelAcquiringFood() {
-            acquiring = false;
+                public TaskModuleResult start() { return TaskModuleResult.waiting("opening"); }
+                public TaskModuleResult tick() {
+                    boolean moved = !onApproach || !stop;
+                    settled.accept(new CountedWithdrawal.Receipt(moved ? Map.of(request.itemId(), 1) : Map.of(),
+                            moved ? Set.of(12) : Set.of(), moved ? 0 : request.count(), Map.of()));
+                    done = true;
+                    return TaskModuleResult.succeeded("settled");
+                }
+                public void cancel() { throw new AssertionError("expected a settled stop"); }
+                public void requestStop() { stop = true; }
+                public boolean safeToStop() { return done; }
+            };
         }
     }
 

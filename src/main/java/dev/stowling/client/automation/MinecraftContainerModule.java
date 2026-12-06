@@ -7,6 +7,7 @@ import dev.stowling.automation.ContainerWithdrawalPort;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.client.automation.MinecraftStorageAccess.Operation;
 import dev.stowling.client.interaction.ClientActionScheduler;
+import dev.stowling.v2.runtime.modules.CountedWithdrawal;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import java.util.List;
@@ -50,8 +51,11 @@ public final class MinecraftContainerModule {
         return new MinecraftContainerInspectionPort(minecraft, scheduler, navigation);
     }
 
-    MinecraftContainerFoodAccess food(ClientActionScheduler scheduler, NavigationPort navigation) {
-        return new MinecraftContainerFoodAccess(minecraft, scheduler, navigation);
+    StorageRequest withdrawUpTo(TaskExecutionContext context, ContainerTarget target,
+            CountedWithdrawal request, java.util.function.Consumer<CountedWithdrawal.Receipt> settled) {
+        var slots = new CountedWithdrawalSlots(request, settled);
+        return new MinecraftStorageAccess(minecraft, context, target, Map.of(request.itemId(), request.count()),
+                Operation.WITHDRAW, null, null, null, null, slots);
     }
 
     MinecraftStorageSession storageSession() {
@@ -116,7 +120,7 @@ public final class MinecraftContainerModule {
                 Operation operation, Function<List<ItemStack>, Map<String, Integer>> plan,
                 Runnable warehouseConfirmation, MinecraftStorageSession session) {
             return new MinecraftStorageAccess(minecraft, context, target, items, operation,
-                    plan, confirmed.apply(target), warehouseConfirmation, session);
+                    plan, confirmed.apply(target), warehouseConfirmation, session, null);
         }
     }
 }

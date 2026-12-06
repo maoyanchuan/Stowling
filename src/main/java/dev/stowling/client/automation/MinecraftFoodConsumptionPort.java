@@ -1,7 +1,5 @@
 package dev.stowling.client.automation;
 
-import dev.stowling.automation.NavigationPort;
-import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.FoodConsumptionPort;
 import dev.stowling.automation.FoodConsumptionResult;
 import dev.stowling.automation.FoodStatus;
@@ -29,11 +27,8 @@ public final class MinecraftFoodConsumptionPort
     private final ClientActionScheduler scheduler;
     private final dev.stowling.automation.FoodUseGuard useGuard;
     private ActiveEating active;
-    private final MinecraftContainerFoodAccess foodAccess;
 
-    public MinecraftFoodConsumptionPort(Minecraft minecraft, ClientActionScheduler scheduler,
-            MinecraftContainerModule containers, NavigationPort navigation) {
-        foodAccess = containers.food(scheduler, navigation);
+    public MinecraftFoodConsumptionPort(Minecraft minecraft, ClientActionScheduler scheduler) {
         this.minecraft = Objects.requireNonNull(minecraft, "minecraft");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.useGuard = ((MinecraftFoodUseAccess) minecraft).stowling$foodUseGuard();
@@ -71,9 +66,6 @@ public final class MinecraftFoodConsumptionPort
             return FoodConsumptionResult.failed(
                     "自动进食必须在客户端线程执行"
             );
-        }
-        if (foodAccess.busy()) {
-            return FoodConsumptionResult.failed("正在从食物箱取出食物");
         }
         if (active != null) {
             return FoodConsumptionResult.failed("已有进食操作正在进行");
@@ -233,48 +225,6 @@ public final class MinecraftFoodConsumptionPort
             }
         }
         active = null;
-    }
-
-    @Override
-    public FoodConsumptionResult startAcquiringFood(
-            ContainerTarget target,
-            String itemId
-    ) {
-        return startAcquiringFood(target, itemId, false);
-    }
-
-    @Override
-    public FoodConsumptionResult startAcquiringFood(
-            ContainerTarget target, String itemId, boolean replenish
-    ) {
-        return startAcquiringFood(target, itemId, replenish, replenish ? 64 : 1);
-    }
-
-    @Override
-    public FoodConsumptionResult startAcquiringFood(
-            ContainerTarget target, String itemId, boolean replenish, int count
-    ) {
-        return foodAccess.start(target, itemId, count, active != null);
-    }
-
-    @Override
-    public FoodConsumptionResult pollAcquiringFood() {
-        return foodAccess.poll();
-    }
-
-    @Override
-    public void stopApproachingFood() {
-        foodAccess.stopApproach();
-    }
-
-    @Override
-    public void stopAcquiringAfterBatch() {
-        foodAccess.stopAfterBatch();
-    }
-
-    @Override
-    public void cancelAcquiringFood() {
-        foodAccess.cancel();
     }
 
     private static FoodSlot findFoodSlot(

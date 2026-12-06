@@ -104,7 +104,7 @@ public final class StowlingRuntime implements AutoCloseable {
                 containers.withdrawals(scheduler, navigationPort),
                 containers.inspections(scheduler, navigationPort),
                 categoryMarkerCache,
-                new MinecraftFoodConsumptionPort(minecraft, scheduler, containers, navigationPort),
+                new MinecraftFoodConsumptionPort(minecraft, scheduler),
                 new MinecraftCategoryZoneResolver(
                         minecraft,
                         scheduler,

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.automation.PlayerInventorySnapshot;
+import dev.stowling.automation.PlayerInventorySlot;
 import dev.stowling.automation.InventorySlotFixture;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerScanResult;
@@ -150,6 +151,7 @@ class GlobalPlayerInventoryTest {
         InventorySource source = new InventorySource(Map.of(BREAD, 1));
         MealFoodPort food = new MealFoodPort(source);
         TaskModuleRuntimeRegistry registry = registry(source, food);
+        registry.setStorageAutomation(food);
         TaskRunManager runs = new TaskRunManager(registry.navigation(), registry);
         runs.tick();
         var view = registry.inventory().view(false, true, Map.of());
@@ -168,6 +170,7 @@ class GlobalPlayerInventoryTest {
         assertEquals(List.of("eat", "withdraw", "eat"), food.actions);
         assertEquals(64, food.requestedCount);
         assertEquals(20, food.level);
+        assertEquals(Set.of(0, MealFoodPort.DESTINATION), registry.inventory().lockedSlots());
         var bread = registry.inventory().view(false, true, Map.of()).items().getFirst();
         assertEquals(4, bread.count());
         assertEquals(4, bread.protectedCount());
@@ -179,6 +182,7 @@ class GlobalPlayerInventoryTest {
         InventorySource source = new InventorySource(Map.of(BREAD, 1));
         MealFoodPort food = new MealFoodPort(source);
         TaskModuleRuntimeRegistry registry = registry(source, food);
+        registry.setStorageAutomation(food);
         TaskRunManager runs = new TaskRunManager(registry.navigation(), registry);
         runs.tick();
         var view = registry.inventory().view(false, true, Map.of());
@@ -195,6 +199,7 @@ class GlobalPlayerInventoryTest {
         assertEquals(List.of("withdraw", "eat", "eat"), food.actions);
         assertEquals(12, food.requestedCount);
         assertEquals(20, food.level);
+        assertEquals(Set.of(0, MealFoodPort.DESTINATION), registry.inventory().lockedSlots());
         var bread = registry.inventory().view(false, true, Map.of()).items().getFirst();
         assertEquals(4, bread.protectedCount());
         assertEquals(0, bread.taskCount());
@@ -513,11 +518,12 @@ class GlobalPlayerInventoryTest {
                 StandardTaskModuleFactories.create());
     }
 
-    private static final class MealFoodPort implements FoodConsumptionPort {
+    private static final class MealFoodPort implements FoodConsumptionPort, CountedWithdrawalTestPort {
         private final InventorySource source;
         private final List<String> actions = new ArrayList<>();
         private int level = 12;
         private int requestedCount;
+        private static final int DESTINATION = 14;
 
         private MealFoodPort(InventorySource source) {
             this.source = source;
@@ -529,24 +535,27 @@ class GlobalPlayerInventoryTest {
         }
 
         @Override
-        public FoodConsumptionResult startAcquiringFood(
-                ContainerTarget target, String itemId, boolean replenish, int count
-        ) {
-            assertEquals(BREAD, itemId);
-            assertTrue(replenish);
-            requestedCount = count;
-            actions.add("withdraw");
-            source.set(Map.of(BREAD, source.current.count(BREAD) + 5));
-            return FoodConsumptionResult.pending("withdrawing");
-        }
+        public TaskModuleExecutor withdrawUpTo(TaskExecutionContext context, ContainerTarget target,
+                CountedWithdrawal request, java.util.function.Consumer<CountedWithdrawal.Receipt> settled) {
+            assertEquals(new BlockPosition(0, 64, 0), target.position());
+            assertEquals(BREAD, request.itemId());
+            assertTrue(request.edibleOnly());
+            requestedCount = request.count();
+            return new TaskModuleExecutor() {
+                public TaskModuleResult start() {
+                    actions.add("withdraw");
+                    return TaskModuleResult.waiting("withdrawing");
+                }
 
-        @Override
-        public FoodConsumptionResult pollAcquiringFood() {
-            var indices = source.current.slots().stream().filter(slot -> slot.key().equals(BREAD))
-                    .map(dev.stowling.automation.PlayerInventorySlot::index)
-                    .collect(java.util.stream.Collectors.toSet());
-            return new FoodConsumptionResult(dev.stowling.automation.ContainerTransferState.SUCCEEDED,
-                    "withdrawn", Map.of(BREAD, 5), indices);
+                public TaskModuleResult tick() {
+                    setBreadAt(DESTINATION, 5);
+                    settled.accept(new CountedWithdrawal.Receipt(Map.of(BREAD, 5), Set.of(DESTINATION),
+                            requestedCount - 5, Map.of()));
+                    return TaskModuleResult.succeeded("withdrawn");
+                }
+
+                public void cancel() {}
+            };
         }
 
         @Override
@@ -559,10 +568,20 @@ class GlobalPlayerInventoryTest {
             assertEquals(BREAD, itemId);
             assertEquals(Set.of(BREAD), allowedKeys);
             actions.add("eat");
-            int remaining = source.current.count(BREAD) - 1;
-            source.set(remaining == 0 ? Map.of() : Map.of(BREAD, remaining));
+            var eaten = source.current.slots().stream().filter(slot -> BREAD.equals(slot.key()))
+                    .findFirst().orElseThrow();
+            setBreadAt(eaten.index(), eaten.count() - 1);
             level += 4;
             return FoodConsumptionResult.succeeded("eaten", Map.of(BREAD, 1));
+        }
+
+        private void setBreadAt(int index, int count) {
+            var slots = new ArrayList<>(source.current.slots());
+            int total = source.current.count(BREAD) - slots.get(index).count() + count;
+            slots.set(index, count == 0 ? PlayerInventorySlot.empty(index)
+                    : new PlayerInventorySlot(index, BREAD, BREAD, count, 64, List.of(), 0, 0));
+            source.current = new PlayerInventorySnapshot(total == 0 ? Map.of() : Map.of(BREAD, total),
+                    Map.of(), Map.of(), slots);
         }
 
         @Override

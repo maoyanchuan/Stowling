@@ -24,6 +24,7 @@ import net.minecraft.world.item.ItemStack;
 /** Navigation, exact component-aware transfers, and acknowledgement at one container. */
 final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRequest {
     private final Minecraft minecraft;
+    private final CountedWithdrawalSlots counted;
     private final TaskExecutionContext context;
     private final ContainerTarget target;
     private MinecraftContainerVisit visit;
@@ -73,7 +74,8 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
             ContainerTarget target, Map<String, Integer> requested, Operation operation,
             Function<List<ItemStack>, Map<String, Integer>> withdrawalPlan,
             MinecraftContainerModule.StorageConfirmation confirmed, Runnable warehouseConfirmation,
-            MinecraftStorageSession session) {
+            MinecraftStorageSession session, CountedWithdrawalSlots counted) {
+        this.counted = counted;
         this.confirmed = confirmed;
         this.minecraft = minecraft;
         this.context = context;
@@ -94,7 +96,7 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
     }
 
     private MinecraftContainerVisit newVisit() {
-        if (context.workspace().classificationTask()) {
+        if (counted == null && context.workspace().classificationTask()) {
             return new MinecraftContainerVisit(minecraft, context.navigation(), target,
                     new MinecraftContainerOpenHand(minecraft, MinecraftContainerOpenHand.Mode.ON_DEMAND),
                     false, session != null && target.standingArea() == null, true);
@@ -140,7 +142,7 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         if (++age > 2400) {
             return finish(false, "容器存取超时");
         }
-        if (stop && pendingKey == null) {
+        if (stop && pendingKey == null && (counted == null || opened || !visit.requestedOpen())) {
             return finish(true, "容器操作已安全停止");
         }
         if (session != null && !sessionStarted) {
@@ -161,6 +163,7 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
                 return access;
             }
             opened = true;
+            if (counted != null && stop && pendingKey == null) return finish(true, "开箱后已停止取出");
             rereadMenu = rereading ? visit.menu() : null;
             rereading = false;
             age = 0;
@@ -168,7 +171,7 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         AbstractContainerMenu current = visit.menu();
         boolean lostMenu = current == null;
         boolean serverReread = rereadMenu != null;
-        boolean requiredReread = pendingKey != null && !serverReread
+        boolean requiredReread = pendingKey != null && counted == null && !serverReread
                 && (warehouseConfirmation != null || pendingConfirmation.requiresServerSnapshot(false));
         if (requiredReread) {
             if (++settle < 2 || !lostMenu && !current.getCarried().isEmpty()) {
@@ -182,6 +185,25 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         AbstractContainerMenu menu = serverReread ? rereadMenu : lostMenu ? clicks.menu : current;
         if (pendingKey != null && (!lostMenu && !serverReread && !clicks.answered() || ++settle < 2)) {
             return TaskModuleResult.waiting("等待批量存取同步");
+        }
+        if (pendingKey != null && counted != null) {
+            String key = pendingKey;
+            int sent = pendingMoves.get(key);
+            var settlement = countedSettlement(menu);
+            recordConfirmed(settlement.accepted());
+            age = 0;
+            if (!settlement.unconfirmed().isEmpty()) {
+                return finish(false, "取出数量与目标背包格无法完全核对", settlement.unconfirmed());
+            }
+            if (settlement.accepted().isEmpty()) return finish(false, "服务器未确认取入目标背包格");
+            if (settlement.accepted().get(key) < sent) {
+                return finish(false, "服务器仅接受部分取出，已记录实际数量");
+            }
+            if (lostMenu) return finish(false, "菜单已关闭，已记录本批确认数量");
+            if (stop) return finish(true, "已结算当前批次并停止取出");
+            if (remaining.get(counted.request.itemId()) == 0) {
+                return finish(true, "已取出 " + counted.request.count() + "，剩余 0");
+            }
         }
         if (pendingKey != null) {
             boolean cursorEmpty = MinecraftContainerInteractions.serverCursorEmpty(menu);
@@ -256,7 +278,14 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
             withdrawalPlan = null;
         }
         Move candidate = findMove(menu, Map.of());
-        if (candidate == null) return finish(true, "容器存取已完成");
+        if (candidate == null) {
+            if (counted == null) return finish(true, "容器存取已完成");
+            int missing = remaining.get(counted.request.itemId());
+            String reason = contents.stream().anyMatch(counted::matches)
+                    ? "没有可用的搬运槽位" : "指定容器中可取的物品已用尽";
+            int moved = counted.request.count() - missing;
+            return finish(moved > 0, "已取出 " + moved + "，剩余 " + missing + "，" + reason);
+        }
         pendingKey = candidate.key();
         rereadMenu = null;
         receiptBatch = receipt.beginBatch();
@@ -269,6 +298,9 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
                     count(menu, true, item), count(menu, false, item),
                     MinecraftInventoryPickups.count(minecraft, item)));
             pendingMoves.merge(key, candidate.amount(), Math::addExact);
+            if (counted != null) {
+                counted.begin(menu, candidate.destination(), key);
+            }
             if (candidate.destination() == -1) {
                 clicks.click(candidate.source(), 0,
                         ContainerInput.QUICK_MOVE);
@@ -277,18 +309,25 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
                         candidate.destination(), candidate.amount());
             }
             batch.record(candidate.amount(), candidate.clicks());
+            // A counted receipt ties each acknowledged amount to one actual inventory slot.
+            if (counted != null) break;
             candidate = findMove(menu, pendingMoves);
         }
-        pendingConfirmation = new StorageTransferBatchConfirmation(pendingBefore, pendingMoves,
-                withdraw, emptyBoxSupply, emptyBoxReturn, context.workspace().classificationTask());
+        if (counted == null) {
+            pendingConfirmation = new StorageTransferBatchConfirmation(pendingBefore, pendingMoves,
+                    withdraw, emptyBoxSupply, emptyBoxReturn, context.workspace().classificationTask());
+        }
         settle = 0;
         return TaskModuleResult.waiting("正在批量" + (withdraw ? "取出" : "存入"));
     }
 
     private void recordConfirmed(Map<String, Integer> accepted) {
         var booked = receiptBatch.settle(accepted);
-        if (!booked.isEmpty()) confirmed.accept(withdraw, receipt.confirmed());
-        booked.forEach((key, amount) -> remaining.compute(key,
+        if (!booked.isEmpty()) {
+            if (counted == null) confirmed.accept(withdraw, receipt.confirmed());
+            else counted.confirmSlot();
+        }
+        booked.forEach((key, amount) -> remaining.compute(counted == null ? key : counted.request.itemId(),
                 (ignored, value) -> Math.max(0, value - amount)));
         pendingKey = null;
         pendingMoves.clear();
@@ -315,10 +354,12 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         for (int source : slots(menu, !withdraw)) {
             Slot from = menu.getSlot(source);
             ItemStack stack = from.getItem();
-            if (stack.isEmpty() || !requestedBases.contains(MinecraftItemIdentity.base(stack))
-                    || !from.mayPickup(minecraft.player)) continue;
+            if (stack.isEmpty() || !from.mayPickup(minecraft.player)) continue;
+            boolean matches = counted == null ? requestedBases.contains(MinecraftItemIdentity.base(stack))
+                    : counted.matches(stack);
+            if (!matches) continue;
             String key = MinecraftItemIdentity.key(stack);
-            int wanted = remaining.getOrDefault(key, 0);
+            int wanted = remaining.getOrDefault(counted == null ? key : counted.request.itemId(), 0);
             if (!withdraw) {
                 wanted = Math.min(wanted, context.workspace().managedItems().getOrDefault(key, 0));
             }
@@ -349,7 +390,18 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
     private record Move(int source, int destination, String key, int amount, int clicks) {
     }
 
+    private StorageTransferBatchConfirmation.Interrupted countedSettlement(AbstractContainerMenu menu) {
+        var now = new ContainerItemCounts(count(menu, true, pendingKey), count(menu, false, pendingKey),
+                MinecraftInventoryPickups.count(minecraft, pendingKey));
+        return counted.settlement(menu, pendingKey, pendingMoves.get(pendingKey), pendingBefore.get(pendingKey),
+                now, clicks.answered());
+    }
+
     private TaskModuleResult finish(boolean success, String message) {
+        return finish(success, message, Map.of());
+    }
+
+    private TaskModuleResult finish(boolean success, String message, Map<String, Integer> unresolved) {
         done = true;
         var finalMenu = visit.menu();
         if (opened && finalMenu != null && MinecraftContainerInteractions.ready(finalMenu)
@@ -372,37 +424,48 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
             visit.closeMenu();
         }
         if (!success && pendingKey != null) {
-            Map<String, Integer> unresolved = Map.copyOf(pendingMoves);
+            unresolved = Map.copyOf(pendingMoves);
             if (clicks.hasResponse() && minecraft.player != null && minecraft.level != null) {
                 var original = clicks.menu;
-                var settlement = pendingConfirmation.interrupted(key -> new ContainerItemCounts(
-                        count(original, true, key), count(original, false, key),
-                        MinecraftInventoryPickups.count(minecraft, key)),
-                        MinecraftContainerInteractions.serverCursorEmpty(original), clicks.answered());
+                var settlement = counted != null ? countedSettlement(original)
+                        : pendingConfirmation.interrupted(key -> new ContainerItemCounts(
+                                count(original, true, key), count(original, false, key),
+                                MinecraftInventoryPickups.count(minecraft, key)),
+                                MinecraftContainerInteractions.serverCursorEmpty(original), clicks.answered());
                 unresolved = settlement.unconfirmed();
                 recordConfirmed(settlement.accepted());
             }
-            result = unresolved.isEmpty() ? TaskModuleResult.failed(message)
-                    : TaskModuleResult.unconfirmed(message, unresolved);
-        } else {
-            result = success ? TaskModuleResult.succeeded(message) : TaskModuleResult.failed(message);
+        }
+        result = success ? TaskModuleResult.succeeded(message)
+                : unresolved.isEmpty() ? TaskModuleResult.failed(message) : TaskModuleResult.unconfirmed(message, unresolved);
+        if (counted != null) {
+            counted.finish(receipt.confirmed(), remaining.get(counted.request.itemId()), unresolved);
         }
         return result;
     }
 
     @Override
     public void requestStop() {
-        stop = true;
+        if (counted == null || counted.request.stopAfterBatch() || !visit.requestedOpen()) stop = true;
     }
 
     @Override
     public boolean safeToStop() {
+        if (counted != null) return done;
         var menu = visit.menu();
         return done || pendingKey == null && (menu == null || menu.getCarried().isEmpty());
     }
 
     @Override
     public void cancel() {
+        if (counted != null) {
+            if (!minecraft.isSameThread()) {
+                minecraft.execute(this::cancel);
+            } else if (!done) {
+                finish(false, "已取消定量取出");
+            }
+            return;
+        }
         requestStop();
         if (!emptyBoxReturn || safeToStop()) visit.cancelNavigation();
         if (safeToStop() && minecraft.player != null) {

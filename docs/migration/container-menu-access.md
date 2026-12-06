@@ -12,7 +12,7 @@
 | READ_CONTAINER、标记读取、缓存刷新 | InspectionPort 经 Visit 开箱，从容器槽读去重基础 ID。批量刷新可借用跨箱只读手持和当前位置，另等 Chest Tracker 更新。 | 每箱读完即关。会话持有者结束时归还借槽。普通读取输出到 TaskRunWorkspace，刷新按既有流程更新历史记录。 |
 | 缓存打包、已放置潜影盒、仓储和溢出 | StorageAutomation 选择目标和计划，StorageAccess 经 Visit 读取逐槽物品副本，按组件、容量、任务所有权存取；按原条件重开核账。 | 精确存取结束关箱，独立分类的 StorageSession 可交还同箱继续；仓储回调在记账后执行。 |
 | 空盒供应、归还与满包交换 | StorageAccess 处理普通空盒存取；EmptyBoxExchange 经 Visit 在供应箱执行三次点击，再重开核对暂存物和空盒。 | 同笔重读不重复点击，确认后才登记暂存与取盒。非分类空盒归还可跨重读保留手持。 |
-| 自动取食（WithdrawFoodModule） | 需要补给时由 Visit 请求到交互位置，用当前主手发一次开箱交互，等待界面和完整槽位。按指定数量拿取，归还光标余量并核对箱内和背包数量。 | 途中停止可在开箱前取消。点击后沿用 5 秒开箱期限和原批次结算条件，关箱后交还食物数量及背包槽。 |
+| 自动取食（WithdrawFoodModule） | 向仓库请求从指定单箱定量取出。StorageAccess 调用 Visit 接近并用普通手持开箱，精确取入可用背包格。 | 按服务端回执交回精确数量、落格及未确认量，仓库按实取结算。 |
 
 原有普通存取端口中的 openBlock 是 Visit 成功后遗留的第二套开箱分支。实际方块交互另有自动取食开箱和 MinecraftShulkerAction 放盒。迁移后开箱统一由 Visit 发送，放盒及挖盒由 ShulkerAction 管理，开始和重试进食仍调用 useItem。
 
@@ -22,7 +22,7 @@
 
 菜单不持有跨任务库存；运行步骤通过 TaskRunWorkspace 传递结果，Chest Tracker 和分类标记缓存按原用途保留历史。
 
-实验标识 `pickup-cache-open-hand-reselect`，归属沿用独立拾取实例的 `pickupCacheOpenHandReselectEnabled`（默认关闭）。它仅在缓存开箱准备阶段生效，满包直开仍检查目标及潜行。分类按需选手、普通临时手持及自动取食各自维持原策略。此次统一入口不新增配置字段。
+实验标识 `pickup-cache-open-hand-reselect`，归属沿用独立拾取实例的 `pickupCacheOpenHandReselectEnabled`（默认关闭）。它仅在缓存开箱准备阶段生效，满包直开仍检查目标及潜行。分类按需选手；普通存取与当前自动取食使用公共临时手持。此次统一入口不新增配置字段。
 
 alpha.420 定向验证覆盖同箱两批、菜单替换、按组件计数、64 个中实际存入 40 个、停止和重开、拾取重选隔离及原地取食。
 

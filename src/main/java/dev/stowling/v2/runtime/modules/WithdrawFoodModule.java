@@ -1,96 +1,29 @@
 package dev.stowling.v2.runtime.modules;
 
-import dev.stowling.automation.ContainerTarget;
-import dev.stowling.automation.ContainerTransferState;
-import dev.stowling.automation.FoodConsumptionResult;
+import dev.stowling.v2.model.AutoEatOptions;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
 import dev.stowling.v2.model.TaskStep;
 
-final class WithdrawFoodModule implements TaskModuleExecutor {
-    private final TaskExecutionContext context;
-    private final ContainerTarget target;
-    private final String foodItemId;
-    private final boolean reserveFood;
-    private final Integer refillCount;
-    private boolean started;
-    private boolean inFlight;
-    private boolean stopRequested;
-    private WarehouseAccess visit;
-
-    WithdrawFoodModule(TaskExecutionContext context, TaskStep step) {
-        this.context = context;
+final class WithdrawFoodModule {
+    static TaskModuleExecutor create(TaskExecutionContext context, TaskStep step) {
         ResourceReference reference = ResourceReferenceSupport.reference(
                 step,
                 TaskModuleIds.TARGET_REF,
                 ResourceType.COORDINATE,
                 TaskModuleIds.COORDINATE_ID
         );
-        this.target = ResourceReferenceSupport.coordinateContainer(context, reference, "food-container");
-        this.foodItemId = ResourceReferenceSupport.parameter(
+        var target = ResourceReferenceSupport.coordinateContainer(context, reference, "container");
+        String foodItemId = ResourceReferenceSupport.parameter(
                 step,
                 TaskModuleIds.FOOD_ITEM_ID
         );
-        reserveFood = Boolean.parseBoolean(step.parameters().get(TaskModuleIds.RESERVE_FOOD));
+        boolean reserveFood = Boolean.parseBoolean(step.parameters().get(TaskModuleIds.RESERVE_FOOD));
         String count = step.parameters().get(TaskModuleIds.REFILL_COUNT);
-        refillCount = count == null ? null : Integer.valueOf(count);
-    }
-
-    @Override
-    public TaskModuleResult start() {
-        if (started) {
-            return tick();
-        }
-        started = true;
-        visit = new WarehouseAccess(context, target);
-        inFlight = true;
-        return handle(visit.startFood(foodItemId, reserveFood, refillCount));
-    }
-
-    @Override
-    public TaskModuleResult tick() {
-        if (!started) {
-            return start();
-        }
-        if (!inFlight) {
-            return TaskModuleResult.succeeded("食物获取已完成");
-        }
-        if (stopRequested) {
-            context.foodConsumption().stopApproachingFood();
-            if (context.workspace().cleanupPolicy().storageExperiments().stopFoodAfterBatch()) {
-                visit.stopFoodAfterBatch();
-            }
-            stopRequested = false;
-        }
-        return handle(visit.pollFood(reserveFood));
-    }
-
-    @Override
-    public void requestStop() {
-        stopRequested = inFlight;
-    }
-
-    @Override
-    public boolean safeToStop() {
-        return !inFlight;
-    }
-
-    @Override
-    public void cancel() {
-        if (inFlight) {
-            context.foodConsumption().cancelAcquiringFood();
-        }
-        inFlight = false;
-    }
-
-    private TaskModuleResult handle(FoodConsumptionResult result) {
-        if (result.state() == ContainerTransferState.PENDING) {
-            return TaskModuleResult.waiting(result.message());
-        }
-        inFlight = false;
-        if (!result.unconfirmed().isEmpty()) return TaskModuleResult.unconfirmed(result.message(), result.unconfirmed());
-        return result.state() == ContainerTransferState.FAILED
-                ? TaskModuleResult.failed(result.message())
-                : TaskModuleResult.succeeded(result.message());
+        int limit = count == null ? (reserveFood ? AutoEatOptions.DEFAULT_REFILL_COUNT : 1)
+                : Integer.parseInt(count);
+        var request = new CountedWithdrawal(foodItemId, limit, true,
+                context.workspace().cleanupPolicy().storageExperiments().stopFoodAfterBatch());
+        return new WarehouseAccess(context, target).withdrawUpTo(request, reserveFood);
     }
 }

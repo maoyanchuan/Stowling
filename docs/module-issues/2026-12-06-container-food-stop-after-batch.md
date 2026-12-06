@@ -16,5 +16,9 @@
 A. 视为契约缺陷：停止时固定按当前批次结算后关箱，删除开关。
 B. 视为策略实验：在容器交互取食请求中登记“停止方式”约束，任务开关只映射为该约束；默认保持完成整次补给。
 
+## alpha.426 接入进展
+
+现有实例开关已映射为公共定量取出请求的 `stopAfterBatch` 约束。任务提交请求后由单箱访问处理停止与结算。是否统一改变关闭开关时的停止行为，仍待单独审核。
+
 ## 影响范围
 自动进食及抢占其他任务时的补给；`MinecraftContainerFoodAccess`、`FoodConsumptionPort`、`AutoEatTask`、`BasicModuleSemanticsTest`。

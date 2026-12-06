@@ -7,7 +7,6 @@ import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -32,7 +31,6 @@ final class MinecraftContainerVisit {
     private final boolean avoidPickups;
     private MinecraftVisitMenu menus;
     private ContainerApproach approach;
-    private Instant foodOpenDeadline;
     private BlockPosition openRequested;
     private int openTicks;
     private int visitTicks;
@@ -81,11 +79,6 @@ final class MinecraftContainerVisit {
                 avoidPickups, reusePosition, target.classificationStanding(), tightApproach);
     }
 
-    /** Food uses the current hand and keeps its original five-second menu deadline after click. */
-    static MinecraftContainerVisit food(Minecraft minecraft, NavigationPort navigation, ContainerTarget target) {
-        return new MinecraftContainerVisit(minecraft, navigation, target, true, null, false, false, false, false);
-    }
-
     AbstractContainerMenu menu() {
         return menus == null ? null : menus.current();
     }
@@ -109,9 +102,6 @@ final class MinecraftContainerVisit {
     }
 
     TaskModuleResult tick() {
-        if (foodOpenDeadline != null && Instant.now().isAfter(foodOpenDeadline)) {
-            return TaskModuleResult.failed("打开食物箱超时");
-        }
         if (requestedOpen()) {
             if (menus.ready()) {
                 if (restoreHandOnOpen) hand.restore();
@@ -169,12 +159,6 @@ final class MinecraftContainerVisit {
 
     TaskModuleResult openWhenPrepared(BlockPosition reached, BooleanSupplier sneaking,
             Supplier<String> blockType, Runnable useItemOn) {
-        if (hand == null) {
-            openRequested = reached;
-            foodOpenDeadline = Instant.now().plusSeconds(5);
-            useItemOn.run();
-            return TaskModuleResult.waiting("等待食物箱界面");
-        }
         MinecraftContainerOpenHand.Preparation preparation;
         try {
             preparation = hand.prepare(allowFullInventoryOpenFallback);
@@ -221,7 +205,7 @@ final class MinecraftContainerVisit {
 
     void cancelNavigation() {
         stopNavigation();
-        if (hand != null) hand.restore();
+        hand.restore();
     }
 
     void handOffMenu() {

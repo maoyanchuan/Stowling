@@ -378,16 +378,6 @@ class MinecraftContainerOpenHandTest {
         }
     }
 
-    @Test
-    void foodOpensTheReachedEntranceWithTheCurrentHand() {
-        var visit = MinecraftContainerVisit.food(null, navigation(), new ContainerTarget(CHEST, "minecraft:chest"));
-        var uses = new AtomicInteger();
-        visit.openWhenPrepared(CHEST, () -> { throw new AssertionError(); },
-                () -> { throw new AssertionError(); }, uses::incrementAndGet);
-        assertEquals(1, uses.get());
-        assertTrue(visit.requestedOpen());
-    }
-
     private static class Inventory implements MinecraftContainerOpenHand.HandAccess {
         private final List<Boolean> safe = new ArrayList<>(Collections.nCopies(36, false));
         private int selected;

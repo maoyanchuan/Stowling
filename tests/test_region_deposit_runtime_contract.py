@@ -41,10 +41,12 @@ def test_food_and_storage_tasks_share_the_container_open_interaction() -> None:
         if ".useItemOn(" in path.read_text(encoding="utf-8")
     }
     assert calls == {"MinecraftContainerVisit", "MinecraftShulkerAction"}
-    food = (automation / "MinecraftFoodConsumptionPort.java").read_text(encoding="utf-8")
-    assert "return foodAccess.start(" in food
-    access = (automation / "MinecraftContainerFoodAccess.java").read_text(encoding="utf-8")
-    assert "MinecraftContainerVisit.inPlace(minecraft, target)" in access
+    modules = ROOT / "src/main/java/dev/stowling/v2/runtime/modules"
+    request = (modules / "WithdrawFoodModule.java").read_text(encoding="utf-8")
+    assert "new WarehouseAccess(context, target).withdrawUpTo(request" in request
+    container = (automation / "MinecraftContainerModule.java").read_text(encoding="utf-8")
+    counted = method_source(container, "StorageRequest withdrawUpTo(", "MinecraftStorageSession storageSession()")
+    assert "new MinecraftStorageAccess(" in counted
 
 
 def test_requested_quantities_and_pickup_retention_keep_separate_policies() -> None:

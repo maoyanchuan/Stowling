@@ -31,6 +31,11 @@ public interface StorageAutomationPort {
     TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
             Map<String, Integer> items);
 
+    default TaskModuleExecutor withdrawUpTo(TaskExecutionContext context, ContainerTarget target,
+            CountedWithdrawal request, java.util.function.Consumer<CountedWithdrawal.Receipt> settled) {
+        throw new IllegalStateException("当前环境不支持指定单箱定量取出");
+    }
+
     TaskModuleExecutor cleanup(TaskExecutionContext context);
 
     default WarehouseStock warehouse(TaskRunWorkspace workspace) {

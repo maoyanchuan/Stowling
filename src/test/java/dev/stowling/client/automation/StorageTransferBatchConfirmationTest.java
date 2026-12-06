@@ -11,6 +11,22 @@ import org.junit.jupiter.api.Test;
 
 class StorageTransferBatchConfirmationTest {
     @Test
+    void countedReceiptRequiresMatchingSourceInventoryAndActualDestination() {
+        String key = "minecraft:bread";
+        var before = new ContainerItemCounts(4, 64, 0);
+        var partial = new ContainerItemCounts(10, 58, 0);
+        var result = CountedWithdrawalSlots.settleDestination(key, 16, before, partial, 6, true, false);
+        assertEquals(Map.of(key, 6), result.accepted());
+        assertEquals(Map.of(key, 10), result.unconfirmed());
+        var finalReply = CountedWithdrawalSlots.settleDestination(key, 16, before, partial, 6, true, true);
+        assertEquals(Map.of(key, 6), finalReply.accepted());
+        assertTrue(finalReply.unconfirmed().isEmpty());
+        var wrongSlot = CountedWithdrawalSlots.settleDestination(key, 16, before, partial, 0, true, true);
+        assertTrue(wrongSlot.accepted().isEmpty());
+        assertEquals(Map.of(key, 16), wrongSlot.unconfirmed());
+    }
+
+    @Test
     void twentySevenEmptyBoxesUseOneServerReceiptEvenWhenTheHopperDrainsEveryColor() {
         Map<String, ContainerItemCounts> before = new LinkedHashMap<>();
         Map<String, Integer> moved = new LinkedHashMap<>();

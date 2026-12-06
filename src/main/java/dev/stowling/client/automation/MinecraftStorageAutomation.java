@@ -31,6 +31,7 @@ import dev.stowling.v2.model.StoragePolicy;
 import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.model.TaskCleanupRouting;
 import dev.stowling.v2.runtime.modules.ContainerBatchWithdrawal;
+import dev.stowling.v2.runtime.modules.CountedWithdrawal;
 import dev.stowling.v2.runtime.modules.StorageAutomationPort;
 import dev.stowling.v2.runtime.modules.WarehouseAccess;
 import dev.stowling.v2.runtime.modules.WarehouseDepositRange;
@@ -73,6 +74,12 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     @Override
     public WarehouseStock warehouse(TaskRunWorkspace workspace) {
         return warehouses.stock(workspace);
+    }
+
+    @Override
+    public TaskModuleExecutor withdrawUpTo(TaskExecutionContext context, ContainerTarget target,
+            CountedWithdrawal request, Consumer<CountedWithdrawal.Receipt> settled) {
+        return containerAccess.withdrawUpTo(context, target, request, settled);
     }
 
     private final StorageSettingsStore settings;

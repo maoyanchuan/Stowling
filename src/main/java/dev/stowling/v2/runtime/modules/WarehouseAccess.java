@@ -4,7 +4,6 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferResult;
 import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.ContainerWithdrawalResult;
-import dev.stowling.automation.FoodConsumptionResult;
 import dev.stowling.domain.BlockPosition;
 import java.util.List;
 import java.util.Map;
@@ -67,19 +66,13 @@ public final class WarehouseAccess {
         return result;
     }
 
-    FoodConsumptionResult startFood(String item, boolean reserve, Integer count) {
-        var port = context.foodConsumption();
-        var result = count == null ? port.startAcquiringFood(target, item, reserve)
-                : port.startAcquiringFood(target, item, reserve, count);
-        return settleFood(result, reserve);
-    }
-
-    void stopFoodAfterBatch() {
-        context.foodConsumption().stopAcquiringAfterBatch();
-    }
-
-    FoodConsumptionResult pollFood(boolean reserve) {
-        return settleFood(context.foodConsumption().pollAcquiringFood(), reserve);
+    TaskModuleExecutor withdrawUpTo(CountedWithdrawal request, boolean reserveSlots) {
+        return context.storageAutomation().withdrawUpTo(context, target, request, receipt -> {
+            var moved = withdrawals.settle(receipt.items());
+            if (reserveSlots) context.inventory().reserveAcquiredFood(receipt.inventorySlots());
+            else moved.forEach(context.workspace()::recordManagedAcquired);
+            if (!receipt.unconfirmed().isEmpty()) stock.forget(target);
+        });
     }
 
     private ContainerTransferResult settleDeposit(String source, ContainerTransferResult result) {
@@ -106,12 +99,4 @@ public final class WarehouseAccess {
         return moved;
     }
 
-    private FoodConsumptionResult settleFood(FoodConsumptionResult result, boolean reserve) {
-        if (result.state() == ContainerTransferState.PENDING) return result;
-        var moved = withdrawals.settle(result.items());
-        if (reserve) context.inventory().reserveAcquiredFood(result.acquiredSlots());
-        else moved.forEach(context.workspace()::recordManagedAcquired);
-        if (!result.unconfirmed().isEmpty()) stock.forget(target);
-        return result;
-    }
 }

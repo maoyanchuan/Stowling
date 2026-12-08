@@ -91,6 +91,48 @@ class WorldScanModuleTest {
     }
 
     @Test
+    void largeRadiusScansOnlyEntitiesAfterCheckingTheWholeArea() {
+        var scope = ScanBounds.around(new BlockPosition(-1, 80, 15), 64);
+        var targets = new WorldScanModule.Targets(Set.of(), Set.of("minecraft:item"), false);
+        var result = WorldScanModule.observe(world(), scope, targets, (x, z) -> true);
+        assertTrue(result.succeeded());
+        assertEquals(List.of("entities"), reads);
+
+        reads.clear();
+        var error = assertThrows(IllegalArgumentException.class, () ->
+                WorldScanModule.observe(world(), scope, targets, (x, z) -> x != 3 || z != 4));
+        assertTrue(error.getMessage().contains("尚未加载（3, 4）"));
+        assertTrue(reads.isEmpty());
+    }
+
+    @Test
+    void entityChunkLimitAppliesOnlyAboveTheCellLimit() {
+        var targets = new WorldScanModule.Targets(Set.of(), Set.of("minecraft:item_frame"), false);
+        // One chunk deep and 128 chunks wide, at exactly the original volume limit.
+        var thin = ScanBounds.region(new AreaBounds(0, 0, 0, 2047, 127, 0));
+        assertTrue(WorldScanModule.observe(world(), thin, targets, (x, z) -> true).succeeded());
+        reads.clear();
+        var large = ScanBounds.region(new AreaBounds(0, 0, 0, 1311, 255, 0));
+        var error = assertThrows(IllegalArgumentException.class, () ->
+                WorldScanModule.observe(world(), large, targets, (x, z) -> true));
+        assertTrue(error.getMessage().contains("本次覆盖 82 个"));
+        assertTrue(reads.isEmpty());
+    }
+
+    @Test
+    void blockAndMixedScansKeepTheCellLimit() {
+        var scope = ScanBounds.around(new BlockPosition(0, 80, 0), 32);
+        for (var targets : List.of(
+                new WorldScanModule.Targets(Set.of("minecraft:chest"), Set.of(), false),
+                new WorldScanModule.Targets(Set.of(), Set.of("minecraft:item"), true))) {
+            var error = assertThrows(IllegalArgumentException.class, () ->
+                    WorldScanModule.observe(world(), scope, targets, (x, z) -> true));
+            assertTrue(error.getMessage().contains("262144 格上限"));
+        }
+        assertTrue(reads.isEmpty());
+    }
+
+    @Test
     void checksAllChunksEvenForEntitiesBeforeReadingAnyHits() {
         var area = new AreaBounds(-1, 60, 0, 16, 60, 0);
         var error = assertThrows(IllegalArgumentException.class,

@@ -374,15 +374,19 @@ class WarehouseModuleTest {
     }
 
     @Test
-    void namedStackableStockStaysInTheBackpackAndDoesNotTriggerAnEmptyVisit() {
+    void classifiedBinLeavesNamedStackableStockForAnUnrestrictedCache() {
         var game = new Game();
         game.carried = 64;
         game.exactItem = STONE + "#sample@stowling:named_item";
-        var request = game.warehouse().deposit(List.of(A), ORDER);
-        assertEquals(TaskModuleState.FAILED, finish(request).state());
-        assertEquals(Map.of(STONE, 64), request.quantities().remaining());
-        assertTrue(game.walks.isEmpty());
-        assertEquals(64, game.carried);
+        game.workspace.recordWithdrawn(game.exactItem, 64);
+        game.stock.observe(B, Map.of());
+        var request = game.warehouse().deposit(List.of(A, B), ORDER, Map.of(A, Set.of(STONE)));
+        assertEquals(TaskModuleState.SUCCEEDED, finish(request).state());
+        assertEquals(List.of(B.position()), game.walks);
+        assertEquals(List.of(B), game.opens);
+        assertEquals(Map.of(game.exactItem, 64), game.stock.contents(B).orElseThrow());
+        assertTrue(game.workspace.managedItems().isEmpty());
+        assertEquals(0, game.carried);
     }
 
     @Test

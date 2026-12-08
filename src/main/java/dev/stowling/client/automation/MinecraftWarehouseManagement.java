@@ -135,14 +135,6 @@ public final class MinecraftWarehouseManagement {
         return limited(fitting, wanted);
     }
 
-    static Map<String, Integer> matching(Map<String, Integer> available, ItemUse use, String id) {
-        Map<String, Integer> matching = new LinkedHashMap<>();
-        available.forEach((key, count) -> {
-            if (use.matches(id, key)) matching.put(key, count);
-        });
-        return matching;
-    }
-
     private static Map<String, Integer> limited(Map<String, Integer> available, int wanted) {
         Map<String, Integer> result = new LinkedHashMap<>();
         for (var entry : available.entrySet()) {
@@ -167,7 +159,7 @@ public final class MinecraftWarehouseManagement {
 
             public TaskModuleResult start() {
                 context.inventory().observe();
-                candidates = matching(context.inventory().unlockedItems(), use, request.itemId());
+                candidates = use.depositItems(context.inventory().unlockedItems(), request.itemId());
                 return tick();
             }
 

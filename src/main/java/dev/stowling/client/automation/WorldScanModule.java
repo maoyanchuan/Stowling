@@ -94,7 +94,7 @@ public final class WorldScanModule {
             BiPredicate<Integer, Integer> loadedChunk) {
         var blocks = resolveTypes(targets.blockTypes(), BuiltInRegistries.BLOCK, "方块");
         var entityTypes = resolveTypes(targets.entityTypes(), BuiltInRegistries.ENTITY_TYPE, "实体");
-        bounds.check(level.getMinY(), level.getMaxY(), loadedChunk);
+        bounds.check(level.getMinY(), level.getMaxY(), targets.allNonAir() || !blocks.isEmpty(), loadedChunk);
         var blockHits = scanBlocks(level, bounds.cells(), blocks, targets.allNonAir());
         var entities = new ArrayList<WorldScanResult.EntityHit>();
         if (!entityTypes.isEmpty()) {

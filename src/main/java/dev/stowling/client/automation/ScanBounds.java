@@ -8,6 +8,7 @@ import net.minecraft.world.phys.AABB;
 /** Inclusive block cells and the exact volume used to select entity positions. */
 record ScanBounds(AreaBounds cells, AABB entities) {
     static final int MAX_CELLS = 262_144;
+    private static final int MAX_CHUNKS_FOR_LARGE_ENTITY_SCAN = 81;
 
     static ScanBounds region(AreaBounds area) {
         if (area == null) {
@@ -37,7 +38,7 @@ record ScanBounds(AreaBounds cells, AABB entities) {
                 cells.minZ() + 0.5, cells.maxX() + 0.5, cells.maxY() + 0.5, cells.maxZ() + 0.5));
     }
 
-    void check(int minY, int maxY, BiPredicate<Integer, Integer> loadedChunk) {
+    void check(int minY, int maxY, boolean scansBlocks, BiPredicate<Integer, Integer> loadedChunk) {
         if (cells.minY() < minY || cells.maxY() > maxY) {
             throw new IllegalArgumentException("扫描范围超出当前世界高度");
         }
@@ -48,11 +49,22 @@ record ScanBounds(AreaBounds cells, AABB entities) {
         long width = (long) cells.maxX() - cells.minX() + 1;
         long height = (long) cells.maxY() - cells.minY() + 1;
         long depth = (long) cells.maxZ() - cells.minZ() + 1;
+        int minChunkX = cells.minX() >> 4;
+        int maxChunkX = cells.maxX() >> 4;
+        int minChunkZ = cells.minZ() >> 4;
+        int maxChunkZ = cells.maxZ() >> 4;
         if (width > MAX_CELLS / height / depth) {
-            throw new IllegalArgumentException("扫描区域超过 " + MAX_CELLS + " 格上限");
+            if (scansBlocks) {
+                throw new IllegalArgumentException("扫描区域超过 " + MAX_CELLS + " 格上限");
+            }
+            long chunks = (maxChunkX - minChunkX + 1L) * (maxChunkZ - minChunkZ + 1L);
+            if (chunks > MAX_CHUNKS_FOR_LARGE_ENTITY_SCAN) {
+                throw new IllegalArgumentException("超过 " + MAX_CELLS + " 格的实体扫描最多覆盖 "
+                        + MAX_CHUNKS_FOR_LARGE_ENTITY_SCAN + " 个区块，本次覆盖 " + chunks + " 个");
+            }
         }
-        for (int x = cells.minX() >> 4; x <= (cells.maxX() >> 4); x++) {
-            for (int z = cells.minZ() >> 4; z <= (cells.maxZ() >> 4); z++) {
+        for (int x = minChunkX; x <= maxChunkX; x++) {
+            for (int z = minChunkZ; z <= maxChunkZ; z++) {
                 if (!loadedChunk.test(x, z)) {
                     throw new IllegalArgumentException("扫描区块尚未加载（" + x + ", " + z + "）");
                 }

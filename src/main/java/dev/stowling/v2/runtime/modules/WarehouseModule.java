@@ -35,7 +35,7 @@ public final class WarehouseModule {
 
     /** Packing pools empty boxes. A material list distinguishes their item IDs. */
     public enum ItemUse {
-        STORAGE, PACKING, MATERIAL;
+        STORAGE, CLASSIFIED_STORAGE, PACKING, MATERIAL;
 
         public String requestId(String id) {
             return this != MATERIAL && ItemIdentity.isBox(id) ? "minecraft:shulker_box" : id;
@@ -43,7 +43,7 @@ public final class WarehouseModule {
 
         public String stockId(String key) {
             if (ItemIdentity.isNamedLooseSelector(key)
-                    || this != STORAGE && ItemIdentity.isBox(key) && !ItemIdentity.isEmptyBox(key)) {
+                    || (this == PACKING || this == MATERIAL) && ItemIdentity.isBox(key) && !ItemIdentity.isEmptyBox(key)) {
                 return null;
             }
             return requestId(ItemIdentity.base(key));
@@ -51,6 +51,18 @@ public final class WarehouseModule {
 
         public boolean matches(String id, String key) {
             return requestId(id).equals(stockId(key));
+        }
+
+        /** Keep the exact keys for transport and settlement, even when the order groups them by ID. */
+        public Map<String, Integer> depositItems(Map<String, Integer> unlocked, String id) {
+            var eligible = new LinkedHashMap<String, Integer>();
+            unlocked.forEach((key, count) -> {
+                if (matches(id, key) || this == STORAGE && ItemIdentity.isNamedLooseSelector(key)
+                        && id.equals(ItemIdentity.base(key))) {
+                    eligible.put(key, count);
+                }
+            });
+            return eligible;
         }
 
         int total(Map<String, Integer> items, String id) {
@@ -423,22 +435,28 @@ public final class WarehouseModule {
                 reasons.add("背包不可用");
                 return finish();
             }
-            sent = Math.min(remaining.get(item.itemId()), available(contents.get(), item));
+            target = candidates.get(next++);
+            var targetUse = operation == Operation.DEPOSIT && use == ItemUse.STORAGE
+                    && acceptedItems.containsKey(stock.position(target)) ? ItemUse.CLASSIFIED_STORAGE : use;
+            sent = Math.min(remaining.get(item.itemId()), available(contents.get(), item, targetUse));
+            if (sent == 0 && targetUse != use && next < candidates.size()) {
+                return TaskModuleResult.running("当前分类箱没有可收物品，继续检查下一箱");
+            }
             if (sent == 0) return nextItem(operation == Operation.WITHDRAW
                     ? "背包没有可用容量" : "背包没有可存入的物品");
-            target = candidates.get(next++);
             var request = new ContainerInteraction(operation, ResourceReference.output("storage"),
                     item.itemId(), sent);
             visit = new WarehouseVisit(context.navigation(), target, () -> {
                 account = new WarehouseAccess(context, target);
-                return open.open(target, request, use);
+                return open.open(target, request, targetUse);
             });
             return settle(visit.start());
         }
 
-        private int available(BackpackModule.Contents backpack, Item item) {
+        private int available(BackpackModule.Contents backpack, Item item, ItemUse targetUse) {
             var unlocked = backpack.unlockedItems();
-            if (operation == Operation.DEPOSIT) return use.total(unlocked, item.itemId());
+            if (operation == Operation.DEPOSIT) return targetUse.depositItems(unlocked, item.itemId())
+                    .values().stream().mapToInt(Integer::intValue).sum();
             // Empty slots are shared by all component variants. Count their capacity only once.
             int empty = Math.multiplyExact(backpack.freeSlots(), item.stackLimit());
             int capacity = empty;

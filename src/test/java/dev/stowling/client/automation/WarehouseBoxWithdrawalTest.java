@@ -295,7 +295,7 @@ class WarehouseBoxWithdrawalTest {
         String boxId = MinecraftItemIdentity.base(blue);
         for (var use : WarehouseModule.ItemUse.values()) {
             var module = storage.forUse(use);
-            int boxes = switch (use) { case STORAGE -> 3; case PACKING -> 2; case MATERIAL -> 1; };
+            int boxes = switch (use) { case STORAGE, CLASSIFIED_STORAGE -> 3; case PACKING -> 2; case MATERIAL -> 1; };
             assertEquals(boxes, module.query(List.of(SOURCE), boxId).getFirst().recordedCount().orElseThrow());
             assertEquals(16, module.query(List.of(SOURCE), GLASS).getFirst().recordedCount().orElseThrow());
             var reading = module.stocktake(List.of(SOURCE));
@@ -307,9 +307,13 @@ class WarehouseBoxWithdrawalTest {
             assertEquals(boxes, totals.get(use.requestId(boxId)));
 
             for (String id : List.of(GLASS, pickId, boxId)) {
-                var deposit = MinecraftWarehouseManagement.matching(snapshot.counts(), use, id);
+                var deposit = use.depositItems(snapshot.counts(), id);
                 var withdraw = MinecraftWarehouseManagement.withdrawalPlan(stacks, id, 64, context, use, 0);
-                assertEquals(deposit, withdraw);
+                if (id.equals(GLASS) && use == WarehouseModule.ItemUse.STORAGE) {
+                    assertEquals(Map.of(GLASS, 8, MinecraftItemIdentity.key(sample), 4), deposit);
+                } else {
+                    assertEquals(withdraw, deposit);
+                }
                 assertEquals(withdraw, MinecraftWarehouseManagement.withdrawalPlan(stacks, id, 64, context, use, 1));
                 if (id.equals(GLASS)) assertEquals(Map.of(GLASS, 8), withdraw);
                 if (id.equals(pickId)) assertEquals(Map.of(pickId, 1, MinecraftItemIdentity.key(namedPick), 1), withdraw);
@@ -317,10 +321,42 @@ class WarehouseBoxWithdrawalTest {
                     assertEquals(boxes, withdraw.size());
                     assertTrue(withdraw.containsKey(MinecraftItemIdentity.key(blue)));
                     assertEquals(use != WarehouseModule.ItemUse.MATERIAL, withdraw.containsKey(MinecraftItemIdentity.key(red)));
-                    assertEquals(use == WarehouseModule.ItemUse.STORAGE, withdraw.containsKey(MinecraftItemIdentity.key(full)));
+                    assertEquals(boxes == 3, withdraw.containsKey(MinecraftItemIdentity.key(full)));
                 }
             }
         }
+    }
+
+    @Test void ordinaryCacheAcceptsBothGlassStacksAndBooksTheirExactKeys() {
+        MinecraftTestBootstrap.initialize();
+        var sample = new ItemStack(Items.GLASS, 4);
+        sample.set(DataComponents.CUSTOM_NAME, Component.literal("样品"));
+        var cargo = Map.of(GLASS, 8, MinecraftItemIdentity.key(sample), 4);
+        var slots = new InventorySlotFixture();
+        var inventory = new PlayerInventoryManager(() -> java.util.Optional.of(slots.snapshot(cargo)));
+        var port = new ContainerTransferPort() {
+            public ContainerTransferResult startDeposit(ContainerTarget target, Map<String, Integer> items) {
+                assertEquals(SOURCE, target);
+                assertEquals(cargo, items);
+                return ContainerTransferResult.succeeded("已存入缓存", Map.of(), items);
+            }
+            public ContainerTransferResult pollDeposit() { throw new AssertionError(); }
+            public void cancelDeposit() { throw new AssertionError(); }
+        };
+        var workspace = new TaskRunWorkspace();
+        var ctx = new TaskExecutionContext(navigation, ports.droppedItems(), ports.containerRegions(), port,
+                ports.containerWithdrawals(), ports.containerInspections(), ports.categoryMarkerCache(),
+                ports.foodConsumption(), ports.categoryZones(), Map.of(), Map.of(), Map.of(), workspace, inventory);
+        cargo.forEach(workspace::recordWithdrawn);
+        workspace.warehouse().observe(SOURCE, Map.of());
+        var storage = WarehouseModule.forContext(ctx, (target, req, use) ->
+                MinecraftWarehouseManagement.deposit(ctx, target, req, use));
+        var request = storage.deposit(List.of(SOURCE), List.of(new WarehouseModule.Item(GLASS, 12, 64)));
+        assertEquals(TaskModuleState.SUCCEEDED, finish(request).state());
+        assertEquals(Map.of(GLASS, 12), request.quantities().confirmed());
+        assertEquals(cargo, workspace.warehouse().contents(SOURCE).orElseThrow());
+        assertTrue(workspace.managedItems().isEmpty());
+        assertEquals(8, storage.query(List.of(SOURCE), GLASS).getFirst().recordedCount().orElseThrow());
     }
 
     @Test void depositOffersOnlyEligibleExactStacksAndLimitsTheSecondOfferToTheShortfall() {
@@ -349,7 +385,7 @@ class WarehouseBoxWithdrawalTest {
                 ports.foodConsumption(), ports.categoryZones(), Map.of(), Map.of(), Map.of(), new TaskRunWorkspace(), inventory);
         var request = new dev.stowling.v2.model.ContainerInteraction(dev.stowling.v2.model.ContainerInteraction.Operation.DEPOSIT,
                 dev.stowling.v2.model.ResourceReference.output("storage"), GLASS, 3);
-        var transfer = MinecraftWarehouseManagement.deposit(ctx, SOURCE, request, WarehouseModule.ItemUse.STORAGE);
+        var transfer = MinecraftWarehouseManagement.deposit(ctx, SOURCE, request, WarehouseModule.ItemUse.CLASSIFIED_STORAGE);
         assertEquals(TaskModuleState.RUNNING, transfer.start().state());
         var receipt = transfer.tick().containerReceipt();
         assertEquals(0, receipt.remainingCount());

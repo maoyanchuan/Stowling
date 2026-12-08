@@ -1,0 +1,285 @@
+package dev.stowling.v2.runtime.modules;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.stowling.automation.*;
+import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.config.ConfigStore;
+import dev.stowling.v2.control.AutoEatTask;
+import dev.stowling.v2.control.RevisionRequest;
+import dev.stowling.v2.control.V2ControlServiceImpl;
+import dev.stowling.v2.model.*;
+import dev.stowling.v2.runtime.TaskRunManager;
+import dev.stowling.v2.runtime.TaskRunState;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.function.Consumer;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class AutoEatRoundTest {
+    private static final String FOOD = "minecraft:bread";
+    private static final String NAMED = FOOD + "#named";
+    @TempDir Path directory;
+
+    @Test
+    void checksAtIntervalAndEatsLockedThenUnlockedUntilStrictlyAboveThreshold() {
+        var game = new Game(directory);
+        game.items.put(NAMED, 1);
+        game.items.put(FOOD, 2);
+        game.level = 16;
+        game.listen(false);
+        game.runs.tick();
+        assertTrue(game.runs.runs().isEmpty());
+        game.level = 14;
+        game.lock(NAMED);
+        for (int i = 0; i < 19; i++) game.runs.tick();
+        assertTrue(game.runs.runs().isEmpty());
+        game.runs.tick();
+        game.runs.tick();
+        game.result(TaskRunState.SUCCEEDED, "已进食");
+        assertEquals(List.of("锁定", "未锁定"), game.events);
+        assertEquals(16, game.level);
+        assertEquals(1, game.items.get(FOOD));
+        assertTrue(game.service.autoEatTasks().items().getFirst().settings().enabled());
+        game.level = 15;
+        for (int i = 0; i < 22; i++) game.runs.tick();
+        assertEquals(2, game.runs.runs().size());
+        assertEquals(List.of("锁定", "未锁定", "未锁定"), game.events);
+    }
+
+    @Test
+    void reportsMissingInventoryAndExhaustedCarriedFood() {
+        var game = new Game(directory);
+        game.available = false;
+        game.listen(false);
+        game.runs.tick();
+        game.result(TaskRunState.FAILED, "背包不可用");
+        game.available = true;
+        game.nextRound();
+        game.result(TaskRunState.FAILED, "背包中没有目标食物");
+        game.items.put(FOOD, 1);
+        game.nextRound();
+        game.runs.tick();
+        game.result(TaskRunState.FAILED, "背包中目标食物已吃完，饱食度仍未超过阈值");
+        assertEquals(List.of("未锁定"), game.events);
+    }
+
+    @Test
+    void capsRequestByCapacityAndReportsAnEmptyChestOrAnUnreachableChest() {
+        var game = new Game(directory);
+        game.items.put("minecraft:stone", 36 * 64);
+        game.listen(true);
+        game.runs.tick();
+        game.result(TaskRunState.FAILED, "背包空间不足");
+        assertTrue(game.events.isEmpty());
+        game.items.put("minecraft:stone", 35 * 64);
+        game.stackSize = 16;
+        game.navigationStatus = NavigationStatus.FAILED;
+        game.nextRound();
+        game.result(TaskRunState.FAILED, "无法到达食物箱");
+        game.navigationStatus = NavigationStatus.ARRIVED;
+        game.nextRound();
+        game.runs.tick();
+        assertEquals(16, game.requested);
+        game.result(TaskRunState.FAILED, "箱内无目标食物");
+    }
+
+    @Test
+    void partialRefillOnlyRunsOnceAndKeepsUnknownQuantityOnSuccess() {
+        var game = new Game(directory);
+        game.level = 15;
+        game.stock = 1;
+        game.unknown = 2;
+        game.listen(true);
+        game.runs.tick();
+        game.runs.tick();
+        game.runs.tick();
+        game.result(TaskRunState.SUCCEEDED, "已补给并进食（食物箱已空，另有 2 个未确认）");
+        game.level = 10;
+        game.nextRound();
+        game.runs.tick();
+        game.runs.tick();
+        game.runs.tick();
+        game.result(TaskRunState.FAILED, "已补给并进食，但饱食度仍未超过阈值（食物箱已空，另有 2 个未确认）");
+        assertEquals(List.of("移动", "取食", "锁定", "移动", "取食", "锁定"), game.events);
+    }
+
+    @Test
+    void stopCancelsMovementBeforeOpeningTheChest() {
+        var game = new Game(directory);
+        game.navigationStatus = NavigationStatus.NAVIGATING;
+        game.listen(true);
+        game.runs.tick();
+        game.stop();
+        game.runs.tick();
+        game.result(TaskRunState.CANCELLED, "已取消");
+        assertEquals(List.of("移动", "停步"), game.events);
+    }
+
+    @Test
+    void stopDuringWithdrawalWaitsForFinalReceiptAndLocksAllConfirmedSlots() {
+        var game = new Game(directory);
+        game.stock = 70;
+        game.delayReceipt = true;
+        game.listen(true);
+        game.runs.tick();
+        game.stop();
+        game.runs.tick();
+        game.result(TaskRunState.INTERRUPTING, "等待回执");
+        assertTrue(game.registry.inventory().lockedSlots().isEmpty());
+        game.delayReceipt = false;
+        game.runs.tick();
+        game.result(TaskRunState.CANCELLED, "已取消");
+        assertEquals(List.of("移动", "取食", "停止取食"), game.events);
+        var locks = game.registry.inventory().view(false, false, Map.of()).lockSources();
+        assertEquals(Map.of(0, Set.of("自动进食"), 1, Set.of("自动进食")), locks);
+    }
+
+    @Test
+    void stopWhileEatingReleasesFoodImmediately() {
+        var game = new Game(directory);
+        game.items.put(FOOD, 2);
+        game.holdBite = true;
+        game.listen(false);
+        game.runs.tick();
+        game.stop();
+        assertEquals(List.of("未锁定", "停口"), game.events);
+        game.runs.tick();
+        game.result(TaskRunState.CANCELLED, "已取消");
+        assertFalse(game.runs.busy());
+    }
+
+    @Test
+    void stopRemovesOnlyTheQueuedMeal() {
+        var game = new Game(directory);
+        game.holdBite = true;
+        game.items.put(FOOD, 1);
+        var other = new TaskDefinition(UUID.randomUUID(), "另一项任务", TaskPriority.URGENT,
+                TaskFlowTemplates.scheduledEating(null, FOOD, 19));
+        var active = game.runs.start(other, List.of());
+        game.listen(false);
+        game.runs.tick();
+        game.result(TaskRunState.QUEUED, "排队等待");
+        game.stop();
+        game.result(TaskRunState.CANCELLED, "排队任务已取消");
+        assertEquals(active.runId(), game.runs.status().orElseThrow().runId());
+        assertEquals(List.of("未锁定"), game.events);
+    }
+
+    private static final class Game implements DroppedItemObserverPort, FoodConsumptionPort,
+            NavigationPort, CountedWithdrawalTestPort {
+        final CoordinatePoint chest = new CoordinatePoint(UUID.randomUUID(), "食物箱", 3, 64, 7);
+        final Map<String, Integer> items = new LinkedHashMap<>();
+        final InventorySlotFixture slots = new InventorySlotFixture();
+        final List<String> events = new ArrayList<>();
+        final ConfigStore store;
+        final TaskModuleRuntimeRegistry registry;
+        final TaskRunManager runs;
+        final V2ControlServiceImpl service;
+        NavigationStatus navigationStatus = NavigationStatus.ARRIVED;
+        int level = 10, requested, stock, unknown, stackSize = 64;
+        boolean available = true, delayReceipt, holdBite;
+
+        Game(Path directory) {
+            store = new ConfigStore(directory.resolve("meal.json"));
+            store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                    List.of(chest), List.of()));
+            var ports = TaskModuleRuntimeRegistry.unavailablePorts(this);
+            registry = new TaskModuleRuntimeRegistry(this, this, ports.containerRegions(),
+                    ports.containerTransfers(), ports.containerWithdrawals(), ports.containerInspections(),
+                    ports.categoryMarkerCache(), this, ports.categoryZones(), StandardTaskModuleFactories.create());
+            registry.setStorageAutomation(this);
+            runs = new TaskRunManager(this, registry);
+            service = new V2ControlServiceImpl(store, runs, List::of);
+        }
+
+        void listen(boolean refill) {
+            var saved = service.saveAutoEatTask(null, store.read().revision(), new AutoEatTask.Settings(
+                    "午餐", FOOD, refill ? chest.id() : null, 15, 1, false, TaskPriority.NORMAL, refill, 100));
+            service.setAutoEatListening(saved.taskId(), new RevisionRequest(saved.revision()), true);
+        }
+
+        void stop() {
+            var saved = service.autoEatTasks();
+            service.setAutoEatListening(saved.items().getFirst().id(), new RevisionRequest(saved.revision()), false);
+        }
+
+        void nextRound() {
+            int count = runs.runs().size();
+            for (int i = 0; i < 25 && runs.runs().size() == count; i++) runs.tick();
+            assertEquals(count + 1, runs.runs().size());
+        }
+
+        void result(TaskRunState state, String message) {
+            var run = runs.runs().getFirst();
+            assertEquals(state, run.state(), run.message());
+            assertEquals(message, run.message());
+            assertEquals(TaskPriority.NORMAL, run.priority());
+        }
+
+        void lock(String key) {
+            var inventory = registry.inventory();
+            inventory.observe();
+            InventorySlotFixture.lockFirst(inventory, inventory.view(false, false, Map.of()).revision(), key, true);
+        }
+
+        public Optional<PlayerInventorySnapshot> playerInventorySnapshot() {
+            return available ? Optional.of(slots.snapshot(items)) : Optional.empty();
+        }
+        public List<DroppedItem> observe(BlockPosition center, int radius) { return List.of(); }
+        public List<DroppedItem> observe(RegionDefinition region) { return List.of(); }
+        public FoodStatus observe() { return new FoodStatus(true, level, 0); }
+        public int maxStackSize(String itemId) { return stackSize; }
+        public FoodConsumptionResult startEating(String itemId) {
+            events.add("未锁定");
+            return consume(itemId);
+        }
+        public FoodConsumptionResult startEating(String itemId, Set<String> allowed) {
+            events.add("锁定");
+            assertEquals(1, allowed.size());
+            return consume(allowed.iterator().next());
+        }
+        private FoodConsumptionResult consume(String key) {
+            if (holdBite) return FoodConsumptionResult.pending("正在进食");
+            items.compute(key, (k, count) -> count == 1 ? null : count - 1);
+            level++;
+            return FoodConsumptionResult.succeeded("吃了一份", Map.of(key, 1));
+        }
+        public FoodConsumptionResult pollEating() { throw new AssertionError("停口后不应继续进食"); }
+        public void cancelEating() { events.add("停口"); }
+        public NavigationStatus start(BlockPosition pos) { throw new AssertionError("不应返回原位"); }
+        public NavigationStatus startInteraction(BlockPosition pos, AreaBounds area) {
+            assertEquals(new BlockPosition(3, 64, 7), pos);
+            events.add("移动");
+            return navigationStatus;
+        }
+        public NavigationStatus status(BlockPosition pos) { return navigationStatus; }
+        public void cancel() { events.add("停步"); }
+
+        public TaskModuleExecutor withdrawUpTo(TaskExecutionContext context, ContainerTarget target,
+                CountedWithdrawal request, Consumer<CountedWithdrawal.Receipt> settled) {
+            assertEquals(new BlockPosition(3, 64, 7), target.position());
+            requested = request.count();
+            return new TaskModuleExecutor() {
+                public TaskModuleResult start() {
+                    events.add("取食");
+                    return TaskModuleResult.waiting("开箱中");
+                }
+                public TaskModuleResult tick() {
+                    if (delayReceipt) return TaskModuleResult.waiting("等待回执");
+                    var confirmed = stock == 0 ? Map.<String, Integer>of() : Map.of(FOOD, stock);
+                    items.putAll(confirmed);
+                    var received = new HashSet<Integer>();
+                    slots.snapshot(items).slots().stream().filter(slot -> FOOD.equals(slot.key()))
+                            .forEach(slot -> received.add(slot.index()));
+                    settled.accept(new CountedWithdrawal.Receipt(confirmed, received, requested - stock,
+                            unknown == 0 ? Map.of() : Map.of(FOOD, unknown)));
+                    return TaskModuleResult.failed(stock == 0 ? "箱内无目标食物" : "指定容器中可取的物品已用尽");
+                }
+                public void requestStop() { events.add("停止取食"); }
+                public void cancel() { throw new AssertionError("应等待单箱回执"); }
+            };
+        }
+    }
+}

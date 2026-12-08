@@ -2,6 +2,7 @@ package dev.stowling.v2.model;
 
 import com.google.gson.JsonParser;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -21,6 +22,10 @@ public final class MaterialRequirements {
     private static final int MAX_LENGTH = 56_000;
 
     private MaterialRequirements() {
+    }
+
+    public static boolean isCollectionTask(List<TaskStep> steps) {
+        return steps.size() == 1 && MODULE.equals(steps.getFirst().moduleId());
     }
 
     public static Map<String, Integer> forCollection(Map<String, String> parameters) {

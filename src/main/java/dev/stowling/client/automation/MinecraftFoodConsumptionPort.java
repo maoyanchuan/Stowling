@@ -35,6 +35,13 @@ public final class MinecraftFoodConsumptionPort
     }
 
     @Override
+    public int maxStackSize(String itemId) {
+        return net.minecraft.core.registries.BuiltInRegistries.ITEM
+                .getOptional(net.minecraft.resources.Identifier.parse(itemId))
+                .map(item -> item.getDefaultInstance().getMaxStackSize()).orElse(64);
+    }
+
+    @Override
     public FoodStatus observe() {
         if (!scheduler.isClientThread()) {
             return FoodStatus.disconnected();

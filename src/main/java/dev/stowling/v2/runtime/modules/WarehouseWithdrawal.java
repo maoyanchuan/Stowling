@@ -76,8 +76,7 @@ public final class WarehouseWithdrawal implements TaskModuleExecutor {
         return handle(classificationBatch
                 ? visit.startBatch(selected,
                         request.fullBoxCategories(), context.workspace()
-                                .classificationItemOrder(selected), 27,
-                        request.tightApproach())
+                                .classificationItemOrder(selected), 27)
                 : visit.startWithdrawal(matchingItemIds));
     }
 

@@ -1,5 +1,6 @@
 package dev.stowling.v2.config;
 
+import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.category.CategoryRuleRegistry;
 import dev.stowling.v2.category.CategoryMarkerSource;
@@ -57,6 +58,8 @@ public final class ConfigValidator {
     public static final String DEPOSIT_ITEMS_TO_CONTAINERS =
             "DEPOSIT_ITEMS_TO_CONTAINERS";
     public static final String WITHDRAW_FOOD = "WITHDRAW_FOOD";
+    public static final String DROPPED_ITEM_PICKUP = "DROPPED_ITEM_PICKUP";
+    public static final String AUTO_EAT = "AUTO_EAT";
     public static final String EAT_FOOD = "EAT_FOOD";
     public static final String SCAN_CATEGORY_MARKERS = "SCAN_CATEGORY_MARKERS";
     public static final String SELECT_MARKER_CONTAINER =
@@ -351,7 +354,7 @@ public final class ConfigValidator {
             requireAutoTask(
                     tasks,
                     definition.id(),
-                    TaskInterruptionMode.CUSTOM
+                    definition.kind() == Kind.PICKUP ? TaskInterruptionMode.NONE : TaskInterruptionMode.CUSTOM
             );
             if (definition.kind() == Kind.COMBINED) {
                 requireAutoTask(tasks, definition.classificationTaskId(), TaskInterruptionMode.CUSTOM);
@@ -403,7 +406,8 @@ public final class ConfigValidator {
     private static void enqueueCreatedTasks(List<TaskStep> steps,
             java.util.ArrayDeque<UUID> pending) {
         for (TaskStep step : steps) {
-            if (step.kind() == TaskStepKind.CREATE_TASK) {
+            if (step.kind() == TaskStepKind.CREATE_TASK || DROPPED_ITEM_PICKUP.equals(step.moduleId())
+                    && step.parameters().containsKey(TASK_REF)) {
                 pending.add(ResourceReference.parse(step.parameters().get(TASK_REF)).uuid());
             }
             enqueueCreatedTasks(step.steps(), pending);
@@ -672,7 +676,8 @@ public final class ConfigValidator {
                     step,
                     coordinates,
                     regions,
-                    categoryZones
+                    categoryZones,
+                    taskIds
             );
         }
     }
@@ -812,7 +817,8 @@ public final class ConfigValidator {
             TaskStep step,
             Map<UUID, CoordinatePoint> coordinates,
             Map<UUID, RegionDefinition> regions,
-            Map<UUID, CategoryZoneDefinition> categoryZones
+            Map<UUID, CategoryZoneDefinition> categoryZones,
+            Set<UUID> taskIds
     ) {
         if (!step.steps().isEmpty() || !step.otherwise().isEmpty()) {
             throw new V2ValidationException(
@@ -880,25 +886,22 @@ public final class ConfigValidator {
                         coordinates, regions);
                 requireWarehouseDestination(step.parameters().get(TARGET_REF), coordinates, regions);
             }
-            case CONTAINER_INTERACTION -> requireInteractionStep(
-                    step,
-                    coordinates,
-                    regions,
-                    categoryZones
-            );
+            case CONTAINER_INTERACTION -> requireInteractionStep(step, coordinates);
             case MOVE_TO_COORDINATE -> requireMoveStep(step, coordinates);
             case dev.stowling.v2.model.ContainerCacheRefresh.MODULE -> {
                 var keys = dev.stowling.v2.model.ContainerCacheRefresh.BOOLEAN_FIELDS;
                 Set<String> fields = new HashSet<>(keys);
                 fields.add(TARGET_REF);
                 fields.add(dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS);
-                String selectedField = step.parameters().containsKey(
-                        dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS)
-                        ? dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS : TARGET_REF;
-                requireParameters(step, fields, Set.of(selectedField));
+                requireParameters(step, fields, Set.of());
+                if (!step.parameters().containsKey(TARGET_REF) && !step.parameters().containsKey(
+                        dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS)) {
+                    throw new V2ValidationException("未选择需要刷新的区域或分类区");
+                }
                 var refresh = dev.stowling.v2.model.ContainerCacheRefresh.from(step.parameters());
-                for (var target : refresh.targets()) {
-                    requireInteractionResource(target.encode(), coordinates, regions, categoryZones);
+                // An ordinary refresh reports stale selections individually at run time.
+                if (refresh.markerOnly()) {
+                    requireInteractionResource(refresh.target().encode(), coordinates, regions, categoryZones);
                 }
             }
             case dev.stowling.v2.model.MaterialRequirements.MODULE -> {
@@ -932,13 +935,44 @@ public final class ConfigValidator {
                     throw new V2ValidationException("材料交付位置必须是点位或普通区域");
                 }
                 if (step.parameters().containsKey(sourceZone)) {
-                    var ref = requireReference(step, sourceZone, ResourceType.CATEGORY_ZONE);
-                    if (!categoryZones.containsKey(ref.uuid())) {
-                        throw new V2ValidationException("材料取料分类区不存在");
+                    String source = step.parameters().get(sourceZone);
+                    var type = ResourceReference.parse(source).type();
+                    if (type != ResourceType.CATEGORY_ZONE && type != ResourceType.REGION) {
+                        throw new V2ValidationException("材料取货来源必须是分类区或普通区域");
                     }
+                    requireInteractionResource(source, coordinates, regions, categoryZones);
                 }
                 requireInteractionResource(destination, coordinates, regions, categoryZones);
                 dev.stowling.v2.model.MaterialRequirements.forCollection(step.parameters());
+            }
+            case AutoClassifyDefinition.CLASSIFICATION_MODULE -> {
+                String zones = dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS;
+                requireParameters(step, Set.of(CACHE_LOCATION_REF, zones, "sourceBoxPreprocessingEnabled"),
+                        Set.of(CACHE_LOCATION_REF, zones));
+                requireSpatialReference(step.parameters().get(CACHE_LOCATION_REF), coordinates, regions);
+                var refs = dev.stowling.v2.model.ContainerCacheRefresh.readTargets(step.parameters());
+                if (refs.isEmpty() || refs.stream().anyMatch(ref -> ref.type() != ResourceType.CATEGORY_ZONE
+                        || !categoryZones.containsKey(ref.uuid()))) {
+                    throw new V2ValidationException("请选择有效的目标分类区");
+                }
+                requireOptionalBoolean(step, "sourceBoxPreprocessingEnabled");
+            }
+            case DROPPED_ITEM_PICKUP -> {
+                requireParameters(step, Set.of(AREA_REF, CACHE_LOCATION_REF, PICKUP_RADIUS, TASK_REF,
+                        CREATE_DELAY_SECONDS), Set.of(AREA_REF, CACHE_LOCATION_REF));
+                var area = ResourceReference.parse(step.parameters().get(AREA_REF));
+                if (area.type() != ResourceType.COORDINATE || !coordinates.containsKey(area.uuid())) {
+                    throw new V2ValidationException("掉落物检测点不存在");
+                }
+                requireSpatialReference(step.parameters().get(CACHE_LOCATION_REF), coordinates, regions);
+                requireOptionalInteger(step, PICKUP_RADIUS, 1, 64);
+                requireOptionalInteger(step, CREATE_DELAY_SECONDS, 0, 86400);
+                if (step.parameters().containsKey(TASK_REF)) {
+                    var next = requireReference(step, TASK_REF, ResourceType.TASK);
+                    if (!taskIds.isEmpty() && !taskIds.contains(next.uuid())) {
+                        throw new V2ValidationException("后续任务不存在：" + next);
+                    }
+                }
             }
             case COLLECT_DROPPED_ITEMS -> requireCollectStep(
                     step,
@@ -998,6 +1032,14 @@ public final class ConfigValidator {
             case DEPOSIT_ITEMS_TO_CONTAINERS ->
                     requireDepositStep(step, coordinates, regions);
             case WITHDRAW_FOOD -> requireWithdrawFoodStep(step, coordinates);
+            case AUTO_EAT -> {
+                requireParameters(step, Set.of(FOOD_ITEM_ID, FOOD_LEVEL_THRESHOLD, TARGET_REF, REFILL_COUNT),
+                        Set.of(FOOD_ITEM_ID, FOOD_LEVEL_THRESHOLD));
+                requireFoodItemId(step);
+                requireOptionalInteger(step, FOOD_LEVEL_THRESHOLD, 0, 19);
+                requireOptionalInteger(step, REFILL_COUNT, 1, dev.stowling.v2.model.AutoEatOptions.MAX_REFILL_COUNT);
+                if (step.parameters().containsKey(TARGET_REF)) requireCoordinateReference(step, coordinates);
+            }
             case EAT_FOOD -> requireEatFoodStep(step);
             case SCAN_CATEGORY_MARKERS, SAVE_CATEGORY_MARKER_CACHE ->
                     requireMarkerZoneStep(step, categoryZones);
@@ -1034,48 +1076,12 @@ public final class ConfigValidator {
         }
     }
 
-    private static void requireInteractionStep(
-            TaskStep step,
-            Map<UUID, CoordinatePoint> coordinates,
-            Map<UUID, RegionDefinition> regions,
-            Map<UUID, CategoryZoneDefinition> categoryZones
-    ) {
+    private static void requireInteractionStep(TaskStep step, Map<UUID, CoordinatePoint> coordinates) {
         try {
-            TaskInteractionCompiler.validateCompactStep(step);
+            ContainerInteraction.from(step);
+            requireContainerReference(step, coordinates);
         } catch (IllegalArgumentException exception) {
             throw new V2ValidationException(safeMessage(exception));
-        }
-        String operation = step.parameters().get(
-                TaskInteractionCompiler.OPERATION
-        ).trim();
-        switch (operation) {
-            case "COLLECT" -> {
-                String area = step.parameters().getOrDefault(AREA_REF,
-                        "detector");
-                if (!"detector".equals(area)) {
-                    requireInteractionResource(
-                            area,
-                            coordinates,
-                            regions,
-                            categoryZones
-                    );
-                }
-            }
-            case "FIND", "DEPOSIT" -> requireInteractionResource(
-                    step.parameters().get(TARGET_REF),
-                    coordinates,
-                    regions,
-                    categoryZones
-            );
-            case "READ", "WITHDRAW" -> requireInteractionResource(
-                    step.parameters().get(TARGET_REF),
-                    coordinates,
-                    regions,
-                    categoryZones
-            );
-            default -> throw new V2ValidationException(
-                    "unsupported container interaction operation"
-            );
         }
     }
 
@@ -1146,7 +1152,7 @@ public final class ConfigValidator {
 
     private static boolean containsInteraction(List<TaskStep> steps) {
         for (TaskStep step : steps) {
-            if (CONTAINER_INTERACTION.equals(step.moduleId())
+            if (COLLECT_DROPPED_ITEMS.equals(step.moduleId()) && "detector".equals(step.parameters().get(AREA_REF))
                     || SORT_UNSTACKABLE_ITEMS.equals(step.moduleId())
                     || containsInteraction(step.steps())
                     || containsInteraction(step.otherwise())) {
@@ -1298,8 +1304,9 @@ public final class ConfigValidator {
                 ),
                 Set.of()
         );
-        ResourceReference area = areaReference(step);
-        requireAreaExists(area, coordinates, regions);
+        if (!"detector".equals(step.parameters().get(AREA_REF))) {
+            requireAreaExists(areaReference(step), coordinates, regions);
+        }
         if (step.parameters().containsKey(CACHE_LOCATION_REF)) {
             requireSpatialReference(step.parameters().get(CACHE_LOCATION_REF), coordinates, regions);
             requireOptionalInteger(step, MAX_VOLUME, 1, 1_048_576);

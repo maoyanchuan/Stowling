@@ -28,18 +28,21 @@ public record ContainerCacheRefresh(List<ResourceReference> targets, boolean che
 
     public ContainerCacheRefresh {
         targets = List.copyOf(targets).stream().distinct().toList();
-        if (targets.isEmpty() || targets.stream().anyMatch(target ->
+        if (targets.isEmpty()) {
+            throw new IllegalArgumentException("未选择需要刷新的区域或分类区");
+        }
+        if (targets.stream().anyMatch(target ->
                 target.type() != ResourceType.REGION && target.type() != ResourceType.CATEGORY_ZONE)) {
             throw new IllegalArgumentException("请选择基础区域或仓储布局");
         }
-        if ((scanMarkers || includeMarkersInInventory || markerOnly)
+        if (markerOnly
                 && (targets.size() != 1 || targets.getFirst().type() != ResourceType.CATEGORY_ZONE)) {
             throw new IllegalArgumentException("只有仓储布局支持识别区");
         }
-        if (includeMarkersInInventory && (!scanMarkers || markerOnly)) {
+        if (markerOnly && includeMarkersInInventory) {
             throw new IllegalArgumentException("开启扫描识别区后才可将识别区物品计入库存");
         }
-        if (!chests && !barrels && !shulkerBoxes && !otherContainers) {
+        if (markerOnly && !chests && !barrels && !shulkerBoxes && !otherContainers) {
             throw new IllegalArgumentException("至少启用一类容器");
         }
     }
@@ -63,7 +66,8 @@ public record ContainerCacheRefresh(List<ResourceReference> targets, boolean che
     public static List<ResourceReference> readTargets(Map<String, String> parameters) {
         String encoded = parameters.get(TARGET_REFS);
         if (encoded == null) {
-            return List.of(ResourceReference.parse(parameters.get(TARGET_REF)));
+            String single = parameters.get(TARGET_REF);
+            return single == null || single.isBlank() ? List.of() : List.of(ResourceReference.parse(single));
         }
         try {
             var result = new ArrayList<ResourceReference>();
@@ -89,9 +93,12 @@ public record ContainerCacheRefresh(List<ResourceReference> targets, boolean che
     }
 
     public static boolean isManualTask(TaskDefinition task) {
-        return task.steps().size() == 1
-                && MODULE.equals(task.steps().getFirst().moduleId())
-                && !readBoolean(task.steps().getFirst().parameters(), MARKER_ONLY, false);
+        return isManualRefresh(task.steps());
+    }
+
+    public static boolean isManualRefresh(List<TaskStep> steps) {
+        return steps.size() == 1 && MODULE.equals(steps.getFirst().moduleId())
+                && !Boolean.parseBoolean(steps.getFirst().parameters().get(MARKER_ONLY));
     }
 
     private static boolean readBoolean(Map<String, String> parameters, String key,

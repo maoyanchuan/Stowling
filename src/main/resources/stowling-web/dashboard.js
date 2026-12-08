@@ -314,7 +314,7 @@
         elements.triggerCount.textContent = String(triggers.length);
         if (triggers.length === 0) {
             elements.triggerStatus.append(emptyListState(
-                "还没有后台触发器。可在任务管理中按条件添加。"
+                "当前没有开启中的监听或定时任务，可在任务管理中开启。"
             ));
             return;
         }

@@ -7,7 +7,6 @@ import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.ContainerWithdrawalPort;
 import dev.stowling.automation.ContainerWithdrawalResult;
 import dev.stowling.client.interaction.ClientActionScheduler;
-import dev.stowling.automation.NavigationPort;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import java.time.Duration;
@@ -30,17 +29,13 @@ final class MinecraftContainerWithdrawalPort
 
     private final Minecraft minecraft;
     private final ClientActionScheduler scheduler;
-    private final NavigationPort navigation;
     private ActiveWithdrawal active;
 
     public MinecraftContainerWithdrawalPort(
             Minecraft minecraft,
-            ClientActionScheduler scheduler,
-            NavigationPort navigation
-    ) {
+            ClientActionScheduler scheduler) {
         this.minecraft = Objects.requireNonNull(minecraft, "minecraft");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
-        this.navigation = Objects.requireNonNull(navigation, "navigation");
     }
 
     @Override
@@ -73,18 +68,9 @@ final class MinecraftContainerWithdrawalPort
     public ContainerWithdrawalResult startClassificationBatch(ContainerTarget target,
             Set<String> matchingItemIds, Set<String> fullBoxCategories, List<String> itemOrder,
             int stackLimit) {
-        return startClassificationBatch(target, matchingItemIds, fullBoxCategories, itemOrder,
-                stackLimit, false);
-    }
-
-    @Override
-    public ContainerWithdrawalResult startClassificationBatch(ContainerTarget target,
-            Set<String> matchingItemIds, Set<String> fullBoxCategories, List<String> itemOrder,
-            int stackLimit, boolean tightApproach) {
         ClassificationBatchPolicy policy = new ClassificationBatchPolicy(fullBoxCategories,
                 itemOrder, stackLimit);
-        ContainerWithdrawalResult result = startWithdrawal(target, matchingItemIds, true,
-                tightApproach);
+        ContainerWithdrawalResult result = startWithdrawal(target, matchingItemIds, true);
         if (result.state() == ContainerTransferState.PENDING) {
             active.batchPolicy = policy;
         }
@@ -93,12 +79,6 @@ final class MinecraftContainerWithdrawalPort
 
     private ContainerWithdrawalResult startWithdrawal(
             ContainerTarget target, Set<String> matchingItemIds, boolean classificationBatch) {
-        return startWithdrawal(target, matchingItemIds, classificationBatch, false);
-    }
-
-    private ContainerWithdrawalResult startWithdrawal(
-            ContainerTarget target, Set<String> matchingItemIds, boolean classificationBatch,
-            boolean tightApproach) {
         Objects.requireNonNull(target, "target");
         Set<String> itemIds = checkedItemIds(matchingItemIds);
         if (!scheduler.isClientThread()) {
@@ -123,8 +103,7 @@ final class MinecraftContainerWithdrawalPort
             );
         }
         active = new ActiveWithdrawal(itemIds, classificationBatch);
-        active.visit = new MinecraftContainerVisit(minecraft, navigation, target,
-                false, tightApproach);
+        active.visit = new MinecraftContainerVisit(minecraft, target);
         return ContainerWithdrawalResult.pending("正在打开缓存容器");
     }
 
@@ -371,7 +350,6 @@ final class MinecraftContainerWithdrawalPort
 
     private void closeContainer() {
         if (active != null) {
-            active.visit.cancelNavigation();
             active.visit.closeMenu();
         }
     }

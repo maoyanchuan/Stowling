@@ -1,5 +1,7 @@
 package dev.stowling.v2.runtime;
 
+import dev.stowling.v2.model.AutoClassifyDefinition;
+import dev.stowling.v2.runtime.modules.PickupScan;
 import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.DroppedItemObserverPort;
 import dev.stowling.automation.FoodConsumptionPort;
@@ -47,6 +49,10 @@ final class TaskTriggerManager {
 
         default boolean hasCollectedInput(UUID taskId) {
             return false;
+        }
+
+        default PickupScan pickupScan() {
+            return PickupScan.UNAVAILABLE;
         }
 
         default boolean isRecoveryDrop(DroppedItem item) {
@@ -162,21 +168,37 @@ final class TaskTriggerManager {
             if (trigger.type() != TaskTriggerType.DROPPED_ITEMS || point == null
                     || point.dimension() != null && !point.dimension().equals(receipt.dimension())
                     || !trigger.matches(receipt.itemId())
-                    || !receipt.within(point.x() + 0.5, point.y() + 0.5, point.z() + 0.5,
-                            pickupRadius(candidate))) continue;
+                    || !receiptInRange(receipt, candidate)) continue;
             if (owner == null || trigger.priority().preempts(owner.trigger.priority())) {
                 owner = candidate;
             }
         }
-        return owner == null ? null : owner.target.id();
+        if (owner == null) return null;
+        if (AutoClassifyDefinition.isPickupRound(owner.target.steps()) && !host.taskPending(owner.target.id())) {
+            triggers.get(owner.trigger.id()).pickupReceiptPending = true;
+        }
+        return owner.target.id();
     }
 
     private int pickupRadius(TriggerConfiguration config) {
+        if (AutoClassifyDefinition.isPickupRound(config.target.steps())) {
+            return PickupScan.radius(config.coordinate, config.trigger.radius());
+        }
         if (config.trigger.radius() != null) return config.trigger.radius();
         if (config.coordinate.radius() != null) return config.coordinate.radius();
         return collectionTriggers.containsKey(config.trigger.id())
                 ? dev.stowling.v2.model.AutoClassifyDefinition.DEFAULT_PICKUP_RADIUS
                 : DEFAULT_RADIUS;
+    }
+
+    private boolean receiptInRange(PickupReceipt receipt, TriggerConfiguration config) {
+        var point = config.coordinate;
+        int radius = pickupRadius(config);
+        if (radius == 0 && AutoClassifyDefinition.isPickupRound(config.target.steps())) {
+            return Math.floor(receipt.x()) == point.x() && Math.floor(receipt.y()) == point.y()
+                    && Math.floor(receipt.z()) == point.z();
+        }
+        return receipt.within(point.x() + 0.5, point.y() + 0.5, point.z() + 0.5, radius);
     }
 
     void tick() {
@@ -392,6 +414,7 @@ final class TaskTriggerManager {
                     trigger.priority(),
                     runtime.configuration.config
             );
+            runtime.pickupReceiptPending = false;
             runtime.waitingForRun = true;
             runtime.state = TaskTriggerState.RUNNING;
             runtime.message = "条件命中，已加入"
@@ -410,6 +433,13 @@ final class TaskTriggerManager {
         CoordinatePoint coordinate = runtime.configuration.coordinate;
         if (coordinate == null) {
             return ConditionResult.error("触发坐标不存在");
+        }
+        if (AutoClassifyDefinition.isPickupRound(runtime.configuration.target.steps())) {
+            var scan = host.pickupScan().drops(coordinate, pickupRadius(runtime.configuration));
+            if (!scan.succeeded()) return ConditionResult.error(scan.error());
+            return runtime.pickupReceiptPending || host.hasCollectedInput(trigger.targetTaskId())
+                    || PickupScan.items(scan, host::isRecoveryDrop).stream().anyMatch(hit -> trigger.matches(hit.item().type()))
+                    ? ConditionResult.hit() : ConditionResult.miss();
         }
         if (coordinate.dimension() != null
                 && !navigation.isInDimension(coordinate.dimension())) {
@@ -536,6 +566,7 @@ final class TaskTriggerManager {
         private TaskTriggerState state = TaskTriggerState.IDLE;
         private String message;
         private boolean waitingForRun;
+        private boolean pickupReceiptPending;
         private boolean cacheEventPending;
         private long nextCheckTick;
         private long cooldownUntilTick;

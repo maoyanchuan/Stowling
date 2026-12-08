@@ -28,8 +28,42 @@ public record AutoClassifyDefinition(
         Boolean followUpEnabled,
         ClassificationRemainderPolicy remainderPolicy,
         Boolean robotWarehouseMixedBoxes,
-        boolean packingRecoveryStandBeforePlaceEnabled
+        boolean packingRecoveryStandBeforePlaceEnabled,
+        boolean sourceBoxPreprocessingEnabled
 ) {
+
+    public AutoClassifyDefinition(
+            UUID id,
+            String name,
+            boolean enabled,
+            boolean collectionEnabled,
+            boolean classificationEnabled,
+            String detectionCoordinateRef,
+            Integer pickupRadius,
+            String cacheLocationRef,
+            List<AutoClassifyAreaDefinition> classificationAreas,
+            TaskPriority collectionPriority,
+            boolean overflowEnabled,
+            TaskCleanupPolicy cleanupPolicy,
+            String unstackableRegionRef,
+            String overflowDestinationRef,
+            CacheIntakePolicy cachePolicy,
+            Kind kind,
+            String followUpTaskRef,
+            Integer detectionIntervalSeconds,
+            Integer followUpDelaySeconds,
+            Boolean followUpEnabled,
+            ClassificationRemainderPolicy remainderPolicy,
+            Boolean robotWarehouseMixedBoxes,
+            boolean packingRecoveryStandBeforePlaceEnabled
+    ) {
+        this(id, name, enabled, collectionEnabled, classificationEnabled, detectionCoordinateRef,
+                pickupRadius, cacheLocationRef, classificationAreas, collectionPriority, overflowEnabled,
+                cleanupPolicy, unstackableRegionRef, overflowDestinationRef, cachePolicy, kind,
+                followUpTaskRef, detectionIntervalSeconds, followUpDelaySeconds, followUpEnabled,
+                remainderPolicy, robotWarehouseMixedBoxes, packingRecoveryStandBeforePlaceEnabled, false);
+    }
+
 
     public AutoClassifyDefinition(UUID id, String name, boolean enabled,
             boolean collectionEnabled, boolean classificationEnabled, String detectionCoordinateRef,
@@ -245,6 +279,7 @@ public record AutoClassifyDefinition(
         robotWarehouseMixedBoxes = robotWarehouseMixedBoxes == null
                 || robotWarehouseMixedBoxes;
         kind = kind == null ? Kind.COMBINED : kind;
+        sourceBoxPreprocessingEnabled = kind == Kind.CLASSIFICATION && sourceBoxPreprocessingEnabled;
         packingRecoveryStandBeforePlaceEnabled = kind == Kind.CLASSIFICATION && packingRecoveryStandBeforePlaceEnabled;
         remainderPolicy = remainderPolicy == null
                 ? ClassificationRemainderPolicy.DEFAULT : remainderPolicy;
@@ -280,9 +315,8 @@ public record AutoClassifyDefinition(
             cachePolicy = CacheIntakePolicy.DEFAULT;
         }
         cachePolicy = cachePolicy == null ? CacheIntakePolicy.DEFAULT : cachePolicy;
-        if (kind == Kind.PICKUP && cachePolicy.enabled()
-                && cachePolicy.mode() == CacheIntakePolicy.Mode.CLASSIFY_FIRST) {
-            throw new IllegalArgumentException("独立拾取任务的打包缓存只支持打包优先");
+        if (kind == Kind.PICKUP && cachePolicy.enabled()) {
+            cachePolicy = new CacheIntakePolicy(false, cachePolicy.mode(), cachePolicy.thresholdPercent());
         }
         cleanupPolicy = cleanupPolicy == null || cleanupPolicy.destinationRef() == null
                 ? (cleanupPolicy == null ? TaskCleanupPolicy.DEFAULT : cleanupPolicy)
@@ -291,7 +325,7 @@ public record AutoClassifyDefinition(
             throw new IllegalArgumentException("自动分类中断后需要重新扫描分类");
         }
         var boxWarehouse = cleanupPolicy.emptyBoxWarehouse();
-        if (boxWarehouse != null && boxWarehouse.enabled()
+        if (kind != Kind.PICKUP && boxWarehouse != null && boxWarehouse.enabled()
                 && boxWarehouse.warehouseRef().equals(cacheLocationRef)) {
             throw new IllegalArgumentException("空盒仓库和物品来源必须使用不同的位置");
         }
@@ -361,6 +395,17 @@ public record AutoClassifyDefinition(
                     "collectionPriority must be NORMAL or URGENT"
             );
         }
+    }
+
+    public static final String CLASSIFICATION_MODULE = "CLASSIFY_ITEMS";
+
+    public static boolean isClassificationRound(List<TaskStep> steps) {
+        return steps.size() == 1 && CLASSIFICATION_MODULE.equals(steps.getFirst().moduleId());
+    }
+
+    public static boolean isPickupRound(List<TaskStep> steps) {
+        return steps.size() == 1 && dev.stowling.v2.config.ConfigValidator.DROPPED_ITEM_PICKUP
+                .equals(steps.getFirst().moduleId());
     }
 
     public UUID classificationTaskId() {

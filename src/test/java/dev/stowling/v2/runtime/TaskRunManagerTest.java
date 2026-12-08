@@ -29,6 +29,8 @@ import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.runtime.modules.StorageAutomationPort;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
+import dev.stowling.v2.runtime.modules.TaskModuleResult;
+import dev.stowling.v2.runtime.modules.TaskModuleRuntimeFactory;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
 import java.time.Clock;
 import java.time.Duration;
@@ -44,6 +46,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TaskRunManagerTest {
     @ParameterizedTest
@@ -59,7 +62,7 @@ class TaskRunManagerTest {
             public TaskModuleExecutor settleEmptyBoxes(TaskExecutionContext context) {
                 normal.add(context.workspace().classificationTask());
                 boolean standalone = context.workspace().classificationTask();
-                assertEquals(new ShulkerPolicy(standalone, standalone, standalone, standalone, true, false),
+                assertEquals(new ShulkerPolicy(standalone, standalone, standalone, standalone, true, standalone),
                         context.shulkerPolicy());
                 return ports.create(step(point), context);
             }
@@ -73,7 +76,7 @@ class TaskRunManagerTest {
             public TaskModuleExecutor cleanup(TaskExecutionContext context) {
                 cleanup.add(context.workspace().classificationTask());
                 boolean standalone = context.workspace().classificationTask();
-                assertEquals(new ShulkerPolicy(standalone, standalone, standalone, standalone, true, false),
+                assertEquals(new ShulkerPolicy(standalone, standalone, standalone, standalone, true, standalone),
                         context.shulkerPolicy());
                 return ports.create(step(point), context);
             }
@@ -217,6 +220,49 @@ class TaskRunManagerTest {
         assertEquals(StorageMode.values().length, resolved.size());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void independentClassificationPublishesItsLastReceiptEvenWhenCancelled(boolean cancel) {
+        var navigation = new RecordingNavigation();
+        var ports = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
+        var unknown = Map.of("minecraft:glass", 3);
+        ports.setStorageAutomation(new StorageAutomationPort() {
+            public TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
+                    Map<String, Integer> items) { throw new AssertionError("unexpected deposit"); }
+            public TaskModuleExecutor classifyItems(TaskExecutionContext context, TaskStep step) {
+                return new TaskModuleExecutor() {
+                    public TaskModuleResult start() { return TaskModuleResult.waiting("waiting"); }
+                    public TaskModuleResult tick() { return TaskModuleResult.unconfirmed("核对来源箱", unknown); }
+                    public boolean safeToStop() { return false; }
+                    public void cancel() {}
+                };
+            }
+            public boolean cleanupEnabled() { return true; }
+            public TaskModuleExecutor cleanup(TaskExecutionContext context) {
+                throw new AssertionError("unexpected global cleanup");
+            }
+        });
+        var runs = new TaskRunManager(navigation, ports);
+        var point = UUID.randomUUID();
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Target", List.of(
+                new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(0, 64, 0, 0, 64, 0),
+                        new AreaBounds(1, 64, 0, 1, 64, 0), "DIRECT_BLOCK_ID")));
+        var owner = new AutoClassifyDefinition(UUID.randomUUID(), "Classification", false, false, true,
+                null, null, "coordinate:" + point, List.of(new AutoClassifyAreaDefinition("category-zone:" + zone.id())),
+                TaskPriority.NORMAL, false, null, null, null, null, AutoClassifyDefinition.Kind.CLASSIFICATION, null);
+        var tasks = AutoClassifyTaskFactory.tasks(owner, List.of());
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), tasks,
+                List.of(), List.of(zone), List.of(), List.of(), List.of(owner));
+        var run = runs.startOnce(tasks.getFirst(), config);
+        runs.tick();
+        if (cancel) runs.cancel(run.runId());
+        runs.tick();
+        var finished = runs.runs().stream().filter(r -> r.runId().equals(run.runId())).findFirst().orElseThrow();
+        assertEquals(cancel ? TaskRunState.CANCELLED : TaskRunState.FAILED, finished.state());
+        assertEquals(unknown, finished.storageToVerify());
+        assertTrue(finished.message().contains("核对来源箱"));
+    }
+
     @Test
     void followUpCountdownStartsAfterSuccessAndDoesNotOccupyTheRobot() {
         UUID point = UUID.randomUUID();
@@ -253,6 +299,82 @@ class TaskRunManagerTest {
         assertEquals(1, manager.runs().stream().filter(item -> item.taskId().equals(next.id())).count());
         for (int tick = 0; tick < 8; tick++) manager.tick();
         assertEquals(1, manager.runs().stream().filter(item -> item.taskId().equals(next.id())).count());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"范围内已无掉落物", "已拾取并存入（跳过 1 件无法拾取的掉落物）", "已取消", "存箱数量待核实", "背包有余料"})
+    void pickupSnapshotPreservesTheOutcomeAndSchedulesOnlyCleanSuccess(String outcome) {
+        var coordinate = UUID.randomUUID();
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Storage", List.of(
+                new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(0, 64, 0, 0, 64, 0),
+                        new AreaBounds(0, 64, 1, 0, 64, 1), "DIRECT_BLOCK_ID")));
+        String source = "coordinate:" + coordinate;
+        var classification = new AutoClassifyDefinition(UUID.randomUUID(), "分类", false, false, true,
+                null, null, source, List.of(new AutoClassifyAreaDefinition("category-zone:" + zone.id())),
+                TaskPriority.NORMAL, false, null, null, null, null, AutoClassifyDefinition.Kind.CLASSIFICATION, null);
+        var collection = new AutoClassifyDefinition(UUID.randomUUID(), "拾取", false, true, false, source, null,
+                source, List.of(), TaskPriority.NORMAL, false, null, null, null, null, AutoClassifyDefinition.Kind.PICKUP,
+                "task:" + classification.id(), 1, 4);
+        var tasks = new ArrayList<>(AutoClassifyTaskFactory.tasks(collection, List.of()));
+        var pickup = tasks.getFirst();
+        tasks.addAll(AutoClassifyTaskFactory.tasks(classification, List.of(pickup.name())));
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(coordinate), tasks, List.of(),
+                List.of(zone), List.of(), List.of(), List.of(collection, classification));
+        var nav = new RecordingNavigation();
+        var ports = TaskModuleRuntimeRegistry.unavailablePorts(nav);
+        var unknown = Map.of("minecraft:stone", 2);
+        var factory = new TaskModuleRuntimeFactory() {
+            public String moduleId() { return ConfigValidator.DROPPED_ITEM_PICKUP; }
+            public TaskModuleExecutor create(TaskStep step, TaskExecutionContext context) {
+                return new TaskModuleExecutor() {
+                    public TaskModuleResult start() { return TaskModuleResult.running("拾取中"); }
+                    public TaskModuleResult tick() {
+                        if (outcome.equals("存箱数量待核实")) {
+                            return new TaskModuleResult(dev.stowling.v2.runtime.modules.TaskModuleState.FAILED, outcome, unknown);
+                        }
+                        if (outcome.equals("背包有余料")) context.workspace().recordManagedAcquired("minecraft:stone", 1);
+                        return TaskModuleResult.succeeded(outcome);
+                    }
+                    public void cancel() {}
+                };
+            }
+        };
+        var classify = new TaskModuleRuntimeFactory() {
+            public String moduleId() { return AutoClassifyDefinition.CLASSIFICATION_MODULE; }
+            public TaskModuleExecutor create(TaskStep step, TaskExecutionContext context) {
+                assertTrue(context.workspace().classificationTask());
+                return new TaskModuleExecutor() {
+                    public TaskModuleResult start() { return TaskModuleResult.succeeded("盘点结束"); }
+                    public TaskModuleResult tick() { return start(); }
+                    public void cancel() {}
+                };
+            }
+        };
+        var registry = new TaskModuleRuntimeRegistry(nav, ports.droppedItems(), ports.containerRegions(),
+                ports.containerTransfers(), ports.containerWithdrawals(), ports.categoryZones(), List.of(factory, classify));
+        var clock = new MutableClock();
+        var runs = new TaskRunManager(nav, registry, dev.stowling.automation.WorldObservation::disconnected, clock);
+        runs.refreshTriggers(config);
+        var run = runs.startOnce(pickup, config);
+        runs.tick();
+        if (outcome.equals("已取消")) runs.cancelTask(pickup.id());
+        runs.tick();
+        var finished = runs.runs().stream().filter(r -> r.runId().equals(run.runId())).findFirst().orElseThrow();
+        assertEquals(outcome, finished.message());
+        assertEquals(switch (outcome) {
+            case "已取消" -> TaskRunState.CANCELLED;
+            case "存箱数量待核实" -> TaskRunState.FAILED;
+            default -> TaskRunState.SUCCEEDED;
+        }, finished.state());
+        assertEquals(outcome.equals("存箱数量待核实") ? unknown : Map.of(), finished.storageToVerify());
+        clock.advance(Duration.ofSeconds(3));
+        runs.tick();
+        assertFalse(runs.runs().stream().anyMatch(r -> r.taskId().equals(classification.id())));
+        clock.advance(Duration.ofSeconds(1));
+        runs.tick();
+        assertEquals(outcome.startsWith("范围内") || outcome.startsWith("已拾取") ? 1 : 0,
+                runs.runs().stream().filter(r -> r.taskId().equals(classification.id())
+                        && r.state() == TaskRunState.SUCCEEDED && r.message().equals("盘点结束")).count());
     }
 
     private static final class MutableClock extends Clock {

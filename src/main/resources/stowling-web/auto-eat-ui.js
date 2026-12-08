@@ -14,14 +14,11 @@
     const draftToggle = $("toggle-auto-eat-draft");
     const draftBody = $("auto-eat-draft-body");
     const form = $("auto-eat-form");
-    const experiments = StowlingStorageExperiments.create($("auto-eat-storage-experiments"),
-        StowlingStorageExperiments.fields("FOOD"));
     const fields = form.querySelector("fieldset");
     const remove = $("delete-auto-eat");
     const source = Settings.switchControl($("auto-eat-refill"));
     const refillToggle = $("toggle-auto-eat-refill");
     const refillCount = $("auto-eat-refill-count");
-    const preferInventory = Settings.switchControl($("auto-eat-prefer-inventory"));
     const coordinate = $("auto-eat-coordinate");
     const message = $("auto-eat-message");
     const selects = window.StowlingTaskSelect.create(form);
@@ -29,6 +26,7 @@
     let formHost = draftBody;
     let tasks = [];
     let coordinates = [];
+    let recentRuns = [];
     let revision = "";
     /** @type {{id: string|null, revision: string, expanded: boolean, dirty: boolean,
      * original: object|null} | null} */
@@ -71,6 +69,56 @@
     const canEdit = () => (typeof S.canEditTask === "function" ? S.canEditTask("auto_eat") : true);
     const isAdmin = () => (typeof S.canManageRuntime === "function" ? S.canManageRuntime() : true);
 
+    /** @param {object} run @returns {number} */
+    function runTimestamp(run) {
+        const value = Date.parse(String(run?.updatedAt || run?.startedAt || ""));
+        return Number.isNaN(value) ? 0 : value;
+    }
+
+    /** @param {string} id @returns {object | null} */
+    function latestRunFor(id) {
+        let best = null;
+        let bestTime = -1;
+        for (const run of recentRuns) {
+            if (!run || run.taskId !== id || run.state === "QUEUED") continue;
+            const time = runTimestamp(run);
+            if (!best || time >= bestTime) {
+                best = run;
+                bestTime = time;
+            }
+        }
+        return best;
+    }
+
+    /** @param {object} run @returns {string} */
+    function eatResultLabel(run) {
+        const clean = String(run?.message || "")
+            .replace(/^第 [\d.]+ 步（[^）]+）执行失败[:：]\s*/, "")
+            .trim();
+        switch (run?.state) {
+            case "RUNNING":
+                return clean || "进食中";
+            case "WAITING":
+                return clean || "等待中";
+            case "INTERRUPTING":
+                return "正在停止";
+            case "INTERRUPTION_FAILED":
+                return clean ? `停止失败：${clean}` : "停止失败";
+            case "SUCCEEDED":
+                return clean || "已进食";
+            case "CANCELLED":
+                return clean || "已取消";
+            case "FAILED":
+                return clean ? `进食失败：${clean}` : "进食失败";
+            case "SKIPPED":
+                return clean || "已跳过";
+            case "PREEMPTED":
+                return clean || "已中断";
+            default:
+                return clean;
+        }
+    }
+
     /** @returns {void} */
     function updateControls() {
         const disabled = unavailable();
@@ -92,9 +140,6 @@
             ? "收起自动进食设置" : "展开自动进食设置");
         for (const [id, row] of rows) {
             const selected = editor?.id === id;
-            const refill = selected ? source.checked : row.settings.autoRefill;
-            StowlingStorageExperiments.setBadge(row.badge, refill ? "FOOD" : null,
-                selected ? experiments.read() : row.settings.storageExperiments);
             const pending = pendingSwitch?.id === id;
             const stopBlocked = row.enabled && !admin;
             row.button.disabled = disabled;
@@ -112,9 +157,14 @@
             row.status.textContent = selected && editor.dirty
                 ? "未保存修改"
                 : row.enabled ? "监听中" : "已暂停";
+            const lastRun = latestRunFor(id);
+            const resultText = lastRun ? eatResultLabel(lastRun) : "";
+            row.result.hidden = !resultText;
+            if (row.result.textContent !== resultText) {
+                row.result.textContent = resultText;
+            }
         }
         updateSource();
-        experiments.scope(source.checked ? "FOOD" : null);
     }
 
     /** @returns {void} */
@@ -196,10 +246,11 @@
                     void setListening(task.id, listening.checked);
                 });
                 header.append(title, button, listening);
-                const badge = S.element("p", "task-experiment-active field-message");
-                badge.setAttribute("role", "status");
-                card.append(header, badge, body, state);
-                row = {card, badge, titleText, button, body, status: state, listening,
+                const result = S.element("p", "move-task-result");
+                result.setAttribute("role", "status");
+                result.hidden = true;
+                card.append(header, result, body, state);
+                row = {card, result, titleText, button, body, status: state, listening,
                     name: settings.name, enabled: settings.enabled, settings};
                 rows.set(task.id, row);
             } else {
@@ -298,7 +349,6 @@
         coordinate.required = useChest;
         coordinate.disabled = !useChest;
         refillCount.disabled = !useChest;
-        preferInventory.disabled = !useChest;
         refillToggle.hidden = !useChest;
         refillToggle.disabled = !useChest || unavailable();
         refillToggle.setAttribute("aria-label", useChest && refillExpanded
@@ -317,9 +367,7 @@
         $("auto-eat-interval").value = settings?.intervalSeconds ?? 60;
         $("auto-eat-priority").value = settings?.priority ?? "URGENT";
         source.checked = settings?.autoRefill ?? Boolean(settings?.coordinateId);
-        experiments.set(source.checked ? "FOOD" : null, settings?.storageExperiments);
         refillCount.value = settings?.refillCount ?? 64;
-        preferInventory.checked = settings?.preferInventory ?? true;
         refillExpanded = source.checked;
         coordinate.replaceChildren(new Option("请选择食物箱所在方块", ""));
         for (const point of coordinates) {
@@ -433,9 +481,7 @@
                 intervalSeconds: $("auto-eat-interval").valueAsNumber,
                 priority: $("auto-eat-priority").value,
                 autoRefill: source.checked,
-                refillCount: refillCount.valueAsNumber,
-                storageExperiments: experiments.read("FOOD"),
-                preferInventory: preferInventory.checked
+                refillCount: refillCount.valueAsNumber
             });
             if (!body.foodItemId || !form.checkValidity()) {
                 showMessage("请填写有效的食物和进食设置", true);
@@ -538,6 +584,10 @@
         if (!busy && !saving && !switching) void load();
     }
 
+    document.addEventListener("stowling:task-runs-updated", ({detail}) => {
+        recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
+        updateControls();
+    });
     document.addEventListener("stowling:auto-tasks-changed", handleTasksChanged);
     document.addEventListener("stowling:tasks-changed", handleTasksChanged);
     S.onConnected(load);

@@ -853,6 +853,27 @@ body[data-page] .rail-meter i.is-filled {
     background: var(--meter-fill, var(--accent));
 }
 
+body[data-page] .rail-meter[data-state="failed"] i.is-filled {
+    background: var(--danger);
+}
+
+body[data-page] .rail-meter[data-state="warning"] i.is-filled {
+    background: var(--warning);
+}
+
+body[data-page] .rail-meter[data-state="cancelled"] i.is-filled,
+body[data-page] .rail-meter[data-state="queued"] i.is-filled {
+    background: var(--muted);
+}
+
+body[data-page] .rail-progress-detail {
+    margin: 8px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
 body[data-page] :is(.rail-queue-list, .rail-log-list)::-webkit-scrollbar {
     width: 6px;
     height: 6px;

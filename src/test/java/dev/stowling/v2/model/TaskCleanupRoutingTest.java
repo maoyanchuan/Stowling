@@ -15,13 +15,13 @@ import org.junit.jupiter.api.Test;
 
 class TaskCleanupRoutingTest {
     @Test
-    void classificationSwitchesIndependentlyControlCleanupDestinations() {
+    void legacyOverflowStepsStillDescribeTheirCleanupDestinations() {
         for (boolean overflow : List.of(false, true)) {
             for (boolean robot : List.of(false, true)) {
                 for (boolean mixed : List.of(false, true)) {
                     var definition = definition(overflow, robot, mixed);
-                    var task = AutoClassifyTaskFactory.tasks(definition, List.of()).getFirst();
-                    var routing = TaskCleanupRouting.fromSteps(task.steps());
+                    var routing = TaskCleanupRouting.fromSteps(
+                            AutoClassifyTaskFactory.classificationOverflowSteps(definition));
 
                     assertEquals(overflow ? reference(definition.remainderPolicy()
                             .overflowDestinationRef()) : null, routing.overflowDestination());

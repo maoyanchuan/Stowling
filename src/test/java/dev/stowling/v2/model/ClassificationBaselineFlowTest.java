@@ -13,28 +13,21 @@ import org.junit.jupiter.api.Test;
 
 class ClassificationBaselineFlowTest {
     @Test
-    void independentClassificationUsesTheMergedSingleSourceFlowWithoutExperimentalModules() {
+    void independentClassificationKeepsItsTaskIdAndOrderedZonesInOneAction() {
         var definition = definition(AutoClassifyDefinition.Kind.CLASSIFICATION);
         var task = AutoClassifyTaskFactory.tasks(definition, List.of()).stream()
                 .filter(value -> value.id().equals(definition.classificationTaskId()))
                 .findFirst().orElseThrow();
-        var steps = flatten(task.steps());
-        assertEquals(2, steps.stream().filter(step -> ConfigValidator.WITHDRAW_ITEMS
-                .equals(step.moduleId())).count());
-        assertEquals(definition.classificationAreas().stream()
-                        .map(AutoClassifyAreaDefinition::categoryZoneRef).toList(),
-                steps.stream().filter(step -> ConfigValidator.RESOLVE_CONTAINER_CATEGORIES
-                                .equals(step.moduleId()))
-                        .map(step -> step.parameters().get(ConfigValidator.CATEGORY_ZONE_REF))
-                        .toList());
-        assertTrue(steps.stream().noneMatch(step -> step.moduleId().equals(
-                "CLASSIFY_MULTI_SOURCE_BATCHES")
-                || step.moduleId().equals("SUMMARIZE_CLASSIFICATION_BATCHES")));
-        assertEquals(steps.size(), steps.stream().map(TaskStep::id).distinct().count());
-        var assertions = steps.stream().filter(step -> ConfigValidator.ASSERT_NO_MANAGED_ITEMS
-                .equals(step.moduleId())).toList();
-        assertEquals("carried", assertions.getFirst().parameters().get(ConfigValidator.ITEM_SOURCE));
-        assertTrue(assertions.getLast().parameters().isEmpty());
+        assertEquals(definition.id(), task.id());
+        assertTrue(AutoClassifyDefinition.isClassificationRound(task.steps()));
+        var parameters = task.steps().getFirst().parameters();
+        assertEquals(definition.cacheLocationRef(), parameters.get(ConfigValidator.CACHE_LOCATION_REF));
+        assertEquals("false", parameters.get("sourceBoxPreprocessingEnabled"));
+        assertEquals(definition.classificationAreas().stream().map(AutoClassifyAreaDefinition::categoryZoneRef).toList(),
+                ContainerCacheRefresh.readTargets(parameters).stream().map(ResourceReference::encode).toList());
+        for (var target : ContainerCacheRefresh.readTargets(parameters)) {
+            assertTrue(TaskFlowNormalizer.references(task, target));
+        }
     }
 
     @Test

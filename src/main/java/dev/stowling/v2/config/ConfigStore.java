@@ -68,7 +68,7 @@ public final class ConfigStore {
             if (parsed == null) {
                 throw new V2ValidationException("configuration is empty");
             }
-            AppConfig config = TaskFlowNormalizer.normalize(parsed);
+            AppConfig config = dev.stowling.v2.control.AutoEatTask.migrateSaved(TaskFlowNormalizer.normalize(parsed));
             ConfigValidator.requireValid(config);
             validatedSnapshot = new V2ConfigSnapshot(revision(bytes), config);
             validatedBytes = bytes;
@@ -124,6 +124,7 @@ public final class ConfigStore {
                 JsonObject taskObject = requireObject(tasks.get(index), path);
                 requireOptionalBoolean(taskObject, "repeatWhenIdle", path);
                 removeRetiredErrorSettings(taskObject);
+                removeAutoEatExperiments(taskObject);
                 requireCleanupPolicy(taskObject.get("cleanupPolicy"));
                 requireAutoEatOptions(taskObject.get("autoEatOptions"));
                 requireFields(
@@ -147,7 +148,7 @@ public final class ConfigStore {
                 );
                 requireStepObjects(taskObject.get("steps"), path + ".steps");
             }
-            return GSON.fromJson(root, AppConfig.class);
+            return TaskFlowNormalizer.migrateSavedInteractions(GSON.fromJson(root, AppConfig.class));
         } catch (JsonParseException exception) {
             throw new V2ValidationException(
                     V2ValidationException.diagnosticMessage(exception), exception);
@@ -304,21 +305,24 @@ public final class ConfigStore {
         }
     }
 
+    private static void removeAutoEatExperiments(JsonObject task) {
+        if (task.has("autoEatOptions") && task.get("autoEatOptions").isJsonObject()
+                && task.has("cleanupPolicy") && task.get("cleanupPolicy").isJsonObject()) {
+            task.getAsJsonObject("cleanupPolicy").remove("storageExperiments");
+        }
+    }
+
     private static void requireAutoEatOptions(JsonElement value) {
         if (value == null || value.isJsonNull()) return;
         JsonObject options = requireObject(value, "autoEatOptions");
         // All retired values now use the same verified eating interaction baseline.
         options.remove("worldUseGuardEnabled");
         removeRetiredErrorSettings(options);
-        requireFields(options, "autoEatOptions",
-                Set.of("autoRefill", "coordinateId", "refillCount", "preferInventory"),
-                Set.of("autoRefill", "refillCount", "preferInventory"));
-        for (String key : Set.of("autoRefill", "preferInventory")) {
-            JsonElement flag = options.get(key);
-            if (!flag.isJsonPrimitive() || !flag.getAsJsonPrimitive().isBoolean()) {
-                throw new V2ValidationException("autoEatOptions." + key + " 必须是布尔值");
-            }
-        }
+        options.remove("preferInventory");
+        options.remove("storageExperiments");
+        requireFields(options, "autoEatOptions", Set.of("autoRefill", "coordinateId", "refillCount"),
+                Set.of("autoRefill", "refillCount"));
+        requireOptionalBoolean(options, "autoRefill", "autoEatOptions");
         JsonElement count = options.get("refillCount");
         try {
             if (!count.isJsonPrimitive() || !count.getAsJsonPrimitive().isNumber()) {
@@ -357,6 +361,7 @@ public final class ConfigStore {
         allowed.add("remainderPolicy");
         allowed.add("robotWarehouseMixedBoxes");
         allowed.add("packingRecoveryStandBeforePlaceEnabled");
+        allowed.add("sourceBoxPreprocessingEnabled");
         JsonArray definitions = requireArray(value, "autoClassifyTasks");
         for (int index = 0; index < definitions.size(); index++) {
             String path = "autoClassifyTasks[" + index + "]";
@@ -380,6 +385,7 @@ public final class ConfigStore {
             removeRetiredErrorSettings(definition);
             requireFields(definition, path, allowed, fields);
             requireOptionalBoolean(definition, "packingRecoveryStandBeforePlaceEnabled", path);
+            requireOptionalBoolean(definition, "sourceBoxPreprocessingEnabled", path);
             JsonElement mixedBoxes = definition.get("robotWarehouseMixedBoxes");
             if (mixedBoxes != null && (!mixedBoxes.isJsonPrimitive() || !mixedBoxes.getAsJsonPrimitive().isBoolean())) {
                 throw new V2ValidationException("robotWarehouseMixedBoxes 必须是布尔值");
@@ -731,9 +737,11 @@ public final class ConfigStore {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
+            var json = GSON.toJsonTree(config).getAsJsonObject();
+            json.getAsJsonArray("tasks").forEach(task -> removeAutoEatExperiments(task.getAsJsonObject()));
             Files.writeString(
                     temporary,
-                    GSON.toJson(config) + System.lineSeparator(),
+                    GSON.toJson(json) + System.lineSeparator(),
                     StandardCharsets.UTF_8
             );
             try {

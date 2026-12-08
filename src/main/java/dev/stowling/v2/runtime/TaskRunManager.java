@@ -6,6 +6,9 @@ import dev.stowling.schedule.StopOutcome;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.AutoClassifyDefinition;
+import dev.stowling.v2.model.AutoEatOptions;
+import dev.stowling.v2.model.ContainerCacheRefresh;
+import dev.stowling.v2.model.MaterialRequirements;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.CoordinateCatalog;
@@ -159,6 +162,11 @@ public final class TaskRunManager {
                     @Override
                     public boolean hasCollectedInput(UUID taskId) {
                         return registry.inventory().hasCollectedInput(taskId);
+                    }
+
+                    @Override
+                    public dev.stowling.v2.runtime.modules.PickupScan pickupScan() {
+                        return registry.pickupScan();
                     }
 
                     @Override
@@ -356,7 +364,7 @@ public final class TaskRunManager {
             active.userCancelRequested = true;
             if (active.stopRequested) {
                 active.terminalState = TaskRunState.CANCELLED;
-                active.terminalMessage = "任务已取消";
+                active.terminalMessage = cancellationMessage(active.prepared, false);
                 update(
                         active.interruptionRunning
                                 ? TaskRunState.INTERRUPTING
@@ -367,7 +375,7 @@ public final class TaskRunManager {
                 );
                 return;
             }
-            startTermination(TaskRunState.CANCELLED, "任务已取消");
+            startTermination(TaskRunState.CANCELLED, cancellationMessage(active.prepared, false));
             return;
         }
         for (QueuedRun queued : List.copyOf(queue)) {
@@ -379,12 +387,20 @@ public final class TaskRunManager {
                     queued,
                     TaskRunState.CANCELLED,
                     0,
-                    "排队任务已取消",
+                    cancellationMessage(queued.prepared, true),
                     Instant.now()
             ));
             return;
         }
         throw new TaskRunNotFoundException();
+    }
+
+    private static String cancellationMessage(PreparedRun run, boolean queued) {
+        if (ContainerCacheRefresh.isManualRefresh(run.steps)) return "已取消，已刷新 0 个容器";
+        if (AutoClassifyDefinition.isPickupRound(run.steps) || !queued && AutoEatOptions.isRound(run.steps)) {
+            return "已取消";
+        }
+        return queued ? "排队任务已取消" : "任务已取消";
     }
 
     public synchronized void cancelTask(UUID taskId) {
@@ -584,6 +600,10 @@ public final class TaskRunManager {
         if (registry.storageAutomation().receivedPickup(receipt)) return;
         UUID task = triggers.collectionOwner(receipt);
         if (task != null) {
+            if (active != null && active.prepared.task.id().equals(task)
+                    && AutoClassifyDefinition.isPickupRound(active.prepared.steps)) {
+                active.workspace.receivedPickup(receipt.entityId());
+            }
             registry.inventory().recordPickup(task, receipt.itemId(), receipt.count());
         }
     }
@@ -601,7 +621,7 @@ public final class TaskRunManager {
         nextInventoryRecoveryTick = ticks + BACKGROUND_REPEAT_DELAY_TICKS;
         for (AutoClassifyDefinition definition
                 : inventoryConfig.autoClassifyTasks()) {
-            if (definition.enabled()
+            if (definition.enabled() && definition.kind() != AutoClassifyDefinition.Kind.PICKUP
                     && (definition.classificationEnabled()
                             || definition.collectionEnabled() && !classify)) {
                 TaskDefinition task = knownTasks.get(definition.id());
@@ -688,7 +708,7 @@ public final class TaskRunManager {
                     queued,
                     TaskRunState.CANCELLED,
                     0,
-                    "排队任务已取消",
+                    cancellationMessage(queued.prepared, true),
                     Instant.now()
             );
             replaceRetained(cancelled);
@@ -721,6 +741,15 @@ public final class TaskRunManager {
                 pauseRunForFood();
                 return;
             }
+            if ((AutoEatOptions.isRound(active.prepared.steps) || AutoClassifyDefinition.isPickupRound(active.prepared.steps)
+                    || AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
+                || ContainerCacheRefresh.isManualRefresh(active.prepared.steps))
+                    && (result.state() == TaskModuleState.SUCCEEDED || result.state() == TaskModuleState.FAILED)) {
+                active.unconfirmedStorage = result.unconfirmed();
+                finishRun(result.state() == TaskModuleState.SUCCEEDED ? TaskRunState.SUCCEEDED : TaskRunState.FAILED,
+                        result.message());
+                return;
+            }
             switch (result.state()) {
                 case RUNNING, WAITING -> update(
                         result.state() == TaskModuleState.WAITING
@@ -745,15 +774,17 @@ public final class TaskRunManager {
                     }
                 }
                 case SUCCEEDED -> {
+                    boolean materialTask = MaterialRequirements.isCollectionTask(active.prepared.steps);
+                    String summary = materialTask ? result.message() : "任务已完成";
                     if (requiresGlobalCleanup() && (active.workspace.hasManagedItems()
                             || hasPendingTemporaryResources())) {
-                        startTermination(TaskRunState.SUCCEEDED, "任务完成，正在全局收尾");
+                        startTermination(TaskRunState.SUCCEEDED, materialTask ? summary : "任务完成，正在全局收尾");
                     } else {
                         finishRun(
                                 TaskRunState.SUCCEEDED,
                                 active.workspace.hasManagedItems()
-                                        ? "任务已完成，但仍有受管物品"
-                                        : "任务已完成"
+                                        ? summary + "，但仍有受管物品"
+                                        : summary
                         );
                     }
                 }
@@ -869,7 +900,11 @@ public final class TaskRunManager {
                     update(TaskRunState.INTERRUPTING, result.message());
                     return;
                 }
-                if (result.state() == TaskModuleState.FAILED) {
+                if ((AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
+                        || ContainerCacheRefresh.isManualRefresh(active.prepared.steps))
+                        && active.terminalState == TaskRunState.CANCELLED && result.state() == TaskModuleState.SUCCEEDED) {
+                    active.terminalMessage = result.message();
+                } else if (result.state() == TaskModuleState.FAILED) {
                     active.stopWarning = result.message();
                     active.unconfirmedStorage = result.unconfirmed();
                 }
@@ -880,6 +915,18 @@ public final class TaskRunManager {
         }
         if (active.flow != null && !active.flow.safeToStop()) {
             update(TaskRunState.INTERRUPTING, "等待在途操作确认");
+            return;
+        }
+        if (AutoClassifyDefinition.isPickupRound(active.prepared.steps)
+                || AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
+                || ContainerCacheRefresh.isManualRefresh(active.prepared.steps)) {
+            String message = active.terminalMessage;
+            if (!active.stopWarning.isBlank()) message += "；" + active.stopWarning;
+            finishRun(active.terminalState, message);
+            return;
+        }
+        if (AutoEatOptions.isRound(active.prepared.steps)) {
+            finishTerminated();
             return;
         }
         StopOutcome outcome = requestOrPollNavigationStop();
@@ -1138,7 +1185,10 @@ public final class TaskRunManager {
                 old.totalSteps(),
                 message,
                 old.startedAt(),
-                Instant.now()
+                Instant.now(),
+                AutoClassifyDefinition.isPickupRound(completed.steps) || AutoClassifyDefinition.isClassificationRound(completed.steps)
+                        || MaterialRequirements.isCollectionTask(completed.steps)
+                        ? active.unconfirmedStorage : Map.of()
         );
         replaceRetained(finished);
         registry.inventory().closeAccount(active.workspace.inventoryAccount());
@@ -1225,6 +1275,22 @@ public final class TaskRunManager {
                 new TaskFlowExecutor.Host() {
                     @Override
                     public TaskModuleExecutor createAction(TaskStep step) {
+                        var settings = run.prepared.taskSettings;
+                        if (AutoClassifyDefinition.CLASSIFICATION_MODULE.equals(step.moduleId())
+                                && settings != null && settings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION) {
+                            var remainder = settings.remainderPolicy();
+                            var parameters = new java.util.LinkedHashMap<>(step.parameters());
+                            if (remainder.overflowEnabled()) {
+                                parameters.put(TaskCleanupRouting.OVERFLOW_DESTINATION, remainder.overflowDestinationRef());
+                                parameters.put(dev.stowling.v2.model.ClassificationRemainderPolicy.OVERFLOW_PACKING_ENABLED,
+                                        Boolean.toString(remainder.overflowPackingEnabled()));
+                            }
+                            if (settings.overflowEnabled()) {
+                                parameters.put(TaskCleanupRouting.ROBOT_WAREHOUSE, settings.overflowDestinationRef());
+                                parameters.put("mixedBoxes", settings.robotWarehouseMixedBoxes().toString());
+                            }
+                            step = TaskStep.action(step.id(), step.moduleId(), parameters);
+                        }
                         return registry.create(step, run.context);
                     }
 
@@ -1646,7 +1712,7 @@ public final class TaskRunManager {
                 registry.inventory(),
                 registry.storageAutomation(),
                 prepared.warehouses,
-                workspace.shulkerPolicy()
+                workspace.shulkerPolicy(), registry.pickupScan()
         );
     }
 
@@ -1677,7 +1743,9 @@ public final class TaskRunManager {
                 message,
                 old.startedAt(),
                 Instant.now(),
-                state == TaskRunState.INTERRUPTION_FAILED && active.workspace.cleanupPolicy().storageExperiments().verifyCleanupRetry()
+                state == TaskRunState.INTERRUPTION_FAILED && (active.workspace.cleanupPolicy().storageExperiments().verifyCleanupRetry()
+                        || AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
+                        || MaterialRequirements.isCollectionTask(active.prepared.steps))
                         ? active.unconfirmedStorage : Map.of()
         );
         replaceRetained(active.snapshot);

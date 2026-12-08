@@ -338,7 +338,6 @@ const task = {
         priority: "URGENT",
         autoRefill: false,
         refillCount: 64,
-        preferInventory: true,
     },
 };
 const revealCalls = [];
@@ -383,7 +382,7 @@ document.addEventListener("stowling:tasks-changed", (event) => changedDetails.pu
     expand.dispatchEvent(new Event("click"));
     revealCalls.length = 0;
 
-    element("auto-eat-prefer-inventory").checked = false;
+    element("auto-eat-refill").checked = true;
     element("auto-eat-form").dispatchEvent(new Event("input"));
     pendingAutosave();
     assert.equal(fieldsetDisabledDuringPut, false);

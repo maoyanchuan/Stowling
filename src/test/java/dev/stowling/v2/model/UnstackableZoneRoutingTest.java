@@ -40,7 +40,7 @@ class UnstackableZoneRoutingTest {
                 null, options);
         var baseline = definition(source, zone);
         var tasks = AutoClassifyTaskFactory.tasks(baseline, List.of());
-        assertEquals(UnstackableZoneRouting.MODULE, tasks.getFirst().steps().get(2).moduleId());
+        assertTrue(AutoClassifyDefinition.isClassificationRound(tasks.getFirst().steps()));
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), tasks,
                 List.of(source, overflow), List.of(zone), List.of(), List.of(), List.of(baseline));
         ConfigValidator.requireValid(config);
@@ -57,8 +57,7 @@ class UnstackableZoneRoutingTest {
                 store.save(snapshot.revision(), snapshot.config());
                 var restored = new ConfigStore(file).read().config();
                 assertEquals(options, restored.categoryZones().getFirst().categoryOptions());
-                assertTrue(restored.tasks().getFirst().steps().stream().anyMatch(step ->
-                        UnstackableZoneRouting.MODULE.equals(step.moduleId())));
+                assertTrue(AutoClassifyDefinition.isClassificationRound(restored.tasks().getFirst().steps()));
                 assertFalse(Files.readString(file).contains("unstackableZoneRoutingEnabled"));
                 assertFalse(Files.readString(file).contains("foodPauseResumeEnabled"));
             }

@@ -6,7 +6,6 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferPort;
 import dev.stowling.automation.ContainerTransferResult;
 import dev.stowling.automation.ContainerTransferState;
-import dev.stowling.automation.NavigationPort;
 import dev.stowling.client.interaction.ClientActionScheduler;
 import dev.stowling.v2.runtime.TaskTrace;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
@@ -34,18 +33,14 @@ final class MinecraftContainerTransferPort
 
     private final Minecraft minecraft;
     private final ClientActionScheduler scheduler;
-    private final NavigationPort navigation;
     private ActiveDeposit active;
     private MinecraftContainerVisit retainedVisit;
 
     public MinecraftContainerTransferPort(
             Minecraft minecraft,
-            ClientActionScheduler scheduler,
-            NavigationPort navigation
-    ) {
+            ClientActionScheduler scheduler) {
         this.minecraft = Objects.requireNonNull(minecraft, "minecraft");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
-        this.navigation = Objects.requireNonNull(navigation, "navigation");
     }
 
     @Override
@@ -53,16 +48,7 @@ final class MinecraftContainerTransferPort
             ContainerTarget target,
             Map<String, Integer> items
     ) {
-        return startDeposit(target, items, false);
-    }
-
-    @Override
-    public ContainerTransferResult startDeposit(
-            ContainerTarget target,
-            Map<String, Integer> items,
-            boolean tightApproach
-    ) {
-        return startDeposit(ActiveDeposit.ordinary(target, items, tightApproach));
+        return startDeposit(ActiveDeposit.ordinary(target, items));
     }
 
     @Override
@@ -119,8 +105,7 @@ final class MinecraftContainerTransferPort
             return pollReady();
         }
         releaseRetained();
-        active.visit = new MinecraftContainerVisit(minecraft, navigation, active.target,
-                active.avoidPickups, false, active.tightApproach);
+        active.visit = new MinecraftContainerVisit(minecraft, active.target);
         return ContainerTransferResult.pending("正在打开容器", remaining);
     }
 
@@ -169,7 +154,6 @@ final class MinecraftContainerTransferPort
             return;
         }
         active.cancelled = true;
-        active.visit.cancelNavigation();
         AbstractContainerMenu menu = active.visit.menu();
         if (menu != null && (active.batch == null || active.clicks.answered())) {
             restoreCarried(menu);
@@ -561,7 +545,6 @@ final class MinecraftContainerTransferPort
     }
 
     private ContainerTransferResult finishFailure(String message) {
-        active.visit.cancelNavigation();
         AbstractContainerMenu menu = active.visit.menu();
         if (menu != null && !restoreCarried(menu)) {
             return beginRollback(message);
@@ -762,7 +745,6 @@ final class MinecraftContainerTransferPort
         private java.util.Optional<dev.stowling.automation.ContainerStockSnapshot> observedStock = java.util.Optional.empty();
         private final boolean avoidPickups;
         private final boolean keepOpen;
-        private final boolean tightApproach;
         private Phase phase = Phase.OPENING;
         private Instant deadline;
         private boolean rereadReady;
@@ -792,31 +774,28 @@ final class MinecraftContainerTransferPort
                     observedStock, unreachableTarget);
         }
 
-        static ActiveDeposit ordinary(ContainerTarget target, Map<String, Integer> items,
-                boolean tightApproach) {
-            return new ActiveDeposit(target, items, true, false, tightApproach);
+        static ActiveDeposit ordinary(ContainerTarget target, Map<String, Integer> items) {
+            return new ActiveDeposit(target, items, true, false);
         }
 
         static ActiveDeposit collectedCache(ContainerTarget target, Map<String, Integer> items) {
-            return new ActiveDeposit(target, items, false, false, false);
+            return new ActiveDeposit(target, items, false, false);
         }
 
         static ActiveDeposit pickupCache(ContainerTarget target, Map<String, Integer> items) {
-            return new ActiveDeposit(target, items, false, true, false);
+            return new ActiveDeposit(target, items, false, true);
         }
 
         private ActiveDeposit(
                 ContainerTarget target,
                 Map<String, Integer> remaining,
                 boolean avoidPickups,
-                boolean keepOpen,
-                boolean tightApproach
+                boolean keepOpen
         ) {
             this.target = Objects.requireNonNull(target, "target");
             this.remaining = checkedItems(Objects.requireNonNull(remaining, "items"));
             this.avoidPickups = avoidPickups;
             this.keepOpen = keepOpen;
-            this.tightApproach = tightApproach;
         }
     }
 }

@@ -420,6 +420,21 @@ class PlayerInventoryManagerTest {
     }
 
     @Test
+    void capacityQueryUsesTheSharedLocksAndDropsStaleSlotsAfterDisconnect() {
+        var source = new AtomicReference<>(Optional.of(slots(Map.of(0, 48, 9, 32))));
+        var manager = new PlayerInventoryManager(source::get);
+        assertTrue(manager.backpackContents().isEmpty());
+        manager.observe();
+        manager.setLocked(manager.view(false, true, Map.of()).revision(), 0, true);
+        var contents = manager.backpackContents().orElseThrow();
+        assertEquals(34 * 64 + 32, contents.remainingCapacity("minecraft:stone", 64));
+        source.set(Optional.empty());
+        manager.observe();
+        assertTrue(manager.backpackContents().isEmpty());
+        assertTrue(manager.unlockedItems().isEmpty());
+    }
+
+    @Test
     void sameItemInLockedAndUnlockedPositionsIsHandledSeparately() {
         var source = new AtomicReference<>(slots(Map.of(0, 16, 12, 48)));
         var manager = new PlayerInventoryManager(() -> Optional.of(source.get()));
@@ -434,28 +449,31 @@ class PlayerInventoryManagerTest {
     }
 
     @Test
-    void movingContentsLeavesTheLockOnItsOriginalEmptyPosition() {
+    void movingContentsMovesTheLockAndReleasesItsOriginalPosition() {
         var source = new AtomicReference<>(slots(Map.of(0, 16)));
         var manager = new PlayerInventoryManager(() -> Optional.of(source.get()));
         manager.observe();
-        manager.setLocked(manager.view(false, true, Map.of()).revision(), 0, true);
+        manager.setLocked(manager.view(false, true, Map.of()).revision(), 0, true, "任务 A");
         String revision = manager.view(false, true, Map.of()).revision();
         source.set(slots(Map.of(12, 16)));
         manager.observe();
-        assertEquals(Set.of(0), manager.lockedSlots());
-        assertEquals(Map.of("minecraft:stone", 16), manager.unlockedItems());
-        assertTrue(manager.protectedItemCounts().isEmpty());
+        assertEquals(Set.of(12), manager.lockedSlots());
+        assertEquals(Map.of(12, Set.of("任务 A")), manager.view(false, true, Map.of()).lockSources());
+        assertTrue(manager.unlockedItems().isEmpty());
+        assertEquals(Map.of("minecraft:stone", 16), manager.protectedItemCounts());
         assertThrows(IllegalStateException.class, () -> manager.setLocked(revision, 12, true));
     }
 
     @Test
-    void emptyLocksSurviveRestartReloginAndNewItemIdentity(@TempDir Path directory)
+    void stackLockAndSourceSurviveRestartAndEmptyPositionsCannotBeLocked(@TempDir Path directory)
             throws IOException {
         var store = new PlayerInventoryProtectionStore(directory.resolve("locks.json"));
-        var source = new AtomicReference<>(slots(Map.of()));
+        var source = new AtomicReference<>(slots(Map.of(8, 64)));
         var first = new PlayerInventoryManager(() -> Optional.of(source.get()));
         first.configureProtection(store.load(), store::save);
         first.observe();
+        assertThrows(IllegalArgumentException.class, () ->
+                first.setLocked(first.view(false, false, Map.of()).revision(), 7, true));
         first.setLocked(first.view(false, false, Map.of()).revision(), 8, true);
         var restarted = new PlayerInventoryManager(() -> Optional.of(source.get()));
         restarted.configureProtection(store.load(), store::save);
@@ -465,7 +483,8 @@ class PlayerInventoryManagerTest {
         restarted.observe();
         assertEquals(Set.of(8), restarted.lockedSlots());
         assertEquals(Map.of("minecraft:stone", 2), restarted.unlockedItems());
-        assertEquals(2, store.load().schemaVersion());
+        assertEquals(3, store.load().schemaVersion());
+        assertEquals(Set.of("背包管理接口"), store.load().stackLocks().get(8).sources());
         assertTrue(store.load().itemCounts().isEmpty());
     }
 
@@ -490,7 +509,7 @@ class PlayerInventoryManagerTest {
     }
 
     @Test
-    void changingCountOrDurabilityDoesNotMoveOrRemoveTheLock() {
+    void consumingPartOfTheStackKeepsItsLockAndReplacingItReleasesIt() {
         var source = new AtomicReference<>(slots(Map.of(3, 64)));
         var manager = new PlayerInventoryManager(() -> Optional.of(source.get()));
         manager.observe();
@@ -505,25 +524,26 @@ class PlayerInventoryManagerTest {
                 List.of(), 10, 100));
         source.set(new PlayerInventorySnapshot(Map.of(worn, 1), Map.of(), Map.of(), changed));
         manager.observe();
-        assertEquals(Map.of(worn, 1), manager.protectedItemCounts());
+        assertTrue(manager.protectedItemCounts().isEmpty());
         source.set(slots(Map.of()));
         manager.observe();
-        assertEquals(Set.of(3), manager.lockedSlots());
+        assertTrue(manager.lockedSlots().isEmpty());
         assertThrows(IllegalArgumentException.class,
                 () -> manager.setLocked(manager.view(false, true, Map.of()).revision(), 36, true));
     }
 
     @Test
-    void refillLocksOnlyTheReportedFoodDestinationsAndConsumptionKeepsThemLocked() {
+    void refillLocksOnlyTheAcquiredStackAndFullyConsumingItReleasesTheLock() {
         var source = new AtomicReference<>(slots(Map.of(2, 5, 12, 20)));
         var manager = new PlayerInventoryManager(() -> Optional.of(source.get()));
         manager.observe();
         manager.reserveAcquiredFood(Set.of(2));
         assertEquals(Set.of(2), manager.lockedSlots());
         assertEquals(Map.of("minecraft:stone", 20), manager.unlockedItems());
+        assertEquals(Set.of("取食补给接口"), manager.view(false, true, Map.of()).lockSources().get(2));
         source.set(slots(Map.of(12, 20)));
         manager.consumeProtectedFood("minecraft:stone", 5);
-        assertEquals(Set.of(2), manager.lockedSlots());
+        assertTrue(manager.lockedSlots().isEmpty());
     }
 
     private static PlayerInventorySnapshot slots(Map<Integer, Integer> contents) {

@@ -30,7 +30,7 @@ class ClassificationVisitPolicyTest {
     }
 
     @Test
-    void tightContainerApproachBaselineIsScopedToIndependentClassificationOnly() {
+    void explicitContainerMoveUsesTheSameApproachForEveryTask() {
         var ordinary = workspace(false);
         var classification = workspace(true);
 
@@ -79,7 +79,7 @@ class ClassificationVisitPolicyTest {
             assertEquals(TaskModuleState.RUNNING,
                     new MoveToCoordinateModule(ctx, move).start().state());
         }
-        assertEquals(List.of(false, true), observed);
+        assertEquals(List.of(false, false), observed);
     }
 
     @Test

@@ -5,8 +5,7 @@
         confirmedOverflowHandoff: ["确认仓库余量后转溢出", "仓库还有未确认数量时，停止向总溢出交接。"],
         drainUnstackableOnStop: ["中断时结算不可堆叠余物", "等待当前箱子的存取回执，再开始收尾。"],
         verifyCleanupRetry: ["重试收尾前核对未确认物品", "保留未确认数量，核对箱子与背包并还原后再重试。"],
-        checkPartialBoxDimension: ["访问未满盒前核对维度", "配置的点位在其他维度时停止本次访问。"],
-        stopFoodAfterBatch: ["中断补给时只结算当前批次", "确认已发出的取食操作后关箱，保留实际取到的食物。"]
+        checkPartialBoxDimension: ["访问未满盒前核对维度", "配置的点位在其他维度时停止本次访问。"]
     };
 
     function fields(kind) {
@@ -14,7 +13,6 @@
             case "CLASSIFICATION": return ["confirmedOverflowHandoff", "drainUnstackableOnStop",
                 "checkPartialBoxDimension", "verifyCleanupRetry"];
             case "COMBINED": return ["confirmedOverflowHandoff", "checkPartialBoxDimension", "verifyCleanupRetry"];
-            case "FOOD": return ["stopFoodAfterBatch", "verifyCleanupRetry"];
             case "MATERIAL":
             case "PICKUP": return ["verifyCleanupRetry"];
             default: return [];

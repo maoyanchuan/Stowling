@@ -116,7 +116,7 @@ class ClassificationFoodPauseTest {
                         Map.of("targetRef", "region:" + region.id()))));
         var meal = new TaskDefinition(UUID.randomUUID(), "Eat", TaskPriority.URGENT, false,
                 List.of(step("EAT_FOOD")), null, null, false, false, null, null,
-                new AutoEatOptions(false, null, 64, true));
+                new AutoEatOptions(false, null, 64));
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
                 List.of(refresh, meal), List.of(region), List.of());
 
@@ -199,7 +199,7 @@ class ClassificationFoodPauseTest {
                     null, definition.cleanupPolicy());
             meal = new TaskDefinition(UUID.randomUUID(), "Eat", TaskPriority.URGENT, false,
                     List.of(step("EAT_FOOD")), null, null, false, false, null, null,
-                    new AutoEatOptions(false, null, 64, true));
+                    new AutoEatOptions(false, null, 64));
             config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
                     List.of(task, meal), List.of(source), List.of(), List.of(), List.of(),
                     List.of(definition));

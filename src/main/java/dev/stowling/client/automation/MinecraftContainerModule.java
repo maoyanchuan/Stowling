@@ -1,10 +1,11 @@
 package dev.stowling.client.automation;
 
+import dev.stowling.v2.runtime.modules.ContainerTransferVisit;
+import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.automation.ContainerInspectionPort;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferPort;
 import dev.stowling.automation.ContainerWithdrawalPort;
-import dev.stowling.automation.NavigationPort;
 import dev.stowling.client.automation.MinecraftStorageAccess.Operation;
 import dev.stowling.client.interaction.ClientActionScheduler;
 import dev.stowling.v2.runtime.modules.CountedWithdrawal;
@@ -18,11 +19,9 @@ import net.minecraft.world.item.ItemStack;
 
 /** Entry point for world container requests. Each operation owns its visit and confirmations. */
 public final class MinecraftContainerModule {
-    interface StorageRequest extends dev.stowling.v2.runtime.modules.WarehouseDepositRange.Visit {
-        ContainerTarget target();
+    interface StorageRequest extends ContainerTransferVisit {
         List<ItemStack> contents();
         boolean hasFinalObservation();
-        Map<String, Integer> transferred();
         Map<String, Integer> remaining();
     }
 
@@ -39,27 +38,39 @@ public final class MinecraftContainerModule {
         this.minecraft = minecraft;
     }
 
-    public ContainerTransferPort deposits(ClientActionScheduler scheduler, NavigationPort navigation) {
-        return new MinecraftContainerTransferPort(minecraft, scheduler, navigation);
+    public ContainerTransferPort deposits(ClientActionScheduler scheduler) {
+        return new MinecraftContainerTransferPort(minecraft, scheduler);
     }
 
-    public ContainerWithdrawalPort withdrawals(ClientActionScheduler scheduler, NavigationPort navigation) {
-        return new MinecraftContainerWithdrawalPort(minecraft, scheduler, navigation);
+    public ContainerWithdrawalPort withdrawals(ClientActionScheduler scheduler) {
+        return new MinecraftContainerWithdrawalPort(minecraft, scheduler);
     }
 
-    public ContainerInspectionPort inspections(ClientActionScheduler scheduler, NavigationPort navigation) {
-        return new MinecraftContainerInspectionPort(minecraft, scheduler, navigation);
+    public ContainerInspectionPort inspections(ClientActionScheduler scheduler) {
+        return new MinecraftContainerInspectionPort(minecraft, scheduler);
+    }
+
+    StorageRequest interact(TaskExecutionContext context, ContainerTarget target,
+            ContainerInteraction request) {
+        Operation operation = switch (request.operation()) {
+            case OPEN -> Operation.READ;
+            case DEPOSIT -> Operation.DEPOSIT;
+            case WITHDRAW -> Operation.WITHDRAW;
+        };
+        var items = operation == Operation.READ ? Map.<String, Integer>of() : Map.of(request.itemId(), request.count());
+        return new MinecraftStorageAccess(minecraft, context, target, items, operation,
+                null, null, null, null, null, request);
     }
 
     StorageRequest withdrawUpTo(TaskExecutionContext context, ContainerTarget target,
             CountedWithdrawal request, java.util.function.Consumer<CountedWithdrawal.Receipt> settled) {
         var slots = new CountedWithdrawalSlots(request, settled);
         return new MinecraftStorageAccess(minecraft, context, target, Map.of(request.itemId(), request.count()),
-                Operation.WITHDRAW, null, null, null, null, slots);
+                Operation.WITHDRAW, null, null, null, null, slots, null);
     }
 
-    MinecraftContainerSnapshot snapshot(NavigationPort navigation, ContainerTarget target, boolean avoidDroppedItems) {
-        var visit = new MinecraftContainerVisit(minecraft, navigation, target, avoidDroppedItems, false, false);
+    MinecraftContainerSnapshot snapshot(ContainerTarget target, boolean avoidDroppedItems) {
+        var visit = new MinecraftContainerVisit(minecraft, target);
         return new MinecraftContainerSnapshot(visit, storageSession(), target,
                 () -> !avoidDroppedItems || MinecraftPickupSafety.safe(minecraft.player.getBoundingBox(),
                         MinecraftPickupSafety.hazards(minecraft.player, target.position())));
@@ -120,8 +131,7 @@ public final class MinecraftContainerModule {
 
         ExchangeRequest exchangeEmptyBox(ContainerTarget supply,
                 java.util.function.Consumer<ExchangeSettlement> onSettlement) {
-            var visit = new MinecraftContainerVisit(minecraft, context.navigation(), supply,
-                    false, context.workspace().classificationTask());
+            var visit = new MinecraftContainerVisit(minecraft, supply);
             return new MinecraftEmptyBoxExchange(minecraft, context, visit, onSettlement);
         }
 
@@ -129,7 +139,7 @@ public final class MinecraftContainerModule {
                 Operation operation, Function<List<ItemStack>, Map<String, Integer>> plan,
                 Runnable warehouseConfirmation, MinecraftStorageSession session) {
             return new MinecraftStorageAccess(minecraft, context, target, items, operation,
-                    plan, confirmed.apply(target), warehouseConfirmation, session, null);
+                    plan, confirmed.apply(target), warehouseConfirmation, session, null, null);
         }
     }
 }

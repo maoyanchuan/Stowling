@@ -1,0 +1,571 @@
+package dev.stowling.v2.runtime.modules;
+
+import dev.stowling.automation.ContainerStockSnapshot;
+import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ItemIdentity;
+import dev.stowling.backpack.BackpackModule;
+import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.model.ContainerInteraction;
+import dev.stowling.v2.model.ContainerInteraction.Operation;
+import dev.stowling.v2.model.ResourceReference;
+import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
+import java.util.Objects;
+import java.util.function.Function;
+
+/** Warehouse requests operate on an ordered, caller-approved range in the current dimension. */
+public final class WarehouseModule {
+    public record Item(String itemId, int count, int stackLimit) {
+        public Item {
+            if (itemId == null || !itemId.matches("[a-z0-9_.-]+:[a-z0-9/._-]+")
+                    || count <= 0 || stackLimit <= 0) {
+                throw new IllegalArgumentException("请提供物品 ID、正数数量和每组上限");
+            }
+        }
+    }
+
+    /** Packing pools empty boxes. A material list distinguishes their item IDs. */
+    public enum ItemUse {
+        STORAGE, PACKING, MATERIAL;
+
+        public String requestId(String id) {
+            return this != MATERIAL && ItemIdentity.isBox(id) ? "minecraft:shulker_box" : id;
+        }
+
+        public String stockId(String key) {
+            if (ItemIdentity.isNamedLooseSelector(key)
+                    || this != STORAGE && ItemIdentity.isBox(key) && !ItemIdentity.isEmptyBox(key)) {
+                return null;
+            }
+            return requestId(ItemIdentity.base(key));
+        }
+
+        public boolean matches(String id, String key) {
+            return requestId(id).equals(stockId(key));
+        }
+
+        int total(Map<String, Integer> items, String id) {
+            return items.entrySet().stream().filter(entry -> matches(id, entry.getKey()))
+                    .mapToInt(Map.Entry::getValue).sum();
+        }
+    }
+
+    @FunctionalInterface
+    public interface Interaction {
+        TaskModuleExecutor open(ContainerTarget target, ContainerInteraction request, ItemUse use);
+    }
+
+    /** Best-effort OPEN supplies this visit's snapshot here; the stocktake commits it on success. */
+    public interface StockRead extends TaskModuleExecutor {
+        Optional<ContainerStockSnapshot> snapshot();
+    }
+
+    public record Candidate(ContainerTarget target, OptionalInt recordedCount,
+            Optional<WarehouseStock.Capacity> recordedCapacity) {}
+
+    public record Quantities(Map<String, Integer> confirmed, Map<String, Integer> remaining,
+            Map<String, Integer> unconfirmed) {
+        public Quantities {
+            confirmed = Map.copyOf(confirmed);
+            remaining = Map.copyOf(remaining);
+            unconfirmed = Map.copyOf(unconfirmed);
+        }
+    }
+
+    @FunctionalInterface
+    public interface BoxInteraction {
+        TaskModuleExecutor move(ContainerTarget target, String exactKey, boolean withdraw);
+    }
+
+    public record StoredBox(String key, int count, Map<String, Integer> contents) {
+        public StoredBox { contents = Map.copyOf(contents); }
+    }
+
+    public interface PackedStock {
+        List<StoredBox> boxesAt(ContainerTarget source);
+        TaskModuleExecutor unpack(ContainerTarget source, String key, Item item, int wanted, ItemUse use);
+    }
+
+    /** Resolve an approved source without opening or moving to any container. */
+    public List<ContainerTarget> sources(ResourceReference ref, Set<BlockPosition> excluded) {
+        var forbidden = excluded.stream().map(p -> stock.position(new ContainerTarget(p, "container")))
+                .collect(java.util.stream.Collectors.toSet());
+        return ContainerTarget.distinct(resolveSources.apply(ref).stream()
+                .filter(target -> !forbidden.contains(stock.position(target))
+                        && target.entrances().stream().noneMatch(excluded::contains)).toList());
+    }
+
+    public Transfer withdraw(ResourceReference ref, Set<BlockPosition> excluded, List<Item> items) {
+        return withdraw(sources(ref, excluded), items);
+    }
+
+    /** Explicit, physical inventory. Read every chest before exposing a combined total. */
+    public Stocktake stocktake(List<ContainerTarget> targets) {
+        return new Stocktake(targets, false);
+    }
+
+    /** Visit all distinct targets. Skipped reads produce a FAILED terminal with confirmedTotals available. */
+    public Stocktake stocktakeBestEffort(List<ContainerTarget> targets) {
+        return new Stocktake(targets, true);
+    }
+
+    public record StocktakeFailure(ContainerTarget target, String reason) {}
+
+    public final class Stocktake implements TaskModuleExecutor {
+        private final ArrayDeque<ContainerTarget> pending = new ArrayDeque<>();
+        private final Map<String, Integer> counts = new LinkedHashMap<>();
+        private final List<StocktakeFailure> failures = new ArrayList<>();
+        private final boolean skipFailures;
+        private int successfulCount;
+        private StockRead read;
+        private WarehouseVisit visit;
+        private ContainerTarget current;
+        private TaskModuleResult terminal;
+        private boolean stopping;
+
+        private Stocktake(List<ContainerTarget> targets, boolean skipFailures) {
+            this.skipFailures = skipFailures;
+            var seen = new HashSet<BlockPosition>();
+            for (var target : ContainerTarget.distinct(targets)) {
+                if (seen.add(stock.position(target))) pending.add(target);
+            }
+        }
+
+        public Map<String, Integer> totals() {
+            if (terminal == null || terminal.state() != TaskModuleState.SUCCEEDED) {
+                throw new IllegalStateException("仓库现场盘点尚未完整确认");
+            }
+            return confirmedTotals();
+        }
+
+        public Map<String, Integer> confirmedTotals() { return Map.copyOf(counts); }
+        public int successfulCount() { return successfulCount; }
+        public List<StocktakeFailure> failures() { return List.copyOf(failures); }
+        public boolean hasFailures() { return !failures.isEmpty(); }
+        public boolean cancelled() { return stopping && terminal != null; }
+
+        public TaskModuleResult start() { return tick(); }
+        public TaskModuleResult tick() {
+            if (terminal != null) return terminal;
+            if (visit == null) {
+                if (stopping) return terminal = TaskModuleResult.failed("已取消仓库盘点");
+                if (pending.isEmpty()) {
+                    return terminal = hasFailures()
+                            ? TaskModuleResult.failed("已盘点 " + successfulCount + " 个容器，跳过 " + failures.size() + " 个")
+                            : TaskModuleResult.succeeded("仓库现场盘点完成");
+                }
+                current = pending.removeFirst();
+                read = null;
+                visit = new WarehouseVisit(context.navigation(), current, this::openForRead);
+            }
+            var result = visit.tick();
+            if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) return result;
+            visit = null;
+            if (result.state() != TaskModuleState.SUCCEEDED) {
+                // Strict reads historically kept any final observation supplied with a failed OPEN.
+                if (!skipFailures && read != null) {
+                    if (result.unconfirmed().isEmpty()) {
+                        read.snapshot().ifPresent(snapshot -> stock.observe(current, snapshot));
+                    } else {
+                        stock.forget(current);
+                    }
+                }
+                return failedRead(result);
+            }
+            var observed = observedContents();
+            if (observed.isEmpty()) return failedRead(TaskModuleResult.failed(
+                    read == null ? "未收到容器库存明细" : "未收到来源箱的完整盘点结果"));
+            count(observed.get(), 1);
+            if (packed != null) {
+                for (var box : packed.boxesAt(current)) {
+                    count(box.contents(), box.count());
+                }
+            }
+            successfulCount++;
+            if (stopping && skipFailures) return terminal = TaskModuleResult.failed("已取消仓库盘点");
+            return TaskModuleResult.running("已盘点一个容器");
+        }
+
+        private TaskModuleExecutor openForRead() {
+            var request = new ContainerInteraction(Operation.OPEN, ResourceReference.output("storage"), "", 0);
+            var interaction = open.open(current, request, use);
+            read = interaction instanceof StockRead stockRead ? stockRead : null;
+            return interaction;
+        }
+
+        private Optional<Map<String, Integer>> observedContents() {
+            // Legacy strict OPEN implementations publish their counts directly to the warehouse.
+            if (read == null) return skipFailures ? Optional.empty() : stock.contents(current);
+            var snapshot = read.snapshot();
+            snapshot.ifPresent(contents -> stock.observe(current, contents));
+            return snapshot.map(ContainerStockSnapshot::counts);
+        }
+
+        private TaskModuleResult failedRead(TaskModuleResult result) {
+            if (stopping) return terminal = skipFailures ? TaskModuleResult.failed("已取消仓库盘点") : result;
+            failures.add(new StocktakeFailure(current, result.message()));
+            if (!skipFailures) return terminal = result;
+            return TaskModuleResult.running("已跳过容器 " + current.position() + "，" + result.message());
+        }
+
+        private void count(Map<String, Integer> items, int copies) {
+            items.forEach((key, quantity) -> {
+                String id = use.stockId(key);
+                if (id != null) counts.merge(id, Math.multiplyExact(quantity, copies), Math::addExact);
+            });
+        }
+        public void requestStop() {
+            if (terminal != null) return;
+            stopping = true;
+            if (visit != null) visit.requestStop();
+        }
+        public boolean safeToStop() { return visit == null; }
+        public void cancel() { requestStop(); }
+    }
+
+    private record SourceBox(ContainerTarget source, String key) {}
+
+    private final ItemUse use;
+    private final WarehouseStock stock;
+    private final TaskExecutionContext context;
+    private final Interaction open;
+    private final BoxInteraction boxes;
+    private final PackedStock packed;
+    private final Function<ResourceReference, List<ContainerTarget>> resolveSources;
+
+    private WarehouseModule(TaskExecutionContext context,
+            Interaction open, BoxInteraction boxes,
+            PackedStock packed, Function<ResourceReference, List<ContainerTarget>> resolveSources, ItemUse use) {
+        this.use = Objects.requireNonNull(use);
+        this.stock = context.workspace().warehouse();
+        this.context = context;
+        this.open = open;
+        this.boxes = boxes;
+        this.packed = packed;
+        this.resolveSources = resolveSources;
+    }
+
+    public static WarehouseModule forContext(TaskExecutionContext context,
+            Interaction open) {
+        return forContext(context, open, (target, key, withdraw) -> {
+            throw new UnsupportedOperationException("当前环境未提供指定潜影盒存取");
+        });
+    }
+
+    public static WarehouseModule forContext(TaskExecutionContext context,
+            Interaction open, BoxInteraction boxes) {
+        return forContext(context, open, boxes, null);
+    }
+
+    public static WarehouseModule forContext(TaskExecutionContext context,
+            Interaction open,
+            BoxInteraction boxes, PackedStock packed) {
+        return forContext(context, open, boxes, packed, ref -> {
+            throw new UnsupportedOperationException("当前环境未提供仓库范围解析");
+        });
+    }
+
+    public static WarehouseModule forContext(TaskExecutionContext context,
+            Interaction open,
+            BoxInteraction boxes, PackedStock packed, Function<ResourceReference, List<ContainerTarget>> sources) {
+        return new WarehouseModule(context, open, boxes, packed, sources, ItemUse.STORAGE);
+    }
+
+    /** Independent request rules over the same physical inventory. */
+    public WarehouseModule forUse(ItemUse use) {
+        return new WarehouseModule(context, open, boxes, packed, resolveSources, use);
+    }
+
+    public WarehouseVisit withdrawBox(ContainerTarget source, String exactKey) {
+        return visitBox(source, exactKey, true);
+    }
+
+    public WarehouseVisit returnBox(ContainerTarget source, String recoveredKey) {
+        return visitBox(source, recoveredKey, false);
+    }
+
+    private WarehouseVisit visitBox(ContainerTarget target, String key, boolean withdraw) {
+        if (key == null || !ItemIdentity.isBox(key)) {
+            throw new IllegalArgumentException("请指定现场识别的潜影盒");
+        }
+        return new WarehouseVisit(context.navigation(), target, () -> boxes.move(target, key, withdraw));
+    }
+
+    public List<Candidate> query(List<ContainerTarget> allowed, String itemId) {
+        var candidates = new ArrayList<Candidate>();
+        var seen = new HashSet<BlockPosition>();
+        for (var target : ContainerTarget.distinct(allowed)) {
+            if (!seen.add(stock.position(target))) continue;
+            var count = stock.contents(target).map(items -> {
+                int quantity = use.total(items, itemId);
+                if (packed != null) {
+                    for (var box : packed.boxesAt(target)) {
+                        quantity = Math.addExact(quantity, Math.multiplyExact(box.count(), use.total(box.contents(), itemId)));
+                    }
+                }
+                return OptionalInt.of(quantity);
+            })
+                    .orElseGet(OptionalInt::empty);
+            candidates.add(new Candidate(target, count, stock.capacity(target)));
+        }
+        return List.copyOf(candidates);
+    }
+
+    public Transfer deposit(List<ContainerTarget> allowed, List<Item> items) {
+        return deposit(allowed, items, Map.of());
+    }
+
+    /** A listed bin accepts only its configured IDs. Unlisted bins accept the whole request. */
+    public Transfer deposit(List<ContainerTarget> allowed, List<Item> items,
+            Map<ContainerTarget, Set<String>> acceptedItems) {
+        return new Transfer(Operation.DEPOSIT, allowed, items, acceptedItems);
+    }
+
+    public Transfer withdraw(List<ContainerTarget> allowed, List<Item> items) {
+        return new Transfer(Operation.WITHDRAW, allowed, items, Map.of());
+    }
+
+    /** Material quantities use requested IDs. Unconfirmed source boxes keep their exact keys. */
+    public final class Transfer implements TaskModuleExecutor {
+        private final Operation operation;
+        private final List<ContainerTarget> allowed;
+        private final List<Item> items;
+        private final Map<BlockPosition, Set<String>> acceptedItems;
+        private final Map<String, Integer> confirmed = new LinkedHashMap<>();
+        private final Map<String, Integer> remaining = new LinkedHashMap<>();
+        private final Map<String, Integer> unconfirmed = new LinkedHashMap<>();
+        private final Set<String> reasons = new LinkedHashSet<>();
+        private int itemIndex;
+        private List<ContainerTarget> candidates;
+        private int next;
+        private final ArrayDeque<SourceBox> sourceBoxes = new ArrayDeque<>();
+        private TaskModuleExecutor unpacking;
+        private boolean cleanupFailed;
+        private WarehouseVisit visit;
+        private WarehouseAccess account;
+        private ContainerTarget target;
+        private int sent;
+        private boolean stopping;
+        private TaskModuleResult terminal;
+
+        private Transfer(Operation operation, List<ContainerTarget> allowed, List<Item> items,
+                Map<ContainerTarget, Set<String>> accepted) {
+            this.operation = operation;
+            this.allowed = List.copyOf(allowed);
+            var grouped = new LinkedHashMap<String, Item>();
+            var originalIds = new HashSet<String>();
+            for (var item : items) {
+                if (!originalIds.add(item.itemId())) throw new IllegalArgumentException("清单中物品 ID 重复");
+                String id = use.requestId(item.itemId());
+                grouped.merge(id, new Item(id, item.count(), item.stackLimit()), (a, b) ->
+                        new Item(id, Math.addExact(a.count(), b.count()), Math.min(a.stackLimit(), b.stackLimit())));
+            }
+            this.items = List.copyOf(grouped.values());
+            var byPosition = new LinkedHashMap<BlockPosition, Set<String>>();
+            accepted.forEach((target, ids) -> {
+                var acceptedIds = ids.stream().map(use::requestId).collect(java.util.stream.Collectors.toUnmodifiableSet());
+                var previous = byPosition.put(stock.position(target), acceptedIds);
+                if (previous != null && !previous.equals(acceptedIds)) {
+                    throw new IllegalArgumentException("同一容器的收纳规则冲突");
+                }
+            });
+            this.acceptedItems = Map.copyOf(byPosition);
+            this.items.forEach(item -> remaining.put(item.itemId(), item.count()));
+        }
+
+        public Quantities quantities() {
+            return new Quantities(confirmed, remaining, unconfirmed);
+        }
+
+        @Override
+        public TaskModuleResult start() {
+            return tick();
+        }
+
+        @Override
+        public TaskModuleResult tick() {
+            if (terminal != null) return terminal;
+            if (unpacking != null) return settleBox(unpacking.tick());
+            if (visit != null) return settle(visit.tick());
+            if (stopping || itemIndex == items.size()) return finish();
+            var item = items.get(itemIndex);
+            if (candidates == null) {
+                var ordered = query(allowed, item.itemId()).stream().filter(candidate -> {
+                    var ids = acceptedItems.get(stock.position(candidate.target()));
+                    return ids == null || ids.contains(item.itemId());
+                });
+                if (operation == Operation.WITHDRAW) {
+                    ordered = ordered.sorted(Comparator.comparingInt(c ->
+                            c.recordedCount().isEmpty() ? 1 : c.recordedCount().getAsInt() > 0 ? 0 : 2));
+                }
+                candidates = ordered.map(Candidate::target).toList();
+                next = 0;
+            }
+            if (next == candidates.size()) {
+                if (sourceBoxes.isEmpty()) return nextItem("候选容器已用尽");
+                var box = sourceBoxes.removeFirst();
+                target = box.source();
+                unpacking = packed.unpack(target, box.key(), item, remaining.get(item.itemId()), use);
+                return settleBox(unpacking.start());
+            }
+            context.inventory().observe();
+            var contents = context.inventory().backpackContents();
+            if (contents.isEmpty()) {
+                reasons.add("背包不可用");
+                return finish();
+            }
+            sent = Math.min(remaining.get(item.itemId()), available(contents.get(), item));
+            if (sent == 0) return nextItem(operation == Operation.WITHDRAW
+                    ? "背包没有可用容量" : "背包没有可存入的物品");
+            target = candidates.get(next++);
+            var request = new ContainerInteraction(operation, ResourceReference.output("storage"),
+                    item.itemId(), sent);
+            visit = new WarehouseVisit(context.navigation(), target, () -> {
+                account = new WarehouseAccess(context, target);
+                return open.open(target, request, use);
+            });
+            return settle(visit.start());
+        }
+
+        private int available(BackpackModule.Contents backpack, Item item) {
+            var unlocked = backpack.unlockedItems();
+            if (operation == Operation.DEPOSIT) return use.total(unlocked, item.itemId());
+            // Empty slots are shared by all component variants. Count their capacity only once.
+            int empty = Math.multiplyExact(backpack.freeSlots(), item.stackLimit());
+            int capacity = empty;
+            for (var key : unlocked.keySet()) {
+                if (use.matches(item.itemId(), key)) {
+                    capacity += backpack.remainingCapacity(key, item.stackLimit()) - empty;
+                }
+            }
+            return capacity;
+        }
+
+        private TaskModuleResult settle(TaskModuleResult result) {
+            if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) {
+                return result;
+            }
+            boolean interactionStarted = visit.interactionStarted();
+            visit = null;
+            if (!interactionStarted) {
+                reasons.add(result.message());
+                return stopping ? finish() : TaskModuleResult.running("尝试下一个仓库容器");
+            }
+            String id = items.get(itemIndex).itemId();
+            var receipt = result.containerReceipt();
+            int moved = receipt == null ? 0 : receipt.confirmedCount();
+            int unknown = receipt == null ? sent : receipt.unknownCount();
+            if (moved > 0) {
+                if (operation == Operation.WITHDRAW) account.withdraw(receipt.transferred(), Map.of());
+                else account.deposit("managed", receipt.transferred(), true);
+                confirmed.merge(id, moved, Math::addExact);
+            }
+            account = null;
+            int left = remaining.get(id) - moved - unknown;
+            if (left == 0) remaining.remove(id);
+            else remaining.put(id, left);
+            if (unknown > 0) {
+                unconfirmed.put(id, unknown);
+                stock.forget(target);
+                reasons.add("本次容器操作数量未确认");
+                return finish();
+            }
+            if (stopping) return finish();
+            if (left == 0) return nextItem(null);
+            if (packed != null && operation == Operation.WITHDRAW) {
+                for (var box : packed.boxesAt(target)) {
+                    if (use.total(box.contents(), id) == 0) continue;
+                    for (int i = 0; i < box.count(); i++) {
+                        sourceBoxes.addLast(new SourceBox(target, box.key()));
+                    }
+                }
+            }
+            if (result.state() == TaskModuleState.FAILED) reasons.add(result.message());
+            return TaskModuleResult.running("已结算当前容器，继续处理余量");
+        }
+
+        private TaskModuleResult settleBox(TaskModuleResult result) {
+            if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) return result;
+            unpacking = null;
+            var receipt = result.containerReceipt();
+            String id = items.get(itemIndex).itemId();
+            if (receipt != null) {
+                context.inventory().recordWithdrawn(context.workspace().inventoryAccount(), receipt.transferred());
+                if (receipt.confirmedCount() > 0) confirmed.merge(id, receipt.confirmedCount(), Math::addExact);
+                if (receipt.unknownCount() > 0) unconfirmed.put(id, receipt.unknownCount());
+                int left = remaining.get(id) - receipt.confirmedCount() - receipt.unknownCount();
+                if (left == 0) remaining.remove(id);
+                else remaining.put(id, left);
+            }
+            // Material uncertainty is already counted under the requested ID. Keep other entries by exact key.
+            result.unconfirmed().forEach((key, count) -> {
+                if (receipt == null || !receipt.unconfirmed().containsKey(key)) unconfirmed.put(key, count);
+            });
+            if (result.state() != TaskModuleState.SUCCEEDED || !unconfirmed.isEmpty()) {
+                cleanupFailed = true;
+                reasons.add(result.message());
+                return finish();
+            }
+            if (stopping) return finish();
+            if (!remaining.containsKey(id)) return nextItem(null);
+            if (receipt == null || receipt.confirmedCount() == 0) reasons.add(result.message());
+            return TaskModuleResult.running("按剩余需求继续取料");
+        }
+
+        private TaskModuleResult nextItem(String reason) {
+            if (reason != null) reasons.add(items.get(itemIndex).itemId() + " " + reason);
+            itemIndex++;
+            sourceBoxes.clear();
+            candidates = null;
+            return itemIndex == items.size() ? finish() : TaskModuleResult.running("处理下一种物品");
+        }
+
+        private TaskModuleResult finish() {
+            if (stopping) reasons.add("已取消仓库存取");
+            boolean complete = !stopping && !cleanupFailed && remaining.isEmpty() && unconfirmed.isEmpty();
+            String message = (operation == Operation.DEPOSIT ? "已存入 " : "已取出 ") + confirmed
+                    + "，确定剩余 " + remaining + "，未确认 " + unconfirmed;
+            if (!complete && !reasons.isEmpty()) message += "。" + String.join("；", reasons);
+            terminal = new TaskModuleResult(complete ? TaskModuleState.SUCCEEDED : TaskModuleState.FAILED,
+                    message, unconfirmed);
+            return terminal;
+        }
+
+        @Override
+        public void requestStop() {
+            if (terminal != null) return;
+            stopping = true;
+            if (unpacking != null) unpacking.requestStop();
+            else if (visit == null) finish();
+            else visit.requestStop();
+        }
+
+        @Override
+        public boolean safeToStop() {
+            return visit == null && unpacking == null;
+        }
+
+        @Override
+        public void cancel() {
+            if (terminal != null) return;
+            stopping = true;
+            if (unpacking != null) {
+                unpacking.requestStop();
+            } else if (visit != null) {
+                visit.cancel();
+                if (visit.safeToStop()) settle(visit.tick());
+            } else {
+                finish();
+            }
+        }
+    }
+}

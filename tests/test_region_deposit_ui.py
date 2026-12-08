@@ -51,13 +51,13 @@ def test_collect_and_interruption_tasks_reuse_region_deposit_flow() -> None:
     collect = function_source(model, "collectTask")
     interruption = function_source(model, "interruptionTask")
 
-    assert 'interactionStep("COLLECT", { areaRef: "detector" })' in collect
-    assert 'interactionStep("DEPOSIT", {' in collect
+    assert 'actionStep("COLLECT_DROPPED_ITEMS", { areaRef: "detector" })' in collect
+    assert 'actionStep("DEPOSIT_ITEMS_TO_CONTAINERS", {' in collect
     assert 'itemSource: "collected"' in collect
     assert 'depositToRegionSteps(' not in collect
     assert 'repeatStep("HAS_CONTAINERS"' not in collect
     assert 'actionStep("ASSERT_NO_MANAGED_ITEMS"' not in collect
-    assert 'interactionStep("DEPOSIT", {' in interruption
+    assert 'actionStep("DEPOSIT_ITEMS_TO_CONTAINERS", {' in interruption
     assert 'itemSource: "managed"' in interruption
     assert 'depositToRegionSteps(' not in interruption
     assert 'repeatStep("HAS_CONTAINERS"' not in interruption

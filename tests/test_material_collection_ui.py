@@ -19,7 +19,9 @@ CARTS = {f"minecraft:{cart}" for cart in (
     "minecart", "chest_minecart", "hopper_minecart", "furnace_minecart",
     "tnt_minecart", "command_block_minecart",
 )}
-MATERIALS = dict.fromkeys(BOXES | CARTS | {"minecraft:stone", "example:red_shulker_box"}, 2)
+MATERIALS = dict.fromkeys(
+    BOXES | CARTS | {"minecraft:stone", "minecraft:potion[water]", "example:red_shulker_box"}, 2
+)
 RUNNER = r"""
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -88,13 +90,27 @@ globalThis.CustomEvent = class {
     /** @param {string} type @param {object} options */
     constructor(type, options) {this.type = type; this.detail = options.detail;}
 };
+globalThis.Event = class {
+    /** @param {string} type */
+    constructor(type) {this.type = type;}
+};
+const docListeners = {};
 globalThis.document = {
     getElementById: element,
-    /** @returns {void} */ addEventListener() {},
-    /** @returns {void} */ dispatchEvent() {}
+    createElement: (tag) => new Element(tag),
+    createElementNS: (_ns, tag) => new Element(tag),
+    addEventListener(type, handler) {(docListeners[type] ||= []).push(handler);},
+    dispatchEvent(event) {
+        for (const handler of docListeners[event.type] || []) handler(event);
+    }
 };
 const overrides = JSON.parse(process.argv[3]);
-const parameters = {targetRef: 'region:delivery', boxedDelivery: 'true', ...overrides};
+const parameters = {
+    targetRef: 'region:delivery',
+    sourceZoneRef: 'category-zone:source',
+    boxedDelivery: 'true',
+    ...overrides
+};
 let saved = {id: 'saved', name: '自动收集材料',
     steps: [{id: 'step', moduleId: 'COLLECT_SCHEMATIC_MATERIALS', parameters}]};
 const posts = [];
@@ -108,8 +124,11 @@ globalThis.window = {
     /** @returns {void} */
     clearTimeout() { pendingAutosave = undefined; },
     StowlingResourcePicker: {
-        load: async () => ({coordinates: [], regions: [{id: "delivery", name: "Delivery"}],
-            categoryZones: [{id: "source", name: "Source storage"}]}),
+        load: async () => ({
+            coordinates: [],
+            regions: [{id: "delivery", name: "自动收材料"}, {id: "stock", name: "普通仓库"}],
+            categoryZones: [{id: "source", name: "主分类区"}]
+        }),
         group: () => {}
     },
     StowlingTaskCleanupSettings: {create: () => ({
@@ -126,12 +145,14 @@ globalThis.window = {
         /** @param {string} path @param {object} options @returns {Promise<object>} */
         async request(path, options) {
             if (options) {
-                const payload = JSON.parse(options.body);
-                posts.push(payload);
-                saved = {id: 'saved', ...payload};
+                const payload = options.body ? JSON.parse(options.body) : {};
+                posts.push({path, method: options.method, payload});
+                if (options.method === 'PUT' || options.method === 'POST') {
+                    if (path.endsWith('/runs')) return {runId: 'r1', state: 'RUNNING'};
+                    if (path.endsWith('/cancel')) return {};
+                    saved = {id: 'saved', name: '自动收集材料', ...payload};
+                }
             }
-            if (path === '/v1/coordinates') return {coordinates: []};
-            if (path === '/v1/regions') return {regions: [{id: 'delivery', name: '自动收材料'}]};
             return {revision: 'current', tasks: [saved]};
         }
     }
@@ -160,7 +181,7 @@ async function waitForAutosave() {
     vm.runInThisContext(fs.readFileSync(process.argv[5], 'utf8'));
     vm.runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));
     await connected();
-    element('material-task-list').children[0].children[0].children[0].emit('click');
+    element('material-task-list').children[0].children[0].children[1].emit('click');
     return await eval(process.argv[2]);
 })().then(result => process.stdout.write(JSON.stringify(result))).catch(error => {
     process.stderr.write(error.stack); process.exitCode = 1;
@@ -181,66 +202,50 @@ def run_ui(expression: str, parameters: dict[str, str] | None = None) -> Any:
     return json.loads(completed.stdout)
 
 
-def test_existing_tasks_keep_both_collections_and_show_saved_delivery_summary() -> None:
+def test_preview_auto_skips_shulker_boxes_and_merges_water_potions() -> None:
     result = run_ui("""({
-        skipBoxes: element('material-skip-shulker-boxes').checked,
-        skipCarts: element('material-skip-minecarts').checked,
         delivery: element('material-delivery-description').textContent,
         rules: element('material-unstackable-description').textContent,
+        note: element('material-preview-note').textContent,
         closed: ['source', 'delivery', 'unstackable'].every(key =>
             !element(`material-${key}-settings`).open),
-        rows: preview()
+        rows: preview(),
+        headerTags: element('material-task-list').children[0].children[0].children.map(c => c.tagName)
     })""")
-    assert result["skipBoxes"] is False
-    assert result["skipCarts"] is False
     assert result["closed"] is True
     assert result["delivery"] == "区域 · 自动收材料 · 混杂盒交付"
-    assert result["rules"] == "全部收集"
-    assert set(result["rows"]) == {f"{material} × 2" for material in MATERIALS}
-
-
-@pytest.mark.parametrize("skip_boxes,skip_carts", [(True, False), (False, True), (True, True)])
-def test_switches_filter_every_variant_and_preserve_original_materials_on_save(
-    skip_boxes: bool, skip_carts: bool
-) -> None:
-    result = run_ui(f"""(async () => {{
-        toggle('material-skip-shulker-boxes', {str(skip_boxes).lower()});
-        toggle('material-skip-minecarts', {str(skip_carts).lower()});
-        const rows = preview();
-        const count = element('material-source-description').textContent;
-        await waitForAutosave();
-        return {{rows, count, saved: posts[0].steps[0].parameters}};
-    }})()""")
-    excluded = (BOXES if skip_boxes else set()) | (CARTS if skip_carts else set())
-    expected = set(MATERIALS) - excluded
+    assert result["rules"] == "默认过滤（自动跳过潜影盒）"
+    assert "17" in result["note"]
+    assert result["headerTags"] == ["H3", "BUTTON", "INPUT"]
+    expected = (CARTS | {"minecraft:stone", "minecraft:potion", "example:red_shulker_box"})
     assert set(result["rows"]) == {f"{material} × 2" for material in expected}
-    assert result["count"] == f"{len(expected)} 种材料"
-    assert result["saved"]["collectShulkerBoxes"] == str(not skip_boxes).lower()
-    assert result["saved"]["collectMinecarts"] == str(not skip_carts).lower()
+
+
+def test_minecart_switch_filters_variants_and_preserves_original_materials_on_save() -> None:
+    result = run_ui("""(async () => {
+        toggle('material-skip-minecarts', true);
+        const rows = preview();
+        await waitForAutosave();
+        return {rows, saved: posts[0].payload.steps[0].parameters, cleanup: posts[0].payload.cleanupPolicy};
+    })()""")
+    assert set(result["rows"]) == {
+        "minecraft:stone × 2",
+        "minecraft:potion × 2",
+        "example:red_shulker_box × 2",
+    }
+    assert result["saved"]["collectShulkerBoxes"] == "false"
+    assert result["saved"]["collectMinecarts"] == "false"
     assert result["saved"]["boxedDelivery"] == "true"
+    assert "storageExperiments" not in result["cleanup"]
     assert json.loads(result["saved"]["materials"]) == MATERIALS
-
-
-def test_saved_switches_restore_and_reenabling_restores_the_preview() -> None:
-    result = run_ui("""(() => {
-        const before = preview();
-        toggle('material-skip-shulker-boxes', false);
-        toggle('material-skip-minecarts', false);
-        return {before, after: preview(), rules:
-            element('material-unstackable-description').textContent};
-    })()""", {"collectShulkerBoxes": "false", "collectMinecarts": "false"})
-    assert set(result["before"]) == {"minecraft:stone × 2", "example:red_shulker_box × 2"}
-    assert set(result["after"]) == {f"{material} × 2" for material in MATERIALS}
-    assert result["rules"] == "全部收集"
 
 
 def test_disabling_all_requested_materials_shows_an_empty_preview_message() -> None:
     result = run_ui("""(() => {
-        toggle('material-skip-shulker-boxes', true);
         toggle('material-skip-minecarts', true);
-        return {rows: preview(), count: element('material-source-description').textContent};
+        return {rows: preview()};
     })()""", {"materials": json.dumps({"minecraft:shulker_box": 1, "minecraft:minecart": 2})})
-    assert result == {"rows": ["按当前设置无需收集材料"], "count": "0 种材料"}
+    assert result == {"rows": ["按当前设置无需收集材料"]}
 
 
 def test_boxed_submenu_folds_without_changing_the_selected_delivery_mode() -> None:
@@ -259,7 +264,7 @@ def test_boxed_submenu_folds_without_changing_the_selected_delivery_mode() -> No
         const folded = {hidden: element('material-boxed-options').hidden,
             enabled: element('material-boxed-delivery').checked};
         await waitForAutosave();
-        return {initial, expanded, pure, mixed, folded, saved: posts[0].steps[0].parameters};
+        return {initial, expanded, pure, mixed, folded, saved: posts[0].payload.steps[0].parameters};
     })()""")
     assert result["initial"] is True
     assert result["expanded"] == "true"
@@ -285,7 +290,7 @@ def test_boxed_switch_preserves_saved_mode_and_disables_both_choices_when_off(si
             mixedDisabled: element('material-mixed-boxes').disabled,
             pureDisabled: element('material-pure-boxes').disabled};
         await waitForAutosave();
-        return {restored, off, on, saved: posts[0].steps[0].parameters};
+        return {restored, off, on, saved: posts[0].payload.steps[0].parameters};
     })()""", {"singleMaterialBoxes": str(single).lower()})
     assert result["restored"] == {"mixed": not single, "pure": single}
     assert result["off"] == {
@@ -297,40 +302,58 @@ def test_boxed_switch_preserves_saved_mode_and_disables_both_choices_when_off(si
     assert result["saved"]["singleMaterialBoxes"] == str(single).lower()
 
 
-def test_all_exclusion_switches_use_the_same_direction_and_keep_water_options_exclusive() -> None:
-    materials = {"minecraft:water_bucket": 2, "minecraft:lava_bucket": 1,
-                 "minecraft:shulker_box": 3, "minecraft:minecart": 4}
+def test_water_options_stay_exclusive_and_source_accepts_regions_and_category_zones() -> None:
+    materials = {"minecraft:water_bucket": 2, "minecraft:lava_bucket": 1, "minecraft:minecart": 4}
     result = run_ui("""(async () => {
+        const options = element('material-source-zone').children.map(opt => [opt.value, opt.textContent]);
         toggle('material-ice-instead-of-water', true);
         toggle('material-skip-water', true);
-        toggle('material-skip-lava', true);
-        toggle('material-skip-shulker-boxes', true);
-        toggle('material-skip-minecarts', true);
-        const excluded = {rows: preview(), ice: element('material-ice-instead-of-water').checked,
-            summary: element('material-unstackable-description').textContent};
+        const skipped = {rows: preview(), ice: element('material-ice-instead-of-water').checked};
         toggle('material-ice-instead-of-water', true);
         const ice = {rows: preview(), skipWater: element('material-skip-water').checked};
-        await waitForAutosave();
-        return {excluded, ice, saved: posts[0].steps[0].parameters};
-    })()""", {"materials": json.dumps(materials)})
-    assert result["excluded"] == {
-        "rows": ["按当前设置无需收集材料"], "ice": False,
-        "summary": "不收集水桶 · 不收集岩浆桶 · 不收集潜影盒 · 不收集矿车",
-    }
-    assert result["ice"] == {"rows": ["minecraft:ice × 2"], "skipWater": False}
-    assert result["saved"]["iceInsteadOfWater"] == "true"
-    assert result["saved"]["skipWaterBuckets"] == "false"
-    assert result["saved"]["collectShulkerBoxes"] == "false"
-    assert result["saved"]["collectMinecarts"] == "false"
-
-
-def test_material_source_scope_saves_the_selected_classification_zone() -> None:
-    result = run_ui("""(async () => {
-        const source = element('material-source-zone');
-        source.value = 'category-zone:source';
+        element('material-source-zone').value = 'region:stock';
         element('material-task-form').emit('input');
         await waitForAutosave();
-        return posts.at(-1).steps[0].parameters;
+        return {options, skipped, ice, saved: posts.at(-1).payload.steps[0].parameters};
+    })()""", {"materials": json.dumps(materials)})
+    assert ["category-zone:source", "分类区 · 主分类区"] in result["options"]
+    assert ["region:stock", "区域 · 普通仓库"] in result["options"]
+    assert all(opt[1] != "全部可用库存" for opt in result["options"])
+    assert result["skipped"]["ice"] is False
+    assert result["ice"]["skipWater"] is False
+    assert "minecraft:ice × 2" in result["ice"]["rows"]
+    assert result["saved"]["sourceZoneRef"] == "region:stock"
+    assert result["saved"]["targetRef"] == "region:delivery"
+
+
+def test_card_switch_starts_and_cancels_runs_and_displays_latest_result() -> None:
+    result = run_ui("""(async () => {
+        const card = element('material-task-list').children[0];
+        const runSwitch = card.children[0].children[2];
+        const resultNode = card.children[1];
+        runSwitch.checked = true;
+        runSwitch.emit('change');
+        await new Promise(resolve => setImmediate(resolve));
+        document.dispatchEvent(new CustomEvent('stowling:refresh-task-status', {
+            detail: {pending: [{runId: 'r1', taskId: 'saved', state: 'RUNNING', message: '正在取货'}]}
+        }));
+        const runningText = resultNode.textContent;
+        runSwitch.checked = false;
+        runSwitch.emit('change');
+        await new Promise(resolve => setImmediate(resolve));
+        document.dispatchEvent(new CustomEvent('stowling:refresh-task-status', {detail: {pending: []}}));
+        document.dispatchEvent(new CustomEvent('stowling:task-runs-updated', {
+            detail: {runs: [{runId: 'r1', taskId: 'saved', state: 'SUCCEEDED', message: '已交付 64 件', updatedAt: '2026-12-09T02:00:00Z'}]}
+        }));
+        return {
+            calls: posts.map(p => [p.method, p.path]),
+            runningText,
+            doneText: resultNode.textContent
+        };
     })()""")
-    assert result["sourceZoneRef"] == "category-zone:source"
-    assert result["targetRef"] == "region:delivery"
+    assert result["calls"] == [
+        ["POST", "/v1/tasks/saved/runs"],
+        ["POST", "/v1/task-runs/r1/cancel"],
+    ]
+    assert result["runningText"] == "正在取货"
+    assert result["doneText"] == "已交付 64 件"

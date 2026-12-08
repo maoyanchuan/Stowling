@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -214,8 +215,19 @@ public final class MinecraftDroppedItemObserver
             inventorySlots = List.copyOf(occupied);
         }
         itemNames = Map.copyOf(names);
+        PlayerInventorySnapshot.Stack cursor = null;
+        ItemStack carried = player.containerMenu.getCarried();
+        if (includeIdentities && !carried.isEmpty()) {
+            ItemStack identity = carried;
+            if (carried.is(ItemTags.PICKAXES) && carried.isDamageableItem()) {
+                identity = carried.copyWithCount(1);
+                identity.setDamageValue(0);
+            }
+            cursor = new PlayerInventorySnapshot.Stack(
+                    MinecraftItemIdentity.persistentKey(identity, registries), carried.getCount());
+        }
         return Optional.of(new PlayerInventorySnapshot(counts, pickaxes, persistent,
-                includeIdentities ? inventorySlots : List.of()));
+                includeIdentities ? inventorySlots : List.of(), 1, Set.of(), Map.of(), cursor));
     }
 
     private boolean updateSlot(int index, String key, ItemStack stack, LocalPlayer player) {
@@ -228,8 +240,16 @@ public final class MinecraftDroppedItemObserver
         presentation[index] = new PlayerInventorySlot(index, key,
                 MinecraftItemIdentity.iconModel(stack),
                 stack.getCount(), stack.getMaxStackSize(), tooltip(stack, player),
-                remaining, maximum);
+                remaining, maximum, boxContents(stack));
         return true;
+    }
+
+    static Map<String, Integer> boxContents(ItemStack stack) {
+        if (!MinecraftItemIdentity.isBox(stack)) return null;
+        Map<String, Integer> items = new LinkedHashMap<>();
+        MinecraftItemIdentity.contents(stack).nonEmptyItemCopyStream().forEach(item ->
+                items.merge(MinecraftItemIdentity.key(item), item.getCount(), Math::addExact));
+        return items;
     }
 
     private static List<String> tooltip(ItemStack stack, LocalPlayer player) {

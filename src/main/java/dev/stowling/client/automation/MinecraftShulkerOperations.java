@@ -150,13 +150,9 @@ public final class MinecraftShulkerOperations {
         }
 
         boolean retireSkipped(ShulkerHandle handle, RecoveryFailureReason reason) {
-            if (handle == null) return false;
-            var registration = registrations.get(handle.handleId());
-            if (!(reason == RecoveryFailureReason.DROP_NOT_CONFIRMED && registration.box.dropLost
-                    || reason == RecoveryFailureReason.PICKUP_SLOT_UNUSABLE)) return false;
-            registrations.remove(handle.handleId());
-            pruneReceipts();
-            return true;
+            // Older callers ask whether this result closed the registration.
+            return handle != null && reason == RecoveryFailureReason.PICKUP_SLOT_UNUSABLE
+                    && !registrations.containsKey(handle.handleId());
         }
 
         public void transfer(UUID previous, UUID next) {
@@ -364,6 +360,8 @@ public final class MinecraftShulkerOperations {
     private final class Recovery extends Work<RecoverResult> {
         final RecoverRequest request;
         final ShulkerRecoveryBatch batch;
+        MovementRequest approach;
+        int approachTicks;
         MinecraftContainerSnapshot read;
         MinecraftShulkerAction action;
 
@@ -395,19 +393,39 @@ public final class MinecraftShulkerOperations {
             if (gate != null) {
                 interruptActions();
                 if (stopping) stop(r);
-                else result.complete(gate);
+                else if (gate.status() == RecoverStatus.NEED_RECOVERY_SPACE && !box.broken
+                        && request.excludeLockedSlots() && java.util.stream.IntStream.range(0, 9)
+                                .allMatch(MinecraftContainerInteractions::locked)) {
+                    fail(r, RecoveryFailureReason.HOTBAR_FULLY_LOCKED);
+                } else result.complete(gate);
                 return;
             }
             if (stopping && read == null && (!box.receipt.begun()
                     || box.localPickupKey == null && MinecraftShulkerAction.RecoveryInventory.read(minecraft).acquiredKey(box) == null)) {
-                if (action != null) action.halt();
+                interruptActions();
                 stop(r);
                 return;
             }
             if (action == null) {
                 if (!box.receipt.begun()) {
-                    if (read == null) read = containers.snapshot(context.navigation(), box.containerTarget(),
-                            r.constraints.avoidDroppedItems());
+                    if (read == null) {
+                        if (approach == null) {
+                            var area = box.verifiedStand != null ? box.verifiedStand : MinecraftShulkerAction.miningArea(box.position);
+                            approach = MovementRequest.toInteraction(context.navigation(), List.of(box.position), area,
+                                    r.constraints.avoidDroppedItems(), false,
+                                    r.constraints.requireSameLevelRecoveryStand() || r.constraints.standBeforePlace(), false);
+                            approachTicks = 0;
+                        }
+                        var arrival = approach.tick();
+                        if (arrival == NavigationStatus.NAVIGATING && ++approachTicks < 600) return;
+                        approach.cancel();
+                        approach = null;
+                        if (arrival != NavigationStatus.ARRIVED) {
+                            fail(r, RecoveryFailureReason.BLOCK_STATE_UNCONFIRMED);
+                            return;
+                        }
+                        read = containers.snapshot(box.containerTarget(), r.constraints.avoidDroppedItems());
+                    }
                     var snapshot = read.tick(stopping);
                     if (snapshot.status() == MinecraftContainerSnapshot.Status.WAITING) return;
                     read = null;
@@ -435,13 +453,18 @@ public final class MinecraftShulkerOperations {
                 if (stopping || batch.complete()) {
                     finish(stopping ? RecoverStatus.STOPPED : RecoverStatus.ALL_RECOVERED, null, null);
                 }
+            } else if (action.unusablePickup) {
+                control.registrations.remove(r.id);
+                control.pruneReceipts();
+                fail(r, RecoveryFailureReason.PICKUP_SLOT_UNUSABLE);
             } else if (stopping) stop(r);
+            else if (action.miningFailure != null) fail(r, action.miningFailure);
             else if (action.needsSpace) finish(RecoverStatus.NEED_RECOVERY_SPACE, null, null);
-            else fail(r, action.unusablePickup ? RecoveryFailureReason.PICKUP_SLOT_UNUSABLE :
-                    box.broken ? RecoveryFailureReason.DROP_NOT_CONFIRMED : RecoveryFailureReason.BLOCK_STATE_UNCONFIRMED);
+            else fail(r, box.broken ? RecoveryFailureReason.DROP_NOT_CONFIRMED : RecoveryFailureReason.BLOCK_STATE_UNCONFIRMED);
         }
 
         private void interruptActions() {
+            if (approach != null) approach.cancel();
             if (read != null) read.cancel();
             if (action != null) action.halt();
         }

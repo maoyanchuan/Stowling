@@ -1125,3 +1125,29 @@ def test_retired_shulker_site_recovery_check_field_is_omitted_from_model_and_pay
     })()""".replace("KIND", json.dumps(kind)))
     assert result == {"fresh": False, "loaded": False, "saved": False}
 
+
+def test_pickup_forces_cache_packing_disabled_in_draft_and_payload() -> None:
+    result = _run("""(() => {
+        const model = window.StowlingAutoClassifyTaskModel;
+        const loaded = model.draftFromTask({
+            kind: "PICKUP",
+            cacheLocationRef: "region:cache",
+            detection: {coordinateRef: "coordinate:point"},
+            collectionEnabled: true,
+            classificationEnabled: false,
+            collectionPriority: "NORMAL",
+            classificationAreas: [],
+            cachePolicy: {enabled: true, mode: "PACK_FIRST", thresholdPercent: 65},
+        });
+        const saved = model.payload(
+            {...loaded, cachePolicy: {enabled: true, mode: "PACK_FIRST", thresholdPercent: 65}},
+            {coordinates: [{id: "point"}], regions: [{id: "cache"}]},
+        );
+        return {
+            loadedEnabled: loaded.cachePolicy.enabled,
+            savedEnabled: saved.cachePolicy.enabled,
+        };
+    })()""")
+    assert result == {"loadedEnabled": False, "savedEnabled": False}
+
+

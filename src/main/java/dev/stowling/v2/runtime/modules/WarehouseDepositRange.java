@@ -1,6 +1,7 @@
 package dev.stowling.v2.runtime.modules;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.ContainerTransferResult;
 import dev.stowling.automation.ContainerTransferState;
 import java.util.LinkedHashMap;
@@ -10,11 +11,8 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 
 /** Deposits one exact request in the supplied order. Each visit receives only confirmed outstanding stock. */
-public final class WarehouseDepositRange<V extends WarehouseDepositRange.Visit> implements TaskModuleExecutor {
-    public interface Visit extends TaskModuleExecutor {
-        ContainerTarget target();
-        Map<String, Integer> transferred();
-    }
+public final class WarehouseDepositRange<V extends ContainerTransferVisit> implements TaskModuleExecutor {
+    public interface Visit extends ContainerTransferVisit {}
 
     private final Map<String, Integer> confirmed = new LinkedHashMap<>();
     private final List<ContainerTarget> targets;
@@ -24,6 +22,8 @@ public final class WarehouseDepositRange<V extends WarehouseDepositRange.Visit> 
     private final Map<ContainerTarget, ContainerTransferResult> details = new LinkedHashMap<>();
     private Map<String, Integer> remaining;
     private int next;
+    private final NavigationPort navigation;
+    private TaskModuleExecutor visit;
     private V active;
     private boolean stopping;
     private TaskModuleResult terminal;
@@ -31,6 +31,14 @@ public final class WarehouseDepositRange<V extends WarehouseDepositRange.Visit> 
     public WarehouseDepositRange(List<ContainerTarget> targets, Map<String, Integer> requested,
             boolean skipFailed, BiFunction<ContainerTarget, Map<String, Integer>, V> open,
             BiConsumer<V, TaskModuleResult> observe) {
+        this(null, targets, requested, skipFailed, open, observe);
+    }
+
+    public WarehouseDepositRange(NavigationPort navigation, List<ContainerTarget> targets,
+            Map<String, Integer> requested, boolean skipFailed,
+            BiFunction<ContainerTarget, Map<String, Integer>, V> open,
+            BiConsumer<V, TaskModuleResult> observe) {
+        this.navigation = navigation;
         this.targets = ContainerTarget.distinct(targets);
         this.remaining = Map.copyOf(requested);
         this.open = open;
@@ -52,8 +60,9 @@ public final class WarehouseDepositRange<V extends WarehouseDepositRange.Visit> 
                 return terminal;
             }
             active = open.apply(targets.get(next++), remaining);
+            visit = navigation == null ? active : new WarehouseVisit(navigation, active.target(), () -> active);
         }
-        var result = active.tick();
+        var result = visit.tick();
         if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) return result;
         observe.accept(active, result);
         var left = new LinkedHashMap<>(remaining);
@@ -89,7 +98,7 @@ public final class WarehouseDepositRange<V extends WarehouseDepositRange.Visit> 
     @Override
     public void requestStop() {
         stopping = true;
-        if (active != null) active.requestStop();
+        if (active != null) visit.requestStop();
     }
 
     @Override
@@ -100,6 +109,6 @@ public final class WarehouseDepositRange<V extends WarehouseDepositRange.Visit> 
     @Override
     public void cancel() {
         stopping = true;
-        if (active != null) active.cancel();
+        if (active != null) visit.cancel();
     }
 }

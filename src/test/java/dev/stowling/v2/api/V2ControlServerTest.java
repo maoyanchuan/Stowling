@@ -660,8 +660,8 @@ class V2ControlServerTest {
         var overflow = new RegionDefinition(UUID.randomUUID(), "Overflow", 110, 64, 0, 111, 64, 0);
         store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                 List.of(), List.of(), List.of(source, overflow), List.of()));
-        var service = new V2ControlServiceImpl(store,
-                new TaskRunManager(new FailedNavigation()), List::of);
+        var runs = new TaskRunManager(new FailedNavigation());
+        var service = new V2ControlServiceImpl(store, runs, List::of);
         try (var fixture = new Fixture(service)) {
             var payload = JsonParser.parseString(categoryZone("Equipment")).getAsJsonObject();
             var options = new JsonObject();
@@ -678,6 +678,7 @@ class V2ControlServerTest {
                     .getAsJsonObject().get("ruleId").getAsString());
             var task = new JsonObject();
             task.addProperty("name", "Equipment sorting");
+            task.addProperty("sourceBoxPreprocessingEnabled", true);
             task.addProperty("kind", "CLASSIFICATION");
             task.addProperty("cacheLocationRef", "region:" + source.id());
             task.addProperty("collectionPriority", "NORMAL");
@@ -687,6 +688,7 @@ class V2ControlServerTest {
             var saved = fixture.send("/v1/auto-classify-tasks", "POST", task.toString());
             assertEquals(201, saved.statusCode());
             var item = object(saved).getAsJsonObject("item");
+            assertTrue(item.get("sourceBoxPreprocessingEnabled").getAsBoolean());
             assertFalse(item.has("unstackableZoneRoutingEnabled"));
             assertFalse(item.has("foodPauseResumeEnabled"));
             assertFalse(item.has("continuousContainerAccessEnabled"));
@@ -707,6 +709,7 @@ class V2ControlServerTest {
             String taskPath = "/v1/auto-classify-tasks/" + item.get("id").getAsString();
             var updated = fixture.send(taskPath, "PUT", patch.toString());
             assertEquals(200, updated.statusCode());
+            assertTrue(object(updated).getAsJsonObject("item").get("sourceBoxPreprocessingEnabled").getAsBoolean());
             assertFalse(object(updated).getAsJsonObject("item").has("shulkerSiteRecoveryCheckEnabled"));
             assertFalse(object(updated).getAsJsonObject("item").has("classificationOnDemandHandEnabled"));
             assertFalse(object(updated).getAsJsonObject("item").has("protectOnlyNamedLooseItems"));
@@ -731,9 +734,24 @@ class V2ControlServerTest {
                     task.remove(field);
                 }
             }
-            assertTrue(new ConfigStore(file).read().config().tasks().stream()
-                    .flatMap(definition -> definition.steps().stream()).anyMatch(step ->
-                            "ROUTE_UNSTACKABLE_ZONE_REMAINDERS".equals(step.moduleId())));
+            var revision = new JsonObject();
+            revision.add("revision", object(updated).get("revision"));
+            for (boolean stopByRun : List.of(false, true)) {
+                assertEquals(200, fixture.send(taskPath + "/start", "POST", revision.toString()).statusCode());
+                var active = runs.status().orElseThrow();
+                assertEquals(item.get("id").getAsString(), active.taskId().toString());
+                var stopped = stopByRun
+                        ? fixture.send("/v1/task-runs/" + active.runId() + "/cancel", "POST", null)
+                        : fixture.send(taskPath + "/stop", "POST", revision.toString());
+                assertEquals(200, stopped.statusCode());
+                runs.tick();
+                assertEquals(dev.stowling.v2.runtime.TaskRunState.CANCELLED, runs.runs().stream()
+                        .filter(run -> run.runId().equals(active.runId())).findFirst().orElseThrow().state());
+            }
+            var reopened = new ConfigStore(file).read().config();
+            assertTrue(reopened.autoClassifyTasks().getFirst().sourceBoxPreprocessingEnabled());
+            assertEquals(List.of("CLASSIFY_ITEMS"),
+                    reopened.tasks().getFirst().steps().stream().map(step -> step.moduleId()).toList());
         }
     }
 
@@ -749,7 +767,6 @@ class V2ControlServerTest {
             payload.addProperty("priority", "NORMAL");
             payload.addProperty("autoRefill", false);
             payload.addProperty("refillCount", 23);
-            payload.addProperty("preferInventory", false);
             var created = fixture.send("/v1/auto-eat-tasks", "POST", payload.toString());
             assertEquals(201, created.statusCode());
             response = object(created);
@@ -760,8 +777,14 @@ class V2ControlServerTest {
             assertEquals("NORMAL", settings.get("priority").getAsString());
             assertEquals(23, settings.get("refillCount").getAsInt());
             assertFalse(settings.get("autoRefill").getAsBoolean());
-            assertFalse(settings.get("preferInventory").getAsBoolean());
+            assertFalse(settings.has("preferInventory"));
+            assertFalse(settings.has("storageExperiments"));
             payload.add("revision", response.get("revision"));
+            for (String field : List.of("intervalSeconds", "foodLevelThreshold", "refillCount")) {
+                var invalid = payload.deepCopy();
+                invalid.addProperty(field, 1.5);
+                assertEquals(400, fixture.send("/v1/auto-eat-tasks", "POST", invalid.toString()).statusCode());
+            }
             for (int count : List.of(0, 2305)) {
                 payload.addProperty("refillCount", count);
                 assertEquals(400, fixture.send("/v1/auto-eat-tasks", "POST",
@@ -771,6 +794,8 @@ class V2ControlServerTest {
             payload.addProperty("autoRefill", true);
             assertEquals(400, fixture.send("/v1/auto-eat-tasks", "POST",
                     payload.toString()).statusCode());
+            payload.addProperty("coordinateId", UUID.randomUUID().toString());
+            assertEquals(400, fixture.send("/v1/auto-eat-tasks", "POST", payload.toString()).statusCode());
             payload.addProperty("autoRefill", false);
             payload.addProperty("priority", "INVALID");
             assertEquals(400, fixture.send("/v1/auto-eat-tasks", "POST",
@@ -1056,7 +1081,7 @@ class V2ControlServerTest {
         String body = new Gson().toJson(Map.of(
                 "name", "Glass delivery",
                 "steps", List.of(Map.of("moduleId", "COLLECT_SCHEMATIC_MATERIALS",
-                        "parameters", Map.of("targetRef", target, "materials", requirements,
+                        "parameters", Map.of("targetRef", target, "sourceZoneRef", target, "materials", requirements,
                                 "boxedDelivery", "true", "singleMaterialBoxes", "true",
                                 "iceInsteadOfWater", "true",
                                 "skipWaterBuckets", "false", "skipLava", "false",
@@ -1066,6 +1091,7 @@ class V2ControlServerTest {
             var response = fixture.send("/v1/tasks", "POST", body);
             assertEquals(201, response.statusCode());
             var task = store.read().config().tasks().getFirst();
+            assertEquals(target, task.steps().getFirst().parameters().get("sourceZoneRef"));
             assertEquals(requirements, task.steps().getFirst().parameters().get("materials"));
             assertEquals("true", task.steps().getFirst().parameters().get("boxedDelivery"));
             assertEquals("true", task.steps().getFirst().parameters().get("singleMaterialBoxes"));
@@ -1079,6 +1105,9 @@ class V2ControlServerTest {
                             .loadOrReset().config().tasks().getFirst().steps().getFirst()
                             .parameters());
             assertEquals(target, task.cleanupPolicy().destinationRef());
+            assertEquals(400, fixture.send("/v1/tasks", "POST", body.replace(
+                    "\"sourceZoneRef\":\"" + target + "\"",
+                    "\"sourceZoneRef\":\"region:" + UUID.randomUUID() + "\"")).statusCode());
             assertEquals(400, fixture.send("/v1/tasks", "POST",
                     body.replace("Glass delivery", "Invalid delivery").replace(":65", ":-65")).statusCode());
             assertEquals(400, fixture.send("/v1/tasks", "POST", body

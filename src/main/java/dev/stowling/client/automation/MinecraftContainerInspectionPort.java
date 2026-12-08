@@ -3,7 +3,6 @@ package dev.stowling.client.automation;
 import dev.stowling.automation.ContainerInspectionPort;
 import dev.stowling.automation.ContainerInspectionResult;
 import dev.stowling.automation.ContainerTarget;
-import dev.stowling.automation.NavigationPort;
 import dev.stowling.client.interaction.ClientActionScheduler;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
@@ -13,44 +12,28 @@ import net.minecraft.client.Minecraft;
 final class MinecraftContainerInspectionPort implements ContainerInspectionPort {
     private final Minecraft minecraft;
     private final ClientActionScheduler scheduler;
-    private final NavigationPort navigation;
-    private final boolean reusePosition;
     private MinecraftContainerVisit active;
 
-    public MinecraftContainerInspectionPort(Minecraft minecraft, ClientActionScheduler scheduler,
-            NavigationPort navigation) {
-        this(minecraft, scheduler, navigation, false);
-    }
-
-    private MinecraftContainerInspectionPort(Minecraft minecraft, ClientActionScheduler scheduler,
-            NavigationPort navigation, boolean reusePosition) {
+    public MinecraftContainerInspectionPort(Minecraft minecraft, ClientActionScheduler scheduler) {
         this.minecraft = Objects.requireNonNull(minecraft, "minecraft");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
-        this.navigation = Objects.requireNonNull(navigation, "navigation");
-        this.reusePosition = reusePosition;
     }
 
     @Override
     public ContainerInspectionPort openReadSession() {
-        return new MinecraftContainerInspectionPort(minecraft, scheduler, navigation, true);
+        return new MinecraftContainerInspectionPort(minecraft, scheduler);
     }
 
     @Override
     public ContainerInspectionResult startInspection(ContainerTarget target) {
-        return startInspection(target, false);
-    }
-
-    @Override
-    public ContainerInspectionResult startInspection(ContainerTarget target,
-            boolean tightApproach) {
         if (!scheduler.isClientThread()) {
             return ContainerInspectionResult.failed("容器检查必须在客户端线程执行");
         }
         if (active != null) {
             return ContainerInspectionResult.failed("已有容器检查正在进行");
         }
-        active = new MinecraftContainerVisit(minecraft, navigation, target, reusePosition, tightApproach);
-        return ContainerInspectionResult.pending("准备前往容器");
+        active = new MinecraftContainerVisit(minecraft, target);
+        return ContainerInspectionResult.pending("准备打开容器");
     }
 
     @Override
@@ -84,7 +67,7 @@ final class MinecraftContainerInspectionPort implements ContainerInspectionPort 
 
     @Override
     public boolean cancelApproach() {
-        if (active.requestedOpen()) return false;
+        if (active == null || active.requestedOpen()) return false;
         cancelInspection();
         return true;
     }
@@ -96,7 +79,6 @@ final class MinecraftContainerInspectionPort implements ContainerInspectionPort 
             return;
         }
         if (active != null) {
-            active.cancelNavigation();
             active.closeMenu();
             active = null;
         }

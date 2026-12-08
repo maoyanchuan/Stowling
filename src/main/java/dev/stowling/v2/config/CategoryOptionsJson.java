@@ -27,6 +27,12 @@ public final class CategoryOptionsJson {
             primitive(options.get(key), "string");
         }
         integer(options.get("bulkStacks"));
+        if (present(options.get("bulkStacks"))) {
+            int stacks = options.get("bulkStacks").getAsInt();
+            if (stacks < 0 || stacks > 54) {
+                throw new V2ValidationException("散货占比请填写 0 到 54 之间的整数组数");
+            }
+        }
         integer(options.get("perItemLooseStacks"));
         JsonElement positions = options.get("ignoredMarkerPositions");
         if (present(positions)) {

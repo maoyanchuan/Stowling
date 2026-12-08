@@ -44,7 +44,7 @@
         tooltipSlot = entry?.slot ? entry : null;
         tooltip.hidden = !tooltipSlot;
         if (!tooltipSlot) return;
-        const lines = Model.slotDetails(entry.slot, snapshot.lockedSlots.includes(entry.index));
+        const lines = Model.slotDetails(entry.slot, snapshot.lockSources[entry.index] || []);
         const title = S.element("strong", "backpack-tooltip-title", entry.item?.name || "空栏位");
         tooltip.replaceChildren(title,
             ...lines.map(line => S.element("div", "", line)));
@@ -123,7 +123,7 @@
     /** @param {object} entry @param {?object} slot @param {?object} item @returns {void} */
     function updateSlot(entry, slot, item) {
         const locked = snapshot.lockedSlots.includes(entry.index);
-        const signature = JSON.stringify([slot, item, locked]);
+        const signature = JSON.stringify([slot, item, locked, snapshot.lockSources[entry.index]]);
         if (signature !== entry.signature) {
             entry.signature = signature;
             entry.slot = slot;
@@ -144,17 +144,18 @@
     /** @returns {void} */
     function refreshState() {
         const canEdit = typeof S.canEditPage === "function" ? S.canEditPage("backpack") : true;
-        const disabled = !canEdit || saving || !snapshot?.available || snapshot.busy || selectedIndex < 0;
+        const disabled = !canEdit || saving || !snapshot?.available || snapshot.busy
+            || !selected?.slot?.count;
         lock.disabled = disabled || snapshot?.lockedSlots.includes(selectedIndex);
         unlock.disabled = disabled || !snapshot?.lockedSlots.includes(selectedIndex);
         if (!canEdit) {
             status.textContent = !snapshot?.available ? "等待游戏中的完整背包数据"
-                : `仅查看权限 · 已锁定 ${snapshot.lockedSlots.length} 格（含空格）`;
+                : `仅查看权限 · 已锁定 ${snapshot.lockedSlots.length} 组`;
             return;
         }
         status.textContent = !snapshot?.available ? "等待游戏中的完整背包数据"
             : snapshot.busy ? "任务正在运行，可查看栏位；安全停止后可修改锁定"
-                : `空闲 · 已锁定 ${snapshot.lockedSlots.length} 格（含空格）`;
+                : `空闲 · 已锁定 ${snapshot.lockedSlots.length} 组`;
     }
 
     /** @param {number} index @returns {void} */
@@ -170,7 +171,7 @@
             `此格 ${selected.slot?.count || 0} 件 · `
                 + (snapshot.lockedSlots.includes(index) ? "已锁定" : "未锁定");
         document.querySelector("#backpack-preview").textContent =
-            "锁定跟随格子位置，物品移走后锁仍保留；锁定格内物品可以正常使用。";
+            (snapshot.lockSources[index] || []).join("、");
         for (const entry of slots.values()) {
             entry.button.setAttribute("aria-pressed", String(entry.index === index));
         }
@@ -219,7 +220,7 @@
             snapshot = await S.request("/v1/player-inventory", {method: "PUT",
                 headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
             render();
-            message.textContent = locked ? "此栏位已锁定。" : "此栏位已解锁。";
+            message.textContent = locked ? "这组物品已锁定。" : "这组物品已解锁。";
         } catch (error) {
             message.textContent = error.message;
         } finally {

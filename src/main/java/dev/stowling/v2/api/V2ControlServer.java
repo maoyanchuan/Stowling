@@ -1091,20 +1091,18 @@ public final class V2ControlServer implements AutoCloseable {
         Set<String> required = Set.of("revision", "foodItemId", "foodLevelThreshold",
                 "intervalSeconds");
         requireFieldsAny(json, Set.of("revision", "name", "foodItemId", "coordinateId",
-                "foodLevelThreshold", "intervalSeconds", "enabled", "priority", "autoRefill",
-                "refillCount", "preferInventory", "storageExperiments"), required);
+                "foodLevelThreshold", "intervalSeconds", "priority", "autoRefill",
+                "refillCount"), required);
         UUID coordinate = optionalUuid(json, "coordinateId");
         Boolean autoRefill = optionalBooleanValue(json, "autoRefill");
         Integer refillCount = optionalInteger(json, "refillCount");
-        Boolean preferInventory = optionalBooleanValue(json, "preferInventory");
         return new AutoEatTask.Settings(optionalString(json, "name"), string(json, "foodItemId"),
                 coordinate, integer(json, "foodLevelThreshold"),
-                integer(json, "intervalSeconds"), optionalBoolean(json, "enabled"),
+                integer(json, "intervalSeconds"), false,
                 optionalPriority(json, "priority"), autoRefill == null ? coordinate != null
                         : autoRefill,
                 refillCount == null
-                        ? dev.stowling.v2.model.AutoEatOptions.DEFAULT_REFILL_COUNT : refillCount,
-                preferInventory == null || preferInventory, storageExperiments(json));
+                        ? dev.stowling.v2.model.AutoEatOptions.DEFAULT_REFILL_COUNT : refillCount);
     }
 
     private static AutoClassifyTaskRequest autoClassifyRequest(
@@ -1131,7 +1129,9 @@ public final class V2ControlServer implements AutoCloseable {
                 remainderPolicy(json),
                 optionalBooleanValue(json, "robotWarehouseMixedBoxes"),
                 json.has("packingRecoveryStandBeforePlaceEnabled")
-                        ? requiredBoolean(json, "packingRecoveryStandBeforePlaceEnabled") : null
+                        ? requiredBoolean(json, "packingRecoveryStandBeforePlaceEnabled") : null,
+                json.has("sourceBoxPreprocessingEnabled")
+                        ? requiredBoolean(json, "sourceBoxPreprocessingEnabled") : null
         );
     }
 
@@ -1160,7 +1160,9 @@ public final class V2ControlServer implements AutoCloseable {
                 remainderPolicy(json),
                 optionalBooleanValue(json, "robotWarehouseMixedBoxes"),
                 json.has("packingRecoveryStandBeforePlaceEnabled")
-                        ? requiredBoolean(json, "packingRecoveryStandBeforePlaceEnabled") : null
+                        ? requiredBoolean(json, "packingRecoveryStandBeforePlaceEnabled") : null,
+                json.has("sourceBoxPreprocessingEnabled")
+                        ? requiredBoolean(json, "sourceBoxPreprocessingEnabled") : null
         );
     }
 
@@ -1247,7 +1249,7 @@ public final class V2ControlServer implements AutoCloseable {
                 "cachePolicy",
                 "remainderPolicy",
                 "robotWarehouseMixedBoxes",
-                "packingRecoveryStandBeforePlaceEnabled",
+                "packingRecoveryStandBeforePlaceEnabled", "sourceBoxPreprocessingEnabled",
                 "kind",
                 "followUpTaskRef",
                 "followUpDelaySeconds",

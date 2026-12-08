@@ -62,8 +62,8 @@ def test_preparation_reserves_a_spare_independently_of_full_box_packing() -> Non
     assert "StoragePackingPlanner.shouldBringBox(" not in prepare
     select = (ROOT / "src/main/java/dev/stowling/v2/runtime/modules/"
               "SelectStorageTargetModule.java").read_text(encoding="utf-8")
-    assert "if (context.workspace().isClassificationStorage(target)) {" in select
-    assert "if (allowCacheFallback) {" not in select
+    assert "prepareDeposit(" not in select
+    assert "new PrepareBox(context, target, incoming)" in source.split("private final class Packing", 1)[1]
 
 
 def test_cache_packing_and_donor_selection_reuse_confirmed_contents() -> None:
@@ -112,7 +112,7 @@ def test_cache_packing_skips_empty_requests_and_reuses_source_stack_sizes() -> N
         "private void gatherOtherCategories(", 1
     )[0]
     assert fitting.index("if (wanted.isEmpty()) return Map.of();") < fitting.index(
-        "minecraft.player.getInventory()"
+        "usableStacks()"
     )
     assert "wanted, snapshot.stackSizes()" in fitting
     assert "snapshots()" not in fitting

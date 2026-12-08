@@ -1,0 +1,335 @@
+package dev.stowling.client.automation;
+
+import static dev.stowling.client.automation.MaterialCollectionWorld.DELIVERY;
+import static dev.stowling.client.automation.MaterialCollectionWorld.OUTSIDE;
+import static dev.stowling.client.automation.MaterialCollectionWorld.SAMPLE;
+import static dev.stowling.client.automation.MaterialCollectionWorld.SITE;
+import static dev.stowling.client.automation.MaterialCollectionWorld.SOURCE;
+import static dev.stowling.client.automation.MaterialCollectionWorld.SUPPLY;
+import static dev.stowling.client.automation.MaterialCollectionWorld.counts;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.stowling.domain.BlockPosition;
+import dev.stowling.client.automation.MaterialCollectionWorld.Fault;
+import dev.stowling.client.automation.MaterialCollectionWorld.Visit;
+import dev.stowling.v2.category.ContainerContentsCategoryRule;
+import dev.stowling.v2.config.ConfigStore;
+import dev.stowling.v2.control.V2ControlServiceImpl;
+import dev.stowling.v2.model.AppConfig;
+import dev.stowling.v2.model.AreaBounds;
+import dev.stowling.v2.model.CategoryBindingDefinition;
+import dev.stowling.v2.model.CategoryZoneDefinition;
+import dev.stowling.v2.model.CoordinatePoint;
+import dev.stowling.v2.model.MaterialRequirements;
+import dev.stowling.v2.model.RegionDefinition;
+import dev.stowling.v2.model.TaskCleanupPolicy;
+import dev.stowling.v2.model.TaskDefinition;
+import dev.stowling.v2.model.TaskInterruptionMode;
+import dev.stowling.v2.model.TaskPriority;
+import dev.stowling.v2.model.TaskResumeMode;
+import dev.stowling.v2.model.TaskStep;
+import dev.stowling.v2.runtime.TaskRunManager;
+import dev.stowling.v2.runtime.TaskRunSnapshot;
+import dev.stowling.v2.runtime.TaskRunState;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.item.component.ItemContainerContents;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+@ExtendWith(MaterialCollectionWorld.GameFixture.class)
+class MaterialCollectionAcceptanceTest {
+    private static final String GLASS = "minecraft:glass";
+    private static final RegionDefinition AREA = new RegionDefinition(UUID.randomUUID(), "取料区", 2, 64, 0, 3, 64, 0);
+    private static final String REGION = "region:" + AREA.id();
+    // The sample is also inside the storage bounds, so merely scanning the bounds cannot pass.
+    private static final CategoryZoneDefinition ZONE = new CategoryZoneDefinition(UUID.randomUUID(), "分类区",
+            List.of(new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(1, 64, 0, 1, 64, 0),
+                    new AreaBounds(1, 64, 0, 2, 64, 0), ContainerContentsCategoryRule.ID)));
+    private static final CoordinatePoint TARGET = point("交付箱", DELIVERY), BOXES = point("空盒供应", SUPPLY);
+    private final MaterialCollectionWorld world = new MaterialCollectionWorld();
+    private final UUID taskId = UUID.randomUUID();
+    @TempDir Path directory;
+    private TaskRunManager manager;
+    private V2ControlServiceImpl service;
+
+    @BeforeAll static void initializeItems() { MinecraftTestBootstrap.initialize(); }
+
+    @BeforeEach void setUp() {
+        world.chest(DELIVERY);
+        world.chest(SOURCE);
+        world.chest(SUPPLY);
+        manager = world.manager(directory);
+    }
+
+    private static CoordinatePoint point(String name, BlockPosition p) {
+        return new CoordinatePoint(UUID.randomUUID(), name, p.x(), p.y(), p.z());
+    }
+
+    private void save(String materials, String source, Map<String, String> options) {
+        var params = new LinkedHashMap<>(options);
+        params.put("materials", materials);
+        params.put("targetRef", "coordinate:" + TARGET.id());
+        if (source != null) params.put("sourceZoneRef", source);
+        var step = TaskStep.action(UUID.randomUUID(), MaterialRequirements.MODULE, params);
+        var policy = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of("coordinate:" + BOXES.id()), null);
+        var task = new TaskDefinition(taskId, "自动收集材料", TaskPriority.NORMAL, false,
+                List.of(step), TaskInterruptionMode.NONE, null, false, false, null, policy);
+        var store = new ConfigStore(directory.resolve("tasks.json"));
+        var initial = store.loadOrReset();
+        store.save(initial.revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                List.of(TARGET, BOXES), List.of(task), List.of(AREA), List.of(ZONE)));
+        service = new V2ControlServiceImpl(store, manager, List::of);
+    }
+
+    private void glassTask(int wanted, boolean boxed) {
+        save("{\"minecraft:glass\":" + wanted + "}", REGION, Map.of("boxedDelivery", Boolean.toString(boxed)));
+    }
+
+    private TaskRunSnapshot finish(UUID runId, TaskRunState expected) {
+        for (int i = 0; i < 200; i++) {
+            manager.tick();
+            var run = manager.runs().stream().filter(r -> r.runId().equals(runId)).findFirst().orElseThrow();
+            switch (run.state()) {
+                case QUEUED, RUNNING, WAITING, INTERRUPTING -> { }
+                default -> {
+                    assertEquals(expected, run.state(), run::message);
+                    return run;
+                }
+            }
+        }
+        throw new AssertionError("未收到终态：" + manager.runs());
+    }
+
+    private TaskRunSnapshot run(TaskRunState expected) {
+        return finish(service.runTask(taskId).runId(), expected);
+    }
+
+    private static void reports(TaskRunSnapshot run, String... fragments) {
+        for (var fragment : fragments) assertTrue(run.message().contains(fragment), run::message);
+    }
+
+    private static ItemStack glass(int count) { return new ItemStack(Items.GLASS, count); }
+
+    private static ItemStack named(ItemStack stack, String name) {
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal(name));
+        return stack;
+    }
+
+    private Map<String, Integer> stock(BlockPosition at) { return counts(world.containers.get(at)); }
+
+    private List<Map<String, Integer>> offers(BlockPosition at, boolean withdrawal) {
+        return world.visits.stream().filter(v -> v.at().equals(at) && v.withdrawal() == withdrawal)
+                .map(Visit::offered).toList();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deliversOnlyEightFromTheSelectedRegionOrStorageArea(boolean category) {
+        var excluded = category ? SAMPLE : OUTSIDE;
+        world.chest(excluded, glass(64));
+        world.chest(SOURCE, glass(8));
+        save("{\"minecraft:glass\":10}", category ? "category-zone:" + ZONE.id() : REGION, Map.of());
+        var result = run(TaskRunState.FAILED);
+        reports(result, "已交 {minecraft:glass=8}", "未交 {minecraft:glass=2}");
+        assertEquals(Map.of(GLASS, 8), stock(DELIVERY));
+        assertEquals(Map.of(), stock(SOURCE));
+        assertEquals(Map.of(GLASS, 64), stock(excluded));
+        assertTrue(offers(excluded, true).isEmpty());
+    }
+
+    @Test void oldWaterRequestDeliversHealingPotionAndCreditsItOnRerun() {
+        var healing = PotionContents.createItemStack(Items.POTION, Potions.HEALING);
+        world.chest(SOURCE, healing);
+        save("{\"minecraft:potion[water]\":1}", REGION, Map.of());
+        var first = run(TaskRunState.SUCCEEDED);
+        assertEquals(Map.of(MinecraftItemIdentity.key(healing), 1), stock(DELIVERY));
+        var delivered = world.containers.get(DELIVERY).getItem(0);
+        assertEquals(healing.get(DataComponents.POTION_CONTENTS), delivered.get(DataComponents.POTION_CONTENTS));
+        assertEquals(Map.of(), stock(SOURCE));
+        reports(first, "已交 {minecraft:potion=1}");
+        assertAlreadyDelivered(first, "minecraft:potion=1");
+    }
+
+    private void assertAlreadyDelivered(TaskRunSnapshot first, String existing) {
+        var visits = List.copyOf(world.visits);
+        int reads = world.reads.size();
+        var second = run(TaskRunState.SUCCEEDED);
+        assertNotEquals(first.runId(), second.runId());
+        assertEquals(List.of(DELIVERY), world.reads.subList(reads, world.reads.size()));
+        assertEquals(visits, world.visits, "第二次盘点后应直接完成");
+        reports(second, "盘点已有 {" + existing + "}", "本次已取 {}，已交 {}，未交 {}");
+    }
+
+    @Test void skipsNamedGlassButDeliversBothExactPickaxes() {
+        var sample = named(glass(4), "样品");
+        var pick = new ItemStack(Items.DIAMOND_PICKAXE);
+        var namedPick = named(pick.copy(), "矿工");
+        world.chest(SOURCE, sample, glass(2), namedPick, pick);
+        save("{\"minecraft:glass\":3,\"minecraft:diamond_pickaxe\":2}", REGION, Map.of());
+        reports(run(TaskRunState.FAILED), "未交 {minecraft:glass=1}");
+        assertEquals(Map.of(MinecraftItemIdentity.key(sample), 4), stock(SOURCE));
+        assertEquals(Map.of(GLASS, 2, "minecraft:diamond_pickaxe", 1, MinecraftItemIdentity.key(namedPick), 1),
+                stock(DELIVERY));
+    }
+
+    @Test void oldCollectShulkersSettingStillFinishesWithoutStocktakeOrPickup() {
+        world.chest(SOURCE, new ItemStack(Items.SHULKER_BOX));
+        save("{\"minecraft:shulker_box\":1,\"minecraft:blue_shulker_box\":3}", null,
+                Map.of("collectShulkerBoxes", "true"));
+        reports(run(TaskRunState.SUCCEEDED), "无需收集", "未交 {}");
+        assertTrue(world.reads.isEmpty() && world.visits.isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void packsGlassUsingOnlyANamedOrDyedEmptyBox(boolean dyed) {
+        var empty = dyed ? new ItemStack(Items.DYED_SHULKER_BOX.blue()) : named(new ItemStack(Items.SHULKER_BOX), "周转");
+        world.chest(SUPPLY, empty);
+        world.chest(SOURCE, glass(8));
+        glassTask(8, true);
+        reports(run(TaskRunState.SUCCEEDED), "已交 {minecraft:glass=8}");
+        assertBox(DELIVERY, empty, 8);
+        assertEquals(Map.of(), stock(SUPPLY));
+        assertEquals(List.of(Map.of(MinecraftItemIdentity.key(empty), 1)), offers(SUPPLY, true));
+    }
+
+    private void assertBox(BlockPosition at, ItemStack shell, int glass) {
+        var boxes = world.containers.get(at).getItems().stream().filter(s -> !s.isEmpty()).toList();
+        assertEquals(1, boxes.size());
+        var box = boxes.getFirst();
+        assertEquals(1, box.getCount());
+        assertTrue(MinecraftItemIdentity.sameBoxShell(shell, box));
+        assertEquals(Map.of(GLASS, glass), MinecraftDroppedItemObserver.boxContents(box));
+    }
+
+    private ItemStack sourceBox() {
+        var box = named(new ItemStack(Items.DYED_SHULKER_BOX.red()), "来源原盒");
+        box.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(List.of(glass(64))));
+        world.chest(SOURCE, box);
+        return box;
+    }
+
+    @Test void returnsOriginalBoxWith44AndDelivers20InADifferentBoxOnlyOnce() {
+        var original = sourceBox();
+        var deliveryBox = named(new ItemStack(Items.DYED_SHULKER_BOX.blue()), "交付盒");
+        world.chest(SUPPLY, deliveryBox);
+        glassTask(20, true);
+        var first = run(TaskRunState.SUCCEEDED);
+        assertBox(SOURCE, original, 44);
+        assertBox(DELIVERY, deliveryBox, 20);
+        assertTrue(world.backpack.isEmpty());
+        assertAlreadyDelivered(first, "minecraft:glass=20");
+        assertBox(SOURCE, original, 44);
+    }
+
+    @Test void cancelDuringDeliverySettlesInFlightReceiptAndDoesNotCollectAgain() {
+        world.chest(SOURCE, glass(30));
+        world.fault = new Fault(DELIVERY, false, 3, 0, true);
+        glassTask(10, false);
+        var runId = service.runTask(taskId).runId();
+        for (int i = 0; i < 100 && !world.awaitingCancel; i++) manager.tick();
+        assertTrue(world.awaitingCancel, () -> manager.runs().toString());
+        service.cancelRun(runId);
+        var result = finish(runId, TaskRunState.CANCELLED);
+        reports(result, "本次已取 {minecraft:glass=10}", "已交 {minecraft:glass=3}", "未交 {minecraft:glass=7}");
+        assertEquals(Map.of(GLASS, 3), stock(DELIVERY));
+        assertEquals(Map.of(GLASS, 7), counts(world.backpack));
+        assertEquals(List.of(Map.of(GLASS, 10)), offers(SOURCE, true));
+        assertEquals(List.of(Map.of(GLASS, 10)), offers(DELIVERY, false));
+    }
+
+    @Test void cancelAfterTakingGlassRecoversAndReturnsTheBorrowedBox() {
+        var original = sourceBox();
+        glassTask(20, false);
+        var runId = service.runTask(taskId).runId();
+        for (int i = 0; i < 100 && offers(SITE, true).isEmpty(); i++) manager.tick();
+        assertEquals(List.of(Map.of(GLASS, 20)), offers(SITE, true));
+        assertTrue(stock(SOURCE).isEmpty(), "取消时原盒仍在地上");
+        service.cancelRun(runId);
+        reports(finish(runId, TaskRunState.CANCELLED), "本次已取 {minecraft:glass=20}", "已交 {}");
+        assertBox(SOURCE, original, 44);
+        assertEquals(Map.of(GLASS, 20), counts(world.backpack));
+        assertEquals(List.of(Map.of(GLASS, 20)), offers(SITE, true));
+        assertEquals(List.of(Map.of(), Map.of(MinecraftItemIdentity.key(original), 1)), offers(SOURCE, true));
+        assertTrue(offers(DELIVERY, false).isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void uncertainWithdrawalOrDeliveryStopsAtTheFirstAffectedReceipt(boolean withdrawal) {
+        world.chest(SOURCE, glass(30));
+        world.fault = new Fault(withdrawal ? SOURCE : DELIVERY, withdrawal, 3, 2, false);
+        glassTask(10, false);
+        var result = run(TaskRunState.FAILED);
+        assertEquals(Map.of(GLASS, 2), result.storageToVerify());
+        if (withdrawal) {
+            reports(result, "待核实", "本次已取 {minecraft:glass=3}", "已交 {}");
+        } else {
+            reports(result, "待核实", "本次已取 {minecraft:glass=10}", "已交 {minecraft:glass=3}");
+        }
+        assertEquals(List.of(Map.of(GLASS, 10)), offers(SOURCE, true));
+        assertEquals(withdrawal ? List.of() : List.of(Map.of(GLASS, 10)), offers(DELIVERY, false));
+        assertEquals(withdrawal ? Map.of() : Map.of(GLASS, 3), stock(DELIVERY));
+    }
+
+    @Test void uncertainReturnNamesTheOriginalBoxAndRetainsConfirmedGlass() {
+        var box = sourceBox();
+        var returned = box.copy();
+        returned.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(List.of(glass(44))));
+        world.fault = new Fault(SOURCE, false, 0, 1, false);
+        glassTask(20, false);
+        var result = run(TaskRunState.FAILED);
+        assertEquals(Map.of(MinecraftItemIdentity.key(returned), 1), result.storageToVerify());
+        reports(result, "归还原箱数量未确认", "本次已取 {minecraft:glass=20}", "已交 {}");
+        assertEquals(List.of(Map.of(), Map.of(MinecraftItemIdentity.key(box), 1)), offers(SOURCE, true));
+        assertEquals(List.of(Map.of(GLASS, 20)), offers(SITE, true));
+        assertEquals(List.of(Map.of(MinecraftItemIdentity.key(returned), 1)), offers(SOURCE, false));
+        assertTrue(offers(DELIVERY, false).isEmpty());
+    }
+
+    @Test void missingSourceReportsTheSelectionRequiredBeforeStocktake() {
+        world.chest(DELIVERY, glass(10));
+        save("{\"minecraft:glass\":10}", null, Map.of());
+        reports(run(TaskRunState.FAILED), "请选择取货分类区或区域");
+        assertTrue(world.reads.isEmpty() && world.visits.isEmpty());
+    }
+
+    @Test void noSecondEmptyBoxPreservesTheFirstConfirmedBoxDelivery() {
+        world.chest(SUPPLY, new ItemStack(Items.SHULKER_BOX));
+        world.chest(SOURCE, glass(8), new ItemStack(Items.IRON_INGOT, 5));
+        save("{\"minecraft:glass\":8,\"minecraft:iron_ingot\":5}", REGION,
+                Map.of("boxedDelivery", "true", "singleMaterialBoxes", "true"));
+        var result = run(TaskRunState.FAILED);
+        reports(result, "未能取得打包空盒", "已交 {minecraft:glass=8}", "未交 {minecraft:iron_ingot=5}");
+        assertBox(DELIVERY, new ItemStack(Items.SHULKER_BOX), 8);
+        assertEquals(1, offers(DELIVERY, false).size());
+    }
+
+    @Test void oneFreeSlotForcesTwoBatchesAndTheSecondTakesOnlySix() {
+        for (int i = 0; i < 35; i++) world.backpack.setItem(i, new ItemStack(Items.STONE, 64));
+        world.chest(SOURCE, glass(64), glass(64));
+        glassTask(70, false);
+        reports(run(TaskRunState.SUCCEEDED), "已交 {minecraft:glass=70}", "未交 {}");
+        assertEquals(List.of(Map.of(GLASS, 64), Map.of(GLASS, 6)), offers(SOURCE, true));
+        assertEquals(List.of(Map.of(GLASS, 64), Map.of(GLASS, 6)), offers(DELIVERY, false));
+        assertEquals(Map.of(GLASS, 58), stock(SOURCE));
+        assertEquals(Map.of(GLASS, 70), stock(DELIVERY));
+    }
+}

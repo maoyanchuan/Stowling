@@ -93,70 +93,11 @@ public final class TaskModuleCatalog {
             action(
                     ConfigValidator.CONTAINER_INTERACTION,
                     "容器交互",
-                    "按操作统一查找、读取、取出或存入容器。",
-                    List.of(
-                            select(
-                                    "operation",
-                                    "操作",
-                                    true,
-                                    List.of(
-                                            "COLLECT",
-                                            "FIND",
-                                            "READ",
-                                            "WITHDRAW",
-                                            "DEPOSIT"
-                                    )
-                            ),
-                            reference(
-                                    ConfigValidator.AREA_REF,
-                                    "拾取范围",
-                                    "area-reference",
-                                    false
-                            ),
-                            reference(
-                                    ConfigValidator.TARGET_REF,
-                                    "目标",
-                                    "resource-reference",
-                                    false
-                            ),
-                            text(
-                                    ConfigValidator.CONTAINER_TYPES,
-                                    "容器类型",
-                                    false
-                            ),
-                            integer(
-                                    ConfigValidator.MAX_VOLUME,
-                                    "最大扫描体积",
-                                    false,
-                                    1,
-                                    1_048_576,
-                                    null
-                            ),
-                            select(
-                                    ConfigValidator.ITEM_SOURCE,
-                                    "物品来源",
-                                    false,
-                                    List.of(
-                                            "collected",
-                                            "carried",
-                                            "managed",
-                                            "classified"
-                                    )
-                            ),
-                            text(
-                                    ConfigValidator.ITEM_FILTER,
-                                    "物品过滤",
-                                    false
-                            ),
-                            integer(
-                                    ConfigValidator.TIMEOUT_SECONDS,
-                                    "超时秒数",
-                                    false,
-                                    0,
-                                    86_400,
-                                    "120"
-                            )
-                    )
+                    "打开指定容器，或存取指定数量的物品并返回实际结果。",
+                    List.of(select("operation", "操作", true, List.of("OPEN", "DEPOSIT", "WITHDRAW")),
+                            reference(ConfigValidator.TARGET_REF, "容器", "coordinate-output-reference", true),
+                            text("itemId", "物品 ID", false),
+                            integer("count", "数量", false, 1, Integer.MAX_VALUE, null))
             ),
             action(
                     ConfigValidator.MOVE_TO_COORDINATE,
@@ -195,6 +136,12 @@ public final class TaskModuleCatalog {
                             )
                     )
             ),
+            action(ConfigValidator.DROPPED_ITEM_PICKUP, "掉落物拾取", "拾取掉落物并存入全部未锁定物品。",
+                    List.of(reference(ConfigValidator.AREA_REF, "检测点", "coordinate-reference", true),
+                            reference(ConfigValidator.CACHE_LOCATION_REF, "存入位置", "area-reference", true),
+                            integer(ConfigValidator.PICKUP_RADIUS, "拾取半径", false, 1, 64, null),
+                            reference(ConfigValidator.TASK_REF, "后续任务", "task-reference", false),
+                            integer(ConfigValidator.CREATE_DELAY_SECONDS, "后续任务延时（秒）", false, 0, 86400, null))),
             action(
                     ConfigValidator.COLLECT_DROPPED_ITEMS,
                     "收集掉落物",
@@ -328,6 +275,11 @@ public final class TaskModuleCatalog {
                             )
                     )
             ),
+            action(dev.stowling.v2.model.AutoClassifyDefinition.CLASSIFICATION_MODULE, "独立分类",
+                    "盘点待分类区与未锁定背包，识别目标分类区。", List.of(
+                            reference(ConfigValidator.CACHE_LOCATION_REF, "待分类区", "resource-reference", true),
+                            text(dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS, "分类区列表", true),
+                            refreshSwitch("sourceBoxPreprocessingEnabled", "待分类区整盒预处理", false))),
             action(
                     dev.stowling.v2.model.ContainerCacheRefresh.MODULE,
                     "刷新缓存",

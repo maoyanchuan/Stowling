@@ -17,8 +17,8 @@ body[data-page="tasks"] .pickup-task-module {
 .pickup-task-body[hidden],
 #auto-overflow-settings[hidden],
 #auto-unified-overflow-settings[hidden],
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form)[hidden],
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form) [hidden],
+:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .material-task-form)[hidden],
+:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) [hidden],
 .task-select-menu[hidden],
 .task-select-trigger[hidden] {
     display: none !important;
@@ -70,6 +70,14 @@ body[data-page="tasks"] .pickup-task-title {
     stroke-linejoin: round;
 }
 
+.move-task-result {
+    display: block;
+    padding: 0 var(--pickup-padding) 12px;
+    color: var(--muted);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
 .pickup-task-module[data-task-kind="CLASSIFICATION"] .pickup-task-title svg {
     background: var(--tile-gold-bg, var(--tile-bg, var(--accent-soft)));
     color: var(--tile-gold-stroke, var(--tile-stroke, var(--accent-strong)));
@@ -94,12 +102,12 @@ body[data-page="tasks"] .pickup-task-title {
     --tile-right: var(--tile-amber-right);
 }
 
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form) {
+:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) {
     min-width: 0;
     margin: 0;
 }
 
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form) fieldset {
+:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) fieldset {
     display: block;
     min-width: 0;
     margin: 0;
@@ -107,13 +115,13 @@ body[data-page="tasks"] .pickup-task-title {
     border: 0;
 }
 
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form) .settings-copy {
+:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .settings-copy {
     flex: 1;
     min-width: 0;
     color: var(--text);
 }
 
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form) .settings-copy label {
+:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .settings-copy label {
     color: var(--text);
     font: inherit;
 }
@@ -189,7 +197,7 @@ body[data-page] .auto-eat-task-form .move-field .pickup-task-expand {
     background: transparent;
 }
 
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form) .field-message:empty {
+:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .field-message:empty {
     display: none;
 }
 
@@ -234,14 +242,14 @@ body[data-page] .pickup-task-body {
 
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form) {
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) {
     padding: 4px 20px 14px;
     font-size: 16px;
 }
 
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form)
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form)
     :is(.move-field, .auto-phase-header, .settings-row) {
     position: relative;
     isolation: isolate;
@@ -259,7 +267,7 @@ body[data-page]
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form)
+    .auto-eat-task-form, .refresh-cache-task-form, .material-task-form)
     :is(.move-field, .auto-phase-header, .settings-row)::before {
     content: "";
     position: absolute;
@@ -274,7 +282,7 @@ body[data-page]
 
 @media (hover: hover) {
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form)
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form)
         :is(.move-field, .auto-phase-header, .settings-row):hover::before {
         opacity: 1;
     }
@@ -282,7 +290,7 @@ body[data-page]
 
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form)
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form)
     :is(label.move-field, label.settings-row) {
     color: var(--text);
     font: inherit;
@@ -290,10 +298,9 @@ body[data-page]
 
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form)
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form)
     :is(.move-field > span:first-child, .settings-row > .settings-copy,
-        .auto-phase-toggle, .settings-copy > strong,
-        .task-debug-title, .task-debug-title > :first-child) {
+        .auto-phase-toggle, .settings-copy > strong) {
     min-width: 0;
     color: var(--text);
     font-size: 16px;
@@ -302,22 +309,22 @@ body[data-page]
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form)
+    .auto-eat-task-form, .refresh-cache-task-form, .material-task-form)
     :is(.move-field > span:first-child, .settings-row > .settings-copy) {
     flex: 1;
 }
 
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form) .auto-phase-toggle {
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .auto-phase-toggle {
     gap: 12px;
     min-height: 82px;
     padding: 10px 0;
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form)
-    .auto-phase-toggle > :is(strong, .task-debug-title) {
+    .auto-eat-task-form, .refresh-cache-task-form, .material-task-form)
+    .auto-phase-toggle > strong {
     flex: 1;
     min-width: 0;
     font-size: inherit;
@@ -326,7 +333,7 @@ body[data-page]
 
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form) .auto-phase-copy strong {
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .auto-phase-copy strong {
     color: var(--text);
     font-size: 16px;
     font-weight: 400;
@@ -339,10 +346,10 @@ body[data-page]
 
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form) .auto-phase-body,
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .auto-phase-body,
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form) .settings-detail {
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .settings-detail {
     min-width: 0;
     margin: 0;
     padding: 0;
@@ -350,7 +357,8 @@ body[data-page]
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form) .task-settings-inner {
+    .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .task-settings-inner,
+.material-task-form .task-cleanup-fields {
     padding: 2px 0 18px 20px;
 }
 
@@ -371,7 +379,7 @@ body[data-page] .auto-task-form:not([data-kind="COMBINED"]) .storage-slot-counte
 
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form)
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form)
     :is(.auto-config-note, .settings-description, .auto-phase-copy small) {
     color: var(--muted);
     font-size: 14px;
@@ -380,14 +388,14 @@ body[data-page]
 
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form) .settings-disclosure,
-body[data-page="tasks"] :is(#auto-empty-box-settings, #auto-remainder-settings) .settings-option {
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .settings-disclosure,
+body[data-page="tasks"] :is(#auto-empty-box-settings, #auto-remainder-settings, #material-boxed-settings) .settings-option {
     border: 0;
 }
 
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form) .settings-detail
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .settings-detail
     .move-field:has(> small) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(min(240px, 100%), 38%);
@@ -396,7 +404,7 @@ body[data-page]
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form) .move-field:has(> small)
+    .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .move-field:has(> small)
     > span:first-child {
     grid-column: 1;
     grid-row: 1;
@@ -404,7 +412,7 @@ body[data-page]
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form) .move-field:has(> small)
+    .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .move-field:has(> small)
     > .task-select-wrap {
     grid-column: 2;
     grid-row: 1 / span 2;
@@ -412,7 +420,7 @@ body[data-page]
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form) .move-field > small {
+    .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .move-field > small {
     grid-column: 1;
     grid-row: 2;
     align-self: start;
@@ -425,7 +433,7 @@ body[data-page]
 
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form) input[type="number"],
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) input[type="number"],
 body[data-page] .auto-eat-task-form input[type="text"],
 body[data-page] .refresh-cache-task-form input[type="time"] {
     flex: 0 0 56%;
@@ -441,6 +449,47 @@ body[data-page] .refresh-cache-task-form input[type="time"] {
     caret-color: var(--accent, var(--text));
 }
 
+body[data-page] .material-task-form input[type="file"] {
+    flex: 0 0 38%;
+    width: 38%;
+    min-width: min(240px, 100%);
+    min-height: 42px;
+    padding: 7px 10px;
+    font-size: 13px;
+}
+
+.material-preview-panel {
+    margin: 6px 0 14px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--theme-subtle, #f4f6ee);
+}
+
+.material-preview-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.material-preview-head strong {
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+body[data-page] .material-task-form #material-preview-items {
+    margin: 0;
+    padding-left: 18px;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--text);
+}
+
 body[data-page] .auto-eat-task-form input[type="text"] {
     font-family: inherit;
 }
@@ -452,7 +501,7 @@ body[data-page] .pickup-task-module input.settings-switch {
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form) .auto-switch-track {
+    .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .auto-switch-track {
     flex: 0 0 56px;
     width: 56px;
     min-width: 56px;
@@ -461,7 +510,7 @@ body[data-page] .pickup-task-module input.settings-switch {
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form) .auto-switch-track::after {
+    .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .auto-switch-track::after {
     top: 5px;
     left: 5px;
     width: 22px;
@@ -470,7 +519,7 @@ body[data-page] .pickup-task-module input.settings-switch {
 
 body[data-page]
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form)
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form)
     .auto-phase-switch input:checked + .auto-switch-track::after {
     transform: translateX(24px);
 }
@@ -480,7 +529,7 @@ body[data-page]
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form) .move-field > .task-select-wrap {
+    .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .move-field > .task-select-wrap {
     flex: 0 0 38%;
     min-width: min(240px, 100%);
 }
@@ -621,19 +670,20 @@ body[data-page] .task-select-option:focus-visible {
 @media (max-width: 600px) {
     body[data-page]
         :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-            .auto-eat-task-form, .refresh-cache-task-form) .move-field {
+            .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .move-field {
         flex-wrap: wrap;
         padding: 14px 0;
     }
 
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form) .move-field > span:first-child,
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .move-field > span:first-child,
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form) .move-field > .task-select-wrap,
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .move-field > .task-select-wrap,
     .auto-task-form .robot-warehouse-mode,
     body[data-page]
         :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-            .auto-eat-task-form, .refresh-cache-task-form) input[type="number"],
+            .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) input[type="number"],
+    body[data-page] .material-task-form input[type="file"],
     body[data-page] .auto-eat-task-form input[type="text"],
     body[data-page] .refresh-cache-task-form input[type="time"] {
         flex-basis: 100%;
@@ -646,16 +696,13 @@ body[data-page] .task-select-option:focus-visible {
         width: 100%;
     }
 
-    body[data-page] :is(.auto-eat-task-form, .refresh-cache-task-form)
-        :is(.auto-eat-switch-row, .refresh-cache-switch-row),
-    body[data-page] .refresh-cache-task-form .move-field.refresh-cache-switch-row,
-    body[data-page="tasks"] .task-experiment-row {
+    body[data-page] :is(.auto-eat-task-form, .refresh-cache-task-form, .auto-task-form, .material-task-form)
+        :is(.auto-eat-switch-row, .refresh-cache-switch-row, .auto-switch-row, .material-switch-field) {
         flex-wrap: nowrap;
     }
 
-    body[data-page] :is(.auto-eat-task-form, .refresh-cache-task-form)
-        :is(.auto-eat-switch-row, .refresh-cache-switch-row) > span:first-child,
-    body[data-page="tasks"] .task-experiment-row > span:first-child {
+    body[data-page] :is(.auto-eat-task-form, .refresh-cache-task-form, .auto-task-form, .material-task-form)
+        :is(.auto-eat-switch-row, .refresh-cache-switch-row, .auto-switch-row, .material-switch-field) > span:first-child {
         flex-basis: auto;
         width: auto;
     }
@@ -680,13 +727,13 @@ body[data-page] .task-select-option:focus-visible {
 
     body[data-page]
         :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-            .auto-eat-task-form, .refresh-cache-task-form) .settings-detail
+            .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .settings-detail
         .move-field:has(> small) {
         grid-template-columns: minmax(0, 1fr);
     }
 
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form) .move-field:has(> small)
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .move-field:has(> small)
         > .task-select-wrap {
         grid-column: 1;
         grid-row: 3;
@@ -705,93 +752,10 @@ body[data-page] .task-select-option:focus-visible {
     padding-bottom: 14px;
 }
 
-:is(.pickup-task-module, .move-saved-task) > .task-experiment-active {
-    margin: 0;
-    padding: 10px 20px 14px;
-    color: var(--muted);
-    font-size: 12px;
-    font-weight: 400;
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-}
-
-body[data-page="tasks"] .task-experiments-section {
-    border: 0;
-    font-size: 16px;
-}
-
-body[data-page="tasks"] .task-experiments-section > .settings-row,
-body[data-page="tasks"] .task-experiments-section .task-experiment-row {
-    position: relative;
-    isolation: isolate;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    min-height: 82px;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    color: var(--text);
-    background: transparent;
-    font-size: 16px;
-    font-weight: 400;
-}
-
-body[data-page="tasks"] .task-experiments-section > .settings-row::before,
-body[data-page="tasks"] .task-experiments-section .task-experiment-row::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    inset: 4px -12px;
-    border-radius: 10px;
-    background: var(--theme-hover, #34363c);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 140ms ease-out;
-}
-
-@media (hover: hover) {
-    body[data-page="tasks"] .task-experiments-section > .settings-row:hover::before,
-    body[data-page="tasks"] .task-experiments-section .task-experiment-row:hover::before {
-        opacity: 1;
-    }
-}
-
-body[data-page="tasks"] .task-experiments-section
-    :is(.settings-copy, .settings-copy > strong, .task-debug-title, .task-debug-title > :first-child) {
-    min-width: 0;
-    color: var(--text);
-    font-size: 16px;
-    font-weight: 400;
-    overflow-wrap: anywhere;
-}
-
-body[data-page="tasks"] .task-experiments-section .settings-copy {
-    flex: 1;
-}
-
-body[data-page="tasks"] .task-experiments-section .settings-description {
-    color: var(--muted);
-    font-size: 14px;
-    font-weight: 400;
-    line-height: 1.6;
-}
-
-body[data-page="tasks"] .task-experiments-section > .settings-detail {
-    padding: 2px 0 18px 20px;
-}
-
-body[data-page="tasks"] .task-experiments-section input.settings-switch {
-    --switch-width: 56px;
-    --switch-height: 32px;
-    --switch-pad: 5px;
-}
-
 @media (max-width: 480px) {
     :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form) .task-settings-inner,
-    body[data-page="tasks"] .task-experiments-section > .settings-detail {
+        .auto-eat-task-form, .refresh-cache-task-form, .material-task-form) .task-settings-inner,
+    .material-task-form .task-cleanup-fields {
         padding-left: 10px;
     }
 }
@@ -803,33 +767,11 @@ body[data-page="tasks"] .task-experiments-section input.settings-switch {
     }
 }
 
-.task-heading-actions,
-.task-debug-mode,
-.task-debug-title {
+.task-heading-actions {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-}
-
-.task-debug-mode {
-    min-height: 38px;
-    color: var(--muted);
-    font-size: 13px;
-    cursor: pointer;
-}
-
-.task-debug-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 6px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    color: var(--muted);
-    font-size: 12px;
-    font-weight: 400;
-    line-height: 1.4;
-    white-space: nowrap;
 }
 
 #auto-same-category-batching-row[hidden] {

@@ -12,9 +12,11 @@ import dev.stowling.automation.PickupReceipt;
 import dev.stowling.automation.StandingRange;
 import dev.stowling.automation.ShulkerPlacementIntent;
 import dev.stowling.automation.ShulkerOperationsPort.PlacementFailure;
+import dev.stowling.automation.ShulkerOperationsPort.RecoveryFailureReason;
 import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 import dev.stowling.domain.BlockPosition;
@@ -28,7 +30,6 @@ import java.util.Map;
 import java.util.List;
 import java.util.SequencedMap;
 import java.util.Set;
-import java.util.Comparator;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
@@ -51,7 +52,6 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -94,12 +94,12 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         ItemStack expected;
         boolean placed;
         boolean broken;
-        boolean dropLost;
         final ShulkerPlacementIntent intent = new ShulkerPlacementIntent();
         List<ItemStack> mainBefore = List.of();
         int dropEntityId = -1;
         ItemStack offhandBefore = ItemStack.EMPTY;
         String localPickupKey;
+        boolean needsPickupIdentity;
         TaskRunWorkspace recoveryWorkspace;
 
         Resource(BlockPosition position, ItemStack original) {
@@ -118,7 +118,8 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     private final Resource resource;
     private final boolean place;
     private static final int MISSING_DROP_TICKS = 80;
-    private static final String LOST_DROP_REASON = "已挖掉的潜影盒掉落物已消失（可能被其他玩家拾取）";
+    private static final WorldScanModule.Targets DROPS =
+            new WorldScanModule.Targets(Set.of(), Set.of("minecraft:item"), false);
     private int missingDropTicks;
     private int phase;
     private int ticks;
@@ -130,6 +131,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     private TaskModuleResult terminal;
     boolean verifiedSiteChanged;
     boolean needsSpace;
+    RecoveryFailureReason miningFailure;
     boolean unusablePickup;
     PlacementFailure placementFailure = PlacementFailure.NO_VALID_SITE;
     private final Constraints constraints;
@@ -387,9 +389,11 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             if (!sameBlock(position)) {
                 return fail("登记的潜影盒已变化，停止挖掘");
             }
-            int tool = findMiningToolSlot();
-            if (tool >= 0 && canSwap(tool)) {
-                swap(tool);
+            if (constraints.excludeLockedSlots()) {
+                if (!prepareUnlockedMiningHand()) return failLockedHotbar();
+            } else {
+                int tool = findMiningToolSlot();
+                if (tool >= 0 && canSwap(tool)) swap(tool);
             }
         }
         phase = 2;
@@ -452,6 +456,10 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
 
     private TaskModuleResult tickRecovery(BlockPos position) {
         if (!resource.broken) {
+            if (constraints.excludeLockedSlots() && MinecraftContainerInteractions.locked(
+                    minecraft.player.getInventory().getSelectedSlot())) {
+                if (!prepareUnlockedMiningHand()) return failLockedHotbar();
+            }
             if (phase == 2) {
                 if (!sameBlock(position)) {
                     return fail("潜影盒在开始挖掘前已变化");
@@ -464,9 +472,13 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                     return fail("背包没有空位回收潜影盒，尚未开始挖掘");
                 }
                 if (!resource.receipt.begun()) {
-                    RecoveryInventory inventory = RecoveryInventory.read(minecraft);
-                    inventory.begin(resource, nearbyDrops(minecraft, resource).stream()
-                            .map(ItemEntity::getUUID).collect(java.util.stream.Collectors.toSet()));
+                    var before = scanDrops(minecraft, resource.position, false);
+                    if (!before.succeeded()) return fail(before.error());
+                    String boxType = MinecraftItemIdentity.base(resource.original);
+                    resource.needsPickupIdentity = before.entities().stream()
+                            .anyMatch(hit -> hit.item() != null && boxType.equals(hit.item().type()));
+                    RecoveryInventory.read(minecraft).begin(resource, before.entities().stream()
+                            .map(WorldScanResult.EntityHit::id).collect(java.util.stream.Collectors.toSet()));
                 }
                 minecraft.gameMode.startDestroyBlock(position, Direction.UP);
                 phase = 3;
@@ -509,12 +521,14 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             return fail("缺少潜影盒挖掘前的回收快照，已保留收尾记录");
         }
         if (resource.localPickupKey != null) return waitFor("已收到本机拾取回执，等待背包同步");
-        ItemEntity drop = findRecoveryDrop(minecraft, resource);
+        var search = findRecoveryDrop(minecraft, resource);
+        if (search.error() != null) return fail(search.error());
+        ItemEntity drop = search.drop();
         if (drop == null) return waitForMissingDrop();
         if (!resource.receipt.tracksDrop(drop.getUUID()) && !ownsDrop.test(drop.getUUID())) {
             return fail("无法确认掉落物属于当前回收句柄");
         }
-        observeMissingDrop(true);
+        missingDropTicks = 0;
         if (!hasRecoveryCapacity(minecraft, resource.expected, constraints.excludeLockedSlots())) {
             needsSpace = true;
             return fail("背包没有空位拾取已挖掉的潜影盒，请腾出一格后重试收尾");
@@ -538,21 +552,9 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
 
     TaskModuleResult waitForMissingDrop() {
         stands.cancel();
-        return observeMissingDrop(false) ? terminal : waitFor("等待潜影盒掉落物或本机拾取回执");
-    }
-
-    boolean observeMissingDrop(boolean dropVisible) {
-        if (!resource.broken || !resource.receipt.begun() || dropVisible) {
-            missingDropTicks = 0;
-            return false;
-        }
-        if (terminal != null) return true;
-        if (++missingDropTicks < MISSING_DROP_TICKS) return false;
-        resource.dropLost = true;
-        context.workspace().recordLostShulker(resource.position, LOST_DROP_REASON + "，已跳过本次回收");
-        stands.cancel();
-        terminal = TaskModuleResult.skipped(LOST_DROP_REASON);
-        return true;
+        if (++missingDropTicks < MISSING_DROP_TICKS) return waitFor("等待潜影盒掉落物或本机拾取回执");
+        terminal = TaskModuleResult.failed("潜影盒已挖掉，掉落物和拾取均未确认，保留回收记录");
+        return terminal;
     }
 
     private BlockPosition playerFeet() {
@@ -610,6 +612,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         }
 
         String acquiredKey(Resource resource) {
+            if (resource.needsPickupIdentity && resource.localPickupKey == null) return null;
             var counts = counts();
             String compatible = resource.receipt.acquiredKey(counts, compatibleKeys(resource)).orElse(null);
             String pickupKey = resource.localPickupKey;
@@ -660,23 +663,33 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         return resource.localPickupKey != null
                 || RecoveryInventory.read(minecraft).acquiredKey(resource) != null
                 || minecraft.level != null && minecraft.level.getBlockState(blockPos(resource.position)).isAir()
-                        && findRecoveryDrop(minecraft, resource) == null;
+                        && findRecoveryDrop(minecraft, resource).missing();
     }
 
-    private static ItemEntity findRecoveryDrop(Minecraft minecraft, Resource resource) {
+    private record DropSearch(ItemEntity drop, String error) {
+        boolean missing() { return drop == null && error == null; }
+    }
+
+    private static DropSearch findRecoveryDrop(Minecraft minecraft, Resource resource) {
         if (minecraft.level.getEntity(resource.dropEntityId) instanceof ItemEntity tracked
                 && resource.receipt.tracksDrop(tracked.getUUID()) && tracked.isAlive()
-                && !tracked.isRemoved()) return tracked;
-        List<ItemEntity> fresh = nearbyDrops(minecraft, resource).stream()
-                .filter(entity -> resource.receipt.acceptsDrop(entity.getUUID())).toList();
+                && !tracked.isRemoved()) return new DropSearch(tracked, null);
+        var near = matchScan(minecraft, resource, scanDrops(minecraft, resource.position, true));
+        return near.missing() ? matchScan(minecraft, resource, scanDrops(minecraft, resource.position, false)) : near;
+    }
+
+    private static DropSearch matchScan(Minecraft minecraft, Resource resource, WorldScanResult scan) {
+        if (!scan.succeeded()) return new DropSearch(null, scan.error());
+        var fresh = scan.entities().stream().filter(hit -> resource.receipt.acceptsDrop(hit.id()))
+                .map(hit -> minecraft.level.getEntity(hit.id())).filter(ItemEntity.class::isInstance)
+                .map(ItemEntity.class::cast).toList();
         var atSite = fresh.stream().filter(entity -> sameShellAtSite(resource,
                 entity.blockPosition(), entity.getItem())).toList();
-        if (atSite.size() == 1) return atSite.getFirst();
-        return fresh.stream().filter(entity -> MinecraftItemIdentity.sameRecoveredBox(
-                resource.expected, entity.getItem()))
-                .min(Comparator.comparingDouble(entity -> entity.distanceToSqr(
-                        resource.position.x() + 0.5, resource.position.y() + 0.5,
-                        resource.position.z() + 0.5))).orElse(null);
+        if (atSite.size() == 1) return new DropSearch(atSite.getFirst(), null);
+        var matches = fresh.stream().filter(entity -> MinecraftItemIdentity.sameRecoveredBox(
+                resource.expected, entity.getItem())).toList();
+        if (matches.size() == 1) return new DropSearch(matches.getFirst(), null);
+        return new DropSearch(null, matches.isEmpty() && atSite.isEmpty() ? null : "附近有多个相符的潜影盒，保留回收记录");
     }
 
     static boolean sameShellAtSite(Resource resource, BlockPos position, ItemStack stack) {
@@ -702,22 +715,30 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     static boolean isRecoveryDrop(Minecraft minecraft, Resource resource, UUID id) {
         return minecraft.level != null && isRecoveryDrop(resource, id,
                 () -> minecraft.level.getBlockState(blockPos(resource.position)).isAir(), () -> {
-                    ItemEntity drop = findRecoveryDrop(minecraft, resource);
+                    ItemEntity drop = findRecoveryDrop(minecraft, resource).drop();
                     return drop == null ? null : drop.getUUID();
                 });
     }
 
     static boolean isRecoveryDrop(Resource resource, UUID id, BooleanSupplier blockGone, Supplier<UUID> candidate) {
-        return !resource.dropLost && !resource.receipt.confirmed() && resource.receipt.acceptsDrop(id)
+        return !resource.receipt.confirmed() && resource.receipt.acceptsDrop(id)
                 && (resource.broken || blockGone.getAsBoolean())
                 && (resource.receipt.tracksDrop(id) || id.equals(candidate.get()));
     }
 
-    private static List<ItemEntity> nearbyDrops(Minecraft minecraft, Resource resource) {
-        BlockPosition center = resource.position;
-        return minecraft.level.getEntities(EntityTypeTest.forClass(ItemEntity.class),
-                new AABB(new BlockPos(center.x(), center.y(), center.z())).inflate(4, 8, 4),
-                entity -> entity.isAlive() && !entity.isRemoved());
+    private static WorldScanResult scanDrops(Minecraft minecraft, BlockPosition site, boolean nearby) {
+        var scanner = new WorldScanModule(minecraft);
+        var level = minecraft.level;
+        var dimension = level.dimension().identifier().toString();
+        if (nearby && site.y() - 2 >= level.getMinY() && site.y() + 2 <= level.getMaxY()) {
+            return scanner.scan(dimension, site, 2, DROPS).join();
+        }
+        // Clip the search to actual world cells when mining near the floor or ceiling.
+        int width = nearby ? 2 : 4;
+        int height = nearby ? 2 : 8;
+        var area = new AreaBounds(site.x() - width, Math.max(level.getMinY(), site.y() - height), site.z() - width,
+                site.x() + width, Math.min(level.getMaxY(), site.y() + height), site.z() + width);
+        return scanner.scan(dimension, area, DROPS).join();
     }
 
     private boolean sameBlock(BlockPos position) {
@@ -783,6 +804,37 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             }
         }
         return -1;
+    }
+
+    private boolean prepareUnlockedMiningHand() {
+        var inventory = minecraft.player.getInventory();
+        miningFailure = selectUnlockedMiningHand(inventory.getNonEquipmentItems(), MinecraftContainerInteractions::locked,
+                stack -> stack.is(ItemTags.PICKAXES), this::selectHand);
+        return miningFailure == null;
+    }
+
+    private TaskModuleResult failLockedHotbar() {
+        originalSelection = -1;
+        return fail("快捷栏已全部锁定，无法使用未锁定格挖掘潜影盒，保留回收登记");
+    }
+
+    static RecoveryFailureReason selectUnlockedMiningHand(List<ItemStack> inventory, IntPredicate locked,
+            Predicate<ItemStack> pickaxe, IntConsumer select) {
+        int firstAvailable = -1;
+        int firstEmpty = -1;
+        for (int i = 0; i < 9; i++) {
+            if (locked.test(i)) continue;
+            var stack = inventory.get(i);
+            if (pickaxe.test(stack)) {
+                select.accept(i);
+                return null;
+            }
+            if (firstAvailable < 0) firstAvailable = i;
+            if (firstEmpty < 0 && stack.isEmpty()) firstEmpty = i;
+        }
+        if (firstAvailable < 0) return RecoveryFailureReason.HOTBAR_FULLY_LOCKED;
+        select.accept(firstEmpty >= 0 ? firstEmpty : firstAvailable);
+        return null;
     }
 
     private int findMiningToolSlot() {

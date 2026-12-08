@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 class ContainerInteractionValidationTest {
     @Test
     void savesCollectDetectorPlaceholderBeforeTriggerExists() {
-        TaskDefinition task = task(interaction("COLLECT", Map.of()));
+        TaskDefinition task = task(TaskStep.action(UUID.randomUUID(), ConfigValidator.COLLECT_DROPPED_ITEMS, Map.of("areaRef", "detector")));
 
         assertDoesNotThrow(() -> ConfigValidator.requireValid(config(
                 List.of(),
@@ -37,7 +37,7 @@ class ContainerInteractionValidationTest {
                 64,
                 0
         );
-        TaskDefinition task = task(interaction("COLLECT", Map.of()));
+        TaskDefinition task = task(TaskStep.action(UUID.randomUUID(), ConfigValidator.COLLECT_DROPPED_ITEMS, Map.of("areaRef", "detector")));
         List<TaskTriggerDefinition> triggers = List.of(
                 detector(task.id(), coordinateId),
                 detector(task.id(), coordinateId)
@@ -63,7 +63,7 @@ class ContainerInteractionValidationTest {
                 64,
                 0
         );
-        TaskDefinition task = task(interaction("COLLECT", Map.of(
+        TaskDefinition task = task(TaskStep.action(UUID.randomUUID(), ConfigValidator.COLLECT_DROPPED_ITEMS, Map.of(
                 ConfigValidator.AREA_REF,
                 "coordinate:" + coordinateId
         )));
@@ -146,7 +146,7 @@ class ContainerInteractionValidationTest {
 
     @Test
     void rejectsMissingCoordinateResource() {
-        TaskDefinition task = task(interaction("READ", Map.of(
+        TaskDefinition task = task(interaction("OPEN", Map.of(
                 ConfigValidator.TARGET_REF,
                 "coordinate:" + UUID.randomUUID()
         )));
@@ -205,7 +205,7 @@ class ContainerInteractionValidationTest {
     ) {
         return TaskTriggerDefinition.droppedItems(
                 UUID.randomUUID(),
-                "Detector",
+                "Detector " + UUID.randomUUID(),
                 taskId,
                 TaskPriority.NORMAL,
                 20,

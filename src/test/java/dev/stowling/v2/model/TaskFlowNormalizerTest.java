@@ -92,7 +92,7 @@ class TaskFlowNormalizerTest {
         TaskDefinition custom = task(move, food);
         assertEquals(custom.steps(), TaskFlowNormalizer.normalize(config(custom)).tasks().getFirst().steps());
         var meal = new TaskDefinition(custom.id(), custom.name(), custom.priority(), false, custom.steps(),
-                custom.interruptionMode(), null, false, false, null, null, new AutoEatOptions(true, chest, 64, true));
+                custom.interruptionMode(), null, false, false, null, null, new AutoEatOptions(true, chest, 64));
         AppConfig migrated = TaskFlowNormalizer.normalize(config(meal));
         assertEquals(List.of(food), migrated.tasks().getFirst().steps());
         assertEquals(migrated, TaskFlowNormalizer.normalize(migrated));

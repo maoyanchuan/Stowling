@@ -1,8 +1,10 @@
 package dev.stowling.v2.model;
 
+import dev.stowling.domain.BlockPosition;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** Independent-classification standing baseline; other consumers retain their own contracts. */
@@ -17,6 +19,11 @@ public final class CategoryStandingSubregions {
     }
 
     public static List<Segment> segments(CategoryZoneDefinition zone, boolean classificationTask) {
+        return segments(zone, classificationTask, Map.of());
+    }
+
+    public static List<Segment> segments(CategoryZoneDefinition zone, boolean classificationTask,
+            Map<BlockPosition, BlockPosition> chestPartners) {
         List<Segment> result = new ArrayList<>();
         for (int index = 0; index < zone.bindings().size(); index++) {
             var binding = zone.bindings().get(index);
@@ -34,7 +41,7 @@ public final class CategoryStandingSubregions {
                 result.add(new Segment(binding, options, scope));
             } else if (!plan.enabled()) {
                 result.add(new Segment(copy(binding, binding.id(), binding.markerArea(),
-                        binding.storageArea(), null), options, scope));
+                        binding.storageArea(), null, chestPartners), options, scope));
             } else {
                 plan.validate(binding.markerArea(), binding.storageArea());
                 for (int pointIndex = 0; pointIndex < plan.points().size(); pointIndex++) {
@@ -45,7 +52,7 @@ public final class CategoryStandingSubregions {
                     result.add(new Segment(copy(binding, id,
                             point.usesSubregions() ? point.markerArea() : binding.markerArea(),
                             point.usesSubregions() ? point.storageArea() : binding.storageArea(),
-                            point.feetArea()), options, scope));
+                            point.feetArea(), chestPartners), options, scope));
                 }
             }
         }
@@ -53,10 +60,11 @@ public final class CategoryStandingSubregions {
     }
 
     private static CategoryBindingDefinition copy(CategoryBindingDefinition binding, UUID id,
-            AreaBounds markers, AreaBounds storage, AreaBounds feet) {
+            AreaBounds markers, AreaBounds storage, AreaBounds feet, Map<BlockPosition, BlockPosition> chestPartners) {
         return new CategoryBindingDefinition(id, markers, storage, binding.ruleId(),
                 binding.ignoredMarkerBlockIds(), binding.containerOverrides().stream()
-                        .filter(value -> storage.contains(value.storagePosition())).toList(),
+                        .filter(value -> storage.contains(value.storagePosition()) || storage.contains(
+                                chestPartners.getOrDefault(value.storagePosition(), value.storagePosition()))).toList(),
                 feet, binding.storagePolicy(), binding.wholeStorage(), binding.name(),
                 binding.optionsEnabled(), binding.categoryOptions());
     }

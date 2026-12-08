@@ -75,6 +75,7 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
         "auto-eat-experiments-settings", "auto-eat-experiments-toggle",
         "auto-eat-experiments-body", "auto-eat-error-skip-row", "auto-eat-error-skip",
         "auto-eat-failure-cooldown-row", "auto-eat-failure-cooldown",
+        "auto-eat-prefer-inventory", "auto-eat-storage-experiments",
         "material-experiments-settings", "material-experiments-toggle",
         "material-experiments-body", "material-error-skip-row", "material-error-skip",
         "material-failure-cooldown-row", "material-failure-cooldown",
@@ -94,7 +95,7 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
         assert removed not in page.attrs
     assert page.order.index("move-priority") < page.order.index("delete-move-task")
     assert page.order.index("material-storage-settings") < page.order.index("delete-material-task")
-    assert page.order.index("auto-eat-prefer-inventory") < page.order.index("delete-auto-eat")
+    assert page.order.index("auto-eat-refill-count") < page.order.index("delete-auto-eat")
     assert "auto-experimental-tag" not in tasks_html
     assert tasks_html.count("实验性设置") >= 5
 
@@ -137,9 +138,10 @@ def test_total_overflow_packing_is_a_regular_remainder_setting() -> None:
 def test_merged_eating_guard_has_no_experimental_controls() -> None:
     page = markup(WEB / "tasks.html")
     for control in ("auto-eat-experiments", "auto-eat-world-use-guard",
-                    "auto-eat-experiment-active"):
+                    "auto-eat-experiment-active", "auto-eat-storage-experiments",
+                    "auto-eat-prefer-inventory"):
         assert control not in page.attrs
-    assert page.order.index("auto-eat-prefer-inventory") < page.order.index("delete-auto-eat")
+    assert page.order.index("auto-eat-refill-count") < page.order.index("delete-auto-eat")
 
 
 def test_pickup_packing_stays_in_submenu_and_merged_classification_controls_are_removed() -> None:

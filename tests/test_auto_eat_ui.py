@@ -13,10 +13,18 @@ WEB = Path(__file__).resolve().parents[1] / "src/main/resources/stowling-web"
 def eat_page() -> Iterator[Any]:
     playwright = pytest.importorskip("playwright.sync_api")
     with playwright.sync_playwright() as runtime:
+        browser = None
         try:
             browser = runtime.chromium.launch()
         except playwright.Error as error:
-            pytest.skip(f"Playwright Chromium is required: {error}")
+            for channel in ("msedge", "chrome"):
+                try:
+                    browser = runtime.chromium.launch(channel=channel)
+                    break
+                except playwright.Error:
+                    continue
+            if browser is None:
+                pytest.skip(f"Playwright Chromium is required: {error}")
         page = browser.new_page(viewport={"width": 1000, "height": 1000})
         html = (WEB / "tasks.html").read_text(encoding="utf-8")
         html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
@@ -35,7 +43,7 @@ def eat_page() -> Iterator[Any]:
                 tasks: [{id: 'eat/1', settings: {name: '自动进食', enabled: false,
                     foodItemId: 'minecraft:bread', coordinateId: null,
                     foodLevelThreshold: 18, intervalSeconds: 1, priority: 'URGENT',
-                    autoRefill: false, refillCount: 64, preferInventory: true}}]
+                    autoRefill: false, refillCount: 64}}]
             };
             window.Stowling = {
                 /** @param {string} tag @param {string} css @param {string} text
@@ -72,8 +80,7 @@ def eat_page() -> Iterator[Any]:
                             foodItemId: body.foodItemId, coordinateId: body.coordinateId,
                             foodLevelThreshold: body.foodLevelThreshold,
                             intervalSeconds: body.intervalSeconds, priority: body.priority,
-                            autoRefill: body.autoRefill, refillCount: body.refillCount,
-                            preferInventory: body.preferInventory
+                            autoRefill: body.autoRefill, refillCount: body.refillCount
                         });
                         taskId = backend.tasks[0].id;
                     } else if (method === 'POST') {
@@ -173,7 +180,8 @@ def test_refill_submenu_preserves_saved_options_when_disabled(eat_page: Any) -> 
     assert page.locator("#auto-eat-chest-settings").is_visible()
     assert page.locator("#auto-eat-coordinate").evaluate("node => node.required && !node.disabled")
     assert page.locator("#auto-eat-refill-count").input_value() == "64"
-    assert page.locator("#auto-eat-prefer-inventory").is_checked()
+    assert page.locator("#auto-eat-prefer-inventory").count() == 0
+    assert page.locator("#auto-eat-storage-experiments").count() == 0
     coordinate = page.locator("#auto-eat-coordinate + .task-select-trigger")
     coordinate.press("ArrowDown")
     menu = page.locator(".task-select-menu:not([hidden])")
@@ -182,8 +190,9 @@ def test_refill_submenu_preserves_saved_options_when_disabled(eat_page: Any) -> 
     menu.get_by_role("option").first.press("Enter")
     assert coordinate.evaluate("node => node === document.activeElement")
     page.locator("#auto-eat-refill-count").fill("17")
-    page.locator("#auto-eat-prefer-inventory").uncheck()
     page.wait_for_function("backend.tasks[0].settings.refillCount === 17")
+    writes = page.evaluate("backend.requests.filter(item => item.method === 'PUT')")
+    assert writes and all("preferInventory" not in item["body"] and "storageExperiments" not in item["body"] for item in writes)
     arrow = page.locator("#toggle-auto-eat-refill")
     arrow.click()
     settle(page)
@@ -201,7 +210,6 @@ def test_refill_submenu_preserves_saved_options_when_disabled(eat_page: Any) -> 
     settle(page)
     assert page.locator("#auto-eat-coordinate").input_value() == "food"
     assert page.locator("#auto-eat-refill-count").input_value() == "17"
-    assert not page.locator("#auto-eat-prefer-inventory").is_checked()
     page.wait_for_function("backend.tasks[0].settings.autoRefill")
     assert page.locator("#cancel-auto-eat").count() == 0
 
@@ -347,3 +355,34 @@ def test_merged_world_use_guard_has_no_editor_or_payload_switch(eat_page: Any) -
     writes = page.evaluate("backend.requests.filter(item => item.method === 'PUT')")
     assert writes and all("worldUseGuardEnabled" not in item["body"] for item in writes)
     assert page.evaluate("backend.tasks[0].settings.foodItemId") == "minecraft:bread"
+
+
+def test_card_displays_recent_run_results_and_interrupting_state(eat_page: Any) -> None:
+    page = eat_page
+    result = page.locator("#auto-eat-list article .move-task-result")
+    assert result.is_hidden()
+
+    for runs, expected in [
+        ([
+            {"taskId": "eat/1", "state": "SUCCEEDED", "message": "已进食", "updatedAt": "2026-12-08T01:00:00Z"},
+            {"taskId": "eat/1", "state": "QUEUED", "message": "", "updatedAt": "2026-12-08T02:00:00Z"},
+        ], "已进食"),
+        ([
+            {"taskId": "eat/1", "state": "SUCCEEDED", "message": "已补给并进食（食物箱已空）", "updatedAt": "2026-12-08T02:01:00Z"},
+        ], "已补给并进食（食物箱已空）"),
+        ([
+            {"taskId": "eat/1", "state": "INTERRUPTING", "message": "等待单箱回执", "updatedAt": "2026-12-08T02:02:00Z"},
+        ], "正在停止"),
+        ([
+            {"taskId": "eat/1", "state": "CANCELLED", "message": "已取消", "updatedAt": "2026-12-08T02:03:00Z"},
+        ], "已取消"),
+        ([
+            {"taskId": "eat/1", "state": "FAILED", "message": "背包中没有目标食物", "updatedAt": "2026-12-08T02:04:00Z"},
+        ], "进食失败：背包中没有目标食物"),
+    ]:
+        page.evaluate(
+            "runs => document.dispatchEvent(new CustomEvent('stowling:task-runs-updated', {detail: {runs}}))",
+            runs,
+        )
+        assert result.is_visible()
+        assert result.inner_text() == expected

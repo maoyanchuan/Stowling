@@ -5,6 +5,10 @@ import java.util.Set;
 public interface FoodConsumptionPort {
     FoodStatus observe();
 
+    default int maxStackSize(String itemId) {
+        return 64;
+    }
+
     FoodConsumptionResult startEating(String itemId);
 
     default FoodConsumptionResult startEating(String itemId, Set<String> allowedKeys) {

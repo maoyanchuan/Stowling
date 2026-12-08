@@ -45,7 +45,7 @@ class ConfigValidatorTest {
     }
 
     @Test
-    void refreshValidatesEverySelectedResourceIncludingWhenTheExperimentIsOff() {
+    void refreshCanLoadStaleSelectionsAndStillRequiresATarget() {
         var zone = categoryZone("Storage");
         var region = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 1, 64, 0);
         var values = Map.of("targetRefs", new com.google.gson.Gson().toJson(List.of(
@@ -53,13 +53,37 @@ class ConfigValidatorTest {
         var step = TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE, values);
         assertDoesNotThrow(() -> ConfigValidator.requireValidStep(step, Map.of(),
                 Map.of(region.id(), region), Map.of(zone.id(), zone)));
-        assertThrows(V2ValidationException.class, () -> ConfigValidator.requireValidStep(step,
+        assertDoesNotThrow(() -> ConfigValidator.requireValidStep(step,
                 Map.of(), Map.of(region.id(), region), Map.of()));
-        assertThrows(V2ValidationException.class, () -> ConfigValidator.requireValidStep(step,
+        assertDoesNotThrow(() -> ConfigValidator.requireValidStep(step,
                 Map.of(), Map.of(), Map.of(zone.id(), zone)));
-        assertThrows(V2ValidationException.class, () -> ConfigValidator.requireValidStep(
+        assertEquals("未选择需要刷新的区域或分类区", assertThrows(V2ValidationException.class,
+                () -> ConfigValidator.requireValidStep(
                 TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE, Map.of()),
-                Map.of(), Map.of(), Map.of()));
+                Map.of(), Map.of(), Map.of())).getMessage());
+        var markers = TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE,
+                Map.of("targetRef", "category-zone:" + zone.id(), "markerOnly", "true"));
+        assertThrows(V2ValidationException.class, () -> ConfigValidator.requireValidStep(
+                markers, Map.of(), Map.of(), Map.of()));
+    }
+
+    @Test
+    void independentClassificationRequiresExistingZonesAndABooleanPreprocessingOption() {
+        var zone = categoryZone("Storage");
+        var region = new RegionDefinition(UUID.randomUUID(), "Source", 0, 64, 0, 1, 64, 0);
+        var params = new java.util.LinkedHashMap<String, String>();
+        params.put(ConfigValidator.CACHE_LOCATION_REF, "region:" + region.id());
+        params.put("targetRefs", new com.google.gson.Gson().toJson(List.of("category-zone:" + zone.id())));
+        Runnable validate = () -> ConfigValidator.requireValidStep(TaskStep.action(UUID.randomUUID(),
+                dev.stowling.v2.model.AutoClassifyDefinition.CLASSIFICATION_MODULE, params),
+                Map.of(), Map.of(region.id(), region), Map.of(zone.id(), zone));
+        assertDoesNotThrow(validate::run);
+        params.put("sourceBoxPreprocessingEnabled", "yes");
+        assertThrows(V2ValidationException.class, validate::run);
+        params.put("sourceBoxPreprocessingEnabled", "true");
+        assertDoesNotThrow(validate::run);
+        params.put("targetRefs", new com.google.gson.Gson().toJson(List.of("category-zone:" + UUID.randomUUID())));
+        assertThrows(V2ValidationException.class, validate::run);
     }
 
     @Test
@@ -83,8 +107,7 @@ class ConfigValidatorTest {
                             "categoryStorageOnlyEnabled", enabled));
             assertDoesNotThrow(() -> ConfigValidator.requireValidStep(step, Map.of(), Map.of(),
                     Map.of(zone.id(), zone)));
-            assertThrows(V2ValidationException.class, () -> ConfigValidator.requireValidStep(
-                    step, Map.of(), Map.of(), Map.of()));
+            assertDoesNotThrow(() -> ConfigValidator.requireValidStep(step, Map.of(), Map.of(), Map.of()));
         }
         var invalid = TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE,
                 Map.of("targetRef", "category-zone:" + zone.id(),

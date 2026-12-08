@@ -17,7 +17,9 @@ def test_refresh_task_has_range_switches_and_schedule_controls() -> None:
     assert 'src="/refresh-cache-ui.js"' in html
     assert 'id="new-refresh-cache-task"' in html
     assert 'id="refresh-cache-target"' in html
-    assert 'id="refresh-category-storage-only"' in html
+    assert 'id="refresh-category-storage-only"' not in html
+    assert 'id="refresh-kind-settings"' not in html
+    assert 'id="refresh-experiments-settings"' not in html
     assert 'id="refresh-scan-markers"' not in html
     assert 'id="refresh-include-markers"' not in html
     for value in ("MANUAL", "DAILY", "INTERVAL"):
@@ -32,37 +34,17 @@ def test_refresh_options_and_schedules_round_trip() -> None:
 const assert = require("node:assert/strict");
 require(process.argv[1]);
 const model = globalThis.StowlingRefreshCacheModel;
-const draft = model.settings();
-assert.deepEqual(draft.kinds, {chests: true, barrels: true, shulkerBoxes: true,
-    otherContainers: false});
-draft.targetRefs = ["category-zone:layout"];
-assert.equal(draft.categoryStorageOnlyEnabled, false);
-draft.categoryStorageOnlyEnabled = true;
+const draft = model.settings({targetRefs: '["category-zone:layout","region:stock"]'});
+assert.deepEqual(draft, {targetRefs: ["category-zone:layout", "region:stock"]});
 assert.deepEqual(model.settings(model.parameters(draft)), draft);
-assert.equal(draft.multiAreaEnabled, false);
-assert.equal(Object.hasOwn(draft, 'foodPauseResumeEnabled'), false);
+assert.deepEqual(model.parameters(draft), {targetRefs: '["category-zone:layout","region:stock"]'});
 assert.deepEqual(model.settings({targetRef: 'region:old'}).targetRefs, ['region:old']);
 assert.deepEqual(model.selectionOrder(['region:b', 'region:a'], ['region:a', 'region:c']),
     ['region:a', 'region:c']);
 assert.deepEqual(model.selectionOrder(['region:b'], ['region:a', 'region:b']),
     ['region:b', 'region:a']);
 assert.throws(() => model.settings({targetRefs: '{}'}));
-
-for (const key of ['reuseSafeHandEnabled', 'nearbyRouteEnabled', 'foodPauseResumeEnabled']) {
-    for (const value of ['true', 'false', 'invalid', '']) {
-        const normalized = model.settings({...model.parameters(draft), [key]: value});
-        assert.equal(Object.hasOwn(normalized, key), false);
-        assert.equal(Object.hasOwn(model.parameters({...normalized, [key]: true}), key), false);
-    }
-}
-assert.equal(model.parameters(draft).scanMarkers, "false");
-assert.equal(model.parameters(draft).includeMarkersInInventory, "false");
-assert.equal(model.settings({categoryStorageOnlyEnabled: "false"})
-    .categoryStorageOnlyEnabled, false);
-draft.targetRefs = ["region:region"];
-assert.equal(model.parameters(draft).includeMarkersInInventory, "false");
-for (const key of Object.keys(draft.kinds)) draft.kinds[key] = false;
-assert.throws(() => model.parameters(draft));
+assert.throws(() => model.parameters({targetRefs: []}));
 assert.deepEqual(model.schedulePayload({mode: "DAILY", time: "04:00", zoneId: "Asia/Shanghai"}),
     {mode: "DAILY", time: "04:00", zoneId: "Asia/Shanghai"});
 assert.deepEqual(model.schedulePayload({mode: "INTERVAL", intervalMinutes: 60}),
@@ -230,7 +212,7 @@ function taskHeader() {
     ]);
     assert.deepEqual(errors, []);
     assert.equal(taskHeader().children[2].checked, false);
-    assert.equal(element("refresh-cache-list").children[0].children[2].textContent, "已暂停");
+    assert.equal(element("refresh-cache-list").children[0].children[3].textContent, "已暂停");
     assert.equal(taskHeader().children[0].children[1].textContent,
         "Renamed externally");
     element("refresh-daily-time").value = "05:00";

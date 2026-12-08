@@ -11,7 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class TaskInteractionCompiler {
-    public static final String OPERATION = "operation";
+    private static final String OPERATION = "operation";
 
     private static final Set<String> ALLOWED = Set.of(
             OPERATION,
@@ -57,7 +57,7 @@ public final class TaskInteractionCompiler {
         );
     }
 
-    public static void validateCompactStep(TaskStep step) {
+    private static void validateCompactStep(TaskStep step) {
         if (step.kind() != TaskStepKind.ACTION) {
             return;
         }
@@ -257,12 +257,9 @@ public final class TaskInteractionCompiler {
                 result.addAll(sortUnstackable(step));
                 continue;
             }
-            if (step.kind() == TaskStepKind.ACTION
-                    && ConfigValidator.CONTAINER_INTERACTION.equals(
-                    step.moduleId()
-            )) {
-                validateCompactStep(step);
-                result.addAll(compileInteraction(task, step, triggers));
+            if (ConfigValidator.COLLECT_DROPPED_ITEMS.equals(step.moduleId())
+                    && "detector".equals(step.parameters().get(ConfigValidator.AREA_REF))) {
+                result.add(collect(task, step, triggers));
                 continue;
             }
             List<TaskStep> nested = compileSteps(task, step.steps(), triggers);
@@ -307,22 +304,28 @@ public final class TaskInteractionCompiler {
         return TaskFlowTemplates.sortUnstackable(cache.encode(), storage.encode());
     }
 
-    private static List<TaskStep> compileInteraction(
-            TaskDefinition task,
-            TaskStep step,
-            List<TaskTriggerDefinition> triggers
-    ) {
-        String operation = required(step.parameters(), OPERATION);
-        return switch (operation) {
-            case "COLLECT" -> List.of(collect(task, step, triggers));
+    /** Expand saved pre-rewrite steps once, before validating the loaded configuration. */
+    static List<TaskStep> migrateLegacy(TaskStep step) {
+        var parameters = step.parameters();
+        String operation = parameters.getOrDefault(OPERATION, "");
+        if ("OPEN".equals(operation) || parameters.containsKey("itemId") || parameters.containsKey("count")) {
+            return List.of(step);
+        }
+        validateCompactStep(step);
+        List<TaskStep> replacement = switch (operation) {
+            case "COLLECT" -> {
+                var pickup = new LinkedHashMap<>(parameters);
+                pickup.remove(OPERATION);
+                pickup.putIfAbsent(ConfigValidator.AREA_REF, "detector");
+                yield List.of(action(ConfigValidator.COLLECT_DROPPED_ITEMS, pickup));
+            }
             case "FIND" -> find(step);
             case "READ" -> read(step);
             case "WITHDRAW" -> withdraw(step);
             case "DEPOSIT" -> deposit(step);
-            default -> throw new IllegalArgumentException(
-                    "unsupported CONTAINER_INTERACTION operation: " + operation
-            );
+            default -> throw new IllegalArgumentException("旧版容器操作无效");
         };
+        return TaskFlowNormalizer.remapStepIds(replacement, step.id());
     }
 
     private static TaskStep collect(
@@ -330,56 +333,38 @@ public final class TaskInteractionCompiler {
             TaskStep step,
             List<TaskTriggerDefinition> triggers
     ) {
-        Map<String, String> parameters = new LinkedHashMap<>();
-        String area = step.parameters().getOrDefault(
-                ConfigValidator.AREA_REF,
-                "detector"
-        );
-        if ("detector".equals(area)) {
-            List<TaskTriggerDefinition> detectors = triggers.stream()
-                    .filter(trigger -> trigger.targetTaskId().equals(task.id()))
-                    .filter(trigger -> trigger.type()
-                            == TaskTriggerType.DROPPED_ITEMS)
-                    .toList();
-            if (detectors.isEmpty()) {
-                throw new DetectorNotBoundException(
-                        "拾取范围设为 detector，但任务没有掉落物检测器；"
-                                + "请绑定检测器或指定坐标/区域拾取范围"
-                );
-            }
-            if (detectors.size() > 1) {
-                throw new IllegalArgumentException(
-                        "任务绑定了多个掉落物检测器，无法确定 detector "
-                                + "拾取范围；请指定坐标/区域或只保留一个检测器"
-                );
-            }
-            TaskTriggerDefinition detector = detectors.getFirst();
-            parameters.put(
-                    ConfigValidator.AREA_REF,
-                    ResourceReference.of(
-                            ResourceType.COORDINATE,
-                            detector.coordinateId()
-                    ).encode()
-            );
-            String filter = step.parameters().getOrDefault(
-                    ConfigValidator.ITEM_FILTER,
-                    detector.itemFilter()
-            );
-            putIfPresent(parameters, ConfigValidator.ITEM_FILTER, filter);
-        } else {
-            parameters.put(ConfigValidator.AREA_REF, area);
-            putIfPresent(
-                    parameters,
-                    ConfigValidator.ITEM_FILTER,
-                    step.parameters().get(ConfigValidator.ITEM_FILTER)
+        Map<String, String> parameters = new LinkedHashMap<>(step.parameters());
+        List<TaskTriggerDefinition> detectors = triggers.stream()
+                .filter(trigger -> trigger.targetTaskId().equals(task.id()))
+                .filter(trigger -> trigger.type()
+                        == TaskTriggerType.DROPPED_ITEMS)
+                .toList();
+        if (detectors.isEmpty()) {
+            throw new DetectorNotBoundException(
+                    "拾取范围设为 detector，但任务没有掉落物检测器；"
+                            + "请绑定检测器或指定坐标/区域拾取范围"
             );
         }
-        putIfPresent(
-                parameters,
-                ConfigValidator.TIMEOUT_SECONDS,
-                step.parameters().get(ConfigValidator.TIMEOUT_SECONDS)
+        if (detectors.size() > 1) {
+            throw new IllegalArgumentException(
+                    "任务绑定了多个掉落物检测器，无法确定 detector "
+                            + "拾取范围；请指定坐标/区域或只保留一个检测器"
+            );
+        }
+        TaskTriggerDefinition detector = detectors.getFirst();
+        parameters.put(
+                ConfigValidator.AREA_REF,
+                ResourceReference.of(
+                        ResourceType.COORDINATE,
+                        detector.coordinateId()
+                ).encode()
         );
-        return action(ConfigValidator.COLLECT_DROPPED_ITEMS, parameters);
+        String filter = step.parameters().getOrDefault(
+                ConfigValidator.ITEM_FILTER,
+                detector.itemFilter()
+        );
+        putIfPresent(parameters, ConfigValidator.ITEM_FILTER, filter);
+        return TaskStep.action(step.id(), ConfigValidator.COLLECT_DROPPED_ITEMS, parameters);
     }
 
     private static List<TaskStep> find(TaskStep step) {

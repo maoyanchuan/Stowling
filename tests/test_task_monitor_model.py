@@ -147,7 +147,7 @@ def test_task_progress_stays_cleared_when_older_poll_responses_arrive() -> None:
             const state = {{
                 runRequestId: 0, lastRunResponseId: 0, clearingLogs: false,
                 runs: [], queue: [], triggerStatuses: [], scans: [], scanSession: "",
-                scanLogRevision: ""
+                scanLogRevision: "", stopArmedRuns: new Set()
             }};
             const elements = {{
                 clearLogs: {{ disabled: false }},
@@ -177,12 +177,14 @@ def test_task_progress_stays_cleared_when_older_poll_responses_arrive() -> None:
                     return Promise.resolve({{ session: "s1", scans: [] }});
                 }}
             }};
+            const isActiveRun = run => ["RUNNING", "WAITING", "INTERRUPTING", "INTERRUPTION_FAILED"].includes(run.state);
             const renderRuntime = () => {{}};
             const renderQueue = () => {{}};
             const renderTaskProgress = () => {{}};
             const showMonitorSync = () => {{}};
             const renderMonitorLogs = () => {{}};
             const updateMoveControls = () => {{}};
+            const notifyTaskRuns = () => {{}};
             const scheduleMonitorPoll = () => {{}};
             const appendMonitorLogs = () => taskLogs.ingest(state.runs, state.queue);
             {load_runs}
@@ -364,14 +366,19 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
 
 def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
     tasks = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
-    start = tasks.index("    function progressTargetRun()")
+    start = tasks.index("    function runScoreTime(run)")
     end = tasks.index("    /**\n     * @returns {void}\n     */\n    function appendMonitorLogs()", start)
     helpers = tasks[start:end]
     result = _run_model(
         f"""
         (() => {{
-            const state = {{ runs: [] }};
-            const isActiveRun = run => ["RUNNING", "WAITING", "INTERRUPTING", "INTERRUPTION_FAILED"].includes(run.state);
+            const state = {{ runs: [], queue: [] }};
+            const runStateLabel = s => ({{
+                QUEUED: "排队中", RUNNING: "运行中", WAITING: "等待中",
+                INTERRUPTING: "正在中断", INTERRUPTION_FAILED: "中断收尾失败，队列暂停",
+                SUCCEEDED: "已完成", FAILED: "失败", CANCELLED: "已取消"
+            }}[s] || s);
+            const runStateMessage = run => String(run.message || "");
             const segments = Array.from({{ length: 8 }}, () => ({{
                 filled: false,
                 classList: {{
@@ -383,14 +390,17 @@ def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
             const elements = {{
                 progressLabel: {{ textContent: "" }},
                 progressValue: {{ textContent: "" }},
-                progressSegments: {{ children: segments }}
+                progressSegments: {{ children: segments, dataset: {{}} }},
+                progressDetail: {{ textContent: "", hidden: true }}
             }};
             {helpers}
             function snapshot() {{
                 return {{
                     label: elements.progressLabel.textContent,
                     value: elements.progressValue.textContent,
-                    filled: segments.filter(s => s.filled).length
+                    state: elements.progressSegments.dataset.state,
+                    filled: segments.filter(s => s.filled).length,
+                    detail: elements.progressDetail.textContent
                 }};
             }}
 
@@ -398,15 +408,25 @@ def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
             const idle = snapshot();
 
             state.runs = [
-                {{ runId: "r1", taskName: "自动进食", state: "SUCCEEDED", completedSteps: 1, totalSteps: 1, updatedAt: "2026-12-02T16:12:00Z" }},
-                {{ runId: "r2", taskName: "分类", state: "WAITING", completedSteps: 11, totalSteps: 12, updatedAt: "2026-12-02T16:11:00Z" }}
+                {{ runId: "r-wait", taskName: "分类", state: "WAITING", completedSteps: 0, totalSteps: 1, message: "等待中", updatedAt: "2026-12-02T16:11:00Z" }},
+                {{ runId: "r-run", taskName: "自动进食", state: "RUNNING", completedSteps: 0, totalSteps: 1, message: "正在进食", updatedAt: "2026-12-02T16:12:00Z" }}
             ];
             renderTaskProgress();
-            const active = snapshot();
+            const runningOverWaiting = snapshot();
 
             state.runs = [
-                {{ runId: "r1", taskName: "自动进食", state: "SUCCEEDED", completedSteps: 1, totalSteps: 1, updatedAt: "2026-12-02T16:12:00Z" }},
-                {{ runId: "r2", taskName: "分类", state: "SUCCEEDED", completedSteps: 12, totalSteps: 12, updatedAt: "2026-12-02T16:11:00Z" }}
+                {{ runId: "r1", taskName: "自动进食", state: "SUCCEEDED", completedSteps: 1, totalSteps: 1, message: "已进食", updatedAt: "2026-12-02T16:12:00Z" }}
+            ];
+            state.queue = [
+                {{ runId: "r-q", taskName: "刷新缓存", state: "QUEUED", completedSteps: 0, totalSteps: 1, message: "排队等待" }}
+            ];
+            renderTaskProgress();
+            const queuedOverHistory = snapshot();
+
+            state.queue = [];
+            state.runs = [
+                {{ runId: "r1", taskName: "自动进食", state: "SUCCEEDED", completedSteps: 1, totalSteps: 1, message: "已进食", updatedAt: "2026-12-02T16:12:00Z" }},
+                {{ runId: "r2", taskName: "分类", state: "SUCCEEDED", completedSteps: 1, totalSteps: 1, message: "分类完成", updatedAt: "2026-12-02T16:11:00Z" }}
             ];
             renderTaskProgress();
             const latestCompleted = snapshot();
@@ -415,15 +435,16 @@ def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
             renderTaskProgress();
             const cleared = snapshot();
 
-            return {{ idle, active, latestCompleted, cleared }};
+            return {{ idle, runningOverWaiting, queuedOverHistory, latestCompleted, cleared }};
         }})()
         """
     )
     assert result == {
-        "idle": {"label": "当前步骤", "value": "0 / 0", "filled": 0},
-        "active": {"label": "分类", "value": "11 / 12", "filled": 7},
-        "latestCompleted": {"label": "自动进食", "value": "1 / 1", "filled": 8},
-        "cleared": {"label": "当前步骤", "value": "0 / 0", "filled": 0},
+        "idle": {"label": "暂无运行任务", "value": "空闲", "state": "idle", "filled": 0, "detail": ""},
+        "runningOverWaiting": {"label": "自动进食", "value": "运行中", "state": "running", "filled": 4, "detail": "正在进食"},
+        "queuedOverHistory": {"label": "刷新缓存", "value": "排队中", "state": "queued", "filled": 1, "detail": "排队等待"},
+        "latestCompleted": {"label": "自动进食", "value": "已完成", "state": "succeeded", "filled": 8, "detail": "已进食"},
+        "cleared": {"label": "暂无运行任务", "value": "空闲", "state": "idle", "filled": 0, "detail": ""},
     }
 
 

@@ -21,7 +21,8 @@ globalThis.window = {};
 vm.runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));
 const model = window.StowlingBackpackModel;
 const item = {key: 'minecraft:diamond_pickaxe#exact', count: 5, taskCount: 2};
-const snapshot = {revision: '42', available: true, busy: false};
+const snapshot = {revision: '42', available: true, busy: false,
+    slots: [{index: 8, count: 5}, {index: 7, count: 0}]};
 process.stdout.write(JSON.stringify(eval(process.argv[2])));
 """
     result = subprocess.run(
@@ -33,7 +34,7 @@ process.stdout.write(JSON.stringify(eval(process.argv[2])));
     return json.loads(result.stdout)
 
 
-def test_locking_an_empty_position_preserves_index_and_revision() -> None:
+def test_locking_an_occupied_stack_preserves_index_and_revision() -> None:
     assert run_model("model.lockChange(snapshot, 8, true)") == {
         "revision": "42",
         "slotIndex": 8,
@@ -49,12 +50,10 @@ def test_slot_order_places_quickbar_below_the_three_inventory_rows() -> None:
 def test_tooltip_keeps_item_details_and_describes_the_slot_lock() -> None:
     result = run_model(
         "model.slotDetails("
-        "{count: 1, tooltip: ['经验修补'], maxDurability: 100, remainingDurability: 70}, true)"
+        "{count: 1, tooltip: ['经验修补'], maxDurability: 100, remainingDurability: 70}, ['任务 A'])"
     )
-    assert result == ["经验修补", "耐久 70 / 100", "栏位已锁定 · 自动搬运跳过此格"]
-    assert run_model("model.slotDetails({tooltip: [], count: 0}, true)") == [
-        "栏位已锁定 · 自动搬运跳过此格"
-    ]
+    assert result == ["经验修补", "耐久 70 / 100", "整组已锁定 · 任务 A"]
+    assert run_model("model.slotDetails({tooltip: [], count: 0}, [])") == []
 
 
 @pytest.mark.parametrize(
@@ -66,6 +65,7 @@ def test_tooltip_keeps_item_details_and_describes_the_slot_lock() -> None:
         "model.lockChange(snapshot, -1, true)",
         "model.lockChange(snapshot, 0.5, true)",
         "model.lockChange(snapshot, 0, 'true')",
+        "model.lockChange(snapshot, 7, true)",
     ],
 )
 def test_invalid_slot_locks_are_rejected(expression: str) -> None:
@@ -107,7 +107,7 @@ class Element {
 const elements = new Map();
 const requests = [];
 const snapshot = {revision: '1', available: true, busy: false,
-    classificationAvailable: true, items: [], lockedSlots: [8],
+    classificationAvailable: true, items: [], lockedSlots: [], lockSources: {},
     slots: Array.from({length: 36}, (_, index) => ({index, count: 0, key: '', tooltip: []}))};
 globalThis.document = {
     querySelector(id) {
@@ -142,7 +142,7 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], 'utf8'));
     process.stdout.write(JSON.stringify({
         visible: buttons.every(button => !button.hidden), count: buttons.length, title,
         focusedNextRow: globalThis.focused === buttons[9],
-        lockedEmptyBadge: !buttons[35].children[3].hidden, request: requests[0]
+        lockedEmptyBadge: !buttons[35].children[3].hidden, requests
     }));
 })();
 """
@@ -155,7 +155,7 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], 'utf8'));
     value = json.loads(result.stdout)
     assert value["count"] == 36
     assert value["visible"] is True
-    assert value["lockedEmptyBadge"] is True
+    assert value["lockedEmptyBadge"] is False
     assert value["focusedNextRow"] is True
     assert value["title"] == "栏位 10 · 空栏位"
-    assert value["request"] == {"revision": "1", "slotIndex": 9, "locked": True}
+    assert value["requests"] == []

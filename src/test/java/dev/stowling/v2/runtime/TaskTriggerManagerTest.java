@@ -9,10 +9,15 @@ import dev.stowling.automation.FoodConsumptionResult;
 import dev.stowling.automation.FoodStatus;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
+import dev.stowling.automation.PickupReceipt;
+import dev.stowling.client.automation.WorldScanResult;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.schedule.StopOutcome;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.AppConfig;
+import dev.stowling.v2.model.AutoClassifyDefinition;
+import dev.stowling.v2.model.AutoClassifyTaskFactory;
+import dev.stowling.v2.runtime.modules.PickupScan;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskDefinition;
@@ -29,8 +34,58 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 
 class TaskTriggerManagerTest {
+    @ParameterizedTest
+    @CsvSource({"3,7,3", ",7,7", ",,8", ",0,0"})
+    void pickupListenerUsesTheSharedRadiusAndIgnoresRecoveringBoxes(Integer override, Integer saved, int expected) {
+        var point = new CoordinatePoint(UUID.randomUUID(), "检测点", 0, 64, 0, null, saved);
+        String ref = "coordinate:" + point.id();
+        var definition = new AutoClassifyDefinition(UUID.randomUUID(), "拾取", true, true, false, ref, override,
+                ref, List.of(), TaskPriority.URGENT, false, null, null, null, null, AutoClassifyDefinition.Kind.PICKUP, null);
+        var host = new FakeHost();
+        var ignored = new WorldScanResult.EntityHit("minecraft:item", UUID.randomUUID(), new Vec3(.5, 64.5, .5),
+                new BlockPos(0, 64, 0), null, null, new WorldScanResult.Item("minecraft:shulker_box", 1));
+        host.recovering = ignored.id();
+        var result = new java.util.concurrent.atomic.AtomicReference<>(new WorldScanResult("", List.of(), List.of(ignored)));
+        host.scan = new PickupScan() {
+            public WorldScanResult drops(CoordinatePoint target, int radius) {
+                assertEquals(point, target);
+                assertEquals(expected, radius);
+                return result.get();
+            }
+        };
+        var manager = new TaskTriggerManager(new FakeDroppedItems(), new FakeFood(20), new NoopNavigation(), host);
+        manager.refresh(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point),
+                AutoClassifyTaskFactory.tasks(definition, List.of()), List.of(), List.of(),
+                AutoClassifyTaskFactory.triggers(definition, List.of()), List.of(), List.of(definition)));
+        manager.tick();
+        assertEquals(0, host.startCount);
+        for (String reason : List.of("当前没有可扫描的游戏世界", "当前维度与目标维度不符", "扫描区块尚未加载", "扫描区域超过 262144 格上限")) {
+            result.set(new WorldScanResult(reason, List.of(), List.of()));
+            for (int i = 0; i < 20; i++) manager.tick();
+            assertEquals(TaskTriggerState.ERROR, manager.snapshots().getFirst().state());
+            assertEquals(reason, manager.snapshots().getFirst().message());
+            assertEquals(0, host.startCount);
+        }
+        result.set(new WorldScanResult("", List.of(), List.of(ignored)));
+        if (override == null) {
+            var receipt = new PickupReceipt(UUID.randomUUID(), "minecraft:stone", 1, "minecraft:overworld", .5, 64.5, .5);
+            assertEquals(definition.id(), manager.collectionOwner(receipt));
+        } else {
+            host.recovering = null;
+        }
+        for (int i = 0; i < 19; i++) manager.tick();
+        assertEquals(0, host.startCount);
+        manager.tick();
+        assertEquals(1, host.startCount);
+        assertEquals(TaskPriority.URGENT, host.priority);
+    }
+
     @Test
     void dailyScheduleQueuesOnceAtFourLocalTime() {
         var task = task(UUID.randomUUID());
@@ -434,6 +489,11 @@ class TaskTriggerManagerTest {
     }
 
     private static final class FakeHost implements TaskTriggerManager.Host {
+        private PickupScan scan = PickupScan.UNAVAILABLE;
+        private UUID recovering;
+
+        public PickupScan pickupScan() { return scan; }
+        public boolean isRecoveryDrop(DroppedItem item) { return item.entityId().equals(recovering); }
         private int startCount;
         private boolean pending;
         private boolean online;

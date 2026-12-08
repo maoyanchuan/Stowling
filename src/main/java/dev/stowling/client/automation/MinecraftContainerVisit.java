@@ -1,10 +1,8 @@
 package dev.stowling.client.automation;
 
-import dev.stowling.automation.MovementRequest;
-import dev.stowling.automation.ContainerApproach;
+import java.util.Map;
+import dev.stowling.v2.runtime.modules.TaskModuleState;
 import dev.stowling.automation.ContainerTarget;
-import dev.stowling.automation.NavigationPort;
-import dev.stowling.automation.NavigationStatus;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import java.util.ArrayList;
@@ -30,37 +28,18 @@ final class MinecraftContainerVisit {
 
     private final Minecraft minecraft;
     private final ContainerTarget target;
-    private final NavigationPort navigation;
     private final List<BlockPosition> entrances;
-    private final boolean avoidPickups;
     private MinecraftVisitMenu menus;
-    private ContainerApproach approach;
     private BlockPosition openRequested;
     private int openTicks;
     private int visitTicks;
-    private final boolean reusePosition;
-    private final boolean tightApproach;
     private String expectedBlockType;
 
-    MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation, ContainerTarget target,
-            boolean reusePosition, boolean tightApproach) {
-        this(minecraft, navigation, target, true, reusePosition, tightApproach);
-    }
-
-    MinecraftContainerVisit(Minecraft minecraft, NavigationPort navigation,
-            ContainerTarget target, boolean avoidPickups,
-            boolean reusePosition, boolean tightApproach) {
+    MinecraftContainerVisit(Minecraft minecraft, ContainerTarget target) {
         this.minecraft = minecraft;
-        this.navigation = dev.stowling.v2.runtime.TaskTracePorts.wrap(NavigationPort.class,
-                navigation);
         this.target = target;
-        this.avoidPickups = avoidPickups;
-        this.reusePosition = reusePosition;
-        this.tightApproach = tightApproach;
         expectedBlockType = target.type();
         entrances = new ArrayList<>(target.entrances());
-        approach = MovementRequest.toInteraction(this.navigation, entrances, target.standingArea(),
-                avoidPickups, reusePosition, target.classificationStanding(), tightApproach);
     }
 
     AbstractContainerMenu menu() {
@@ -99,7 +78,6 @@ final class MinecraftContainerVisit {
         }
         if (minecraft.player == null || minecraft.gameMode == null || minecraft.level == null
                 || ++visitTicks > VISIT_TIMEOUT_TICKS) {
-            cancelNavigation();
             return TaskModuleResult.failed("容器访问中断或超时 " + target.position());
         }
         if (openRequested != null) {
@@ -109,14 +87,28 @@ final class MinecraftContainerVisit {
             }
             entrances.remove(openRequested);
             if (entrances.isEmpty()) {
-                cancelNavigation();
-                return TaskModuleResult.failed("已到操作位置，但容器未打开 " + target.position());
+                return TaskModuleResult.failed("容器未打开 " + target.position());
             }
             openTicks = 0;
-            approach = MovementRequest.toInteraction(navigation, entrances, target.standingArea(),
-                    avoidPickups, reusePosition, target.classificationStanding(), tightApproach);
             openRequested = null;
         }
+        return openReachable(point -> minecraft.player.isWithinBlockInteractionRange(
+                new BlockPos(point.x(), point.y(), point.z()), 0.0D), this::openFromHere);
+    }
+
+    TaskModuleResult openReachable(java.util.function.Predicate<BlockPosition> withinReach,
+            java.util.function.Function<BlockPosition, TaskModuleResult> open) {
+        for (BlockPosition entrance : entrances) {
+            if (withinReach.test(entrance)) {
+                return open.apply(entrance);
+            }
+        }
+        return new TaskModuleResult(TaskModuleState.FAILED,
+                "当前位置够不到容器 " + target.position(), Map.of(), target.position());
+    }
+
+    private TaskModuleResult openFromHere(BlockPosition reached) {
+        BlockPos position = new BlockPos(reached.x(), reached.y(), reached.z());
         if (minecraft.gui.screen() != null) {
             if (!minecraft.player.containerMenu.getCarried().isEmpty()) {
                 return TaskModuleResult.waiting("等待鼠标上的物品归位");
@@ -125,21 +117,6 @@ final class MinecraftContainerVisit {
                     "reason=open-next-container", 0, false);
             minecraft.player.closeContainer();
             return TaskModuleResult.waiting("正在关闭上一容器");
-        }
-        // Keep checking the same entrance while the player holds sneak.
-        NavigationStatus status = approach.reached() != null && minecraft.player.isSecondaryUseActive()
-                ? NavigationStatus.ARRIVED : approach.tick();
-        if (status == NavigationStatus.FAILED) {
-            return TaskModuleResult.unreachable(target.position());
-        }
-        if (status == NavigationStatus.NAVIGATING) {
-            return TaskModuleResult.waiting("正在前往容器 " + target.position());
-        }
-        BlockPosition reached = approach.reached();
-        BlockPos position = new BlockPos(reached.x(), reached.y(), reached.z());
-        if (!minecraft.player.isWithinBlockInteractionRange(position, 0.0D)) {
-            cancelNavigation();
-            return TaskModuleResult.failed("最终站位够不到容器 " + reached);
         }
         return openAt(reached, minecraft.level.getBlockState(position), minecraft.level.getBlockEntity(position),
                 minecraft.player.isSecondaryUseActive(), hand -> useItemOn(position, hand));
@@ -154,7 +131,6 @@ final class MinecraftContainerVisit {
             expectedBlockType = actualType;
         }
         if (!expectedBlockType.equals(actualType)) {
-            cancelNavigation();
             return TaskModuleResult.failed("目标方块不匹配 " + reached + "，预期 " + expectedBlockType + "，实际 " + actualType);
         }
         if (sneaking) return TaskModuleResult.waiting("等待解除潜行后打开容器");
@@ -164,7 +140,7 @@ final class MinecraftContainerVisit {
     }
 
     MinecraftContainerVisit reopen() {
-        var next = new MinecraftContainerVisit(minecraft, navigation, target, avoidPickups, reusePosition, tightApproach);
+        var next = new MinecraftContainerVisit(minecraft, target);
         next.expectedBlockType = expectedBlockType;
         return next;
     }
@@ -187,12 +163,7 @@ final class MinecraftContainerVisit {
         return openRequested != null;
     }
 
-    void cancelNavigation() {
-        if (approach != null) approach.cancel();
-    }
-
     void handOffMenu() {
         menus.end();
-        cancelNavigation();
     }
 }

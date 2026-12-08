@@ -71,13 +71,21 @@ class TaskModuleCatalogTest {
                         Function.identity()
                 ));
 
+        var classification = modules.get(dev.stowling.v2.model.AutoClassifyDefinition.CLASSIFICATION_MODULE);
+        assertTrue(parameter(classification, ConfigValidator.CACHE_LOCATION_REF).required());
+        assertTrue(parameter(classification, "targetRefs").required());
+        assertEquals("false", parameter(classification, "sourceBoxPreprocessingEnabled").defaultValue());
+
+        var pickup = modules.get(ConfigValidator.DROPPED_ITEM_PICKUP);
+        assertEquals("coordinate-reference", parameter(pickup, ConfigValidator.AREA_REF).kind());
+        assertEquals("area-reference", parameter(pickup, ConfigValidator.CACHE_LOCATION_REF).kind());
+        assertFalse(parameter(pickup, ConfigValidator.PICKUP_RADIUS).required());
+        assertFalse(parameter(pickup, ConfigValidator.TASK_REF).required());
         assertEquals(
                 List.of(
-                        "COLLECT",
-                        "FIND",
-                        "READ",
-                        "WITHDRAW",
-                        "DEPOSIT"
+                        "OPEN",
+                        "DEPOSIT",
+                        "WITHDRAW"
                 ),
                 parameter(
                         modules.get(ConfigValidator.CONTAINER_INTERACTION),

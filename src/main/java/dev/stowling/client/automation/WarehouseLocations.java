@@ -6,6 +6,7 @@ import dev.stowling.automation.EmptyBoxSupplyPlan;
 import dev.stowling.automation.TemporaryContainerResolver;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.config.StorageSettingsStore;
+import dev.stowling.v2.model.CategoryZoneOptions;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
@@ -108,6 +109,32 @@ final class WarehouseLocations {
         var reserved = taskStorage(context).emptyBoxContainers();
         return scan.containers().stream().filter(target ->
                 target.entrances().stream().noneMatch(reserved::contains)).toList();
+    }
+
+    List<ContainerTarget> materialSources(TaskExecutionContext context, ResourceReference ref) {
+        if (ref.type() == ResourceType.WAREHOUSE) return robotWarehouseContainers(context, ref);
+        if (ref.type() != ResourceType.CATEGORY_ZONE) throw new IllegalArgumentException("请选择分类区或机器人仓库");
+        var zone = context.categoryZones().get(ref.uuid());
+        if (zone == null) throw new IllegalArgumentException("取货分类区不存在");
+        if (zone.scan() != null && !context.navigation().isInDimension(zone.scan().dimension())) {
+            throw new IllegalStateException("当前维度与扫描分类区不同，请返回扫描时的维度");
+        }
+        var reserved = Set.copyOf(taskStorage(context).emptyBoxContainers());
+        var sources = new ArrayList<ContainerTarget>();
+        for (var binding : zone.bindings()) {
+            var area = binding.storageArea();
+            var region = new RegionDefinition(binding.id(), zone.name(), area.firstX(), area.firstY(),
+                    area.firstZ(), area.secondX(), area.secondY(), area.secondZ());
+            var scan = context.containerRegions().scanComplete(region, TemporaryContainerResolver.TYPES, 1_000_000);
+            if (!scan.succeeded()) throw new IllegalStateException(scan.message());
+            var policy = CategoryZoneOptions.classificationStoragePolicy(null, binding.storagePolicy(), false);
+            for (var target : scan.containers()) {
+                if (target.entrances().stream().anyMatch(p -> reserved.contains(p)
+                        || zone.bindings().stream().anyMatch(b -> b.markerArea().contains(p)))) continue;
+                sources.add(target.withStandingArea(binding.standingArea(), policy));
+            }
+        }
+        return ContainerTarget.distinct(sources);
     }
 
     StorageAutomationSettings taskStorage(TaskExecutionContext context) {

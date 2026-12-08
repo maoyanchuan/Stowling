@@ -12,8 +12,6 @@
     <script src="/common.js" defer></script>
     <script src="/resource-picker.js" defer></script>
     <script src="/settings-ui.js" defer></script>
-    <script src="/task-debug-mode.js" defer></script>
-    <script src="/storage-experiments.js" defer></script>
     <script src="/task-select-ui.js" defer></script>
     <script src="/v2-task-model.js" defer></script>
     <script src="/coordinate-model.js" defer></script>
@@ -112,12 +110,13 @@
                         </div>
                         <div id="task-progress-meter" class="rail-progress">
                             <div class="rail-progress-row">
-                                <span id="task-progress-label" class="rail-progress-label">当前步骤</span>
-                                <b id="task-progress-value" class="rail-progress-num">0 / 0</b>
+                                <span id="task-progress-label" class="rail-progress-label">暂无运行任务</span>
+                                <b id="task-progress-value" class="rail-progress-num">空闲</b>
                             </div>
-                            <div id="task-progress-segments" class="rail-meter" aria-hidden="true">
+                            <div id="task-progress-segments" class="rail-meter" data-state="idle" aria-hidden="true">
                                 <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
                             </div>
+                            <p id="task-progress-detail" class="rail-progress-detail" hidden></p>
                         </div>
                         <div id="task-log-list" class="rail-log-list" role="log"
                              aria-label="任务进度与扫描记录" aria-live="off" tabindex="0"></div>
@@ -156,11 +155,6 @@
                                 <span id="move-task-count" class="count-label">0</span>
                             </div>
                             <div class="task-heading-actions">
-                                <label class="task-debug-mode" for="task-debug-mode">
-                                    <span>实验性模式</span>
-                                    <input id="task-debug-mode" class="settings-switch"
-                                           type="checkbox" role="switch">
-                                </label>
                                 <button id="refresh-move-tasks" class="ghost compact"
                                         type="button">刷新</button>
                             </div>
@@ -220,10 +214,10 @@
                                     <fieldset disabled>
                                         <div class="move-field">
                                             <span class="settings-copy">
-                                                <label for="refresh-cache-target">选区</label>
+                                                <label for="refresh-cache-target">刷新选区</label>
                                                 <span id="refresh-cache-target-note"
                                                       class="settings-description">
-                                                    刷新此区域内已启用类型的容器缓存。
+                                                    按选择顺序逐区刷新普通箱、木桶与潜影盒；分类区仅刷新储存区并自动排除样品箱。
                                                 </span>
                                             </span>
                                             <select id="refresh-cache-target" required multiple
@@ -235,60 +229,6 @@
                                         </div>
                                         <p id="refresh-target-order" class="move-target-note"
                                            aria-live="polite" hidden></p>
-                                        <label class="move-field refresh-cache-switch-row">
-                                            <span class="settings-copy">
-                                                <span>分类区仅刷新储存容器</span>
-                                                <span class="settings-description">
-                                                    默认关闭；分类区仅打开储存区，不扫描识别区。
-                                                </span>
-                                            </span>
-                                            <input id="refresh-category-storage-only"
-                                                   type="checkbox">
-                                        </label>
-                                        <details id="refresh-kind-settings"
-                                                 class="settings-disclosure">
-                                            <summary id="refresh-kind-summary" class="settings-row"
-                                                     aria-controls="refresh-kind-options">
-                                                <span class="settings-copy">
-                                                    <strong>容器类型</strong>
-                                                    <span id="refresh-kind-selection"
-                                                          class="settings-description">
-                                                        箱子、木桶、潜影盒
-                                                    </span>
-                                                </span>
-                                                <span class="settings-chevron"
-                                                      aria-hidden="true"></span>
-                                            </summary>
-                                            <div id="refresh-kind-options" class="settings-detail"
-                                                 hidden>
-                                                <div class="task-settings-inner">
-                                                    <label class="move-field
-                                                           refresh-cache-switch-row">
-                                                        <span>箱子</span>
-                                                        <input type="checkbox"
-                                                               data-refresh-kind="chests" checked>
-                                                    </label>
-                                                    <label class="move-field
-                                                           refresh-cache-switch-row">
-                                                        <span>木桶</span>
-                                                        <input type="checkbox"
-                                                               data-refresh-kind="barrels" checked>
-                                                    </label>
-                                                    <label class="move-field
-                                                           refresh-cache-switch-row">
-                                                        <span>潜影盒</span>
-                                                        <input type="checkbox" checked
-                                                               data-refresh-kind="shulkerBoxes">
-                                                    </label>
-                                                    <label class="move-field
-                                                           refresh-cache-switch-row">
-                                                        <span>其他容器</span>
-                                                        <input type="checkbox"
-                                                               data-refresh-kind="otherContainers">
-                                                    </label>
-                                                </div>
-                                            </div>
-                                        </details>
                                         <label class="move-field" for="refresh-schedule-mode">
                                             <span>触发方式</span>
                                             <select id="refresh-schedule-mode">
@@ -345,51 +285,6 @@
                                                 </label>
                                             </div>
                                         </div>
-                                        <section id="refresh-experiments-settings"
-                                                 class="auto-config-section task-experiments-section"
-                                                 aria-labelledby="refresh-experiments-title"
-                                                 hidden inert>
-                                            <div class="auto-phase-header">
-                                                <button id="refresh-experiments-toggle"
-                                                        class="auto-phase-toggle" type="button"
-                                                        aria-expanded="false"
-                                                        aria-controls="refresh-experiments-body">
-                                                    <span class="auto-phase-copy">
-                                                        <strong id="refresh-experiments-title">
-                                                            实验性设置
-                                                        </strong>
-                                                        <small id="refresh-experiments-summary">
-                                                            未启用
-                                                        </small>
-                                                    </span>
-                                                    <span class="move-task-chevron"
-                                                          aria-hidden="true"></span>
-                                                </button>
-                                            </div>
-                                            <div id="refresh-experiments-body"
-                                                 class="auto-phase-body" hidden inert>
-                                                <div class="task-settings-inner">
-                                                    <label id="refresh-multi-area-sequence-row"
-                                                           class="move-field
-                                                                  refresh-cache-switch-row
-                                                                  task-experiment-row">
-                                                        <span class="settings-copy">
-                                                            <span class="task-debug-title">
-                                                                <span>多选区按选择顺序刷新</span>
-                                                                <span class="task-debug-badge">
-                                                                    实验性设置
-                                                                </span>
-                                                            </span>
-                                                            <span class="settings-description">
-                                                                实验性设置，默认关闭；逐区处理，重叠区域的箱子本轮去重。
-                                                            </span>
-                                                        </span>
-                                                        <input id="refresh-multi-area-sequence"
-                                                               type="checkbox">
-                                                    </label>
-                                                </div>
-                                            </div>
-                                        </section>
                                         <p id="refresh-cache-message" class="field-message"
                                            role="status" aria-live="polite" hidden></p>
                                         <div class="coordinate-task-actions">
@@ -401,14 +296,14 @@
                                 </form>
                             </div>
                         </article>
-                        <article id="material-editor" class="move-saved-task is-draft" hidden>
-                            <button id="toggle-material-draft" class="move-task-summary"
-                                    type="button" aria-expanded="false"
-                                    aria-controls="material-draft-body">
-                                <span class="move-task-kind" aria-hidden="true">
+                        <article id="material-editor"
+                                 class="pickup-task-module material-task-module" hidden>
+                            <div class="pickup-task-header">
+                                <h3 class="pickup-task-title">
                                     <svg width="32" height="32" viewBox="0 0 32 32" fill="none"
                                          stroke="currentColor" stroke-width="1.65"
-                                         stroke-linecap="round" stroke-linejoin="round">
+                                         stroke-linecap="round" stroke-linejoin="round"
+                                         aria-hidden="true">
                                         <rect x="4" y="5" width="19" height="22" rx="2.5"
                                               fill="var(--tile-left)" />
                                         <path d="M8.5 11h10M8.5 15.5h8M8.5 20h5.5" />
@@ -416,54 +311,87 @@
                                         <path fill="var(--tile-left)" d="m17 17 6 3v7l-6-3Z" />
                                         <path fill="var(--tile-right)" d="m23 20 6-3v7l-6 3Z" />
                                     </svg>
-                                </span>
-                                <span class="move-task-overview">
-                                    <strong>新建 · 自动收集材料</strong>
-                                    <span>上传投影并选择交付位置</span>
-                                </span>
-                                <span class="move-task-state">未保存</span>
-                                <span class="move-task-chevron" aria-hidden="true">⌄</span>
-                            </button>
-                            <div id="material-draft-body" class="move-task-body" hidden>
-                                <form id="material-task-form" class="move-task-form">
+                                    新建 · 自动收集材料
+                                </h3>
+                                <button id="toggle-material-draft" class="pickup-task-expand"
+                                        type="button" aria-expanded="false"
+                                        aria-label="展开自动收集材料设置"
+                                        aria-controls="material-draft-body">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+                                         stroke="currentColor" stroke-width="1.8"
+                                         stroke-linecap="round" stroke-linejoin="round"
+                                         aria-hidden="true">
+                                        <path d="m6 9 6 6 6-6" />
+                                    </svg>
+                                </button>
+                                <input class="settings-switch" type="checkbox" role="switch"
+                                       disabled aria-label="运行自动收集材料任务"
+                                       title="上传投影、选择取货来源与交付位置并自动保存后可运行">
+                            </div>
+                            <div id="material-draft-body" class="pickup-task-body" hidden>
+                                <form id="material-task-form" class="material-task-form" novalidate>
                                     <fieldset disabled>
                                         <details id="material-source-settings"
                                                  class="settings-disclosure">
                                             <summary id="material-source-summary"
                                                      class="settings-row">
                                                 <span class="settings-copy">
-                                                    <strong>投影与材料</strong>
-                                                </span>
-                                                <span id="material-source-description"
-                                                      class="settings-description
-                                                             material-section-description">
-                                                    未选择投影
+                                                    <strong>投影与取货</strong>
+                                                    <span id="material-source-description"
+                                                          class="settings-description">
+                                                        未选择投影
+                                                    </span>
                                                 </span>
                                                 <span class="settings-chevron"
-                                                      aria-hidden="true">›</span>
+                                                      aria-hidden="true"></span>
                                             </summary>
                                             <div id="material-source-options"
                                                  class="settings-detail" hidden>
-                                                <label class="move-field" for="material-file">
-                                                    <span>投影文件（.litematic）</span>
-                                                    <input id="material-file" type="file"
-                                                           accept=".litematic">
-                                                </label>
-                                                <p id="material-preview-status"
-                                                   class="field-message" role="status">
-                                                    选择投影文件后自动解析材料
-                                                </p>
-                                                <div id="material-preview" hidden>
-                                                    <p id="material-preview-title"
-                                                       class="move-target-note">材料清单</p>
-                                                    <ul id="material-preview-items"></ul>
+                                                <div class="task-settings-inner">
+                                                    <div class="move-field">
+                                                        <span class="settings-copy">
+                                                            <label for="material-file">
+                                                                投影文件（.litematic）
+                                                            </label>
+                                                            <span id="material-preview-status"
+                                                                  class="settings-description"
+                                                                  role="status">
+                                                                选择投影文件后自动解析材料
+                                                            </span>
+                                                        </span>
+                                                        <input id="material-file" type="file"
+                                                               accept=".litematic">
+                                                    </div>
+                                                    <div id="material-preview"
+                                                         class="material-preview-panel" hidden>
+                                                        <div class="material-preview-head">
+                                                            <strong id="material-preview-title">
+                                                                材料清单
+                                                            </strong>
+                                                            <span id="material-preview-note"
+                                                                  class="settings-description"
+                                                                  hidden></span>
+                                                        </div>
+                                                        <ul id="material-preview-items"></ul>
+                                                    </div>
+                                                    <div class="move-field">
+                                                        <span class="settings-copy">
+                                                            <label for="material-source-zone">
+                                                                取货来源
+                                                            </label>
+                                                            <span id="material-source-zone-note"
+                                                                  class="settings-description">
+                                                                只从选中的分类区储存箱或普通区域取货，自动排除交付箱与样品箱。
+                                                            </span>
+                                                        </span>
+                                                        <select id="material-source-zone" required
+                                                                data-placeholder="请选择取货分类区或区域"
+                                                                data-option-description="分类区储存箱或普通区域容器"
+                                                                aria-describedby="material-source-zone-note">
+                                                            <option value="">请选择取货分类区或区域</option>
+                                                        </select>
+                                                    </div>
                                                 </div>
-                                                <label class="move-field">
-                                                    <span>取料范围</span>
-                                                    <select id="material-source-zone">
-                                                        <option value="">全部可用库存</option>
-                                                    </select>
-                                                </label>
                                             </div>
                                         </details>
                                         <details id="material-delivery-settings"
@@ -472,62 +400,69 @@
                                                      class="settings-row">
                                                 <span class="settings-copy">
                                                     <strong>交付设置</strong>
-                                                </span>
-                                                <span id="material-delivery-description"
-                                                      class="settings-description
-                                                             material-section-description">
-                                                    选择交付位置
+                                                    <span id="material-delivery-description"
+                                                          class="settings-description">
+                                                        选择交付位置
+                                                    </span>
                                                 </span>
                                                 <span class="settings-chevron"
-                                                      aria-hidden="true">›</span>
+                                                      aria-hidden="true"></span>
                                             </summary>
                                             <div id="material-delivery-options"
                                                  class="settings-detail" hidden>
-                                                <label class="move-field"
-                                                       for="material-destination">
-                                                    <span>交付容器或区域</span>
-                                                    <select id="material-destination"
-                                                            required></select>
-                                                </label>
-                                                <div id="material-boxed-settings">
-                                                    <input id="material-boxed-delivery"
-                                                           type="checkbox"
-                                                           aria-describedby="material-boxed-note">
-                                                    <div id="material-boxed-options"
-                                                         class="settings-detail" hidden>
-                                                        <div id="material-boxed-modes"
-                                                             role="radiogroup"
-                                                             aria-label="潜影盒交付方式">
-                                                            <label class="move-field
-                                                                          material-switch-field"
-                                                                   for="material-mixed-boxes">
-                                                                <span>混杂盒交付</span>
-                                                                <input id="material-mixed-boxes"
-                                                                       type="radio" checked
-                                                                       name="material-boxed-mode"
-                                                                       value="mixed">
+                                                <div class="task-settings-inner">
+                                                    <div class="move-field">
+                                                        <span class="settings-copy">
+                                                            <label for="material-destination">
+                                                                交付容器或区域
                                                             </label>
-                                                            <label class="move-field
-                                                                          material-switch-field"
-                                                                   for="material-pure-boxes">
-                                                                <span>纯净盒交付</span>
-                                                                <input id="material-pure-boxes"
-                                                                       type="radio"
-                                                                       name="material-boxed-mode"
-                                                                       value="pure">
-                                                            </label>
+                                                            <span id="material-destination-note"
+                                                                  class="settings-description">
+                                                                交付处已有散料与潜影盒内一层材料会自动抵扣需求。
+                                                            </span>
+                                                        </span>
+                                                        <select id="material-destination" required
+                                                                data-placeholder="请选择交付位置"
+                                                                aria-describedby="material-destination-note">
+                                                        </select>
+                                                    </div>
+                                                    <div id="material-boxed-settings">
+                                                        <input id="material-boxed-delivery"
+                                                               type="checkbox"
+                                                               aria-describedby="material-boxed-note">
+                                                        <div id="material-boxed-options"
+                                                             class="settings-detail" hidden>
+                                                            <div class="task-settings-inner">
+                                                                <div id="material-boxed-modes"
+                                                                     role="radiogroup"
+                                                                     aria-label="潜影盒交付方式">
+                                                                    <label class="move-field
+                                                                                  material-switch-field"
+                                                                           for="material-mixed-boxes">
+                                                                        <span>混杂盒交付</span>
+                                                                        <input id="material-mixed-boxes"
+                                                                               type="radio" checked
+                                                                               name="material-boxed-mode"
+                                                                               value="mixed">
+                                                                    </label>
+                                                                    <label class="move-field
+                                                                                  material-switch-field"
+                                                                           for="material-pure-boxes">
+                                                                        <span>纯净盒交付</span>
+                                                                        <input id="material-pure-boxes"
+                                                                               type="radio"
+                                                                               name="material-boxed-mode"
+                                                                               value="pure">
+                                                                    </label>
+                                                                </div>
+                                                                <p id="material-boxed-note"
+                                                                   class="auto-config-note">
+                                                                    混杂盒可混装多种材料；纯净盒每盒只装一种材料。装箱时任意颜色空潜影盒均可使用。
+                                                                </p>
+                                                            </div>
                                                         </div>
-                                                        <p id="material-boxed-note"
-                                                           class="move-target-note">
-                                                            混杂盒可混装多种材料；纯净盒每盒只装一种材料。
-                                                            散料使用公共设施的空潜影盒装箱，
-                                                            清单所需的空潜影盒单独交付。
-                                                        </p>
                                                     </div>
                                                 </div>
-                                                <p class="move-target-note">
-                                                    交付处已有的材料会抵扣需求。
-                                                </p>
                                             </div>
                                         </details>
                                         <details id="material-unstackable-settings"
@@ -535,62 +470,55 @@
                                             <summary id="material-unstackable-summary"
                                                      class="settings-row">
                                                 <span class="settings-copy">
-                                                    <strong>不可堆叠材料</strong>
-                                                </span>
-                                                <span id="material-unstackable-description"
-                                                      class="settings-description
-                                                             material-section-description">
-                                                    全部收集
+                                                    <strong>投影过滤选项</strong>
+                                                    <span id="material-unstackable-description"
+                                                          class="settings-description">
+                                                        默认过滤
+                                                    </span>
                                                 </span>
                                                 <span class="settings-chevron"
-                                                      aria-hidden="true">›</span>
+                                                      aria-hidden="true"></span>
                                             </summary>
                                             <div id="material-unstackable-options"
                                                  class="settings-detail" hidden>
-                                                <label class="move-field material-switch-field"
-                                                       for="material-ice-instead-of-water">
-                                                    <span>用普通冰代替水桶</span>
-                                                    <input id="material-ice-instead-of-water"
-                                                           type="checkbox">
-                                                </label>
-                                                <label class="move-field material-switch-field"
-                                                       for="material-skip-water">
-                                                    <span>不收集水桶</span>
-                                                    <input id="material-skip-water" type="checkbox">
-                                                </label>
-                                                <label class="move-field material-switch-field"
-                                                       for="material-skip-lava">
-                                                    <span>不收集岩浆桶</span>
-                                                    <input id="material-skip-lava" type="checkbox">
-                                                </label>
-                                                <label class="move-field material-switch-field"
-                                                       for="material-skip-shulker-boxes">
-                                                    <span>不收集潜影盒</span>
-                                                    <input id="material-skip-shulker-boxes"
-                                                           type="checkbox">
-                                                </label>
-                                                <label class="move-field material-switch-field"
-                                                       for="material-skip-minecarts">
-                                                    <span>不收集矿车</span>
-                                                    <input id="material-skip-minecarts"
-                                                           type="checkbox">
-                                                </label>
-                                                <p class="move-target-note">
-                                                    潜影盒包含所有颜色，矿车包含各类变种。
-                                                    开启“不收集”即排除该类材料，装箱用盒由交付设置控制。
-                                                </p>
+                                                <div class="task-settings-inner">
+                                                    <label class="move-field material-switch-field"
+                                                           for="material-ice-instead-of-water">
+                                                        <span>用普通冰代替水桶</span>
+                                                        <input id="material-ice-instead-of-water"
+                                                               type="checkbox">
+                                                    </label>
+                                                    <label class="move-field material-switch-field"
+                                                           for="material-skip-water">
+                                                        <span>不收集水桶</span>
+                                                        <input id="material-skip-water"
+                                                               type="checkbox">
+                                                    </label>
+                                                    <label class="move-field material-switch-field"
+                                                           for="material-skip-lava">
+                                                        <span>不收集岩浆桶</span>
+                                                        <input id="material-skip-lava"
+                                                               type="checkbox">
+                                                    </label>
+                                                    <label class="move-field material-switch-field"
+                                                           for="material-skip-minecarts">
+                                                        <span>不收集矿车</span>
+                                                        <input id="material-skip-minecarts"
+                                                               type="checkbox">
+                                                    </label>
+                                                    <p class="auto-config-note">
+                                                        投影中的潜影盒一律自动跳过；水瓶需求按普通可饮用药水处理，装箱用盒由交付设置控制。
+                                                    </p>
+                                                </div>
                                             </div>
                                         </details>
                                         <div id="material-storage-settings"></div>
-                                        <div id="material-storage-experiments"></div>
                                         <p id="material-save-status" class="field-message"
                                            role="status" aria-live="polite"></p>
-                                        <div class="move-form-actions">
+                                        <div class="coordinate-task-actions">
                                             <button id="delete-material-task"
                                                     class="ghost danger-action task-delete-action"
                                                     type="button" hidden>删除任务</button>
-                                            <button id="material-cancel" class="secondary"
-                                                    type="button">关闭</button>
                                         </div>
                                     </fieldset>
                                 </form>
@@ -636,7 +564,7 @@
                                                 <label for="auto-eat-threshold">进食阈值</label>
                                                 <span id="auto-eat-threshold-note"
                                                       class="settings-description">
-                                                    饱食度不高于此值时进食，范围 0–19。
+                                                    饱食度不高于此值时进食，吃到超过此值停止，范围 0–19。
                                                 </span>
                                             </span>
                                             <input id="auto-eat-threshold" type="number" min="0"
@@ -682,9 +610,7 @@
                                                 <label for="auto-eat-refill">自动补给</label>
                                                 <span id="auto-eat-inventory-note"
                                                       class="settings-description">
-                                                    在 <a href="/backpack.html"
-                                                        class="text-link">背包管理</a>
-                                                    将食物设为「保留自用」。
+                                                    仅食用背包中该种食物，吃光后不自动补给。
                                                 </span>
                                             </span>
                                             <span class="auto-eat-refill-actions">
@@ -720,7 +646,7 @@
                                                             aria-describedby="auto-eat-chest-note">
                                                     </select>
                                                     <small id="auto-eat-chest-note">
-                                                        补给食物自动设为「保留自用」。
+                                                        身上吃光后再前往此箱补给，拿到后自动整组锁定。
                                                         <a href="/coordinates.html#coordinate-points"
                                                            class="text-link">管理坐标 →</a>
                                                     </small>
@@ -731,28 +657,14 @@
                                                             拿取数量（个）
                                                         </label>
                                                         <span class="settings-description">
-                                                            每次最多拿取此数量，拿取后自动锁定自用。
+                                                            每次最多拿取此数量，拿取后自动整组锁定。
                                                         </span>
                                                     </span>
                                                     <input id="auto-eat-refill-count" type="number"
                                                            min="1" max="2304" step="1" required>
                                                 </div>
-                                                <div class="move-field auto-eat-switch-row">
-                                                    <span class="settings-copy">
-                                                        <label for="auto-eat-prefer-inventory">
-                                                            优先吃身上的食物
-                                                        </label>
-                                                        <span class="settings-description">
-                                                            优先吃身上锁定的食物；关闭后先去食物箱补给。
-                                                        </span>
-                                                    </span>
-                                                    <input id="auto-eat-prefer-inventory"
-                                                           type="checkbox" role="switch"
-                                                           aria-label="优先吃身上的食物" checked>
-                                                </div>
                                             </div>
                                         </div>
-                                        <div id="auto-eat-storage-experiments"></div>
                                         <p id="auto-eat-message" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="coordinate-task-actions">
@@ -842,7 +754,7 @@
                                 选择目标并自动保存后可开始任务
                             </p>
                         </article>
-                        <article id="auto-task-draft" class="move-saved-task is-draft" hidden>
+                        <article id="auto-task-draft" class="pickup-task-module" hidden>
                             <div class="pickup-task-header">
                                 <h3 class="pickup-task-title">
                                     <svg id="auto-draft-icon" aria-hidden="true" viewBox="0 0 32 32"
@@ -854,21 +766,22 @@
                                         <path fill="var(--tile-right)" d="m16 16 13-6v12l-13 6Z" />
                                         <path d="m9 7 13 6v5l-3 1v-5" />
                                     </svg>
-                                    <strong id="auto-draft-title">新建 · 掉落物拾取</strong>
+                                    <span id="auto-draft-title">新建 · 掉落物拾取</span>
                                 </h3>
                                 <button id="toggle-auto-draft" class="pickup-task-expand"
                                         type="button" aria-expanded="false"
                                         aria-label="展开掉落物拾取设置"
                                         aria-controls="auto-draft-body">
-                                    <svg aria-hidden="true" viewBox="0 0 24 24" width="20"
-                                         height="20" fill="none" stroke="currentColor"
-                                         stroke-width="1.8"><path d="m6 9 6 6 6-6"/></svg>
+                                    <svg aria-hidden="true" viewBox="0 0 24 24" width="18"
+                                         height="18" fill="none" stroke="currentColor"
+                                         stroke-width="1.8" stroke-linecap="round"
+                                         stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
                                 </button>
                                 <input id="auto-draft-run" class="settings-switch" type="checkbox"
                                        role="switch" disabled hidden aria-label="运行分类任务"
                                        title="配置完整并自动保存后可开始任务">
                             </div>
-                            <div id="auto-draft-body" class="move-task-body" hidden>
+                            <div id="auto-draft-body" class="pickup-task-body" hidden>
                                 <form id="auto-task-form" class="auto-task-form" hidden novalidate>
                                     <fieldset id="auto-task-fields" disabled>
                                         <ol id="combined-task-preview" class="auto-phase-preview"
@@ -881,6 +794,20 @@
                                             <select id="auto-cache-location" required>
                                                 <option value="">选择缓存位置</option>
                                             </select>
+                                        </label>
+                                        <label id="auto-source-box-preprocessing-row"
+                                               class="move-field auto-switch-row"
+                                               for="auto-source-box-preprocessing" hidden inert>
+                                            <span class="settings-copy">
+                                                <span>待分类区整盒预处理</span>
+                                                <span class="settings-description">
+                                                    合并来源箱与背包未锁定物品计算；原满盒直接保留，散料够一盒且目标允许存盒时先打满盒再送。
+                                                </span>
+                                            </span>
+                                            <input id="auto-source-box-preprocessing"
+                                                   class="settings-switch"
+                                                   type="checkbox" role="switch"
+                                                   aria-label="待分类区整盒预处理">
                                         </label>
                                         <section id="auto-collection-settings"
                                                  class="auto-config-section"
@@ -1172,124 +1099,9 @@
                                             </div>
                                         </section>
                                         <div id="auto-cleanup-settings"></div>
-                                        <section id="auto-experiments-settings"
-                                                 class="auto-config-section task-experiments-section"
-                                                 aria-labelledby="auto-experiments-title"
-                                                 hidden inert>
-                                            <div class="auto-phase-header">
-                                                <button id="auto-experiments-toggle"
-                                                        class="auto-phase-toggle" type="button"
-                                                        aria-expanded="false"
-                                                        aria-controls="auto-experiments-body">
-                                                    <span class="auto-phase-copy">
-                                                        <strong id="auto-experiments-title">
-                                                            实验性设置
-                                                        </strong>
-                                                        <small id="auto-experiments-summary">
-                                                            未启用实验性设置
-                                                        </small>
-                                                    </span>
-                                                    <span class="move-task-chevron"
-                                                          aria-hidden="true"></span>
-                                                </button>
-                                            </div>
-                                            <div id="auto-experiments-body"
-                                                 class="auto-phase-body" hidden inert>
-                                                <label class="task-experiment-row" hidden inert>
-                                                    <span class="settings-copy">
-                                                        <span class="task-debug-title">
-                                                            <span id="auto-packing-recovery-stand-title">放盒前先到达回收站位</span>
-                                                            <span class="task-debug-badge">实验性设置</span>
-                                                        </span>
-                                                        <span id="auto-packing-recovery-stand-help" class="settings-description">
-                                                            先在同层 5×1×5 内找放盒点，站位不可达时换点，再扩大到 11×3×11。到位后才放盒。
-                                                        </span>
-                                                    </span>
-                                                    <input id="auto-packing-recovery-stand" type="checkbox" role="switch"
-                                                           class="settings-switch" aria-labelledby="auto-packing-recovery-stand-title"
-                                                           aria-describedby="auto-packing-recovery-stand-help">
-                                                </label>
-                                                <section id="auto-packing-settings"
-                                                         class="auto-config-section
-                                                                auto-cache-submenu"
-                                                         aria-labelledby="auto-packing-title"
-                                                         hidden inert>
-                                                    <div class="auto-phase-header">
-                                                        <button id="auto-packing-toggle"
-                                                                class="auto-phase-toggle"
-                                                                type="button"
-                                                                aria-expanded="false"
-                                                                aria-controls="auto-packing-body">
-                                                            <span class="task-debug-title">
-                                                                <strong id="auto-packing-title">
-                                                                    打包缓存
-                                                                </strong>
-                                                                <span class="task-debug-badge">
-                                                                    实验性设置
-                                                                </span>
-                                                            </span>
-                                                            <span class="move-task-chevron"
-                                                                  aria-hidden="true"></span>
-                                                        </button>
-                                                        <label class="auto-phase-switch"
-                                                               for="auto-cache-packing-enabled">
-                                                            <span class="visually-hidden">
-                                                                打包缓存（实验性设置）
-                                                            </span>
-                                                            <input id="auto-cache-packing-enabled"
-                                                                   type="checkbox" role="switch">
-                                                            <span class="auto-switch-track"
-                                                                  aria-hidden="true"></span>
-                                                        </label>
-                                                    </div>
-                                                    <div id="auto-packing-body"
-                                                         class="auto-phase-body" hidden>
-                                                        <p id="combined-packing-help"
-                                                           class="auto-config-note">
-                                                            实验性设置，默认关闭。开启后，在拾取过程中
-                                                            处理缓存容量不足，尝试装盒或分类腾出空间。
-                                                            关闭后只执行普通拾取和存入缓存。
-                                                        </p>
-                                                        <p id="pickup-packing-help"
-                                                           class="auto-config-note" hidden>
-                                                            实验性设置；按缓存箱已占用的槽位计算，达到阈值后尝试
-                                                            装盒回存，需要空潜影盒供应。
-                                                        </p>
-                                                        <div class="move-fields">
-                                                            <label class="move-field"
-                                                                   for="auto-cache-mode">
-                                                                <span>缓存达到阈值后</span>
-                                                                <select id="auto-cache-mode">
-                                                                    <option value="PACK_FIRST">
-                                                                        打包优先
-                                                                    </option>
-                                                                    <option value="CLASSIFY_FIRST">
-                                                                        分类优先
-                                                                    </option>
-                                                                </select>
-                                                            </label>
-                                                            <label class="move-field"
-                                                                   for="auto-cache-threshold">
-                                                                <span>缓存容量阈值（%）</span>
-                                                                <input id="auto-cache-threshold"
-                                                                       type="number" min="1"
-                                                                       max="100"
-                                                                       step="1" value="80" required>
-                                                            </label>
-                                                        </div>
-                                                        <p id="combined-packing-mode-help"
-                                                           class="auto-config-note">
-                                                            按所有缓存箱已占用的槽位计算，默认 80%。
-                                                            打包优先会将投料装盒回存，盒子也放不下时再分类；
-                                                            分类优先会先腾出缓存空间。装盒需要空潜影盒供应。
-                                                        </p>
-                                                    </div>
-                                                </section>
-                                            </div>
-                                        </section>
                                         <p id="auto-task-message" class="field-message"
                                            role="status" aria-live="polite"></p>
-                                        <div class="move-form-actions">
+                                        <div class="coordinate-task-actions">
                                             <button id="delete-auto-task"
                                                     class="ghost danger-action task-delete-action"
                                                     type="button" hidden>删除任务</button>

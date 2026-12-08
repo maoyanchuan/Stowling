@@ -103,9 +103,9 @@ public final class StowlingRuntime implements AutoCloseable {
                 navigationPort,
                 new MinecraftDroppedItemObserver(minecraft, scheduler),
                 containerScanner,
-                containers.deposits(scheduler, navigationPort),
-                containers.withdrawals(scheduler, navigationPort),
-                containers.inspections(scheduler, navigationPort),
+                containers.deposits(scheduler),
+                containers.withdrawals(scheduler),
+                containers.inspections(scheduler),
                 categoryMarkerCache,
                 new MinecraftFoodConsumptionPort(minecraft, scheduler),
                 new MinecraftCategoryZoneResolver(
@@ -116,6 +116,7 @@ public final class StowlingRuntime implements AutoCloseable {
                 ),
                 StandardTaskModuleFactories.create()
         );
+        moduleRuntime.setPickupScan(new dev.stowling.client.automation.MinecraftPickupScan(minecraft));
         var protection = new PlayerInventoryProtectionStore(
                 configDirectory.resolve("stowling-player-inventory.json"));
         moduleRuntime.inventory().configureProtection(protection.load(), protection::save);

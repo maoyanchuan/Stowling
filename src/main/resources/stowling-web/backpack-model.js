@@ -5,11 +5,14 @@
      * @returns {object} */
     function lockChange(snapshot, slotIndex, locked) {
         if (!snapshot.available || snapshot.busy) {
-            throw new RangeError("请等待任务和收尾结束后调整栏位锁定");
+            throw new RangeError("请等待任务和收尾结束后调整物品锁定");
         }
         if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= 36
                 || typeof locked !== "boolean") {
             throw new RangeError("请选择有效的背包栏位");
+        }
+        if (!snapshot.slots.some(slot => slot.index === slotIndex && slot.count > 0)) {
+            throw new RangeError("请选择一组物品");
         }
         return {revision: String(snapshot.revision), slotIndex, locked};
     }
@@ -19,13 +22,14 @@
         return Array.from({length: 36}, (_, index) => (index + 9) % 36);
     }
 
-    /** @param {object} slot @param {boolean} locked @returns {string[]} */
-    function slotDetails(slot, locked) {
+    /** @param {object} slot @param {string[]} sources @returns {string[]} */
+    function slotDetails(slot, sources) {
         const details = [...(slot.tooltip || [])];
         if (slot.maxDurability > 0) {
             details.push(`耐久 ${slot.remainingDurability} / ${slot.maxDurability}`);
         }
-        details.push(locked ? "栏位已锁定 · 自动搬运跳过此格" : "栏位未锁定 · 物品可自动存入");
+        if (slot.count > 0) details.push(sources.length
+            ? "整组已锁定 · " + sources.join("、") : "物品未锁定");
         return details;
     }
 

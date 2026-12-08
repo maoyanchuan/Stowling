@@ -15,10 +15,8 @@ import dev.stowling.v2.model.StorageMode;
 import dev.stowling.v2.model.StoragePolicy;
 import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
 import dev.stowling.client.automation.MinecraftStorageAutomation.MaterialCollection;
-import dev.stowling.v2.model.MaterialRequirements;
-import dev.stowling.v2.runtime.modules.TaskProgress;
+import dev.stowling.v2.runtime.modules.WarehouseModule;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Map;
@@ -260,26 +258,14 @@ class MinecraftNamedItemClassificationTest {
         var empty = named(box(List.of()), "Packaging");
         empty.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         var loaded = named(box(List.of(stone, sample, bucket)), "Supplies");
-        var requested = Map.of("minecraft:stone", 8, "minecraft:bucket", 1,
-                "minecraft:water_bucket", 1, "minecraft:diamond_pickaxe", 1,
-                "minecraft:black_shulker_box", 1);
-        var demand = new MaterialDeliveryDemand(requested, new TaskProgress());
-        var contents = List.of(sample, bucket, pick, water, empty, loaded);
-        MaterialCollection.creditDestination(contents, demand);
-        assertEquals(Map.of("minecraft:stone", 4, "minecraft:bucket", 1), demand.remaining());
-
-        var remaining = new LinkedHashMap<>(requested);
-        var byKey = new LinkedHashMap<String, String>();
-        assertEquals(Map.of(MinecraftItemIdentity.key(pick), 1, MinecraftItemIdentity.key(water), 1,
-                MinecraftItemIdentity.key(empty), 1), MaterialCollection.matching(contents, remaining, byKey));
-        assertEquals(1, EmptyBoxSupplyPlan.emptyCount(Map.of(MinecraftItemIdentity.key(empty), 1)));
-        var materials = MaterialCollection.materialsInBox(loaded);
-        assertFalse(MaterialRequirements.canDeliverBox("minecraft:stone", remaining, materials, false, false));
-        assertEquals(0, MaterialRequirements.reserveBoxes(remaining, materials, 1));
-        assertEquals(Map.of("minecraft:stone", 4), MaterialCollection.matching(
-                MinecraftItemIdentity.contents(loaded).nonEmptyItemCopyStream().toList(), remaining, byKey));
-        var pure = named(box(List.of(stone)), "Stone");
-        assertEquals(1, MaterialRequirements.reserveBoxes(remaining, MaterialCollection.materialsInBox(pure), 1));
+        var use = WarehouseModule.ItemUse.MATERIAL;
+        assertFalse(use.matches("minecraft:stone", MinecraftItemIdentity.key(sample)));
+        assertFalse(use.matches("minecraft:bucket", MinecraftItemIdentity.key(bucket)));
+        assertTrue(use.matches("minecraft:diamond_pickaxe", MinecraftItemIdentity.key(pick)));
+        assertTrue(use.matches("minecraft:water_bucket", MinecraftItemIdentity.key(water)));
+        assertTrue(WarehouseModule.ItemUse.PACKING.matches("minecraft:shulker_box", MinecraftItemIdentity.key(empty)));
+        assertFalse(WarehouseModule.ItemUse.PACKING.matches("minecraft:shulker_box", MinecraftItemIdentity.key(loaded)));
+        assertEquals(Map.of("minecraft:stone", 4), MaterialCollection.materialsInBox(loaded));
     }
 
     @Test

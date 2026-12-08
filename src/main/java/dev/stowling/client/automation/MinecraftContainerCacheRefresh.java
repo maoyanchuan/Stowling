@@ -1,7 +1,6 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.CoordinateMovement;
-import dev.stowling.automation.ContainerInspectionPort;
 import dev.stowling.automation.ContainerInspectionResult;
 import dev.stowling.automation.ContainerScanResult;
 import dev.stowling.automation.ContainerTarget;
@@ -11,15 +10,13 @@ import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.category.ContainerContentsCategoryRule;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
+import dev.stowling.v2.model.CategoryStandingSubregions;
 import dev.stowling.v2.model.ContainerCacheRefresh;
 import dev.stowling.v2.model.RegionDefinition;
-import dev.stowling.v2.model.ResourceReference;
-import dev.stowling.v2.model.ResourceType;
 import dev.stowling.v2.runtime.TaskTrace;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
-import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.Deque;
@@ -32,20 +29,16 @@ import java.util.Set;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.core.BlockPos;
-import red.jackf.chesttracker.api.memory.Memory;
-import red.jackf.chesttracker.api.memory.MemoryBankAccess;
 
+/** Legacy sample reads for the classification task. */
 final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
     private static final int CHUNK_TIMEOUT_TICKS = 2400;
-    private static final int MEMORY_WAIT_TICKS = 10;
 
     private final RefreshWorld world;
     private final TaskExecutionContext context;
     private final ContainerCacheRefresh options;
     private final Map<UUID, Map<BlockPosition, Set<String>>> markerReads = new LinkedHashMap<>();
     private final Map<UUID, Set<BlockPosition>> observedMarkers = new LinkedHashMap<>();
-    private final Map<BlockPosition, Boolean> visibility = new LinkedHashMap<>();
     private final Set<BlockPosition> markerPositions = new LinkedHashSet<>();
     private final Set<BlockPosition> visited = new HashSet<>();
     private final Deque<RegionDefinition> chunks = new ArrayDeque<>();
@@ -54,7 +47,6 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
     private List<CategoryBindingDefinition> bindings = List.of();
     private List<CategoryBindingDefinition> markerBindings = List.of();
     private List<AreaBounds> storageAreas = List.of();
-    private List<AreaBounds> markerAreas = List.of();
     private List<AreaBounds> scanAreas;
     private String scope;
     private final CoordinateMovement travel;
@@ -62,21 +54,12 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
     private int travelTicks;
     private ContainerTarget selected;
     private boolean inspecting;
-    private boolean needsInventory;
-    private boolean markerOnlyTarget;
-    private Object previousMemory;
-    private Set<String> lastItems;
-    private int memoryTicks;
     private int succeeded;
     private int failures;
     private boolean missingChunks;
     private String firstFailure;
     private TaskModuleResult terminal;
     private boolean stopRequested;
-    private ContainerInspectionPort readSession;
-    private int targetIndex;
-    private ResourceReference target;
-    private String areaName;
 
     MinecraftContainerCacheRefresh(Minecraft minecraft, MinecraftContainerRegionScanner scanner,
             TaskExecutionContext context, ContainerCacheRefresh options) {
@@ -93,36 +76,21 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
 
     @Override
     public TaskModuleResult start() {
-        if (options.targets().size() > 1 && !options.multiAreaEnabled()) {
-            return TaskModuleResult.failed("请在实验性设置中开启“多选区按选择顺序刷新”");
-        }
-        if (options.targets().stream().anyMatch(reference ->
-                reference.type() == ResourceType.CATEGORY_ZONE) && !options.markerOnly()
-                && !options.categoryStorageOnlyEnabled()) {
-            return TaskModuleResult.failed("请在刷新缓存设置中开启“分类区仅刷新储存容器”");
-        }
         if (!world.available()) {
             return TaskModuleResult.failed("进入游戏世界后才能刷新容器缓存");
         }
         scope = world.scope();
-        if (options.includeMarkersInInventory() && scope == null) {
-            return TaskModuleResult.failed("无法识别当前世界，不能保存识别区库存设置");
-        }
-        return startArea();
-    }
-
-    private TaskModuleResult startArea() {
-        target = options.targets().get(targetIndex);
-        bindings = List.of();
-        markerBindings = List.of();
-        markerAreas = List.of();
-        String name = selectAreas();
-        areaName = name;
-        if (scanAreas.isEmpty()) {
-            return options.targets().size() == 1
-                    ? TaskModuleResult.succeeded("选区没有需要刷新的容器")
-                    : TaskModuleResult.running("选区没有需要刷新的容器");
-        }
+        var target = options.target();
+        var zone = context.categoryZones().get(target.uuid());
+        bindings = CategoryStandingSubregions.segments(zone,
+                context.workspace().classificationTask()).stream()
+                .map(CategoryStandingSubregions.Segment::binding).toList();
+        storageAreas = bindings.stream().map(CategoryBindingDefinition::storageArea).distinct().toList();
+        markerBindings = bindings.stream().filter(binding ->
+                ContainerContentsCategoryRule.ID.equals(binding.ruleId())).toList();
+        scanAreas = markerBindings.stream().map(CategoryBindingDefinition::markerArea).distinct().toList();
+        if (scanAreas.isEmpty()) return TaskModuleResult.succeeded("选区没有需要刷新的容器");
+        String name = zone.name();
         var player = world.position();
         scanAreas.stream().flatMap(area -> ContainerCacheRefreshPlan.chunks(
                         target.uuid(), name, area).stream())
@@ -141,57 +109,8 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
         return TaskModuleResult.running("准备扫描选区「" + name + "」");
     }
 
-    private String selectAreas() {
-        UUID id = target.uuid();
-        String name;
-        if (target.type() == ResourceType.REGION) {
-            RegionDefinition region = context.regions().get(id);
-            storageAreas = List.of(bounds(region));
-            name = region.name();
-        } else {
-            var zone = context.categoryZones().get(id);
-            bindings = dev.stowling.v2.model.CategoryStandingSubregions.segments(zone,
-                    context.workspace().classificationTask()).stream()
-                    .map(dev.stowling.v2.model.CategoryStandingSubregions.Segment::binding).toList();
-            storageAreas = bindings.stream().map(CategoryBindingDefinition::storageArea)
-                    .distinct().toList();
-            if (!options.categoryStorageOnly(target)
-                    && (options.scanMarkers() || options.markerOnly())) {
-                markerBindings = bindings.stream().filter(binding ->
-                        ContainerContentsCategoryRule.ID.equals(binding.ruleId())).toList();
-                markerAreas = (options.markerOnly() ? markerBindings : bindings).stream()
-                        .map(CategoryBindingDefinition::markerArea).distinct().toList();
-            }
-            name = zone.name();
-        }
-        Set<AreaBounds> areas = new LinkedHashSet<>();
-        if (!options.markerOnly()) {
-            areas.addAll(storageAreas);
-        }
-        areas.addAll(markerAreas);
-        scanAreas = List.copyOf(areas);
-        return name;
-    }
-
     @Override
     public TaskModuleResult tick() {
-        try {
-            var result = tickRefresh();
-            if (options.targets().size() > 1 && terminal == null) {
-                String detail = result.message().startsWith("已刷新 ") ? result.message()
-                        : "已刷新 " + succeeded + " 个 · " + result.message();
-                String message = "选区 " + (targetIndex + 1) + "/" + options.targets().size()
-                        + "「" + areaName + "」 · " + detail;
-                return new TaskModuleResult(result.state(), message);
-            }
-            return result;
-        } catch (RuntimeException failure) {
-            closeReadSession();
-            throw failure;
-        }
-    }
-
-    private TaskModuleResult tickRefresh() {
         if (stopRequested && terminal == null) {
             cancel();
         }
@@ -203,15 +122,7 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
             return TaskModuleResult.failed("游戏世界已断开或切换，刷新已结束");
         }
         if (inspecting) {
-            return handleInspection(inspections().pollInspection());
-        }
-        if (selected != null) {
-            return confirmMemory();
-        }
-        if (!options.markerOnly()) {
-            var loaded = chunks.stream().filter(chunk -> world.chunkLoaded(
-                    ContainerCacheRefreshPlan.chunkCenter(chunk))).findFirst();
-            if (loaded.isPresent()) return scanChunk(loaded.get());
+            return handleInspection(context.containerInspections().pollInspection());
         }
         if (!containers.isEmpty()) {
             return openNext();
@@ -219,25 +130,11 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
         if (!chunks.isEmpty()) {
             return scanNextChunk();
         }
-        if (targetIndex + 1 < options.targets().size()) {
-            targetIndex++;
-            return startArea();
-        }
         return finish();
     }
 
     private TaskModuleResult scanNextChunk() {
         RegionDefinition chunk = chunks.getFirst();
-        if (!options.markerOnly() && travelTarget == null) {
-            var player = world.position();
-            chunk = chunks.stream().min(Comparator.comparingDouble(candidate -> {
-                var point = ContainerCacheRefreshPlan.chunkCenter(candidate);
-                return Math.hypot((double) point.x() - player.x(),
-                        (double) point.z() - player.z());
-            })).orElseThrow();
-            chunks.remove(chunk);
-            chunks.addFirst(chunk);
-        }
         BlockPosition center = ContainerCacheRefreshPlan.chunkCenter(chunk);
         if (!world.chunkLoaded(center)) {
             return loadChunk(center);
@@ -290,9 +187,6 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
     }
 
     private void collectTarget(ContainerTarget found) {
-        if (options.categoryStorageOnly(target) && !touches(found, storageAreas)) {
-            return;
-        }
         for (var binding : matchingMarkerBindings(found)) {
             found.entrances().stream().filter(binding.markerArea()::contains)
                     .forEach(observedMarkers.get(binding.id())::add);
@@ -303,11 +197,7 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
         }
         ContainerTarget target = ContainerCacheRefreshPlan.preferInside(found, scanAreas);
         for (var binding : bindings) {
-            boolean applies = options.markerOnly()
-                    ? context.workspace().classificationTask()
-                            && touches(target, List.of(binding.markerArea()))
-                    : touches(target, List.of(binding.storageArea()));
-            if (applies
+            if (context.workspace().classificationTask() && touches(target, List.of(binding.markerArea()))
                     && binding.standingArea() != null) {
                 target = target.withStandingArea(binding.standingArea(), binding.storagePolicy());
                 break;
@@ -318,38 +208,9 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
     }
 
     private TaskModuleResult openNext() {
-        if (!options.markerOnly()) {
-            selected = ContainerCacheRefreshPlan.next(containers, world.position(), world::inReach);
-            containers.remove(selected);
-            TaskTrace.event("DECISION", "refresh.nearbyRoute", "target=" + selected.position()
-                    + "; pending=" + containers.size(), 0, false);
-        } else {
-            selected = containers.removeFirst();
-        }
-        boolean storage = touches(selected, storageAreas);
-        markerOnlyTarget = !storage && touches(selected, markerAreas);
-        needsInventory = !options.markerOnly()
-                && (storage || markerOnlyTarget && options.includeMarkersInInventory());
-        previousMemory = needsInventory ? world.memoryStamp(selected) : null;
+        selected = containers.removeFirst();
         inspecting = true;
-        return handleInspection(inspections().startInspection(selected,
-                context.workspace().classificationTask()));
-    }
-
-    private ContainerInspectionPort inspections() {
-        if (options.markerOnly()) return context.containerInspections();
-        if (readSession == null) {
-            readSession = dev.stowling.v2.runtime.TaskTracePorts.wrap(ContainerInspectionPort.class,
-                    context.containerInspections().openReadSession());
-        }
-        return readSession;
-    }
-
-    private void closeReadSession() {
-        if (readSession != null) {
-            readSession.cancelInspection();
-            readSession = null;
-        }
+        return handleInspection(context.containerInspections().startInspection(selected));
     }
 
     private TaskModuleResult handleInspection(ContainerInspectionResult result) {
@@ -362,9 +223,7 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
             selected = null;
             return TaskModuleResult.running("开箱失败，继续刷新");
         }
-        if (needsInventory) result.observedStock().ifPresent(items -> context.workspace().warehouse().observe(selected, items));
-        lastItems = result.itemIds();
-        if (markerOnlyTarget) {
+        if (!touches(selected, storageAreas) && touches(selected, scanAreas)) {
             markerPositions.addAll(selected.entrances());
         }
         for (var binding : matchingMarkerBindings(selected)) {
@@ -373,36 +232,8 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
             for (BlockPosition entrance : selected.entrances()) {
                 entries.remove(entrance);
             }
-            markerPosition(selected, binding).ifPresent(position -> entries.put(position, lastItems));
+            markerPosition(selected, binding).ifPresent(position -> entries.put(position, result.itemIds()));
         }
-        if (markerOnlyTarget && !options.markerOnly() && !options.includeMarkersInInventory()) {
-            selected.entrances().forEach(position -> visibility.put(position, false));
-        }
-        if (!needsInventory) {
-            return confirmRead();
-        }
-        memoryTicks = 0;
-        return confirmMemory();
-    }
-
-    private TaskModuleResult confirmMemory() {
-        Object current = world.memoryStamp(selected);
-        if (current == null && lastItems.isEmpty()
-                || current != null && !current.equals(previousMemory)) {
-            if (markerOnlyTarget) {
-                selected.entrances().forEach(position -> visibility.put(position, true));
-            }
-            return confirmRead();
-        }
-        if (memoryTicks++ < MEMORY_WAIT_TICKS) {
-            return TaskModuleResult.waiting("等待 Chest Tracker 更新容器记录");
-        }
-        reportFailure(selected.position(), "Chest Tracker 未更新容器记录");
-        selected = null;
-        return TaskModuleResult.running("库存记录未更新，继续刷新");
-    }
-
-    private TaskModuleResult confirmRead() {
         succeeded++;
         selected = null;
         return TaskModuleResult.running("已刷新 " + succeeded + " 个容器");
@@ -428,11 +259,6 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
                 areas.stream().anyMatch(area -> area.contains(position)));
     }
 
-    private static AreaBounds bounds(RegionDefinition region) {
-        return new AreaBounds(region.firstX(), region.firstY(), region.firstZ(),
-                region.secondX(), region.secondY(), region.secondZ());
-    }
-
     private void reportFailure(BlockPosition position, String message) {
         failures++;
         String detail = position + " · " + message;
@@ -443,12 +269,11 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
     }
 
     private TaskModuleResult finish() {
-        closeReadSession();
         if (!missingChunks) {
             markerReads.forEach((binding, entries) ->
                     entries.keySet().retainAll(observedMarkers.get(binding)));
         }
-        context.categoryMarkerCache().updateRefresh(markerReads, scope, markerPositions, visibility);
+        context.categoryMarkerCache().updateRefresh(markerReads, scope, markerPositions, Map.of());
         String summary = "已刷新 " + succeeded + " 个容器";
         terminal = failures == 0 ? TaskModuleResult.succeeded(summary)
                 : TaskModuleResult.failed(summary + "，" + failures + " 处失败。"
@@ -469,9 +294,8 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
     @Override
     public void cancel() {
         stopTravel();
-        if (inspecting && readSession == null) context.containerInspections().cancelInspection();
+        if (inspecting) context.containerInspections().cancelInspection();
         inspecting = false;
-        closeReadSession();
         terminal = TaskModuleResult.succeeded("已停止刷新");
     }
 
@@ -480,15 +304,11 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
 
         BlockPosition position();
 
-        boolean inReach(BlockPosition target);
-
         String scope();
 
         boolean chunkLoaded(BlockPosition center);
 
         ContainerScanResult scan(RegionDefinition chunk, ContainerCacheRefresh options);
-
-        Object memoryStamp(ContainerTarget target);
     }
 
     private record ClientWorld(Minecraft minecraft, MinecraftContainerRegionScanner scanner,
@@ -506,12 +326,6 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
         }
 
         @Override
-        public boolean inReach(BlockPosition target) {
-            return minecraft.player.isWithinBlockInteractionRange(
-                    new BlockPos(target.x(), target.y(), target.z()), 0.0D);
-        }
-
-        @Override
         public String scope() {
             return MinecraftWorldScope.identify(minecraft);
         }
@@ -525,24 +339,5 @@ final class MinecraftContainerCacheRefresh implements TaskModuleExecutor {
         public ContainerScanResult scan(RegionDefinition chunk, ContainerCacheRefresh options) {
             return scanner.scanRefresh(chunk, options);
         }
-
-        @Override
-        public MemoryStamp memoryStamp(ContainerTarget target) {
-            var bank = MemoryBankAccess.INSTANCE.getLoaded().orElse(null);
-            if (bank == null) {
-                return null;
-            }
-            for (BlockPosition point : target.entrances()) {
-                var position = new BlockPos(point.x(), point.y(), point.z());
-                var memory = bank.getMemory(level, position).orElse(null);
-                if (memory != null) {
-                    return new MemoryStamp(memory, memory.realTimestamp());
-                }
-            }
-            return null;
-        }
-    }
-
-    private record MemoryStamp(Memory record, Instant timestamp) {
     }
 }

@@ -8,8 +8,14 @@ public record TaskModuleResult(
         TaskModuleState state,
         String message,
         Map<String, Integer> unconfirmed,
-        BlockPosition unreachableTarget
+        BlockPosition unreachableTarget,
+        ContainerInteractionReceipt containerReceipt
 ) {
+    public TaskModuleResult(TaskModuleState state, String message, Map<String, Integer> unconfirmed,
+            BlockPosition unreachableTarget) {
+        this(state, message, unconfirmed, unreachableTarget, null);
+    }
+
     public TaskModuleResult(TaskModuleState state, String message, Map<String, Integer> unconfirmed) {
         this(state, message, unconfirmed, null);
     }

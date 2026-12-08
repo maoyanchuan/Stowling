@@ -5,9 +5,7 @@
     const Model = window.StowlingTaskModel;
     const OUTPUT_TYPES = Object.freeze(["output"]);
     const INTERACTION_LABELS = Object.freeze({
-        COLLECT: "拾取掉落物",
-        FIND: "寻找容器",
-        READ: "读取容器物品",
+        OPEN: "打开容器",
         WITHDRAW: "取出物品",
         DEPOSIT: "存入物品"
     });
@@ -285,11 +283,6 @@
             ? Model.interactionParameters(step.parameters.operation)
             : module?.parameters || [];
         for (const parameter of definitions) {
-            if (Model.isInteractionStep(step, "FIND")
-                    && Model.referenceType(step.parameters.targetRef) === "category-zone"
-                    && parameter.key === "containerTypes") {
-                continue;
-            }
             const label = step.moduleId === "DEPOSIT_ITEMS_TO_CONTAINERS"
                 && parameter.key === "targetRef"
                 ? "存入位置"
@@ -307,8 +300,7 @@
         if (interaction) {
             editor.append(Stowling.element(
                 "p", "muted compact-help workflow-node-help",
-                "地址自动识别类型；移动、遍历和结果确认由基础流程执行。"
-                    + "只处理所选来源的物品，不会存走整个背包。"
+                "角色在原地操作一个容器。存取完成后会返回已搬运、剩余和未确认的数量。"
             ));
         }
         return editor;
@@ -324,7 +316,7 @@
         for (const operation of Model.INTERACTION_OPERATIONS) {
             select.append(new Option(INTERACTION_LABELS[operation], operation));
         }
-        select.value = step.parameters.operation || "COLLECT";
+        select.value = step.parameters.operation || "OPEN";
         select.addEventListener("change", () => {
             const old = step.parameters || {};
             const parameters = { operation: select.value };
@@ -333,27 +325,6 @@
                 if (value !== undefined && value !== null && value !== "") {
                     parameters[definition.key] = String(value);
                 }
-            }
-            // Only reuse a target when the new operation accepts its resource type.
-            const types = interactionTargetTypes(select.value);
-            if (parameters.targetRef
-                    && !types.includes(Model.referenceType(parameters.targetRef))) {
-                delete parameters.targetRef;
-            }
-            if (select.value === "DEPOSIT"
-                    && !Model.DEPOSIT_ITEM_SOURCES.includes(parameters.itemSource)) {
-                parameters.itemSource = "collected";
-            }
-            if (select.value === "WITHDRAW") {
-                parameters.itemSource = "classified";
-            }
-            if (["READ", "WITHDRAW"].includes(select.value)
-                    && parameters.targetRef === "output:storage") {
-                delete parameters.targetRef;
-            }
-            if (select.value === "FIND"
-                    && Model.referenceType(parameters.targetRef) === "category-zone") {
-                delete parameters.containerTypes;
             }
             step.parameters = parameters;
             changed(true);
@@ -880,7 +851,7 @@
             const selected = modules.find((module) => module.id === select.value);
             step.moduleId = select.value;
             step.parameters = select.value === "CONTAINER_INTERACTION"
-                ? { operation: "COLLECT", areaRef: "detector" }
+                ? { operation: "OPEN", targetRef: "" }
                 : defaultParameters(selected);
             changed(true);
         });
@@ -1020,7 +991,7 @@
         }
         if (key === "targetRef") {
             return Model.isInteractionStep(step)
-                ? interactionTargetTypes(step.parameters.operation)
+                ? ["coordinate", "output"]
                 : targetReferenceTypesFor(step.moduleId);
         }
         if (
@@ -1138,7 +1109,7 @@
         const isRegionDeposit = step.moduleId === "DEPOSIT_ITEMS_TO_CONTAINERS"
             && parameter.key === "targetRef";
         const current = normalizeLegacyReference(context, step, parameter, types);
-        const inheritDetector = Model.isInteractionStep(step, "COLLECT")
+        const inheritDetector = (step.moduleId === "COLLECT_DROPPED_ITEMS")
             && parameter.key === "areaRef";
         if (inheritDetector) {
             select.append(new Option("沿用掉落物检测器的范围", "detector"));
@@ -1188,27 +1159,6 @@
         /** @returns {void} */
         const updateHint = () => {
             hint.textContent = OUTPUT_REFERENCE_HINTS[select.value] || "";
-            if (Model.isInteractionStep(step)) {
-                const type = Model.referenceType(select.value);
-                if (select.value === "detector") {
-                    const detectors = (context.triggers || []).filter(
-                        (trigger) => trigger.type === "DROPPED_ITEMS"
-                    );
-                    hint.textContent = detectors.length === 1
-                        ? "沿用检测坐标的范围及过滤；轮到任务时才开始拾取。"
-                        : detectors.length > 1
-                            ? "有多个掉落物检测器，请为拾取步骤明确选择范围。"
-                            : "请在上方添加掉落物检测器；未配置时可以保存，不能运行。";
-                } else if (step.parameters.operation === "DEPOSIT") {
-                    const labels = {
-                        coordinate: "已识别为单点：只存入该坐标处的容器。",
-                        region: "已识别为区域：按需遍历区域内的容器，直到存完。",
-                        "category-zone": "已识别为分类区：按物品匹配容器，不会任意存放。",
-                        output: "使用前序选择的容器；不会擅自更换目标。"
-                    };
-                    hint.textContent = labels[type] || "请选择已保存的存入地址。";
-                }
-            }
             if (
                 step.moduleId === "DEPOSIT_ITEMS_TO_CONTAINERS"
                 && Model.referenceType(select.value) === "coordinate"
@@ -1229,13 +1179,6 @@
                     hint.textContent = error;
                     hint.hidden = false;
                 }
-                return;
-            }
-            if (Model.isInteractionStep(step, "FIND") && parameter.key === "targetRef") {
-                if (Model.referenceType(select.value) === "category-zone") {
-                    delete step.parameters.containerTypes;
-                }
-                setParameter(step, parameter.key, select.value, () => context.changed(true));
                 return;
             }
             updateHint();
@@ -1290,9 +1233,7 @@
      * @returns {string}
      */
     function normalizeLegacyReference(context, step, parameter, types) {
-        const fallback = Model.isInteractionStep(step, "COLLECT")
-            && parameter.key === "areaRef" ? "detector" : "";
-        let value = String(step.parameters[parameter.key] ?? fallback);
+        let value = String(step.parameters[parameter.key] ?? "");
         if (!value || value === "detector" || Model.parseReference(value)) {
             return value;
         }
@@ -1349,12 +1290,6 @@
                     value: Model.taskRef(task.id)
                 }));
         }
-        if (Model.isInteractionStep(step) && type === "output") {
-            const options = outputOptions(type, "MOVE_TO_COORDINATE");
-            return ["READ", "WITHDRAW"].includes(step.parameters.operation)
-                ? options.filter((option) => option.value !== "output:storage")
-                : options;
-        }
         return outputOptions(type, step.moduleId);
     }
 
@@ -1392,7 +1327,7 @@
         ];
         return all.filter((option) => {
             if (type === "output") {
-                return moduleId === "MOVE_TO_COORDINATE";
+                return moduleId === "MOVE_TO_COORDINATE" || moduleId === "CONTAINER_INTERACTION";
             }
             return option.type === type;
         });

@@ -1,5 +1,6 @@
 package dev.stowling.v2.runtime.modules;
 
+import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ShulkerOperationsPort.RecoverRequest;
 import dev.stowling.automation.ShulkerOperationsPort.RecoveredBox;
@@ -39,6 +40,11 @@ public interface StorageAutomationPort {
 
     TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
             Map<String, Integer> items);
+
+    default TaskModuleExecutor interact(TaskExecutionContext context, ContainerTarget target,
+            ContainerInteraction request) {
+        throw new IllegalStateException("当前环境不支持容器交互");
+    }
 
     default TaskModuleExecutor withdrawUpTo(TaskExecutionContext context, ContainerTarget target,
             CountedWithdrawal request, java.util.function.Consumer<CountedWithdrawal.Receipt> settled) {
@@ -88,6 +94,10 @@ public interface StorageAutomationPort {
 
     default TaskModuleExecutor refreshContainerCache(TaskExecutionContext context, TaskStep step) {
         throw new IllegalStateException("当前环境不支持刷新容器缓存");
+    }
+
+    default TaskModuleExecutor classifyItems(TaskExecutionContext context, TaskStep step) {
+        throw new IllegalStateException("当前环境不支持独立分类");
     }
 
     default TaskModuleExecutor collectMaterials(TaskExecutionContext context,
@@ -164,13 +174,12 @@ public interface StorageAutomationPort {
         return storageOrder(Map.of());
     }
 
-    default java.util.Optional<TaskModuleExecutor> prepareDeposit(
-            TaskExecutionContext context, ContainerTarget target, Map<String, Integer> items) {
-        return java.util.Optional.empty();
+    default WarehouseModule warehouseManagement(TaskExecutionContext context) {
+        throw new UnsupportedOperationException("当前环境未提供仓库存取");
     }
 
     record WithdrawalRequest(ContainerTarget target, Set<String> matchingItemIds, boolean classificationBatch,
-            Set<String> fullBoxCategories, boolean tightApproach, boolean skipFailedSource) {
+            Set<String> fullBoxCategories, boolean skipFailedSource) {
         public WithdrawalRequest {
             matchingItemIds = Set.copyOf(matchingItemIds);
             fullBoxCategories = Set.copyOf(fullBoxCategories);

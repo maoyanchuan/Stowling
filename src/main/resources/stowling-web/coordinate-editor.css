@@ -144,19 +144,6 @@
     font-size: 13px;
 }
 
-:root body[data-coordinate-editor] .coordinate-debug-mode {
-    display: flex;
-    flex: 0 0 auto;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    min-height: 38px;
-    color: var(--muted);
-    font-size: 13px;
-    white-space: nowrap;
-    cursor: pointer;
-}
-
 :root body[data-coordinate-editor] .column-actions {
     display: flex;
     flex-wrap: wrap;

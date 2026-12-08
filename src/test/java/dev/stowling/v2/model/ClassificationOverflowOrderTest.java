@@ -34,6 +34,12 @@ class ClassificationOverflowOrderTest {
                     var tasks = AutoClassifyTaskFactory.tasks(definition, List.of());
                     var steps = classification(tasks, definition).steps();
                     boolean combined = kind == AutoClassifyDefinition.Kind.COMBINED;
+                    if (!combined) {
+                        assertTrue(AutoClassifyDefinition.isClassificationRound(steps));
+                        assertTrue(AutoClassifyDefinition.isClassificationRound(classification(TaskFlowNormalizer.normalize(
+                                config(definition, tasks)).tasks(), definition).steps()));
+                        continue;
+                    }
                     var expected = new ArrayList<String>();
                     if (combined) expected.add(ClassificationRemainderPolicy.UNCLASSIFIABLE);
                     if (robot) expected.add(ConfigValidator.ROBOT_WAREHOUSE);
@@ -68,6 +74,9 @@ class ClassificationOverflowOrderTest {
                         config(definition, generated)).tasks());
                 var task = classification(tasks, definition);
                 var legacy = new ArrayList<>(task.steps());
+                if (kind == AutoClassifyDefinition.Kind.CLASSIFICATION) {
+                    legacy = new ArrayList<>(AutoClassifyTaskFactory.classificationOverflowSteps(definition));
+                }
                 var robot = legacy.stream().filter(step -> ConfigValidator.ROBOT_WAREHOUSE
                         .equals(step.moduleId())).findFirst().orElseThrow();
                 legacy.remove(robot);

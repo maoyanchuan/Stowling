@@ -1,6 +1,9 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ContainerStockSnapshot;
+import dev.stowling.automation.ContainerTransferResult;
+import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.ItemIdentity;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.inventory.WarehouseInventory;
@@ -11,11 +14,23 @@ import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
 import dev.stowling.v2.runtime.modules.WarehouseAccess;
 import dev.stowling.v2.runtime.modules.WarehouseStock;
+import dev.stowling.v2.runtime.modules.WarehouseModule;
+import dev.stowling.v2.runtime.modules.WarehouseModule.ItemUse;
+import dev.stowling.v2.runtime.modules.ContainerInteractionReceipt;
+import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
+import dev.stowling.v2.runtime.modules.TaskModuleResult;
+import dev.stowling.v2.runtime.modules.TaskModuleState;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.function.Function;
+import dev.stowling.automation.ShulkerOperationsPort;
+import dev.stowling.automation.ShulkerTransferPlanner;
+import dev.stowling.v2.model.ContainerInteraction;
+import dev.stowling.v2.model.ResourceReference;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -39,6 +54,202 @@ public final class MinecraftWarehouseManagement {
         this.display = display;
         robotBoxes = new RobotWarehouseCache(FabricLoader.getInstance().getConfigDir()
                 .resolve("stowling-robot-warehouse-cache.json"));
+    }
+
+    WarehouseModule requests(TaskExecutionContext context, MinecraftContainerModule containers,
+            ShulkerOperationsPort shulkers, Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> sites,
+            Function<ResourceReference, List<ContainerTarget>> sources) {
+        var stock = context.workspace().warehouse();
+        var origin = minecraft.level;
+        WarehouseModule.BoxInteraction boxes = (target, key, withdraw) -> {
+            var access = storage(context, containers, false).transfer(target, Map.of(key, 1), withdraw, null);
+            return observeRequest(stock, access, key);
+        };
+        var requests = containers.storage(context, ignored -> null);
+        return WarehouseModule.forContext(context, (target, request, use) -> switch (request.operation()) {
+            case OPEN -> stockRead(requests.read(target, null));
+            case DEPOSIT -> deposit(context, target, request, use);
+            case WITHDRAW -> {
+                var access = requests.collect(target, stacks ->
+                        withdrawalPlan(stacks, request.itemId(), request.count(), context, use, 0));
+                yield observeRequest(stock, access, null, request);
+            }
+        },
+                boxes, new WarehouseModule.PackedStock() {
+                    public List<WarehouseModule.StoredBox> boxesAt(ContainerTarget target) {
+                        var counts = stock.contents(target).orElse(Map.of());
+                        return lastSlotRead(context, target).map(snapshot -> storedBoxes(snapshot, counts))
+                                .orElse(List.of());
+                    }
+
+                    public TaskModuleExecutor unpack(ContainerTarget source, String key, WarehouseModule.Item item, int wanted,
+                            ItemUse use) {
+                        var contents = lastSlotRead(context, source).stream().flatMap(snapshot -> snapshot.stacks().stream())
+                                .filter(box -> MinecraftItemIdentity.key(box).equals(key)).findFirst()
+                                .stream().flatMap(box -> MinecraftItemIdentity.contents(box).nonEmptyItemCopyStream()).toList();
+                        return new WarehouseBoxWithdrawal(context, source, key, item, wanted, shulkers,
+                                () -> sites.apply(source), () -> origin != null && origin == minecraft.level,
+                                boxes, target -> requests.transfer(target,
+                                        withdrawalPlan(contents, item.itemId(), wanted, context, use, 1), true, null));
+                    }
+                }, sources);
+    }
+
+    static List<WarehouseModule.StoredBox> storedBoxes(CacheSnapshot snapshot, Map<String, Integer> counts) {
+        Map<String, WarehouseModule.StoredBox> boxes = new LinkedHashMap<>();
+        for (ItemStack stack : snapshot.stacks()) {
+            if (!MinecraftItemIdentity.isBox(stack)) continue;
+            String key = MinecraftItemIdentity.key(stack);
+            int copies = counts.getOrDefault(key, 0);
+            if (copies > 0) boxes.computeIfAbsent(key, ignored -> {
+                Map<String, Integer> inside = new LinkedHashMap<>();
+                MinecraftItemIdentity.contents(stack).nonEmptyItemCopyStream().forEach(item ->
+                        inside.merge(MinecraftItemIdentity.key(item), item.getCount(), Math::addExact));
+                return new WarehouseModule.StoredBox(key, copies, inside);
+            });
+        }
+        return List.copyOf(boxes.values());
+    }
+
+    // When unpacking, leave one slot for the recovered box.
+    static Map<String, Integer> withdrawalPlan(List<ItemStack> contents, String id, int wanted,
+            TaskExecutionContext context, ItemUse use, int reservedSlots) {
+        var observation = context.inventory().observe();
+        var pack = context.inventory().backpackContents();
+        if (observation.isEmpty() || pack.isEmpty() || pack.get().freeSlots() < reservedSlots) return Map.of();
+        var locked = context.inventory().lockedSlots();
+        var occupied = observation.get().snapshot().slots().stream()
+                .filter(slot -> slot.count() > 0 && !locked.contains(slot.index()))
+                .map(slot -> new ShulkerTransferPlanner.Slot(slot.key(), slot.count(), slot.maxCount())).toList();
+        Map<String, Integer> stock = new LinkedHashMap<>();
+        Map<String, Integer> limits = new LinkedHashMap<>();
+        for (var stack : contents) {
+            if (stack.isEmpty()) continue;
+            String key = MinecraftItemIdentity.key(stack);
+            if (!use.matches(id, key)) continue;
+            stock.merge(key, stack.getCount(), Math::addExact);
+            limits.put(key, stack.getMaxStackSize());
+        }
+        var fitting = ShulkerTransferPlanner.fittingInventory(occupied, occupied.size() + pack.get().freeSlots() - reservedSlots,
+                stock, limits);
+        return limited(fitting, wanted);
+    }
+
+    static Map<String, Integer> matching(Map<String, Integer> available, ItemUse use, String id) {
+        Map<String, Integer> matching = new LinkedHashMap<>();
+        available.forEach((key, count) -> {
+            if (use.matches(id, key)) matching.put(key, count);
+        });
+        return matching;
+    }
+
+    private static Map<String, Integer> limited(Map<String, Integer> available, int wanted) {
+        Map<String, Integer> result = new LinkedHashMap<>();
+        for (var entry : available.entrySet()) {
+            if (wanted == 0) break;
+            int amount = Math.min(wanted, entry.getValue());
+            result.put(entry.getKey(), amount);
+            wanted -= amount;
+        }
+        return result;
+    }
+
+    static TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
+            ContainerInteraction request, ItemUse use) {
+        var port = context.containerTransfers();
+        return new TaskModuleExecutor() {
+            private final Map<String, Integer> moved = new LinkedHashMap<>();
+            private Map<String, Integer> candidates;
+            private ContainerStockSnapshot lastObservation;
+            private int needed = request.count();
+            private boolean pending;
+            private boolean stopping;
+
+            public TaskModuleResult start() {
+                context.inventory().observe();
+                candidates = matching(context.inventory().unlockedItems(), use, request.itemId());
+                return tick();
+            }
+
+            public TaskModuleResult tick() {
+                if (pending) return settle(port.pollDeposit());
+                if (stopping) return finish(TaskModuleResult.failed("存入已停止"), Map.of());
+                var plan = limited(candidates, needed);
+                candidates.keySet().removeAll(plan.keySet());
+                return settle(port.startDeposit(target, plan));
+            }
+
+            private TaskModuleResult settle(ContainerTransferResult result) {
+                pending = result.state() == ContainerTransferState.PENDING;
+                if (pending) return TaskModuleResult.waiting(result.message());
+                result.transferred().forEach((key, count) -> moved.merge(key, count, Math::addExact));
+                needed -= result.transferred().values().stream().mapToInt(Integer::intValue).sum();
+                lastObservation = result.observedStock().orElse(null);
+                // Another variant may fit a partial stack even when the first variant had no room.
+                if (!stopping && result.state() == ContainerTransferState.SUCCEEDED && result.unconfirmed().isEmpty()
+                        && needed > 0 && !candidates.isEmpty()) return TaskModuleResult.running("继续存入其余符合条件的物品");
+                var outcome = result.state() == ContainerTransferState.SUCCEEDED
+                        ? TaskModuleResult.succeeded(result.message()) : TaskModuleResult.failed(result.message());
+                return finish(outcome, result.unconfirmed());
+            }
+
+            private TaskModuleResult finish(TaskModuleResult outcome, Map<String, Integer> unknown) {
+                if (lastObservation != null && unknown.isEmpty()) context.workspace().warehouse().observe(target, lastObservation);
+                return new ContainerInteractionReceipt(request, target, moved, unknown).finish(outcome);
+            }
+            public boolean safeToStop() { return !pending; }
+            public void cancel() {
+                stopping = true;
+                if (pending) port.cancelDeposit();
+            }
+        };
+    }
+
+    static WarehouseModule.StockRead stockRead(MinecraftContainerModule.StorageRequest access) {
+        return new WarehouseModule.StockRead() {
+            public TaskModuleResult start() { return access.start(); }
+            public TaskModuleResult tick() { return access.tick(); }
+            public Optional<ContainerStockSnapshot> snapshot() {
+                return access.hasFinalObservation() ? Optional.of(CacheSnapshot.from(access.contents())) : Optional.empty();
+            }
+            public void requestStop() { access.requestStop(); }
+            public boolean safeToStop() { return access.safeToStop(); }
+            public void cancel() { access.cancel(); }
+        };
+    }
+
+    static TaskModuleExecutor observeRequest(WarehouseStock stock,
+            MinecraftContainerModule.StorageRequest access, String expectedBox) {
+        return observeRequest(stock, access, expectedBox, null);
+    }
+
+    private static TaskModuleExecutor observeRequest(WarehouseStock stock,
+            MinecraftContainerModule.StorageRequest access, String expectedBox, ContainerInteraction request) {
+        return new TaskModuleExecutor() {
+            public TaskModuleResult start() { return tick(); }
+
+            public TaskModuleResult tick() {
+                var result = access.tick();
+                if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) return result;
+                if (!result.unconfirmed().isEmpty()) stock.forget(access.target());
+                else if (access.hasFinalObservation()) {
+                    stock.observe(access.target(), CacheSnapshot.from(access.contents()));
+                }
+                if (expectedBox != null && result.unconfirmed().isEmpty()
+                        && (result.state() == TaskModuleState.SUCCEEDED || result.state() == TaskModuleState.FAILED)) {
+                    if (access.transferred().getOrDefault(expectedBox, 0) == 1) {
+                        return TaskModuleResult.succeeded("已确认搬运指定潜影盒");
+                    }
+                    if (result.state() == TaskModuleState.SUCCEEDED) return TaskModuleResult.failed("指定的潜影盒未完成搬运");
+                }
+                return request == null ? result : new ContainerInteractionReceipt(request, access.target(),
+                        access.transferred(), result.unconfirmed()).finish(result);
+            }
+
+            public void requestStop() { access.requestStop(); }
+            public boolean safeToStop() { return access.safeToStop(); }
+            public void cancel() { access.cancel(); }
+        };
     }
 
     WarehouseStock stock(TaskRunWorkspace workspace) {
@@ -112,11 +323,16 @@ public final class MinecraftWarehouseManagement {
     }
 
     MinecraftContainerModule.Storage storage(TaskExecutionContext context, MinecraftContainerModule containers) {
+        return storage(context, containers, true);
+    }
+
+    private MinecraftContainerModule.Storage storage(TaskExecutionContext context, MinecraftContainerModule containers,
+            boolean delivery) {
         return containers.storage(context, target -> {
             var visit = new WarehouseAccess(context, target);
             return (withdraw, cumulative) -> {
                 if (withdraw) visit.withdraw(cumulative, Map.of());
-                else visit.deposit("managed", cumulative, true);
+                else visit.deposit("managed", cumulative, delivery);
             };
         });
     }

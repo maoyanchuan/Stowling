@@ -45,7 +45,6 @@ final class MinecraftContainerSnapshot {
             session.close();
         } else {
             visit.closeMenu();
-            visit.cancelNavigation();
         }
         terminal = new Result(status, contents);
         return terminal;

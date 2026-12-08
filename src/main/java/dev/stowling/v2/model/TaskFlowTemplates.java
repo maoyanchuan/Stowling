@@ -59,43 +59,20 @@ public final class TaskFlowTemplates {
             String coordinateRef, String foodItemId, int triggerThreshold
     ) {
         return scheduledEating(coordinateRef, foodItemId, triggerThreshold,
-                AutoEatOptions.DEFAULT_REFILL_COUNT, true);
+                AutoEatOptions.DEFAULT_REFILL_COUNT);
     }
 
     public static List<TaskStep> scheduledEating(
-            String coordinateRef, String foodItemId, int triggerThreshold,
-            int refillCount, boolean preferInventory
+            String coordinateRef, String foodItemId, int triggerThreshold, int refillCount
     ) {
-        List<TaskStep> meal = new ArrayList<>();
-        List<TaskStep> beforeMeal = new ArrayList<>();
+        var params = new LinkedHashMap<String, String>();
+        params.put(ConfigValidator.FOOD_ITEM_ID, foodItemId);
+        params.put(ConfigValidator.FOOD_LEVEL_THRESHOLD, Integer.toString(triggerThreshold));
         if (coordinateRef != null) {
-            TaskStep withdraw = TaskStep.action(UUID.randomUUID(), ConfigValidator.WITHDRAW_FOOD,
-                    Map.of(ConfigValidator.TARGET_REF, coordinateRef,
-                            ConfigValidator.FOOD_ITEM_ID, foodItemId,
-                            ConfigValidator.RESERVE_FOOD, "true",
-                            ConfigValidator.REFILL_COUNT, Integer.toString(refillCount)));
-            if (!preferInventory) {
-                beforeMeal.add(withdraw);
-                withdraw = TaskStep.action(UUID.randomUUID(), withdraw.moduleId(),
-                        withdraw.parameters());
-            }
-            meal.add(TaskStep.conditional(UUID.randomUUID(),
-                    conditionParameters(TaskCondition.HAS_PROTECTED_FOOD,
-                            Map.of(ConfigValidator.FOOD_ITEM_ID, foodItemId, NEGATE, "true")),
-                    List.of(withdraw), List.of()));
+            params.put(ConfigValidator.TARGET_REF, coordinateRef);
+            params.put(ConfigValidator.REFILL_COUNT, Integer.toString(refillCount));
         }
-        meal.add(TaskStep.action(UUID.randomUUID(), ConfigValidator.EAT_FOOD,
-                Map.of(ConfigValidator.FOOD_ITEM_ID, foodItemId,
-                        ConfigValidator.ITEM_SOURCE, "protected")));
-        TaskStep eatUntilFull = TaskStep.repeat(UUID.randomUUID(), hungerBelow(20), meal);
-        beforeMeal.add(eatUntilFull);
-        return List.of(TaskStep.conditional(UUID.randomUUID(), hungerBelow(triggerThreshold + 1),
-                beforeMeal, List.of()));
-    }
-
-    private static Map<String, String> hungerBelow(int threshold) {
-        return conditionParameters(TaskCondition.FOOD_BELOW_THRESHOLD,
-                Map.of(ConfigValidator.FOOD_LEVEL_THRESHOLD, Integer.toString(threshold)));
+        return List.of(TaskStep.action(UUID.randomUUID(), ConfigValidator.AUTO_EAT, params));
     }
 
     public static List<TaskStep> sortByCategoryZone(

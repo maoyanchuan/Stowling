@@ -70,6 +70,7 @@
         progressLabel: document.querySelector("#task-progress-label"),
         progressValue: document.querySelector("#task-progress-value"),
         progressSegments: document.querySelector("#task-progress-segments"),
+        progressDetail: document.querySelector("#task-progress-detail"),
         logList: document.querySelector("#task-log-list"),
         exportLogs: document.querySelector("#export-task-logs"),
         clearLogs: document.querySelector("#clear-task-logs"),
@@ -441,6 +442,7 @@
         elements.refreshMove.disabled = state.moveBusy || state.moveLoading
             || !Stowling.isConnected();
         elements.moveDraftToggle.disabled = disabled;
+        const recentRuns = Monitor.exportRuns(state.runs);
         for (const [id, row] of moveRows) {
             const unsaved = state.moveDraft.id === id && state.moveDirty;
             const runs = moveTaskRuns(id);
@@ -459,10 +461,15 @@
                 : !running && !moveRunAllowed ? "当前账号仅有查看权限"
                 : unsaved && !running ? "修改保存后可开始任务"
                 : running ? "关闭任务" : "开始任务";
-            row.status.textContent = pending !== undefined
+            const lastRun = !running && pending === undefined
+                ? recentRuns.find(run => run.taskId === id) : null;
+            let status = pending !== undefined
                 ? (pending ? "正在开始任务" : "正在关闭任务")
-                : runs.length ? runStateLabel(runs[0].state) : "未运行";
-            if (unsaved) row.status.textContent += " · 未保存修改";
+                : running ? runStateLabel(runs[0].state)
+                : lastRun ? moveResultLabel(lastRun) : "未运行";
+            if (unsaved) status += " · 未保存修改";
+            row.status.className = lastRun ? "move-task-result" : "visually-hidden";
+            if (row.status.textContent !== status) row.status.textContent = status;
         }
         elements.moveCoordinate.disabled = !moveEditAllowed || editingRunning
             || state.moveDraft.source !== "saved"
@@ -698,6 +705,7 @@
             showMonitorSync();
             state.lastRunResponseId = requestId;
             updateMoveControls();
+            notifyTaskRuns();
         } catch (error) {
             Stowling.handleError(error, "读取运行状态失败");
         } finally {
@@ -736,6 +744,24 @@
             CANCELLED: "已取消"
         };
         return labels[state] || String(state || "");
+    }
+
+    /** @returns {void} */
+    function notifyTaskRuns() {
+        document.dispatchEvent(new CustomEvent("stowling:task-runs-updated", {
+            detail: { runs: state.runs, queue: state.queue }
+        }));
+    }
+
+    /** @param {object} run @returns {string} */
+    function moveResultLabel(run) {
+        if (run.state === "SUCCEEDED") return "已到达";
+        if (run.state === "CANCELLED") return "已取消移动";
+        if (run.state === "FAILED") {
+            const reason = runStateMessage(run).replace(/^第 [\d.]+ 步（[^）]+）执行失败[:：]\s*/, "").trim();
+            return reason ? `移动失败：${reason}` : "移动失败";
+        }
+        return runStateLabel(run.state);
     }
 
     /**
@@ -826,6 +852,7 @@
             showMonitorSync();
             state.lastRunResponseId = requestId;
             updateMoveControls();
+            notifyTaskRuns();
         } catch (error) {
             if (requestId <= state.lastRunResponseId) return;
             elements.monitorMessage.textContent = "同步失败 · 显示上次状态";
@@ -889,9 +916,11 @@
         meta.append(Stowling.element(
             "span", "", `本次优先级：${Model.priorityLabel(run.priority)}`
         ));
-        meta.append(Stowling.element(
-            "span", "", `已完成 ${run.completedSteps} / ${run.totalSteps} 个根步骤`
-        ));
+        if (Number(run.totalSteps) > 1) {
+            meta.append(Stowling.element(
+                "span", "", `已完成 ${run.completedSteps} / ${run.totalSteps} 步`
+            ));
+        }
         const message = Stowling.element("p", "task-run-message", runStateMessage(run));
         if (failed) {
             message.prepend(Stowling.element("strong", "", "失败原因："));
@@ -1152,25 +1181,103 @@
     }
 
     /**
+     * @param {object} run
+     * @returns {number}
+     */
+    function runScoreTime(run) {
+        const ms = Date.parse(String(run?.updatedAt || run?.startedAt || ""));
+        return Number.isFinite(ms) ? ms : 0;
+    }
+
+    /**
      * @returns {object | null}
      */
     function progressTargetRun() {
         const runs = state.runs.filter((run) => run && run.state !== "QUEUED");
-        const active = runs.find(isActiveRun);
-        if (active) {
-            return active;
+        const activePriority = ["RUNNING", "INTERRUPTING", "INTERRUPTION_FAILED", "WAITING"];
+        for (const targetState of activePriority) {
+            const matched = runs.find((run) => run.state === targetState);
+            if (matched) {
+                return matched;
+            }
+        }
+        const queued = state.queue.find((run) => run && run.state === "QUEUED")
+            || state.runs.find((run) => run && run.state === "QUEUED");
+        if (queued) {
+            return queued;
         }
         let latest = null;
         let latestMs = -Infinity;
         for (const run of runs) {
-            const ms = Date.parse(run.updatedAt || run.startedAt || "");
-            const score = Number.isFinite(ms) ? ms : 0;
-            if (!latest || score >= latestMs) {
+            const score = runScoreTime(run);
+            if (!latest || score > latestMs) {
                 latest = run;
                 latestMs = score;
             }
         }
         return latest;
+    }
+
+    /**
+     * @param {object} run
+     * @returns {string}
+     */
+    function progressStatusText(run) {
+        const label = runStateLabel(run.state);
+        const completed = Number.isFinite(Number(run.completedSteps))
+            ? Math.max(0, Number(run.completedSteps)) : 0;
+        const total = Number.isFinite(Number(run.totalSteps))
+            ? Math.max(0, Number(run.totalSteps)) : 0;
+        if (total > 1 && ["RUNNING", "WAITING", "INTERRUPTING"].includes(run.state)) {
+            return `${label} · ${completed} / ${total}`;
+        }
+        return label || "运行中";
+    }
+
+    /**
+     * @param {object} run
+     * @param {number} segmentCount
+     * @returns {{tone: string, filled: number}}
+     */
+    function progressMeterState(run, segmentCount) {
+        const completed = Number.isFinite(Number(run.completedSteps))
+            ? Math.max(0, Number(run.completedSteps)) : 0;
+        const total = Number.isFinite(Number(run.totalSteps))
+            ? Math.max(0, Number(run.totalSteps)) : 0;
+        switch (run.state) {
+            case "SUCCEEDED":
+                return { tone: "succeeded", filled: segmentCount };
+            case "FAILED":
+            case "INTERRUPTION_FAILED":
+                return { tone: "failed", filled: segmentCount };
+            case "CANCELLED":
+            case "PREEMPTED":
+            case "SKIPPED":
+                return {
+                    tone: "cancelled",
+                    filled: total > 1 && completed > 0
+                        ? Math.min(segmentCount, Math.max(1, Math.round((completed / total) * segmentCount)))
+                        : Math.max(1, Math.floor(segmentCount / 2))
+                };
+            case "QUEUED":
+                return { tone: "queued", filled: 1 };
+            case "WAITING":
+            case "INTERRUPTING":
+                return {
+                    tone: "warning",
+                    filled: total > 1 && completed > 0
+                        ? Math.min(segmentCount - 1, Math.max(1, Math.round((completed / total) * segmentCount)))
+                        : Math.max(1, Math.floor(segmentCount / 2))
+                };
+            case "RUNNING":
+            default:
+                return {
+                    tone: "running",
+                    filled: total > 1 && completed > 0
+                        ? Math.min(segmentCount - 1, Math.max(1, Math.round((completed / total) * segmentCount)))
+                        : Math.max(1, Math.floor(segmentCount / 2))
+                };
+        }
     }
 
     /**
@@ -1184,31 +1291,30 @@
         const segments = Array.from(elements.progressSegments.children);
         const segmentCount = segments.length;
         if (!run) {
-            elements.progressLabel.textContent = "当前步骤";
-            elements.progressValue.textContent = "0 / 0";
+            elements.progressLabel.textContent = "暂无运行任务";
+            elements.progressValue.textContent = "空闲";
+            elements.progressSegments.dataset.state = "idle";
             for (const segment of segments) {
                 segment.classList.remove("is-filled");
             }
+            if (elements.progressDetail) {
+                elements.progressDetail.textContent = "";
+                elements.progressDetail.hidden = true;
+            }
             return;
         }
-        const completed = Number.isFinite(Number(run.completedSteps))
-            ? Math.max(0, Number(run.completedSteps)) : 0;
-        const total = Number.isFinite(Number(run.totalSteps))
-            ? Math.max(0, Number(run.totalSteps)) : 0;
-        elements.progressLabel.textContent = String(run.taskName || "当前步骤");
-        elements.progressValue.textContent = `${completed} / ${total}`;
-        let filled = 0;
-        if (total > 0 && completed > 0) {
-            if (completed >= total) {
-                filled = segmentCount;
-            } else {
-                filled = Math.min(segmentCount - 1,
-                    Math.max(1, Math.round((completed / total) * segmentCount)));
-            }
-        }
+        elements.progressLabel.textContent = String(run.taskName || "当前任务");
+        elements.progressValue.textContent = progressStatusText(run);
+        const { tone, filled } = progressMeterState(run, segmentCount);
+        elements.progressSegments.dataset.state = tone;
         segments.forEach((segment, index) => {
             segment.classList.toggle("is-filled", index < filled);
         });
+        if (elements.progressDetail) {
+            const detail = String(runStateMessage(run) || "").trim();
+            elements.progressDetail.textContent = detail;
+            elements.progressDetail.hidden = !detail;
+        }
     }
 
     /**
@@ -1335,6 +1441,7 @@
             renderRuntime();
             renderQueue();
             renderTaskProgress();
+            notifyTaskRuns();
             elements.exportLogs.disabled = Monitor.exportRuns(state.runs).length === 0
                 && state.scans.length === 0;
             renderMonitorLogs();

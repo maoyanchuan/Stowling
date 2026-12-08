@@ -74,7 +74,7 @@
             collectionEnabled: kind !== "CLASSIFICATION",
             classificationEnabled: kind !== "PICKUP",
             ...(kind !== "COMBINED" ? {kind} : {}),
-            ...(kind === "CLASSIFICATION" ? {packingRecoveryStandBeforePlaceEnabled: false} : {}),
+            ...(kind === "CLASSIFICATION" ? {sourceBoxPreprocessingEnabled: false} : {}),
             ...(kind === "PICKUP" ? {followUpEnabled: false,
                 followUpTaskRef: "", followUpDelaySeconds: "30"} : {})
         };
@@ -97,7 +97,9 @@
                 ? ""
                 : String(detection.pickupRadius),
             cacheLocationRef: String(item?.cacheLocationRef || ""),
-            cachePolicy: {...DEFAULT_CACHE_POLICY, ...item?.cachePolicy},
+            cachePolicy: item?.kind === "PICKUP"
+                ? {...DEFAULT_CACHE_POLICY, enabled: false}
+                : {...DEFAULT_CACHE_POLICY, ...item?.cachePolicy},
             classificationAreas: Array.isArray(item?.classificationAreas)
                 ? item.classificationAreas.map((area) => ({
                     categoryZoneId: referencedId(
@@ -119,7 +121,7 @@
             classificationEnabled: item?.classificationEnabled === true,
             ...(item?.kind && item.kind !== "COMBINED" ? {kind: item.kind} : {}),
             ...(item?.kind === "CLASSIFICATION" ? {
-                packingRecoveryStandBeforePlaceEnabled: item.packingRecoveryStandBeforePlaceEnabled === true} : {}),
+                sourceBoxPreprocessingEnabled: item.sourceBoxPreprocessingEnabled === true} : {}),
             ...(item?.kind === "PICKUP" ? {
                 followUpEnabled: item.followUpEnabled ?? Boolean(item.followUpTaskRef),
                 followUpTaskRef: item.followUpTaskRef || "",
@@ -284,7 +286,9 @@
                 intervalSeconds: Number(draft.detectionIntervalSeconds ?? 1)
             }} : {}),
             cacheLocationRef: draft.cacheLocationRef,
-            cachePolicy: {...DEFAULT_CACHE_POLICY, ...draft.cachePolicy},
+            cachePolicy: draft.kind === "PICKUP"
+                ? {...DEFAULT_CACHE_POLICY, enabled: false}
+                : {...DEFAULT_CACHE_POLICY, ...draft.cachePolicy},
             classificationAreas: draft.classificationAreas.filter(area => area.categoryZoneId)
                 .map((area) => ({
                 categoryZoneRef: reference(
@@ -295,7 +299,8 @@
             collectionPriority: draft.collectionPriority,
             ...(draft.kind ? {kind: draft.kind} : {}),
             ...(draft.kind === "CLASSIFICATION" ? {
-                packingRecoveryStandBeforePlaceEnabled: draft.packingRecoveryStandBeforePlaceEnabled === true} : {}),
+                sourceBoxPreprocessingEnabled: draft.sourceBoxPreprocessingEnabled === true,
+                packingRecoveryStandBeforePlaceEnabled: false} : {}),
             ...(draft.kind === "PICKUP" ? {
                 followUpEnabled: draft.followUpEnabled === true,
                 followUpTaskRef: draft.followUpTaskRef || "",

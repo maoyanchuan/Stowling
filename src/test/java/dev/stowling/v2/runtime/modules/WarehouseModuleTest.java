@@ -1,0 +1,477 @@
+package dev.stowling.v2.runtime.modules;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.stowling.automation.ContainerStockSnapshot;
+import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.InventorySlotFixture;
+import dev.stowling.automation.NavigationPort;
+import dev.stowling.automation.NavigationStatus;
+import dev.stowling.automation.PlayerInventorySnapshot;
+import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.model.AreaBounds;
+import dev.stowling.v2.model.ContainerInteraction;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.Test;
+
+class WarehouseModuleTest {
+    private static final String STONE = "minecraft:stone";
+    private static final ContainerTarget A = chest(1);
+    private static final ContainerTarget B = chest(2);
+    private static final ContainerTarget C = chest(3);
+    private static final List<WarehouseModule.Item> ORDER =
+            List.of(new WarehouseModule.Item(STONE, 64, 64));
+
+    private static ContainerTarget chest(int x) {
+        return new ContainerTarget(new BlockPosition(x, 64, 0), "chest");
+    }
+
+    private record Slots(int slots, int occupiedSlots, Map<String, Integer> counts) implements ContainerStockSnapshot {}
+
+    private static class Game implements NavigationPort {
+        final TaskRunWorkspace workspace = new TaskRunWorkspace();
+        final WarehouseStock stock = workspace.warehouse();
+        final List<BlockPosition> walks = new ArrayList<>();
+        final List<Integer> quantities = new ArrayList<>();
+        final List<ContainerTarget> opens = new ArrayList<>();
+        final Map<ContainerTarget, Slots> live = new HashMap<>();
+        ContainerTarget jammed;
+        BlockPosition unreachable;
+        final InventorySlotFixture slots = new InventorySlotFixture();
+        int carried;
+        int firstConfirmed = 20;
+        int unknown;
+        int cancelledWalks;
+        boolean waiting;
+        boolean stopped;
+        String exactItem = STONE;
+        Map<String, Integer> finalObservation;
+        Set<Integer> locks = Set.of();
+
+        WarehouseModule warehouse() {
+            return warehouse((target, key, withdraw) -> { throw new AssertionError(); });
+        }
+
+        WarehouseModule warehouse(WarehouseModule.BoxInteraction boxes) {
+            var inventory = new PlayerInventoryManager(() -> Optional.of(slots.snapshot(
+                    carried == 0 ? Map.of() : Map.of(exactItem, carried))));
+            inventory.configureProtection(PlayerInventorySnapshot.locks(locks), ignored -> {});
+            var ports = TaskModuleRuntimeRegistry.unavailablePorts(this);
+            var context = new TaskExecutionContext(this, ports.droppedItems(), ports.containerRegions(),
+                    ports.containerTransfers(), ports.containerWithdrawals(), ports.containerInspections(),
+                    ports.categoryMarkerCache(), ports.foodConsumption(), ports.categoryZones(),
+                    Map.of(), Map.of(), Map.of(), workspace, inventory);
+            return WarehouseModule.forContext(context, this::open, boxes);
+        }
+
+        private TaskModuleExecutor open(ContainerTarget target, ContainerInteraction request, WarehouseModule.ItemUse use) {
+            opens.add(target);
+            if (request.operation() == ContainerInteraction.Operation.OPEN) {
+                return new WarehouseModule.StockRead() {
+                    public TaskModuleResult start() { return tick(); }
+                    public TaskModuleResult tick() {
+                        if (waiting && !stopped) return TaskModuleResult.waiting("等待箱内明细");
+                        return target.equals(jammed) ? TaskModuleResult.failed("箱盖受阻") : TaskModuleResult.succeeded("已打开");
+                    }
+                    public Optional<ContainerStockSnapshot> snapshot() { return Optional.ofNullable(live.get(target)); }
+                    public void cancel() { stopped = true; }
+                };
+            }
+            quantities.add(request.count());
+            return new TaskModuleExecutor() {
+                public TaskModuleResult start() { return tick(); }
+                public TaskModuleResult tick() {
+                    if (waiting && !stopped) return TaskModuleResult.waiting("等待确认");
+                    int moved = Math.min(request.count(), target.equals(A) ? firstConfirmed : Integer.MAX_VALUE);
+                    boolean withdraw = request.operation() == ContainerInteraction.Operation.WITHDRAW;
+                    carried += withdraw ? moved : -moved;
+                    var items = moved == 0 ? Map.<String, Integer>of() : Map.of(exactItem, moved);
+                    if (finalObservation != null) stock.observe(target, finalObservation);
+                    var unresolved = unknown == 0 ? Map.<String, Integer>of() : Map.of(STONE, unknown);
+                    return new ContainerInteractionReceipt(request, target, items, unresolved)
+                            .finish(TaskModuleResult.succeeded("已结算"));
+                }
+                public void cancel() { stopped = true; }
+            };
+        }
+
+        public NavigationStatus start(BlockPosition position) { throw new AssertionError(); }
+        public NavigationStatus startInteraction(BlockPosition position, AreaBounds area) {
+            walks.add(position);
+            return position.equals(unreachable) ? NavigationStatus.FAILED : NavigationStatus.NAVIGATING;
+        }
+        public NavigationStatus status(BlockPosition position) { return NavigationStatus.ARRIVED; }
+        public void cancel() { cancelledWalks++; }
+    }
+
+    private static TaskModuleResult finish(TaskModuleExecutor request) {
+        for (int tick = 0; tick < 30; tick++) {
+            var result = request.tick();
+            if (result.state() == TaskModuleState.FAILED || result.state() == TaskModuleState.SUCCEEDED) {
+                return result;
+            }
+        }
+        throw new AssertionError("请求未结束");
+    }
+
+    @Test
+    void bestEffortUpdatesEachReachableChestAndKeepsUnreachableStock() {
+        var game = new Game();
+        var old = new Slots(27, 1, Map.of(STONE, 60));
+        var first = new Slots(54, 2, Map.of(STONE, 65));
+        var last = new Slots(27, 1, Map.of(STONE, 3));
+        game.stock.observe(B, old);
+        game.unreachable = B.position();
+        game.live.put(A, first);
+        game.live.put(C, last);
+
+        var request = game.warehouse().stocktakeBestEffort(List.of(A, B, C));
+        request.start();
+        request.tick();
+        assertSame(first, game.stock.lastSlotRead(A).orElseThrow());
+        assertEquals(List.of(A.position()), game.walks);
+        assertEquals(TaskModuleState.FAILED, finish(request).state());
+        assertEquals(List.of(A.position(), B.position(), C.position()), game.walks);
+        assertEquals(List.of(A, C), game.opens);
+        assertSame(old, game.stock.lastSlotRead(B).orElseThrow());
+        assertEquals(old.counts(), game.stock.contents(B).orElseThrow());
+        assertSame(last, game.stock.lastSlotRead(C).orElseThrow());
+        assertEquals(new WarehouseStock.Capacity(54, 2), game.stock.capacity(A).orElseThrow());
+        assertEquals(2, request.successfulCount());
+        assertEquals(Map.of(STONE, 68), request.confirmedTotals());
+        assertEquals(List.of(new WarehouseModule.StocktakeFailure(B,
+                TaskModuleResult.unreachable(B.position()).message())), request.failures());
+        assertTrue(request.hasFailures());
+        assertFalse(request.cancelled());
+        assertThrows(IllegalStateException.class, request::totals);
+    }
+
+    @Test
+    void failedOpenAndMissingSnapshotKeepOldStockWhileConfirmedEmptyChestClearsIt() {
+        var game = new Game();
+        var old = new Slots(27, 1, Map.of(STONE, 40));
+        var empty = new Slots(27, 0, Map.of());
+        for (var target : List.of(A, B, C)) game.stock.observe(target, old);
+        game.jammed = A;
+        game.live.put(A, empty);
+        game.live.put(C, empty);
+        var request = game.warehouse().stocktakeBestEffort(List.of(A, B, C));
+        assertEquals(TaskModuleState.FAILED, finish(request).state());
+        assertEquals(List.of(new WarehouseModule.StocktakeFailure(A, "箱盖受阻"),
+                new WarehouseModule.StocktakeFailure(B, "未收到来源箱的完整盘点结果")), request.failures());
+        assertSame(old, game.stock.lastSlotRead(A).orElseThrow());
+        assertSame(old, game.stock.lastSlotRead(B).orElseThrow());
+        assertSame(empty, game.stock.lastSlotRead(C).orElseThrow());
+        assertEquals(1, request.successfulCount());
+        assertEquals(Map.of(), request.confirmedTotals());
+    }
+
+    @Test
+    void bestEffortUsesBothEntrancesAndTheRequestedClassificationStandingAreaOnlyOnce() {
+        var area = new AreaBounds(0, 64, 1, 1, 64, 1);
+        var target = new ContainerTarget(B.position(), "chest", area, null, A.position(), true);
+        var game = new Game() {
+            boolean arrived;
+            public NavigationStatus startInteraction(BlockPosition position, AreaBounds standing,
+                    boolean avoidPickups, boolean classificationStanding) {
+                assertEquals(area, standing);
+                assertTrue(classificationStanding);
+                walks.add(position);
+                if (position.equals(A.position())) arrived = true;
+                return arrived ? NavigationStatus.ARRIVED : NavigationStatus.FAILED;
+            }
+            public boolean isWithinInteractionRange(BlockPosition position, AreaBounds standing,
+                    boolean avoidPickups, boolean classificationStanding) {
+                assertEquals(area, standing);
+                assertTrue(classificationStanding);
+                return arrived && position.equals(A.position());
+            }
+        };
+        game.live.put(target, new Slots(54, 1, Map.of(STONE, 4)));
+        var request = game.warehouse().stocktakeBestEffort(List.of(target, A, B));
+        assertEquals(TaskModuleState.SUCCEEDED, finish(request).state());
+        assertEquals(List.of(B.position(), A.position()), game.walks);
+        assertEquals(1, game.opens.size());
+        assertSame(target, game.opens.getFirst());
+        assertEquals(Map.of(STONE, 4), request.totals());
+    }
+
+    @Test
+    void cancellingAnApproachPreservesEarlierReadsAndFailuresAndStopsBeforeTheNextChest() {
+        var game = new Game();
+        game.live.put(A, new Slots(27, 1, Map.of(STONE, 7)));
+        game.unreachable = B.position();
+        var request = game.warehouse().stocktakeBestEffort(List.of(A, B, C, chest(4)));
+        request.start(); // Move to A.
+        request.tick();  // Read A.
+        request.tick();  // Skip B.
+        request.tick();  // Start walking to C.
+        request.cancel();
+        var result = finish(request);
+        assertEquals(TaskModuleResult.failed("已取消仓库盘点"), result);
+        assertSame(result, request.tick());
+        assertTrue(request.cancelled());
+        assertEquals(1, game.cancelledWalks);
+        assertEquals(List.of(A.position(), B.position(), C.position()), game.walks);
+        assertEquals(List.of(A), game.opens);
+        assertEquals(1, request.successfulCount());
+        assertEquals(Map.of(STONE, 7), request.confirmedTotals());
+        assertEquals(List.of(B), request.failures().stream().map(WarehouseModule.StocktakeFailure::target).toList());
+    }
+
+    @Test
+    void stopDuringOpenSettlesItsSnapshotWithoutStartingAnotherVisit() {
+        var game = new Game();
+        game.waiting = true;
+        game.live.put(A, new Slots(27, 1, Map.of(STONE, 8)));
+        var request = game.warehouse().stocktakeBestEffort(List.of(A, B));
+        request.start();
+        assertEquals(TaskModuleState.WAITING, request.tick().state());
+        request.requestStop();
+        assertFalse(request.safeToStop());
+        assertEquals(TaskModuleResult.failed("已取消仓库盘点"), request.tick());
+        assertTrue(request.safeToStop());
+        assertTrue(request.cancelled());
+        assertFalse(request.hasFailures());
+        assertEquals(1, request.successfulCount());
+        assertEquals(Map.of(STONE, 8), request.confirmedTotals());
+        assertEquals(List.of(A.position()), game.walks);
+    }
+
+    @Test
+    void emptyBestEffortStocktakeIsComplete() {
+        var request = new Game().warehouse().stocktakeBestEffort(List.of());
+        assertEquals(TaskModuleState.SUCCEEDED, request.start().state());
+        request.cancel();
+        assertFalse(request.cancelled());
+        assertEquals(0, request.successfulCount());
+        assertEquals(List.of(), request.failures());
+        assertEquals(Map.of(), request.totals());
+    }
+
+    @Test
+    void strictStocktakeStopsAtFirstBadChestAndRefusesIncompleteTotals() {
+        var game = new Game();
+        game.live.put(A, new Slots(27, 1, Map.of(STONE, 6)));
+        game.jammed = B;
+        var request = game.warehouse().stocktake(List.of(A, B, C));
+        assertThrows(IllegalStateException.class, request::totals);
+        assertEquals(TaskModuleResult.failed("箱盖受阻"), finish(request));
+        assertEquals(List.of(A, B), game.opens);
+        assertEquals(List.of(A.position(), B.position()), game.walks);
+        assertThrows(IllegalStateException.class, request::totals);
+    }
+
+    @Test
+    void selectedBoxIsRequestedAfterArrivalAndReturnedUsingItsNewIdentity() {
+        var game = new Game();
+        var keys = new ArrayList<String>();
+        var directions = new ArrayList<Boolean>();
+        var module = game.warehouse((target, key, withdraw) -> {
+            assertEquals(A, target);
+            keys.add(key);
+            directions.add(withdraw);
+            return new TaskModuleExecutor() {
+                public TaskModuleResult start() { return tick(); }
+                public TaskModuleResult tick() { return TaskModuleResult.succeeded("已确认"); }
+                public void cancel() {}
+            };
+        });
+        String original = "minecraft:blue_shulker_box#s1-1@stowling:mixed_contents";
+        String recovered = "minecraft:blue_shulker_box#s1-2@stowling:mixed_contents";
+        var borrow = module.withdrawBox(A, original);
+        borrow.start();
+        assertTrue(keys.isEmpty());
+        assertEquals(TaskModuleState.SUCCEEDED, borrow.tick().state());
+        var restore = module.returnBox(A, recovered);
+        restore.start();
+        assertEquals(TaskModuleState.SUCCEEDED, restore.tick().state());
+        assertEquals(List.of(original, recovered), keys);
+        assertEquals(List.of(true, false), directions);
+        assertTrue(game.opens.isEmpty());
+    }
+
+    @Test
+    void queryDistinguishesEmptyAndUnknownWithoutStartingAnAction() {
+        var game = new Game();
+        game.stock.observe(A, Map.of());
+        var module = game.warehouse();
+        var found = module.query(List.of(A, B, B), STONE);
+        assertEquals(List.of(OptionalInt.of(0), OptionalInt.empty()),
+                found.stream().map(WarehouseModule.Candidate::recordedCount).toList());
+        assertTrue(game.walks.isEmpty());
+        assertTrue(game.opens.isEmpty());
+    }
+
+    @Test
+    void withdrawStartsWithRecordedStockAndVisitsEachChestOnlyAfterArriving() {
+        var game = new Game();
+        game.stock.observe(A, Map.of(STONE, 20));
+        var request = game.warehouse().withdraw(List.of(B, A, B), ORDER);
+        request.start();
+        assertEquals(List.of(A.position()), game.walks);
+        assertTrue(game.opens.isEmpty());
+        var result = finish(request);
+        assertEquals(TaskModuleState.SUCCEEDED, result.state());
+        assertSame(result, request.tick());
+        assertEquals(List.of(A, B), game.opens);
+        assertEquals(List.of(64, 44), game.quantities);
+        assertEquals(Map.of(STONE, 64), request.quantities().confirmed());
+        assertEquals(Map.of(), game.stock.contents(A).orElseThrow());
+        assertEquals(Map.of(STONE, 64), game.workspace.managedItems());
+    }
+
+    @Test
+    void depositsOnlyWhatThePreviousChestDidNotAccept() {
+        var game = new Game();
+        game.carried = 64;
+        game.workspace.recordWithdrawn(STONE, 64);
+        game.stock.observe(A, Map.of(STONE, 8));
+        game.stock.observe(B, Map.of());
+        var request = game.warehouse().deposit(List.of(A, B), ORDER);
+        assertEquals(TaskModuleState.SUCCEEDED, finish(request).state());
+        assertEquals(List.of(64, 44), game.quantities);
+        assertEquals(0, game.carried);
+        assertEquals(Map.of(STONE, 28), game.stock.contents(A).orElseThrow());
+        assertEquals(Map.of(STONE, 44), game.stock.contents(B).orElseThrow());
+        assertEquals(Map.of(), game.workspace.managedItems());
+        assertEquals(Map.of(STONE, 20), game.workspace.progress().deliveredTo(A.position()));
+    }
+
+    @Test
+    void depositSkipsBinsWhoseRulesExcludeTheItemAndReportsExhaustion() {
+        var game = new Game();
+        game.carried = 64;
+        var request = game.warehouse().deposit(List.of(B, A), ORDER,
+                Map.of(B, Set.of("minecraft:dirt")));
+        assertEquals(TaskModuleState.FAILED, finish(request).state());
+        assertEquals(List.of(A), game.opens);
+        assertEquals(Map.of(STONE, 44), request.quantities().remaining());
+    }
+
+    @Test
+    void lockedInputIsNotSentAndTheRestOfTheListIsStillProcessed() {
+        var game = new Game();
+        game.carried = 64;
+        game.locks = Set.of(0);
+        var request = game.warehouse().deposit(List.of(B), List.of(ORDER.getFirst(),
+                new WarehouseModule.Item("minecraft:dirt", 1, 64)));
+        assertEquals(TaskModuleState.FAILED, finish(request).state());
+        assertEquals(Map.of(STONE, 64, "minecraft:dirt", 1), request.quantities().remaining());
+        assertTrue(game.opens.isEmpty());
+    }
+
+    @Test
+    void namedStackableStockStaysInTheBackpackAndDoesNotTriggerAnEmptyVisit() {
+        var game = new Game();
+        game.carried = 64;
+        game.exactItem = STONE + "#sample@stowling:named_item";
+        var request = game.warehouse().deposit(List.of(A), ORDER);
+        assertEquals(TaskModuleState.FAILED, finish(request).state());
+        assertEquals(Map.of(STONE, 64), request.quantities().remaining());
+        assertTrue(game.walks.isEmpty());
+        assertEquals(64, game.carried);
+    }
+
+    @Test
+    void packingPoolsColorLinesAndBooksTheActualNamedBoxes() {
+        var game = new Game();
+        String red = "minecraft:red_shulker_box";
+        String blue = "minecraft:blue_shulker_box";
+        game.exactItem = red + "#named";
+        game.stock.observe(A, Map.of(game.exactItem, 2));
+        var order = List.of(new WarehouseModule.Item(red, 1, 1), new WarehouseModule.Item(blue, 1, 1));
+        var request = game.warehouse().forUse(WarehouseModule.ItemUse.PACKING).withdraw(List.of(A), order);
+        assertEquals(TaskModuleState.SUCCEEDED, finish(request).state());
+        assertEquals(Map.of("minecraft:shulker_box", 2), request.quantities().confirmed());
+        assertEquals(Map.of(game.exactItem, 2), game.workspace.managedItems());
+        assertEquals(List.of(2), game.quantities);
+    }
+
+    @Test
+    void legacyLocksOnEmptyPositionsLeaveRoomForRestocking() {
+        var game = new Game();
+        game.carried = 52;
+        game.locks = IntStream.range(1, 36).boxed().collect(Collectors.toSet());
+        var request = game.warehouse().withdraw(List.of(A, B), ORDER);
+        assertEquals(TaskModuleState.SUCCEEDED, finish(request).state());
+        assertEquals(List.of(64, 44), game.quantities);
+        assertEquals(List.of(A.position(), B.position()), game.walks);
+        assertTrue(request.quantities().remaining().isEmpty());
+    }
+
+    @Test
+    void unknownStopsBeforeNextChestAndIsExcludedFromDefiniteRemainder() {
+        var game = new Game();
+        game.unknown = 4;
+        game.stock.observe(A, Map.of(STONE, 40));
+        var request = game.warehouse().withdraw(List.of(A, B), ORDER);
+        assertEquals(TaskModuleState.FAILED, finish(request).state());
+        assertEquals(new WarehouseModule.Quantities(Map.of(STONE, 20), Map.of(STONE, 40),
+                Map.of(STONE, 4)), request.quantities());
+        assertEquals(List.of(A), game.opens);
+        assertTrue(game.stock.contents(A).isEmpty());
+        assertEquals(Map.of(STONE, 20), game.workspace.managedItems());
+    }
+
+    @Test
+    void cancellingDuringSecondApproachPreservesPreviousReceipt() {
+        var game = new Game();
+        var request = game.warehouse().withdraw(List.of(A, B), ORDER);
+        request.start();
+        request.tick();
+        request.tick();
+        request.cancel();
+        var result = finish(request);
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertEquals(1, game.cancelledWalks);
+        assertEquals(List.of(A), game.opens);
+        assertEquals(new WarehouseModule.Quantities(Map.of(STONE, 20), Map.of(STONE, 44),
+                Map.of()), request.quantities());
+    }
+
+    @Test
+    void stopDuringInteractionWaitsForItsFinalReceipt() {
+        var game = new Game();
+        game.waiting = true;
+        game.stock.observe(A, Map.of(STONE, 25));
+        var request = game.warehouse().withdraw(List.of(A, B, C), ORDER);
+        request.start();
+        request.tick();
+        request.requestStop();
+        assertFalse(request.safeToStop());
+        assertEquals(TaskModuleState.FAILED, finish(request).state());
+        assertTrue(request.safeToStop());
+        assertEquals(List.of(A), game.opens);
+        assertEquals(Map.of(STONE, 20), request.quantities().confirmed());
+        assertEquals(Map.of(STONE, 20), game.workspace.managedItems());
+        assertEquals(Map.of(STONE, 5), game.stock.contents(A).orElseThrow());
+    }
+
+    @Test
+    void finalChestObservationAlreadyIncludesTheTransferButBackpackStillNeedsTheExactItems() {
+        var game = new Game();
+        game.exactItem = STONE + "#s1-2a";
+        game.stock.observe(A, Map.of(game.exactItem, 40));
+        game.finalObservation = Map.of(game.exactItem, 20);
+        var request = game.warehouse().withdraw(List.of(A), ORDER);
+        finish(request);
+        request.cancel();
+        request.tick();
+        assertEquals(Map.of(STONE, 20), request.quantities().confirmed());
+        assertEquals(Map.of(game.exactItem, 20), game.stock.contents(A).orElseThrow());
+        assertEquals(Map.of(game.exactItem, 20), game.workspace.managedItems());
+    }
+}

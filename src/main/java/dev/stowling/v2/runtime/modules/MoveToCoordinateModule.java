@@ -39,7 +39,7 @@ final class MoveToCoordinateModule implements TaskModuleExecutor {
     @Override
     public TaskModuleResult tick() {
         if (stopped) {
-            return TaskModuleResult.succeeded("寻路已停止");
+            return TaskModuleResult.failed("已取消移动");
         }
         if (coordinate != null
                 && !TaskModuleSupport.dimensionMatches(context, coordinate)) {
@@ -105,7 +105,7 @@ final class MoveToCoordinateModule implements TaskModuleExecutor {
         );
         position = container.position();
         targetName = container.type();
-        movement = ContainerApproach.explicit(context.navigation(), container, context.workspace().classificationTask());
+        movement = ContainerApproach.explicit(context.navigation(), container, false);
     }
 
     private static int manualCoordinate(TaskStep step, String key) {

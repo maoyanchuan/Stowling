@@ -1,6 +1,6 @@
 package dev.stowling.v2.runtime.modules;
 
-import java.util.LinkedHashMap;
+import dev.stowling.backpack.BackpackLedger;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -8,9 +8,9 @@ import java.util.UUID;
 
 public final class PlayerInventoryAccount {
     private final UUID ownerId;
-    private final Map<String, Integer> collected = new LinkedHashMap<>();
-    private final Map<String, Integer> carried = new LinkedHashMap<>();
-    private final Map<String, Integer> managed = new LinkedHashMap<>();
+    private final BackpackLedger collected = new BackpackLedger();
+    private final BackpackLedger carried = new BackpackLedger();
+    private final BackpackLedger managed = new BackpackLedger();
     private final Set<String> collectionFilters = new java.util.LinkedHashSet<>();
     private final Set<String> collectedItemIds = new java.util.LinkedHashSet<>();
     private boolean collectionStarted;
@@ -52,7 +52,7 @@ public final class PlayerInventoryAccount {
     }
 
     public synchronized Map<String, Integer> managedItems() {
-        return Map.copyOf(managed);
+        return managed.items();
     }
 
     public synchronized void beginCollection(Set<String> itemFilter) {
@@ -76,40 +76,40 @@ public final class PlayerInventoryAccount {
 
     public synchronized Map<String, Integer> itemsForSource(String source) {
         return switch (source) {
-            case "collected" -> Map.copyOf(collected);
-            case "carried" -> Map.copyOf(carried);
-            case "managed" -> Map.copyOf(managed);
+            case "collected" -> collected.items();
+            case "carried" -> carried.items();
+            case "managed" -> managed.items();
             default -> Map.of();
         };
     }
 
     public synchronized void recordCollected(String itemId, int count) {
-        add(collected, itemId, count);
-        add(managed, itemId, count);
+        managed.recordReceived(itemId, count);
+        collected.recordReceived(itemId, count);
         if (collectionTask == null) collectedItemIds.add(itemId);
     }
 
     public synchronized void recordWithdrawn(String itemId, int count) {
-        add(carried, itemId, count);
-        add(managed, itemId, count);
+        managed.recordReceived(itemId, count);
+        carried.recordReceived(itemId, count);
     }
 
     public synchronized void recordManagedAcquired(String itemId, int count) {
-        add(managed, itemId, count);
+        managed.recordReceived(itemId, count);
     }
 
     public synchronized void consumeManaged(String itemId, int count) {
         if (count <= 0) {
             throw new IllegalArgumentException("count must be positive");
         }
-        remove(managed, itemId, count);
+        managed.recordRemoved(itemId, count);
     }
 
     public synchronized void removeCollected(String itemId, int count) {
         if (count <= 0) {
             throw new IllegalArgumentException("count must be positive");
         }
-        remove(collected, itemId, count);
+        collected.recordRemoved(itemId, count);
     }
 
     public synchronized void confirmDeposit(
@@ -120,46 +120,27 @@ public final class PlayerInventoryAccount {
         if (!Set.of("collected", "carried", "managed", "inventory").contains(source)) {
             throw new IllegalArgumentException("unsupported item source: " + source);
         }
-        Map<String, Integer> deposited = new LinkedHashMap<>(requested);
-        remaining.forEach((itemId, count) -> remove(deposited, itemId, count));
-        for (Map.Entry<String, Integer> entry : deposited.entrySet()) {
+        for (Map.Entry<String, Integer> entry : requested.entrySet()) {
             String itemId = entry.getKey();
-            int count = entry.getValue();
+            int count = Math.max(0, entry.getValue() - remaining.getOrDefault(itemId, 0));
             switch (source) {
                 case "collected" -> {
-                    remove(collected, itemId, count);
-                    remove(managed, itemId, count);
+                    collected.recordRemoved(itemId, count);
+                    managed.recordRemoved(itemId, count);
                 }
                 case "carried" -> {
-                    remove(carried, itemId, count);
-                    remove(managed, itemId, count);
+                    carried.recordRemoved(itemId, count);
+                    managed.recordRemoved(itemId, count);
                 }
                 case "managed" -> {
-                    remove(managed, itemId, count);
-                    int fromCarried = Math.min(count, carried.getOrDefault(itemId, 0));
-                    remove(carried, itemId, fromCarried);
-                    remove(collected, itemId, count - fromCarried);
+                    managed.recordRemoved(itemId, count);
+                    int fromCarried = carried.recordRemoved(itemId, count);
+                    collected.recordRemoved(itemId, count - fromCarried);
                 }
                 case "inventory" -> {
                 }
                 default -> throw new IllegalArgumentException("unsupported item source: " + source);
             }
-        }
-    }
-
-    private static void add(Map<String, Integer> ledger, String itemId, int count) {
-        if (itemId == null || itemId.isBlank() || count <= 0) {
-            throw new IllegalArgumentException("item id and count must be positive");
-        }
-        ledger.merge(itemId.trim(), count, Math::addExact);
-    }
-
-    private static void remove(Map<String, Integer> ledger, String itemId, int count) {
-        int remaining = ledger.getOrDefault(itemId, 0) - count;
-        if (remaining <= 0) {
-            ledger.remove(itemId);
-        } else {
-            ledger.put(itemId, remaining);
         }
     }
 }

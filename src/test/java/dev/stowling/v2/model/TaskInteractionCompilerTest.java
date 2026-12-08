@@ -26,7 +26,7 @@ class TaskInteractionCompilerTest {
                 "minecraft:diamond"
         );
 
-        TaskDefinition compiled = TaskInteractionCompiler.compile(
+        TaskDefinition compiled = compileSaved(
                 task,
                 List.of(detector)
         );
@@ -54,7 +54,7 @@ class TaskInteractionCompilerTest {
     void collectUsesDetectorDefaultFilterWhenNoFilterIsConfigured() {
         UUID coordinateId = UUID.randomUUID();
         TaskDefinition task = task(interaction("COLLECT", Map.of()));
-        TaskStep collect = TaskInteractionCompiler.compile(
+        TaskStep collect = compileSaved(
                 task,
                 List.of(detector(
                         task.id(),
@@ -75,7 +75,7 @@ class TaskInteractionCompilerTest {
 
         assertThrows(
                 TaskInteractionCompiler.DetectorNotBoundException.class,
-                () -> TaskInteractionCompiler.compile(task, List.of())
+                () -> compileSaved(task, List.of())
         );
 
         TaskTriggerDefinition first = detector(
@@ -90,7 +90,7 @@ class TaskInteractionCompilerTest {
         );
         IllegalArgumentException failure = assertThrows(
                 IllegalArgumentException.class,
-                () -> TaskInteractionCompiler.compile(
+                () -> compileSaved(
                         task,
                         List.of(first, second)
                 )
@@ -106,7 +106,7 @@ class TaskInteractionCompilerTest {
                 "region:" + areaId
         )));
 
-        TaskDefinition compiled = TaskInteractionCompiler.compile(
+        TaskDefinition compiled = compileSaved(
                 task,
                 List.of(
                         detector(task.id(), UUID.randomUUID(), null),
@@ -139,7 +139,7 @@ class TaskInteractionCompilerTest {
                 ))
         );
 
-        TaskDefinition compiled = TaskInteractionCompiler.compile(task, List.of());
+        TaskDefinition compiled = compileSaved(task, List.of());
 
         assertEquals(move, compiled.steps().getFirst());
         assertEquals(List.of(ConfigValidator.MOVE_TO_COORDINATE, ConfigValidator.READ_CONTAINER, ConfigValidator.WITHDRAW_ITEMS),
@@ -167,11 +167,11 @@ class TaskInteractionCompilerTest {
                 "carried"
         )));
 
-        List<TaskStep> singleSteps = TaskInteractionCompiler.compile(
+        List<TaskStep> singleSteps = compileSaved(
                 single,
                 List.of()
         ).steps();
-        List<TaskStep> regionSteps = TaskInteractionCompiler.compile(
+        List<TaskStep> regionSteps = compileSaved(
                 region,
                 List.of()
         ).steps();
@@ -233,7 +233,7 @@ class TaskInteractionCompilerTest {
                 "managed"
         )));
 
-        List<TaskStep> steps = TaskInteractionCompiler.compile(
+        List<TaskStep> steps = compileSaved(
                 task,
                 List.of()
         ).steps();
@@ -276,7 +276,7 @@ class TaskInteractionCompilerTest {
                 "collected"
         )));
 
-        TaskStep loop = TaskInteractionCompiler.compile(
+        TaskStep loop = compileSaved(
                 task,
                 List.of()
         ).steps().get(1);
@@ -302,7 +302,7 @@ class TaskInteractionCompilerTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> TaskInteractionCompiler.compile(task, List.of())
+                () -> compileSaved(task, List.of())
         );
     }
 
@@ -339,8 +339,14 @@ class TaskInteractionCompilerTest {
         );
     }
 
+    private static TaskDefinition compileSaved(TaskDefinition task, List<TaskTriggerDefinition> triggers) {
+        var saved = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(task));
+        var migrated = TaskFlowNormalizer.migrateSavedInteractions(saved).tasks().getFirst();
+        return TaskInteractionCompiler.compile(migrated, triggers);
+    }
+
     private static void validate(TaskStep step) {
-        TaskInteractionCompiler.validateCompactStep(step);
+        TaskInteractionCompiler.migrateLegacy(step);
     }
 
     private static List<String> moduleIds(List<TaskStep> steps) {

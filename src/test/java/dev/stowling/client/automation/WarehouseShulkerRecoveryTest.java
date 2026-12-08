@@ -2,7 +2,6 @@ package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.PlayerInventorySnapshot;
-import dev.stowling.automation.ShulkerOperationsPort;
 import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.runtime.modules.PlayerInventoryManager;
@@ -19,7 +18,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -49,32 +47,6 @@ class WarehouseShulkerRecoveryTest {
         return new PlacementConstraints("world", a.position(), SiteSearchScope.BASELINE, null,
                 new FallbackPolicy(List.of()), SiteScoreOrder.PLAYER_AND_ANCHOR,
                 false, false, false, true, false, Set.of(), Set.of());
-    }
-
-    @Test void materialSourceIsWithdrawnOnlyAfterAnAvailableSiteCheck() {
-        var constraints = constraints();
-        var events = new ArrayList<String>();
-        var checks = new ArrayDeque<>(List.of(
-                new SiteCheckResult(Availability.UNAVAILABLE, PlacementFailure.NO_VALID_SITE),
-                new SiteCheckResult(Availability.AVAILABLE, null)));
-        var port = new ShulkerOperationsPort() {
-            public SiteCheckResult checkPlacementAvailability(SiteCheckRequest request) {
-                assertEquals(new SiteCheckRequest(constraints), request);
-                events.add("check");
-                if (checks.isEmpty()) throw new IllegalStateException("scan failed");
-                return checks.remove();
-            }
-            public CompletionStage<PlaceResult> place(PlaceRequest request) { return fail("unexpected placement"); }
-            public CompletionStage<RecoverResult> recover(RecoverRequest request) { return fail("unexpected recovery"); }
-        };
-        Runnable visit = () -> MinecraftStorageAutomation.MaterialCollection.withdrawSourceBox(port, constraints,
-                () -> events.add("skip"), () -> events.add("withdraw"));
-        visit.run();
-        assertEquals(List.of("check", "skip"), events);
-        visit.run();
-        assertEquals(List.of("check", "skip", "check", "withdraw"), events);
-        assertThrows(IllegalStateException.class, visit::run);
-        assertEquals(List.of("check", "skip", "check", "withdraw", "check"), events);
     }
 
     @Test void twoIntakeExchangesRestoreIntoTheirOwnBoxesAndKeepOnlyConfirmedStashQuantities() {

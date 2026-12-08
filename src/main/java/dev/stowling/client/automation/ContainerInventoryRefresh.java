@@ -1,0 +1,220 @@
+package dev.stowling.client.automation;
+
+import dev.stowling.automation.ContainerTarget;
+import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.model.AreaBounds;
+import dev.stowling.v2.model.CategoryBindingDefinition;
+import dev.stowling.v2.model.ResourceReference;
+import dev.stowling.v2.model.ResourceType;
+import dev.stowling.v2.runtime.modules.TaskExecutionContext;
+import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
+import dev.stowling.v2.runtime.modules.TaskModuleResult;
+import dev.stowling.v2.runtime.modules.TaskModuleState;
+import dev.stowling.v2.runtime.modules.WarehouseModule;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.DyeColor;
+
+/** Scans a whole selection before handing its physical containers to the warehouse. */
+final class ContainerInventoryRefresh implements TaskModuleExecutor {
+    interface Scanner {
+        CompletableFuture<WorldScanResult> scan(String dimension, AreaBounds area, WorldScanModule.Targets types);
+    }
+
+    private record Section(AreaBounds area, CategoryBindingDefinition binding) {}
+
+    private static final WorldScanModule.Targets TYPES = containerTypes();
+    private final TaskExecutionContext context;
+    private final Iterator<ResourceReference> selections;
+    private final String currentDimension;
+    private final Scanner scanner;
+    private final WarehouseModule warehouse;
+    private final Set<BlockPosition> visited = new HashSet<>();
+    private final ArrayDeque<Section> sections = new ArrayDeque<>();
+    private final Map<BlockPosition, ContainerTarget> candidates = new LinkedHashMap<>();
+    private final List<String> issues = new ArrayList<>();
+    private List<AreaBounds> markers = List.of();
+    private String name;
+    private String dimension;
+    private CompletableFuture<WorldScanResult> scan;
+    private WarehouseModule.Stocktake stocktake;
+    private int refreshed;
+    private int skippedAreas;
+    private int skippedContainers;
+    private boolean stopping;
+    private TaskModuleResult terminal;
+
+    ContainerInventoryRefresh(TaskExecutionContext context, List<ResourceReference> selections,
+            String currentDimension, Scanner scanner, WarehouseModule warehouse) {
+        this.context = context;
+        this.selections = selections.iterator();
+        this.currentDimension = currentDimension;
+        this.scanner = scanner;
+        this.warehouse = warehouse;
+    }
+
+    private static WorldScanModule.Targets containerTypes() {
+        var types = new HashSet<>(Set.of("minecraft:chest", "minecraft:barrel", "minecraft:shulker_box"));
+        for (var color : DyeColor.values()) types.add("minecraft:" + color.getName() + "_shulker_box");
+        return new WorldScanModule.Targets(types, Set.of(), false);
+    }
+
+    @Override
+    public TaskModuleResult start() {
+        if (!selections.hasNext()) return terminal = TaskModuleResult.failed("未选择需要刷新的区域或分类区");
+        return tick();
+    }
+
+    @Override
+    public TaskModuleResult tick() {
+        if (terminal != null) return terminal;
+        if (stocktake != null) return pollStocktake();
+        if (stopping) return finish();
+        if (sections.isEmpty()) {
+            if (!selections.hasNext()) return finish();
+            return select(selections.next());
+        }
+        var section = sections.element();
+        WorldScanResult result;
+        try {
+            if (scan == null) scan = scanner.scan(dimension, section.area(), TYPES);
+            result = scan.getNow(null);
+        } catch (RuntimeException failure) {
+            var cause = failure instanceof CompletionException && failure.getCause() != null
+                    ? failure.getCause() : failure;
+            return skipArea(cause.getMessage() == null ? cause.toString() : cause.getMessage());
+        }
+        if (result == null) return TaskModuleResult.waiting("正在扫描「" + name + "」");
+        scan = null;
+        if (!result.succeeded()) return skipArea(result.error());
+        collect(result, section.binding());
+        sections.remove();
+        if (sections.isEmpty()) {
+            visited.addAll(candidates.keySet());
+            stocktake = warehouse.stocktakeBestEffort(List.copyOf(candidates.values()));
+            candidates.clear();
+        }
+        return TaskModuleResult.running("正在刷新「" + name + "」");
+    }
+
+    private TaskModuleResult select(ResourceReference ref) {
+        name = ref.encode();
+        dimension = currentDimension;
+        if (ref.type() == ResourceType.REGION) {
+            var region = context.regions().get(ref.uuid());
+            if (region == null) return skipArea("区域不存在");
+            name = region.name();
+            markers = List.of();
+            sections.add(new Section(new AreaBounds(region.firstX(), region.firstY(), region.firstZ(),
+                    region.secondX(), region.secondY(), region.secondZ()), null));
+        } else {
+            var zone = context.categoryZones().get(ref.uuid());
+            if (zone == null) return skipArea("分类区不存在");
+            name = zone.name();
+            if (zone.scan() != null) dimension = zone.scan().dimension();
+            markers = zone.bindings().stream().map(CategoryBindingDefinition::markerArea).distinct().toList();
+            for (var binding : zone.bindings()) sections.add(new Section(binding.storageArea(), binding));
+        }
+        return TaskModuleResult.running("准备扫描「" + name + "」");
+    }
+
+    private void collect(WorldScanResult result, CategoryBindingDefinition binding) {
+        for (var hit : result.blocks()) {
+            var target = new ContainerTarget(position(hit.position()), hit.type(), null, null,
+                    hit.partner() == null ? null : position(hit.partner()));
+            var key = target.physicalPosition();
+            if (visited.contains(key) || target.entrances().stream()
+                    .anyMatch(p -> markers.stream().anyMatch(area -> area.contains(p)))) continue;
+            var existing = candidates.get(key);
+            if (existing != null && existing.classificationStanding()) continue;
+            var standing = standingArea(target, binding);
+            if (standing != null) {
+                target = target.withStandingArea(standing, binding.storagePolicy()).forClassificationStanding();
+            }
+            if (existing == null || standing != null) candidates.put(key, target);
+        }
+    }
+
+    private static AreaBounds standingArea(ContainerTarget target, CategoryBindingDefinition binding) {
+        if (binding == null || !binding.standingPlan().enabled()) return null;
+        for (var point : binding.standingPlan().points()) {
+            if (point.usesSubregions() && target.entrances().stream().noneMatch(point.storageArea()::contains)) {
+                continue;
+            }
+            var feet = point.feetArea();
+            var legacy = binding.standingArea();
+            // Old whole-binding plans store one point at the first corner of the saved range.
+            if (!point.usesSubregions() && legacy != null && legacy.firstX() == feet.firstX()
+                    && legacy.firstY() == feet.firstY() && legacy.firstZ() == feet.firstZ()) return legacy;
+            return feet;
+        }
+        return null;
+    }
+
+    private static BlockPosition position(BlockPos p) {
+        return new BlockPosition(p.getX(), p.getY(), p.getZ());
+    }
+
+    private TaskModuleResult skipArea(String reason) {
+        String detail = "「" + name + "」" + reason;
+        issues.add(detail);
+        skippedAreas++;
+        sections.clear();
+        candidates.clear();
+        scan = null;
+        return TaskModuleResult.running("已跳过" + detail);
+    }
+
+    private TaskModuleResult pollStocktake() {
+        var result = stocktake.tick();
+        if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) return result;
+        refreshed += stocktake.successfulCount();
+        for (var failure : stocktake.failures()) {
+            var p = failure.target().position();
+            issues.add("「" + name + "」(" + p.x() + ", " + p.y() + ", " + p.z() + ") " + failure.reason());
+            skippedContainers++;
+        }
+        stocktake = null;
+        return stopping ? finish() : TaskModuleResult.running("已刷新 " + refreshed + " 个容器");
+    }
+
+    private TaskModuleResult finish() {
+        String summary = "已刷新 " + refreshed + " 个容器";
+        if (!issues.isEmpty()) {
+            summary += "，跳过 " + skippedAreas + " 个区域、" + skippedContainers + " 个容器。"
+                    + String.join("；", issues);
+        } else if (!stopping && refreshed == 0) {
+            summary += "，范围内无符合条件的容器";
+        }
+        if (stopping) return terminal = TaskModuleResult.succeeded("已取消，" + summary);
+        return terminal = refreshed == 0 && !issues.isEmpty()
+                ? TaskModuleResult.failed(summary) : TaskModuleResult.succeeded(summary);
+    }
+
+    @Override
+    public void requestStop() {
+        if (stopping) return;
+        stopping = true;
+        if (stocktake != null) stocktake.requestStop();
+        if (scan != null) scan.cancel(false);
+    }
+
+    @Override
+    public boolean safeToStop() {
+        return !stopping || terminal != null;
+    }
+
+    @Override
+    public void cancel() {
+        requestStop();
+    }
+}

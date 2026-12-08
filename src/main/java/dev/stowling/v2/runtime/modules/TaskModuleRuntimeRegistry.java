@@ -25,6 +25,16 @@ import java.util.Objects;
 import java.util.Set;
 
 public final class TaskModuleRuntimeRegistry {
+    private PickupScan pickupScan = PickupScan.UNAVAILABLE;
+
+    public void setPickupScan(PickupScan scan) {
+        pickupScan = Objects.requireNonNull(scan);
+    }
+
+    public PickupScan pickupScan() {
+        return pickupScan;
+    }
+
     private StorageAutomationPort storageAutomation = StorageAutomationPort.UNAVAILABLE;
     private final NavigationPort navigation;
     private final DroppedItemObserverPort droppedItems;

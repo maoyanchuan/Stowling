@@ -49,7 +49,7 @@ public final class ContainerBatchWithdrawal implements TaskModuleExecutor {
         visit = new WarehouseAccess(context, target);
         inFlight = true;
         return handle(visit.startBatch(items,
-                Set.of(), context.workspace().classificationItemOrder(items), stackLimit, false));
+                Set.of(), context.workspace().classificationItemOrder(items), stackLimit));
     }
 
     @Override

@@ -3,17 +3,12 @@ package dev.stowling.automation;
 import java.util.Objects;
 
 public interface ContainerInspectionPort {
-    /** Refresh-owned session: reuse the reachable position until canceled. */
+    /** Independent read session for a series of inspections. */
     default ContainerInspectionPort openReadSession() {
         return this;
     }
 
     ContainerInspectionResult startInspection(ContainerTarget target);
-
-    default ContainerInspectionResult startInspection(ContainerTarget target,
-            boolean tightApproach) {
-        return startInspection(target);
-    }
 
     ContainerInspectionResult pollInspection();
 

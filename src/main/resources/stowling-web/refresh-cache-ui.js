@@ -2,21 +2,12 @@
     "use strict";
 
     const moduleId = "REFRESH_CONTAINER_CACHE";
-    const experiments = Object.freeze([
-        ["multiAreaEnabled", "多选区按选择顺序刷新", "refresh-multi-area-sequence"]
-    ]);
     const runLabels = Object.freeze({
         QUEUED: "排队中",
         RUNNING: "运行中",
         WAITING: "运行中",
         INTERRUPTING: "正在停止",
         INTERRUPTION_FAILED: "收尾失败"
-    });
-    const defaultKinds = Object.freeze({
-        chests: true,
-        barrels: true,
-        shulkerBoxes: true,
-        otherContainers: false
     });
 
     /** @param {object} task @returns {boolean} */
@@ -28,33 +19,21 @@
 
     /** @param {object} parameters @returns {object} */
     function settings(parameters = {}) {
-        const kinds = Object.fromEntries(Object.entries(defaultKinds).map(([name, enabled]) => {
-            const value = parameters[name];
-            return [name, value === undefined ? enabled : String(value).toLowerCase() === "true"];
-        }));
         return {
-            kinds,
-            targetRefs: readTargets(parameters),
-            categoryStorageOnlyEnabled:
-                String(parameters.categoryStorageOnlyEnabled).toLowerCase() === "true",
-            ...Object.fromEntries(experiments.map(([key]) =>
-                [key, String(parameters[key]).toLowerCase() === "true"]))
+            targetRefs: readTargets(parameters)
         };
     }
 
     /** @param {object} draft @returns {object} */
     function parameters(draft) {
-        if (!Object.values(draft.kinds).some(Boolean)) {
-            throw new Error("至少启用一类容器");
+        const refs = Array.isArray(draft?.targetRefs)
+            ? [...new Set(draft.targetRefs.filter(value => typeof value === "string" && value))]
+            : [];
+        if (!refs.length) {
+            throw new Error("请选择刷新选区");
         }
         return {
-            targetRefs: JSON.stringify(draft.targetRefs),
-            ...Object.fromEntries(Object.entries(draft.kinds).map(([key, value]) =>
-                [key, String(value)])),
-            categoryStorageOnlyEnabled: String(Boolean(draft.categoryStorageOnlyEnabled)),
-            ...Object.fromEntries(experiments.map(([key]) => [key, String(Boolean(draft[key]))])),
-            scanMarkers: "false",
-            includeMarkersInInventory: "false"
+            targetRefs: JSON.stringify(refs)
         };
     }
 
@@ -124,31 +103,20 @@
     const fieldset = form.querySelector("fieldset");
     const list = id("refresh-cache-list");
     const target = id("refresh-cache-target");
-    const categoryStorage = Settings.switchControl(id("refresh-category-storage-only"));
-    const experimentControls = Object.fromEntries(experiments.map(([key, , control]) =>
-        [key, Settings.switchControl(id(control))]));
-    const experimentMenu = id("refresh-experiments-settings");
-    const experimentToggle = id("refresh-experiments-toggle");
-    const experimentBody = id("refresh-experiments-body");
-    let experimentsExpanded = false;
     let selection = [];
-    const kinds = [...form.querySelectorAll("[data-refresh-kind]")]
-        .map((input) => Settings.switchControl(input));
-    const kindSelection = id("refresh-kind-selection");
-    const kindDisclosure = Settings.bindDisclosure(id("refresh-kind-settings"),
-        id("refresh-kind-summary"), id("refresh-kind-options"));
     const mode = id("refresh-schedule-mode");
     const time = id("refresh-daily-time");
     const interval = id("refresh-interval");
     const unit = id("refresh-interval-unit");
     const remove = id("delete-refresh-task");
     const message = id("refresh-cache-message");
-    const selects = window.StowlingTaskSelect.create(form);
+    const selects = window.StowlingTaskSelect?.create(form);
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     const savedCards = new Map();
     let formHost = draftBody;
     let nextTimes = new Map();
     let runStates = new Map();
+    let recentRuns = [];
     let enabledSchedules = new Set();
     let pendingSwitch = null;
     let locations = new Map();
@@ -182,24 +150,58 @@
     const isAdmin = () => (typeof S.canManageRuntime === "function"
         ? S.canManageRuntime() : true);
 
+    /** @param {object} run @returns {number} */
+    function runTimestamp(run) {
+        const value = Date.parse(String(run?.updatedAt || run?.startedAt || ""));
+        return Number.isNaN(value) ? 0 : value;
+    }
+
+    /** @param {string} taskId @returns {object | null} */
+    function latestRunFor(taskId) {
+        let best = null;
+        let bestTime = -1;
+        for (const run of recentRuns) {
+            if (!run || run.taskId !== taskId || run.state === "QUEUED") continue;
+            const value = runTimestamp(run);
+            if (!best || value >= bestTime) {
+                best = run;
+                bestTime = value;
+            }
+        }
+        return best;
+    }
+
+    /** @param {object} run @returns {string} */
+    function refreshResultLabel(run) {
+        const clean = String(run?.message || "")
+            .replace(/^第 [\d.]+ 步（[^）]+）执行失败[:：]\s*/, "")
+            .trim();
+        switch (run?.state) {
+            case "RUNNING":
+                return clean || "刷新缓存中";
+            case "WAITING":
+                return clean || "等待中";
+            case "INTERRUPTING":
+                return "正在停止";
+            case "INTERRUPTION_FAILED":
+                return clean ? `停止失败：${clean}` : "停止失败";
+            case "SUCCEEDED":
+                return clean || "缓存刷新完成";
+            case "CANCELLED":
+                return clean || "已取消刷新";
+            case "FAILED":
+                return clean ? `刷新失败：${clean}` : "刷新失败";
+            case "SKIPPED":
+                return clean || "已跳过";
+            case "PREEMPTED":
+                return clean || "已中断";
+            default:
+                return clean;
+        }
+    }
+
     /** @returns {void} */
     function controls() {
-        const layout = selection.some(value => value.startsWith("category-zone:"));
-        id("refresh-cache-target-note").textContent = layout && !categoryStorage.checked
-            ? "请启用下方的“分类区仅刷新储存容器”开关。"
-            : layout ? "只刷新各绑定组储存区内已启用类型的容器，不打开识别区箱子。"
-                : "按选择顺序逐区刷新，各选区内就近开箱。";
-        const debug = Boolean(window.StowlingTaskDebugMode?.enabled());
-        experimentMenu.hidden = !debug;
-        experimentMenu.inert = !debug;
-        const expanded = debug && experimentsExpanded;
-        experimentToggle.setAttribute("aria-expanded", String(expanded));
-        void Settings.reveal(experimentBody, expanded);
-        const enabledExperiments = experiments
-            .filter(([key]) => experimentControls[key].checked)
-            .map(([, label]) => label);
-        id("refresh-experiments-summary").textContent = enabledExperiments.length
-            ? "已开启：" + enabledExperiments.join("、") : "未启用";
         for (const option of target.options) {
             option.dataset.selectionOrder = String(selection.indexOf(option.value));
         }
@@ -211,9 +213,6 @@
         void Settings.reveal(id("refresh-interval-field"), mode.value === "INTERVAL");
         time.disabled = mode.value !== "DAILY";
         unit.disabled = interval.disabled = mode.value !== "INTERVAL";
-        const enabledKinds = kinds.filter((input) => input.checked)
-            .map((input) => input.labels[0].textContent.trim());
-        kindSelection.textContent = enabledKinds.join("、") || "未选择容器";
         const disabled = !ready || busy || !S.isConnected();
         const editAllowed = canEdit();
         const runAllowed = canRun();
@@ -231,22 +230,16 @@
         draftCard.hidden = !isDraft;
         draftToggle.disabled = disabled;
         disclose(draftToggle, draftBody, isDraft && current.expanded);
-        for (const [taskId, {button, body, toggle, status, experimentStatus}] of savedCards) {
+        for (const [taskId, {button, body, toggle, status, result}] of savedCards) {
             const selected = current?.task?.id === taskId;
             const dirty = selected && current.dirty;
             const scheduled = Boolean(schedules[taskId]);
             const state = taskSwitch(scheduled, enabledSchedules.has(taskId), runStates.get(taskId));
             const savedTask = tasks.find((task) => task.id === taskId);
             const taskSettings = settings(savedTask?.steps[0].parameters);
-            const enabled = selected ? categoryStorage.checked
-                : taskSettings.categoryStorageOnlyEnabled;
             const refs = selected ? selection : taskSettings.targetRefs;
-            const category = refs.some(value => value.startsWith("category-zone:"));
-            const multi = selected ? experimentControls.multiAreaEnabled.checked
-                : taskSettings.multiAreaEnabled;
             const invalid = !refs.length || refs.some(value => !locations.has(value));
-            const blocked = (invalid || category && !enabled || refs.length > 1 && !multi)
-                && !state.checked;
+            const blocked = invalid && !state.checked;
             const pending = pendingSwitch?.id === taskId;
             const stopBlocked = state.checked && !admin;
             button.disabled = disabled;
@@ -257,20 +250,19 @@
             toggle.setAttribute("aria-busy", String(pending));
             toggle.title = stopBlocked ? "仅管理员可停止正在运行的任务"
                 : !state.checked && !runAllowed ? "当前账号仅有查看权限"
-                : blocked ? invalid ? "请选择有效选区"
-                : category && !enabled ? "请先开启分类区仅刷新储存容器"
-                    : "请在实验性设置中开启多选区按选择顺序刷新"
+                : blocked ? "请选择有效选区"
                 : dirty ? "修改保存后可切换任务"
                 : state.checked ? "停止任务" : "启动任务";
             status.textContent = dirty ? "未保存修改" : state.label;
-            const active = experiments
-                .filter(([key]) => selected ? experimentControls[key].checked : taskSettings[key])
-                .map(([, label, code]) => label + "（" + code + "）");
-            experimentStatus.textContent = active.join("、");
-            experimentStatus.hidden = !active.length;
+            const lastRun = latestRunFor(taskId);
+            const resultText = lastRun ? refreshResultLabel(lastRun) : "";
+            result.hidden = !resultText;
+            if (result.textContent !== resultText) {
+                result.textContent = resultText;
+            }
             disclose(button, body, selected && current.expanded);
         }
-        selects.refresh(true);
+        selects?.refresh(true);
     }
 
     /** @returns {void} */
@@ -363,6 +355,7 @@
             let row = savedCards.get(task.id);
             if (!row) {
                 const card = S.element("article", "pickup-task-module refresh-cache-task-module");
+                card.dataset.taskId = task.id;
                 const header = S.element("div", "pickup-task-header");
                 const title = S.element("h3", "pickup-task-title");
                 const titleText = S.element("span", "", task.name);
@@ -375,6 +368,10 @@
                 void Settings.reveal(body, current?.task?.id === task.id && current.expanded);
                 edit.setAttribute("aria-controls", body.id);
                 const nextLabel = S.element("p", "refresh-task-timing field-message");
+                const result = S.element("p", "move-task-result");
+                result.setAttribute("role", "status");
+                result.setAttribute("aria-live", "polite");
+                result.hidden = true;
                 const status = S.element("span", "visually-hidden");
                 status.id = "refresh-cache-status-" + task.id;
                 status.setAttribute("role", "status");
@@ -388,11 +385,8 @@
                 toggle.addEventListener("change", () => void setRunning(task.id, toggle.checked));
                 header.append(title, edit, toggle);
                 body.append(nextLabel);
-                const experimentStatus = S.element("p", "task-experiment-active field-message");
-                experimentStatus.setAttribute("role", "status");
-                card.append(header, body, status, experimentStatus);
-                row = {card, titleText, button: edit, body, toggle, status, nextLabel,
-                    experimentStatus};
+                card.append(header, result, body, status);
+                row = {card, titleText, button: edit, body, toggle, status, nextLabel, result};
                 savedCards.set(task.id, row);
             } else {
                 row.titleText.textContent = task.name;
@@ -438,9 +432,6 @@
         const schedule = task && schedules[task.id];
         current.zone = schedule?.zoneId || browserZone;
         renderOptions(draft.targetRefs);
-        for (const input of kinds) input.checked = draft.kinds[input.dataset.refreshKind];
-        categoryStorage.checked = draft.categoryStorageOnlyEnabled;
-        for (const [key] of experiments) experimentControls[key].checked = draft[key];
         mode.value = schedule?.mode || "MANUAL";
         time.value = schedule?.time || "04:00";
         const minutes = schedule?.intervalMinutes || 60;
@@ -464,8 +455,6 @@
                 schedule: task ? schedules[task.id] : undefined};
             row.body.append(form);
             formHost = row.body;
-            kindDisclosure.setExpanded(false);
-            experimentsExpanded = false;
             fillForm(task);
         }
         controls();
@@ -513,7 +502,7 @@
             window.StowlingResourcePicker.load()
         ]);
         locations = new Map();
-        for (const region of resources.regions) {
+        for (const region of resources.regions || []) {
             locations.set("region:" + region.id, "区域 · " + region.name);
         }
         for (const zone of resources.categoryZones || []) {
@@ -593,14 +582,7 @@
                 steps: [{
                     ...(taskId ? {id: current.task.steps[0].id} : {}),
                     moduleId,
-                    parameters: parameters({
-                        targetRefs: selection,
-                        kinds: Object.fromEntries(kinds.map((input) =>
-                            [input.dataset.refreshKind, input.checked])),
-                        categoryStorageOnlyEnabled: categoryStorage.checked,
-                        ...Object.fromEntries(experiments.map(([key]) =>
-                            [key, experimentControls[key].checked]))
-                    })
+                    parameters: parameters({targetRefs: selection})
                 }]
             };
             if (taskId) {
@@ -734,12 +716,6 @@
         selection = selectionOrder(selection,
             Array.from(target.selectedOptions, option => option.value));
     });
-    experimentToggle.addEventListener("click", () => {
-        if (!window.StowlingTaskDebugMode?.enabled()) return;
-        experimentsExpanded = !experimentsExpanded;
-        controls();
-    });
-    document.addEventListener("stowling:task-debug-mode-changed", controls);
     form.addEventListener("input", () => {
         if (!current) return;
         editVersion += 1;
@@ -772,6 +748,10 @@
             .map((trigger) => [trigger.targetTaskId, trigger.nextAt]));
         runStates = new Map(event.detail.pending.map((run) => [run.taskId, run.state]));
         renderNextTimes();
+        controls();
+    });
+    document.addEventListener("stowling:task-runs-updated", ({detail}) => {
+        recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
         controls();
     });
     S.onConnected(load);

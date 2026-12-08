@@ -8,14 +8,6 @@ public interface ContainerTransferPort {
             Map<String, Integer> items
     );
 
-    default ContainerTransferResult startDeposit(
-            ContainerTarget target,
-            Map<String, Integer> items,
-            boolean tightApproach
-    ) {
-        return startDeposit(target, items);
-    }
-
     default ContainerTransferResult startCollectedCacheDeposit(
             ContainerTarget target, Map<String, Integer> items) {
         return startDeposit(target, items);

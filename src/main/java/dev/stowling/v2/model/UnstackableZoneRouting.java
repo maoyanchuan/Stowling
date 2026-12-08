@@ -28,7 +28,7 @@ public final class UnstackableZoneRouting {
                 binding.storagePolicy(), false, binding.name(), binding.optionsEnabled(),
                 dedicatedOptions(binding.categoryOptions()), binding.standingPlan())).toList();
         return new CategoryZoneDefinition(zone.id(), zone.name(), bindings, zone.expansion(),
-                dedicatedOptions(zone.categoryOptions()), zone.overallArea());
+                dedicatedOptions(zone.categoryOptions()), zone.overallArea(), zone.scan());
     }
 
     private static CategoryZoneOptions dedicatedOptions(CategoryZoneOptions options) {

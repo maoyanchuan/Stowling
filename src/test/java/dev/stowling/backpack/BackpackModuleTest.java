@@ -1,0 +1,111 @@
+package dev.stowling.backpack;
+
+import dev.stowling.automation.PlayerInventorySlot;
+import dev.stowling.automation.PlayerInventorySnapshot;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class BackpackModuleTest {
+    private static final String ITEM = "minecraft:ender_pearl";
+    private static final String NAMED = ITEM + "#named";
+
+    private static PlayerInventorySnapshot inventory() {
+        var slots = new ArrayList<>(IntStream.range(0, 36)
+                .mapToObj(PlayerInventorySlot::empty).toList());
+        slots.set(0, new PlayerInventorySlot(0, ITEM, ITEM, 11, 16, List.of(), 0, 0));
+        slots.set(1, new PlayerInventorySlot(1, ITEM, ITEM, 7, 16, List.of(), 0, 0));
+        slots.set(2, new PlayerInventorySlot(2, NAMED, ITEM, 3, 16, List.of(), 0, 0));
+        return new PlayerInventorySnapshot(Map.of(ITEM, 18, NAMED, 3), Map.of(), Map.of(), slots);
+    }
+
+    @Test
+    void capacityAndCargoRespectWholeStacksAndReleaseLegacyEmptySlots() {
+        var saved = new AtomicReference<>(PlayerInventorySnapshot.locks(Set.of(0, 35)));
+        var module = new BackpackModule(saved.get(), saved::set);
+        module.restoreLocks(inventory());
+        var view = module.inspect(inventory()).orElseThrow();
+
+        assertEquals(33, view.freeSlots());
+        assertEquals(33 * 16 + 9, view.remainingCapacity(ITEM, 16));
+        assertEquals(33 * 16 + 13, view.remainingCapacity(NAMED, 16));
+        assertEquals(33, view.remainingCapacity("minecraft:diamond_pickaxe", 1));
+        assertEquals(Map.of(ITEM, 11), view.protectedItems());
+        assertEquals(Map.of(ITEM, 7, NAMED, 3), view.unlockedItems());
+        assertEquals(Map.of(ITEM, 7, NAMED, 1), view.availableFrom(Map.of(ITEM, 18, NAMED, 1)));
+
+        module.setLocked(Set.of(1), true, "任务 A");
+        assertEquals(Set.of(0, 1), saved.get().stackLocks().keySet());
+        assertEquals(Set.of("任务 A"), module.lockSources().get(1));
+        var updated = module.inspect(inventory()).orElseThrow();
+        assertEquals(33 * 16, updated.remainingCapacity(ITEM, 16));
+        assertEquals(33 * 16 + 9, view.remainingCapacity(ITEM, 16));
+    }
+
+    @Test
+    void inspectionCannotMigrateOrMistakeAnIncompleteInventoryForEmptySlots() {
+        var old = new PlayerInventorySnapshot(Map.of(ITEM, 1));
+        var saved = new AtomicReference<>(old);
+        var module = new BackpackModule(old, saved::set);
+        assertTrue(module.inspect(inventory()).isEmpty());
+        module.restoreLocks(old);
+        assertEquals(old, saved.get());
+        module.restoreLocks(inventory());
+        assertEquals(Set.of(0, 1), saved.get().stackLocks().keySet());
+        assertTrue(module.inspect(old).isEmpty());
+    }
+
+    @Test
+    void failedSaveKeepsPreviousLocks() {
+        var existing = new PlayerInventorySnapshot.StackLock(
+                new PlayerInventorySnapshot.Stack(ITEM, 11), Set.of("任务 A"));
+        var module = new BackpackModule(PlayerInventorySnapshot.protection(Map.of(0, existing)), snapshot -> {
+            throw new IllegalStateException("save failed");
+        });
+        module.restoreLocks(inventory());
+        assertThrows(IllegalStateException.class, () -> module.setLocked(Set.of(1), true, "任务 B"));
+        assertEquals(Set.of(0), module.lockedSlots());
+    }
+
+    @Test
+    void movingViaCursorThenMergingKeepsTheOwnersOnTheResultingStack() {
+        var module = new BackpackModule(PlayerInventorySnapshot.protection(Map.of()), ignored -> {});
+        module.restoreLocks(inventory());
+        module.setLocked(Set.of(0), true, "任务 A");
+        module.setLocked(Set.of(1), true, "任务 B");
+        // Take the second stack off the grid; the first stack retains its own lock.
+        var slots = new ArrayList<>(inventory().slots());
+        slots.set(1, PlayerInventorySlot.empty(1));
+        var onCursor = new PlayerInventorySnapshot(Map.of(ITEM, 11, NAMED, 3), Map.of(),
+                Map.of(), slots, 1, Set.of(), Map.of(), new PlayerInventorySnapshot.Stack(ITEM, 7));
+        module.restoreLocks(onCursor);
+        assertEquals(Map.of(0, Set.of("任务 A")), module.lockSources());
+        slots.set(8, new PlayerInventorySlot(8, ITEM, ITEM, 7, 16, List.of(), 0, 0));
+        module.restoreLocks(new PlayerInventorySnapshot(inventory().itemCounts(), Map.of(), Map.of(), slots));
+        assertEquals(Map.of(0, Set.of("任务 A"), 8, Set.of("任务 B")), module.lockSources());
+        slots.set(0, new PlayerInventorySlot(0, ITEM, ITEM, 8, 16, List.of(), 0, 0));
+        module.restoreLocks(new PlayerInventorySnapshot(Map.of(ITEM, 15, NAMED, 3), Map.of(), Map.of(), slots));
+        slots.set(0, new PlayerInventorySlot(0, ITEM, ITEM, 15, 16, List.of(), 0, 0));
+        slots.set(8, PlayerInventorySlot.empty(8));
+        module.restoreLocks(new PlayerInventorySnapshot(Map.of(ITEM, 15, NAMED, 3), Map.of(), Map.of(), slots));
+        assertEquals(Map.of(0, Set.of("任务 A", "任务 B")), module.lockSources());
+    }
+
+    @Test
+    void onlyConfirmedOutgoingItemsAreDebitedFromTheirOwnLedger() {
+        var ledger = new BackpackLedger();
+        ledger.recordReceived(ITEM, 64);
+        ledger.recordReceived(NAMED, 1);
+        assertEquals(20, ledger.recordRemoved(ITEM, 20));
+        assertEquals(Map.of(ITEM, 44, NAMED, 1), ledger.items());
+        assertEquals(44, ledger.recordRemoved(ITEM, 50));
+        assertEquals(Map.of(NAMED, 1), ledger.items());
+    }
+}

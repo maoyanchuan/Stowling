@@ -30,6 +30,29 @@ public final class TaskFlowNormalizer {
         return normalizeTasks(migrateUnstackableLayouts(config));
     }
 
+    public static AppConfig migrateSavedInteractions(AppConfig config) {
+        var tasks = config.tasks().stream().map(task -> new TaskDefinition(task.id(), task.name(),
+                task.priority(), task.repeatWhenIdle(), migrateSavedSteps(task.steps()), task.interruptionMode(),
+                task.interruptionTaskRef(), task.defaultInterruptionFlow(), task.requeueAfterInterruption(),
+                task.folderId(), task.cleanupPolicy(), task.autoEatOptions())).toList();
+        return new AppConfig(config.schemaVersion(), config.coordinates(), tasks, config.regions(), config.categoryZones(),
+                config.triggers(), config.taskFolders(), config.autoClassifyTasks(), config.coordinateCatalog());
+    }
+
+    private static List<TaskStep> migrateSavedSteps(List<TaskStep> steps) {
+        var result = new ArrayList<TaskStep>();
+        for (TaskStep step : steps) {
+            if (ConfigValidator.CONTAINER_INTERACTION.equals(step.moduleId()) && step.steps().isEmpty()
+                    && step.otherwise().isEmpty()) {
+                result.addAll(TaskInteractionCompiler.migrateLegacy(step));
+            } else {
+                result.add(new TaskStep(step.id(), step.kind(), step.moduleId(), step.parameters(),
+                        migrateSavedSteps(step.steps()), migrateSavedSteps(step.otherwise())));
+            }
+        }
+        return List.copyOf(result);
+    }
+
     private static AppConfig migrateUnstackableLayouts(AppConfig config) {
         if (config.autoClassifyTasks().stream()
                 .noneMatch(definition -> definition.unstackableRegionRef() != null)) {
@@ -66,7 +89,7 @@ public final class TaskFlowNormalizer {
                     definition.detectionIntervalSeconds(), definition.followUpDelaySeconds(),
                     definition.followUpEnabled(), definition.remainderPolicy(),
                     definition.robotWarehouseMixedBoxes(),
-                    definition.packingRecoveryStandBeforePlaceEnabled());
+                    definition.packingRecoveryStandBeforePlaceEnabled(), definition.sourceBoxPreprocessingEnabled());
             definitions.add(updated);
             migrated.put(updated.classificationTaskId(), updated);
         }
@@ -125,11 +148,10 @@ public final class TaskFlowNormalizer {
             if (definition.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION) {
                 independentClassifications.put(definition.classificationTaskId(), definition);
             }
-            if (definition.kind() != AutoClassifyDefinition.Kind.PICKUP) {
+            if (definition.kind() == AutoClassifyDefinition.Kind.COMBINED) {
                 overflowOwners.put(definition.classificationTaskId(), definition);
             }
-            if (definition.kind() == AutoClassifyDefinition.Kind.PICKUP
-                    && !definition.cachePolicy().enabled()) {
+            if (definition.kind() == AutoClassifyDefinition.Kind.PICKUP) {
                 pickups.put(definition.id(), definition);
             }
             if (definition.kind() == AutoClassifyDefinition.Kind.COMBINED) {
@@ -156,7 +178,6 @@ public final class TaskFlowNormalizer {
                 .map(task -> classificationOverflowBaseline(task, overflowOwners.get(task.id())))
                 .map(task -> applyOwnedTaskSettings(task, config.autoClassifyTasks()))
                 .map(task -> upgradePickupCycle(task, pickups.get(task.id())))
-                .map(task -> pickupFollowUpDelay(task, config.autoClassifyTasks()))
                 .toList();
         List<TaskDefinition> tasks = new ArrayList<>(baseTasks);
         Set<UUID> taskIds = new HashSet<>();
@@ -264,30 +285,6 @@ public final class TaskFlowNormalizer {
                 config.taskFolders(),
                 config.autoClassifyTasks(), config.coordinateCatalog()
         );
-    }
-
-    private static TaskDefinition pickupFollowUpDelay(TaskDefinition task,
-            List<AutoClassifyDefinition> definitions) {
-        AutoClassifyDefinition owner = definitions.stream()
-                .filter(definition -> definition.kind() == AutoClassifyDefinition.Kind.PICKUP
-                        && definition.id().equals(task.id()))
-                .findFirst().orElse(null);
-        if (owner == null || owner.followUpTaskRef() == null) return task;
-        List<TaskStep> steps = task.steps().stream().map(step -> {
-            if (step.kind() != TaskStepKind.CREATE_TASK
-                    || !owner.followUpTaskRef().equals(
-                            step.parameters().get(ConfigValidator.TASK_REF))
-                    || !Boolean.parseBoolean(step.parameters()
-                            .get(ConfigValidator.CREATE_AFTER_SUCCESS))) return step;
-            Map<String, String> parameters = new LinkedHashMap<>(step.parameters());
-            parameters.put(ConfigValidator.CREATE_DELAY_SECONDS,
-                    Integer.toString(owner.followUpDelaySeconds()));
-            return TaskStep.createTask(step.id(), parameters);
-        }).toList();
-        return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
-                steps, task.interruptionMode(), task.interruptionTaskRef(),
-                task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
-                task.cleanupPolicy(), task.autoEatOptions());
     }
 
     private static TaskDefinition inheritLayoutRecognition(
@@ -401,20 +398,11 @@ public final class TaskFlowNormalizer {
     private static TaskDefinition upgradePickupCycle(TaskDefinition task,
             AutoClassifyDefinition definition) {
         if (definition == null) return task;
-        TaskStep generated = AutoClassifyTaskFactory.tasks(definition, List.of()).getFirst()
-                .steps().getFirst();
-        if (!task.steps().isEmpty() && task.steps().getFirst().moduleId().equals(generated.moduleId())
-                && task.steps().getFirst().parameters().equals(generated.parameters())
-                && task.steps().stream().skip(1)
-                        .allMatch(step -> step.kind() == TaskStepKind.CREATE_TASK)) return task;
         UUID firstId = task.steps().isEmpty() ? definition.derivedId("pickup-cycle")
                 : task.steps().getFirst().id();
-        List<TaskStep> steps = new ArrayList<>(List.of(TaskStep.action(firstId,
-                generated.moduleId(), generated.parameters())));
-        task.steps().stream().filter(step -> step.kind() == TaskStepKind.CREATE_TASK)
-                .forEach(steps::add);
+        var steps = List.of(AutoClassifyTaskFactory.pickupStep(definition, firstId));
         return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
-                steps, task.interruptionMode(), task.interruptionTaskRef(),
+                steps, TaskInterruptionMode.NONE, null,
                 task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
                 task.cleanupPolicy(), task.autoEatOptions());
     }
@@ -563,7 +551,11 @@ public final class TaskFlowNormalizer {
 
     private static List<TaskStep> normalizeStep(TaskStep step, boolean autoClassify) {
         boolean overflow = ConfigValidator.PACK_OVERFLOW.equals(step.moduleId());
-        if (autoClassify && overflow && !step.parameters().containsKey(ConfigValidator.REGION_REF)) {
+        boolean legacyWarehouse = ConfigValidator.ROBOT_WAREHOUSE.equals(step.moduleId())
+                && !step.parameters().containsKey(ConfigValidator.CACHE_LOCATION_REF)
+                && !step.parameters().containsKey(ConfigValidator.TARGET_REF);
+        if (autoClassify && (overflow || legacyWarehouse)
+                && !step.parameters().containsKey(ConfigValidator.REGION_REF)) {
             return List.of();
         }
         List<TaskStep> nested = normalizeSteps(step.steps(), autoClassify);
@@ -1179,7 +1171,7 @@ public final class TaskFlowNormalizer {
         return result;
     }
 
-    private static List<TaskStep> remapStepIds(
+    static List<TaskStep> remapStepIds(
             List<TaskStep> steps,
             UUID seed
     ) {
@@ -1245,7 +1237,8 @@ public final class TaskFlowNormalizer {
             TaskStep step,
             ResourceReference reference
     ) {
-        if (ContainerCacheRefresh.MODULE.equals(step.moduleId())
+        if ((ContainerCacheRefresh.MODULE.equals(step.moduleId())
+                || AutoClassifyDefinition.CLASSIFICATION_MODULE.equals(step.moduleId()))
                 && step.parameters().containsKey(ContainerCacheRefresh.TARGET_REFS)
                 && ContainerCacheRefresh.readTargets(step.parameters()).contains(reference)) {
             return true;

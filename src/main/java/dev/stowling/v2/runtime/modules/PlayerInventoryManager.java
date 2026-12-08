@@ -4,6 +4,7 @@ import dev.stowling.automation.PlayerInventoryDelta;
 import dev.stowling.automation.PlayerInventorySlot;
 import dev.stowling.automation.PlayerInventorySnapshot;
 import dev.stowling.automation.ItemIdentity;
+import dev.stowling.backpack.BackpackModule;
 import dev.stowling.v2.control.PlayerInventoryResponse;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -29,8 +30,8 @@ public final class PlayerInventoryManager {
     private final Map<UUID, PlayerInventoryAccount> inputs = new LinkedHashMap<>();
     private final CollectionPickupReceipts receipts;
     private Set<UUID> collectionTasks = Set.of();
-    private PlayerInventorySnapshot savedProtection = PlayerInventorySnapshot.locks(Set.of());
-    private Consumer<PlayerInventorySnapshot> saveProtection = snapshot -> {};
+    private BackpackModule backpack = new BackpackModule(
+            PlayerInventorySnapshot.protection(Map.of()), snapshot -> {});
     private PlayerInventorySnapshot protectedInventory;
     private final Set<UUID> abandonedAccounts = new LinkedHashSet<>();
     private final Map<String, Integer> classificationItems = new LinkedHashMap<>();
@@ -52,8 +53,7 @@ public final class PlayerInventoryManager {
 
     public synchronized void configureProtection(PlayerInventorySnapshot saved,
             Consumer<PlayerInventorySnapshot> save) {
-        savedProtection = Objects.requireNonNull(saved, "saved");
-        saveProtection = Objects.requireNonNull(save, "save");
+        backpack = new BackpackModule(saved, save);
     }
 
     public synchronized Optional<Observation> observe() {
@@ -72,11 +72,11 @@ public final class PlayerInventoryManager {
         available = true;
         PlayerInventorySnapshot current = observed.orElseThrow();
         if (!previous.equals(observed)) revision++;
-        if (protectedInventory == null || savedProtection.schemaVersion() < 2) {
-            restoreProtection(current);
-        }
-        if (savedProtection.schemaVersion() >= 2 && current.slots().size() == 36) {
+        backpack.restoreLocks(current);
+        if (!current.slots().isEmpty()) {
             protectedInventory = lockedSnapshot(current);
+        } else if (protectedInventory == null) {
+            initialize(new PlayerInventorySnapshot(Map.of()));
         }
         boolean baseline = previous.isEmpty();
         PlayerInventoryDelta delta = previous
@@ -159,26 +159,22 @@ public final class PlayerInventoryManager {
     }
 
     public synchronized Set<Integer> lockedSlots() {
-        return savedProtection.lockedSlots();
+        return available && previous.isPresent() && !previous.get().slots().isEmpty()
+                ? backpack.lockedSlots() : Set.of();
+    }
+
+    /** Reads the last synchronized slots without acquiring items or changing ownership. */
+    public synchronized Optional<BackpackModule.Contents> backpackContents() {
+        return available ? previous.flatMap(backpack::inspect) : Optional.empty();
     }
 
     public synchronized Map<String, Integer> unlockedItems() {
-        if (previous.isEmpty()) return Map.of();
-        return slotCounts(previous.orElseThrow(), false);
-    }
-
-    private Map<String, Integer> slotCounts(PlayerInventorySnapshot observed, boolean locked) {
-        Map<String, Integer> items = new LinkedHashMap<>();
-        for (var slot : observed.slots()) {
-            if (slot.count() > 0 && lockedSlots().contains(slot.index()) == locked) {
-                items.merge(slot.key(), slot.count(), Math::addExact);
-            }
-        }
-        return Map.copyOf(items);
+        return backpackContents().map(BackpackModule.Contents::unlockedItems).orElse(Map.of());
     }
 
     private PlayerInventorySnapshot lockedSnapshot(PlayerInventorySnapshot observed) {
-        return protectedSnapshot(slotCounts(observed, true), observed);
+        var contents = backpack.inspect(observed).orElseThrow();
+        return protectedSnapshot(contents.protectedItems(), observed);
     }
 
     private PlayerInventorySnapshot protectedSnapshot(Map<String, Integer> items,
@@ -200,45 +196,6 @@ public final class PlayerInventoryManager {
         return new PlayerInventorySnapshot(items, pickaxes, persistent);
     }
 
-    private void restoreProtection(PlayerInventorySnapshot observed) {
-        if (savedProtection.schemaVersion() >= 2) {
-            initialize(lockedSnapshot(observed));
-            return;
-        }
-        if (observed.slots().size() != 36) {
-            initialize(new PlayerInventorySnapshot(Map.of()));
-            return;
-        }
-        Set<String> matched = new LinkedHashSet<>();
-        for (String key : observed.itemCounts().keySet()) {
-            boolean saved = savedProtection.itemCounts().keySet().stream().anyMatch(old ->
-                    old.equals(key) || old.equals(observed.persistentKey(key))
-                            || matchesSavedVariant(old, savedProtection.pickaxeIdentities().get(old),
-                                    key, observed));
-            if (saved) matched.add(key);
-        }
-        Set<Integer> migrated = new LinkedHashSet<>();
-        observed.slots().stream().filter(slot -> matched.contains(slot.key()))
-                .forEach(slot -> migrated.add(slot.index()));
-        persistLocks(migrated);
-        protectedInventory = lockedSnapshot(observed);
-    }
-
-    private static boolean matchesSavedVariant(String oldKey, String wearIdentity, String key,
-            PlayerInventorySnapshot observed) {
-        String currentWear = observed.pickaxeIdentities().get(key);
-        if (wearIdentity != null && wearIdentity.equals(currentWear)) return true;
-        // Old session keys identify a type and box category, but contain no component data.
-        return isSessionKey(oldKey) && observed.persistentIdentities().containsKey(key)
-                && ItemIdentity.base(oldKey).equals(ItemIdentity.base(key))
-                && ItemIdentity.category(oldKey).equals(ItemIdentity.category(key))
-                && (wearIdentity == null || currentWear != null && isSessionKey(wearIdentity));
-    }
-
-    private static boolean isSessionKey(String key) {
-        return key.startsWith("#s", ItemIdentity.base(key).length());
-    }
-
     synchronized void initialize(PlayerInventorySnapshot baseline) {
         if (protectedInventory == null) {
             protectedInventory = Objects.requireNonNull(baseline, "baseline");
@@ -248,12 +205,6 @@ public final class PlayerInventoryManager {
     private void updateProtection(PlayerInventorySnapshot next) {
         protectedInventory = previous.filter(snapshot -> snapshot.slots().size() == 36)
                 .map(this::lockedSnapshot).orElse(next);
-    }
-
-    private void persistLocks(Set<Integer> slots) {
-        var next = PlayerInventorySnapshot.locks(slots);
-        saveProtection.accept(next);
-        savedProtection = next;
     }
 
     public synchronized PlayerInventoryAccount account(UUID ownerId) {
@@ -289,15 +240,13 @@ public final class PlayerInventoryManager {
 
     synchronized void reserveAcquiredFood(Set<Integer> acquiredSlots) {
         if (acquiredSlots.isEmpty()) return;
-        Set<Integer> slots = new LinkedHashSet<>(lockedSlots());
-        slots.addAll(acquiredSlots);
-        persistLocks(slots);
-        observe();
+        var current = observe().orElseThrow(() -> new IllegalStateException("等待完整背包同步后锁定补给"));
+        backpack.setLocked(acquiredSlots, true, "取食补给接口");
+        protectedInventory = lockedSnapshot(current.snapshot());
         revision++;
     }
 
     synchronized void consumeProtectedFood(String key, int count) {
-        // Consumption changes the contents, never the position's lock.
         observe();
     }
 
@@ -565,10 +514,16 @@ public final class PlayerInventoryManager {
                 }).toList();
         return new PlayerInventoryResponse(Long.toString(revision), available, busy,
                 classificationAvailable, items,
-                available ? previous.orElseThrow().slots() : List.of(), lockedSlots());
+                available ? previous.orElseThrow().slots() : List.of(), lockedSlots(),
+                lockedSlots().isEmpty() ? Map.of() : backpack.lockSources());
     }
 
     public synchronized void setLocked(String expectedRevision, int slotIndex, boolean locked) {
+        setLocked(expectedRevision, slotIndex, locked, "背包管理接口");
+    }
+
+    public synchronized void setLocked(String expectedRevision, int slotIndex, boolean locked,
+            String source) {
         if (slotIndex < 0 || slotIndex >= 36) {
             throw new IllegalArgumentException("栏位索引必须在 0 到 35 之间");
         }
@@ -578,10 +533,7 @@ public final class PlayerInventoryManager {
         if (!available || previous.isEmpty() || previous.orElseThrow().slots().size() != 36) {
             throw new IllegalStateException("等待完整背包同步后修改锁定");
         }
-        Set<Integer> slots = new LinkedHashSet<>(lockedSlots());
-        if (locked) slots.add(slotIndex);
-        else slots.remove(slotIndex);
-        persistLocks(slots);
+        backpack.setLocked(Set.of(slotIndex), locked, source);
         protectedInventory = lockedSnapshot(previous.orElseThrow());
         reconcileUnassignedItems();
         revision++;

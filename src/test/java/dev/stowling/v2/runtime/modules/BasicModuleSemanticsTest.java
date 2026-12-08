@@ -240,7 +240,7 @@ class BasicModuleSemanticsTest {
         var port = new FailedWithdrawals() {
             @Override
             public ContainerWithdrawalResult startClassificationBatch(ContainerTarget target,
-                    Set<String> selected, Set<String> fullBoxes, List<String> order, int limit, boolean tightApproach) {
+                    Set<String> selected, Set<String> fullBoxes, List<String> order, int limit) {
                 var policy = new ClassificationBatchPolicy(fullBoxes, order, limit);
                 var moved = new java.util.LinkedHashMap<String, Integer>();
                 for (String key : candidates) {
@@ -259,7 +259,7 @@ class BasicModuleSemanticsTest {
             workspace.configureClassificationTask(classification);
             var context = context(new ForbiddenNavigation(), new RecordingTransfers(), port, new FoodPort(), workspace);
             var batch = new WarehouseAccess(context, target).startBatch(Set.copyOf(order), Set.of(),
-                    order, 2, classification);
+                    order, 2);
             assertEquals(Map.of(tool, 1, box, 1), batch.withdrawn());
             assertEquals(batch.withdrawn(), workspace.managedItems());
         }
@@ -813,50 +813,20 @@ class BasicModuleSemanticsTest {
     }
 
     @Test
-    void classificationWaitsForBoxSupplyEvenWithoutTheCacheFallbackFlag() {
-        TaskRunWorkspace workspace = new TaskRunWorkspace();
-        ContainerTarget storage = target(5, 64, 5, "storage");
-        ContainerTarget cache = target(0, 64, 0, "cache");
+    void selectingWarehouseStorageReturnsTheTargetWithoutPreparingBoxes() {
+        var workspace = new TaskRunWorkspace();
+        var storage = target(5, 64, 5, "storage");
+        var cache = target(0, 64, 0, "cache");
         workspace.setResolvedCategories(List.of(storage),
                 Map.of(storage, Set.of("minecraft:birch_leaves")), List.of(cache));
         workspace.selectNextContainer().orElseThrow();
         workspace.recordWithdrawn("minecraft:birch_leaves", 128);
-        workspace.recordWithdrawn("minecraft:stone", 64);
-        TaskExecutionContext base = context(new ForbiddenNavigation(), new RecordingTransfers(),
+        var context = context(new ForbiddenNavigation(), new RecordingTransfers(),
                 new FailedWithdrawals(), new FoodPort(), workspace);
-        var supply = new RecordingBoxPreparation(TaskModuleResult.succeeded("box acquired"));
-        TaskExecutionContext context = contextWithStorage(base, supply);
         var module = new SelectStorageTargetModule(context, TaskStep.action(UUID.randomUUID(),
                 TaskModuleIds.SELECT_STORAGE_TARGET, Map.of()));
-
-        assertEquals(TaskModuleState.WAITING, module.start().state());
-        assertFalse(module.safeToStop());
-        assertEquals(Map.of("minecraft:birch_leaves", 128), supply.incoming);
+        assertEquals(TaskModuleState.SUCCEEDED, module.start().state());
         assertEquals(storage, workspace.selectedStorageTarget().orElseThrow());
-        assertEquals(TaskModuleState.SUCCEEDED, module.tick().state());
-        assertTrue(module.safeToStop());
-        assertEquals(List.of("supply-started", "supply-confirmed"), supply.events);
-    }
-
-    @Test
-    void failedBoxSupplyDoesNotLetClassificationProceedToTheTarget() {
-        TaskRunWorkspace workspace = new TaskRunWorkspace();
-        ContainerTarget storage = target(5, 64, 5, "storage");
-        ContainerTarget cache = target(0, 64, 0, "cache");
-        workspace.setResolvedCategories(List.of(storage),
-                Map.of(storage, Set.of("minecraft:birch_leaves")), List.of(cache));
-        workspace.selectNextContainer().orElseThrow();
-        workspace.recordWithdrawn("minecraft:birch_leaves", 128);
-        TaskExecutionContext base = context(new ForbiddenNavigation(), new RecordingTransfers(),
-                new FailedWithdrawals(), new FoodPort(), workspace);
-        var supply = new RecordingBoxPreparation(TaskModuleResult.failed("supply unavailable"));
-        var module = new SelectStorageTargetModule(contextWithStorage(base, supply),
-                TaskStep.action(UUID.randomUUID(), TaskModuleIds.SELECT_STORAGE_TARGET, Map.of()));
-
-        assertEquals(TaskModuleState.WAITING, module.start().state());
-        TaskModuleResult result = module.tick();
-        assertEquals(TaskModuleState.FAILED, result.state());
-        assertEquals("supply unavailable", result.message());
         assertEquals(Map.of("minecraft:birch_leaves", 128), workspace.carriedItems());
     }
 
@@ -867,59 +837,6 @@ class BasicModuleSemanticsTest {
                 base.containerInspections(), base.categoryMarkerCache(), base.foodConsumption(),
                 base.categoryZonesPort(), base.coordinates(), base.regions(), base.categoryZones(),
                 base.workspace(), base.inventory(), storage);
-    }
-
-    private static final class RecordingBoxPreparation implements StorageAutomationPort {
-        private final TaskModuleResult completion;
-        private final List<String> events = new ArrayList<>();
-        private Map<String, Integer> incoming = Map.of();
-
-        private RecordingBoxPreparation(TaskModuleResult completion) {
-            this.completion = completion;
-        }
-
-        @Override
-        public Optional<TaskModuleExecutor> prepareDeposit(TaskExecutionContext context,
-                ContainerTarget target, Map<String, Integer> items) {
-            incoming = Map.copyOf(items);
-            return Optional.of(new TaskModuleExecutor() {
-                private boolean confirmed;
-
-                @Override
-                public TaskModuleResult start() {
-                    events.add("supply-started");
-                    return TaskModuleResult.waiting("waiting for box supply");
-                }
-
-                @Override
-                public TaskModuleResult tick() {
-                    confirmed = true;
-                    events.add("supply-confirmed");
-                    return completion;
-                }
-
-                @Override
-                public boolean safeToStop() {
-                    return confirmed;
-                }
-
-                @Override
-                public void cancel() {
-                    events.add("supply-cancelled");
-                }
-            });
-        }
-
-        @Override
-        public TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
-                Map<String, Integer> items) {
-            throw new AssertionError("deposit must wait for box supply");
-        }
-
-        @Override
-        public TaskModuleExecutor cleanup(TaskExecutionContext context) {
-            throw new AssertionError("cleanup must not run during preparation");
-        }
     }
 
     @Test
@@ -1086,7 +1003,9 @@ class BasicModuleSemanticsTest {
         module.requestStop();
 
         assertEquals(1, navigation.cancellations());
-        assertEquals(TaskModuleState.SUCCEEDED, module.tick().state());
+        TaskModuleResult result = module.tick();
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertEquals("已取消移动", result.message());
     }
 
     @Test
@@ -2485,9 +2404,8 @@ class BasicModuleSemanticsTest {
 
                     @Override
                     public ContainerTransferResult startDeposit(ContainerTarget target,
-                            Map<String, Integer> items, boolean tightApproach) {
+                            Map<String, Integer> items) {
                         calls.add("managed");
-                        assertEquals(classification, tightApproach);
                         return super.startDeposit(target, items);
                     }
                 };

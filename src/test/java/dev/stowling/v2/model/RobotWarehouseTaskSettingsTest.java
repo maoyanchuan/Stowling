@@ -37,11 +37,7 @@ class RobotWarehouseTaskSettingsTest {
         var saved = reloaded.autoClassifyTasks().getFirst();
         assertEquals("region:" + warehouse.id(), saved.overflowDestinationRef());
         assertFalse(saved.robotWarehouseMixedBoxes());
-        var step = reloaded.tasks().getFirst().steps().stream().filter(value ->
-                ConfigValidator.ROBOT_WAREHOUSE.equals(value.moduleId())).findFirst().orElseThrow();
-        assertEquals(saved.overflowDestinationRef(),
-                step.parameters().get(ConfigValidator.TARGET_REF));
-        assertEquals("false", step.parameters().get("mixedBoxes"));
+        assertTrue(AutoClassifyDefinition.isClassificationRound(reloaded.tasks().getFirst().steps()));
     }
 
     @Test

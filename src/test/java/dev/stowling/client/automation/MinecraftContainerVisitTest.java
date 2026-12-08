@@ -7,8 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import dev.stowling.automation.ContainerTarget;
-import dev.stowling.automation.NavigationPort;
-import dev.stowling.automation.NavigationStatus;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import java.util.ArrayList;
@@ -33,11 +31,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class MinecraftContainerVisitTest {
     private static final BlockPosition POINT = new BlockPosition(3, 64, 2);
-    private static final NavigationPort NAVIGATION = new NavigationPort() {
-        public NavigationStatus start(BlockPosition target) { throw new AssertionError(); }
-        public NavigationStatus status(BlockPosition target) { throw new AssertionError(); }
-        public void cancel() {}
-    };
 
     @BeforeAll
     static void initialize() {
@@ -155,6 +148,22 @@ class MinecraftContainerVisitTest {
     }
 
     @Test
+    void outOfReachFailsWithoutOpeningAndEitherHalfIsEnough() {
+        var partner = new BlockPosition(4, 64, 2);
+        var target = new ContainerTarget(POINT, "minecraft:chest", null, null, partner);
+        var visit = new MinecraftContainerVisit(null, target);
+        var failed = visit.openReachable(point -> false, point -> fail("out of reach"));
+        assertEquals(TaskModuleState.FAILED, failed.state());
+        assertEquals(POINT, failed.unreachableTarget());
+        assertFalse(visit.requestedOpen());
+        var result = visit.openReachable(partner::equals, point -> {
+            assertEquals(partner, point);
+            return dev.stowling.v2.runtime.modules.TaskModuleResult.succeeded("opened");
+        });
+        assertEquals(TaskModuleState.SUCCEEDED, result.state());
+    }
+
+    @Test
     void coordinateOnlyRequestRejectsANonContainer() {
         var visit = visit("container");
         assertEquals(TaskModuleState.FAILED, visit.openAt(POINT, Blocks.STONE.defaultBlockState(), null,
@@ -177,6 +186,6 @@ class MinecraftContainerVisitTest {
     }
 
     private static MinecraftContainerVisit visit(String type) {
-        return new MinecraftContainerVisit(null, NAVIGATION, new ContainerTarget(POINT, type), false, false);
+        return new MinecraftContainerVisit(null, new ContainerTarget(POINT, type));
     }
 }

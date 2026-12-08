@@ -67,7 +67,7 @@ public interface ShulkerOperationsPort {
     record RecoverRequest(List<ShulkerHandle> handles, boolean excludeLockedSlots) {
         public RecoverRequest { handles = List.copyOf(handles); }
     }
-    enum RecoveryFailureReason { DROP_NOT_CONFIRMED, PICKUP_SLOT_UNUSABLE, BLOCK_STATE_UNCONFIRMED, DIMENSION_MISMATCH }
+    enum RecoveryFailureReason { DROP_NOT_CONFIRMED, PICKUP_SLOT_UNUSABLE, BLOCK_STATE_UNCONFIRMED, DIMENSION_MISMATCH, HOTBAR_FULLY_LOCKED }
     enum RecoverStatus { ALL_RECOVERED, NEED_RECOVERY_SPACE, UNCONFIRMED, STOPPED }
     record RecoveredBox(ShulkerHandle handle, String actualBoxItemKey, Map<String, Integer> contents) {
         public RecoveredBox { contents = Map.copyOf(contents); }

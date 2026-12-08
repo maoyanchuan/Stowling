@@ -3,6 +3,9 @@ package dev.stowling.v2.runtime;
 import dev.stowling.automation.FoodStatus;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.AutoClassifyDefinition;
+import dev.stowling.v2.model.AutoEatOptions;
+import dev.stowling.v2.model.ContainerCacheRefresh;
+import dev.stowling.v2.model.MaterialRequirements;
 import dev.stowling.v2.model.TaskCondition;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStep;
@@ -152,6 +155,9 @@ public final class TaskFlowExecutor {
         }
         ActionState stopping = action;
         action = null;
+        if (stopping.frame.isRoot() && (AutoClassifyDefinition.isPickupRound(stopping.frame.steps)
+                || AutoClassifyDefinition.isClassificationRound(stopping.frame.steps)
+                || ContainerCacheRefresh.isManualRefresh(stopping.frame.steps))) return result;
         return result.state() == TaskModuleState.FAILED
                 ? failAt(stopping, result)
                 : TaskModuleResult.succeeded("当前动作已确认，可安全停止");
@@ -238,7 +244,10 @@ public final class TaskFlowExecutor {
         if (result.state() == TaskModuleState.FAILED) {
             ActionState failed = action;
             action = null;
-            return failAt(failed, result);
+            return frame.isRoot() && (AutoEatOptions.isRound(frame.steps)
+                    || AutoClassifyDefinition.isClassificationRound(frame.steps)
+                || ContainerCacheRefresh.isManualRefresh(frame.steps)
+                    || AutoClassifyDefinition.isPickupRound(frame.steps)) ? result : failAt(failed, result);
         }
         if (result.state() == TaskModuleState.SKIPPED) {
             action = null;
@@ -249,7 +258,17 @@ public final class TaskFlowExecutor {
         }
         action = null;
         completeStep(frame);
-        return null;
+        if (ConfigValidator.DROPPED_ITEM_PICKUP.equals(step.moduleId())) {
+            String next = step.parameters().get(ConfigValidator.TASK_REF);
+            if (allowTaskCreation && next != null) {
+                host.createAfterSuccess(next, null, integerParameter(step, ConfigValidator.CREATE_DELAY_SECONDS, 0));
+            }
+            if (frame.isRoot() && AutoClassifyDefinition.isPickupRound(frame.steps)) return result;
+        }
+        return frame.isRoot() && (AutoEatOptions.isRound(frame.steps)
+                || AutoClassifyDefinition.isClassificationRound(frame.steps)
+                || ContainerCacheRefresh.isManualRefresh(frame.steps)
+                || MaterialRequirements.isCollectionTask(frame.steps)) ? result : null;
     }
 
     private TaskModuleResult startAction() {
@@ -269,6 +288,9 @@ public final class TaskFlowExecutor {
             String method = action.started ? "tick" : "start";
             TaskTrace.event("CALL", "module." + method, "", 0, action.started);
             TaskModuleResult result = action.started ? action.executor.tick() : startAction();
+            if (result.containerReceipt() != null) {
+                context.workspace().recordContainerReceipt(result.containerReceipt());
+            }
             long elapsed = (System.nanoTime() - action.beganAt) / 1_000_000;
             String kind = switch (result.state()) {
                 case WAITING -> "WAIT";
@@ -477,7 +499,8 @@ public final class TaskFlowExecutor {
             TaskModuleResult result
     ) {
         var failure = failAt(failedAction.frame.location(), result.message());
-        return new TaskModuleResult(failure.state(), failure.message(), result.unconfirmed());
+        return new TaskModuleResult(failure.state(), failure.message(), result.unconfirmed(),
+                result.unreachableTarget(), result.containerReceipt());
     }
 
     private static TaskModuleResult failAt(Frame frame, String message) {

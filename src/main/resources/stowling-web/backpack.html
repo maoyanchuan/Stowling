@@ -45,7 +45,7 @@
                     </button>
                     <div class="page-heading">
                         <h1>背包管理</h1>
-                        <p>固定栏位锁定</p>
+                        <p>背包栏位查看与整组锁定</p>
                     </div>
                 </div>
                 <div class="connection-state">
@@ -64,12 +64,9 @@
             <section class="panel wide" aria-labelledby="backpack-title">
                 <div class="panel-heading">
                     <div>
-                        <p class="eyebrow">固定栏位锁定</p>
                         <h2 id="backpack-title">当前背包</h2>
                         <p class="muted compact-help">
-                            点击背包或快捷栏格子设置锁定，空格也可锁定。
-                            自动存入跳过锁定格，其余格中的物品全部尝试存入缓存。
-                            锁定只跟随位置；移走物品不会移动锁，物品仍可正常使用或消耗。
+                            点击一组物品可查看锁定来源或调整锁定。自动存入会跳过锁定的整组物品。
                         </p>
                     </div>
                     <button id="backpack-refresh" class="secondary" type="button">刷新背包</button>
@@ -87,14 +84,13 @@
                         <p id="backpack-counts"></p>
                         <p id="backpack-preview" class="muted compact-help" aria-live="polite"></p>
                         <div class="move-form-actions">
-                            <button id="backpack-lock" class="primary" type="button">锁定此格</button>
+                            <button id="backpack-lock" class="primary" type="button">锁定整组</button>
                             <button id="backpack-unlock" class="secondary" type="button">
-                                解锁此格
+                                解锁整组
                             </button>
                         </div>
                         <p class="muted compact-help">
                             任务和收尾运行时可以查看背包，安全停止后可调整锁定。
-                            旧保护配置迁移后可能锁定多个同类物品格，请按实际需要调整。
                         </p>
                     </form>
                 </div>

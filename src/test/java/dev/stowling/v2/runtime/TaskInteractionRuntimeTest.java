@@ -27,7 +27,6 @@ import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeFactory;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -206,13 +205,12 @@ class TaskInteractionRuntimeTest {
             String operation,
             Map<String, String> parameters
     ) {
-        Map<String, String> values = new LinkedHashMap<>(parameters);
-        values.put("operation", operation);
-        return TaskStep.action(
-                UUID.randomUUID(),
-                ConfigValidator.CONTAINER_INTERACTION,
-                values
-        );
+        return switch (operation) {
+            case "COLLECT" -> TaskStep.action(UUID.randomUUID(), ConfigValidator.COLLECT_DROPPED_ITEMS,
+                    Map.of("areaRef", "detector"));
+            case "READ" -> TaskStep.action(UUID.randomUUID(), ConfigValidator.READ_CONTAINER, parameters);
+            default -> throw new AssertionError(operation);
+        };
     }
 
     private static final class TestNavigation implements NavigationPort {

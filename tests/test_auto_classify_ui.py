@@ -149,7 +149,7 @@ def test_cache_submenus_have_named_switches_and_experimental_packing() -> None:
     assert 'role="switch"' in packing
     assert 'togglePhase("pickup")' in javascript
     assert 'togglePhase("packing")' in javascript
-    assert 'kind !== "CLASSIFICATION" && elements.cacheEnabled.checked' in javascript
+    assert '!kind && elements.cacheEnabled.checked' in javascript
 
 
 def test_pickup_settings_group_detection_and_allow_packing_details() -> None:
@@ -166,8 +166,8 @@ def test_pickup_settings_group_detection_and_allow_packing_details() -> None:
     assert 'value="30"' in follow_up
     assert 'id="auto-follow-up-task"' in follow_up
     assert 'aria-controls="auto-follow-up-body"' in follow_up
-    assert 'elements.packingHeader.hidden = false' in javascript
-    assert '!(pickup && phase === "packing")' not in javascript
+    assert 'elements.packingHeader.hidden = pickup' in javascript
+    assert 'packing.hidden = classification || pickup' in javascript
     assert 'const alwaysOpen = pickup && phase === "collection"' in javascript
     assert 'phase === "collection" || phase === "pickup"' not in javascript
     assert html.index('id="auto-pickup-toggle"') < html.index('id="auto-packing-toggle"')

@@ -59,9 +59,8 @@ public final class AutoClassifyTaskFactory {
         }
         List<TaskStep> collectionSteps = definition.kind() == Kind.CLASSIFICATION
                 ? new ArrayList<>() : new ArrayList<>(
-                definition.kind() == Kind.PICKUP && !definition.cachePolicy().enabled()
-                        ? TaskFlowTemplates.pickupToCache(definition.detectionCoordinateRef(),
-                                definition.cacheLocationRef(), collectionParameters)
+                definition.kind() == Kind.PICKUP
+                        ? List.of(pickupStep(definition, UUID.randomUUID()))
                         : TaskFlowTemplates.collect(
                         definition.detectionCoordinateRef(),
                         definition.cacheLocationRef(),
@@ -79,12 +78,37 @@ public final class AutoClassifyTaskFactory {
                     )
             ));
         }
-        if (definition.followUpEnabled() && definition.followUpTaskRef() != null) {
-            collectionSteps.add(TaskStep.createTask(UUID.randomUUID(),
-                    Map.of(ConfigValidator.TASK_REF, definition.followUpTaskRef(),
-                            ConfigValidator.CREATE_AFTER_SUCCESS, "true",
-                            ConfigValidator.CREATE_DELAY_SECONDS,
-                            Integer.toString(definition.followUpDelaySeconds()))));
+        List<TaskDefinition> result = new ArrayList<>();
+        if (definition.kind() != Kind.CLASSIFICATION) {
+            result.add(new TaskDefinition(definition.id(), definition.name(),
+                    definition.collectionPriority(), false, collectionSteps,
+                    definition.kind() == Kind.PICKUP ? TaskInterruptionMode.NONE : TaskInterruptionMode.CUSTOM,
+                    definition.kind() == Kind.PICKUP ? null : interruptionRef, false, false, null,
+                    definition.cleanupPolicy()));
+        }
+        if (definition.kind() != Kind.PICKUP) {
+            boolean combined = definition.kind() == Kind.COMBINED;
+            result.add(new TaskDefinition(definition.classificationTaskId(),
+                    combined ? classificationName : definition.name(), TaskPriority.BACKGROUND,
+                    false, classificationSteps(definition), TaskInterruptionMode.CUSTOM, interruptionRef,
+                    false, combined, null, definition.cleanupPolicy()));
+        }
+        result.add(new TaskDefinition(definition.interruptionTaskId(), interruptionName,
+                TaskPriority.NORMAL, false, TaskFlowTemplates.interruption(
+                        definition.cacheLocationRef()), TaskInterruptionMode.NONE, null,
+                false, false, null, definition.cleanupPolicy()));
+        return List.copyOf(result);
+    }
+
+    private static List<TaskStep> classificationSteps(AutoClassifyDefinition definition) {
+        if (definition.kind() == Kind.CLASSIFICATION) {
+            var zones = new com.google.gson.JsonArray();
+            definition.classificationAreas().forEach(area -> zones.add(area.categoryZoneRef()));
+            return List.of(TaskStep.action(definition.derivedId("classification-round"),
+                    AutoClassifyDefinition.CLASSIFICATION_MODULE, Map.of(
+                            ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef(),
+                            ContainerCacheRefresh.TARGET_REFS, zones.toString(),
+                            "sourceBoxPreprocessingEnabled", Boolean.toString(definition.sourceBoxPreprocessingEnabled()))));
         }
         List<TaskStep> classificationSteps = new ArrayList<>();
         for (AutoClassifyAreaDefinition area : definition.classificationAreas()) {
@@ -98,15 +122,9 @@ public final class AutoClassifyTaskFactory {
                             area.categoryZoneRef(),
                             scan,
                             preResolveSteps,
-                            definition.kind() == Kind.CLASSIFICATION
+                            false
                     )
             );
-            if (definition.kind() == Kind.CLASSIFICATION) {
-                classificationSteps.add(TaskStep.action(UUID.randomUUID(),
-                        UnstackableZoneRouting.MODULE, Map.of(
-                                ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef(),
-                                ConfigValidator.CATEGORY_ZONE_REF, area.categoryZoneRef())));
-            }
         }
         var remainders = definition.remainderPolicy();
         if (definition.kind() == Kind.COMBINED && remainders.unclassifiableEnabled()) {
@@ -116,32 +134,28 @@ public final class AutoClassifyTaskFactory {
         }
         classificationSteps.addAll(classificationOverflowSteps(definition));
         classificationSteps.addAll(TaskFlowTemplates.reconcileInventory(
-                definition.cacheLocationRef(), Map.of(), definition.kind() == Kind.CLASSIFICATION
+                definition.cacheLocationRef(), Map.of(), false
         ));
         var boxWarehouse = definition.cleanupPolicy().emptyBoxWarehouse();
         if (boxWarehouse != null && boxWarehouse.enabled()) {
             classificationSteps.add(TaskStep.action(UUID.randomUUID(),
                     EmptyBoxWarehousePolicy.SETTLE_MODULE, Map.of()));
         }
-        List<TaskDefinition> result = new ArrayList<>();
-        if (definition.kind() != Kind.CLASSIFICATION) {
-            result.add(new TaskDefinition(definition.id(), definition.name(),
-                    definition.collectionPriority(), false, collectionSteps,
-                    TaskInterruptionMode.CUSTOM, interruptionRef, false, false, null,
-                    definition.cleanupPolicy()));
+        return classificationSteps;
+    }
+
+    static TaskStep pickupStep(AutoClassifyDefinition definition, UUID id) {
+        var parameters = new LinkedHashMap<String, String>();
+        parameters.put(ConfigValidator.AREA_REF, definition.detectionCoordinateRef());
+        parameters.put(ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef());
+        if (definition.pickupRadius() != null) {
+            parameters.put(ConfigValidator.PICKUP_RADIUS, definition.pickupRadius().toString());
         }
-        if (definition.kind() != Kind.PICKUP) {
-            boolean combined = definition.kind() == Kind.COMBINED;
-            result.add(new TaskDefinition(definition.classificationTaskId(),
-                    combined ? classificationName : definition.name(), TaskPriority.BACKGROUND,
-                    false, classificationSteps, TaskInterruptionMode.CUSTOM, interruptionRef,
-                    false, combined, null, definition.cleanupPolicy()));
+        if (definition.followUpEnabled() && definition.followUpTaskRef() != null) {
+            parameters.put(ConfigValidator.TASK_REF, definition.followUpTaskRef());
+            parameters.put(ConfigValidator.CREATE_DELAY_SECONDS, definition.followUpDelaySeconds().toString());
         }
-        result.add(new TaskDefinition(definition.interruptionTaskId(), interruptionName,
-                TaskPriority.NORMAL, false, TaskFlowTemplates.interruption(
-                        definition.cacheLocationRef()), TaskInterruptionMode.NONE, null,
-                false, false, null, definition.cleanupPolicy()));
-        return List.copyOf(result);
+        return TaskStep.action(id, ConfigValidator.DROPPED_ITEM_PICKUP, parameters);
     }
 
     static List<TaskStep> classificationOverflowSteps(AutoClassifyDefinition definition) {

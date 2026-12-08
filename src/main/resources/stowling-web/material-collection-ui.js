@@ -4,13 +4,15 @@
     const S = window.Stowling;
     const Settings = window.StowlingSettings;
     const Autosave = window.StowlingTaskAutosave;
+    const Picker = window.StowlingResourcePicker;
     const endpoint = "/v1/tasks";
     const moduleId = "COLLECT_SCHEMATIC_MATERIALS";
+    const ACTIVE_STATES = new Set([
+        "QUEUED", "RUNNING", "WAITING", "INTERRUPTING", "INTERRUPTION_FAILED"
+    ]);
     /** @param {string} id @returns {HTMLElement} */
     const byId = (id) => document.getElementById(id);
     const form = byId("material-task-form");
-    const experiments = StowlingStorageExperiments.create(byId("material-storage-experiments"),
-        StowlingStorageExperiments.fields("MATERIAL"));
     const draft = byId("material-editor");
     const draftToggle = byId("toggle-material-draft");
     const draftBody = byId("material-draft-body");
@@ -26,10 +28,8 @@
     const iceInsteadOfWater = Settings.switchControl(byId("material-ice-instead-of-water"));
     const skipWater = Settings.switchControl(byId("material-skip-water"));
     const skipLava = Settings.switchControl(byId("material-skip-lava"));
-    const skipShulkerBoxes = Settings.switchControl(byId("material-skip-shulker-boxes"));
     const skipMinecarts = Settings.switchControl(byId("material-skip-minecarts"));
     const sourceZone = byId("material-source-zone");
-    const Picker = window.StowlingResourcePicker;
     const facilities = window.StowlingTaskCleanupSettings.create(
         byId("material-storage-settings"),
         {facilities: true, fixedResumeMode: "CONTINUE", defaultLabel: "使用本任务交付位置"});
@@ -40,17 +40,22 @@
     const unstackableSettings = Settings.bindDisclosure(byId("material-unstackable-settings"),
         byId("material-unstackable-summary"), byId("material-unstackable-options"));
     const previewStatus = byId("material-preview-status");
+    const previewNote = byId("material-preview-note");
     const saveStatus = byId("material-save-status");
     const preview = byId("material-preview");
     const items = byId("material-preview-items");
     const list = byId("material-task-list");
     const add = byId("new-material-task");
     const remove = byId("delete-material-task");
+    const selects = window.StowlingTaskSelect?.create(form);
     const taskRows = new Map();
     let formHost = draftBody;
     let rows = [];
     let locations = new Map();
-    let categoryZones = [];
+    let sourceLocations = new Map();
+    let recentRuns = [];
+    let activeRunsByTask = new Map();
+    let pendingRuns = new Map();
     let revision = "";
     let current = null;
     let materials = {};
@@ -61,6 +66,18 @@
     let saving = false;
     let editVersion = 0;
     const autosave = Autosave.create(form, save, () => busy || loading || saving);
+
+    /** @param {string} id @returns {boolean} */
+    function isShulkerBoxId(id) {
+        return id === "minecraft:shulker_box"
+            || (id.startsWith("minecraft:") && id.endsWith("_shulker_box"));
+    }
+
+    /** @param {string} id @returns {boolean} */
+    function isMinecartId(id) {
+        return id === "minecraft:minecart"
+            || (id.startsWith("minecraft:") && id.endsWith("_minecart"));
+    }
 
     /**
      * @param {HTMLElement} button
@@ -82,7 +99,56 @@
         ? S.canEditTask("material_collection") : true);
     const isAdmin = () => (typeof S.canManageRuntime === "function"
         ? S.canManageRuntime() : true);
-    let activeRunIds = new Set();
+
+    /** @param {object} run @returns {number} */
+    function runTimestamp(run) {
+        const value = Date.parse(String(run?.updatedAt || run?.startedAt || ""));
+        return Number.isNaN(value) ? 0 : value;
+    }
+
+    /** @param {string} id @returns {object | null} */
+    function latestRunFor(id) {
+        let best = null;
+        let bestTime = -1;
+        for (const run of recentRuns) {
+            if (!run || run.taskId !== id || run.state === "QUEUED") continue;
+            const time = runTimestamp(run);
+            if (!best || time >= bestTime) {
+                best = run;
+                bestTime = time;
+            }
+        }
+        return best;
+    }
+
+    /** @param {object} run @returns {string} */
+    function materialResultLabel(run) {
+        const clean = String(run?.message || "")
+            .replace(/^第 [\d.]+ 步（[^）]+）执行失败[:：]\s*/, "")
+            .trim();
+        switch (run?.state) {
+            case "RUNNING":
+                return clean || "收集材料中";
+            case "WAITING":
+                return clean || "等待中";
+            case "INTERRUPTING":
+                return "正在停止";
+            case "INTERRUPTION_FAILED":
+                return clean ? `停止失败：${clean}` : "停止失败";
+            case "SUCCEEDED":
+                return clean || "材料收集完成";
+            case "CANCELLED":
+                return clean || "已取消收集";
+            case "FAILED":
+                return clean ? `收集失败：${clean}` : "收集失败";
+            case "SKIPPED":
+                return clean || "已跳过";
+            case "PREEMPTED":
+                return clean || "已中断";
+            default:
+                return clean;
+        }
+    }
 
     /** @returns {void} */
     function controls() {
@@ -90,7 +156,7 @@
         const editAllowed = canEdit();
         const runAllowed = canRun();
         const admin = isAdmin();
-        const editingRunning = !admin && Boolean(current?.id) && activeRunIds.has(current.id);
+        const editingRunning = !admin && Boolean(current?.id) && activeRunsByTask.has(current.id);
         add.hidden = !editAllowed;
         add.disabled = disabled || !revision || !editAllowed;
         form.querySelector("fieldset").disabled = disabled || !editAllowed || editingRunning;
@@ -99,17 +165,42 @@
         const isDraft = current?.id === null;
         draft.hidden = !isDraft;
         draftToggle.disabled = disabled;
+        draftToggle.setAttribute("aria-label",
+            `${isDraft && current.expanded ? "收起" : "展开"}自动收集材料设置`);
         disclose(draftToggle, draftBody, isDraft && current.expanded);
-        experiments.scope("MATERIAL");
-        for (const [id, {button, body, state, run, badge, flags}] of taskRows) {
-            StowlingStorageExperiments.setBadge(badge, "MATERIAL", current?.id === id ? experiments.read() : flags);
+        for (const [id, row] of taskRows) {
             const selected = current?.id === id;
-            button.disabled = disabled;
-            run.disabled = disabled || !runAllowed || (selected && current.dirty);
-            run.title = !runAllowed ? "当前账号仅有查看权限" : "加入队列";
-            state.textContent = selected && current.dirty ? "未保存修改" : "已保存";
-            disclose(button, body, selected && current.expanded);
+            const activeRuns = activeRunsByTask.get(id) || [];
+            const running = activeRuns.length > 0;
+            const pending = pendingRuns.get(id);
+            const stopBlocked = running && !admin;
+            const unsaved = selected && current.dirty;
+            row.button.disabled = disabled;
+            row.button.setAttribute("aria-label",
+                `${selected && current.expanded ? "收起" : "展开"}${row.name}设置`);
+            row.run.checked = pending ?? running;
+            row.run.disabled = disabled || pending !== undefined
+                || (!running && (unsaved || !runAllowed)) || stopBlocked;
+            row.run.setAttribute("aria-busy", String(pending !== undefined));
+            row.run.setAttribute("aria-label", `${running ? "关闭" : "开始"}任务：${row.name}`);
+            row.run.title = stopBlocked ? "仅管理员可停止正在运行的任务"
+                : !running && !runAllowed ? "当前账号仅有查看权限"
+                : unsaved && !running ? "修改保存后可开始任务"
+                : running ? "关闭任务" : "开始任务";
+            row.state.textContent = pending !== undefined
+                ? (pending ? "正在开始任务" : "正在关闭任务")
+                : running ? "排队或运行中"
+                : unsaved ? "未保存修改" : "已保存";
+            const lastRun = !running && pending === undefined
+                ? latestRunFor(id) : activeRuns[0] || null;
+            const resultText = lastRun ? materialResultLabel(lastRun) : "";
+            row.result.hidden = !resultText;
+            if (row.result.textContent !== resultText) {
+                row.result.textContent = resultText;
+            }
+            disclose(row.button, row.body, selected && current.expanded);
         }
+        selects?.refresh(true);
     }
 
     /** @returns {void} */
@@ -121,9 +212,14 @@
 
     /** @param {string} selected @returns {void} */
     function renderDestinations(selected) {
-        destination.replaceChildren(new Option("选择交付位置", ""));
+        destination.replaceChildren(new Option("请选择交付位置", ""));
         for (const [value, label] of locations) {
             destination.add(new Option(label, value));
+        }
+        if (selected && !locations.has(selected)) {
+            const missing = new Option("原交付位置已删除，请重新选择", selected);
+            missing.disabled = true;
+            destination.add(missing);
         }
         destination.value = selected;
         Picker.group(destination);
@@ -131,17 +227,33 @@
 
     /** @param {string} selected @returns {void} */
     function renderSources(selected) {
-        sourceZone.replaceChildren(new Option("全部可用库存", ""));
-        for (const zone of categoryZones) {
-            sourceZone.append(new Option("分类区 · " + zone.name, "category-zone:" + zone.id));
+        sourceZone.replaceChildren(new Option("请选择取货分类区或区域", ""));
+        for (const [value, label] of sourceLocations) {
+            sourceZone.append(new Option(label, value));
+        }
+        if (selected && !sourceLocations.has(selected)) {
+            const missing = new Option("原取货来源已删除，请重新选择", selected);
+            missing.disabled = true;
+            sourceZone.append(missing);
         }
         sourceZone.value = selected;
-        Picker.group(sourceZone, undefined, "category-zones");
+        Picker.group(sourceZone, undefined, "category-zones", false);
     }
 
-    /** @returns {Record<string, number>} */
-    function requestedMaterials() {
-        const requested = {...materials};
+    /** @returns {{requested: Record<string, number>, skippedShulkers: number}} */
+    function computeMaterials() {
+        const requested = {};
+        let skippedShulkers = 0;
+        for (const [rawId, rawCount] of Object.entries(materials)) {
+            const count = Number(rawCount);
+            if (!Number.isFinite(count) || count <= 0) continue;
+            if (isShulkerBoxId(rawId)) {
+                skippedShulkers += 1;
+                continue;
+            }
+            const id = rawId === "minecraft:potion[water]" ? "minecraft:potion" : rawId;
+            requested[id] = (requested[id] || 0) + count;
+        }
         if (iceInsteadOfWater.checked || skipWater.checked) {
             const waterBuckets = requested["minecraft:water_bucket"];
             if (iceInsteadOfWater.checked && waterBuckets) {
@@ -152,16 +264,19 @@
         if (skipLava.checked) {
             delete requested["minecraft:lava_bucket"];
         }
-        for (const id of Object.keys(requested)) {
-            const shulkerBox = id === "minecraft:shulker_box"
-                || id.startsWith("minecraft:") && id.endsWith("_shulker_box");
-            const minecart = id === "minecraft:minecart"
-                || id.startsWith("minecraft:") && id.endsWith("_minecart");
-            if ((skipShulkerBoxes.checked && shulkerBox) || (skipMinecarts.checked && minecart)) {
-                delete requested[id];
+        if (skipMinecarts.checked) {
+            for (const id of Object.keys(requested)) {
+                if (isMinecartId(id)) {
+                    delete requested[id];
+                }
             }
         }
-        return requested;
+        return {requested, skippedShulkers};
+    }
+
+    /** @returns {Record<string, number>} */
+    function requestedMaterials() {
+        return computeMaterials().requested;
     }
 
     /** @param {boolean} boxed @param {boolean} single @returns {string} */
@@ -171,11 +286,15 @@
 
     /** @returns {void} */
     function renderSummaries() {
-        const count = Object.keys(requestedMaterials()).length;
+        const {requested} = computeMaterials();
+        const count = Object.keys(requested).length;
         const warnings = Object.keys(unsupported).length;
+        const sourceName = sourceLocations.get(sourceZone.value) || "";
+        const sourcePart = sourceName ? ` · ${sourceName}` : "";
         byId("material-source-description").textContent = Object.keys(materials).length
-            ? `${count} 种材料${warnings ? ` · ${warnings} 种需人工处理` : ""}`
-            : warnings ? `${warnings} 种需人工处理` : "未选择投影";
+            ? `${count} 种材料${warnings ? ` · ${warnings} 种需人工处理` : ""}${sourcePart}`
+            : warnings ? `${warnings} 种需人工处理${sourcePart}`
+                : sourceName || "未选择投影";
         const target = locations.get(destination.value) || "选择交付位置";
         const method = deliveryMethod(boxedDelivery.checked, pureBoxes.checked);
         byId("material-delivery-description").textContent = `${target} · ${method}`;
@@ -183,17 +302,22 @@
         if (iceInsteadOfWater.checked) rules.push("普通冰替代水桶");
         if (skipWater.checked) rules.push("不收集水桶");
         if (skipLava.checked) rules.push("不收集岩浆桶");
-        if (skipShulkerBoxes.checked) rules.push("不收集潜影盒");
         if (skipMinecarts.checked) rules.push("不收集矿车");
-        byId("material-unstackable-description").textContent = rules.join(" · ") || "全部收集";
+        byId("material-unstackable-description").textContent = rules.join(" · ") || "默认过滤（自动跳过潜影盒）";
     }
 
     /** @returns {void} */
     function renderPreview() {
-        const counts = Object.entries(requestedMaterials());
+        const {requested, skippedShulkers} = computeMaterials();
+        const counts = Object.entries(requested);
         const hasMaterials = Object.keys(materials).length > 0;
         preview.hidden = !hasMaterials && !Object.keys(unsupported).length;
         byId("material-preview-title").textContent = `材料清单 · ${counts.length} 种`;
+        if (previewNote) {
+            previewNote.textContent = skippedShulkers
+                ? `已自动跳过 ${skippedShulkers} 种潜影盒` : "";
+            previewNote.hidden = !skippedShulkers;
+        }
         items.replaceChildren();
         if (hasMaterials && counts.length === 0) {
             items.append(S.element("li", "muted", "按当前设置无需收集材料"));
@@ -224,7 +348,6 @@
         renderDestinations(params?.targetRef || "");
         renderSources(params?.sourceZoneRef || "");
         const policy = task?.cleanupPolicy || {};
-        experiments.set("MATERIAL", policy.storageExperiments);
         facilities.set({...policy, destinationRef: policy.destinationRef === params?.targetRef
             ? null : policy.destinationRef});
         boxedDelivery.checked = params?.boxedDelivery?.toLowerCase() === "true";
@@ -234,12 +357,11 @@
         skipWater.checked = params?.skipWaterBuckets?.toLowerCase() === "true";
         skipLava.checked = params?.skipLava === undefined
             ? iceInsteadOfWater.checked : params.skipLava.toLowerCase() === "true";
-        skipShulkerBoxes.checked = params?.collectShulkerBoxes?.toLowerCase() === "false";
         skipMinecarts.checked = params?.collectMinecarts?.toLowerCase() === "false";
         boxedSettings.refresh();
         previewStatus.textContent = task ? "可上传新投影替换材料清单"
             : "选择投影文件后自动解析材料";
-        showStatus(task ? "" : "选择投影和交付位置后自动保存");
+        showStatus(task ? "" : "上传投影、选择取货来源和交付位置后自动保存");
         renderPreview();
     }
 
@@ -256,7 +378,7 @@
             current = {id, revision, task, expanded: true, dirty: false};
             row.body.append(form);
             formHost = row.body;
-            sourceSettings.setExpanded(false);
+            sourceSettings.setExpanded(!task);
             deliverySettings.setExpanded(false);
             unstackableSettings.setExpanded(false);
             fillForm(task);
@@ -270,8 +392,26 @@
     function closeEditor() {
         autosave.cancel();
         current = null;
+        draftBody.append(form);
+        formHost = draftBody;
         controls();
         notifyCount();
+    }
+
+    /** @param {string} path @returns {SVGElement} */
+    function disclosureIcon(path) {
+        const namespace = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(namespace, "svg");
+        for (const [key, value] of Object.entries({width: "18", height: "18",
+            viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+            "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round",
+            "aria-hidden": "true"})) {
+            svg.setAttribute(key, value);
+        }
+        const shape = document.createElementNS(namespace, "path");
+        shape.setAttribute("d", path);
+        svg.append(shape);
+        return svg;
     }
 
     /** @returns {SVGElement} */
@@ -316,54 +456,45 @@
         const ordered = [];
         let targetHost = draftBody;
         for (const task of rows) {
-            const parameters = task.steps[0].parameters;
-            const target = locations.get(parameters.targetRef) || "交付位置";
-            const method = deliveryMethod(parameters.boxedDelivery?.toLowerCase() === "true",
-                parameters.singleMaterialBoxes?.toLowerCase() === "true");
-            const desc = `${method} · ${target}`;
             let row = taskRows.get(task.id);
             if (!row) {
-                const card = S.element("article", "move-saved-task");
-                const head = S.element("div", "task-card-header");
-                const summary = S.element("button", "move-task-summary");
-                summary.type = "button";
-                const body = S.element("div", "move-task-body");
+                const card = S.element("article", "pickup-task-module material-task-module");
+                card.dataset.taskId = task.id;
+                const header = S.element("div", "pickup-task-header");
+                const title = S.element("h3", "pickup-task-title");
+                const titleText = S.element("span", "", task.name);
+                title.append(materialTaskIcon(), titleText);
+                const button = S.element("button", "pickup-task-expand");
+                button.type = "button";
+                button.append(disclosureIcon("m6 9 6 6 6-6"));
+                const body = S.element("div", "pickup-task-body");
                 body.id = `material-task-body-${task.id}`;
                 const expanded = current?.id === task.id && current.expanded;
-                body.hidden = !expanded;
                 void Settings.reveal(body, expanded);
-                summary.setAttribute("aria-controls", body.id);
-                const overview = S.element("span", "move-task-overview");
-                const titleNode = S.element("strong", "", task.name);
-                const descNode = S.element("span", "", desc);
-                overview.append(titleNode, descNode);
-                const kind = S.element("span", "move-task-kind");
-                kind.append(materialTaskIcon());
-                const state = S.element("span", "move-task-state", "已保存");
-                const chevron = S.element("span", "move-task-chevron", "⌄");
-                kind.setAttribute("aria-hidden", "true");
-                chevron.setAttribute("aria-hidden", "true");
-                summary.append(kind, overview, state, chevron);
-                summary.addEventListener("click", () => {
+                button.setAttribute("aria-controls", body.id);
+                button.addEventListener("click", () => {
                     selectTask(rows.find((item) => item.id === task.id));
                 });
-                const run = S.element("button", "secondary move-task-run material-task-run", "运行");
-                run.type = "button";
-                run.title = "加入队列";
-                run.setAttribute("aria-label", `运行：${task.name}`);
-                run.addEventListener("click", () => void runTask(task.id));
-                head.append(summary, run);
-                const badge = S.element("p", "task-experiment-active field-message");
-                badge.setAttribute("role", "status");
-                card.append(head, badge, body);
-                row = {card, badge, titleNode, descNode, button: summary, body, state, run};
+                const state = S.element("span", "visually-hidden");
+                state.id = `material-task-status-${task.id}`;
+                state.setAttribute("role", "status");
+                state.setAttribute("aria-live", "polite");
+                const run = Settings.switchControl(document.createElement("input"),
+                    `开始任务：${task.name}`);
+                run.setAttribute("aria-describedby", state.id);
+                run.addEventListener("change", () => void setRunning(task.id, run.checked));
+                header.append(title, button, run);
+                const result = S.element("p", "move-task-result");
+                result.setAttribute("role", "status");
+                result.setAttribute("aria-live", "polite");
+                result.hidden = true;
+                card.append(header, result, body, state);
+                row = {card, titleText, button, body, state, run, result, name: task.name};
                 taskRows.set(task.id, row);
             } else {
-                row.titleNode.textContent = task.name;
-                row.descNode.textContent = desc;
-                row.run.setAttribute("aria-label", `运行：${task.name}`);
+                row.name = task.name;
+                row.titleText.textContent = task.name;
             }
-            row.flags = task.cleanupPolicy?.storageExperiments;
             if (current?.id === task.id) {
                 targetHost = row.body;
             }
@@ -417,14 +548,20 @@
         if (!ready) controls();
         try {
             const [tasks, resources] = await Promise.all([S.request(endpoint), Picker.load()]);
-            const {coordinates, regions} = resources;
-            categoryZones = resources.categoryZones;
+            const {coordinates = [], regions = [], categoryZones = []} = resources;
             locations = new Map();
             for (const point of coordinates) {
                 locations.set(`coordinate:${point.id}`, `容器坐标 · ${point.name}`);
             }
             for (const region of regions) {
                 locations.set(`region:${region.id}`, `区域 · ${region.name}`);
+            }
+            sourceLocations = new Map();
+            for (const zone of categoryZones) {
+                sourceLocations.set(`category-zone:${zone.id}`, `分类区 · ${zone.name}`);
+            }
+            for (const region of regions) {
+                sourceLocations.set(`region:${region.id}`, `区域 · ${region.name}`);
             }
             facilities.resources(coordinates, regions);
             renderDestinations(destination.value);
@@ -495,8 +632,17 @@
     /** @returns {Promise<void>} */
     async function save() {
         if (busy || loading || saving || !current?.dirty || !S.isConnected()) return;
-        if (!destination.value || !Object.keys(materials).length) {
-            showStatus("请上传投影并选择交付位置", true);
+        if (!Object.keys(materials).length) {
+            showStatus("请先上传投影文件", true);
+            return;
+        }
+        const hasRequested = Object.keys(requestedMaterials()).length > 0;
+        if (hasRequested && !sourceZone.value) {
+            showStatus("请选择取货分类区或区域", true);
+            return;
+        }
+        if (!destination.value) {
+            showStatus("请选择交付容器或区域", true);
             return;
         }
         const id = current.id;
@@ -517,11 +663,11 @@
                     iceInsteadOfWater: String(iceInsteadOfWater.checked),
                     skipWaterBuckets: String(skipWater.checked),
                     skipLava: String(skipLava.checked),
-                    collectShulkerBoxes: String(!skipShulkerBoxes.checked),
+                    collectShulkerBoxes: "false",
                     collectMinecarts: String(!skipMinecarts.checked)
                 }
             }],
-            cleanupPolicy: {...cleanup, storageExperiments: experiments.read(), destinationRef: cleanup.destinationRef || targetRef}
+            cleanupPolicy: {...cleanup, destinationRef: cleanup.destinationRef || targetRef}
         };
         saving = true;
         showStatus("正在自动保存…");
@@ -553,20 +699,41 @@
         }
     }
 
-    /** @param {string} id @returns {Promise<void>} */
-    async function runTask(id) {
-        if (busy || taskRows.get(id)?.run.disabled) return;
-        busy = true;
+    /** @param {string} id @param {boolean} enabled @returns {Promise<void>} */
+    async function setRunning(id, enabled) {
+        const row = taskRows.get(id);
+        if (busy || !row || row.run.disabled || !S.isConnected()) {
+            controls();
+            return;
+        }
+        pendingRuns.set(id, enabled);
         controls();
         try {
-            const run = await S.request(`/v1/tasks/${id}/runs`, {method: "POST"});
-            S.showToast(run.state === "QUEUED" ? "材料任务已加入队列" : "材料任务已开始运行");
+            if (enabled) {
+                const run = await S.request(`/v1/tasks/${encodeURIComponent(id)}/runs`, {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({})
+                });
+                S.showToast(run?.state === "QUEUED" ? "材料任务已加入队列" : "材料任务已开始运行");
+            } else {
+                const runs = activeRunsByTask.get(id) || [];
+                for (const run of runs) {
+                    if (!run?.runId) continue;
+                    await S.request(`/v1/task-runs/${encodeURIComponent(run.runId)}/cancel`, {
+                        method: "POST"
+                    });
+                }
+                S.showToast("已请求关闭材料收集任务");
+            }
             document.dispatchEvent(new Event("stowling:monitor-refresh"));
         } catch (error) {
-            S.handleError(error, "运行材料任务失败");
+            S.handleError(error, enabled ? "运行材料任务失败" : "关闭材料任务失败");
+            document.dispatchEvent(new Event("stowling:monitor-refresh"));
         } finally {
-            busy = false;
+            pendingRuns.delete(id);
             controls();
+            row.run.focus({preventScroll: true});
         }
     }
 
@@ -603,6 +770,21 @@
             : new Event("stowling:tasks-changed"));
     }
 
+    /** @param {Array<object>} pending @returns {void} */
+    function syncActiveRuns(pending) {
+        const grouped = new Map();
+        for (const run of pending) {
+            if (!run?.taskId || !ACTIVE_STATES.has(run.state || "QUEUED")) continue;
+            let entries = grouped.get(run.taskId);
+            if (!entries) {
+                entries = [];
+                grouped.set(run.taskId, entries);
+            }
+            entries.push(run);
+        }
+        activeRunsByTask = grouped;
+    }
+
     add.addEventListener("click", () => {
         if (current?.id === null && current.expanded) {
             draftToggle.focus();
@@ -612,13 +794,6 @@
     });
     draftToggle.addEventListener("click", () => selectTask(null));
     remove.addEventListener("click", () => void deleteTask());
-    byId("material-cancel").addEventListener("click", async () => {
-        if (current?.dirty) await autosave.flush();
-        if (current?.dirty && !window.confirm("关闭并放弃未保存的修改？")) return;
-        const button = taskRows.get(current?.id)?.button || add;
-        closeEditor();
-        button.focus();
-    });
     byId("refresh-move-tasks").addEventListener("click", () => void load());
     file.addEventListener("change", () => void parseFile());
     boxedDelivery.addEventListener("change", renderSummaries);
@@ -633,7 +808,6 @@
         renderPreview();
     });
     skipLava.addEventListener("change", renderPreview);
-    skipShulkerBoxes.addEventListener("change", renderPreview);
     skipMinecarts.addEventListener("change", renderPreview);
     form.addEventListener("input", (event) => {
         renderSummaries();
@@ -659,7 +833,11 @@
     });
     document.addEventListener("stowling:refresh-task-status", (event) => {
         const pending = Array.isArray(event.detail?.pending) ? event.detail.pending : [];
-        activeRunIds = new Set(pending.map((run) => run.taskId).filter(Boolean));
+        syncActiveRuns(pending);
+        controls();
+    });
+    document.addEventListener("stowling:task-runs-updated", ({detail}) => {
+        recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
         controls();
     });
     S.onConnected(load);

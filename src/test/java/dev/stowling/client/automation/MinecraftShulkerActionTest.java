@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
@@ -50,7 +51,7 @@ class MinecraftShulkerActionTest {
     }
 
     @Test
-    void missingDropRequiresEightyConsecutiveObservationsAndCleanupKeepsOtherCargo() {
+    void missingDropLeavesTheBoxRegisteredForAnotherRecoveryAttempt() {
         var workspace = new TaskRunWorkspace();
         var anomalies = new TaskAnomalyLog();
         workspace.configureAnomalies(anomalies, UUID.randomUUID(), "Pickup", UUID.randomUUID(), "",
@@ -70,32 +71,39 @@ class MinecraftShulkerActionTest {
                 context.navigation(), context.droppedItems(), context.inventory(), workspace), box, false,
                 new MinecraftShulkerAction.Constraints(false, false, true, false), sitePos -> true);
         box.receipt.begin(Map.of(), Set.of(), Set.of());
-        box.broken = false;
-        for (int i = 0; i < 100; i++) assertFalse(action.observeMissingDrop(false));
         box.broken = true;
         for (int i = 0; i < 79; i++) {
             assertEquals(TaskModuleState.WAITING, action.waitForMissingDrop().state());
         }
-        for (int i = 0; i < 100; i++) assertFalse(action.observeMissingDrop(true));
-        for (int i = 0; i < 79; i++) assertFalse(action.observeMissingDrop(false));
-        assertFalse(box.dropLost);
-        assertTrue(anomalies.list().isEmpty());
         var control = new MinecraftShulkerOperations.Control(null);
         var handle = control.register(workspace.inventoryAccount().ownerId(), MinecraftStorageAutomation.constraints(
                 workspace.shulkerPolicy(), "world", box.containerTarget(), null, null, Set.of(), Set.of()), box);
         var reason = dev.stowling.automation.ShulkerOperationsPort.RecoveryFailureReason.DROP_NOT_CONFIRMED;
         assertFalse(control.retireSkipped(handle, reason));
-        assertEquals(TaskModuleState.SKIPPED, action.waitForMissingDrop().state());
-        assertEquals(TaskModuleState.SKIPPED, action.tick().state());
-        assertTrue(box.dropLost);
-        var record = anomalies.list().getFirst();
-        assertEquals("DANGER", record.severity());
-        assertEquals(1, record.occurrences());
-        assertEquals("3, 64, 2", record.location());
-        workspace.recordWithdrawn("minecraft:stone", 3);
-        assertTrue(control.retireSkipped(handle, reason));
-        assertTrue(control.handles(workspace.inventoryAccount().ownerId()).isEmpty());
-        assertEquals(Map.of("minecraft:stone", 3), workspace.managedItems());
+        assertEquals(TaskModuleState.FAILED, action.waitForMissingDrop().state());
+        assertEquals(TaskModuleState.FAILED, action.tick().state());
+        assertFalse(control.retireSkipped(handle, reason));
+        assertEquals(List.of(handle), control.handles(workspace.inventoryAccount().ownerId()));
+        assertTrue(anomalies.list().isEmpty());
+    }
+
+    @Test
+    void preexistingBoxOfTheSameTypeRequiresTheNewDropsPickupReceipt() {
+        var stack = new ItemStack(Items.SHULKER_BOX);
+        var box = new MinecraftShulkerAction.Resource(new BlockPosition(3, 64, 2), stack);
+        var oldDrop = UUID.randomUUID();
+        var newDrop = UUID.randomUUID();
+        box.needsPickupIdentity = true;
+        new MinecraftShulkerAction.RecoveryInventory(List.of(), ItemStack.EMPTY).begin(box, Set.of(oldDrop));
+        var inventory = new MinecraftShulkerAction.RecoveryInventory(List.of(stack), ItemStack.EMPTY);
+        assertNull(inventory.acquiredKey(box));
+        assertFalse(MinecraftShulkerAction.isRecoveryDrop(box, oldDrop, () -> true, () -> oldDrop));
+        assertTrue(MinecraftShulkerAction.isRecoveryDrop(box, newDrop, () -> true, () -> newDrop));
+        box.recoveryWorkspace = new TaskRunWorkspace();
+        String key = MinecraftItemIdentity.key(stack);
+        assertTrue(MinecraftShulkerAction.recordRecoveryPickup(box,
+                new dev.stowling.automation.PickupReceipt(newDrop, key, 1, "world", 3, 64, 2)));
+        assertEquals(key, inventory.acquiredKey(box));
     }
 
     @Test
@@ -340,7 +348,50 @@ class MinecraftShulkerActionTest {
     }
 
     @Test
-    void miningPrefersTheLockedPickaxeEvenWhenAnotherVariantComesFirst() {
+    void protectedMiningSwitchesFromLockedPickaxeToUnlockedEmptyHand() {
+        var hotbar = new java.util.ArrayList<>(Collections.nCopies(9, new ItemStack(Items.STONE)));
+        hotbar.set(0, new ItemStack(Items.DIAMOND_PICKAXE));
+        hotbar.set(8, ItemStack.EMPTY);
+        var selected = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        assertNull(MinecraftShulkerAction.selectUnlockedMiningHand(hotbar, i -> i == 0,
+                stack -> stack.is(Items.DIAMOND_PICKAXE), selected::set));
+        assertEquals(8, selected.get());
+    }
+
+    @Test
+    void protectedMiningChoosesUnlockedWoodenPickaxeOverLockedDiamondPickaxeAndEmptyHand() {
+        var hotbar = new java.util.ArrayList<>(Collections.nCopies(9, ItemStack.EMPTY));
+        hotbar.set(0, new ItemStack(Items.DIAMOND_PICKAXE));
+        hotbar.set(8, new ItemStack(Items.WOODEN_PICKAXE));
+        var selected = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        assertNull(MinecraftShulkerAction.selectUnlockedMiningHand(hotbar, i -> i == 0,
+                stack -> stack.is(Items.DIAMOND_PICKAXE) || stack.is(Items.WOODEN_PICKAXE), selected::set));
+        assertEquals(8, selected.get());
+    }
+
+    @Test
+    void protectedMiningUsesUnlockedOccupiedSlotWhenNoEmptySlotOrPickaxeIsAvailable() {
+        var inventory = new java.util.ArrayList<>(Collections.nCopies(9, new ItemStack(Items.STONE)));
+        inventory.add(new ItemStack(Items.DIAMOND_PICKAXE));
+        var selected = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        assertNull(MinecraftShulkerAction.selectUnlockedMiningHand(inventory, i -> i != 6 && i != 9,
+                stack -> stack.is(Items.DIAMOND_PICKAXE), selected::set));
+        assertEquals(6, selected.get());
+    }
+
+    @Test
+    void fullyLockedHotbarFailsBeforeEquippingAMiningHand() {
+        var hotbar = Collections.nCopies(9, new ItemStack(Items.DIAMOND_PICKAXE));
+        var reason = MinecraftShulkerAction.selectUnlockedMiningHand(hotbar, i -> true,
+                stack -> fail("examined a locked tool"), i -> fail("selected a locked slot"));
+        assertEquals(dev.stowling.automation.ShulkerOperationsPort.RecoveryFailureReason.HOTBAR_FULLY_LOCKED, reason);
+    }
+
+    @Test
+    void unprotectedMiningPrefersTheLockedPickaxeEvenWhenAnotherVariantComesFirst() {
         var pickaxes = new LinkedHashMap<Integer, String>();
         pickaxes.put(9, "minecraft:diamond_pickaxe#stest-1");
         pickaxes.put(36, "minecraft:diamond_pickaxe#stest-2");

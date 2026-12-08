@@ -19,7 +19,7 @@ final class WithdrawItemsModule {
         boolean standalone = context.workspace().classificationTask();
         return context.storageAutomation().withdrawItems(context, new StorageAutomationPort.WithdrawalRequest(
                 target, matchingItems(context, step, target), classificationBatch,
-                classificationBatch ? fullBoxCategories(context) : Set.of(), standalone, standalone), result -> {
+                classificationBatch ? fullBoxCategories(context) : Set.of(), standalone), result -> {
                     if (result.hasCargo()) context.workspace().resetStorageSelection();
                     context.workspace().setCacheHasMore(result.cacheHasMore());
                 });

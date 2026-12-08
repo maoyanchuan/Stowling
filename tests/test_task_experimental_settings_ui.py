@@ -147,7 +147,6 @@ def console(request):
                         "priority": "URGENT",
                         "autoRefill": False,
                         "refillCount": 64,
-                        "preferInventory": True,
                     },
                 }
             ],
@@ -398,7 +397,7 @@ def test_retained_experimental_menus_and_removed_empty_menus(console):
     card_move.locator(".pickup-task-expand").click()
     assert card_move.locator(".task-experiments-section").count() == 0
     card_eat.locator(".pickup-task-expand").click()
-    expect(card_eat.locator(".task-experiments-section")).to_be_hidden()
+    assert card_eat.locator(".task-experiments-section").count() == 0
     card_material.locator(".move-task-summary").click()
     expect(card_material.locator(".task-experiments-section")).to_be_visible()
     card_classify.locator(".pickup-task-expand").click()
@@ -440,54 +439,25 @@ def test_retained_experimental_menus_and_removed_empty_menus(console):
     assert menu.evaluate("el => el.inert")
     expect(card_a.locator(".task-experiment-active")).to_be_visible()
 
-    # Packing retains template typography and omits retired hand-fallback fields.
+    # Pickup omits cache packing submenu and retired fields.
     mode.check()
     card_pickup.locator(".pickup-task-expand").click()
     expect(page.locator("#auto-experiments-settings")).to_be_visible()
     page.locator("#auto-experiments-toggle").click()
-    expect(page.locator("#auto-packing-settings")).to_be_visible()
-    packing_switch = page.locator("#auto-cache-packing-enabled")
-    expect(packing_switch).not_to_be_checked()
-    packing_switch.check(force=True)
-    page.wait_for_function("() => document.querySelector('#auto-task-message').textContent.includes('已自动保存')")
-    expect(card_pickup.locator(".task-experiment-active")).to_contain_text("cachePolicy.enabled")
+    expect(page.locator("#auto-packing-settings")).to_be_hidden()
+    assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
+    expect(card_pickup.locator(".task-experiment-active")).to_be_hidden()
     expect(card_classify.locator(".task-experiment-active")).to_be_hidden()
+    page.locator("#auto-pickup-toggle").click()
+    page.locator("#auto-pickup-radius").fill("4")
+    page.wait_for_function("() => document.querySelector('#auto-task-message').textContent.includes('已自动保存')")
     pickup_put = [body for method, path, body in writes
                   if method == "PUT" and path == f"/v1/auto-classify-tasks/{pickup_id}"][-1]
+    assert pickup_put["cachePolicy"]["enabled"] is False
     assert "errorSkipEnabled" not in pickup_put
     assert "failureCooldownEnabled" not in pickup_put
     assert "pickupFullInventoryOpenFallbackEnabled" not in pickup_put
     assert "pickupCacheOpenHandReselectEnabled" not in pickup_put
-    packing_metrics = page.evaluate("""() => {
-        const rootText = getComputedStyle(document.body).color;
-        const muted = document.createElement("span");
-        muted.style.color = "var(--muted)";
-        document.body.append(muted);
-        const mutedColor = getComputedStyle(muted).color;
-        muted.remove();
-        const title = document.querySelector('#auto-packing-title');
-        const badge = document.querySelector('#auto-packing-toggle .task-debug-badge');
-        const active = document.querySelector('#auto-task-list article[data-task-id="66666666-6666-6666-6666-666666666666"] .task-experiment-active');
-        return {
-            rootText, mutedColor,
-            titleColor: getComputedStyle(title).color,
-            titleSize: getComputedStyle(title).fontSize,
-            titleWeight: getComputedStyle(title).fontWeight,
-            badgeSize: getComputedStyle(badge).fontSize,
-            badgeWeight: getComputedStyle(badge).fontWeight,
-            activeColor: getComputedStyle(active).color,
-            activeSize: getComputedStyle(active).fontSize,
-            activeWeight: getComputedStyle(active).fontWeight,
-        };
-    }""")
-    assert packing_metrics["titleColor"] == packing_metrics["rootText"]
-    assert packing_metrics["titleSize"] == "16px"
-    assert packing_metrics["titleWeight"] == "400"
-    assert packing_metrics["badgeSize"] == "12px"
-    assert packing_metrics["badgeWeight"] == "400"
-    assert packing_metrics["activeColor"] == packing_metrics["mutedColor"]
-    assert packing_metrics["activeSize"] == "12px"
-    assert packing_metrics["activeWeight"] == "400"
 
 
 def test_pickup_omits_retired_cache_hand_reselect_control(console):
@@ -500,10 +470,46 @@ def test_pickup_omits_retired_cache_hand_reselect_control(console):
     mode.check()
     menu.click()
     assert page.locator("#auto-cache-hand-reselect").count() == 0
-    page.locator("#auto-cache-packing-enabled").check(force=True)
+    expect(page.locator("#auto-packing-settings")).to_be_hidden()
+    page.locator("#auto-pickup-toggle").click()
+    page.locator("#auto-pickup-radius").fill("3")
     expect(page.locator("#auto-task-message")).to_contain_text("已自动保存")
     assert any(method == "PUT" and path == f"/v1/auto-classify-tasks/{pickup_id}"
+               and body["cachePolicy"]["enabled"] is False
                and "pickupCacheOpenHandReselectEnabled" not in body for method, path, body in writes)
+
+
+def test_pickup_card_displays_recent_run_results(console):
+    page, _, _, _, _, _, _, _, _, pickup_id, _ = console
+    page.goto("http://stowling.test/tasks.html")
+    card = page.locator(f'#auto-task-list article[data-task-id="{pickup_id}"]')
+    result = card.locator(".move-task-result")
+    expect(result).to_be_hidden()
+
+    for runs, expected in [
+        ([
+            {"taskId": pickup_id, "state": "SUCCEEDED", "message": "已拾取并存入", "updatedAt": "2026-12-08T01:00:00Z"},
+            {"taskId": pickup_id, "state": "QUEUED", "message": "", "updatedAt": "2026-12-08T02:00:00Z"},
+        ], "已拾取并存入"),
+        ([
+            {"taskId": pickup_id, "state": "SUCCEEDED", "message": "已拾取并存入（跳过 1 件无法拾取的掉落物）", "updatedAt": "2026-12-08T02:01:00Z"},
+        ], "已拾取并存入（跳过 1 件无法拾取的掉落物）"),
+        ([
+            {"taskId": pickup_id, "state": "INTERRUPTING", "message": "等待单箱回执", "updatedAt": "2026-12-08T02:02:00Z"},
+        ], "正在停止"),
+        ([
+            {"taskId": pickup_id, "state": "CANCELLED", "message": "已取消", "updatedAt": "2026-12-08T02:03:00Z"},
+        ], "已取消"),
+        ([
+            {"taskId": pickup_id, "state": "FAILED", "message": "背包空间不足", "updatedAt": "2026-12-08T02:04:00Z"},
+        ], "拾取失败：背包空间不足"),
+    ]:
+        page.evaluate(
+            "runs => document.dispatchEvent(new CustomEvent('stowling:task-runs-updated', {detail: {runs}}))",
+            runs,
+        )
+        expect(result).to_be_visible()
+        expect(result).to_have_text(expected)
 
 
 def test_dashboard_omits_failure_cooldowns_and_keeps_anomalies(console):
@@ -581,13 +587,14 @@ def test_storage_experiments_follow_the_selected_task_and_save(console):
     state["autoEat"][0]["settings"].update(autoRefill=True, coordinateId="11111111-1111-1111-1111-111111111111")
     page.goto("http://stowling.test/tasks.html")
     page.locator("#task-debug-mode").check()
+    eat_card = page.locator(f'#auto-eat-list article[data-task-id="{eat}"]')
+    eat_card.locator(".pickup-task-expand").click()
+    assert eat_card.locator(".task-experiments-section").count() == 0
     for task_id, card_selector, header, menu, key, api in [
         (classify, "#auto-task-list", ".pickup-task-expand", "#auto-experiments-toggle",
          "confirmedOverflowHandoff", "auto-classify-tasks"),
         (pickup, "#auto-task-list", ".pickup-task-expand", "#auto-experiments-toggle",
          "verifyCleanupRetry", "auto-classify-tasks"),
-        (eat, "#auto-eat-list", ".pickup-task-expand", "#auto-eat-storage-experiments summary",
-         "stopFoodAfterBatch", "auto-eat-tasks"),
         (material, "#material-task-list", ".move-task-summary", "#material-storage-experiments summary",
          "verifyCleanupRetry", "tasks"),
     ]:
@@ -602,13 +609,9 @@ def test_storage_experiments_follow_the_selected_task_and_save(console):
                                   and response.url.endswith(f"/v1/{api}/{task_id}")):
             control.check()
         payload = writes[-1][2]
-        flags = payload["storageExperiments"] if api == "auto-eat-tasks" else payload["cleanupPolicy"]["storageExperiments"]
+        flags = payload["cleanupPolicy"]["storageExperiments"]
         assert flags[key] is True
         expect(card.locator(".task-experiment-active")).to_contain_text(key)
-        if api == "auto-eat-tasks":
-            assert_experiment_row_matches_template(
-                page, menu, menu + " strong", f'label:has([data-storage-experiment="{key}"])',
-                f'[data-storage-experiment="{key}"]', card.locator(".task-experiment-active"))
     page.reload()
     classification = page.locator(f'#auto-task-list article[data-task-id="{classify}"]')
     classification.locator(".pickup-task-expand").click()

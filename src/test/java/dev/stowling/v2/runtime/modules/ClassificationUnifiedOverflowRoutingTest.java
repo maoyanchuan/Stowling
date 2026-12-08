@@ -47,7 +47,7 @@ class ClassificationUnifiedOverflowRoutingTest {
     Path directory;
 
     @Test
-    void classificationAlwaysUsesWarehouseThenUnifiedOverflow() throws Exception {
+    void oldOverflowRoutesMigrateToOneActionAndKeepTheirDestinations() throws Exception {
         var source = new RegionDefinition(UUID.randomUUID(), "Source", 0, 64, 0, 1, 64, 0);
         var unclassifiable = new RegionDefinition(UUID.randomUUID(), "OldUnclassifiable",
                 10, 64, 0, 11, 64, 0);
@@ -64,27 +64,7 @@ class ClassificationUnifiedOverflowRoutingTest {
         var unified = classificationDefinition(source, zone, warehouse, remainders);
         var unifiedTasks = AutoClassifyTaskFactory.tasks(unified, List.of());
         var unifiedSteps = unifiedTasks.getFirst().steps();
-        assertTrue(indexOf(unifiedSteps, UnstackableZoneRouting.MODULE) >= 0);
-        assertFalse(unifiedSteps.stream().anyMatch(step ->
-                ClassificationRemainderPolicy.MODULE.equals(step.moduleId())
-                        && ClassificationRemainderPolicy.UNCLASSIFIABLE.equals(
-                                step.parameters().get(ClassificationRemainderPolicy.KIND))));
-        int robotIndex = indexOf(unifiedSteps, ConfigValidator.ROBOT_WAREHOUSE);
-        int overflowIndex = indexOf(unifiedSteps, ClassificationRemainderPolicy.MODULE);
-        assertTrue(robotIndex >= 0 && overflowIndex > robotIndex);
-        var robotStep = unifiedSteps.get(robotIndex);
-        assertEquals("true", robotStep.parameters()
-                .get(ClassificationRemainderPolicy.TOTAL_OVERFLOW_FOLLOWS));
-        var overflowStep = unifiedSteps.get(overflowIndex);
-        assertEquals(ClassificationRemainderPolicy.OVERFLOW_AND_UNCLASSIFIABLE,
-                overflowStep.parameters().get(ClassificationRemainderPolicy.KIND));
-        assertEquals("true", overflowStep.parameters()
-                .get(ClassificationRemainderPolicy.OVERFLOW_PACKING_ENABLED));
-
-        var cleanupRouting = TaskCleanupRouting.fromSteps(unifiedSteps);
-        assertEquals("region:" + warehouse.id(), cleanupRouting.robotWarehouse().encode());
-        assertEquals("region:" + totalOverflow.id(), cleanupRouting.overflowDestination().encode());
-        assertTrue(cleanupRouting.overflowPackingEnabled());
+        assertTrue(AutoClassifyDefinition.isClassificationRound(unifiedSteps));
 
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), unifiedTasks,
                 List.of(source, unclassifiable, warehouse, totalOverflow), List.of(zone),
@@ -105,16 +85,10 @@ class ClassificationUnifiedOverflowRoutingTest {
             policy.addProperty("unclassifiableEnabled", true);
             policy.addProperty("unclassifiableDestinationRef", "region:" + unclassifiable.id());
             var steps = json.getAsJsonArray("tasks").get(0).getAsJsonObject().getAsJsonArray("steps");
-            for (var element : steps) {
-                var step = element.getAsJsonObject();
-                var parameters = step.getAsJsonObject("parameters");
-                if (retired && UnstackableZoneRouting.MODULE.equals(step.get("moduleId").getAsString())) {
-                    parameters.addProperty("releaseUnstored", "true");
-                }
-                if (!retired && ClassificationRemainderPolicy.MODULE.equals(step.get("moduleId").getAsString())) {
-                    parameters.addProperty(ClassificationRemainderPolicy.KIND, ClassificationRemainderPolicy.OVERFLOW);
-                }
-            }
+            steps.add(new Gson().toJsonTree(TaskStep.action(UUID.randomUUID(),
+                    retired ? UnstackableZoneRouting.MODULE : ClassificationRemainderPolicy.MODULE,
+                    retired ? Map.of("releaseUnstored", "true")
+                            : Map.of(ClassificationRemainderPolicy.KIND, ClassificationRemainderPolicy.OVERFLOW))));
             Files.writeString(file, json.toString());
             var reopened = new ConfigStore(file);
             var snapshot = reopened.read();
@@ -229,15 +203,6 @@ class ClassificationUnifiedOverflowRoutingTest {
                 List.of(new AutoClassifyAreaDefinition("category-zone:" + zone.id())),
                 TaskPriority.NORMAL, true, null, null, "region:" + warehouse.id(), null,
                 Kind.CLASSIFICATION, null, null, null, null, remainders, true);
-    }
-
-    private static int indexOf(List<TaskStep> steps, String moduleId) {
-        for (int index = 0; index < steps.size(); index++) {
-            if (moduleId.equals(steps.get(index).moduleId())) {
-                return index;
-            }
-        }
-        return -1;
     }
 
     private static TaskExecutionContext unstackableContext(

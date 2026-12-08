@@ -18,6 +18,28 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class TaskRunWorkspace {
+    private final java.util.Set<UUID> pickupReceipts = new java.util.HashSet<>();
+
+    public synchronized void receivedPickup(UUID entity) {
+        pickupReceipts.add(entity);
+    }
+
+    synchronized java.util.Set<UUID> takePickupReceipts() {
+        var result = java.util.Set.copyOf(pickupReceipts);
+        pickupReceipts.clear();
+        return result;
+    }
+
+    private ContainerInteractionReceipt lastContainerReceipt;
+
+    public synchronized void recordContainerReceipt(ContainerInteractionReceipt receipt) {
+        lastContainerReceipt = receipt;
+    }
+
+    public synchronized Optional<ContainerInteractionReceipt> lastContainerReceipt() {
+        return Optional.ofNullable(lastContainerReceipt);
+    }
+
     private boolean classificationTask;
     private boolean packingRecoveryStandBeforePlaceEnabled;
     private boolean classificationDeliveryActive;
@@ -69,7 +91,7 @@ public final class TaskRunWorkspace {
 
     public synchronized StorageAutomationPort.ShulkerPolicy shulkerPolicy() {
         return new StorageAutomationPort.ShulkerPolicy(classificationTask, classificationTask,
-                packingRecoveryStandBeforePlaceEnabled, packingRecoveryStandBeforePlaceEnabled, true, false);
+                packingRecoveryStandBeforePlaceEnabled, packingRecoveryStandBeforePlaceEnabled, true, classificationTask);
     }
 
     public synchronized boolean isEmptyBox(String key) {

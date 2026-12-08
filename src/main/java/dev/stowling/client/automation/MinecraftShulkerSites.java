@@ -18,6 +18,8 @@ import net.minecraft.world.phys.AABB;
 
 /** One search scope per box. Movement can reject pairs without changing the permitted ranges. */
 final class MinecraftShulkerSites {
+    private static final WorldScanModule.Targets AIR = new WorldScanModule.Targets(
+            Set.of("minecraft:air", "minecraft:cave_air", "minecraft:void_air"), Set.of(), false);
     record Candidate(BlockPosition site, BlockPosition stand) {}
     record Selection(Candidate candidate, PlacementFailure failure) {
         SiteCheckResult availability() {
@@ -29,12 +31,14 @@ final class MinecraftShulkerSites {
     }
 
     private final Minecraft minecraft;
+    private final WorldScanModule scanner;
     private final PlacementConstraints constraints;
     private final Set<BlockPosition> excluded;
     private final List<PackingStandSearch.Range> ranges = new ArrayList<>();
 
     MinecraftShulkerSites(Minecraft minecraft, PlacementConstraints constraints, Set<BlockPosition> occupied) {
         this.minecraft = minecraft;
+        scanner = new WorldScanModule(minecraft);
         this.constraints = constraints;
         excluded = exclusions(constraints, occupied);
         BlockPos feet = minecraft.player.blockPosition();
@@ -63,17 +67,22 @@ final class MinecraftShulkerSites {
 
     Selection select(Set<Candidate> rejected) {
         boolean placeable = false;
+        boolean incomplete = false;
         for (var range : ranges) {
             var area = range.area();
             if (((long)area.maxX() - area.minX() + 1) * ((long)area.maxY() - area.minY() + 1)
                     * ((long)area.maxZ() - area.minZ() + 1) > 4096) {
                 throw new IllegalArgumentException("单片打包区域最多包含 4096 个方块位置");
             }
+            var scan = scanner.scan(constraints.dimensionId(), area, AIR).join();
+            if (!scan.succeeded()) {
+                incomplete = true;
+                continue;
+            }
             var hazards = constraints.avoidDroppedItems() ? MinecraftPickupSafety.hazards(minecraft.player,
                     new AABB(area.minX(), area.minY(), area.minZ(), area.maxX() + 1., area.maxY() + 2.,
                             area.maxZ() + 1.).inflate(4)) : List.<AABB>of();
-            var selection = selectRange(BlockPos.betweenClosed(area.minX(), area.minY(), area.minZ(),
-                    area.maxX(), area.maxY(), area.maxZ()),
+            var selection = selectRange(scan.blocks().stream().map(WorldScanResult.BlockHit::position)::iterator,
                     site -> (range.exclude() == null || !range.exclude().contains(site)) && valid(site, hazards),
                     site -> candidates(site, constraints,
                         () -> minecraft.player.isWithinBlockInteractionRange(pos(site).below(), 0)
@@ -82,7 +91,7 @@ final class MinecraftShulkerSites {
             if (selection.candidate() != null) return selection;
             placeable |= selection.failure() == PlacementFailure.NO_REACHABLE_STAND;
         }
-        return Selection.exhausted(placeable);
+        return incomplete ? new Selection(null, PlacementFailure.WORLD_UNAVAILABLE) : Selection.exhausted(placeable);
     }
 
     static Selection selectRange(Iterable<BlockPos> positions, Predicate<BlockPosition> valid,

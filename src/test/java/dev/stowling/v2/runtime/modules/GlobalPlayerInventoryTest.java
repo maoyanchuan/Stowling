@@ -97,7 +97,17 @@ class GlobalPlayerInventoryTest {
         context.inventory().observe();
         InventorySlotFixture.lockFirst(context.inventory(),
                 context.inventory().view(false, true, Map.of()).revision(), BREAD, true);
-        var tail = classificationReconciliation(cache, AutoClassifyDefinition.Kind.CLASSIFICATION);
+        // Exercise the saved managed-cache return independently of the generated classification task.
+        var scan = TaskStep.action(UUID.randomUUID(), ConfigValidator.SCAN_CONTAINERS_IN_REGION,
+                Map.of(ConfigValidator.REGION_REF, "region:" + cache.id()));
+        var select = TaskStep.action(UUID.randomUUID(), ConfigValidator.SELECT_CONTAINER,
+                Map.of(TaskFlowTemplates.RESET_CACHE_HAS_MORE, "true"));
+        var deposit = TaskStep.action(UUID.randomUUID(), ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
+                Map.of(ConfigValidator.TARGET_REF, "output:container", ConfigValidator.ITEM_SOURCE, "managed",
+                        ConfigValidator.RETRY_ON_FAILURE, "true", ConfigValidator.CACHE_RETURN, "true"));
+        var tail = List.of(scan, TaskStep.repeat(UUID.randomUUID(), Map.of("condition", "HAS_CONTAINERS"),
+                List.of(select, deposit)), TaskStep.action(UUID.randomUUID(), ConfigValidator.ASSERT_NO_MANAGED_ITEMS,
+                Map.of()));
         tail.forEach(step -> ConfigValidator.requireValidStep(step, Map.of(), Map.of(cache.id(), cache)));
         var flow = new TaskFlowExecutor(tail, context, new TaskFlowExecutor.Host() {
             @Override
@@ -168,9 +178,12 @@ class GlobalPlayerInventoryTest {
 
         assertFalse(runs.busy());
         assertEquals(List.of("eat", "withdraw", "eat"), food.actions);
+        assertEquals("已补给并进食（食物箱已空）", runs.runs().getFirst().message());
+        assertEquals(Set.of("自动进食"), registry.inventory().view(false, false, Map.of())
+                .lockSources().get(MealFoodPort.DESTINATION));
         assertEquals(64, food.requestedCount);
         assertEquals(20, food.level);
-        assertEquals(Set.of(0, MealFoodPort.DESTINATION), registry.inventory().lockedSlots());
+        assertEquals(Set.of(MealFoodPort.DESTINATION), registry.inventory().lockedSlots());
         var bread = registry.inventory().view(false, true, Map.of()).items().getFirst();
         assertEquals(4, bread.count());
         assertEquals(4, bread.protectedCount());
@@ -178,28 +191,26 @@ class GlobalPlayerInventoryTest {
     }
 
     @Test
-    void mealCanRefillBeforeEatingExistingProtectedFoodAndPassTheRequestedCount() {
+    void mealEatsUnlockedFoodBeforeRefillAndPassesTheRequestedCount() {
         InventorySource source = new InventorySource(Map.of(BREAD, 1));
         MealFoodPort food = new MealFoodPort(source);
         TaskModuleRuntimeRegistry registry = registry(source, food);
         registry.setStorageAutomation(food);
         TaskRunManager runs = new TaskRunManager(registry.navigation(), registry);
         runs.tick();
-        var view = registry.inventory().view(false, true, Map.of());
-        InventorySlotFixture.lockFirst(registry.inventory(), view.revision(), BREAD, true);
         var chest = new CoordinatePoint(UUID.randomUUID(), "Food chest", 0, 64, 0);
         var task = new TaskDefinition(UUID.randomUUID(), "Meal", TaskPriority.NORMAL, false,
-                TaskFlowTemplates.scheduledEating("coordinate:" + chest.id(), BREAD, 18, 12, false));
+                TaskFlowTemplates.scheduledEating("coordinate:" + chest.id(), BREAD, 18, 12));
 
         runs.start(task, List.of(chest));
         for (int tick = 0; tick < 30 && runs.busy(); tick++) runs.tick();
         runs.tick();
 
         assertFalse(runs.busy());
-        assertEquals(List.of("withdraw", "eat", "eat"), food.actions);
+        assertEquals(List.of("unlocked", "withdraw", "eat"), food.actions);
         assertEquals(12, food.requestedCount);
         assertEquals(20, food.level);
-        assertEquals(Set.of(0, MealFoodPort.DESTINATION), registry.inventory().lockedSlots());
+        assertEquals(Set.of(MealFoodPort.DESTINATION), registry.inventory().lockedSlots());
         var bread = registry.inventory().view(false, true, Map.of()).items().getFirst();
         assertEquals(4, bread.protectedCount());
         assertEquals(0, bread.taskCount());
@@ -310,7 +321,8 @@ class GlobalPlayerInventoryTest {
                 AutoClassifyTaskFactory.tasks(definition, List.of()), List.of(cache),
                 List.of(zone), List.of(), List.of(), List.of(definition));
         runs.tick();
-        runs.setPlayerInventoryLocked(runs.playerInventory().revision(), 35, true);
+        runs.setPlayerInventoryLocked(runs.playerInventory().revision(), 0, true);
+        runs.setPlayerInventoryLocked(runs.playerInventory().revision(), 0, false);
         runs.refreshTriggers(config);
         assertTrue(runs.playerInventory().classificationAvailable());
         runs.tick();
@@ -540,6 +552,7 @@ class GlobalPlayerInventoryTest {
             assertEquals(new BlockPosition(0, 64, 0), target.position());
             assertEquals(BREAD, request.itemId());
             assertTrue(request.edibleOnly());
+            assertTrue(request.stopAfterBatch());
             requestedCount = request.count();
             return new TaskModuleExecutor() {
                 public TaskModuleResult start() {
@@ -551,7 +564,7 @@ class GlobalPlayerInventoryTest {
                     setBreadAt(DESTINATION, 5);
                     settled.accept(new CountedWithdrawal.Receipt(Map.of(BREAD, 5), Set.of(DESTINATION),
                             requestedCount - 5, Map.of()));
-                    return TaskModuleResult.succeeded("withdrawn");
+                    return TaskModuleResult.succeeded("指定容器中可取的物品已用尽");
                 }
 
                 public void cancel() {}
@@ -560,14 +573,18 @@ class GlobalPlayerInventoryTest {
 
         @Override
         public FoodConsumptionResult startEating(String itemId) {
-            throw new AssertionError("scheduled meals must use protected food");
+            return eat("unlocked");
         }
 
         @Override
         public FoodConsumptionResult startEating(String itemId, Set<String> allowedKeys) {
             assertEquals(BREAD, itemId);
             assertEquals(Set.of(BREAD), allowedKeys);
-            actions.add("eat");
+            return eat("eat");
+        }
+
+        private FoodConsumptionResult eat(String action) {
+            actions.add(action);
             var eaten = source.current.slots().stream().filter(slot -> BREAD.equals(slot.key()))
                     .findFirst().orElseThrow();
             setBreadAt(eaten.index(), eaten.count() - 1);

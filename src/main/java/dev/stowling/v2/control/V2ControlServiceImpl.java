@@ -979,6 +979,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
         V2ConfigSnapshot current = configs.read();
         requireRevision(current, request.revision());
         if (requireAutoEat(current, id).settings().enabled() == enabled) {
+            if (!enabled) runs.cancelTask(id);
             return autoEatResponse(current, id);
         }
         AppConfig config = current.config();
@@ -992,6 +993,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 config.taskFolders(), config.autoClassifyTasks(), config.coordinateCatalog());
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
+        if (!enabled) runs.cancelTask(id);
         return autoEatResponse(saved, id);
     }
 
@@ -1066,7 +1068,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.kind(), request.followUpTaskRef(), request.followUpDelaySeconds(),
                 request.followUpEnabled(), request.remainderPolicy(),
                 request.robotWarehouseMixedBoxes(),
-                Boolean.TRUE.equals(request.packingRecoveryStandBeforePlaceEnabled())
+                Boolean.TRUE.equals(request.packingRecoveryStandBeforePlaceEnabled()),
+                Boolean.TRUE.equals(request.sourceBoxPreprocessingEnabled())
         );
         List<TaskDefinition> tasks = new ArrayList<>(current.config().tasks());
         tasks.addAll(AutoClassifyTaskFactory.tasks(
@@ -1163,7 +1166,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         ? existing.robotWarehouseMixedBoxes()
                         : request.robotWarehouseMixedBoxes(),
                 request.packingRecoveryStandBeforePlaceEnabled() == null
-                        ? existing.packingRecoveryStandBeforePlaceEnabled() : request.packingRecoveryStandBeforePlaceEnabled()
+                        ? existing.packingRecoveryStandBeforePlaceEnabled() : request.packingRecoveryStandBeforePlaceEnabled(),
+                request.sourceBoxPreprocessingEnabled() == null
+                        ? existing.sourceBoxPreprocessingEnabled() : request.sourceBoxPreprocessingEnabled()
         );
         Set<UUID> oldTaskIds = AutoClassifyTaskFactory.ownedTaskIds(
                 List.of(existing)
@@ -1300,7 +1305,10 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
+        synchronized (runs) {
+            runs.refreshTriggers(saved.config());
+            if (existing.kind() == Kind.PICKUP) runs.cancelTask(id);
+        }
         return new AutoClassifyTaskResponse(
                 saved.revision(),
                 autoView(disabled, saved.config())
@@ -1826,7 +1834,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
             Boolean followUpEnabled,
             dev.stowling.v2.model.ClassificationRemainderPolicy remainderPolicy,
             Boolean robotWarehouseMixedBoxes,
-            boolean packingRecoveryStandBeforePlaceEnabled
+            boolean packingRecoveryStandBeforePlaceEnabled,
+                boolean sourceBoxPreprocessingEnabled
     ) {
         if (kind != Kind.CLASSIFICATION && (detection == null
                 || detection.coordinateRef() == null || detection.coordinateRef().isBlank())) {
@@ -1854,7 +1863,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 cleanupPolicy, null, overflowDestinationRef, cachePolicy, kind, followUpTaskRef,
                 detection == null ? null : detection.intervalSeconds(), followUpDelaySeconds,
                 followUpEnabled, remainderPolicy, robotWarehouseMixedBoxes,
-                packingRecoveryStandBeforePlaceEnabled
+                packingRecoveryStandBeforePlaceEnabled,
+                sourceBoxPreprocessingEnabled
         );
     }
 
@@ -1879,7 +1889,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definition.detectionIntervalSeconds(), definition.followUpDelaySeconds(),
                 definition.followUpEnabled(), definition.remainderPolicy(),
                 definition.robotWarehouseMixedBoxes(),
-                definition.packingRecoveryStandBeforePlaceEnabled()
+                definition.packingRecoveryStandBeforePlaceEnabled(),
+                definition.sourceBoxPreprocessingEnabled()
         );
     }
 
@@ -1920,7 +1931,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definition.cachePolicy(), definition.kind(), definition.followUpTaskRef(),
                 definition.followUpDelaySeconds(), definition.followUpEnabled(),
                 definition.remainderPolicy(), definition.robotWarehouseMixedBoxes(),
-                definition.packingRecoveryStandBeforePlaceEnabled()
+                definition.packingRecoveryStandBeforePlaceEnabled(),
+                definition.sourceBoxPreprocessingEnabled()
         );
     }
 

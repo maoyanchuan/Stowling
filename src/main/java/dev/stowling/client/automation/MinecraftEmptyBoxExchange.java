@@ -205,7 +205,6 @@ final class MinecraftEmptyBoxExchange implements MinecraftContainerModule.Exchan
                 else if (stashed > 0 || taken > 0) terminal = TaskModuleResult.failed(message + "；交换仅部分成交");
             }
         }
-        visit.cancelNavigation();
         if (minecraft.player != null && minecraft.player.containerMenu.getCarried().isEmpty()) {
             visit.closeMenu();
         }

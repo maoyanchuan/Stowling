@@ -26,7 +26,7 @@ class AutoEatWorldUseGuardTest {
     void retiresAllSavedSwitchValuesWithoutChangingMealSettingsOrListening() throws Exception {
         var gson = new Gson();
         var original = new AutoEatTask.Settings("Meal", "minecraft:bread", null,
-                16, 3, false, TaskPriority.URGENT, false, 23, false);
+                16, 3, false, TaskPriority.URGENT, false, 23);
         for (Boolean option : java.util.Arrays.asList(null, false, true)) {
             for (Boolean parameter : java.util.Arrays.asList(null, false, true)) {
                 Path file = directory.resolve("config-" + option + "-" + parameter + ".json");
@@ -43,6 +43,17 @@ class AutoEatWorldUseGuardTest {
                     task.getAsJsonObject("autoEatOptions")
                             .addProperty("worldUseGuardEnabled", option);
                 }
+                task.getAsJsonObject("autoEatOptions").addProperty("preferInventory", false);
+                task.getAsJsonObject("cleanupPolicy").addProperty("storageExperiments", "retired");
+                var listener = json.getAsJsonArray("triggers").get(0).getAsJsonObject();
+                listener.addProperty("requiredProtectedFood", "minecraft:bread");
+                var condition = java.util.Map.of("condition", "FOOD_BELOW_THRESHOLD", "foodLevelThreshold", "20");
+                var eat = dev.stowling.v2.model.TaskStep.action(java.util.UUID.randomUUID(), "EAT_FOOD",
+                        java.util.Map.of("foodItemId", "minecraft:bread", "itemSource", "protected"));
+                var repeat = dev.stowling.v2.model.TaskStep.repeat(java.util.UUID.randomUUID(), condition, List.of(eat));
+                var legacy = dev.stowling.v2.model.TaskStep.conditional(java.util.UUID.randomUUID(), condition,
+                        List.of(repeat), List.of());
+                task.add("steps", gson.toJsonTree(List.of(legacy)));
                 var eatStep = task.getAsJsonArray("steps").get(0).getAsJsonObject()
                         .getAsJsonArray("steps").get(0).getAsJsonObject()
                         .getAsJsonArray("steps").get(0).getAsJsonObject();
@@ -60,7 +71,10 @@ class AutoEatWorldUseGuardTest {
                 assertEquals(original.foodItemId(), item.settings().foodItemId());
                 assertEquals(original.priority(), item.settings().priority());
                 assertEquals(original.refillCount(), item.settings().refillCount());
-                assertEquals(original.preferInventory(), item.settings().preferInventory());
+                var text = Files.readString(file);
+                assertFalse(text.contains("preferInventory"));
+                assertFalse(text.contains("storageExperiments"));
+                assertFalse(text.contains("requiredProtectedFood"));
                 assertEquals(original.intervalSeconds(), item.settings().intervalSeconds());
                 assertEquals(original.foodLevelThreshold(), item.settings().foodLevelThreshold());
                 assertTrue(item.settings().enabled());

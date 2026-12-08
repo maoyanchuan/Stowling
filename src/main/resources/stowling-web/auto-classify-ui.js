@@ -6,8 +6,6 @@
     const Autosave = window.StowlingTaskAutosave;
     const Picker = window.StowlingResourcePicker;
     const endpoint = "/v1/auto-classify-tasks";
-    const storageExperiments = StowlingStorageExperiments.create(
-        document.querySelector("#auto-experiments-body"), StowlingStorageExperiments.fields("CLASSIFICATION"), true);
     const cleanup = window.StowlingTaskCleanupSettings.create(
         document.querySelector("#auto-cleanup-settings"),
         {allowContinue: false, facilities: true, defaultLabel: "使用本任务缓存位置"});
@@ -37,11 +35,12 @@
         editVersion: 0,
         pendingSwitch: null,
         classificationRuns: [],
+        recentRuns: [],
         dirty: false,
         active: false,
         expanded: false,
-        phase: {collection: false, pickup: false, packing: false,
-            classification: false, followUp: false, warehouse: false, experiments: false}
+        phase: {collection: false, pickup: false,
+            classification: false, followUp: false, warehouse: false}
     };
     const elements = {
         list: document.querySelector("#auto-task-list"),
@@ -54,14 +53,10 @@
         radius: document.querySelector("#auto-pickup-radius"),
         detectionInterval: document.querySelector("#auto-detection-interval"),
         cache: document.querySelector("#auto-cache-location"),
-        cacheMode: document.querySelector("#auto-cache-mode"),
-        cacheThreshold: document.querySelector("#auto-cache-threshold"),
-        cacheEnabled: document.querySelector("#auto-cache-packing-enabled"),
-        packingRecoveryStand: document.querySelector("#auto-packing-recovery-stand"),
+        sourceBoxPreprocessing: document.querySelector("#auto-source-box-preprocessing"),
+        sourceBoxPreprocessingRow: document.querySelector("#auto-source-box-preprocessing-row"),
         pickupHeader: document.querySelector("#auto-pickup-toggle"),
         pickupBody: document.querySelector("#auto-pickup-body"),
-        packingHeader: document.querySelector("#auto-packing-toggle"),
-        packingBody: document.querySelector("#auto-packing-body"),
         targets: document.querySelector("#auto-classification-targets"),
         targetOrder: document.querySelector("#auto-classification-order"),
         collectHeader: document.querySelector("#auto-collect-toggle"),
@@ -92,10 +87,6 @@
         warehouseEnabled: document.querySelector("#robot-warehouse-enabled"),
         warehouse: document.querySelector("#robot-warehouse-location"),
         warehouseMixed: document.querySelector("#robot-warehouse-mixed-boxes"),
-        experimentsRoot: document.querySelector("#auto-experiments-settings"),
-        experimentsHeader: document.querySelector("#auto-experiments-toggle"),
-        experimentsBody: document.querySelector("#auto-experiments-body"),
-        experimentsSummary: document.querySelector("#auto-experiments-summary"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
         warehouseBody: document.querySelector("#robot-warehouse-body")
@@ -284,11 +275,9 @@
         elements.followUpDelay.value = draft.followUpDelaySeconds ?? "30";
         elements.followUpEnabled.checked = draft.followUpEnabled === true;
         elements.priority.value = draft.collectionPriority;
-        elements.cacheMode.value = draft.cachePolicy.mode;
-        elements.cacheThreshold.value = draft.cachePolicy.thresholdPercent;
-        elements.cacheEnabled.checked = draft.cachePolicy.enabled;
-        storageExperiments.set(draft.kind || "COMBINED", draft.facilities.storageExperiments);
-        elements.packingRecoveryStand.checked = draft.packingRecoveryStandBeforePlaceEnabled === true;
+        if (elements.sourceBoxPreprocessing) {
+            elements.sourceBoxPreprocessing.checked = draft.sourceBoxPreprocessingEnabled === true;
+        }
         populateSelect(elements.point, state.resources.coordinates, draft.coordinateId,
             "请选择坐标页面的检测点");
         Picker.group(elements.point, "coordinate");
@@ -330,7 +319,6 @@
         const kind = state.draft.kind;
         if (!kind && !elements.collectEnabled.checked) {
             elements.classifyEnabled.checked = false;
-            elements.cacheEnabled.checked = false;
         }
         state.draft = {
             ...state.draft,
@@ -339,9 +327,9 @@
             detectionIntervalSeconds: elements.detectionInterval.value,
             cacheLocationRef: elements.cache.value,
             cachePolicy: {
-                enabled: kind !== "CLASSIFICATION" && elements.cacheEnabled.checked,
-                mode: kind === "PICKUP" ? "PACK_FIRST" : elements.cacheMode.value,
-                thresholdPercent: Number(elements.cacheThreshold.value)
+                enabled: false,
+                mode: "PACK_FIRST",
+                thresholdPercent: 80
             },
             classificationAreas: Auto.classificationAreasFromSelection(
                 state.draft.classificationAreas,
@@ -351,7 +339,7 @@
             classificationEnabled: kind ? kind === "CLASSIFICATION"
                 : elements.classifyEnabled.checked,
             ...(kind === "CLASSIFICATION" ? {
-                packingRecoveryStandBeforePlaceEnabled: elements.packingRecoveryStand.checked} : {}),
+                sourceBoxPreprocessingEnabled: elements.sourceBoxPreprocessing?.checked === true} : {}),
             ...(kind === "PICKUP" ? {followUpTaskRef: elements.followUp.value,
                 followUpEnabled: elements.followUpEnabled.checked,
                 followUpDelaySeconds: elements.followUpDelay.value} : {}),
@@ -362,7 +350,7 @@
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
             },
-            facilities: {...cleanup.read(), storageExperiments: storageExperiments.read(), ...(kind === "CLASSIFICATION" && boxSettings
+            facilities: {...cleanup.read(), ...(kind === "CLASSIFICATION" && boxSettings
                 ? {emptyBoxWarehouse: boxSettings.read()} : {})},
             cleanupDestinationRef: cleanup.read().destinationRef || ""
         };
@@ -463,15 +451,19 @@
                 row.listening.addEventListener("change", () => {
                     void setListening(item.id, row.listening.checked);
                 });
-                const experimentStatus = Stowling.element(
-                    "p", "task-experiment-active field-message");
-                experimentStatus.setAttribute("role", "status");
-                experimentStatus.hidden = true;
-                row.experimentStatus = experimentStatus;
+                let result = null;
+                if (standard) {
+                    result = Stowling.element("p", "move-task-result");
+                    result.setAttribute("role", "status");
+                    result.setAttribute("aria-live", "polite");
+                    result.hidden = true;
+                }
+                row.result = result;
                 header.append(row.listening);
-                card.append(header, body);
+                card.append(header);
+                if (result) card.append(result);
+                card.append(body);
                 if (standard) card.append(status);
-                card.append(experimentStatus);
                 void window.StowlingSettings.reveal(body,
                     state.draft.id === item.id && state.expanded);
                 rows.set(item.id, row);
@@ -557,16 +549,70 @@
         return icon;
     }
 
-    function activeExperimentLabels(task) {
-        const flags = (task.facilities || task.cleanupPolicy)?.storageExperiments;
-        const labels = StowlingStorageExperiments.labels(task.kind || "COMBINED", flags);
-        if (task.kind !== "CLASSIFICATION" && task.cachePolicy?.enabled) {
-            labels.push("打包缓存（cachePolicy.enabled）");
+    /** @param {object} run @returns {number} */
+    function runTimestamp(run) {
+        const value = Date.parse(String(run?.updatedAt || run?.startedAt || ""));
+        return Number.isNaN(value) ? 0 : value;
+    }
+
+    /** @param {object | null | undefined} item @returns {Set<string>} */
+    function taskRunIds(item) {
+        const ids = new Set();
+        if (!item) return ids;
+        if (item.id) ids.add(String(item.id));
+        for (const ref of [item.collectionTaskRef, item.classificationTaskRef]) {
+            const text = String(ref || "").trim();
+            if (!text) continue;
+            ids.add(text.startsWith("task:") ? text.slice(5) : text);
         }
-        if (task.kind === "CLASSIFICATION" && task.packingRecoveryStandBeforePlaceEnabled) {
-            labels.push("放盒前先到达回收站位（packing-recovery-stand-before-place）");
+        return ids;
+    }
+
+    /** @param {object} item @returns {object | null} */
+    function latestRunFor(item) {
+        const ids = taskRunIds(item);
+        let best = null;
+        let bestTime = -1;
+        for (const run of state.recentRuns) {
+            if (!run || !ids.has(String(run.taskId || "")) || run.state === "QUEUED") continue;
+            const time = runTimestamp(run);
+            if (!best || time >= bestTime) {
+                best = run;
+                bestTime = time;
+            }
         }
-        return labels;
+        return best;
+    }
+
+    /** @param {object} run @param {boolean} classification @returns {string} */
+    function taskResultLabel(run, classification) {
+        const clean = String(run?.message || "")
+            .replace(/^第 [\d.]+ 步（[^）]+）执行失败[:：]\s*/, "")
+            .trim();
+        switch (run?.state) {
+            case "RUNNING":
+                return clean || (classification ? "分类中" : "拾取中");
+            case "WAITING":
+                return clean || "等待中";
+            case "INTERRUPTING":
+                return "正在停止";
+            case "INTERRUPTION_FAILED":
+                return clean ? `停止失败：${clean}` : "停止失败";
+            case "SUCCEEDED":
+                return clean || (classification ? "分类完成" : "已拾取并存入");
+            case "CANCELLED":
+                return clean || "已取消";
+            case "FAILED":
+                return clean
+                    ? `${classification ? "分类失败" : "拾取失败"}：${clean}`
+                    : (classification ? "分类失败" : "拾取失败");
+            case "SKIPPED":
+                return clean || "已跳过";
+            case "PREEMPTED":
+                return clean || "已中断";
+            default:
+                return clean;
+        }
     }
 
     /** @returns {void} */
@@ -577,8 +623,9 @@
         const admin = isAdmin();
         const selectedItem = state.draft.id
             ? state.items.find((value) => value.id === state.draft.id) : null;
+        const selectedIds = taskRunIds(selectedItem);
         const selectedActive = Boolean(selectedItem) && (selectedItem.kind === "CLASSIFICATION"
-            ? state.classificationRuns.some(run => run.taskId === selectedItem.id)
+            ? state.classificationRuns.some(run => selectedIds.has(String(run.taskId || "")))
             : Boolean(selectedItem.enabled));
         const editingRunning = !admin && selectedActive;
         elements.fields.disabled = disabled || !editAllowed || editingRunning;
@@ -589,15 +636,10 @@
         const kind = state.draft.kind;
         const pickup = kind === "PICKUP";
         const classification = kind === "CLASSIFICATION";
-        const showExperiments = phaseEnabled("experiments");
-        elements.experimentsRoot.hidden = !showExperiments;
-        elements.experimentsRoot.inert = !showExperiments;
-        const packing = elements.cacheEnabled.closest("section");
-        packing.hidden = classification;
-        packing.inert = classification;
-        const recoveryRow = elements.packingRecoveryStand.closest("label");
-        recoveryRow.hidden = !classification;
-        recoveryRow.inert = !classification;
+        if (elements.sourceBoxPreprocessingRow) {
+            elements.sourceBoxPreprocessingRow.hidden = !classification;
+            elements.sourceBoxPreprocessingRow.inert = !classification;
+        }
         const overflowPackingRow = elements.overflowPacking.closest("label");
         overflowPackingRow.hidden = !classification;
         overflowPackingRow.inert = !classification;
@@ -632,18 +674,13 @@
 
         elements.classifyHeader.closest(".auto-config-section").hidden = pickup;
         elements.warehouseEnabled.closest(".auto-config-section").hidden = pickup;
-        elements.cacheMode.closest(".move-field").hidden = pickup;
         for (const header of [elements.collectHeader, elements.classifyHeader]) {
             header.closest(".auto-phase-header").hidden = Boolean(kind);
         }
         elements.pickupHeader.closest(".auto-phase-header").hidden = classification;
         elements.collectEnabled.closest("label").hidden = Boolean(kind);
-        elements.packingHeader.hidden = false;
-        for (const id of ["combined-packing-help", "combined-packing-mode-help",
-            "combined-classification-help"]) {
-            document.querySelector("#" + id).hidden = Boolean(kind);
-        }
-        document.querySelector("#pickup-packing-help").hidden = !pickup;
+        const combinedHelp = document.querySelector("#combined-classification-help");
+        if (combinedHelp) combinedHelp.hidden = Boolean(kind);
         elements.draftToggle.disabled = disabled;
         const isNew = state.active && !state.draft.id;
         elements.draft.hidden = !isNew;
@@ -658,9 +695,11 @@
             const selected = state.draft.id === id;
             const expanded = selected && state.expanded;
             const item = state.items.find((value) => value.id === id);
+            const itemIds = taskRunIds(item);
             const pending = state.pendingSwitch?.id === id;
             const classification = item.kind === "CLASSIFICATION";
-            const active = classification ? state.classificationRuns.some(run => run.taskId === id)
+            const active = classification
+                ? state.classificationRuns.some(run => itemIds.has(String(run.taskId || "")))
                 : Boolean(item.enabled);
             const stopBlocked = active && !admin;
             row.button.disabled = disabled;
@@ -682,19 +721,21 @@
             row.status.textContent = pending ? "正在切换任务状态"
                 : active ? classification ? "排队或运行中" : "监听中"
                     : selected && state.dirty ? "未保存修改" : "已保存";
-            const activeLabels = activeExperimentLabels(selected ? state.draft : item);
-            row.experimentStatus.textContent = activeLabels.length
-                ? "已启用实验性设置：" + activeLabels.join("、") : "";
-            row.experimentStatus.hidden = !activeLabels.length;
+            if (row.result) {
+                const lastRun = latestRunFor(item);
+                const resultText = lastRun ? taskResultLabel(lastRun, classification) : "";
+                row.result.hidden = !resultText;
+                if (row.result.textContent !== resultText) {
+                    row.result.textContent = resultText;
+                }
+            }
         }
         const phaseStates = [
             ["collection", elements.collectHeader, elements.collectBody],
             ["pickup", elements.pickupHeader, elements.pickupBody],
-            ["packing", elements.packingHeader, elements.packingBody],
             ["classification", elements.classifyHeader, elements.classifyBody],
             ["followUp", elements.followUpHeader, elements.followUpBody],
-            ["warehouse", elements.warehouseHeader, elements.warehouseBody],
-            ["experiments", elements.experimentsHeader, elements.experimentsBody]
+            ["warehouse", elements.warehouseHeader, elements.warehouseBody]
         ];
         for (const [phase, header, body] of phaseStates) {
             if (!header || !body) {
@@ -707,14 +748,14 @@
                 || classification && phase === "classification";
             const expanded = enabled && (alwaysOpen || state.phase[phase]);
             header.setAttribute("aria-expanded", String(expanded));
-            const labels = {collection: "缓存", pickup: "掉落物拾取点", packing: "打包缓存",
+            const labels = {collection: "缓存", pickup: "掉落物拾取点",
                 classification: "后台分类", followUp: "任务结束后创建任务",
-                warehouse: "机器人仓库", experiments: "实验性"};
+                warehouse: "机器人仓库"};
             header.setAttribute("aria-label",
                 `${expanded ? "收起" : "展开"}${labels[phase]}设置`);
             void window.StowlingSettings.reveal(body, expanded);
             header.closest(".auto-config-section").dataset.enabled = String(enabled);
-            if (phase === "collection" || phase === "experiments") continue;
+            if (phase === "collection") continue;
             for (const control of body.querySelectorAll("input, select, textarea, button")) {
                 if (!enabled && !phaseDisabledControls.has(control)) {
                     phaseDisabledControls.set(control, control.disabled);
@@ -727,10 +768,6 @@
         }
         elements.followUpDelay.disabled = !elements.followUpEnabled.checked
             || !elements.followUp.value;
-        const activeExperiments = activeExperimentLabels(state.draft);
-        elements.experimentsSummary.textContent = activeExperiments.length
-            ? `已开启 ${activeExperiments.length} 项` : "未启用实验性设置";
-        elements.experimentsHeader.title = activeExperiments.join("；");
         selectView?.refresh(true);
     }
 
@@ -761,11 +798,9 @@
         state.dirty = false;
         state.phase.collection = false;
         state.phase.pickup = false;
-        state.phase.packing = false;
         state.phase.classification = false;
         state.phase.followUp = false;
         state.phase.warehouse = false;
-        state.phase.experiments = false;
         syncForm();
         renderList();
         showMessage(item ? "已保存" : "配置完整后自动保存");
@@ -776,11 +811,7 @@
      * @returns {boolean}
      */
     function phaseEnabled(phase) {
-        if (phase === "experiments") {
-            return window.StowlingTaskDebugMode?.enabled() === true;
-        }
         if (phase === "pickup") return elements.collectEnabled.checked;
-        if (phase === "packing") return elements.cacheEnabled.checked;
         if (phase === "classification") return elements.classifyEnabled.checked;
         if (phase === "followUp") return elements.followUpEnabled.checked;
         if (phase === "warehouse") return elements.warehouseEnabled.checked;
@@ -813,7 +844,9 @@
             return;
         }
         const previousRevision = state.revision;
-        const classification = state.items.find(item => item.id === id)?.kind === "CLASSIFICATION";
+        const currentKind = state.items.find(item => item.id === id)?.kind;
+        const classification = currentKind === "CLASSIFICATION";
+        const pickup = currentKind === "PICKUP";
         const retainFocus = document.activeElement === row.listening;
         let notified = false;
         state.pendingSwitch = {id, enabled};
@@ -850,7 +883,8 @@
             }
             Stowling.showToast(classification
                 ? enabled ? "分类任务已提交" : "已请求关闭分类任务"
-                : response.item.enabled ? "已开始监听" : "已停止监听，已排队任务会继续执行");
+                : response.item.enabled ? "已开始监听"
+                    : pickup ? "已停止监听并取消当前任务" : "已停止监听，已排队任务会继续执行");
         } catch (error) {
             Stowling.handleError(error, "切换任务运行状态失败");
         } finally {
@@ -1003,13 +1037,6 @@
     });
     elements.collectHeader.addEventListener("click", () => togglePhase("collection"));
     elements.pickupHeader.addEventListener("click", () => togglePhase("pickup"));
-    elements.packingHeader.addEventListener("click", () => togglePhase("packing"));
-    elements.experimentsHeader.addEventListener("click", () => togglePhase("experiments"));
-    elements.experimentsBody.addEventListener("invalid", (event) => {
-        state.phase.experiments = true;
-        if (elements.packingBody.contains(event.target)) state.phase.packing = true;
-        updateControls();
-    }, true);
 
     elements.classifyHeader.addEventListener("click", () => togglePhase("classification"));
     elements.followUpHeader.addEventListener("click", () => togglePhase("followUp"));
@@ -1021,7 +1048,6 @@
     elements.collectBody.addEventListener("invalid", (event) => {
         state.phase.collection = true;
         if (elements.pickupBody.contains(event.target)) state.phase.pickup = true;
-        if (elements.packingBody.contains(event.target)) state.phase.packing = true;
         updateControls();
     }, true);
     elements.classifyBody.addEventListener("invalid", () => {
@@ -1043,10 +1069,6 @@
                 elements.classifyEnabled.checked = false;
                 state.phase.classification = false;
             }
-        }
-        if (event.target === elements.cacheEnabled) {
-            state.phase.packing = elements.cacheEnabled.checked;
-            if (elements.cacheEnabled.checked) elements.collectEnabled.checked = true;
         }
         if (event.target === elements.followUpEnabled) {
             state.phase.followUp = false;
@@ -1089,7 +1111,10 @@
     document.addEventListener("stowling:refresh-task-status", ({detail}) => {
         syncClassificationRuns(detail.pending || []);
     });
-    document.addEventListener("stowling:task-debug-mode-changed", updateControls);
+    document.addEventListener("stowling:task-runs-updated", ({detail}) => {
+        state.recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
+        updateControls();
+    });
     Stowling.onConnected(loadResources);
     updateControls();
     window.setInterval(updateControls, 3000);

@@ -488,6 +488,35 @@ def move_page() -> Iterator[Any]:
         browser.close()
 
 
+def test_move_card_shows_latest_result_with_switch_off(move_page: Any) -> None:
+    page = move_page
+    card = page.locator("#move-task-list .coordinate-task-module")
+    status = card.get_by_role("status")
+    switch = card.get_by_role("switch")
+    page.evaluate("""() => {
+        window.StowlingScanDiagnostics = {history: async () => ({scans: []})};
+        backend.runs = [{runId: 'previous', taskId: 'move/1', state: 'SUCCEEDED',
+            updatedAt: '2026-01-01T00:00:00Z'}];
+    }""")
+    for state, label in [
+        ("RUNNING", "运行中"), ("FAILED", "移动失败：目标维度不匹配"),
+        ("SUCCEEDED", "已到达"), ("CANCELLED", "已取消移动"),
+    ]:
+        page.evaluate("""state => {
+            backend.runs[1] = {runId: 'current', taskId: 'move/1', state,
+                updatedAt: '2026-01-02T00:00:00Z',
+                message: '第 1 步（MOVE_TO_COORDINATE）执行失败: 目标维度不匹配'};
+            document.dispatchEvent(new Event('stowling:monitor-refresh'));
+        }""", state)
+        page.wait_for_function("""label =>
+            document.querySelector('#move-task-list [role=status]')?.textContent === label""",
+            arg=label, timeout=5000)
+        assert switch.is_checked() == (state == "RUNNING")
+        if state != "RUNNING":
+            assert status.is_visible()
+            assert status.evaluate("node => !node.classList.contains('visually-hidden')")
+
+
 def test_move_header_uses_template_order_and_separate_controls(move_page: Any) -> None:
     page = move_page
     card = page.locator(".coordinate-task-module")

@@ -1,6 +1,5 @@
 package dev.stowling.v2.control;
 
-import dev.stowling.v2.model.TaskStorageExperiments;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -153,8 +152,7 @@ class V2ControlServiceImplTest {
                 new TaskRunManager(new FailedNavigation()), List::of);
         var chest = createPoint(service, "Food chest");
         var settings = new AutoEatTask.Settings("Meal", "minecraft:bread", chest.id(), 15, 3,
-                false, TaskPriority.NORMAL, true, 17, false,
-                new TaskStorageExperiments(false, false, true, false, true));
+                false, TaskPriority.NORMAL, true, 17);
         var created = service.saveAutoEatTask(null, service.autoEatTasks().revision(), settings);
         assertEquals(settings, created.items().getFirst().settings());
         assertEquals(TaskPriority.NORMAL, service.tasks().tasks().getFirst().priority());
@@ -163,7 +161,7 @@ class V2ControlServiceImplTest {
         var listening = service.setAutoEatListening(created.taskId(),
                 new RevisionRequest(created.revision()), true);
         var disabled = new AutoEatTask.Settings("Meal", "minecraft:bread", chest.id(), 15, 3,
-                true, TaskPriority.BACKGROUND, false, 17, false);
+                true, TaskPriority.BACKGROUND, false, 17);
         service.saveAutoEatTask(created.taskId(), listening.revision(), disabled);
 
         var reopened = new ConfigStore(path);
@@ -175,18 +173,17 @@ class V2ControlServiceImplTest {
         assertEquals(TaskPriority.BACKGROUND, restored.tasks().tasks().getFirst().priority());
         var trigger = restored.taskTriggers().triggers().getFirst();
         assertEquals(TaskPriority.BACKGROUND, trigger.priority());
-        assertEquals("minecraft:bread", trigger.requiredProtectedFood());
+        assertNull(trigger.requiredProtectedFood());
         assertTrue(trigger.enabled());
 
         var enabled = new AutoEatTask.Settings("Meal", "minecraft:bread", chest.id(), 15, 3,
-                true, TaskPriority.BACKGROUND, true, 17, false);
+                true, TaskPriority.BACKGROUND, true, 17);
         var updated = restored.saveAutoEatTask(created.taskId(), saved.revision(), enabled);
         assertEquals(enabled, updated.items().getFirst().settings());
         assertNull(restored.taskTriggers().triggers().getFirst().requiredProtectedFood());
-        var flow = restored.tasks().tasks().getFirst().steps().getFirst().steps();
-        assertEquals(ConfigValidator.WITHDRAW_FOOD, flow.getFirst().moduleId());
+        var flow = restored.tasks().tasks().getFirst().steps();
+        assertEquals(ConfigValidator.AUTO_EAT, flow.getFirst().moduleId());
         assertEquals("17", flow.getFirst().parameters().get(ConfigValidator.REFILL_COUNT));
-        assertEquals("true", flow.getFirst().parameters().get(ConfigValidator.RESERVE_FOOD));
     }
 
     @Test
@@ -199,7 +196,6 @@ class V2ControlServiceImplTest {
         assertEquals(TaskPriority.NORMAL, restored.priority());
         assertFalse(restored.autoRefill());
         assertEquals(64, restored.refillCount());
-        assertTrue(restored.preferInventory());
     }
 
     @Test
@@ -220,6 +216,7 @@ class V2ControlServiceImplTest {
                 "Sort", false, null, null, null, pointRef,
                 List.of(new AutoClassifyAreaRequest("category-zone:" + zone.id())),
                 TaskPriority.NORMAL, null, null, null, null, kind, null));
+        assertFalse(classification.item().sourceBoxPreprocessingEnabled());
         assertNull(classification.item().detection());
         assertTrue(classification.item().triggerIds().isEmpty());
         String next = "task:" + classification.item().id();
@@ -237,9 +234,12 @@ class V2ControlServiceImplTest {
         assertEquals(1, listening.item().triggerIds().size());
         assertTrue(service.taskRuns().queue().isEmpty());
         var reopened = new ConfigStore(path).loadOrReset().config();
+        var target = reopened.tasks().stream().filter(task -> task.id().equals(classification.item().id()))
+                .findFirst().orElseThrow();
+        assertTrue(dev.stowling.v2.model.AutoClassifyDefinition.isClassificationRound(target.steps()));
         var followUp = reopened.tasks().stream().filter(task -> task.id().equals(pickup.item().id()))
                 .findFirst().orElseThrow().steps().getLast();
-        assertEquals(TaskStepKind.CREATE_TASK, followUp.kind());
+        assertEquals(ConfigValidator.DROPPED_ITEM_PICKUP, followUp.moduleId());
         assertEquals(next, followUp.parameters().get(ConfigValidator.TASK_REF));
         assertEquals("45", followUp.parameters().get(ConfigValidator.CREATE_DELAY_SECONDS));
         assertEquals(120, reopened.triggers().getFirst().intervalTicks());
@@ -260,7 +260,7 @@ class V2ControlServiceImplTest {
         assertTrue(disabledConfig.tasks().stream()
                 .filter(task -> task.id().equals(pickup.item().id()))
                 .findFirst().orElseThrow().steps().stream()
-                .noneMatch(step -> step.kind() == TaskStepKind.CREATE_TASK));
+                .noneMatch(step -> step.parameters().containsKey(ConfigValidator.TASK_REF)));
 
         var stopped = service.stopAutoClassifyTask(pickup.item().id(),
                 new RevisionRequest(disabled.revision()));
@@ -277,9 +277,9 @@ class V2ControlServiceImplTest {
         assertEquals(next, resumed.item().followUpTaskRef());
         assertEquals(45, resumed.item().followUpDelaySeconds());
         var resumedConfig = new ConfigStore(path).loadOrReset().config();
-        assertEquals(TaskStepKind.CREATE_TASK, resumedConfig.tasks().stream()
+        assertEquals(next, resumedConfig.tasks().stream()
                 .filter(task -> task.id().equals(pickup.item().id()))
-                .findFirst().orElseThrow().steps().getLast().kind());
+                .findFirst().orElseThrow().steps().getFirst().parameters().get(ConfigValidator.TASK_REF));
     }
 
     @Test
@@ -305,6 +305,36 @@ class V2ControlServiceImplTest {
         assertNull(enabled.item().followUpTaskRef());
         assertTrue(new ConfigStore(path).loadOrReset().config()
                 .autoClassifyTasks().getFirst().followUpEnabled());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void stoppingPickupSwitchCancelsTheQueuedOrActiveRound(boolean queued) {
+        var store = new ConfigStore(directory.resolve("pickup-stop.json"));
+        store.loadOrReset();
+        var runs = new TaskRunManager(new FailedNavigation());
+        var service = new V2ControlServiceImpl(store, runs, List::of);
+        var point = createPoint(service, "检测点");
+        String ref = "coordinate:" + point.id();
+        var saved = service.createAutoClassifyTask(new AutoClassifyTaskRequest("拾取", true, null, null,
+                new AutoClassifyDetectionRequest(ref, null), ref, List.of(), TaskPriority.NORMAL, null,
+                null, null, new dev.stowling.v2.model.CacheIntakePolicy(true, null, 80), Kind.PICKUP, null));
+        assertFalse(saved.item().cachePolicy().enabled());
+        var config = store.read().config();
+        var task = config.tasks().stream().filter(t -> t.id().equals(saved.item().id())).findFirst().orElseThrow();
+        if (queued) {
+            var blocker = new dev.stowling.v2.model.TaskDefinition(UUID.randomUUID(), "当前任务", task.steps());
+            runs.startOnce(blocker, config);
+        }
+        var run = runs.startOnce(task, config);
+        assertEquals(queued ? TaskRunState.QUEUED : TaskRunState.RUNNING, run.state());
+        var stopped = service.stopAutoClassifyTask(task.id(), new RevisionRequest(saved.revision()));
+        assertFalse(stopped.item().enabled());
+        assertTrue(runs.triggerStatuses().isEmpty());
+        runs.tick();
+        var finished = runs.runs().stream().filter(r -> r.runId().equals(run.runId())).findFirst().orElseThrow();
+        assertEquals(TaskRunState.CANCELLED, finished.state());
+        assertEquals("已取消", finished.message());
     }
 
     @Test
@@ -481,8 +511,7 @@ class V2ControlServiceImplTest {
         var carry = new AutoEatTask.Settings("Meal", "minecraft:bread", null, 18, 2, false);
         var updated = restoredService.saveAutoEatTask(created.taskId(), restored.revision(), carry);
         assertEquals(List.of(new AutoEatTask(created.taskId(), carry)), updated.items());
-        assertEquals("minecraft:bread",
-                restoredService.taskTriggers().triggers().getFirst().requiredProtectedFood());
+        assertNull(restoredService.taskTriggers().triggers().getFirst().requiredProtectedFood());
         var deleted = restoredService.deleteAutoEatTask(
                 created.taskId(), new RevisionRequest(updated.revision()));
         assertTrue(deleted.items().isEmpty());

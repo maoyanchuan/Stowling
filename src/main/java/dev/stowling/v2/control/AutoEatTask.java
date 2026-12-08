@@ -1,6 +1,6 @@
 package dev.stowling.v2.control;
 
-import dev.stowling.v2.model.TaskStorageExperiments;
+import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.AutoEatOptions;
 import dev.stowling.v2.model.ResourceReference;
@@ -13,7 +13,8 @@ import dev.stowling.v2.model.TaskStepKind;
 import dev.stowling.v2.model.TaskTriggerDefinition;
 import dev.stowling.v2.model.TaskTriggerType;
 import java.nio.charset.StandardCharsets;
-import dev.stowling.v2.model.TaskCleanupPolicy;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -21,26 +22,18 @@ import java.util.UUID;
 public record AutoEatTask(UUID id, Settings settings) {
     public record Settings(String name, String foodItemId, UUID coordinateId,
             int foodLevelThreshold, int intervalSeconds, boolean enabled,
-            TaskPriority priority, boolean autoRefill, int refillCount, boolean preferInventory,
-            TaskStorageExperiments storageExperiments) {
-        public Settings(String name, String foodItemId, UUID coordinateId, int foodLevelThreshold,
-                int intervalSeconds, boolean enabled, TaskPriority priority, boolean autoRefill,
-                int refillCount, boolean preferInventory) {
-            this(name, foodItemId, coordinateId, foodLevelThreshold, intervalSeconds, enabled, priority,
-                    autoRefill, refillCount, preferInventory, TaskStorageExperiments.OFF);
-        }
-
+            TaskPriority priority, boolean autoRefill, int refillCount) {
         public Settings(String name, String foodItemId, UUID coordinateId,
                 int foodLevelThreshold, int intervalSeconds, boolean enabled) {
             this(name, foodItemId, coordinateId, foodLevelThreshold, intervalSeconds, enabled,
                     TaskPriority.URGENT, coordinateId != null,
-                    AutoEatOptions.DEFAULT_REFILL_COUNT, true);
+                    AutoEatOptions.DEFAULT_REFILL_COUNT);
         }
 
         public Settings {
             foodItemId = Objects.requireNonNull(foodItemId, "foodItemId").trim();
             priority = priority == null ? TaskPriority.URGENT : priority;
-            new AutoEatOptions(autoRefill, coordinateId, refillCount, preferInventory);
+            new AutoEatOptions(autoRefill, coordinateId, refillCount);
             if (foodLevelThreshold < 0 || foodLevelThreshold >= 20) {
                 throw new IllegalArgumentException("饱食度阈值必须在 0 到 19 之间");
             }
@@ -55,19 +48,19 @@ public record AutoEatTask(UUID id, Settings settings) {
                     : ResourceReference.of(ResourceType.COORDINATE, coordinateId).encode();
             return new TaskDefinition(id, taskName, priority, false,
                     TaskFlowTemplates.scheduledEating(target, foodItemId, foodLevelThreshold,
-                            refillCount, preferInventory),
+                            refillCount),
                     null, null, false, false, null,
-                    new TaskCleanupPolicy(null, null, List.of(), null, null, storageExperiments),
-                    new AutoEatOptions(autoRefill, coordinateId, refillCount, preferInventory));
+                    null,
+                    new AutoEatOptions(autoRefill, coordinateId, refillCount));
         }
 
         TaskTriggerDefinition trigger(TaskDefinition task, boolean listening) {
             int ticks = intervalSeconds * 20;
             return new TaskTriggerDefinition(listenerId(task.id()), task.name(),
                     TaskTriggerType.FOOD_LEVEL_AT_OR_BELOW, task.id(), task.priority(), ticks,
-                    Math.max(ticks, TaskTriggerDefinition.DEFAULT_COOLDOWN_TICKS), null, null,
+                    ticks, null, null,
                     foodLevelThreshold, null, null, listening ? null : true,
-                    autoRefill ? null : foodItemId);
+                    null);
         }
     }
 
@@ -77,6 +70,7 @@ public record AutoEatTask(UUID id, Settings settings) {
 
     static AutoEatTask from(TaskDefinition task, TaskTriggerDefinition trigger) {
         if (trigger.type() != TaskTriggerType.FOOD_LEVEL_AT_OR_BELOW
+                || !task.id().equals(trigger.targetTaskId())
                 || !trigger.id().equals(listenerId(task.id()))
                 || trigger.foodLevelThreshold() >= 20 || trigger.intervalTicks() % 20 != 0) {
             return null;
@@ -85,6 +79,17 @@ public record AutoEatTask(UUID id, Settings settings) {
             return null;
         }
         TaskStep hunger = task.steps().getFirst();
+        if (ConfigValidator.AUTO_EAT.equals(hunger.moduleId())) {
+            var options = task.autoEatOptions();
+            String ref = hunger.parameters().get(ConfigValidator.TARGET_REF);
+            UUID coordinate = options != null ? options.coordinateId()
+                    : ref == null ? null : ResourceReference.parse(ref).uuid();
+            return new AutoEatTask(task.id(), new Settings(task.name(),
+                    hunger.parameters().get(ConfigValidator.FOOD_ITEM_ID), coordinate,
+                    trigger.foodLevelThreshold(), trigger.intervalTicks() / 20, trigger.enabled(),
+                    task.priority(), options == null ? ref != null : options.autoRefill(),
+                    options == null ? AutoEatOptions.DEFAULT_REFILL_COUNT : options.refillCount()));
+        }
         if (hunger.kind() != TaskStepKind.IF || hunger.steps().isEmpty()) {
             return null;
         }
@@ -101,8 +106,7 @@ public record AutoEatTask(UUID id, Settings settings) {
             return new AutoEatTask(task.id(), new Settings(task.name(),
                     eat.parameters().get(ConfigValidator.FOOD_ITEM_ID), options.coordinateId(),
                     trigger.foodLevelThreshold(), trigger.intervalTicks() / 20, trigger.enabled(),
-                    task.priority(), options.autoRefill(), options.refillCount(),
-                    options.preferInventory(), task.cleanupPolicy().storageExperiments()));
+                    task.priority(), options.autoRefill(), options.refillCount()));
         }
         UUID coordinate = null;
         if (meals.steps().size() == 2) {
@@ -122,6 +126,32 @@ public record AutoEatTask(UUID id, Settings settings) {
         return new AutoEatTask(task.id(), new Settings(task.name(),
                 eat.parameters().get(ConfigValidator.FOOD_ITEM_ID), coordinate,
                 trigger.foodLevelThreshold(), trigger.intervalTicks() / 20, trigger.enabled(),
-                task.priority(), coordinate != null, AutoEatOptions.DEFAULT_REFILL_COUNT, true));
+                task.priority(), coordinate != null, AutoEatOptions.DEFAULT_REFILL_COUNT));
+    }
+
+    /** Upgrade only tasks paired with their own auto-eat listener. */
+    public static AppConfig migrateSaved(AppConfig config) {
+        var triggers = new ArrayList<>(config.triggers());
+        var indices = new HashMap<UUID, Integer>();
+        for (int i = 0; i < triggers.size(); i++) indices.put(triggers.get(i).id(), i);
+        var tasks = new ArrayList<>(config.tasks());
+        for (int i = 0; i < tasks.size(); i++) {
+            var task = tasks.get(i);
+            var index = indices.get(listenerId(task.id()));
+            if (index == null || ConfigValidator.AUTO_EAT.equals(task.steps().getFirst().moduleId())) continue;
+            var meal = from(task, triggers.get(index));
+            if (meal == null) continue;
+            var settings = meal.settings();
+            var replacement = settings.task(task.id(), task.name());
+            var step = replacement.steps().getFirst();
+            tasks.set(i, new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
+                    List.of(TaskStep.action(task.steps().getFirst().id(), step.moduleId(), step.parameters())),
+                    task.interruptionMode(), task.interruptionTaskRef(), task.defaultInterruptionFlow(),
+                    task.requeueAfterInterruption(), task.folderId(), null, replacement.autoEatOptions()));
+            triggers.set(index, settings.trigger(task, settings.enabled()));
+        }
+        return new AppConfig(config.schemaVersion(), config.coordinates(), tasks, config.regions(),
+                config.categoryZones(), triggers, config.taskFolders(), config.autoClassifyTasks(),
+                config.coordinateCatalog());
     }
 }

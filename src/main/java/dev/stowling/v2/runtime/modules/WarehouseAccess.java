@@ -33,7 +33,7 @@ public final class WarehouseAccess {
             DepositMode mode) {
         var port = context.containerTransfers();
         var result = switch (mode) {
-            case ORDINARY -> port.startDeposit(target, items, context.workspace().classificationTask());
+            case ORDINARY -> port.startDeposit(target, items);
             case COLLECTED_CACHE -> port.startCollectedCacheDeposit(target, items);
             case PICKUP_CACHE -> port.startPickupCacheDeposit(target, items);
         };
@@ -49,9 +49,9 @@ public final class WarehouseAccess {
     }
 
     ContainerWithdrawalResult startBatch(Set<String> selected, Set<String> fullBoxes, List<String> order,
-            int stackLimit, boolean tightApproach) {
+            int stackLimit) {
         return settleWithdrawal(context.containerWithdrawals().startClassificationBatch(target, selected, fullBoxes,
-                order, stackLimit, tightApproach));
+                order, stackLimit));
     }
 
     ContainerWithdrawalResult pollWithdrawal() {
@@ -61,7 +61,9 @@ public final class WarehouseAccess {
     private ContainerWithdrawalResult settleWithdrawal(ContainerWithdrawalResult result) {
         if (result.state() != ContainerTransferState.PENDING) {
             withdraw(result.withdrawn(), result.unconfirmed());
-            result.observedStock().ifPresent(items -> stock.observe(target, items));
+            if (result.unconfirmed().isEmpty()) {
+                result.observedStock().ifPresent(items -> stock.observe(target, items));
+            }
         }
         return result;
     }
@@ -94,7 +96,7 @@ public final class WarehouseAccess {
 
     public Map<String, Integer> withdraw(Map<String, Integer> cumulative, Map<String, Integer> unconfirmed) {
         var moved = withdrawals.settle(cumulative);
-        context.inventory().recordWithdrawn(context.workspace().inventoryAccount(), moved);
+        if (!moved.isEmpty()) context.inventory().recordWithdrawn(context.workspace().inventoryAccount(), moved);
         if (!unconfirmed.isEmpty()) stock.forget(target);
         return moved;
     }

@@ -59,55 +59,15 @@
         "SYNC_PLAYER_INVENTORY",
         "SYNC_COLLECTED_INVENTORY"
     ]);
-    const INTERACTION_OPERATIONS = Object.freeze([
-        "COLLECT",
-        "FIND",
-        "READ",
-        "WITHDRAW",
-        "DEPOSIT"
-    ]);
-    const LEGACY_INTERACTION_OPERATIONS = Object.freeze({
-        COLLECT_DROPPED_ITEMS: "COLLECT",
-        SCAN_CONTAINERS_IN_REGION: "FIND",
-        READ_CONTAINER: "READ",
-        WITHDRAW_ITEMS: "WITHDRAW",
-        DEPOSIT_ITEMS_TO_CONTAINERS: "DEPOSIT"
-    });
+    const INTERACTION_OPERATIONS = Object.freeze(["OPEN", "DEPOSIT", "WITHDRAW"]);
     const INTERACTION_OPERATION_LABELS = Object.freeze({
-        COLLECT: "拾取掉落物",
-        FIND: "查找容器",
-        READ: "读取容器",
-        WITHDRAW: "取出物品",
-        DEPOSIT: "存入物品"
-    });
-    const INTERACTION_REFERENCE_TYPES = Object.freeze({
-        COLLECT: Object.freeze({
-            areaRef: Object.freeze(["coordinate", "region"])
-        }),
-        FIND: Object.freeze({
-            targetRef: Object.freeze(["region", "category-zone"])
-        }),
-        READ: Object.freeze({
-            targetRef: Object.freeze(["coordinate", "output"])
-        }),
-        WITHDRAW: Object.freeze({
-            targetRef: Object.freeze(["coordinate", "output"])
-        }),
-        DEPOSIT: Object.freeze({
-            targetRef: Object.freeze([
-                "coordinate",
-                "region",
-                "category-zone",
-                "output"
-            ])
-        })
+        OPEN: "打开容器", DEPOSIT: "存入物品", WITHDRAW: "取出物品"
     });
     const MAX_REPEAT_ITERATIONS = 1_000_000;
     const MAX_ROOT_STEPS = 128;
     const MAX_STEP_DEPTH = 16;
     const MAX_TOTAL_STEPS = 512;
     const DEFAULT_REPEAT_ITERATIONS = 1024;
-    const DEFAULT_COLLECT_TIMEOUT_SECONDS = 120;
     const OUTPUT_REFERENCES = Object.freeze([
         "output:container",
         "output:storage",
@@ -434,7 +394,7 @@
             };
         }
         if (module?.id === "CONTAINER_INTERACTION") {
-            return interactionStep("COLLECT", { areaRef: "detector" });
+            return interactionStep("OPEN", { targetRef: "" });
         }
         return actionStep(String(module?.id || ""), {});
     }
@@ -476,89 +436,14 @@
         };
     }
 
+    const containerTarget = interactionParameter("targetRef", "容器", "coordinate-output-reference", true);
+    const transferParameters = [
+        containerTarget,
+        interactionParameter("itemId", "物品 ID", "text", true),
+        interactionParameter("count", "数量", "integer", true, { min: 1, max: 2147483647, step: 1 })
+    ];
     const INTERACTION_PARAMETER_DEFINITIONS = Object.freeze({
-        COLLECT: Object.freeze([
-            interactionParameter(
-                "areaRef",
-                "收集范围",
-                "area-reference",
-                true,
-                { defaultValue: "detector" }
-            ),
-            interactionParameter("itemFilter", "物品过滤", "text", false),
-            interactionParameter(
-                "timeoutSeconds",
-                "收集超时（秒）",
-                "integer",
-                false,
-                {
-                    min: 0,
-                    max: 86_400,
-                    step: 1,
-                    defaultValue: String(DEFAULT_COLLECT_TIMEOUT_SECONDS)
-                }
-            )
-        ]),
-        FIND: Object.freeze([
-            interactionParameter(
-                "targetRef",
-                "查找范围",
-                "region-category-zone-reference",
-                true
-            ),
-            interactionParameter("containerTypes", "容器类型", "text", false),
-            interactionParameter(
-                "maxVolume",
-                "最大扫描体积",
-                "integer",
-                false,
-                { min: 1, max: 1_048_576, step: 1 }
-            )
-        ]),
-        READ: Object.freeze([
-            interactionParameter(
-                "targetRef",
-                "读取目标",
-                "coordinate-output-reference",
-                true
-            )
-        ]),
-        WITHDRAW: Object.freeze([
-            interactionParameter(
-                "targetRef",
-                "取出目标",
-                "coordinate-output-reference",
-                true
-            ),
-            interactionParameter(
-                "itemSource",
-                "物品来源",
-                "select",
-                false,
-                {
-                    options: ["classified"],
-                    defaultValue: "classified"
-                }
-            )
-        ]),
-        DEPOSIT: Object.freeze([
-            interactionParameter(
-                "targetRef",
-                "存入目标",
-                "deposit-target-reference",
-                true
-            ),
-            interactionParameter(
-                "itemSource",
-                "物品来源",
-                "select",
-                false,
-                {
-                    options: ["collected", "carried", "managed"],
-                    defaultValue: "collected"
-                }
-            )
-        ])
+        OPEN: [containerTarget], DEPOSIT: transferParameters, WITHDRAW: transferParameters
     });
 
     /**
@@ -629,7 +514,7 @@
         if (step?.moduleId === "CONTAINER_INTERACTION") {
             return normalizeInteractionOperation(step?.parameters?.operation);
         }
-        return LEGACY_INTERACTION_OPERATIONS[String(step?.moduleId || "")] || "";
+        return "";
     }
 
     /**
@@ -642,32 +527,12 @@
     }
 
     /**
-     * @param {string} operation
-     * @param {string} key
      * @param {string} value
-     * @param {Array<string>} types
      * @param {Array<string>} errors
-     * @returns {void}
      */
-    function validateInteractionReference(operation, key, value, types, errors) {
-        if (operation === "COLLECT" && key === "areaRef" && value === "detector") {
-            return;
-        }
-        const parsed = parseReference(value);
-        if (!parsed || !types.includes(parsed.type)) {
-            errors.push(`“${key}”必须是${types.join("、")}引用`);
-            return;
-        }
-        if (parsed.type === "output") {
-            if (!isOutputReference(value)) {
-                errors.push(`“${key}”的输出引用无效`);
-            } else if (
-                (operation === "READ" || operation === "WITHDRAW")
-                && value !== "output:container"
-                && value !== "output:marker"
-            ) {
-                errors.push(`操作 ${operation} 仅支持 output:container 或 output:marker`);
-            }
+    function validateInteractionReference(value, errors) {
+        if (referenceType(value) !== "coordinate" && !isOutputReference(value)) {
+            errors.push("请选择单个容器坐标或前面选中的容器");
         }
     }
 
@@ -704,39 +569,17 @@
                 errors.push(`操作 ${operation} 不支持参数“${key}”`);
             }
         }
-        if (
-            operation === "FIND"
-            && referenceType(parameters.targetRef) === "category-zone"
-            && Object.prototype.hasOwnProperty.call(parameters, "containerTypes")
-        ) {
-            errors.push("FIND 的 category-zone 目标不支持参数“containerTypes”");
-        }
-        const references = INTERACTION_REFERENCE_TYPES[operation] || {};
         for (const parameter of definitions) {
-            const present = Object.prototype.hasOwnProperty.call(
-                parameters,
-                parameter.key
-            );
-            const fallback = !present && operation === "COLLECT" && parameter.key === "areaRef"
-                ? "detector"
-                : "";
-            const value = String(parameters[parameter.key] ?? fallback).trim();
+            const value = String(parameters[parameter.key] ?? "").trim();
             if (!value) {
                 if (parameter.required) {
                     errors.push(`必须填写“${parameter.label}”`);
-                } else if (present && parameter.key === "itemSource") {
-                    errors.push(`“${parameter.label}”不能为空`);
                 }
                 continue;
             }
-            if (references[parameter.key]) {
-                validateInteractionReference(
-                    operation,
-                    parameter.key,
-                    value,
-                    references[parameter.key],
-                    errors
-                );
+            if (parameter.key === "targetRef") validateInteractionReference(value, errors);
+            if (parameter.key === "itemId" && !/^[a-z0-9_.-]+:[a-z0-9/._-]+$/.test(value)) {
+                errors.push("物品 ID 无效");
             }
             if (parameter.kind === "integer") {
                 if (!/^[+-]?\d+$/.test(value)) {
@@ -862,8 +705,8 @@
      */
     function collectTask(modules) {
         const steps = [
-            interactionStep("COLLECT", { areaRef: "detector" }),
-            interactionStep("DEPOSIT", {
+            actionStep("COLLECT_DROPPED_ITEMS", { areaRef: "detector" }),
+            actionStep("DEPOSIT_ITEMS_TO_CONTAINERS", {
                 targetRef: "",
                 itemSource: "collected"
             }),
@@ -978,7 +821,7 @@
             "中断收尾",
             "BACKGROUND",
             [
-                interactionStep("DEPOSIT", {
+                actionStep("DEPOSIT_ITEMS_TO_CONTAINERS", {
                     targetRef: "",
                     itemSource: "managed"
                 })

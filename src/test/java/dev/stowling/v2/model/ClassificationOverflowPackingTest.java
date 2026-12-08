@@ -55,9 +55,9 @@ class ClassificationOverflowPackingTest {
     }
 
     @Test
-    void packingKeepsWarehouseFirstAndDoesNotChangeOtherRemainderStages() {
+    void legacyOverflowStepsKeepTheirPackingOptions() {
         var definition = definition(AutoClassifyDefinition.Kind.CLASSIFICATION, true, true);
-        var steps = AutoClassifyTaskFactory.tasks(definition, List.of()).getFirst().steps();
+        var steps = AutoClassifyTaskFactory.classificationOverflowSteps(definition);
         var routes = steps.stream().filter(step -> ClassificationRemainderPolicy.MODULE
                 .equals(step.moduleId()) || ConfigValidator.ROBOT_WAREHOUSE.equals(step.moduleId()))
                 .toList();

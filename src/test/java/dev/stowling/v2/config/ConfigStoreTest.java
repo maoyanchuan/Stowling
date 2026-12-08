@@ -95,8 +95,8 @@ class ConfigStoreTest {
         var gson = new Gson();
         var json = gson.toJsonTree(automaticConfiguration(true)).getAsJsonObject();
         var eating = new TaskDefinition(UUID.randomUUID(), "Meal", TaskPriority.URGENT, false,
-                TaskFlowTemplates.scheduledEating(null, "minecraft:bread", 18, 32, true),
-                null, null, false, false, null, null, new AutoEatOptions(false, null, 32, true));
+                TaskFlowTemplates.scheduledEating(null, "minecraft:bread", 18, 32),
+                null, null, false, false, null, null, new AutoEatOptions(false, null, 32));
         json.getAsJsonArray("tasks").add(gson.toJsonTree(eating));
         Files.writeString(path, json.toString());
         var expected = store.read().config();
@@ -282,10 +282,28 @@ class ConfigStoreTest {
                 assertEquals(total, definition.remainderPolicy().overflowEnabled());
                 assertEquals(pack, definition.remainderPolicy().overflowPackingEnabled());
                 assertTrue(definition.overflowEnabled());
-                var snapshot = dev.stowling.v2.model.TaskCleanupRouting.fromSteps(
-                        reopened.config().tasks().getFirst().steps());
-                assertEquals(total && pack, snapshot.overflowPackingEnabled());
+                assertTrue(AutoClassifyDefinition.isClassificationRound(reopened.config().tasks().getFirst().steps()));
             }
+        }
+    }
+
+    @Test
+    void missingSourceBoxSettingDefaultsOffAndSavePersistsBothValues() throws Exception {
+        var json = new Gson().toJsonTree(overflowPackingConfiguration(true, false)).getAsJsonObject();
+        var owner = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
+        owner.remove("sourceBoxPreprocessingEnabled");
+        var path = directory.resolve("source-boxes.json");
+        for (boolean enabled : List.of(false, true)) {
+            if (enabled) owner.addProperty("sourceBoxPreprocessingEnabled", true);
+            Files.writeString(path, json.toString());
+            var store = new ConfigStore(path);
+            var loaded = store.read();
+            assertEquals(enabled, loaded.config().autoClassifyTasks().getFirst().sourceBoxPreprocessingEnabled());
+            store.save(loaded.revision(), loaded.config());
+            var reopened = new ConfigStore(path).read().config();
+            assertEquals(enabled, reopened.autoClassifyTasks().getFirst().sourceBoxPreprocessingEnabled());
+            assertEquals(Boolean.toString(enabled), reopened.tasks().getFirst().steps().getFirst()
+                    .parameters().get("sourceBoxPreprocessingEnabled"));
         }
     }
 
@@ -447,7 +465,7 @@ class ConfigStoreTest {
             for (String field : retired) assertFalse(normalized.contains(field));
             assertFalse(normalized.contains("CLASSIFY_MULTI_SOURCE_BATCHES"));
             assertFalse(normalized.contains("SUMMARIZE_CLASSIFICATION_BATCHES"));
-            assertTrue(normalized.contains("WITHDRAW_ITEMS"));
+            assertTrue(AutoClassifyDefinition.isClassificationRound(restored.config().tasks().getFirst().steps()));
             store.save(restored.revision(), restored.config());
             for (String field : retired) assertFalse(Files.readString(path).contains(field));
             assertEquals(restored.config(), new ConfigStore(path).read().config());
@@ -465,7 +483,7 @@ class ConfigStoreTest {
         for (boolean independent : List.of(false, true)) {
             var oldPolicy = new StoragePolicy(dev.stowling.v2.model.StorageMode.MIXED,
                     50, false, packing, false, independent ? 9 : 27, null);
-            var binding = new CategoryBindingDefinition(UUID.randomUUID(), area, area,
+            var binding = new CategoryBindingDefinition(UUID.randomUUID(), area, area.shift(1, 0, 0),
                     "DIRECT_BLOCK_ID", List.of(), List.of(), null, oldPolicy,
                     false, "A", independent, local);
             var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Mixed", List.of(binding),
@@ -502,7 +520,7 @@ class ConfigStoreTest {
                 "inside-box", "", false, "", 13);
         var local = new dev.stowling.v2.model.CategoryZoneOptions("selection", "container-item",
                 "box", "inside-box", "", true, "minecraft:stone", 9);
-        var binding = new CategoryBindingDefinition(UUID.randomUUID(), area, area,
+        var binding = new CategoryBindingDefinition(UUID.randomUUID(), area, area.shift(1, 0, 0),
                 "DIRECT_BLOCK_ID", List.of(), List.of(), null,
                 dev.stowling.v2.model.StoragePolicy.DEFAULT, false, "A1", false, local);
         var zone = new CategoryZoneDefinition(UUID.randomUUID(), "分类区", List.of(binding),
@@ -527,7 +545,7 @@ class ConfigStoreTest {
         var area = new AreaBounds(0, 64, 0, 0, 64, 0);
         var options = new CategoryZoneOptions("selection", "marker", "mixed", "inside-box",
                 "", false, "", 27);
-        var binding = new CategoryBindingDefinition(UUID.randomUUID(), area, area,
+        var binding = new CategoryBindingDefinition(UUID.randomUUID(), area, area.shift(1, 0, 0),
                 "DIRECT_BLOCK_ID", List.of(), List.of(), null, StoragePolicy.DEFAULT,
                 false, "A", false, options);
         var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Bulk", List.of(binding),
@@ -552,7 +570,7 @@ class ConfigStoreTest {
     void acceptsBindingNamesInSavedFilesAndLegacyFilesWithoutNames() throws Exception {
         Path path = directory.resolve("binding-name.json");
         var area = new AreaBounds(0, 64, 0, 0, 64, 0);
-        var binding = new CategoryBindingDefinition(UUID.randomUUID(), area, area,
+        var binding = new CategoryBindingDefinition(UUID.randomUUID(), area, area.shift(1, 0, 0),
                 "DIRECT_BLOCK_ID");
         var zone = new CategoryZoneDefinition(UUID.randomUUID(), "分类区1", List.of(binding));
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
@@ -565,7 +583,7 @@ class ConfigStoreTest {
         var store = new ConfigStore(path);
         var initial = store.read();
         assertEquals("", initial.config().categoryZones().getFirst().bindings().getFirst().name());
-        var renamed = new CategoryBindingDefinition(binding.id(), area, area, binding.ruleId(),
+        var renamed = new CategoryBindingDefinition(binding.id(), area, area.shift(1, 0, 0), binding.ruleId(),
                 List.of(), List.of(), null, dev.stowling.v2.model.StoragePolicy.DEFAULT,
                 false, "A1");
         var updated = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,

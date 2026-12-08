@@ -4,7 +4,6 @@ from typing import Any
 import pytest
 
 from test_coordinate_binding_options_editor import editor_page, MOCK_COMMON
-from test_coordinate_binding_options_sample import sample_page
 from test_coordinate_editor import run_model, NODE
 
 
@@ -82,11 +81,10 @@ def test_migrated_stance_round_trips_as_a_group_owned_support_block() -> None:
     assert result["loaded"]["points"][0]["position"] == {"x": 2, "y": 63, "z": 7}
 
 
-@pytest.mark.parametrize("fixture", ["sample_page", "editor_page"])
 def test_keyboard_standing_controls_are_independent_of_business_override(
-    request: pytest.FixtureRequest, fixture: str,
+    editor_page: Any,
 ) -> None:
-    page = request.getfixturevalue(fixture)
+    page = editor_page
     card = page.locator(".category-binding-card").first
     main = page.locator("#category-standing-settings")
     assert card.locator(".category-standing-plan").count() == 0
@@ -108,11 +106,10 @@ def test_keyboard_standing_controls_are_independent_of_business_override(
     assert page.locator("#category-specify-standing").count() == 0
 
 
-@pytest.mark.parametrize("fixture", ["sample_page", "editor_page"])
 def test_new_standing_controls_use_unique_ids_in_the_main_menu(
-    request: pytest.FixtureRequest, fixture: str,
+    editor_page: Any,
 ) -> None:
-    page: Any = request.getfixturevalue(fixture)
+    page = editor_page
     page.locator(".category-standing-plan input[role='switch']").first.check()
     page.locator(".category-standing-add").first.click()
     assert page.evaluate("""() => {
@@ -299,11 +296,10 @@ def test_unselecting_one_region_keeps_the_other_shared_binding(editor_page: Any)
     assert page.locator(".category-standing-point").count() == 1
 
 
-@pytest.mark.parametrize("fixture", ["sample_page", "editor_page"])
 def test_multi_select_keyboard_keeps_menu_open_and_marks_each_selected_region(
-    request: pytest.FixtureRequest, fixture: str,
+    editor_page: Any,
 ) -> None:
-    page = request.getfixturevalue(fixture)
+    page = editor_page
     page.locator("#category-standing-enabled").check()
     page.locator("#add-category-binding").click()
     picker = page.locator('[data-category-select="standingTarget"]')

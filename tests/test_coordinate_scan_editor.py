@@ -4,7 +4,6 @@ import pytest
 
 from test_coordinate_binding_options_editor import editor_page
 from test_coordinate_editor import NODE, run_model
-from test_coordinate_scan_template import mark_cell
 
 
 SCAN_SETUP = """
@@ -354,6 +353,20 @@ def test_palette_attachment_badge_follows_shared_edge(editor_page: Any) -> None:
     page.locator(".classic-undo").click()
     assert badge.is_visible()
     assert page.get_by_role("button", name="方块", exact=True).is_visible()
+
+
+def mark_cell(page: Any, col: float, row: float, end: tuple[float, float] | None = None) -> None:
+    grid = page.locator(".classic-grid")
+    grid.scroll_into_view_if_needed()
+    bounds = grid.bounding_box()
+    assert bounds is not None
+    size = bounds["width"] * 26 / float(grid.get_attribute("width"))
+    x, y = bounds["x"], bounds["y"]
+    page.mouse.move(x + col * size, y + row * size)
+    page.mouse.down()
+    if end:
+        page.mouse.move(x + end[0] * size, y + end[1] * size, steps=3)
+    page.mouse.up()
 
 
 @pytest.mark.parametrize("width", [390, 1440])
@@ -1014,15 +1027,6 @@ def test_scan_marker_refresh_and_station_preservation_main_flow(
     assert "refreshMarkersWithTemplate" not in saved_after_refresh["scan"]
     assert "preserveStationsOnRescan" not in saved_after_refresh["scan"]
 
-    # Top-right coordinate Experimental Mode switch keeps its 42x24 capsule sizing
-    debug_switch = page.locator("#task-debug-mode")
-    assert not debug_switch.is_checked()
-    debug_box = debug_switch.bounding_box()
-    assert debug_box is not None
-    assert round(debug_box["width"]) == 42
-    assert round(debug_box["height"]) == 24
-
-    # Main flow: rescan with Experimental Mode OFF automatically sends previousScan and preserves stations
     board = page.locator("#category-scan-map")
     board.get_by_role("button", name="站位", exact=True).click()
     board.get_by_role("button", name="添加站位").click()
@@ -1038,6 +1042,3 @@ def test_scan_marker_refresh_and_station_preservation_main_flow(
     assert rescan_req["previousScan"]["templates"][0]["standingPlan"]["enabled"] is True
     assert "已保留 1 个绑定组的站位" in page.locator("#category-scan-status").inner_text()
     assert "另有 1 个站位转入未关联站位" in page.locator("#category-scan-status").inner_text()
-
-
-

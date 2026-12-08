@@ -13,7 +13,7 @@ NODE = shutil.which("node")
 @pytest.mark.skipif(NODE is None, reason="Node.js is required")
 def test_storage_policy_round_trip_keeps_tail_switch_and_external_packing_area() -> None:
     policy = {"mode": "MIXED", "loosePercent": 50, "allowPartialBoxes": True,
-              "refillLoose": True, "looseSlots": 19,
+              "refillLoose": True, "refillLooseFullBoxes": False, "looseSlots": 19,
               "partialBoxDestinationRef": "region:7c69978e-13f9-4be2-8ce0-4c0ea3b8d321",
               "packingArea": {"firstX": 1, "firstY": 64, "firstZ": 2,
                               "secondX": 1, "secondY": 64, "secondZ": 3}}

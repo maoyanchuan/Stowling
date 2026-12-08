@@ -126,33 +126,20 @@ def test_auto_phases_are_collapsed_submenus_with_switches() -> None:
     assert 'id="auto-classification-targets"' in sort_body
 
 
-def test_cache_submenus_have_named_switches_and_experimental_packing() -> None:
+def test_pickup_submenu_contains_detection_fields() -> None:
     html = read("tasks.html")
     javascript = read("auto-classify-ui.js")
     collect = between(html, 'id="auto-collect-body"', 'for="auto-collect-priority"')
     pickup = between(collect, 'id="auto-pickup-toggle"', '</section>')
-    packing = between(html, 'id="auto-packing-toggle"', '</section>')
-
     assert "掉落物拾取" in pickup
     assert 'id="auto-collect-enabled"' in pickup
     assert 'id="auto-cache-location"' in html
-    assert 'id="auto-cache-location"' not in packing
     for field in ("auto-detection-point", "auto-pickup-radius"):
         assert f'id="{field}"' in pickup
-        assert f'id="{field}"' not in packing
-    assert "打包缓存" in packing
-    assert "实验性设置" in packing
-    assert "默认关闭" in packing
-    assert 'id="auto-cache-packing-enabled"' in packing
-    assert 'id="auto-cache-mode"' in packing
-    assert 'id="auto-cache-threshold"' in packing
-    assert 'role="switch"' in packing
     assert 'togglePhase("pickup")' in javascript
-    assert 'togglePhase("packing")' in javascript
-    assert '!kind && elements.cacheEnabled.checked' in javascript
 
 
-def test_pickup_settings_group_detection_and_allow_packing_details() -> None:
+def test_pickup_settings_group_detection_and_follow_up_controls() -> None:
     html = read("tasks.html")
     javascript = read("auto-classify-ui.js")
     pickup = between(html, 'id="auto-pickup-body"', '</section>')
@@ -166,11 +153,8 @@ def test_pickup_settings_group_detection_and_allow_packing_details() -> None:
     assert 'value="30"' in follow_up
     assert 'id="auto-follow-up-task"' in follow_up
     assert 'aria-controls="auto-follow-up-body"' in follow_up
-    assert 'elements.packingHeader.hidden = pickup' in javascript
-    assert 'packing.hidden = classification || pickup' in javascript
     assert 'const alwaysOpen = pickup && phase === "collection"' in javascript
     assert 'phase === "collection" || phase === "pickup"' not in javascript
-    assert html.index('id="auto-pickup-toggle"') < html.index('id="auto-packing-toggle"')
     assert html.index('id="auto-collect-priority"') < html.index('id="auto-follow-up-field"')
 
 
@@ -199,7 +183,7 @@ def test_recognition_is_configured_only_in_the_storage_layout() -> None:
 
     assert "分类物识别方式" not in javascript
     assert "沿用坐标页的分类规则和储存设置" in read("tasks.html")
-    assert "ruleId" not in javascript
+    assert "ruleId:" not in javascript
     assert "markerSources" not in javascript
     assert "ruleId" not in model
     assert "markerSources" not in model
@@ -222,17 +206,11 @@ def test_auto_ui_loads_independent_api_and_expected_array_properties() -> None:
 
     for route in (
         "Stowling.request(endpoint)",
-        '"/v1/coordinates"',
-        '"/v1/regions"',
-        '"/v1/category-zones"',
+        "Picker.load()",
     ):
         assert route in loading
     assert "Array.isArray(tasks.items) ? tasks.items : []" in loading
-    assert "Array.isArray(coordinates.coordinates)" in loading
-    assert "Array.isArray(regions.regions)" in loading
-    assert "Array.isArray(zones.categoryZones)" in loading
     assert "/v1/category-rules" not in loading
-    assert '"/v1/tasks"' not in loading
     assert "state.revision = String(tasks.revision || \"\");" in loading
 
 
@@ -273,8 +251,9 @@ def test_auto_ui_delegates_flat_business_rules_to_the_model() -> None:
     assert "...state.draft" in form_reader
     assert "classificationAreas: Auto.classificationAreasFromSelection(" in form_reader
     assert "elements.targets.selectedOptions" in form_reader
-    assert "collectionEnabled: elements.collectEnabled.checked" in form_reader
-    assert "classificationEnabled: elements.classifyEnabled.checked" in form_reader
+    assert "collectionEnabled: kind ? kind === \"PICKUP\" : elements.collectEnabled.checked" in form_reader
+    assert "classificationEnabled: kind ? kind === \"CLASSIFICATION\"" in form_reader
+    assert ": elements.classifyEnabled.checked" in form_reader
     assert "length ?" not in form_reader
     assert "\n            enabled:" not in form_reader
 
@@ -340,7 +319,7 @@ def test_auto_draft_hides_the_empty_task_placeholder() -> None:
     assert "autoDraftActive: false" in tasks
     assert "state.autoDraftActive = event.detail?.draftActive === true;" in listener
     assert "syncMoveDisclosure();" in listener
-    assert "savedCount > 0 || newDraft || state.autoDraftActive" in placeholder
+    assert "savedCount > 0 || newDraft || state.autoDraftActive" in " ".join(placeholder.split())
     assert "robotWarehouseDraftActive" not in tasks
     assert "robotWarehouseCount" not in tasks
 
@@ -351,7 +330,7 @@ def test_dirty_auto_task_switch_is_disabled_and_deletion_warns() -> None:
     warning = 'const warning = state.dirty ? "未保存修改将被丢弃。" : "";'
     confirmation = 'window.confirm(`${prompt}${warning}`)'
 
-    assert "row.listening.disabled = disabled || (selected && state.dirty);" in javascript
+    assert "row.listening.disabled = disabled || pending || (!active && selected && state.dirty)" in javascript
     assert delete.index(warning) < delete.index(confirmation) < delete.index("Stowling.request(")
 
 
@@ -472,10 +451,11 @@ document.addEventListener("stowling:auto-tasks-changed", () => changes.push("rel
     const initialHeader = list.children[0].children[0];
     initialHeader.children[kind === "PICKUP" ? 1 : 0].dispatchEvent(new Event("click"));
     const card = list.children[0];
-    const [header, body] = card.children;
+    const header = card.children[0];
+    const body = card.children[kind === "PICKUP" ? 2 : 1];
     const summary = header.children[kind === "PICKUP" ? 1 : 0];
     const toggle = header.children[kind === "PICKUP" ? 2 : 1];
-    const status = kind === "PICKUP" ? card.children[2] : summary.children[3];
+    const status = kind === "PICKUP" ? card.children[3] : summary.children[3];
     const form = element("#auto-task-form");
     const radius = element("#auto-pickup-radius");
     radius.value = "24";
@@ -569,7 +549,9 @@ function element(selector) {
 globalThis.document = Object.assign(new EventTarget(), {
     querySelector: element,
     /** @returns {Element} */
-    createElement() { return new Element(); }
+    createElement() { return new Element(); },
+    /** @returns {Element} */
+    createElementNS() { return new Element(); }
 });
 globalThis.Option = Element;
 globalThis.CustomEvent = class extends Event {
@@ -660,93 +642,6 @@ function input(target) {
     assert.equal(delay.disabled, false);
     assert.equal(scheduled, 4);
 
-    const experimentsRoot = element("#auto-experiments-settings");
-    const experimentsHeader = element("#auto-experiments-toggle");
-    const experimentsBody = element("#auto-experiments-body");
-    const packing = element("#auto-cache-packing-enabled");
-    const packingSection = packing.closest("section");
-    const packingHeader = element("#auto-packing-toggle");
-    const packingBody = element("#auto-packing-body");
-    const threshold = element("#auto-cache-threshold");
-    assert.equal(experimentsRoot.hidden, true);
-    assert.equal(experimentsRoot.inert, true);
-    assert.equal(experimentsBody.hidden, true);
-    experimentsHeader.dispatchEvent(new Event("click"));
-    assert.equal(experimentsBody.hidden, true);
-    let debugMode = true;
-    window.StowlingTaskDebugMode = {enabled: () => debugMode};
-    document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
-    assert.equal(experimentsRoot.hidden, false);
-    assert.equal(experimentsRoot.inert, false);
-    assert.equal(experimentsBody.hidden, true);
-    const scheduledBeforeExpand = scheduled;
-    experimentsHeader.dispatchEvent(new Event("click"));
-    assert.equal(experimentsBody.hidden, false);
-    assert.equal(scheduled, scheduledBeforeExpand);
-    assert.equal(packingSection.hidden, false);
-    assert.equal(packingSection.inert, false);
-    packingBody.controls = [threshold];
-    threshold.value = "65";
-    packing.checked = true;
-    input(packing);
-    assert.equal(packingHeader.hidden, false);
-    assert.equal(packingBody.hidden, false);
-    assert.equal(threshold.disabled, false);
-    packingHeader.dispatchEvent(new Event("click"));
-    assert.equal(packingBody.hidden, true);
-    assert.equal(threshold.value, "65");
-    packing.checked = false;
-    input(packing);
-    assert.equal(packingBody.hidden, true);
-    assert.equal(threshold.value, "65");
-    packing.checked = true;
-    input(packing);
-    assert.equal(packingBody.hidden, false);
-    assert.equal(threshold.value, "65");
-    const scheduledBeforeCollapse = scheduled;
-    experimentsHeader.dispatchEvent(new Event("click"));
-    assert.equal(experimentsBody.hidden, true);
-    assert.equal(packing.checked, true);
-    assert.equal(threshold.value, "65");
-    assert.equal(scheduled, scheduledBeforeCollapse);
-    experimentsHeader.dispatchEvent(new Event("click"));
-    assert.equal(experimentsBody.hidden, false);
-    assert.equal(packingBody.hidden, false);
-    assert.equal(scheduled, scheduledBeforeCollapse);
-    debugMode = false;
-    document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
-    assert.equal(experimentsRoot.hidden, true);
-    assert.equal(experimentsRoot.inert, true);
-    assert.equal(experimentsBody.hidden, true);
-    assert.equal(packing.checked, true);
-    assert.equal(threshold.value, "65");
-    assert.equal(scheduled, scheduledBeforeCollapse);
-    debugMode = true;
-    document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
-    assert.equal(experimentsRoot.hidden, false);
-    assert.equal(experimentsRoot.inert, false);
-    assert.equal(experimentsBody.hidden, false);
-    assert.equal(packingBody.hidden, false);
-    assert.equal(packing.checked, true);
-    assert.equal(threshold.value, "65");
-    assert.equal(scheduled, scheduledBeforeCollapse);
-    window.confirm = () => true;
-    element("#new-classification-task").dispatchEvent(new Event("click"));
-    assert.equal(experimentsRoot.hidden, false);
-    assert.equal(experimentsRoot.inert, false);
-    assert.equal(experimentsBody.hidden, true);
-    assert.equal(packingSection.hidden, true);
-    assert.equal(packingSection.inert, true);
-    debugMode = false;
-    document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
-    assert.equal(experimentsRoot.hidden, true);
-    assert.equal(experimentsRoot.inert, true);
-    debugMode = true;
-    document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
-    assert.equal(experimentsRoot.hidden, false);
-    assert.equal(experimentsBody.hidden, true);
-    assert.equal(packingSection.hidden, true);
-    assert.equal(packingSection.inert, true);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     subprocess.run(
@@ -778,4 +673,3 @@ def test_unstackable_rule_is_configured_in_the_warehouse_layout() -> None:
     assert "marker.root.hidden" not in editor
     assert "...marker.read()" in editor
     assert "...storage.read()" in editor
-

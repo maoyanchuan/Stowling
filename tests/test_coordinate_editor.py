@@ -1,7 +1,6 @@
 import json
 import shutil
 import subprocess
-from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -44,72 +43,6 @@ def test_directory_restores_order_placements_and_optional_point_values() -> None
         "radius": None, "dimension": "minecraft:the_nether",
     }
     assert result["region"]["secondZ"] == 6
-
-
-def editor_structure(
-    source: str, omitted_ids: frozenset[str] = frozenset(),
-    unwrapped_ids: frozenset[str] = frozenset(),
-) -> list[tuple]:
-    class EditorParser(HTMLParser):
-        def __init__(self) -> None:
-            super().__init__()
-            self.depth = 0
-            self.skipped_depth = 0
-            self.unwrapped_depths: set[int] = set()
-            self.structure: list[tuple] = []
-
-        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-            if self.skipped_depth or dict(attrs).get("id") in omitted_ids:
-                if tag not in {"input", "img", "br", "meta", "link"}:
-                    self.skipped_depth += 1
-                return
-            if not self.depth and dict(attrs).get("class") != "coordinate-shell":
-                return
-            if dict(attrs).get("id") in unwrapped_ids:
-                self.depth += 1
-                self.unwrapped_depths.add(self.depth)
-                return
-            normalized = [(key, " ".join(value.split()) if value is not None else None)
-                          for key, value in attrs]
-            self.structure.append(("start", tag, sorted(normalized)))
-            if tag not in {"input", "img", "br", "meta", "link"}:
-                self.depth += 1
-
-        def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-            if self.depth and not self.skipped_depth:
-                self.structure.append(("single", tag, sorted(attrs)))
-
-        def handle_endtag(self, tag: str) -> None:
-            if self.skipped_depth:
-                self.skipped_depth -= 1
-                return
-            if self.depth:
-                if self.depth in self.unwrapped_depths:
-                    self.unwrapped_depths.remove(self.depth)
-                    self.depth -= 1
-                    return
-                self.structure.append(("end", tag))
-                self.depth -= 1
-
-        def handle_data(self, data: str) -> None:
-            if self.depth and not self.skipped_depth and data.strip():
-                self.structure.append(("text", " ".join(data.split())))
-
-    parser = EditorParser()
-    parser.feed(source)
-    return parser.structure
-
-
-def test_coordinate_editor_uses_the_approved_template_core_structure() -> None:
-    root = WEB.parents[3]
-    template = (root / "docs/ui/settings-standard.html").read_text(encoding="utf-8")
-    page = (WEB / "coordinates.html").read_text(encoding="utf-8")
-    omitted = frozenset({"category-scan-panel", "category-generated-toggle"})
-    unwrapped = frozenset({"category-details", "category-configuration",
-                           "category-configuration-content"})
-    assert editor_structure(page, omitted, unwrapped) == editor_structure(
-        template, omitted, unwrapped,
-    )
 
 
 ZONE_SETUP = """
@@ -290,6 +223,7 @@ def test_binding_name_accepts_focus_and_edits_without_toggling_the_card() -> Non
         let toggles = 0;
         const context = {document, dirty: false, appendBindingRegion() {},
             bindingOptions: new WeakMap(), categoryMenuOpen: null,
+            standingEditor: {valid: () => true, read: () => null},
             updateCategoryOptionState() {},
             createBindingOptions: () => ({root: {}}), reveal() {},
             setCategoryBindingOpen() { toggles++; }};
@@ -329,6 +263,7 @@ def test_binding_name_accepts_focus_and_edits_without_toggling_the_card() -> Non
 @pytest.mark.skipif(NODE is None, reason="Node.js is required")
 def test_renaming_keeps_unshown_category_settings_and_per_binding_policies() -> None:
     result = run_model(ZONE_SETUP + """
+        binding.ruleId = 'DIRECT_BLOCK_ID';
         raw.bindings.push({...binding, ruleId: 'MARKER_CONTAINER_CONTENTS', wholeStorage: true,
             storagePolicy: {...binding.storagePolicy, mode: 'BOX_ONLY', loosePercent: 70}});
         const value = model.resources(directory)[0];
@@ -339,9 +274,12 @@ def test_renaming_keeps_unshown_category_settings_and_per_binding_policies() -> 
     saved = result["saved"]
     assert saved["name"] == "Renamed"
     first, second = saved["bindings"]
-    assert first["ruleId"] == "UNSTACKABLE_ITEMS"
+    assert first["ruleId"] == "DIRECT_BLOCK_ID"
     assert first["standingArea"]["secondZ"] == 2
-    assert first["storagePolicy"] == result["original"]["bindings"][0]["storagePolicy"]
+    assert first["storagePolicy"] == {
+        **result["original"]["bindings"][0]["storagePolicy"],
+        "refillLooseFullBoxes": False,
+    }
     assert first["containerOverrides"][0]["itemIds"] == ["minecraft:diamond_sword"]
     assert first["ignoredMarkerBlockIds"] == ["minecraft:stone"]
     assert second["ruleId"] == "MARKER_CONTAINER_CONTENTS"
@@ -377,6 +315,7 @@ def test_expanded_zone_edits_only_the_original_templates() -> None:
 @pytest.mark.skipif(NODE is None, reason="Node.js is required")
 def test_legacy_support_block_ids_display_on_separate_lines_and_round_trip() -> None:
     result = run_model(ZONE_SETUP + """
+        binding.ruleId = 'DIRECT_BLOCK_ID';
         binding.ignoredMarkerBlockIds = ['minecraft:stone', 'minecraft:dirt',
             'minecraft:polished_deepslate', 'minecraft:oak_planks', 'minecraft:obsidian'];
         const value = model.resources(directory)[0];
@@ -451,6 +390,7 @@ def test_failed_save_retains_form_values_and_restores_busy_controls() -> None:
             addFolder: controls(), footer: {}};
         const statuses = [];
         const context = {nodes, busy: false, coordinates: [], folders: [],
+            closeFolderMenu() {}, applyCoordinatePermissions() {},
             S: {isConnected: () => true, handleError: () => {}},
             setStatus: (...status) => statuses.push(status),
             document: {querySelector: () => ({setAttribute: () => {}})}};

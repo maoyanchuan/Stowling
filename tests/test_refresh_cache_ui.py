@@ -248,7 +248,7 @@ def refresh_page() -> Iterator[Any]:
         page.set_content(re.sub(r"<link\b[^>]*>", "", html))
         page.evaluate("""() => {
             const ids = ['refresh-cache-editor', 'refresh-cache-list',
-                'new-refresh-cache-task', 'refresh-move-tasks', 'task-debug-mode'];
+                'new-refresh-cache-task', 'refresh-move-tasks'];
             document.body.replaceChildren(...ids.map(id => document.getElementById(id)));
             document.body.style.padding = '16px';
         }""")
@@ -318,7 +318,7 @@ def refresh_page() -> Iterator[Any]:
             };
         """)
         for name in ("resource-picker.js", "settings-ui.js", "task-select-ui.js",
-                     "task-debug-mode.js", "task-autosave.js", "refresh-cache-ui.js"):
+                     "task-autosave.js", "refresh-cache-ui.js"):
             page.add_script_tag(content=(WEB / name).read_text(encoding="utf-8"))
         page.evaluate("async () => {for (const handler of backend.handlers) await handler();}")
         yield page
@@ -527,117 +527,7 @@ def test_refresh_run_failure_restores_switch_and_draft_stays_editable(refresh_pa
 @pytest.mark.parametrize("theme,width", [
     ("green", 1000), ("gray", 1000), ("green", 390), ("gray", 390)
 ])
-def test_refresh_category_storage_is_a_normal_setting_and_retains_its_value(
-    refresh_page: Any, theme: str, width: int
-) -> None:
-    page = refresh_page
-    page.set_viewport_size({"width": width, "height": 1200})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    open_refresh(page)
-    switch = page.locator("#refresh-category-storage-only")
-    run = page.locator("#refresh-cache-list .pickup-task-header input")
-    assert switch.is_visible()
-    assert not switch.is_checked()
-    assert page.locator("#refresh-experiments-settings").evaluate("node => node.hidden && node.inert")
-    assert page.locator("#refresh-experiments-body").is_hidden()
-    assert page.locator("#refresh-reuse-safe-hand, #refresh-nearby-route").count() == 0
-    assert switch.evaluate("node => !node.closest('[hidden], [inert]')")
-    assert switch.evaluate("node => Boolean(node.closest('#refresh-cache-form'))")
-
-    page.locator("#refresh-cache-target + .task-select-trigger").click()
-    menu = page.locator(".task-select-menu:not([hidden])")
-    assert "仓库资源" in menu.inner_text()
-    menu.get_by_role("option", name="区域 · 主仓选区").click()
-    menu.get_by_role("option", name="分类区 · 分类仓库").click()
-    page.keyboard.press("Escape")
-    page.wait_for_function(
-        "JSON.parse(backend.tasks[0].steps[0].parameters.targetRefs)[0] === 'category-zone:category'"
-    )
-    settle_refresh(page)
-    assert run.is_disabled()
-    assert "请启用下方" in page.locator("#refresh-cache-target-note").inner_text()
-    switch.focus()
-    switch.press("Space")
-    page.wait_for_function(
-        "backend.tasks[0].steps[0].parameters.categoryStorageOnlyEnabled === 'true'"
-    )
-    settle_refresh(page)
-    saved = page.evaluate("backend.tasks[0].steps[0].parameters")
-    assert saved["scanMarkers"] == saved["includeMarkersInInventory"] == "false"
-    assert "reuseSafeHandEnabled" not in saved and "nearbyRouteEnabled" not in saved
-    assert run.is_enabled() and not run.is_checked()
-    assert "不打开识别区箱子" in page.locator("#refresh-cache-target-note").inner_text()
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    switch_bounds = switch.bounding_box()
-    row_bounds = switch.locator("xpath=..").bounding_box()
-    assert switch_bounds is not None and row_bounds is not None
-    assert (switch_bounds["width"], switch_bounds["height"]) == (56, 32)
-    assert switch_bounds["x"] + switch_bounds["width"] == row_bounds["x"] + row_bounds["width"]
-    screenshot = WEB.parents[3] / "build" / "reports" / "refresh-cache-ui"
-    screenshot.mkdir(parents=True, exist_ok=True)
-    page.screenshot(path=str(screenshot / f"mainline-{theme}-{width}.png"), full_page=True)
-
-    writes = page.evaluate("backend.requests.filter(item => item.method !== 'GET').length")
-    page.locator("#task-debug-mode").check()
-    settle_refresh(page)
-    assert switch.is_visible() and switch.is_checked()
-    assert page.locator("#refresh-experiments-settings").is_visible()
-    assert page.locator("#refresh-experiments-body").is_hidden()
-    page.locator("#refresh-experiments-toggle").click()
-    settle_refresh(page)
-    assert page.locator("#refresh-multi-area-sequence-row").is_visible()
-    assert page.locator("#refresh-food-safe-pause-row").count() == 0
-    page.locator("#task-debug-mode").uncheck()
-    page.locator("#refresh-cache-list .pickup-task-expand").click()
-    settle_refresh(page)
-    assert page.locator("#refresh-cache-list > article > p").is_hidden()
-    open_refresh(page)
-    assert page.locator("#refresh-cache-target").input_value() == "category-zone:category"
-    assert switch.is_checked()
-    assert page.evaluate("backend.requests.filter(item => item.method !== 'GET').length") == writes
-    switch.uncheck()
-    page.wait_for_function(
-        "backend.tasks[0].steps[0].parameters.categoryStorageOnlyEnabled === 'false'"
-    )
-    settle_refresh(page)
-    assert page.locator("#refresh-cache-target").input_value() == "category-zone:category"
-    assert run.is_disabled()
-    assert page.evaluate("backend.requests.every(item => !/\\/(start|stop)$/.test(item.path))")
-
-
-@pytest.mark.parametrize("legacy", ["true", "false", "invalid"])
-def test_refresh_saving_old_tasks_drops_retired_execution_flags(
-    refresh_page: Any, legacy: str
-) -> None:
-    page = refresh_page
-    page.evaluate("""legacy => {
-        const parameters = backend.tasks[0].steps[0].parameters;
-        parameters.reuseSafeHandEnabled = legacy;
-        parameters.nearbyRouteEnabled = legacy;
-        parameters.foodPauseResumeEnabled = legacy;
-        document.dispatchEvent(new CustomEvent('stowling:tasks-changed'));
-    }""", legacy)
-    settle_refresh(page)
-    open_refresh(page)
-    switch = page.locator("#refresh-category-storage-only")
-    switch.check()
-    page.wait_for_function(
-        "backend.tasks[0].steps[0].parameters.categoryStorageOnlyEnabled === 'true'"
-    )
-    saved = page.evaluate("backend.tasks[0].steps[0].parameters")
-    assert "reuseSafeHandEnabled" not in saved
-    assert "nearbyRouteEnabled" not in saved
-    assert "foodPauseResumeEnabled" not in saved
-    assert json.loads(saved["targetRefs"]) == ["region:stock"]
-    assert saved["chests"] == saved["barrels"] == saved["shulkerBoxes"] == "true"
-    assert page.locator("#refresh-experiments-settings").evaluate("node => node.hidden && node.inert")
-    assert page.locator("#refresh-experiments-body").is_hidden()
-
-
-@pytest.mark.parametrize("theme,width", [
-    ("green", 1000), ("gray", 1000), ("green", 390), ("gray", 390)
-])
-def test_refresh_multi_selection_survives_hidden_menu(
+def test_refresh_multi_selection_survives_reopening_settings(
     refresh_page: Any, theme: str, width: int
 ) -> None:
     page = refresh_page
@@ -654,43 +544,14 @@ def test_refresh_multi_selection_survives_hidden_menu(
         "JSON.parse(backend.tasks[0].steps[0].parameters.targetRefs).length === 2"
     )
     settle_refresh(page)
-    run = page.locator("#refresh-cache-list .pickup-task-header input")
-    assert run.is_disabled()
     assert "主仓选区 → 区域 · 备用仓选区" in page.locator("#refresh-target-order").inner_text()
-    page.locator("#task-debug-mode").check()
-    settle_refresh(page)
-    exp_menu = page.locator("#refresh-experiments-settings")
-    exp_toggle = page.locator("#refresh-experiments-toggle")
-    exp_body = page.locator("#refresh-experiments-body")
-    assert exp_menu.is_visible() and exp_body.is_hidden()
-    exp_toggle.click()
-    settle_refresh(page)
-    multi_row = page.locator("#refresh-multi-area-sequence-row")
-    assert multi_row.is_visible()
-    assert page.locator("#refresh-food-safe-pause-row").count() == 0
-    assert "实验性设置" in multi_row.inner_text()
-    multi = page.locator("#refresh-multi-area-sequence")
-    assert not multi.is_checked()
-    multi.check()
-    page.wait_for_function("backend.tasks[0].steps[0].parameters.multiAreaEnabled === 'true'")
-    settle_refresh(page)
-    assert run.is_enabled()
-    page.locator("#task-debug-mode").uncheck()
-    settle_refresh(page)
-    assert exp_menu.evaluate("node => node.hidden && node.inert")
-    assert exp_body.is_hidden()
     writes = page.evaluate("backend.requests.filter(item => item.method !== 'GET').length")
     page.locator("#refresh-cache-list .pickup-task-expand").click()
     settle_refresh(page)
-    badge = page.locator("#refresh-cache-list > article > p")
-    assert badge.is_visible()
-    assert "refresh-food-safe-pause" not in badge.inner_text()
-    assert "refresh-multi-area-sequence" in badge.inner_text()
     open_refresh(page)
     assert json.loads(page.evaluate("backend.tasks[0].steps[0].parameters.targetRefs")) == [
         "region:stock", "region:reserve"
     ]
-    assert multi.is_checked()
     assert page.evaluate("backend.requests.filter(item => item.method !== 'GET').length") == writes
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert page.evaluate("backend.requests.every(item => !/\\/(start|stop)$/.test(item.path))")

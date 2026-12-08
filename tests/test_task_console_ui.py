@@ -60,7 +60,7 @@ def test_monitor_uses_shared_model_and_static_task_names() -> None:
     assert "rail-card-message" not in queue
     assert "selectTask" not in queue
     assert "selectTask" not in javascript
-    assert "retryInterruption(entry.run.runId)" in queue
+    assert "retryInterruption(entry.run)" in queue
     assert "skipInterruption(entry.run.runId)" in queue
     assert "queueStopButton(entry)" in queue
     assert "cancelRun(runId)" in stop_flow
@@ -135,7 +135,7 @@ def test_task_details_use_static_names_and_keep_interruption_recovery() -> None:
     assert "查看任务配置" not in javascript
     assert 'Stowling.element("strong", "", run.taskName)' in runtime
     assert '"选择任务"' not in runtime
-    assert "retryInterruption(run.runId)" in runtime
+    assert "retryInterruption(run)" in runtime
     assert "skipInterruption(run.runId)" in runtime
     assert "cancelRun(run.runId)" in runtime
 

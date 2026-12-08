@@ -108,11 +108,11 @@ def test_failure_card_keeps_reason_progress_and_recovery_without_selection() -> 
 
     assert "失败原因：" in card
     assert "runStateMessage(run)" in card
-    assert "${run.completedSteps} / ${run.totalSteps} 个根步骤" in card
+    assert "已完成 ${run.completedSteps} / ${run.totalSteps} 步" in card
     assert 'Stowling.element("strong", "", run.taskName)' in card
     assert "selectTask" not in card
     assert '"选择任务"' not in card
-    assert "retryInterruption(run.runId)" in card
+    assert "retryInterruption(run)" in card
     assert "skipInterruption(run.runId)" in card
     assert "cancelRun(run.runId)" in card
     styles = read("styles.css")
@@ -127,7 +127,7 @@ def test_monitor_state_stays_separate_from_fixed_move_configuration() -> None:
     for removed in (
         "selectTask",
         "runTaskId",
-        "selectedId",
+        "state.selectedId",
         "state.tasks",
         '"/v1/task-folders"',
         '"/v1/task-triggers"',

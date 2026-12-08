@@ -52,8 +52,18 @@ class Element {
     }
 }
 const events = [];
+globalThis.Event = class {
+    /** @param {string} type */
+    constructor(type) { this.type = type; }
+};
+globalThis.CustomEvent = class {
+    /** @param {string} type @param {object} [options] */
+    constructor(type, options) { this.type = type; this.detail = options?.detail; }
+};
 globalThis.document = {
     listeners: {},
+    activeElement: null,
+    body: {},
     /** @param {string} type @param {Function} callback @returns {void} */
     addEventListener(type, callback) {this.listeners[type] = callback;},
     /** @param {Event} event @returns {void} */
@@ -69,6 +79,8 @@ globalThis.window = {Stowling: {
 }};
 vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
 const settings = window.StowlingSettings;
+const endpoint = "/v1/auto-classify-tasks";
+const rows = new Map();
 let state;
 let requests = [];
 let responseItem;
@@ -87,9 +99,9 @@ const Stowling = {
     handleError() {},
 };
 /** @returns {boolean} */
-function unavailable() {return state.busy || state.loading || !state.ready;}
+function locked() {return state.busy || state.loading || state.saving || state.switching || !state.ready;}
 /** @returns {void} */
-function updateControls() {}
+function updateControls() {renders++;}
 /** @returns {void} */
 function renderList() {renders++;}
 const source = fs.readFileSync(process.argv[2], "utf8");
@@ -247,11 +259,13 @@ def test_task_switch_updates_listening_without_replacing_another_unsaved_draft(
 ) -> None:
     result = run_ui(
         f"""(async () => {{
-            state = {{ready: true, busy: false, revision: 'old',
+            state = {{ready: true, busy: false, loading: false, saving: false, switching: false,
+                revision: 'old', draftRevision: 'old', classificationRuns: [],
                 items: [{{id: 'task-1', enabled: {str(not enabled).lower()}}}],
                 draft: {{id: 'other-task', name: 'Unsaved name'}}, dirty: true}};
+            rows.set('task-1', {{listening: new Element('input')}});
             responseItem = {{id: 'task-1', enabled: {str(enabled).lower()}}};
-            await setListening(state.items[0], {str(enabled).lower()});
+            await setListening('task-1', {str(enabled).lower()});
             return {{state, requests, renders, events}};
         }})()"""
     )
@@ -261,27 +275,30 @@ def test_task_switch_updates_listening_without_replacing_another_unsaved_draft(
     assert result["state"]["items"][0]["enabled"] is enabled
     assert result["state"]["draft"] == {"id": "other-task", "name": "Unsaved name"}
     assert result["state"]["dirty"] is True
-    assert result["state"]["busy"] is False
-    assert result["renders"] == 1
-    assert result["events"] == ["stowling:auto-tasks-changed"]
+    assert result["state"]["switching"] is False
+    assert result["renders"] >= 2
+    assert result["events"] == ["stowling:task-switch-changed"]
 
 
 def test_failed_task_switch_preserves_saved_state_and_reenables_controls() -> None:
     result = run_ui(
         """(async () => {
-            state = {ready: true, busy: false, revision: 'old',
+            state = {ready: true, busy: false, loading: false, saving: false, switching: false,
+                revision: 'old', draftRevision: 'old', classificationRuns: [],
                 items: [{id: 'task-1', enabled: false}], draft: {id: 'task-1', enabled: false}};
+            rows.set('task-1', {listening: new Element('input')});
             failRequest = true;
-            await setListening(state.items[0], true);
-            return {state, renders};
+            await setListening('task-1', true);
+            return {state, renders, events};
         })()"""
     )
 
     assert result["state"]["items"][0]["enabled"] is False
     assert result["state"]["draft"]["enabled"] is False
     assert result["state"]["revision"] == "old"
-    assert result["state"]["busy"] is False
-    assert result["renders"] == 1
+    assert result["state"]["switching"] is False
+    assert result["renders"] >= 2
+    assert result["events"] == ["stowling:monitor-refresh"]
 
 
 def test_delayed_native_toggle_does_not_reopen_a_module_after_user_closes_it() -> None:

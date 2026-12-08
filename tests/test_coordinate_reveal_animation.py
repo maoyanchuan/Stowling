@@ -8,11 +8,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "src/main/resources/stowling-web"
-TEMPLATE = ROOT / "docs/ui/settings-standard.html"
 
 
-@pytest.fixture(params=["template", "editor"])
-def animation_page(request: pytest.FixtureRequest) -> Iterator[Any]:
+@pytest.fixture
+def animation_page() -> Iterator[Any]:
     playwright = pytest.importorskip("playwright.sync_api")
     with playwright.sync_playwright() as runtime:
         try:
@@ -21,43 +20,27 @@ def animation_page(request: pytest.FixtureRequest) -> Iterator[Any]:
             pytest.skip(f"Playwright Chromium is required: {error}")
         page = browser.new_page(viewport={"width": 1552, "height": 1253})
         page.emulate_media(reduced_motion="no-preference")
-        source = TEMPLATE if request.param == "template" else WEB / "coordinates.html"
+        source = WEB / "coordinates.html"
         html = source.read_text(encoding="utf-8")
         page.set_content(re.sub(
             r"<script\b[^>]*>[\s\S]*?</script>|<link\b[^>]*>", "", html,
         ))
-        if request.param == "editor":
-            for name in ("styles.css", "workbench.css", "coordinate-editor.css"):
-                page.add_style_tag(content=(WEB / name).read_text(encoding="utf-8"))
-            script = (WEB / "coordinate-editor.js").read_text(encoding="utf-8")
-        else:
-            script = html
-            shared = ROOT / "docs/ui/shared"
-            for name in ("settings-theme.css", "template-shell.css",
-                         "coordinate-template.css", "settings-controls.css"):
-                page.add_style_tag(content=(shared / name).read_text("utf-8"))
-            page.add_script_tag(content=(shared / "settings-controls.js").read_text("utf-8"))
+        for name in ("styles.css", "workbench.css", "coordinate-editor.css"):
+            page.add_style_tag(content=(WEB / name).read_text(encoding="utf-8"))
+        script = (WEB / "coordinate-editor.js").read_text(encoding="utf-8")
         # Exercise each real reveal helper and stylesheet without authentication or demo state.
         helper = re.search(r'    function reveal\([\s\S]*?(?=\n    /\*\*)', script)
         assert helper is not None
         state = "const reveals = new WeakMap();\n"
-        if request.param == "template":
-            state = "const animateReveal = StowlingSettingsControls.createReveal();\n"
         page.add_script_tag(content=(
             state + helper.group()
             + "\nwindow.revealForTest = reveal;"
         ))
-        page.evaluate("""template => {
+        page.evaluate("""() => {
             const shell = document.querySelector('.coordinate-shell');
             const options = document.querySelector('.category-options');
             shell.replaceChildren(options);
-            if (template) {
-                const panel = document.createElement('section');
-                panel.id = 'template-coordinates-panel';
-                panel.dataset.settingsTemplate = 'coordinates';
-                document.body.replaceChildren(panel);
-                panel.append(shell);
-            } else document.body.replaceChildren(shell);
+            document.body.replaceChildren(shell);
             shell.style.display = 'block';
             shell.style.maxWidth = '700px';
             const recognition = options.querySelector('.category-recognition-panel');
@@ -69,7 +52,7 @@ def animation_page(request: pytest.FixtureRequest) -> Iterator[Any]:
             for (const row of options.querySelectorAll('.category-option-sub')) {
                 window.revealForTest(row, true, false);
             }
-        }""", request.param == "template")
+        }""")
         yield page
         browser.close()
 

@@ -129,6 +129,7 @@ def test_retired_robot_priority_is_removed_without_losing_remainder_destinations
     result = _run("""(() => {
         const model = window.StowlingAutoClassifyTaskModel;
         const draft = model.draftFromTask({kind: "CLASSIFICATION",
+            collectionPriority: "NORMAL",
             cacheLocationRef: "region:cache", classificationAreas: [{categoryZoneRef:
                 "category-zone:zone"}], remainderPolicy: {overflowEnabled: true,
                 overflowDestinationRef: "region:reserve", robotWarehouseFirstEnabled: """
@@ -311,6 +312,14 @@ def test_new_draft_has_contract_defaults_without_a_name() -> None:
         "classificationEnabled": True,
         "overflowEnabled": False,
         "overflowDestinationRef": "",
+        "robotWarehouseMixedBoxes": True,
+        "remainderPolicy": {
+            "unclassifiableEnabled": False,
+            "unclassifiableDestinationRef": None,
+            "overflowEnabled": False,
+            "overflowDestinationRef": None,
+            "overflowPackingEnabled": False,
+        },
         "cleanupDestinationRef": "",
         "facilities": {},
     }
@@ -370,6 +379,14 @@ def test_draft_from_task_reads_only_flat_business_fields() -> None:
         "classificationEnabled": True,
         "overflowEnabled": False,
         "overflowDestinationRef": "",
+        "robotWarehouseMixedBoxes": True,
+        "remainderPolicy": {
+            "unclassifiableEnabled": False,
+            "unclassifiableDestinationRef": None,
+            "overflowEnabled": False,
+            "overflowDestinationRef": None,
+            "overflowPackingEnabled": False,
+        },
         "cleanupDestinationRef": "",
         "facilities": {},
     }
@@ -406,6 +423,7 @@ def test_draft_from_task_rejects_untyped_or_wrongly_typed_references() -> None:
         "id": "auto-2",
         "coordinateId": "",
         "pickupRadius": "8",
+        "detectionIntervalSeconds": "1",
         "cacheLocationRef": "",
         "cachePolicy": {"enabled": False, "mode": "PACK_FIRST", "thresholdPercent": 80},
         "classificationAreas": [{
@@ -417,6 +435,14 @@ def test_draft_from_task_rejects_untyped_or_wrongly_typed_references() -> None:
         "classificationEnabled": False,
         "overflowEnabled": False,
         "overflowDestinationRef": "",
+        "robotWarehouseMixedBoxes": True,
+        "remainderPolicy": {
+            "unclassifiableEnabled": False,
+            "unclassifiableDestinationRef": None,
+            "overflowEnabled": False,
+            "overflowDestinationRef": None,
+            "overflowPackingEnabled": False,
+        },
         "cleanupDestinationRef": "",
         "facilities": {},
     }
@@ -499,6 +525,14 @@ def test_payload_serializes_only_post_fields_and_round_trips() -> None:
         "classificationEnabled": True,
         "overflowEnabled": False,
         "overflowDestinationRef": "",
+        "robotWarehouseMixedBoxes": True,
+        "remainderPolicy": {
+            "unclassifiableEnabled": False,
+            "unclassifiableDestinationRef": None,
+            "overflowEnabled": False,
+            "overflowDestinationRef": None,
+            "overflowPackingEnabled": False,
+        },
         "cleanupPolicy": {"destinationRef": None, "resumeMode": "RESTART"},
         "detection": {
             "coordinateRef": "coordinate:coordinate-1",
@@ -518,6 +552,8 @@ def test_payload_serializes_only_post_fields_and_round_trips() -> None:
         "enabled",
         "overflowEnabled",
         "overflowDestinationRef",
+        "robotWarehouseMixedBoxes",
+        "remainderPolicy",
         "cleanupPolicy",
         "collectionEnabled",
         "classificationEnabled",
@@ -550,6 +586,14 @@ def test_payload_serializes_only_post_fields_and_round_trips() -> None:
         "classificationEnabled": True,
         "overflowEnabled": False,
         "overflowDestinationRef": "",
+        "robotWarehouseMixedBoxes": True,
+        "remainderPolicy": {
+            "unclassifiableEnabled": False,
+            "unclassifiableDestinationRef": None,
+            "overflowEnabled": False,
+            "overflowDestinationRef": None,
+            "overflowPackingEnabled": False,
+        },
         "cleanupDestinationRef": "",
         "facilities": {"destinationRef": None, "resumeMode": "RESTART"},
     }

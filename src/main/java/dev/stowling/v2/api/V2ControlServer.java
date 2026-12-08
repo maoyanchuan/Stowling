@@ -2228,11 +2228,6 @@ public final class V2ControlServer implements AutoCloseable {
                         "/settings-ui.js",
                         read("stowling-web/settings-ui.js", js)
                 ),
-                Map.entry("/storage-experiments.js", read("stowling-web/storage-experiments.js", js)),
-                Map.entry(
-                        "/task-debug-mode.js",
-                        read("stowling-web/task-debug-mode.js", js)
-                ),
                 Map.entry(
                         "/icon.svg",
                         read("assets/stowling/icon.svg", "image/svg+xml")

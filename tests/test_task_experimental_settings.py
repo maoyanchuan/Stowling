@@ -38,32 +38,10 @@ def markup(path: Path) -> SettingsMarkup:
     return parsed
 
 
-def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
+def test_task_page_omits_retired_controls() -> None:
     tasks_html = (WEB / "tasks.html").read_text(encoding="utf-8")
     page = markup(WEB / "tasks.html")
-    assert page.order.index("auto-cleanup-settings") < page.order.index(
-        "auto-experiments-settings"
-    ) < page.order.index("delete-auto-task")
-    assert "hidden" in page.attrs["auto-experiments-settings"]
-    assert "inert" in page.attrs["auto-experiments-settings"]
-    assert page.attrs["auto-experiments-toggle"]["aria-expanded"] == "false"
-    assert "hidden" in page.attrs["auto-experiments-body"]
-    assert "inert" in page.attrs["auto-experiments-body"]
-    assert "auto-experiments-body" in page.parents["auto-packing-settings"]
     assert "auto-classification-on-demand-hand" not in page.attrs
-
-    assert page.order.index("refresh-interval-field") < page.order.index(
-        "refresh-experiments-settings"
-    ) < page.order.index("delete-refresh-task")
-    assert "hidden" in page.attrs["refresh-experiments-settings"]
-    assert "inert" in page.attrs["refresh-experiments-settings"]
-    assert page.attrs["refresh-experiments-toggle"]["aria-expanded"] == "false"
-    assert "hidden" in page.attrs["refresh-experiments-body"]
-    assert "inert" in page.attrs["refresh-experiments-body"]
-    assert "refresh-experiments-body" in page.parents["refresh-multi-area-sequence-row"]
-    assert "task-experiment-row" in (
-        page.attrs["refresh-multi-area-sequence-row"].get("class") or ""
-    ).split()
 
     assert "runtime-experiments" not in page.attrs
     assert "runtime-experiment-badge" not in page.attrs
@@ -97,7 +75,6 @@ def test_bottom_experiment_menus_are_collapsed_and_hidden_by_default() -> None:
     assert page.order.index("material-storage-settings") < page.order.index("delete-material-task")
     assert page.order.index("auto-eat-refill-count") < page.order.index("delete-auto-eat")
     assert "auto-experimental-tag" not in tasks_html
-    assert tasks_html.count("实验性设置") >= 5
 
 
 def test_merged_classification_controls_are_removed() -> None:
@@ -144,49 +121,15 @@ def test_merged_eating_guard_has_no_experimental_controls() -> None:
     assert page.order.index("auto-eat-refill-count") < page.order.index("delete-auto-eat")
 
 
-def test_pickup_packing_stays_in_submenu_and_merged_classification_controls_are_removed() -> None:
+def test_merged_classification_controls_are_absent_from_the_task_form() -> None:
     page = markup(WEB / "tasks.html")
     for removed in ("auto-placement-entities", "auto-classification-baseline", "auto-full-handoff",
                     "auto-partial-demand", "auto-empty-settlement", "auto-same-category-batching"):
         assert removed not in page.attrs
-    for control in ("auto-cache-packing-enabled", "auto-cache-mode", "auto-cache-threshold"):
-        assert page.order.count(control) == 1
-        assert "auto-packing-settings" in page.parents[control]
-        assert "auto-experiments-body" in page.parents[control]
-    for control in ("auto-detection-point", "auto-cache-location",
-                    "robot-warehouse-enabled", "auto-follow-up-enabled",
-                    "auto-overflow-packing-enabled"):
-        assert "auto-experiments-settings" not in page.parents[control]
 
 
-def test_runnable_template_hides_bottom_experiment_submenu_until_top_right_mode_is_enabled() -> None:
-    template_html = (ROOT / "docs/ui/settings-standard.html").read_text(encoding="utf-8")
-    page = markup(ROOT / "docs/ui/settings-standard.html")
-    assert page.order.index("sample-maximum") < page.order.index("sample-experiments")
-    assert "hidden" in page.attrs["sample-experiments"]
-    assert "inert" in page.attrs["sample-experiments"]
-    assert page.attrs["sample-experiments-expand"]["aria-expanded"] == "false"
-    assert page.attrs["sample-experiments-expand"]["aria-controls"] == "sample-experiments-detail"
-    assert "hidden" in page.attrs["sample-experiments-detail"]
-    assert "inert" in page.attrs["sample-experiments-detail"]
-    assert "sample-experiments-detail" in page.parents["sample-experiment-option-row"]
-    assert "sample-experiment-option-row" in page.parents["sample-experiment-option"]
-    assert "template-saved-list" in page.parents["sample-experiments"]
-    assert "disabled" not in page.attrs["sample-experiment-option"]
-    assert "checked" not in page.attrs["sample-experiment-option"]
-    assert "hidden" in page.attrs["sample-experiment-active"]
-    assert "sample-experiments" not in page.parents["sample-enabled"]
-    assert "实验性设置" in template_html
-
-
-def test_coordinate_page_and_template_debug_mode_markup_and_switch_css() -> None:
-    tasks_html = (WEB / "tasks.html").read_text(encoding="utf-8")
-    assert "<span>实验性模式</span>" in tasks_html
-    assert "<span>调试模式</span>" not in tasks_html
-
+def test_coordinate_page_scan_controls_and_input_styles() -> None:
     coord_html = (WEB / "coordinates.html").read_text(encoding="utf-8")
-    assert "<span>实验性模式</span>" in coord_html
-    assert "<span>调试模式</span>" not in coord_html
     assert "classification-per-item-loose-packing" not in coord_html
     assert "scan-skip-empty-marker-groups" not in coord_html
     assert "scan-role-slot-recognition" not in coord_html
@@ -194,11 +137,6 @@ def test_coordinate_page_and_template_debug_mode_markup_and_switch_css() -> None
     assert "scan-preserve-stations-on-rescan" not in coord_html
     assert "实验性设置" not in coord_html
     coord = markup(WEB / "coordinates.html")
-    assert coord.attrs["task-debug-mode"]["role"] == "switch"
-    assert "settings-switch" in (coord.attrs["task-debug-mode"].get("class") or "")
-    assert coord.attrs["task-debug-mode"].get("data-storage-key") == (
-        "stowling.coordinateExperimentalMode"
-    )
     assert "category-scan-panel" in coord.parents["category-scan-marker-refresh-row"]
     for removed in ("category-experiments", "category-experiments-toggle",
                     "category-experiments-panel", "category-experiments-summary",
@@ -215,17 +153,3 @@ def test_coordinate_page_and_template_debug_mode_markup_and_switch_css() -> None
 
     css = (WEB / "coordinate-editor.css").read_text(encoding="utf-8")
     assert ':where(.coordinate-shell) input:not([type="checkbox"])' in css
-
-    template_html = (ROOT / "docs/ui/settings-standard.html").read_text(encoding="utf-8")
-    assert template_html.count("<span>实验性模式</span>") == 2
-    assert "<span>调试模式</span>" not in template_html
-    template = markup(ROOT / "docs/ui/settings-standard.html")
-    assert template.attrs["coordinate-debug-mode"]["role"] == "switch"
-    assert "hidden" in template.attrs["coordinate-experiments"]
-    assert "inert" in template.attrs["coordinate-experiments"]
-    assert template.attrs["coordinate-experiments-toggle"]["aria-expanded"] == "false"
-    assert "hidden" in template.attrs["coordinate-experiments-panel"]
-    assert "inert" in template.attrs["coordinate-experiments-panel"]
-    assert "coordinate-experiments-panel" in template.parents["coordinate-experiment-option-row"]
-    assert "coordinate-experiment-option-row" in template.parents["coordinate-experiment-option"]
-    assert "hidden" in template.attrs["coordinate-experiment-status"]

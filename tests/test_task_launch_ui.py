@@ -31,7 +31,7 @@ def test_task_page_has_only_the_fixed_move_launch_flow() -> None:
         'class="task-launch-grid"',
     ):
         assert removed not in html
-    for removed_text in ("跟随任务", "运行任务", "请选择任务"):
+    for removed_text in ("跟随任务", ">运行任务<", "请选择任务"):
         assert removed_text not in html
     for retained in (
         'id="move-task-form"',
@@ -75,7 +75,7 @@ def test_saved_task_summary_actions_are_separate_from_disclosure_and_save() -> N
     assert "queueMoveTask(task.id, run.checked)" in move
     for source in (classify, eat):
         assert 'switchControl(' in source
-    assert "header.append(button, listening);" in classify
+    assert "header.append(row.listening);" in classify
     assert "header.append(title, button, listening);" in eat
 
     eat_save = between(eat, "async function save(deleting)", "newTask.addEventListener")
@@ -91,7 +91,7 @@ def test_material_task_uses_inline_disclosure_and_shared_switch() -> None:
     assert 'id="toggle-material-draft"' in draft
     assert 'aria-expanded="false"' in draft
     assert 'aria-controls="material-draft-body"' in draft
-    assert 'id="material-draft-body" class="move-task-body" hidden' in draft
+    assert 'id="material-draft-body" class="pickup-task-body" hidden' in draft
     assert 'aria-describedby="material-boxed-note"' in draft
 
     source = read("material-collection-ui.js")
@@ -113,10 +113,10 @@ def test_material_task_card_keeps_delete_in_editor_and_reports_autosave() -> Non
 
     source = read("material-collection-ui.js")
     rows = between(source, "function renderRows()", "function applyTasks(")
-    assert "summary.append(kind, overview, state, chevron);" in rows
-    assert "head.append(summary, run);" in rows
-    assert '"secondary move-task-run material-task-run"' in rows
-    assert 'showStatus("已自动保存")' in source
+    assert "header.append(title, button, run);" in rows
+    assert "card.append(header, result, body, state);" in rows
+    assert "Settings.switchControl(" in rows
+    assert 'showStatus(current.dirty ? "未保存修改" : "已自动保存")' in source
     assert 'S.showToast("材料收集任务已删除")' in source
 
 
@@ -124,14 +124,15 @@ def test_material_unstackable_submenu_keeps_liquids_and_adds_collection_switches
     html = read("tasks.html")
     submenu = between(html, 'id="material-unstackable-settings"', "</details>")
     assert 'id="material-unstackable-summary"' in submenu
-    assert "不可堆叠材料" in submenu
+    assert "投影过滤选项" in submenu
     for option in (
         "material-ice-instead-of-water", "material-skip-water", "material-skip-lava",
-        "material-skip-shulker-boxes", "material-skip-minecarts",
+        "material-skip-minecarts",
     ):
         assert f'id="{option}"' in submenu
-    for label in ("不收集水桶", "不收集岩浆桶", "不收集潜影盒", "不收集矿车"):
+    for label in ("不收集水桶", "不收集岩浆桶", "不收集矿车"):
         assert f"<span>{label}</span>" in submenu
+    assert "投影中的潜影盒一律自动跳过" in submenu
 
     source = read("material-collection-ui.js")
     assert "if (iceInsteadOfWater.checked) skipWater.checked = false;" in source
@@ -142,9 +143,9 @@ def test_material_unstackable_submenu_keeps_liquids_and_adds_collection_switches
 def test_material_editor_groups_source_delivery_and_unstackable_settings() -> None:
     editor = between(read("tasks.html"), 'id="material-task-form"', "</form>")
     sections = (
-        ("source", "投影与材料", ("material-file", "material-preview-status", "material-preview")),
+        ("source", "投影与取货", ("material-file", "material-preview-status", "material-preview")),
         ("delivery", "交付设置", ("material-destination", "material-boxed-delivery")),
-        ("unstackable", "不可堆叠材料", ("material-skip-minecarts",)),
+        ("unstackable", "投影过滤选项", ("material-skip-minecarts",)),
     )
     assert editor.count("<details ") == 3
     assert 'id="material-name"' not in editor

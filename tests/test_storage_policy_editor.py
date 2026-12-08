@@ -136,7 +136,8 @@ def test_animation_cancels_stale_transitions_and_ignores_periodic_refresh() -> N
     script = r"""
 const fs = require('node:fs');
 const vm = require('node:vm');
-globalThis.window = {Stowling:{}, matchMedia:() => ({matches:false})};
+globalThis.window = {Stowling:{}, matchMedia:() => ({matches:false}),
+    getComputedStyle:() => ({opacity:'1'})};
 globalThis.document = {/** @returns {void} */ addEventListener() {}};
 vm.runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));
 const animations = [];

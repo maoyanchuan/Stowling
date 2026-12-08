@@ -24,7 +24,7 @@ let failure = false;
 let connected = true;
 const state = {
     revision: "task-revision", draftRevision: "task-revision", items: [], allTasks: [], ready: true, loading: false,
-    busy: false, dirty: true, expanded: true, active: false,
+    busy: false, saving: false, switching: false, dirty: true, expanded: true, active: false, editVersion: 0,
     resources: {coordinates: [{id: "pickup"}], regions: [{id: "cache"}, {id: "robot"}],
         categoryZones: [{id: "all-items-zone"}], warehouses: [{id: "warehouse"}]},
     draft: {...Auto.newDraft(), id: "all-items", name: "全物品",
@@ -39,6 +39,7 @@ const elements = {
     collectEnabled: {checked: true}, classifyEnabled: {checked: true},
     warehouseEnabled: {checked: true}, warehouse: {value: "warehouse:warehouse"},
     warehouseMixed: {checked: true},
+    overflowPacking: {checked: false},
     cacheEnabled: {checked: false}
 };
 const cleanup = {
@@ -70,6 +71,10 @@ const Autosave = {
         return Stowling.request(path, {method, body: JSON.stringify(body)});
     }
 };
+const autosave = {schedule() {}};
+globalThis.CustomEvent = class {
+    constructor(type, options) { this.type = type; this.detail = options?.detail; }
+};
 globalThis.document = {
     /** @returns {void} */
     dispatchEvent() {}
@@ -83,7 +88,7 @@ function renderList() {}
 /** @param {string} text @param {boolean} [error] @returns {void} */
 function showMessage(text, error = false) {messages.push({text, error});}
 const source = fs.readFileSync(process.argv[1] + "/auto-classify-ui.js", "utf8");
-for (const name of ["unavailable", "readForm", "applySave", "saveTask"]) {
+for (const name of ["unavailable", "locked", "readForm", "applySave", "saveTask"]) {
     const marker = name === "saveTask" ? "async function " + name + "(" : "function " + name + "(";
     const start = source.indexOf(marker);
     const end = source.indexOf("\n    }", start) + 6;

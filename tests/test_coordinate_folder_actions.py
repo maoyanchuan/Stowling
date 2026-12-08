@@ -8,7 +8,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "src/main/resources/stowling-web"
-TEMPLATE = ROOT / "docs/ui/settings-standard.html"
 
 MOCK_COMMON = """
 (() => {
@@ -121,21 +120,6 @@ def formal_page() -> Iterator[Any]:
         browser.close()
 
 
-@pytest.fixture
-def template_page() -> Iterator[Any]:
-    playwright = pytest.importorskip("playwright.sync_api")
-    with playwright.sync_playwright() as runtime:
-        browser = launch_browser(runtime)
-        page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.emulate_media(reduced_motion="reduce")
-        errors: list[str] = []
-        page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(TEMPLATE.as_uri() + "#coordinates")
-        yield page
-        assert errors == []
-        browser.close()
-
-
 def test_formal_coordinate_folder_menu_renames_and_deletes_via_api(formal_page: Any) -> None:
     page = formal_page
     page.locator("#coordinate-name").fill("未保存草稿")
@@ -184,30 +168,3 @@ def test_formal_coordinate_folder_menu_renames_and_deletes_via_api(formal_page: 
             "body": {"revision": "r1"},
         },
     ]
-
-
-def test_template_folder_menu_renames_and_deletes_without_losing_draft(
-    template_page: Any,
-) -> None:
-    page = template_page
-    page.locator("#coordinate-name").fill("模板未保存草稿")
-
-    row = page.locator(".coordinate-folder-row").first
-    row.hover()
-    row.locator(".coordinate-folder-more").click()
-    menu = page.locator("#folder-context-menu")
-    assert menu.is_visible()
-
-    menu.locator('[data-folder-action="rename"]').click()
-    rename_input = page.locator(".coordinate-folder-rename-input")
-    rename_input.fill("常用分组")
-    rename_input.press("Enter")
-    assert page.locator(".coordinate-folder-header strong").first.inner_text() == "常用分组"
-    assert page.locator("#coordinate-name").input_value() == "模板未保存草稿"
-
-    page.locator(".coordinate-folder-row").first.click(button="right")
-    assert menu.is_visible()
-    menu.locator('[data-folder-action="delete"]').click()
-    assert page.locator(".coordinate-folder").count() == 0
-    assert page.locator(".coordinate-root-list .coordinate-item").count() == 5
-    assert page.locator("#coordinate-name").input_value() == "模板未保存草稿"

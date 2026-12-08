@@ -52,6 +52,7 @@ def test_three_target_types_preserve_inputs_and_only_excluded_marker_targets_con
 ) -> None:
     result = run_model(ZONE_SETUP + """
         const value = model.resources(directory)[0];
+        value.categoryOptions.recognitionMode = 'marker';
         value.categoryOptions.ignoreMarkerPositions = true;
         value.categoryOptions.ignoredMarkerPositions = [{x: 1, y: 64, z: 2}];
         value.categoryOptions.multiItemBindingsEnabled = true;
@@ -84,26 +85,6 @@ def test_per_item_packing_is_a_baseline_storage_method_with_threshold_draft(
 
     assert page.locator("#category-experiments").count() == 0
     assert page.locator("#category-experiment-status").count() == 0
-    debug = page.locator("#task-debug-mode")
-    assert not debug.is_checked()
-    for theme in ("green", "gray"):
-        page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-        unchecked_style = debug.evaluate("""node => {
-            const box = node.getBoundingClientRect();
-            const style = getComputedStyle(node);
-            return {width: Math.round(box.width), height: Math.round(box.height),
-                borderTopWidth: style.borderTopWidth, bg: style.backgroundColor,
-                image: style.backgroundImage};
-        }""")
-        assert unchecked_style["width"] == 42
-        assert unchecked_style["height"] == 24
-        assert unchecked_style["borderTopWidth"] == "0px"
-        assert "radial-gradient" in unchecked_style["image"]
-    debug.check()
-    checked_bg = debug.evaluate("node => getComputedStyle(node).backgroundColor")
-    assert checked_bg != unchecked_style["bg"]
-    debug.uncheck()
-
     storage_select = root.locator('[data-category-select="storageMethod"]')
     per_item_option = storage_select.locator('[data-category-value="per-item"]')
     assert not per_item_option.evaluate("node => node.hidden || node.inert")

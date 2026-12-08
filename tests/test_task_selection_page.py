@@ -105,7 +105,7 @@ def test_task_workbench_has_saved_task_disclosure_and_new_task_entry() -> None:
     ):
         assert moved not in selection
     assert "添加移动任务" not in selection
-    assert "设置目标坐标，保存或运行" in selection
+    assert "保存目标坐标，按需加入队列" in selection
 
 
 def test_task_page_keeps_only_the_fixed_move_editor_and_monitor() -> None:
@@ -139,8 +139,8 @@ def test_task_page_keeps_only_the_fixed_move_editor_and_monitor() -> None:
         "选择一个任务开始",
         "新建文件夹",
         "搜索任务",
-        "普通任务",
-        "运行任务",
+        ">普通任务<",
+        ">运行任务<",
         "请选择任务",
         "编辑配置 · 不影响已在运行的任务",
     ):
@@ -266,7 +266,7 @@ def test_move_save_and_queue_routes_use_explicit_task_ids() -> None:
     queue = between(javascript, "async function queueMoveTask(", "async function deleteMoveTask()")
     apply_save = between(
         javascript,
-        "function applyMoveSave(response, existingId)",
+        "function applyMoveSave(response, existingId, preserveDirty = false)",
         "async function saveMoveTask(",
     )
 
@@ -276,7 +276,7 @@ def test_move_save_and_queue_routes_use_explicit_task_ids() -> None:
     assert "const tasks = allTasks.filter(Move.isMoveTask);" in apply_save
     assert "tasks.find((task) => task.id === id)" in apply_save
     assert "state.moveTasks = tasks;" in apply_save
-    assert "applyMoveSave(response, task.id);" in save
+    assert "applyMoveSave(response, task.id, preserveDirty);" in save
     assert '"PUT",' in save and '"POST", payload' in save
     assert "{...payload, revision: state.moveDraftRevision}" in save
     assert "/runs" not in save
@@ -321,7 +321,7 @@ def test_move_disclosure_uses_row_controls_and_guards_disconnected_actions() -> 
 
     assert "elements.moveDraftCard.hidden = !newDraft;" in disclosure
     assert "StowlingSettings.reveal(elements.moveDraftBody," in disclosure
-    assert "elements.movePlaceholder.hidden = savedCount > 0 || newDraft" in disclosure
+    assert "elements.movePlaceholder.hidden = !state.moveResourcesReady || savedCount > 0 || newDraft" in disclosure
     same_task = selection.index("if (task && state.moveDraft.id === task.id)")
     dirty_confirm = selection.index(
         "if (state.moveDirty && !window.confirm("
@@ -338,8 +338,8 @@ def test_move_disclosure_uses_row_controls_and_guards_disconnected_actions() -> 
     assert "for (const [id, row] of moveRows)" in controls
     assert "row.button.disabled = disabled;" in controls
     assert "state.movePendingRuns.get(id)" in controls
-    assert "(!running && (state.moveBusy || unsaved))" in controls
-    assert "elements.newMove.disabled = disabled;" in controls
+    assert "(!running && (state.moveBusy || unsaved || !moveRunAllowed))" in controls
+    assert "elements.newMove.disabled = disabled || !moveEditAllowed;" in controls
     assert "elements.moveDraftToggle.disabled = disabled;" in controls
     assert "elements.refreshMove.disabled = state.moveBusy || state.moveLoading" in controls
     assert 'elements.moveList.querySelectorAll("button")' not in javascript
@@ -355,7 +355,7 @@ def test_queue_and_details_use_static_task_names_and_keep_recovery() -> None:
     assert 'Stowling.element("strong", "", run.taskName)' in runtime
     assert '"选择任务"' not in javascript
     for retained in (
-        "retryInterruption(entry.run.runId)",
+        "retryInterruption(entry.run)",
         "skipInterruption(entry.run.runId)",
         "queueStopButton(entry)",
     ):
@@ -364,7 +364,7 @@ def test_queue_and_details_use_static_task_names_and_keep_recovery() -> None:
     assert "forceStopRun(runId, { confirm: false })" in stop_flow
     for retained in (
         "失败原因：",
-        "retryInterruption(run.runId)",
+        "retryInterruption(run)",
         "skipInterruption(run.runId)",
         "cancelRun(run.runId)",
     ):

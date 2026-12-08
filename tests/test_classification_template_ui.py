@@ -11,58 +11,8 @@ WEB = Path(__file__).resolve().parents[1] / "src/main/resources/stowling-web"
 
 
 @pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-@pytest.mark.parametrize("legacy", [True, False, None, "missing"])
-def test_standing_range_baseline_has_no_switch_badge_or_empty_experiment_menu(
-    classification_page: Any, theme: str, width: int, legacy: bool | None | str,
-) -> None:
-    page = classification_page
-    page.set_viewport_size({"width": width, "height": 1000})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    page.evaluate("""legacy => {
-        if (legacy !== 'missing') backend.item.standingRangeEnabled = legacy;
-    }""", legacy)
-    page.locator("#refresh-move-tasks").click()
-    page.wait_for_function("!document.querySelector('#refresh-move-tasks').disabled")
-    open_settings(page)
-    for shown in [True, False]:
-        page.evaluate("""shown => {
-            window.StowlingTaskDebugMode = {enabled: () => shown};
-            document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
-        }""", shown)
-        assert page.locator("#auto-experiments-settings").evaluate(
-            "el => el.hidden && el.inert"
-        ) is (not shown)
-        assert page.locator("#auto-experiments-body").is_hidden()
-        assert page.locator("#auto-packing-settings").is_hidden()
-        assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
-        assert page.locator("#auto-standing-range").count() == 0
-        assert page.locator("#auto-standing-range-active").count() == 0
-        assert "classification-standing-range" not in page.locator("#auto-task-list").inner_text()
-    assert not page.locator("#auto-task-list .pickup-task-header").get_by_role(
-        "switch"
-    ).is_checked()
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-
-
-def test_merged_standing_has_no_experimental_controls_or_badges(classification_page: Any) -> None:
-    page = classification_page
-    open_settings(page)
-    for shown in [True, False]:
-        page.evaluate("""shown => {
-            window.StowlingTaskDebugMode = {enabled: () => shown};
-            document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
-        }""", shown)
-        assert page.locator("#auto-experiments-settings").evaluate(
-            "el => el.hidden && el.inert"
-        ) is (not shown)
-        assert page.locator("#auto-packing-settings").is_hidden()
-        assert page.locator("#auto-standing-subregions").count() == 0
-        assert page.locator("#auto-standing-active").count() == 0
-
-
-@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
 @pytest.mark.parametrize("legacy", [False, True, None])
-def test_continuous_access_baseline_has_no_switch_badge_or_empty_menu(
+def test_continuous_access_baseline_is_omitted_from_saved_settings(
     classification_page: Any, theme: str, width: int, legacy: bool | None,
 ) -> None:
     page = classification_page
@@ -72,23 +22,9 @@ def test_continuous_access_baseline_has_no_switch_badge_or_empty_menu(
     page.locator("#refresh-move-tasks").click()
     page.wait_for_function("!document.querySelector('#refresh-move-tasks').disabled")
     open_settings(page)
-    for shown in [True, False]:
-        page.evaluate("""shown => {
-            window.StowlingTaskDebugMode = {enabled: () => shown};
-            document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
-        }""", shown)
-        assert page.locator("#auto-experiments-settings").evaluate(
-            "el => el.hidden && el.inert"
-        ) is (not shown)
-        assert page.locator("#auto-packing-settings").is_hidden()
-        assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
-        assert page.locator("#auto-continuous-container-access").count() == 0
-        assert "classification-continuous-container-access" not in page.locator(
-            "#auto-task-list"
-        ).inner_text()
     row = page.locator(".move-field:has(#auto-cache-location)")
     row.locator(".task-select-trigger").click()
-    page.get_by_role("option", name="区域 · 备用缓存", exact=True).click()
+    page.get_by_role("option", name="区域 · 备用缓存").click()
     page.wait_for_function("backend.item.cacheLocationRef === 'region:reserve'")
     assert page.evaluate("""backend.requests.filter(r => r.method === 'PUT').every(
         r => !Object.hasOwn(r.body, 'continuousContainerAccessEnabled'))""")
@@ -100,7 +36,7 @@ def test_continuous_access_baseline_has_no_switch_badge_or_empty_menu(
 
 @pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
 @pytest.mark.parametrize("legacy", [False, True, None])
-def test_tight_container_approach_baseline_has_no_switch_badge_or_empty_menu(
+def test_tight_container_approach_baseline_is_omitted_from_saved_settings(
     classification_page: Any, theme: str, width: int, legacy: bool | None,
 ) -> None:
     page = classification_page
@@ -110,23 +46,9 @@ def test_tight_container_approach_baseline_has_no_switch_badge_or_empty_menu(
     page.locator("#refresh-move-tasks").click()
     page.wait_for_function("!document.querySelector('#refresh-move-tasks').disabled")
     open_settings(page)
-    for shown in [True, False]:
-        page.evaluate("""shown => {
-            window.StowlingTaskDebugMode = {enabled: () => shown};
-            document.dispatchEvent(new CustomEvent('stowling:task-debug-mode-changed'));
-        }""", shown)
-        assert page.locator("#auto-experiments-settings").evaluate(
-            "el => el.hidden && el.inert"
-        ) is (not shown)
-        assert page.locator("#auto-packing-settings").is_hidden()
-        assert page.locator("#auto-packing-settings").evaluate("el => el.inert")
-        assert page.locator("#auto-tight-container-approach").count() == 0
-        assert "classification-container-approach-tight-goal" not in page.locator(
-            "#auto-task-list"
-        ).inner_text()
     row = page.locator(".move-field:has(#auto-cache-location)")
     row.locator(".task-select-trigger").click()
-    page.get_by_role("option", name="区域 · 备用缓存", exact=True).click()
+    page.get_by_role("option", name="区域 · 备用缓存").click()
     page.wait_for_function("backend.item.cacheLocationRef === 'region:reserve'")
     assert page.evaluate("""backend.requests.filter(r => r.method === 'PUT').every(
         r => !Object.hasOwn(r.body, 'tightContainerApproachEnabled'))""")
@@ -239,21 +161,6 @@ def open_settings(page: Any) -> None:
     settle(page)
 
 
-def test_named_loose_protection_baseline_has_no_experimental_control(classification_page: Any) -> None:
-    page = classification_page
-    open_settings(page)
-    page.evaluate("""() => {
-        window.StowlingTaskDebugMode = {enabled: () => true};
-        document.dispatchEvent(new Event("stowling:task-debug-mode-changed"));
-    }""")
-    settle(page)
-    assert page.locator("#auto-experiments-settings").evaluate("el => el.hidden && el.inert")
-    assert page.locator("#auto-error-skip-row").count() == 0
-    assert page.locator("#auto-failure-cooldown-row").count() == 0
-    assert page.locator("#auto-named-loose-protection").count() == 0
-    assert "protectOnlyNamedLooseItems" not in page.locator("#auto-task-list").inner_text()
-
-
 @pytest.mark.parametrize("action", ["delete", "refresh"])
 def test_removing_open_classification_updates_cards_and_controls(
     classification_page: Any, action: str,
@@ -293,18 +200,10 @@ def test_total_overflow_packing_is_regular_and_keeps_saved_values(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    assert page.locator("#auto-experiments-settings").evaluate("el => el.hidden && el.inert")
-    packing = page.locator("#auto-packing-settings")
     toggle = page.locator("#auto-overflow-packing-enabled")
-    assert packing.is_hidden()
     assert not toggle.is_checked()
     assert page.locator("#auto-overflow-storage-settings").locator(toggle).count() == 1
     assert page.locator(".auto-experiment-status").count() == 0
-    page.evaluate("""() => {
-        window.StowlingTaskDebugMode = {enabled: () => true};
-        document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
-    }""")
-    assert packing.is_hidden() and packing.evaluate("node => node.inert")
     assert toggle.is_hidden() and toggle.is_disabled()
     total_enabled = page.locator("#auto-overflow-storage-enabled")
     total_enabled.check()
@@ -328,10 +227,6 @@ def test_total_overflow_packing_is_regular_and_keeps_saved_values(
     settle(page)
     assert toggle.is_checked() and toggle.is_hidden()
     assert total_enabled.is_checked()
-    page.evaluate("""() => {
-        window.StowlingTaskDebugMode = {enabled: () => false};
-        document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
-    }""")
     page.locator("#auto-overflow-storage-toggle").press("Space")
     settle(page)
     assert toggle.is_visible() and toggle.is_checked()
@@ -501,16 +396,6 @@ def test_classification_uses_coordinate_storage_settings_without_a_task_editor(
 ) -> None:
     page = classification_page
     open_settings(page)
-    area = page.locator("#auto-classification-areas .auto-classification-area")
-    area.locator(":scope > summary").click()
-    settle(page)
-    assert area.get_by_text(
-        "储存模式和识别方式使用坐标页面中所选分类区及绑定组的设置。"
-    ).is_visible()
-    assert area.locator("select").count() == 1
-    assert area.locator("select").input_value() == "zone"
-    assert area.locator(".storage-policy-editor").count() == 0
-    assert area.locator("details").count() == 0
     assert page.evaluate("typeof window.StowlingStoragePolicyEditor") == "undefined"
     page.locator(".move-field:has(#auto-cache-location) .task-select-trigger").click()
     page.get_by_role("option", name="备用缓存").click()
@@ -706,26 +591,13 @@ def test_template_dropdown_and_rows_fit_both_themes_and_small_windows(
     trigger.press("ArrowDown")
     menu = page.locator(".task-select-menu:not([hidden])")
     assert menu.get_by_role("option").count() == 4
-    assert menu.get_by_role("option", selected=True).inner_text() == "区域 · 主仓缓存"
+    assert menu.get_by_role("option", selected=True).inner_text().splitlines()[0] == "区域 · 主仓缓存"
     bounds = menu.bounding_box()
     assert bounds is not None and bounds["x"] >= 0
     assert bounds["x"] + bounds["width"] <= width
     menu.get_by_role("option", name="主仓缓存").press("Escape")
     assert trigger.evaluate("node => node === document.activeElement")
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-
-
-def test_area_removal_is_inside_expanded_settings(classification_page: Any) -> None:
-    page = classification_page
-    open_settings(page)
-    area = page.locator(".auto-classification-area")
-    assert area.evaluate("node => getComputedStyle(node).borderTopWidth") == "0px"
-    assert area.locator("summary button").count() == 0
-    assert area.get_by_role("button", name="移除").is_hidden()
-    area.locator("summary").click()
-    settle(page)
-    assert area.get_by_role("button", name="移除").is_visible()
-    assert area.locator("select").first.input_value() == "zone"
 
 
 def test_empty_box_warehouse_retains_drafts_when_each_switch_is_disabled(

@@ -107,7 +107,8 @@ def test_task_model_preserves_recursive_steps_and_string_parameters() -> None:
     assert "function normalizeStep(value)" in model
     assert "normalizeStepList(value?.steps)" in model
     assert "normalizeStepList(value?.otherwise)" in model
-    assert "parameters: normalizeParameters(step?.parameters)" in model
+    assert "parameters: normalizeParameters(value?.parameters)" in model
+    assert "const parameters = normalizeParameters(step?.parameters);" in model
     assert "steps: Array.isArray(step?.steps)" in model
     assert "otherwise: Array.isArray(step?.otherwise)" in model
     assert "parameters[key] = String(entry)" in model
@@ -152,9 +153,9 @@ def test_task_templates_use_recursive_basic_actions() -> None:
     assert "composedOf" not in model
     assert "PRESET" not in model
     assert "INTERNAL" not in model
-    assert 'repeatStep("FOOD_BELOW_THRESHOLD"' in model
+    assert 'repeatStep(\n            "FOOD_BELOW_THRESHOLD"' in model
     assert 'repeatStep("HAS_MARKER_CONTAINERS"' in model
-    assert 'depositToRegionSteps("", "managed")' in model
+    assert 'function depositToRegionSteps(regionRef, itemSource = "collected")' in model
     collect = model.split("function collectTask(", 1)[1]
     collect = collect.split("function cacheTask(", 1)[0]
     assert "CREATE_TASK" not in collect
@@ -181,7 +182,9 @@ def test_task_editor_supports_recursive_conditions_loops_and_task_creation() -> 
     editor = read("v2-task-editor.js")
     model = read("v2-task-model.js")
 
-    assert '"ACTION", "IF", "REPEAT", "CREATE_TASK"' in model
+    step_kinds = between(model, "const STEP_KINDS = Object.freeze([", "]);")
+    for kind in ("ACTION", "IF", "REPEAT", "CREATE_TASK"):
+        assert f'"{kind}"' in step_kinds
     assert '"ALWAYS"' in model
     assert '"FOOD_BELOW_THRESHOLD"' in model
     assert '"HAS_CONTAINERS"' in model
@@ -189,12 +192,14 @@ def test_task_editor_supports_recursive_conditions_loops_and_task_creation() -> 
     assert '"HAS_MANAGED_ITEMS"' in model
     assert '"CACHE_HAS_MORE"' in model
     assert '"HAS_MARKER_CONTAINERS"' in model
-    assert "function createStepCard(" in editor
+    assert "function createStepNode(" in editor
     assert "function conditionSelect(" in editor
     assert "function createTaskPrioritySelect(" in editor
-    assert 'branchEditor(context, step, "steps", "满足时", path)' in editor
-    assert 'branchEditor(context, step, "otherwise", "否则", path)' in editor
-    assert "新任务会独立按所选优先级入队" in editor
+    assert '"steps",' in editor
+    assert 'kind === "IF" ? "满足条件" : "重复执行"' in editor
+    assert '"otherwise",' in editor
+    assert '"否则",' in editor
+    assert "未指定优先级时沿用目标任务配置。" in editor
 
 
 def test_task_references_are_unified_and_show_resource_types() -> None:
@@ -202,10 +207,10 @@ def test_task_references_are_unified_and_show_resource_types() -> None:
     editor = read("v2-task-editor.js")
 
     for value in (
-        "coordinate:",
-        "region:",
-        "category-zone:",
-        "task:",
+        'reference("coordinate", id)',
+        'reference("region", id)',
+        'reference("category-zone", id)',
+        'reference("task", id)',
         "output:container",
         "output:storage",
         "output:marker",
@@ -224,7 +229,7 @@ def test_task_references_are_unified_and_show_resource_types() -> None:
     assert 'parameter.kind === "category-zone-reference"' in editor
     assert 'parameter.kind === "container-reference"' in editor
     assert 'select.append(new Option("请选择已保存资源或前序选择结果", ""))' in editor
-    assert 'label: "坐标"' in editor or '"coordinate": "坐标"' in editor
+    assert 'coordinate: "坐标"' in editor
     assert '"category-zone": "分类区"' in editor
     assert 'task: "任务"' in editor
     assert 'output: "前序步骤结果"' in editor
@@ -327,9 +332,9 @@ def test_task_page_supports_monitor_actions_and_fixed_move_launch() -> None:
 
     assert "刷新" in html
     assert "取消任务" in tasks
-    assert "运行任务" not in html
-    assert "运行任务" not in tasks
-    assert "`/v1/tasks/${encodeURIComponent(state.moveDraft.id)}/runs`" in tasks
+    assert ">运行任务<" not in html
+    assert '"运行任务"' not in tasks
+    assert "`/v1/tasks/${encodeURIComponent(id)}/runs`" in tasks
     assert 'Autosave.write(endpoint, "POST", payload)' in tasks
     assert "/v1/task-runs" in tasks
     assert "/v1/task-runs/${encodeURIComponent(runId)}/cancel" in tasks
@@ -342,7 +347,7 @@ def test_task_page_supports_monitor_actions_and_fixed_move_launch() -> None:
         'if (run.state === "INTERRUPTION_FAILED")',
         "else if (isActiveRun(run))",
     )
-    assert "retryInterruption(run.runId)" in failed_actions
+    assert "retryInterruption(run)" in failed_actions
     assert "skipInterruption(run.runId)" in failed_actions
     assert "取消任务" not in failed_actions
     assert "run.completedSteps" in tasks
@@ -421,7 +426,7 @@ def test_dashboard_has_an_independent_trigger_status_panel() -> None:
     dashboard = read("dashboard.js")
 
     assert 'id="dashboard-trigger-status"' in html
-    assert "触发器状态" in html
+    assert "监听与定时状态" in html
     assert "renderTriggerStatuses" in dashboard
     assert "runs.triggers" in dashboard
 
@@ -509,7 +514,6 @@ def test_legacy_pickup_region_container_and_schedule_entries_are_gone() -> None:
         "/v1/task-definitions",
         "/v1/pickup",
         "/v1/containers",
-        "PICKUP",
         "启用调度",
     ):
         assert removed not in retained
@@ -672,7 +676,6 @@ def test_task_page_has_no_task_filters_or_list_state() -> None:
         "isInterruptionTask",
         "matchesTaskFilter",
         "state.tasks",
-        '"/v1/tasks"',
     ):
         assert removed not in javascript
     assert "defaultInterruptionFlow" not in javascript

@@ -342,14 +342,9 @@ def test_template_layout_and_dropdown_fit_both_themes(
 def test_merged_world_use_guard_has_no_editor_or_payload_switch(eat_page: Any) -> None:
     page = eat_page
     open_settings(page)
-    for debug in (False, True):
-        page.evaluate("""debug => {
-            window.StowlingTaskDebugMode = {enabled: () => debug};
-            document.dispatchEvent(new Event('stowling:task-debug-mode-changed'));
-        }""", debug)
-        assert page.locator("#auto-eat-experiments").count() == 0
-        assert page.locator("#auto-eat-world-use-guard").count() == 0
-        assert page.locator("#auto-eat-experiment-active").count() == 0
+    assert page.locator("#auto-eat-experiments").count() == 0
+    assert page.locator("#auto-eat-world-use-guard").count() == 0
+    assert page.locator("#auto-eat-experiment-active").count() == 0
     page.locator("#auto-eat-threshold").fill("15")
     page.wait_for_function("backend.tasks[0].settings.foodLevelThreshold === 15")
     writes = page.evaluate("backend.requests.filter(item => item.method === 'PUT')")

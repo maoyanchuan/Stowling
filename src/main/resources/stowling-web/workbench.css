@@ -1,3 +1,32 @@
+@view-transition {
+    navigation: auto;
+}
+
+::view-transition-old(console-sidebar),
+::view-transition-new(console-sidebar),
+::view-transition-old(console-topbar),
+::view-transition-new(console-topbar) {
+    animation: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation-duration: 120ms;
+    animation-timing-function: ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+        animation: none;
+    }
+}
+
+:root[data-shell-connected="true"] .status-dot.offline {
+    background: #3a9b65;
+    box-shadow: 0 0 0 4px rgba(58, 155, 101, 0.16);
+}
+
 /* Shared task-card presentation. Loaded after the legacy component styles. */
 .rail-scan-export {
     padding: 6px 10px;
@@ -331,6 +360,7 @@ body[data-page] :is(.panel, .editor-card, .coordinate-create-form, .connection-p
     overflow: auto;
     background: var(--sidebar-ground);
     border-right: 1px solid var(--sidebar-border, var(--line));
+    view-transition-name: console-sidebar;
 }
 
 .sidebar-brand {
@@ -446,6 +476,7 @@ body[data-page] .console-workspace > .topbar {
     display: block;
     overflow-y: auto;
     scrollbar-gutter: stable;
+    view-transition-name: console-topbar;
 }
 
 .topbar-inner {

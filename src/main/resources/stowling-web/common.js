@@ -3,6 +3,7 @@
 
     const THEME_KEY = "stowling.theme";
     const SIDEBAR_KEY = "stowling.sidebar";
+    const SHELL_STATE_KEY = "stowling.shell-state";
     const NAV_ITEMS = Object.freeze([
         { page: "dashboard", href: "/index.html", label: "状态概览" },
         { page: "coordinates", href: "/coordinates.html", label: "坐标" },
@@ -27,10 +28,41 @@
     const itemIcons = new Map();
 
     let connected = false;
+    let optimisticConnected = false;
     let connectBusy = false;
     let connectionFailed = false;
     let configurationUnavailable = false;
     let authState = { enabled: false, user: null };
+
+    /** @returns {{ auth?: { enabled: boolean, user: object | null }, connected?: boolean } | null} */
+    function readShellSnapshot() {
+        try {
+            const raw = window.sessionStorage?.getItem(SHELL_STATE_KEY);
+            if (!raw) {
+                return null;
+            }
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed === "object" ? parsed : null;
+        } catch {
+            return null;
+        }
+    }
+
+    /** @param {{ auth: { enabled: boolean, user: object | null }, connected: boolean } | null} snapshot @returns {void} */
+    function writeShellSnapshot(snapshot) {
+        try {
+            if (!window.sessionStorage) {
+                return;
+            }
+            if (!snapshot) {
+                window.sessionStorage.removeItem(SHELL_STATE_KEY);
+                return;
+            }
+            window.sessionStorage.setItem(SHELL_STATE_KEY, JSON.stringify(snapshot));
+        } catch {
+            // Keep navigation working when session storage is unavailable.
+        }
+    }
 
     class ApiError extends Error {
         /**
@@ -102,6 +134,7 @@
                 const fallback = String(payload?.error?.message || statusMessage(response.status));
                 if (response.status === 401 && code === "auth_required"
                         && window.location?.pathname !== "/login.html") {
+                    writeShellSnapshot(null);
                     window.location.replace("/login.html");
                 }
                 throw new ApiError(
@@ -308,16 +341,20 @@
 
     /**
      * @param {string} text
+     * @param {boolean} [online]
      * @returns {void}
      */
-    function setConnectionState(text) {
+    function setConnectionState(text, online = connected) {
         const label = document.querySelector("#connection-label");
         const dot = document.querySelector("#connection-dot");
         if (label) {
             label.textContent = text;
         }
-        dot?.classList.toggle("online", connected);
-        dot?.classList.toggle("offline", !connected);
+        dot?.classList.toggle("online", online);
+        dot?.classList.toggle("offline", !online);
+        if (!online && document.documentElement?.dataset) {
+            delete document.documentElement.dataset.shellConnected;
+        }
     }
 
     /**
@@ -431,6 +468,7 @@
         logout.type = "button";
         logout.addEventListener("click", async () => {
             logout.disabled = true;
+            writeShellSnapshot(null);
             try {
                 await request("/v1/auth/logout", { method: "POST" });
             } catch {
@@ -475,6 +513,7 @@
         const logout = element("button", "secondary", "切换账号");
         logout.type = "button";
         logout.addEventListener("click", async () => {
+            writeShellSnapshot(null);
             try {
                 await request("/v1/auth/logout", { method: "POST" });
             } catch {
@@ -592,7 +631,9 @@
             return;
         }
         connectBusy = true;
-        setConnectionState("正在连接…");
+        if (!optimisticConnected) {
+            setConnectionState("正在连接…");
+        }
         if (connectionFailed) {
             showConnectionLoading("正在连接 Stowling…");
         }
@@ -601,11 +642,9 @@
             const nextAuth = status?.auth?.enabled === true
                 ? { enabled: true, user: status.auth.user || null }
                 : { enabled: false, user: null };
-            const authChanged = nextAuth.enabled !== authState.enabled
-                || nextAuth.user?.id !== authState.user?.id
-                || nextAuth.user?.admin !== authState.user?.admin;
+            const authChanged = JSON.stringify(nextAuth) !== JSON.stringify(authState);
             authState = nextAuth;
-            if (authState.enabled || authChanged) {
+            if (authChanged || (authState.enabled && !document.querySelector("#auth-user-controls"))) {
                 mountNavigation();
                 mountAuthControls();
             }
@@ -617,13 +656,17 @@
                     return;
                 }
                 connected = true;
+                optimisticConnected = false;
                 connectionFailed = false;
+                writeShellSnapshot({ auth: authState, connected: true });
                 setConnectionState("已连接");
                 showAccessDenied();
                 return;
             }
             connected = true;
+            optimisticConnected = false;
             connectionFailed = false;
+            writeShellSnapshot({ auth: authState, connected: true });
             renderConfigurationStatus(status);
             setConnectionState("已连接");
             document.querySelector("#workspace")?.setAttribute("aria-hidden", "false");
@@ -635,7 +678,9 @@
             }
         } catch (error) {
             connected = false;
+            optimisticConnected = false;
             connectionFailed = true;
+            writeShellSnapshot(null);
             setConnectionState("未连接");
             document.querySelector("#workspace")?.setAttribute("aria-hidden", "true");
             renderConfigurationStatus(null);
@@ -824,11 +869,25 @@
      * @returns {void}
      */
     function mountPage(page) {
+        const snapshot = readShellSnapshot();
+        if (snapshot?.auth && typeof snapshot.auth.enabled === "boolean") {
+            authState = {
+                enabled: snapshot.auth.enabled,
+                user: snapshot.auth.user || null
+            };
+        }
+        optimisticConnected = snapshot?.connected === true;
         mountSkipLink();
         document.body.dataset.page = page;
         mountSidebar();
         mountTheme();
         mountNavigation();
+        if (authState.enabled && authState.user) {
+            mountAuthControls();
+        }
+        if (optimisticConnected) {
+            setConnectionState("已连接", true);
+        }
         window.addEventListener("hashchange", mountNavigation);
         void connectConsole();
     }

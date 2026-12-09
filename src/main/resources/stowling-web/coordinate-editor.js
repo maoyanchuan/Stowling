@@ -2045,6 +2045,10 @@
     function renderLibrary() {
         closeFolderMenu(false);
         nodes.list.replaceChildren();
+        if (!directory && !coordinates.length && !folders.length) {
+            nodes.footer.textContent = "";
+            return;
+        }
         folders.forEach(renderFolder);
         const root = document.createElement("div");
         root.className = "coordinate-root-list";
@@ -2066,7 +2070,7 @@
         renderLibrary();
         const coordinate = selectedCoordinate();
         const hasCoordinate = Boolean(coordinate);
-        nodes.empty.hidden = hasCoordinate;
+        nodes.empty.hidden = !directory || hasCoordinate;
         nodes.content.hidden = !hasCoordinate;
         if (!coordinate) {
             document.dispatchEvent(new CustomEvent("stowling:scan-invalidate"));

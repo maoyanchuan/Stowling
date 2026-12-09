@@ -32,6 +32,10 @@ def test_pages_render_workspace_and_navigation_immediately_while_keeping_tab_ani
 
     workbench = (WEB / "workbench.css").read_text(encoding="utf-8")
     assert "@keyframes workspace-tab-arrive" not in workbench
+    assert "@view-transition {" in workbench
+    assert "navigation: auto;" in workbench
+    assert "view-transition-name: console-sidebar;" in workbench
+    assert "view-transition-name: console-topbar;" in workbench
     assert ":is(.task-card-header, .pickup-task-header)" in workbench
     assert 'input.settings-switch[aria-busy="true"]' in workbench
     assert ".console-scroll {\n    flex: 1;\n    min-height: 0;\n    display: flex;\n    flex-direction: column;\n    overflow: auto;\n    scrollbar-gutter: stable;\n}" in workbench
@@ -696,3 +700,172 @@ globalThis.window = {
         ],
         check=True,
     )
+
+
+def test_common_restores_shell_snapshot_before_status_returns() -> None:
+    if NODE is None:
+        pytest.skip("Node.js is required")
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const commonSource = fs.readFileSync(process.argv[1], "utf8");
+
+function makeNode(tag, id = "") {
+    const classes = new Set();
+    const node = {
+        tagName: tag.toUpperCase(),
+        id,
+        className: "",
+        textContent: "",
+        href: "",
+        type: "",
+        disabled: false,
+        dataset: {},
+        attributes: {},
+        listeners: {},
+        children: [],
+        parent: null,
+        replaceCalls: 0,
+        classList: {
+            add(name) { classes.add(name); },
+            remove(name) { classes.delete(name); },
+            contains(name) { return classes.has(name); },
+            toggle(name, force) {
+                if (force) classes.add(name);
+                else classes.delete(name);
+            },
+        },
+        setAttribute(name, value) { this.attributes[name] = String(value); },
+        removeAttribute(name) { delete this.attributes[name]; },
+        addEventListener(type, handler) { this.listeners[type] = handler; },
+        append(...items) {
+            for (const item of items) {
+                if (item && typeof item === "object") item.parent = node;
+                this.children.push(item);
+            }
+        },
+        prepend(...items) {
+            for (const item of items) {
+                if (item && typeof item === "object") item.parent = node;
+            }
+            this.children.unshift(...items);
+        },
+        before(...items) {
+            if (!this.parent) return;
+            const idx = this.parent.children.indexOf(this);
+            for (const item of items) {
+                if (item && typeof item === "object") item.parent = this.parent;
+            }
+            this.parent.children.splice(idx, 0, ...items);
+        },
+        remove() {
+            if (!this.parent) return;
+            const idx = this.parent.children.indexOf(this);
+            if (idx >= 0) this.parent.children.splice(idx, 1);
+            this.parent = null;
+        },
+        replaceChildren(...items) {
+            this.replaceCalls += 1;
+            this.children = [];
+            this.append(...items);
+        },
+        querySelector(selector) {
+            for (const child of this.children) {
+                if (!child || typeof child !== "object") continue;
+                if (selector.startsWith("#") && child.id === selector.slice(1)) return child;
+                if (selector.startsWith(".") && child.className.split(/\s+/).includes(selector.slice(1))) return child;
+                const found = child.querySelector?.(selector);
+                if (found) return found;
+            }
+            return null;
+        },
+    };
+    return node;
+}
+
+(async () => {
+    const storage = new Map([[
+        "stowling.shell-state",
+        JSON.stringify({
+            auth: {enabled: true, user: {id: "u1", username: "admin", admin: true, permissions: {}}},
+            connected: true,
+        }),
+    ]]);
+    const topbar = makeNode("div", "topbar-inner");
+    const connection = makeNode("div", "connection-box");
+    connection.className = "connection-state";
+    const dot = makeNode("span", "connection-dot");
+    dot.className = "status-dot offline";
+    dot.classList.add("offline");
+    const label = makeNode("span", "connection-label");
+    label.textContent = "未连接";
+    connection.append(dot, label);
+    topbar.append(connection);
+
+    const nav = makeNode("nav", "app-nav");
+    for (const page of ["dashboard", "coordinates", "tasks", "backpack", "storage"]) {
+        const link = makeNode("a");
+        link.dataset.page = page;
+        nav.append(link);
+    }
+    const shell = makeNode("div", "connection-shell");
+    shell.classList.add("connected");
+    const workspace = makeNode("div", "workspace");
+    workspace.setAttribute("aria-hidden", "false");
+    const root = makeNode("div", "root");
+    root.append(topbar, nav, shell, workspace);
+
+    let resolveStatus;
+    const document = {
+        documentElement: {dataset: {theme: "green", shellConnected: "true"}},
+        body: {dataset: {page: "coordinates"}, prepend() {}},
+        createElement: (tag) => makeNode(tag),
+        createElementNS: (_ns, tag) => makeNode(tag),
+        querySelector: (selector) => root.querySelector(selector),
+    };
+    const window = {
+        addEventListener() {},
+        setTimeout() { return 1; },
+        clearTimeout() {},
+        sessionStorage: {
+            getItem: (key) => storage.has(key) ? storage.get(key) : null,
+            setItem: (key, value) => storage.set(key, value),
+            removeItem: (key) => storage.delete(key),
+        },
+    };
+    const fetch = async () => await new Promise((resolve) => { resolveStatus = resolve; });
+    const context = vm.createContext({
+        window, document, fetch, Headers, AbortController, Event, Promise, Map, Set, Object, String, Error, JSON,
+    });
+    vm.runInContext(commonSource, context);
+    window.Stowling.mountPage("coordinates");
+
+    // Immediately hydrated from snapshot before /v1/status resolves: 6 links, auth controls, online badge.
+    assert.equal(nav.children.length, 6);
+    assert.equal(nav.children[5].dataset.page, "accounts");
+    assert.ok(root.querySelector("#auth-user-controls"));
+    assert.equal(label.textContent, "已连接");
+    assert.equal(dot.classList.contains("online"), true);
+    assert.equal(dot.classList.contains("offline"), false);
+    const replaceBeforeResolve = nav.replaceCalls;
+
+    resolveStatus({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+            state: "IDLE",
+            auth: {enabled: true, user: {id: "u1", username: "admin", admin: true, permissions: {}}},
+        }),
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // When /v1/status confirms the same user, nav is not rebuilt a second time.
+    assert.equal(nav.replaceCalls, replaceBeforeResolve);
+    assert.equal(label.textContent, "已连接");
+})().catch((error) => {
+    console.error(error);
+    process.exit(1);
+});
+"""
+    subprocess.run([str(NODE), "-e", script, str(WEB / "common.js")], check=True)

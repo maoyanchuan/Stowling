@@ -1115,7 +1115,7 @@
         const entries = Monitor.queueEntries(
             state.runs, state.queue, state.triggerStatuses
         );
-        if (entries.length === 0) {
+        if (entries.length === 0 && state.lastRunResponseId > 0) {
             elements.queueList.append(Stowling.emptyState("暂无排队或监听任务"));
         }
         for (const entry of entries) {
@@ -1363,7 +1363,9 @@
         elements.clearLogs.hidden = !admin;
         elements.clearLogs.disabled = !admin || state.clearingLogs || entries.length === 0;
         if (entries.length === 0) {
-            elements.logList.append(Stowling.emptyState("暂无任务进度或扫描日志"));
+            if (state.lastRunResponseId > 0) {
+                elements.logList.append(Stowling.emptyState("暂无任务进度或扫描日志"));
+            }
             elements.logList.scrollTop = 0;
             return;
         }

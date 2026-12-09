@@ -3,13 +3,16 @@
 
     const Stowling = window.Stowling;
     const elements = {
-        refresh: document.querySelector("#refresh-button"),
         overview: document.querySelector(".dashboard-overview"),
         summary: document.querySelector("#dashboard-summary"),
         state: document.querySelector("#status-state"),
-        observed: document.querySelector("#status-observed"),
-        coordinateCount: document.querySelector("#coordinate-count"),
-        taskCount: document.querySelector("#task-count"),
+        activeTaskName: document.querySelector("#active-task-name"),
+        activeTaskState: document.querySelector("#active-task-state"),
+        activeTaskDetail: document.querySelector("#active-task-detail"),
+        queueCount: document.querySelector("#queue-count"),
+        queueDetail: document.querySelector("#queue-detail"),
+        overviewAnomalyCount: document.querySelector("#overview-anomaly-count"),
+        overviewAnomalyDetail: document.querySelector("#overview-anomaly-detail"),
         triggerStatus: document.querySelector("#dashboard-trigger-status"),
         triggerCount: document.querySelector("#trigger-count"),
         anomalies: document.querySelector("#dashboard-anomalies"),
@@ -21,6 +24,15 @@
     };
     let feedRevision = 0;
     let refreshBusy = false;
+    let latestStatus = null;
+    let latestRunsPayload = null;
+    let latestAnomalies = [];
+    const ACTIVE_RUN_STATES = new Set([
+        "RUNNING",
+        "WAITING",
+        "INTERRUPTING",
+        "INTERRUPTION_FAILED"
+    ]);
 
     const stateLabels = new Map([
         ["IDLE", "空闲"],
@@ -119,24 +131,213 @@
     }
 
     /**
-     * @param {unknown} status
-     * @param {number} coordinateCount
-     * @param {number} taskCount
+     * @param {object|null} runsPayload
+     * @returns {{activeRun: object|null, queuedRuns: Array<object>, suspendedRuns: Array<object>}}
+     */
+    function extractExecutionSnapshot(runsPayload) {
+        const runs = Array.isArray(runsPayload?.runs) ? runsPayload.runs : [];
+        const queue = Array.isArray(runsPayload?.queue) ? runsPayload.queue : [];
+        const queuedRuns = [];
+        const suspendedRuns = [];
+        const suspendedIds = new Set();
+        for (const item of queue) {
+            if (!item || typeof item !== "object") {
+                continue;
+            }
+            const state = String(item.state || "").toUpperCase();
+            if (state === "QUEUED") {
+                queuedRuns.push(item);
+            } else {
+                suspendedRuns.push(item);
+                const runId = String(item.runId || "").trim();
+                if (runId) {
+                    suspendedIds.add(runId);
+                }
+            }
+        }
+        const activeRun = runs.find((item) => {
+            if (!item || typeof item !== "object") {
+                return false;
+            }
+            const state = String(item.state || "").toUpperCase();
+            if (!ACTIVE_RUN_STATES.has(state)) {
+                return false;
+            }
+            const runId = String(item.runId || "").trim();
+            return !runId || !suspendedIds.has(runId);
+        }) || null;
+        return { activeRun, queuedRuns, suspendedRuns };
+    }
+
+    /**
+     * @param {object} run
+     * @returns {string}
+     */
+    function formatActiveTaskDetail(run) {
+        const parts = [];
+        const totalSteps = Number(run?.totalSteps);
+        const completedSteps = Number(run?.completedSteps);
+        if (Number.isFinite(totalSteps) && totalSteps > 0) {
+            const done = Number.isFinite(completedSteps) ? Math.max(0, completedSteps) : 0;
+            parts.push(`步骤 ${done} / ${totalSteps}`);
+        }
+        const message = String(run?.message || "").trim();
+        if (message) {
+            parts.push(message);
+        }
+        return parts.join(" · ") || "正在执行中";
+    }
+
+    /**
+     * @param {string} statusState
+     * @param {{activeRun: object|null, queuedRuns: Array<object>, suspendedRuns: Array<object>}} snapshot
+     * @param {Array<object>} anomalies
      * @returns {void}
      */
-    function renderSummary(status, coordinateCount, taskCount) {
+    function renderSummary(statusState, snapshot, anomalies) {
         if (!elements.summary) {
             return;
         }
-        const label = stateLabel(status?.state);
-        if (coordinateCount === null && taskCount === null) {
-            elements.summary.textContent = `自动化${label}。`;
+        if (statusState === "CONFIG_INVALID") {
+            elements.summary.textContent = "配置存在异常，自动化已暂停。";
             return;
         }
-        const parts = [];
-        if (coordinateCount !== null) parts.push(`${coordinateCount} 个坐标`);
-        if (taskCount !== null) parts.push(`${taskCount} 个任务`);
-        elements.summary.textContent = `自动化${label}，已保存 ${parts.join("和 ")}。`;
+        const { activeRun, queuedRuns, suspendedRuns } = snapshot;
+        const queuedCount = queuedRuns.length;
+        const anomalyCount = anomalies.length;
+        let execPart = "当前空闲";
+        if (activeRun) {
+            const name = String(activeRun.taskName || "未命名任务");
+            const activeState = String(activeRun.state || "").toUpperCase();
+            if (activeState === "INTERRUPTION_FAILED") {
+                execPart = `「${name}」中断收尾失败`;
+            } else if (activeState === "INTERRUPTING") {
+                execPart = `正在中断「${name}」`;
+            } else if (activeState === "WAITING") {
+                execPart = `「${name}」等待中`;
+            } else {
+                execPart = `正在执行「${name}」`;
+            }
+        } else if (suspendedRuns.length > 0) {
+            const name = String(suspendedRuns[0].taskName || "未命名任务");
+            execPart = `「${name}」暂挂待恢复`;
+        }
+        if (queuedCount === 0 && anomalyCount === 0) {
+            elements.summary.textContent = activeRun || suspendedRuns.length > 0
+                ? `${execPart}，当前无排队任务与待处理异常。`
+                : "当前空闲，没有排队任务与待处理异常。";
+            return;
+        }
+        const parts = [execPart];
+        if (queuedCount > 0) {
+            const prefix = activeRun || suspendedRuns.length > 0 ? "另有 " : "";
+            parts.push(`${prefix}${queuedCount} 个任务排队中`);
+        }
+        if (anomalyCount > 0) {
+            parts.push(`有 ${anomalyCount} 条异常待处理`);
+        }
+        elements.summary.textContent = `${parts.join("，")}。`;
+    }
+
+    /**
+     * @returns {void}
+     */
+    function renderOverview() {
+        const statusState = String(latestStatus?.state || "IDLE").toUpperCase();
+        const snapshot = extractExecutionSnapshot(latestRunsPayload);
+        const anomalies = Array.isArray(latestAnomalies) ? latestAnomalies : [];
+        if (elements.state) {
+            elements.state.textContent = stateLabel(statusState);
+            elements.state.dataset.tone = stateTone(statusState);
+        }
+        renderSummary(statusState, snapshot, anomalies);
+
+        const { activeRun, queuedRuns, suspendedRuns } = snapshot;
+        if (elements.activeTaskName && elements.activeTaskDetail) {
+            if (statusState === "CONFIG_INVALID") {
+                elements.activeTaskName.textContent = "配置存在异常";
+                elements.activeTaskName.dataset.empty = "false";
+                elements.activeTaskName.dataset.tone = "danger";
+                if (elements.activeTaskState) {
+                    elements.activeTaskState.hidden = true;
+                    elements.activeTaskState.textContent = "";
+                }
+                elements.activeTaskDetail.textContent = "自动化已暂停，请先修正配置";
+            } else if (activeRun) {
+                const runStateText = stateLabel(activeRun.state);
+                const sameAsTopState = runStateText === stateLabel(statusState);
+                elements.activeTaskName.textContent = String(activeRun.taskName || "未命名任务");
+                elements.activeTaskName.dataset.empty = "false";
+                elements.activeTaskName.dataset.tone = "";
+                if (elements.activeTaskState) {
+                    elements.activeTaskState.hidden = sameAsTopState;
+                    elements.activeTaskState.className = stateTagClass(activeRun.state);
+                    elements.activeTaskState.textContent = sameAsTopState ? "" : runStateText;
+                }
+                elements.activeTaskDetail.textContent = formatActiveTaskDetail(activeRun);
+            } else if (suspendedRuns.length > 0) {
+                const suspended = suspendedRuns[0];
+                elements.activeTaskName.textContent = String(suspended.taskName || "未命名任务");
+                elements.activeTaskName.dataset.empty = "false";
+                elements.activeTaskName.dataset.tone = "";
+                if (elements.activeTaskState) {
+                    elements.activeTaskState.hidden = false;
+                    elements.activeTaskState.className = "state-tag state-tag--warning";
+                    elements.activeTaskState.textContent = "暂挂待恢复";
+                }
+                elements.activeTaskDetail.textContent = formatActiveTaskDetail(suspended);
+            } else {
+                elements.activeTaskName.textContent = "暂无运行中任务";
+                elements.activeTaskName.dataset.empty = "true";
+                elements.activeTaskName.dataset.tone = "";
+                if (elements.activeTaskState) {
+                    elements.activeTaskState.hidden = true;
+                    elements.activeTaskState.textContent = "";
+                }
+                elements.activeTaskDetail.textContent = "执行器空闲，当前没有运行中的任务";
+            }
+        }
+
+        if (elements.queueCount && elements.queueDetail) {
+            const queuedCount = queuedRuns.length;
+            elements.queueCount.textContent = `${queuedCount} 个`;
+            elements.queueCount.dataset.tone = queuedCount > 0 || suspendedRuns.length > 0
+                ? "active"
+                : "neutral";
+            const queueDetails = [];
+            if (suspendedRuns.length > 0 && activeRun) {
+                queueDetails.push(`暂挂待恢复：${String(suspendedRuns[0].taskName || "任务")}`);
+            }
+            if (queuedCount === 1) {
+                queueDetails.push(`下一项：${String(queuedRuns[0].taskName || "任务")}`);
+            } else if (queuedCount > 1) {
+                queueDetails.push(`下一项：${String(queuedRuns[0].taskName || "任务")} 等 ${queuedCount} 项`);
+            }
+            elements.queueDetail.textContent = queueDetails.join(" · ") || "当前没有排队中的任务";
+        }
+
+        if (elements.overviewAnomalyCount && elements.overviewAnomalyDetail) {
+            const anomalyCount = anomalies.length;
+            const hasDanger = anomalies.some(
+                (item) => String(item?.severity || "").toUpperCase() === "DANGER"
+            );
+            elements.overviewAnomalyCount.textContent = `${anomalyCount} 条`;
+            elements.overviewAnomalyCount.dataset.tone = anomalyCount === 0
+                ? "neutral"
+                : hasDanger
+                    ? "danger"
+                    : "warning";
+            if (anomalyCount === 0) {
+                elements.overviewAnomalyDetail.textContent = "运行正常，当前无异常记录";
+            } else {
+                const latest = anomalies[0];
+                const taskName = String(latest?.taskName || "任务");
+                const reason = String(latest?.reason || "未知异常");
+                elements.overviewAnomalyDetail.textContent = anomalyCount > 1
+                    ? `最新：${taskName} · ${reason}`
+                    : `${taskName} · ${reason}`;
+            }
+        }
     }
 
     /**
@@ -149,45 +350,23 @@
         }
         refreshBusy = true;
         if (!background) {
-            elements.refresh.disabled = true;
-            elements.refresh.textContent = "同步中…";
             elements.overview?.setAttribute("aria-busy", "true");
             elements.errors.replaceChildren();
         }
         try {
             const revision = feedRevision;
-            const optional = (path) => Stowling.request(path).catch((error) => {
-                if (error instanceof Stowling.ApiError && error.status === 403) {
-                    return null;
-                }
-                throw error;
-            });
-            const [status, coordinates, tasks, runs, anomalies] = await Promise.all([
+            const [status, runs, anomalies] = await Promise.all([
                 Stowling.request("/v1/status"),
-                optional("/v1/coordinates"),
-                optional("/v1/tasks"),
                 Stowling.request("/v1/task-runs"),
                 Stowling.request("/v1/task-anomalies")
             ]);
-            const coordinateCount = coordinates === null
-                ? null
-                : Array.isArray(coordinates?.coordinates)
-                    ? coordinates.coordinates.length
-                    : 0;
-            const taskCount = tasks === null
-                ? null
-                : Array.isArray(tasks?.tasks)
-                    ? tasks.tasks.length
-                    : 0;
-            elements.state.textContent = stateLabel(status?.state || "IDLE");
-            elements.state.dataset.tone = stateTone(status?.state || "IDLE");
-            elements.observed.textContent = Stowling.formatDate(status?.observedAt);
-            elements.coordinateCount.textContent = coordinateCount === null ? "--" : String(coordinateCount);
-            elements.taskCount.textContent = taskCount === null ? "--" : String(taskCount);
-            renderSummary(status, coordinateCount, taskCount);
+            latestStatus = status;
+            latestRunsPayload = runs;
             if (revision === feedRevision) {
-                renderAnomalies(Array.isArray(anomalies?.items) ? anomalies.items : []);
+                latestAnomalies = Array.isArray(anomalies?.items) ? anomalies.items : [];
+                renderAnomalies(latestAnomalies);
             }
+            renderOverview();
             renderTriggerStatuses(
                 Array.isArray(runs?.triggers) ? runs.triggers : []
             );
@@ -207,8 +386,6 @@
         } finally {
             refreshBusy = false;
             if (!background) {
-                elements.refresh.disabled = false;
-                elements.refresh.textContent = "立即同步";
                 elements.overview?.setAttribute("aria-busy", "false");
             }
         }
@@ -286,7 +463,9 @@
                 { method: "DELETE" }
             );
             feedRevision++;
-            renderAnomalies(Array.isArray(response?.items) ? response.items : []);
+            latestAnomalies = Array.isArray(response?.items) ? response.items : [];
+            renderAnomalies(latestAnomalies);
+            renderOverview();
         } catch (error) {
             Stowling.handleError(error, "清除异常记录失败");
         }
@@ -299,7 +478,9 @@
                 method: "DELETE"
             });
             feedRevision++;
-            renderAnomalies(Array.isArray(response?.items) ? response.items : []);
+            latestAnomalies = Array.isArray(response?.items) ? response.items : [];
+            renderAnomalies(latestAnomalies);
+            renderOverview();
         } catch (error) {
             Stowling.handleError(error, "清除全部异常记录失败");
         }
@@ -383,7 +564,6 @@
         }
     }
 
-    elements.refresh.addEventListener("click", () => void refresh());
     elements.clearAllAnomalies?.addEventListener("click", () => void clearAllAnomalies());
     Stowling.onConnected(() => refresh());
     window.setInterval(() => {

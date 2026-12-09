@@ -434,11 +434,10 @@ def test_dashboard_has_an_independent_trigger_status_panel() -> None:
 def test_dashboard_uses_new_resource_endpoints_only() -> None:
     dashboard = read("dashboard.js")
     assert "/v1/status" in dashboard
-    assert "/v1/coordinates" in dashboard
-    assert "/v1/tasks" in dashboard
     assert "/v1/task-runs" in dashboard
-    for old in ("/v1/config/", "/v1/pickup", "/v1/containers"):
-        assert old not in dashboard
+    assert "/v1/task-anomalies" in dashboard
+    for unused in ("/v1/coordinates", "/v1/tasks", "/v1/config/", "/v1/pickup", "/v1/containers"):
+        assert unused not in dashboard
 
 
 def test_dashboard_localizes_states_and_marks_stale_data() -> None:

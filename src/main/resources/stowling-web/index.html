@@ -66,41 +66,33 @@
                      aria-labelledby="status-title" aria-busy="false">
                 <div class="dashboard-overview-heading">
                     <div class="dashboard-overview-copy">
-                        <h2 id="status-title">运行概览</h2>
+                        <div class="dashboard-overview-title">
+                            <h2 id="status-title">运行概览</h2>
+                            <span id="status-state" data-tone="neutral">读取中</span>
+                        </div>
                         <p id="dashboard-summary" class="dashboard-summary"
                            role="status">正在读取运行状态…</p>
-                    </div>
-                    <div class="dashboard-actions">
-                        <a class="button-link primary" href="/tasks.html">打开任务</a>
-                        <a class="button-link secondary"
-                           href="/coordinates.html">管理坐标</a>
-                        <button id="refresh-button" class="dashboard-sync"
-                                type="button">立即同步</button>
                     </div>
                 </div>
                 <div class="status-grid dashboard-stats">
                     <article class="metric dashboard-metric">
-                        <span>自动化状态</span>
-                        <strong id="status-state" class="metric-value">--</strong>
-                        <small>自动任务执行器</small>
+                        <span class="dashboard-metric-label">当前执行</span>
+                        <div class="dashboard-metric-primary">
+                            <strong id="active-task-name" class="metric-value metric-value--text"
+                                    data-empty="true">暂无运行中任务</strong>
+                            <span id="active-task-state" class="state-tag state-tag--neutral" hidden></span>
+                        </div>
+                        <small id="active-task-detail">正在读取任务执行状态…</small>
                     </article>
                     <article class="metric dashboard-metric">
-                        <span>坐标数量</span>
-                        <strong id="coordinate-count"
-                                class="metric-value">--</strong>
-                        <small>可供任务引用</small>
+                        <span class="dashboard-metric-label">任务排队</span>
+                        <strong id="queue-count" class="metric-value" data-tone="neutral">--</strong>
+                        <small id="queue-detail">正在读取排队状态…</small>
                     </article>
                     <article class="metric dashboard-metric">
-                        <span>任务数量</span>
-                        <strong id="task-count"
-                                class="metric-value">--</strong>
-                        <small>已保存任务</small>
-                    </article>
-                    <article class="metric dashboard-metric">
-                        <span>最近同步</span>
-                        <strong id="status-observed"
-                                class="metric-value metric-value--time">--</strong>
-                        <small>每 5 秒自动刷新</small>
+                        <span class="dashboard-metric-label">待处理异常</span>
+                        <strong id="overview-anomaly-count" class="metric-value" data-tone="neutral">--</strong>
+                        <small id="overview-anomaly-detail">正在读取异常状态…</small>
                     </article>
                 </div>
                 <div id="dashboard-errors" class="config-errors" role="alert"></div>

@@ -16,6 +16,8 @@ import java.util.*;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class AutoEatRoundTest {
     private static final String FOOD = "minecraft:bread";
@@ -83,6 +85,27 @@ class AutoEatRoundTest {
         game.runs.tick();
         assertEquals(16, game.requested);
         game.result(TaskRunState.FAILED, "箱内无目标食物");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 9})
+    void refillsAndLocksTheOnlyFreeSlotInEitherInventoryRegion(int freeSlot) {
+        var game = new Game(directory);
+        if (freeSlot > 0) game.items.put("minecraft:dirt", freeSlot * 64);
+        game.items.put("minecraft:glass", 64);
+        game.items.put("minecraft:stone", (35 - freeSlot) * 64);
+        game.slots.snapshot(game.items);
+        game.items.remove("minecraft:glass");
+        game.level = 15;
+        game.stock = 64;
+        game.listen(true);
+        game.runs.tick();
+        game.runs.tick();
+        game.runs.tick();
+        game.result(TaskRunState.SUCCEEDED, "已补给并进食");
+        assertEquals(64, game.requested);
+        assertEquals(Set.of(freeSlot), game.registry.inventory().lockedSlots());
+        assertEquals(63, game.items.get(FOOD));
     }
 
     @Test
@@ -260,6 +283,7 @@ class AutoEatRoundTest {
         public TaskModuleExecutor withdrawUpTo(TaskExecutionContext context, ContainerTarget target,
                 CountedWithdrawal request, Consumer<CountedWithdrawal.Receipt> settled) {
             assertEquals(new BlockPosition(3, 64, 7), target.position());
+            assertEquals(WithdrawalPlacement.HOTBAR_FIRST, request.placement());
             requested = request.count();
             return new TaskModuleExecutor() {
                 public TaskModuleResult start() {

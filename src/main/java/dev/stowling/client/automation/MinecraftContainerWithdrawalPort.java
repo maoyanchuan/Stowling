@@ -6,6 +6,7 @@ import dev.stowling.automation.ContainerInteractionBatch;
 import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.ContainerWithdrawalPort;
 import dev.stowling.automation.ContainerWithdrawalResult;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.client.interaction.ClientActionScheduler;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
@@ -43,13 +44,19 @@ final class MinecraftContainerWithdrawalPort
             ContainerTarget target,
             Set<String> matchingItemIds
     ) {
-        return startWithdrawal(target, matchingItemIds, false);
+        return startWithdrawal(target, matchingItemIds, WithdrawalPlacement.CARGO);
+    }
+
+    @Override
+    public ContainerWithdrawalResult startWithdrawal(ContainerTarget target, Set<String> matchingItemIds,
+            WithdrawalPlacement placement) {
+        return startWithdrawal(target, matchingItemIds, false, placement);
     }
 
     @Override
     public ContainerWithdrawalResult startClassificationBatch(
             ContainerTarget target, Set<String> matchingItemIds) {
-        return startWithdrawal(target, matchingItemIds, true);
+        return startWithdrawal(target, matchingItemIds, true, WithdrawalPlacement.CARGO);
     }
 
     @Override
@@ -70,7 +77,7 @@ final class MinecraftContainerWithdrawalPort
             int stackLimit) {
         ClassificationBatchPolicy policy = new ClassificationBatchPolicy(fullBoxCategories,
                 itemOrder, stackLimit);
-        ContainerWithdrawalResult result = startWithdrawal(target, matchingItemIds, true);
+        ContainerWithdrawalResult result = startWithdrawal(target, matchingItemIds, true, WithdrawalPlacement.CARGO);
         if (result.state() == ContainerTransferState.PENDING) {
             active.batchPolicy = policy;
         }
@@ -78,7 +85,8 @@ final class MinecraftContainerWithdrawalPort
     }
 
     private ContainerWithdrawalResult startWithdrawal(
-            ContainerTarget target, Set<String> matchingItemIds, boolean classificationBatch) {
+            ContainerTarget target, Set<String> matchingItemIds, boolean classificationBatch,
+            WithdrawalPlacement placement) {
         Objects.requireNonNull(target, "target");
         Set<String> itemIds = checkedItemIds(matchingItemIds);
         if (!scheduler.isClientThread()) {
@@ -102,7 +110,7 @@ final class MinecraftContainerWithdrawalPort
                     false
             );
         }
-        active = new ActiveWithdrawal(itemIds, classificationBatch);
+        active = new ActiveWithdrawal(itemIds, classificationBatch, placement);
         active.visit = new MinecraftContainerVisit(minecraft, target);
         return ContainerWithdrawalResult.pending("正在打开缓存容器");
     }
@@ -185,10 +193,13 @@ final class MinecraftContainerWithdrawalPort
         active.confirmationPolls = 0;
         active.deadline = Instant.now().plus(WITHDRAW_TIMEOUT);
         var batch = new ContainerInteractionBatch(candidate.itemId());
-        while (candidate != null && batch.accepts(candidate.itemId(), 1)) {
+        while (candidate != null && batch.accepts(candidate.itemId(), candidate.clickCount())) {
             active.pendingCount += candidate.count();
-            active.clicks.click(candidate.slot(), 0, ContainerInput.QUICK_MOVE);
-            batch.record(candidate.count(), 1);
+            active.clicks.click(candidate.slot(), 0, ContainerInput.PICKUP);
+            for (var to : candidate.destinations()) {
+                active.clicks.click(to.menuSlot(), 0, ContainerInput.PICKUP);
+            }
+            batch.record(candidate.count(), candidate.clickCount());
             // Reserve classification capacity immediately; the ledger is booked on confirmation.
             active.batchPolicy.recordConfirmed(candidate.itemId());
             candidate = findCandidate(menu, active, active.pendingItemId);
@@ -261,24 +272,25 @@ final class MinecraftContainerWithdrawalPort
         return new ContainerWithdrawalResult(ContainerTransferState.FAILED, message, withdrawn, false, unresolved);
     }
 
-    private static Candidate findCandidate(
+    private Candidate findCandidate(
             AbstractContainerMenu menu,
             ActiveWithdrawal batch
     ) {
         return findCandidate(menu, batch, "");
     }
 
-    private static Candidate findCandidate(AbstractContainerMenu menu, ActiveWithdrawal batch,
+    private Candidate findCandidate(AbstractContainerMenu menu, ActiveWithdrawal batch,
             String exactKey) {
         if (batch.classificationBatch && !batch.batchPolicy.hasCapacity()) {
             return null;
         }
         Candidate best = null;
         int fewestStacks = Integer.MAX_VALUE;
+        long emptySlots = playerSlots(menu).stream().filter(i -> menu.getSlot(i).getItem().isEmpty()).count();
         for (int slotIndex : containerSlots(menu)) {
             Slot slot = menu.getSlot(slotIndex);
             ItemStack stack = slot.getItem();
-            if (stack.isEmpty()) {
+            if (stack.isEmpty() || !slot.mayPickup(minecraft.player)) {
                 continue;
             }
             String itemId = itemId(stack);
@@ -289,10 +301,16 @@ final class MinecraftContainerWithdrawalPort
             if (batch.classificationBatch && !batch.batchPolicy.accepts(itemId)) {
                 continue;
             }
-            if (playerCapacity(menu, stack) < stack.getCount()) {
+            var destinations = MinecraftContainerInteractions.planWithdrawal(menu, minecraft.player.getInventory(),
+                    stack, stack.getCount(), batch.placement);
+            if (destinations.stream().mapToInt(MinecraftContainerInteractions.WithdrawalSlot::amount).sum()
+                    < stack.getCount()) {
                 continue;
             }
-            Candidate candidate = new Candidate(slotIndex, itemId, stack.getCount());
+            // Ordinary cache batches keep the existing two empty slots for packing supplies.
+            long newSlots = destinations.stream().filter(to -> menu.getSlot(to.menuSlot()).getItem().isEmpty()).count();
+            if (batch.placement == WithdrawalPlacement.CARGO && newSlots > Math.max(0, emptySlots - 2)) continue;
+            Candidate candidate = new Candidate(slotIndex, itemId, stack.getCount(), destinations);
             if (!batch.classificationBatch) {
                 return candidate;
             }
@@ -303,21 +321,6 @@ final class MinecraftContainerWithdrawalPort
             }
         }
         return best;
-    }
-
-    private static int playerCapacity(
-            AbstractContainerMenu menu,
-            ItemStack stack
-    ) {
-        int capacity = 0;
-        int reservedEmptySlots = 2;
-        for (int slotIndex : playerSlots(menu)) {
-            Slot slot = menu.getSlot(slotIndex);
-            int space = MinecraftContainerInteractions.capacity(slot, stack);
-            if (space > 0 && slot.getItem().isEmpty() && reservedEmptySlots-- > 0) continue;
-            capacity += space;
-        }
-        return capacity;
     }
 
     private static boolean containerHasMatching(
@@ -376,13 +379,18 @@ final class MinecraftContainerWithdrawalPort
         CONFIRMING
     }
 
-    private record Candidate(int slot, String itemId, int count) {
+    private record Candidate(int slot, String itemId, int count,
+            List<MinecraftContainerInteractions.WithdrawalSlot> destinations) {
+        int clickCount() {
+            return 1 + destinations.size();
+        }
     }
 
     private static final class ActiveWithdrawal {
         private MinecraftContainerVisit visit;
         private final Set<String> matchingItemIds;
         private final boolean classificationBatch;
+        private final WithdrawalPlacement placement;
         private final ContainerTransferReceipt receipt = new ContainerTransferReceipt();
         private ContainerTransferReceipt.Batch receiptBatch;
         private ClassificationBatchPolicy batchPolicy = new ClassificationBatchPolicy(Set.of());
@@ -396,10 +404,11 @@ final class MinecraftContainerWithdrawalPort
 
         private ActiveWithdrawal(
                 Set<String> matchingItemIds,
-                boolean classificationBatch
+                boolean classificationBatch, WithdrawalPlacement placement
         ) {
             this.matchingItemIds = matchingItemIds;
             this.classificationBatch = classificationBatch;
+            this.placement = Objects.requireNonNull(placement);
         }
     }
 }

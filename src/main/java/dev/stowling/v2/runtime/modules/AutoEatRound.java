@@ -5,6 +5,7 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.FoodConsumptionResult;
 import dev.stowling.automation.ItemIdentity;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.AutoEatOptions;
 import dev.stowling.v2.model.ResourceReference;
@@ -108,7 +109,8 @@ final class AutoEatRound implements TaskModuleExecutor {
             case ARRIVED -> {
                 approach = null;
                 withdrawal = context.storageAutomation().withdrawUpTo(context, target,
-                        new CountedWithdrawal(food, requested, true, true), value -> receipt = value);
+                        new CountedWithdrawal(food, requested, true, true, WithdrawalPlacement.HOTBAR_FIRST),
+                        value -> receipt = value);
                 yield settle(withdrawal.start());
             }
         };

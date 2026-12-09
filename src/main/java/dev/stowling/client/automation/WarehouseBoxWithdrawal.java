@@ -1,6 +1,7 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.automation.ShulkerOperationsPort;
 import dev.stowling.automation.ShulkerOperationsPort.Availability;
 import dev.stowling.automation.ShulkerOperationsPort.PlaceRequest;
@@ -65,7 +66,7 @@ final class WarehouseBoxWithdrawal implements TaskModuleExecutor {
         this.source = source;
         this.key = key;
         this.request = new ContainerInteraction(ContainerInteraction.Operation.WITHDRAW,
-                ResourceReference.output("storage"), item.itemId(), wanted);
+                ResourceReference.output("storage"), item.itemId(), wanted, WithdrawalPlacement.CARGO);
         this.shulkers = shulkers;
         this.sites = sites;
         this.sameWorld = sameWorld;
@@ -95,14 +96,10 @@ final class WarehouseBoxWithdrawal implements TaskModuleExecutor {
         if (visit == null) {
             if (stopping) return finish(true, "已在借盒前停止");
             visit = new WarehouseVisit(context.navigation(), source, () -> {
-                context.inventory().observe();
-                if (context.inventory().backpackContents().map(pack -> pack.freeSlots() == 0).orElse(true)) {
-                    return declined("背包没有可用空格借盒");
-                }
                 constraints = sites.get();
                 if (shulkers.checkPlacementAvailability(new SiteCheckRequest(constraints)).status()
-                        == Availability.UNAVAILABLE) return declined("来源箱附近没有可用放盒位置");
-                return boxes.move(source, key, true);
+                        == Availability.UNAVAILABLE) return WarehouseVisit.declined("来源箱附近没有可用放盒位置");
+                return boxes.borrow(context, source, key);
             });
         }
         var result = visit.tick();
@@ -113,14 +110,6 @@ final class WarehouseBoxWithdrawal implements TaskModuleExecutor {
         returnKey = key;
         phase = stopping ? Phase.RETURN : Phase.PLACE;
         return TaskModuleResult.running("已确认借出来源盒");
-    }
-
-    private static TaskModuleExecutor declined(String reason) {
-        return new TaskModuleExecutor() {
-            public TaskModuleResult start() { return tick(); }
-            public TaskModuleResult tick() { return TaskModuleResult.failed(reason); }
-            public void cancel() {}
-        };
     }
 
     private TaskModuleResult interrupted(String message) {
@@ -206,7 +195,8 @@ final class WarehouseBoxWithdrawal implements TaskModuleExecutor {
     }
 
     private TaskModuleResult returnToSource() {
-        if (visit == null) visit = new WarehouseVisit(context.navigation(), source, () -> boxes.move(source, returnKey, false));
+        if (visit == null) visit = new WarehouseVisit(context.navigation(), source,
+                () -> boxes.move(source, returnKey, false, WithdrawalPlacement.CARGO));
         var result = visit.tick();
         if (pending(result)) return result;
         if (!result.unconfirmed().isEmpty()) return finish(false, "归还原箱数量未确认：" + result.message(), result.unconfirmed());

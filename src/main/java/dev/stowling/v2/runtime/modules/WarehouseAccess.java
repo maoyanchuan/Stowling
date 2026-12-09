@@ -4,6 +4,7 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferResult;
 import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.ContainerWithdrawalResult;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.domain.BlockPosition;
 import java.util.List;
 import java.util.Map;
@@ -45,7 +46,7 @@ public final class WarehouseAccess {
     }
 
     ContainerWithdrawalResult startWithdrawal(Set<String> matching) {
-        return settleWithdrawal(context.containerWithdrawals().startWithdrawal(target, matching));
+        return settleWithdrawal(context.containerWithdrawals().startWithdrawal(target, matching, WithdrawalPlacement.CARGO));
     }
 
     ContainerWithdrawalResult startBatch(Set<String> selected, Set<String> fullBoxes, List<String> order,

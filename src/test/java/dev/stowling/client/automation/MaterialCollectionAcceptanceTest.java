@@ -332,4 +332,56 @@ class MaterialCollectionAcceptanceTest {
         assertEquals(Map.of(GLASS, 58), stock(SOURCE));
         assertEquals(Map.of(GLASS, 70), stock(DELIVERY));
     }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void deliversTheFullCargoBatchWithNineEmptyHotbarSlots(boolean boxed) {
+        int batch = 27 * 64;
+        var source = new net.minecraft.world.SimpleContainer(54);
+        for (int slot = 0; slot < 27; slot++) source.setItem(slot, glass(64));
+        source.setItem(27, glass(1));
+        world.containers.put(SOURCE, source);
+        world.containers.put(DELIVERY, new net.minecraft.world.SimpleContainer(54));
+        world.chest(SUPPLY, new ItemStack(Items.SHULKER_BOX), new ItemStack(Items.SHULKER_BOX));
+        glassTask(batch + 1, boxed);
+        var runId = service.runTask(taskId).runId();
+        for (int i = 0; i < 100 && offers(SOURCE, true).isEmpty(); i++) manager.tick();
+        assertEquals(List.of(Map.of(GLASS, batch)), offers(SOURCE, true));
+        for (int slot = 0; slot < 9; slot++) assertTrue(world.backpack.getItem(slot).isEmpty());
+        if (boxed) {
+            for (int i = 0; i < 100 && offers(SUPPLY, true).isEmpty(); i++) manager.tick();
+            assertTrue(MinecraftItemIdentity.isBox(world.backpack.getItem(0)));
+            assertEquals(1, offers(SOURCE, true).size());
+        }
+        reports(finish(runId, TaskRunState.SUCCEEDED), "已交 {minecraft:glass=1729}");
+        assertEquals(List.of(Map.of(GLASS, batch), Map.of(GLASS, 1)), offers(SOURCE, true));
+        assertTrue(offers(SUPPLY, false).isEmpty());
+        if (boxed) {
+            assertEquals(List.of(Map.of(GLASS, batch), Map.of(GLASS, 1)), offers(SITE, false));
+        } else {
+            assertEquals(List.of(Map.of(GLASS, batch), Map.of(GLASS, 1)), offers(DELIVERY, false));
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void startsDeliveryBeforeFetchingTheNextMaterialWhenCargoIsFull(boolean boxed) {
+        int batch = 27 * 64;
+        var source = new net.minecraft.world.SimpleContainer(54);
+        for (int slot = 0; slot < 27; slot++) {
+            source.setItem(slot, glass(64));
+            source.setItem(27 + slot, new ItemStack(Items.STONE, 64));
+        }
+        world.containers.put(SOURCE, source);
+        world.containers.put(DELIVERY, new net.minecraft.world.SimpleContainer(54));
+        world.chest(SUPPLY, new ItemStack(Items.SHULKER_BOX), new ItemStack(Items.SHULKER_BOX));
+        save("{\"minecraft:glass\":1728,\"minecraft:stone\":1728}", REGION,
+                Map.of("boxedDelivery", Boolean.toString(boxed)));
+        run(TaskRunState.SUCCEEDED);
+        var takes = offers(SOURCE, true);
+        assertEquals(2, takes.size());
+        assertEquals(java.util.Set.of(Map.of(GLASS, batch), Map.of("minecraft:stone", batch)), java.util.Set.copyOf(takes));
+        var first = world.visits.indexOf(new Visit(SOURCE, true, takes.getFirst()));
+        assertEquals(boxed ? SUPPLY : DELIVERY, world.visits.get(first + 1).at());
+        assertEquals(takes, offers(boxed ? SITE : DELIVERY, false));
+        assertTrue(offers(SUPPLY, false).isEmpty());
+    }
 }

@@ -9,6 +9,12 @@ public interface ContainerWithdrawalPort {
             Set<String> matchingItemIds
     );
 
+    default ContainerWithdrawalResult startWithdrawal(ContainerTarget target, Set<String> matchingItemIds,
+            WithdrawalPlacement placement) {
+        if (placement == WithdrawalPlacement.CARGO) return startWithdrawal(target, matchingItemIds);
+        throw new UnsupportedOperationException("当前取出接口不支持快捷栏优先");
+    }
+
     ContainerWithdrawalResult pollWithdrawal();
 
     default ContainerWithdrawalResult startClassificationBatch(

@@ -216,6 +216,10 @@ public final class BackpackModule {
 
     /** The observed slots and their locks at the same point in time. */
     public static final class Contents {
+        private static final int HOTBAR_SIZE = 9;
+        private static final int CARGO_SIZE = 27;
+        private static final int INVENTORY_SIZE = HOTBAR_SIZE + CARGO_SIZE;
+
         private final List<PlayerInventorySlot> slots;
         private final Set<Integer> locks;
 
@@ -262,17 +266,50 @@ public final class BackpackModule {
         }
 
         public int freeSlots() {
+            return freeSlots(0, INVENTORY_SIZE);
+        }
+
+        public int cargoFreeSlots() {
+            return freeSlots(HOTBAR_SIZE, INVENTORY_SIZE);
+        }
+
+        public int hotbarFreeSlots() {
+            return freeSlots(0, HOTBAR_SIZE);
+        }
+
+        private int freeSlots(int start, int end) {
             return (int) slots.stream()
+                    .filter(slot -> slot.index() >= start && slot.index() < end)
                     .filter(slot -> slot.count() == 0 && !locks.contains(slot.index())).count();
         }
 
+        /** Ground items may land in either region, so every unlocked stack uses one cargo slot. */
+        public int pickupFreeSlots() {
+            int unlockedOccupiedSlots = (int) slots.stream()
+                    .filter(slot -> slot.count() > 0 && !locks.contains(slot.index())).count();
+            return Math.max(0, Math.min(freeSlots(), CARGO_SIZE - unlockedOccupiedSlots));
+        }
+
         public int remainingCapacity(String itemKey, int maxStackSize) {
+            return remainingCapacity(itemKey, maxStackSize, freeSlots(), 0);
+        }
+
+        public int cargoRemainingCapacity(String itemKey, int maxStackSize) {
+            return remainingCapacity(itemKey, maxStackSize, cargoFreeSlots(), HOTBAR_SIZE);
+        }
+
+        public int pickupRemainingCapacity(String itemKey, int maxStackSize) {
+            return remainingCapacity(itemKey, maxStackSize, pickupFreeSlots(), 0);
+        }
+
+        private int remainingCapacity(String itemKey, int maxStackSize, int emptySlots,
+                int firstStackSlot) {
             if (itemKey == null || itemKey.isBlank() || maxStackSize <= 0) {
                 throw new IllegalArgumentException("请提供物品的完整标识和每组上限");
             }
-            int capacity = Math.multiplyExact(freeSlots(), maxStackSize);
+            int capacity = Math.multiplyExact(emptySlots, maxStackSize);
             for (var slot : slots) {
-                if (slot.count() > 0 && slot.key().equals(itemKey)
+                if (slot.index() >= firstStackSlot && slot.count() > 0 && slot.key().equals(itemKey)
                         && !locks.contains(slot.index())) {
                     int limit = Math.min(slot.maxCount(), maxStackSize);
                     capacity = Math.addExact(capacity, Math.max(0, limit - slot.count()));

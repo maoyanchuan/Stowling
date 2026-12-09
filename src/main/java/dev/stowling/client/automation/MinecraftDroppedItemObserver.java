@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.IntPredicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -127,20 +128,30 @@ public final class MinecraftDroppedItemObserver
 
     @Override
     public boolean canPickUp(DroppedItem item) {
-        if (!scheduler.isClientThread() || minecraft.player == null) {
+        if (!scheduler.isClientThread() || minecraft.player == null || minecraft.level == null
+                || !(minecraft.level.getEntity(item.entityId()) instanceof ItemEntity drop)) {
             return false;
         }
-        return canPickUp(minecraft.player.getInventory().getNonEquipmentItems(), item.itemId());
+        return canPickUp(minecraft.player.getInventory().getNonEquipmentItems(), itemId(drop.getItem()),
+                MinecraftContainerInteractions::locked);
     }
 
-    static boolean canPickUp(Iterable<ItemStack> slots, String itemId) {
-        for (ItemStack stack : slots) {
-            if (stack.isEmpty() || itemId(stack).equals(itemId)
-                    && stack.getCount() < stack.getMaxStackSize()) {
+    static boolean canPickUp(List<ItemStack> slots, String itemId, IntPredicate locked) {
+        int freeSlots = 0;
+        int unlockedOccupiedSlots = 0;
+        for (int index = 0; index < slots.size(); index++) {
+            if (locked.test(index)) continue;
+            ItemStack stack = slots.get(index);
+            if (stack.isEmpty()) {
+                freeSlots++;
+                continue;
+            }
+            unlockedOccupiedSlots++;
+            if (stack.getCount() < stack.getMaxStackSize() && itemId(stack).equals(itemId)) {
                 return true;
             }
         }
-        return false;
+        return Math.max(0, Math.min(freeSlots, 27 - unlockedOccupiedSlots)) > 0;
     }
 
     @Override

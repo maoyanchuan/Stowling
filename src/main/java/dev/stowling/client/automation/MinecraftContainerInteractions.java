@@ -2,9 +2,11 @@ package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerClickPlan;
 import dev.stowling.automation.ContainerSyncTracker;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.v2.runtime.TaskTrace;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -57,8 +59,11 @@ public final class MinecraftContainerInteractions {
     public static int inventoryIndex(AbstractContainerMenu menu, int index) {
         if (index < 0 || index >= menu.slots.size()) return -1;
         var player = Minecraft.getInstance().player;
-        var slot = menu.getSlot(index);
-        if (player == null || slot.container != player.getInventory()) return -1;
+        return player == null ? -1 : inventoryIndex(menu.getSlot(index), player.getInventory());
+    }
+
+    private static int inventoryIndex(Slot slot, Inventory inventory) {
+        if (slot.container != inventory) return -1;
         int inventoryIndex = slot.getContainerSlot();
         return inventoryIndex >= 0 && inventoryIndex < 36 ? inventoryIndex : -1;
     }
@@ -104,6 +109,31 @@ public final class MinecraftContainerInteractions {
         if (!slot.mayPlace(stack) || !current.isEmpty()
                 && !ItemStack.isSameItemSameComponents(current, stack)) return 0;
         return Math.max(0, slot.getMaxStackSize(stack) - current.getCount());
+    }
+
+    record WithdrawalSlot(int menuSlot, int amount) {}
+
+    static List<WithdrawalSlot> planWithdrawal(AbstractContainerMenu menu, Inventory inventory,
+            ItemStack stack, int wanted, WithdrawalPlacement placement) {
+        var lockedSlots = locks.get();
+        List<Slot> candidates = new ArrayList<>();
+        for (Slot slot : menu.slots) {
+            int index = inventoryIndex(slot, inventory);
+            if (index < 0 || lockedSlots.contains(index)
+                    || placement == WithdrawalPlacement.CARGO && index < 9) continue;
+            if (capacity(slot, stack) > 0) candidates.add(slot);
+        }
+        candidates.sort(Comparator.comparing((Slot slot) -> slot.getContainerSlot() >= 9)
+                .thenComparing(slot -> slot.getItem().isEmpty()));
+        List<WithdrawalSlot> plan = new ArrayList<>();
+        int left = Math.min(wanted, stack.getCount());
+        for (Slot slot : candidates) {
+            if (left <= 0) break;
+            int amount = Math.min(left, capacity(slot, stack));
+            plan.add(new WithdrawalSlot(slot.index, amount));
+            left -= amount;
+        }
+        return plan;
     }
 
     static List<ItemStack> contents(AbstractContainerMenu menu) {
@@ -246,9 +276,12 @@ public final class MinecraftContainerInteractions {
         if (input == ContainerInput.SWAP && (button < 0 || button >= 9)) {
             throw new IllegalStateException("自动换手目标必须为快捷栏");
         }
-        if (input == ContainerInput.QUICK_MOVE && inventoryIndex < 0
-                && !locks.get().isEmpty()) {
-            moveToUnlocked(minecraft, menu, slot, batch);
+        if (input == ContainerInput.QUICK_MOVE && inventoryIndex < 0) {
+            var stack = menu.getSlot(slot).getItem();
+            for (var to : planWithdrawal(menu, minecraft.player.getInventory(), stack,
+                    stack.getCount(), WithdrawalPlacement.CARGO)) {
+                moveExact(minecraft, menu, slot, to.menuSlot(), to.amount(), batch);
+            }
             return;
         }
         if (batch != null) batch.send(slot, button, input);
@@ -275,17 +308,6 @@ public final class MinecraftContainerInteractions {
             TaskTrace.event("ERROR", "game.handleContainerInput",
                     failure.getClass().getSimpleName(), 0, false);
             throw failure;
-        }
-    }
-
-    private static void moveToUnlocked(Minecraft minecraft, AbstractContainerMenu menu,
-            int source, Batch batch) {
-        for (int destination : transferSlots(menu, true)) {
-            var stack = menu.getSlot(source).getItem();
-            if (stack.isEmpty()) break;
-            var to = menu.getSlot(destination);
-            int amount = Math.min(stack.getCount(), capacity(to, stack));
-            if (amount > 0) moveExact(minecraft, menu, source, destination, amount, batch);
         }
     }
 

@@ -120,7 +120,7 @@ final class CollectDroppedItemsModule implements TaskModuleExecutor {
 
                     @Override
                     public boolean canPickUp(DroppedItem item) {
-                        return context.droppedItems().canPickUp(item);
+                        return fitsPickup(context, item);
                     }
                 },
                 timeoutSeconds,
@@ -152,12 +152,19 @@ final class CollectDroppedItemsModule implements TaskModuleExecutor {
 
                     @Override
                     public boolean canPickUp(DroppedItem item) {
-                        return context.droppedItems().canPickUp(item);
+                        return fitsPickup(context, item);
                     }
                 },
                 timeoutSeconds,
                 itemFilter,
                 cacheCycle
         );
+    }
+
+    private static boolean fitsPickup(TaskExecutionContext context, DroppedItem item) {
+        var contents = context.inventory().backpackContents();
+        return contents.map(bag -> bag.pickupFreeSlots() > 0
+                        || bag.pickupRemainingCapacity(item.itemId(), Integer.MAX_VALUE) > 0).orElse(true)
+                && context.droppedItems().canPickUp(item);
     }
 }

@@ -5,6 +5,7 @@ import dev.stowling.automation.ContainerStockSnapshot;
 import dev.stowling.automation.ContainerTransferResult;
 import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.ItemIdentity;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.inventory.WarehouseInventory;
 import dev.stowling.v2.cache.RobotWarehouseCache;
@@ -61,8 +62,8 @@ public final class MinecraftWarehouseManagement {
             Function<ResourceReference, List<ContainerTarget>> sources) {
         var stock = context.workspace().warehouse();
         var origin = minecraft.level;
-        WarehouseModule.BoxInteraction boxes = (target, key, withdraw) -> {
-            var access = storage(context, containers, false).transfer(target, Map.of(key, 1), withdraw, null);
+        WarehouseModule.BoxInteraction boxes = (target, key, withdraw, placement) -> {
+            var access = storage(context, containers, false).transfer(target, Map.of(key, 1), withdraw, null, placement);
             return observeRequest(stock, access, key);
         };
         var requests = containers.storage(context, ignored -> null);
@@ -71,7 +72,7 @@ public final class MinecraftWarehouseManagement {
             case DEPOSIT -> deposit(context, target, request, use);
             case WITHDRAW -> {
                 var access = requests.collect(target, stacks ->
-                        withdrawalPlan(stacks, request.itemId(), request.count(), context, use, 0));
+                        withdrawalPlan(stacks, request.itemId(), request.count(), context, use, false), request.placement());
                 yield observeRequest(stock, access, null, request);
             }
         },
@@ -84,13 +85,11 @@ public final class MinecraftWarehouseManagement {
 
                     public TaskModuleExecutor unpack(ContainerTarget source, String key, WarehouseModule.Item item, int wanted,
                             ItemUse use) {
-                        var contents = lastSlotRead(context, source).stream().flatMap(snapshot -> snapshot.stacks().stream())
-                                .filter(box -> MinecraftItemIdentity.key(box).equals(key)).findFirst()
-                                .stream().flatMap(box -> MinecraftItemIdentity.contents(box).nonEmptyItemCopyStream()).toList();
                         return new WarehouseBoxWithdrawal(context, source, key, item, wanted, shulkers,
                                 () -> sites.apply(source), () -> origin != null && origin == minecraft.level,
-                                boxes, target -> requests.transfer(target,
-                                        withdrawalPlan(contents, item.itemId(), wanted, context, use, 1), true, null));
+                                boxes, target -> requests.collect(target, stacks ->
+                                        withdrawalPlan(stacks, item.itemId(), wanted, context, use, true),
+                                        WithdrawalPlacement.CARGO));
                     }
                 }, sources);
     }
@@ -111,14 +110,20 @@ public final class MinecraftWarehouseManagement {
         return List.copyOf(boxes.values());
     }
 
-    // When unpacking, leave one slot for the recovered box.
     static Map<String, Integer> withdrawalPlan(List<ItemStack> contents, String id, int wanted,
-            TaskExecutionContext context, ItemUse use, int reservedSlots) {
+            TaskExecutionContext context, ItemUse use, boolean recoverBox) {
         var observation = context.inventory().observe();
         var pack = context.inventory().backpackContents();
-        if (observation.isEmpty() || pack.isEmpty() || pack.get().freeSlots() < reservedSlots) return Map.of();
+        if (observation.isEmpty() || pack.isEmpty()) return Map.of();
+        boolean cargo = recoverBox || use.withdrawalPlacement() == WithdrawalPlacement.CARGO;
+        int free = cargo ? pack.get().cargoFreeSlots() : pack.get().freeSlots();
+        if (recoverBox && pack.get().hotbarFreeSlots() == 0) {
+            if (free == 0) return Map.of();
+            free--;
+        }
         var locked = context.inventory().lockedSlots();
         var occupied = observation.get().snapshot().slots().stream()
+                .filter(slot -> slot.index() >= (cargo ? 9 : 0) && slot.index() < 36)
                 .filter(slot -> slot.count() > 0 && !locked.contains(slot.index()))
                 .map(slot -> new ShulkerTransferPlanner.Slot(slot.key(), slot.count(), slot.maxCount())).toList();
         Map<String, Integer> stock = new LinkedHashMap<>();
@@ -130,8 +135,7 @@ public final class MinecraftWarehouseManagement {
             stock.merge(key, stack.getCount(), Math::addExact);
             limits.put(key, stack.getMaxStackSize());
         }
-        var fitting = ShulkerTransferPlanner.fittingInventory(occupied, occupied.size() + pack.get().freeSlots() - reservedSlots,
-                stock, limits);
+        var fitting = ShulkerTransferPlanner.fittingInventory(occupied, occupied.size() + free, stock, limits);
         return limited(fitting, wanted);
     }
 
@@ -301,7 +305,7 @@ public final class MinecraftWarehouseManagement {
         var location = new RobotWarehouseCache.Location(scope, context.workspace().warehouse().position(target));
         var fingerprint = MinecraftItemIdentity.persistentKey(box, minecraft.level.registryAccess());
         var contents = boxContents(box);
-        return containers.warehouseBox(target, MinecraftItemIdentity.key(box), withdraw, () -> {
+        return containers.warehouseBox(target, MinecraftItemIdentity.key(box), withdraw, WithdrawalPlacement.HOTBAR_FIRST, () -> {
             if (withdraw) robotBoxes.withdrawn(location, fingerprint);
             else robotBoxes.stored(location, fingerprint, contents);
         });

@@ -1,10 +1,15 @@
 package dev.stowling.v2.model;
 
+import dev.stowling.automation.WithdrawalPlacement;
 import java.util.Set;
 
 /** One request for one physical container. */
 public record ContainerInteraction(Operation operation, ResourceReference target,
-        String itemId, int count) {
+        String itemId, int count, WithdrawalPlacement placement) {
+    public ContainerInteraction(Operation operation, ResourceReference target, String itemId, int count) {
+        this(operation, target, itemId, count, WithdrawalPlacement.CARGO);
+    }
+
     public enum Operation { OPEN, DEPOSIT, WITHDRAW }
 
     public static ContainerInteraction from(TaskStep step) {

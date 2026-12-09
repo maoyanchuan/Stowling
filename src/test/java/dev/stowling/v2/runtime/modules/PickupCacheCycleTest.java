@@ -51,6 +51,16 @@ class PickupCacheCycleTest {
     }
 
     @Test
+    void depositsTwentySevenUnlockedStacksBeforePickingUpAnotherKind() {
+        var scenario = new Scenario(1);
+        scenario.items.put(STONE, 27 * 64);
+        var result = scenario.run();
+        assertEquals(TaskModuleState.SUCCEEDED, result.state(), result.message());
+        assertEquals(List.of(Map.of(STONE, 27 * 64), Map.of(DISC, 1)), scenario.requests);
+        assertEquals(Map.of(DISC, 2, TOOL, 1), scenario.items);
+    }
+
+    @Test
     void storesPreexistingUnprotectedKindsAndKeepsTheProtectedPartOfTheSameItem() {
         Scenario scenario = new Scenario(1);
         scenario.items.put(STONE, 7);
@@ -394,7 +404,10 @@ class PickupCacheCycleTest {
             slots.set(1, slot(1, TOOL, 1));
             int unlocked = items.getOrDefault(DISC, 0) - 2;
             if (unlocked > 0) slots.set(2, slot(2, DISC, unlocked));
-            if (items.containsKey(STONE)) slots.set(3, slot(3, STONE, items.get(STONE)));
+            int stone = items.getOrDefault(STONE, 0);
+            for (int index = unlocked > 0 ? 3 : 2; stone > 0; index++, stone -= 64) {
+                slots.set(index, slot(index, STONE, Math.min(stone, 64)));
+            }
             return Optional.of(new PlayerInventorySnapshot(items, Map.of(), Map.of(), slots));
         }
 

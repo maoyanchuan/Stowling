@@ -6,6 +6,7 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerClickPlan;
 import dev.stowling.automation.ContainerInteractionBatch;
 import dev.stowling.automation.ItemIdentity;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
@@ -36,7 +37,7 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
     private ContainerTransferReceipt.Batch receiptBatch;
     private Set<String> requestedBases;
     private Function<List<ItemStack>, Map<String, Integer>> withdrawalPlan;
-    private final boolean quickWithdrawal;
+    private final WithdrawalPlacement placement;
     private final boolean withdraw;
     private final boolean inspect;
     private final boolean emptyBoxSupply;
@@ -68,7 +69,23 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
     private StorageTransferBatchConfirmation pendingConfirmation;
     private TaskModuleResult result;
 
-    enum Operation { READ, WITHDRAW, DEPOSIT, EMPTY_BOX_SUPPLY, EMPTY_BOX_RETURN }
+    enum Operation {
+        READ(null), WITHDRAW(WithdrawalPlacement.CARGO), WITHDRAW_HOTBAR_FIRST(WithdrawalPlacement.HOTBAR_FIRST),
+        DEPOSIT(null), EMPTY_BOX_SUPPLY(WithdrawalPlacement.HOTBAR_FIRST), EMPTY_BOX_RETURN(null);
+
+        final WithdrawalPlacement placement;
+
+        Operation(WithdrawalPlacement placement) {
+            this.placement = placement;
+        }
+
+        static Operation withdraw(WithdrawalPlacement placement) {
+            return switch (placement) {
+                case CARGO -> WITHDRAW;
+                case HOTBAR_FIRST -> WITHDRAW_HOTBAR_FIRST;
+            };
+        }
+    }
 
     private final MinecraftContainerModule.StorageConfirmation confirmed;
 
@@ -89,10 +106,10 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         this.remaining = new LinkedHashMap<>(requested);
         this.requestedBases = itemBases(requested);
         emptyBoxSupply = operation == Operation.EMPTY_BOX_SUPPLY;
-        withdraw = emptyBoxSupply || operation == Operation.WITHDRAW;
+        this.placement = operation.placement;
+        withdraw = placement != null;
         inspect = operation == Operation.READ;
         this.withdrawalPlan = withdrawalPlan;
-        this.quickWithdrawal = withdrawalPlan != null;
         this.warehouseConfirmation = warehouseConfirmation;
         this.visit = new MinecraftContainerVisit(minecraft, target);
     }
@@ -359,8 +376,8 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
     }
 
     private Move findMove(AbstractContainerMenu menu, Map<String, Integer> planned) {
-        var destinations = slots(menu, withdraw);
-        boolean quick = (!withdraw || quickWithdrawal) && (menu instanceof ChestMenu
+        var destinations = withdraw ? List.<Integer>of() : slots(menu, false);
+        boolean quick = !withdraw && (menu instanceof ChestMenu
                 || menu instanceof ShulkerBoxMenu || menu instanceof HopperMenu);
         for (int source : slots(menu, !withdraw)) {
             Slot from = menu.getSlot(source);
@@ -377,6 +394,14 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
             wanted -= direct == null ? planned.getOrDefault(key, 0)
                     : planned.values().stream().mapToInt(Integer::intValue).sum();
             if (wanted <= 0) continue;
+            if (withdraw) {
+                var plan = MinecraftContainerInteractions.planWithdrawal(menu, minecraft.player.getInventory(),
+                        stack, wanted, placement);
+                if (plan.isEmpty()) continue;
+                var to = plan.getFirst();
+                return new Move(source, to.menuSlot(), key, to.amount(),
+                        ContainerClickPlan.exact(stack.getCount(), to.amount()).size());
+            }
             if (quick && DepositTransferPlan.canQuickMove(wanted, stack.getCount(),
                     destinations.stream().map(menu::getSlot)
                             .mapToInt(slot -> MinecraftContainerInteractions.capacity(slot, stack)).sum())) {

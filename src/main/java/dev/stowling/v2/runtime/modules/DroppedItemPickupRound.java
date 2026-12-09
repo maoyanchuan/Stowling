@@ -1,6 +1,7 @@
 package dev.stowling.v2.runtime.modules;
 
 import dev.stowling.automation.CoordinateMovement;
+import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.ItemIdentity;
 import dev.stowling.backpack.BackpackModule.Contents;
 import dev.stowling.client.automation.WorldScanResult.EntityHit;
@@ -106,14 +107,17 @@ final class DroppedItemPickupRound implements TaskModuleExecutor {
         var drops = PickupScan.items(scan, context.storageAutomation()::isRecoveryDrop).stream()
                 .filter(hit -> !skipped.contains(hit.id()) && !receipts.contains(hit.id())).toList();
         if (target != null) {
-            var current = drops.stream().filter(hit -> hit.id().equals(target)).findFirst();
+            var current = drops.stream().filter(hit -> hit.id().equals(target) && canFit(contents, hit)).findFirst();
             if (current.isPresent()) return track(current.get(), contents);
             stopMoving();
         }
-        if (drops.isEmpty()) return settle(contents);
+        if (drops.isEmpty()) {
+            if (contents.pickupFreeSlots() == 0 && !contents.unlockedItems().isEmpty()) return unload(contents);
+            return settle(contents);
+        }
         quietTicks = 0;
         var player = context.pickupScan().playerPosition();
-        var next = drops.stream().filter(hit -> canFit(contents, hit.item().type()))
+        var next = drops.stream().filter(hit -> canFit(contents, hit))
                 .min(Comparator.comparingDouble((EntityHit hit) -> hit.position().distanceToSqr(player))
                         .thenComparingDouble(hit -> hit.position().distanceToSqr(point.x() + 0.5,
                                 point.y() + 0.5, point.z() + 0.5)));
@@ -127,10 +131,14 @@ final class DroppedItemPickupRound implements TaskModuleExecutor {
         return !clock.instant().isBefore(lastProgress.plusSeconds(120));
     }
 
-    private boolean canFit(Contents contents, String id) {
-        return contents.freeSlots() > 0 || contents.unlockedItems().keySet().stream()
-                .anyMatch(key -> ItemIdentity.base(key).equals(id)
-                        && contents.remainingCapacity(key, Integer.MAX_VALUE) > 0);
+    private boolean canFit(Contents contents, EntityHit hit) {
+        if (contents.pickupFreeSlots() > 0) return true;
+        String type = hit.item().type();
+        // The scan exposes base IDs. Check the live entity's components before pursuing a partial stack.
+        return contents.unlockedItems().keySet().stream().anyMatch(key -> ItemIdentity.base(key).equals(type)
+                && contents.pickupRemainingCapacity(key, Integer.MAX_VALUE) > 0)
+                && context.droppedItems().canPickUp(new DroppedItem(hit.id(), type, hit.item().count(),
+                        PickupScan.position(hit.cell())));
     }
 
     private TaskModuleResult track(EntityHit hit, Contents contents) {
@@ -147,7 +155,7 @@ final class DroppedItemPickupRound implements TaskModuleExecutor {
             }
         }
         if (++arrivalTicks < 40) return TaskModuleResult.waiting("等待掉落物吸入");
-        if (contents.freeSlots() == 0 && !contents.unlockedItems().isEmpty() && madeSpace.add(target)) {
+        if (contents.pickupFreeSlots() == 0 && !contents.unlockedItems().isEmpty() && madeSpace.add(target)) {
             stopMoving();
             return unload(contents);
         }

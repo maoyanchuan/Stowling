@@ -6,6 +6,7 @@ import dev.stowling.automation.ContainerInspectionPort;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferPort;
 import dev.stowling.automation.ContainerWithdrawalPort;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.client.automation.MinecraftStorageAccess.Operation;
 import dev.stowling.client.interaction.ClientActionScheduler;
 import dev.stowling.v2.runtime.modules.CountedWithdrawal;
@@ -13,6 +14,7 @@ import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
@@ -51,11 +53,17 @@ public final class MinecraftContainerModule {
     }
 
     StorageRequest interact(TaskExecutionContext context, ContainerTarget target,
+            ContainerInteraction request, WithdrawalPlacement placement) {
+        return interact(context, target, new ContainerInteraction(request.operation(), request.target(),
+                request.itemId(), request.count(), placement));
+    }
+
+    StorageRequest interact(TaskExecutionContext context, ContainerTarget target,
             ContainerInteraction request) {
         Operation operation = switch (request.operation()) {
             case OPEN -> Operation.READ;
             case DEPOSIT -> Operation.DEPOSIT;
-            case WITHDRAW -> Operation.WITHDRAW;
+            case WITHDRAW -> Operation.withdraw(request.placement());
         };
         var items = operation == Operation.READ ? Map.<String, Integer>of() : Map.of(request.itemId(), request.count());
         return new MinecraftStorageAccess(minecraft, context, target, items, operation,
@@ -63,10 +71,16 @@ public final class MinecraftContainerModule {
     }
 
     StorageRequest withdrawUpTo(TaskExecutionContext context, ContainerTarget target,
-            CountedWithdrawal request, java.util.function.Consumer<CountedWithdrawal.Receipt> settled) {
+            CountedWithdrawal request, WithdrawalPlacement placement, Consumer<CountedWithdrawal.Receipt> settled) {
+        return withdrawUpTo(context, target, new CountedWithdrawal(request.itemId(), request.count(),
+                request.edibleOnly(), request.stopAfterBatch(), placement), settled);
+    }
+
+    StorageRequest withdrawUpTo(TaskExecutionContext context, ContainerTarget target,
+            CountedWithdrawal request, Consumer<CountedWithdrawal.Receipt> settled) {
         var slots = new CountedWithdrawalSlots(request, settled);
         return new MinecraftStorageAccess(minecraft, context, target, Map.of(request.itemId(), request.count()),
-                Operation.WITHDRAW, null, null, null, null, slots, null);
+                Operation.withdraw(request.placement()), null, null, null, null, slots, null);
     }
 
     MinecraftContainerSnapshot snapshot(ContainerTarget target, boolean avoidDroppedItems) {
@@ -104,12 +118,22 @@ public final class MinecraftContainerModule {
 
         StorageRequest transfer(ContainerTarget target, Map<String, Integer> items, boolean withdraw,
                 MinecraftStorageSession session) {
-            var operation = withdraw ? Operation.WITHDRAW : Operation.DEPOSIT;
+            return transfer(target, items, withdraw, session, WithdrawalPlacement.CARGO);
+        }
+
+        StorageRequest transfer(ContainerTarget target, Map<String, Integer> items, boolean withdraw,
+                MinecraftStorageSession session, WithdrawalPlacement placement) {
+            var operation = withdraw ? Operation.withdraw(placement) : Operation.DEPOSIT;
             return request(target, items, operation, null, null, session);
         }
 
         StorageRequest collect(ContainerTarget target, Function<List<ItemStack>, Map<String, Integer>> plan) {
-            return request(target, Map.of(), Operation.WITHDRAW, plan, null, null);
+            return collect(target, plan, WithdrawalPlacement.CARGO);
+        }
+
+        StorageRequest collect(ContainerTarget target, Function<List<ItemStack>, Map<String, Integer>> plan,
+                WithdrawalPlacement placement) {
+            return request(target, Map.of(), Operation.withdraw(placement), plan, null, null);
         }
 
         StorageRequest withdrawEmptyBox(ContainerTarget supply, String key) {
@@ -125,7 +149,12 @@ public final class MinecraftContainerModule {
         }
 
         StorageRequest warehouseBox(ContainerTarget target, String key, boolean withdraw, Runnable onConfirmed) {
-            var operation = withdraw ? Operation.WITHDRAW : Operation.DEPOSIT;
+            return warehouseBox(target, key, withdraw, WithdrawalPlacement.HOTBAR_FIRST, onConfirmed);
+        }
+
+        StorageRequest warehouseBox(ContainerTarget target, String key, boolean withdraw,
+                WithdrawalPlacement placement, Runnable onConfirmed) {
+            var operation = withdraw ? Operation.withdraw(placement) : Operation.DEPOSIT;
             return request(target, Map.of(key, 1), operation, null, onConfirmed, null);
         }
 

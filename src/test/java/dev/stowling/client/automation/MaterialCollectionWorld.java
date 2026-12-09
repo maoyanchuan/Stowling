@@ -12,6 +12,7 @@ import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.PlayerInventorySlot;
 import dev.stowling.automation.PlayerInventorySnapshot;
 import dev.stowling.automation.ShulkerOperationsPort;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.client.interaction.MinecraftClientActionScheduler;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.schedule.StopOutcome;
@@ -51,6 +52,7 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.Level;
@@ -294,9 +296,9 @@ final class MaterialCollectionWorld {
                 dev.stowling.v2.model.ContainerInteraction direct) {
             ((TestLevel) client.level).world.super(target, switch (operation) {
                 case READ -> null;
-                case WITHDRAW, DEPOSIT -> plan != null ? plan : stacks -> items;
+                case WITHDRAW, WITHDRAW_HOTBAR_FIRST, DEPOSIT -> plan != null ? plan : stacks -> items;
                 default -> throw new AssertionError(operation);
-            }, operation == MinecraftStorageAccess.Operation.WITHDRAW, confirm);
+            }, client.player.getInventory(), operation.placement, confirm);
             assertNull(warehouseConfirmation);
             assertNull(counted);
             assertNull(direct);
@@ -321,7 +323,8 @@ final class MaterialCollectionWorld {
     private class Access implements MinecraftContainerModule.StorageRequest {
         private final ContainerTarget target;
         private final Function<List<ItemStack>, Map<String, Integer>> plan;
-        private final boolean withdrawal;
+        private final WithdrawalPlacement placement;
+        private final Inventory inventory;
         private final MinecraftContainerModule.StorageConfirmation confirm;
         private Map<String, Integer> offer;
         private final Map<String, Integer> moved = new LinkedHashMap<>();
@@ -329,10 +332,11 @@ final class MaterialCollectionWorld {
         private TaskModuleResult result;
 
         Access(ContainerTarget target, Function<List<ItemStack>, Map<String, Integer>> plan,
-                boolean withdrawal, MinecraftContainerModule.StorageConfirmation confirm) {
+                Inventory inventory, WithdrawalPlacement placement, MinecraftContainerModule.StorageConfirmation confirm) {
             this.target = target;
             this.plan = plan;
-            this.withdrawal = withdrawal;
+            this.placement = placement;
+            this.inventory = inventory;
             this.confirm = confirm;
         }
 
@@ -353,6 +357,7 @@ final class MaterialCollectionWorld {
 
         public TaskModuleResult tick() {
             if (result != null) return result;
+            boolean withdrawal = placement != null;
             var chest = Objects.requireNonNull(containers.get(target.position()), "没有该容器");
             if (plan == null) {
                 reads.add(target.position());
@@ -377,7 +382,7 @@ final class MaterialCollectionWorld {
                 String key = entry.getKey();
                 int n = f == null ? entry.getValue() : f.confirmed();
                 assertTrue(n >= 0 && n <= entry.getValue());
-                int actual = move(withdrawal ? chest : backpack, withdrawal ? backpack : chest, key, n);
+                int actual = withdrawal ? withdraw(chest, inventory, key, n, placement) : move(backpack, chest, key, n);
                 if (actual > 0) moved.put(key, actual);
             }
             if (confirm != null) confirm.accept(withdrawal, transferred());
@@ -388,6 +393,20 @@ final class MaterialCollectionWorld {
             }
             return result = stopped ? TaskModuleResult.failed("已确认当前批次并停止") : TaskModuleResult.succeeded("已确认");
         }
+    }
+
+    private static int withdraw(SimpleContainer chest, Inventory inventory, String key, int wanted, WithdrawalPlacement placement) {
+        var menu = ChestMenu.threeRows(0, inventory);
+        int left = wanted;
+        for (int i = 0; i < chest.getContainerSize() && left > 0; i++) {
+            var stack = chest.getItem(i);
+            if (stack.isEmpty() || !MinecraftItemIdentity.key(stack).equals(key)) continue;
+            for (var to : MinecraftContainerInteractions.planWithdrawal(menu, inventory, stack, left, placement)) {
+                assertTrue(menu.getSlot(to.menuSlot()).safeInsert(chest.removeItem(i, to.amount())).isEmpty());
+                left -= to.amount();
+            }
+        }
+        return wanted - left;
     }
 
     private static int move(SimpleContainer from, SimpleContainer to, String key, int wanted) {

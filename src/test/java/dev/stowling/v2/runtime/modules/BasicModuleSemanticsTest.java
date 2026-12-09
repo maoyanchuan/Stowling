@@ -32,6 +32,7 @@ import dev.stowling.automation.ItemIdentity;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.WorldObservation;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.automation.WorldObserver;
 import dev.stowling.client.interaction.BaritoneAutomationNavigation;
 import dev.stowling.domain.BlockPosition;
@@ -3385,7 +3386,8 @@ class BasicModuleSemanticsTest {
             action.requestStop();
             assertFalse(action.safeToStop());
             assertEquals(TaskModuleState.SUCCEEDED, action.tick().state());
-            assertEquals(new CountedWithdrawal("minecraft:bread", 1, true, enabled), storage.request);
+            assertEquals(new CountedWithdrawal("minecraft:bread", 1, true, enabled, WithdrawalPlacement.HOTBAR_FIRST),
+                    storage.request);
             assertTrue(action.safeToStop());
             assertEquals(Map.of("minecraft:bread", 1), workspace.managedItems());
         }

@@ -3,6 +3,7 @@ package dev.stowling.backpack;
 import dev.stowling.automation.PlayerInventorySlot;
 import dev.stowling.automation.PlayerInventorySnapshot;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,13 +18,93 @@ class BackpackModuleTest {
     private static final String ITEM = "minecraft:ender_pearl";
     private static final String NAMED = ITEM + "#named";
 
-    private static PlayerInventorySnapshot inventory() {
-        var slots = new ArrayList<>(IntStream.range(0, 36)
+    private static List<PlayerInventorySlot> emptySlots() {
+        return new ArrayList<>(IntStream.range(0, 36)
                 .mapToObj(PlayerInventorySlot::empty).toList());
+    }
+
+    private static PlayerInventorySnapshot inventory() {
+        var slots = emptySlots();
         slots.set(0, new PlayerInventorySlot(0, ITEM, ITEM, 11, 16, List.of(), 0, 0));
         slots.set(1, new PlayerInventorySlot(1, ITEM, ITEM, 7, 16, List.of(), 0, 0));
         slots.set(2, new PlayerInventorySlot(2, NAMED, ITEM, 3, 16, List.of(), 0, 0));
         return new PlayerInventorySnapshot(Map.of(ITEM, 18, NAMED, 3), Map.of(), Map.of(), slots);
+    }
+
+    private static void put(List<PlayerInventorySlot> slots, int index, String key, int count,
+            int maxCount) {
+        slots.set(index, new PlayerInventorySlot(index, key, key, count, maxCount, List.of(), 0, 0));
+    }
+
+    private static BackpackModule.Contents inspect(List<PlayerInventorySlot> slots, Set<Integer> locks) {
+        var counts = new LinkedHashMap<String, Integer>();
+        slots.stream().filter(slot -> slot.count() > 0)
+                .forEach(slot -> counts.merge(slot.key(), slot.count(), Integer::sum));
+        var snapshot = new PlayerInventorySnapshot(counts, Map.of(), Map.of(), slots);
+        var module = new BackpackModule(PlayerInventorySnapshot.protection(Map.of()), ignored -> {});
+        module.restoreLocks(snapshot);
+        module.setLocked(locks, true, "测试");
+        return module.inspect(snapshot).orElseThrow();
+    }
+
+    @Test
+    void emptyInventoryOffersOnlyTwentySevenOrdinaryCargoSlots() {
+        var view = inspect(emptySlots(), Set.of());
+        assertEquals(36, view.freeSlots());
+        assertEquals(27, view.cargoFreeSlots());
+        assertEquals(9, view.hotbarFreeSlots());
+        assertEquals(27, view.pickupFreeSlots());
+    }
+
+    @Test
+    void cargoCanTopUpOnlyMainInventoryStacksWhilePickupCanTopUpBothRegions() {
+        var slots = emptySlots();
+        put(slots, 8, ITEM, 8, 16);
+        put(slots, 9, ITEM, 8, 16);
+        put(slots, 35, NAMED, 5, 16);
+        var view = inspect(slots, Set.of());
+        assertEquals(25, view.cargoFreeSlots());
+        assertEquals(8, view.cargoRemainingCapacity(ITEM, 16) - view.cargoFreeSlots() * 16);
+        assertEquals(25 * 16 + 11, view.cargoRemainingCapacity(NAMED, 16));
+        assertEquals(33 * 16 + 16, view.remainingCapacity(ITEM, 16));
+        assertEquals(24 * 16 + 16, view.pickupRemainingCapacity(ITEM, 16));
+    }
+
+    @Test
+    void pickupAtTheLimitCanOnlyTopUpExistingStacks() {
+        var slots = emptySlots();
+        put(slots, 0, "minecraft:diamond_pickaxe", 1, 1);
+        put(slots, 1, "minecraft:bread", 20, 64);
+        for (int index = 2; index < 29; index++) {
+            put(slots, index, ITEM, 16, 16);
+        }
+        put(slots, 2, ITEM, 8, 16);
+        var view = inspect(slots, Set.of(0, 1));
+        assertEquals(7, view.freeSlots());
+        assertEquals(0, view.hotbarFreeSlots());
+        assertEquals(7, view.cargoFreeSlots());
+        assertEquals(0, view.pickupFreeSlots());
+        assertEquals(8, view.pickupRemainingCapacity(ITEM, 16));
+        assertEquals(0, view.pickupRemainingCapacity(NAMED, 16));
+
+        put(slots, 29, NAMED, 16, 16);
+        assertEquals(0, inspect(slots, Set.of(0, 1)).pickupFreeSlots());
+    }
+
+    @Test
+    void twelveLockedHalfStacksLimitPickupToActualSpaceAndCannotBeToppedUp() {
+        var slots = emptySlots();
+        for (int index = 0; index < 12; index++) {
+            put(slots, index, ITEM, 8, 16);
+        }
+        var view = inspect(slots, Set.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11));
+        assertEquals(24, view.freeSlots());
+        assertEquals(0, view.hotbarFreeSlots());
+        assertEquals(24, view.cargoFreeSlots());
+        assertEquals(24, view.pickupFreeSlots());
+        assertEquals(24 * 16, view.remainingCapacity(ITEM, 16));
+        assertEquals(24 * 16, view.cargoRemainingCapacity(ITEM, 16));
+        assertEquals(24 * 16, view.pickupRemainingCapacity(ITEM, 16));
     }
 
     @Test

@@ -11,7 +11,9 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.InventorySlotFixture;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
+import dev.stowling.automation.PlayerInventorySlot;
 import dev.stowling.automation.PlayerInventorySnapshot;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.ContainerInteraction;
@@ -25,6 +27,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class WarehouseModuleTest {
     private static final String STONE = "minecraft:stone";
@@ -45,11 +49,13 @@ class WarehouseModuleTest {
         final WarehouseStock stock = workspace.warehouse();
         final List<BlockPosition> walks = new ArrayList<>();
         final List<Integer> quantities = new ArrayList<>();
+        final List<WithdrawalPlacement> placements = new ArrayList<>();
         final List<ContainerTarget> opens = new ArrayList<>();
         final Map<ContainerTarget, Slots> live = new HashMap<>();
         ContainerTarget jammed;
         BlockPosition unreachable;
         final InventorySlotFixture slots = new InventorySlotFixture();
+        PlayerInventorySnapshot backpack;
         int carried;
         int firstConfirmed = 20;
         int unknown;
@@ -61,11 +67,11 @@ class WarehouseModuleTest {
         Set<Integer> locks = Set.of();
 
         WarehouseModule warehouse() {
-            return warehouse((target, key, withdraw) -> { throw new AssertionError(); });
+            return warehouse((target, key, withdraw, placement) -> { throw new AssertionError(); });
         }
 
         WarehouseModule warehouse(WarehouseModule.BoxInteraction boxes) {
-            var inventory = new PlayerInventoryManager(() -> Optional.of(slots.snapshot(
+            var inventory = new PlayerInventoryManager(() -> Optional.of(backpack != null ? backpack : slots.snapshot(
                     carried == 0 ? Map.of() : Map.of(exactItem, carried))));
             inventory.configureProtection(PlayerInventorySnapshot.locks(locks), ignored -> {});
             var ports = TaskModuleRuntimeRegistry.unavailablePorts(this);
@@ -90,6 +96,7 @@ class WarehouseModuleTest {
                 };
             }
             quantities.add(request.count());
+            placements.add(request.placement());
             return new TaskModuleExecutor() {
                 public TaskModuleResult start() { return tick(); }
                 public TaskModuleResult tick() {
@@ -279,8 +286,10 @@ class WarehouseModuleTest {
         var game = new Game();
         var keys = new ArrayList<String>();
         var directions = new ArrayList<Boolean>();
-        var module = game.warehouse((target, key, withdraw) -> {
+        game.backpack = withEmptySlots(8, 9);
+        var module = game.warehouse((target, key, withdraw, placement) -> {
             assertEquals(A, target);
+            if (withdraw) assertEquals(WithdrawalPlacement.HOTBAR_FIRST, placement);
             keys.add(key);
             directions.add(withdraw);
             return new TaskModuleExecutor() {
@@ -301,6 +310,54 @@ class WarehouseModuleTest {
         assertEquals(List.of(original, recovered), keys);
         assertEquals(List.of(true, false), directions);
         assertTrue(game.opens.isEmpty());
+        game.backpack = withEmptySlots(0, 0);
+        assertEquals(TaskModuleState.FAILED, finish(module.withdrawBox(A, original)).state());
+        assertEquals(List.of(original, recovered), keys);
+    }
+
+    // Occupied slots contain partial dirt stacks. A borrowed box needs a genuinely empty slot.
+    private static PlayerInventorySnapshot withEmptySlots(int first, int end) {
+        String dirt = "minecraft:dirt";
+        var slots = IntStream.range(0, 36).mapToObj(index -> index >= first && index < end
+                ? PlayerInventorySlot.empty(index)
+                : new PlayerInventorySlot(index, dirt, dirt, 1, 64, List.of(), 0, 0)).toList();
+        int occupied = 36 - (end - first);
+        return new PlayerInventorySnapshot(occupied == 0 ? Map.of() : Map.of(dirt, occupied),
+                Map.of(), Map.of(), slots);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = WarehouseModule.ItemUse.class, names = {"STORAGE", "CLASSIFIED_STORAGE", "MATERIAL"})
+    void cargoStopsWithOnlyHotbarSpaceAndUsesCargoWhenAMainSlotOpens(WarehouseModule.ItemUse use) {
+        var game = new Game();
+        var module = game.warehouse().forUse(use);
+        game.backpack = withEmptySlots(0, 9);
+        assertEquals(TaskModuleState.FAILED, finish(module.withdraw(List.of(B), ORDER)).state());
+        assertTrue(game.walks.isEmpty());
+        game.backpack = withEmptySlots(0, 10);
+        assertEquals(TaskModuleState.SUCCEEDED, finish(module.withdraw(List.of(B), ORDER)).state());
+        assertEquals(List.of(WithdrawalPlacement.CARGO), game.placements);
+    }
+
+    @Test
+    void sameBoxIsCargoForMaterialDeliveryAndHotbarFirstForPacking() {
+        var game = new Game();
+        game.exactItem = "minecraft:blue_shulker_box";
+        var order = List.of(new WarehouseModule.Item(game.exactItem, 36, 1));
+        var module = game.warehouse();
+        var material = module.forUse(WarehouseModule.ItemUse.MATERIAL);
+        game.backpack = withEmptySlots(0, 9);
+        assertEquals(TaskModuleState.FAILED, finish(material.withdraw(List.of(B), order)).state());
+        assertTrue(game.opens.isEmpty());
+        var packing = module.forUse(WarehouseModule.ItemUse.PACKING).withdraw(List.of(B),
+                List.of(new WarehouseModule.Item(game.exactItem, 9, 1)));
+        assertEquals(TaskModuleState.SUCCEEDED, finish(packing).state());
+        game.backpack = withEmptySlots(0, 36);
+        var cargo = material.withdraw(List.of(B), order);
+        finish(cargo);
+        assertEquals(Map.of(game.exactItem, 27), cargo.quantities().confirmed());
+        assertEquals(List.of(9, 27), game.quantities);
+        assertEquals(List.of(WithdrawalPlacement.HOTBAR_FIRST, WithdrawalPlacement.CARGO), game.placements);
     }
 
     @Test

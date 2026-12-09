@@ -3,6 +3,7 @@ package dev.stowling.v2.runtime.modules;
 import dev.stowling.automation.ContainerStockSnapshot;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ItemIdentity;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.backpack.BackpackModule;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.ContainerInteraction;
@@ -36,6 +37,10 @@ public final class WarehouseModule {
     /** Packing pools empty boxes. A material list distinguishes their item IDs. */
     public enum ItemUse {
         STORAGE, CLASSIFIED_STORAGE, PACKING, MATERIAL;
+
+        public WithdrawalPlacement withdrawalPlacement() {
+            return this == PACKING ? WithdrawalPlacement.HOTBAR_FIRST : WithdrawalPlacement.CARGO;
+        }
 
         public String requestId(String id) {
             return this != MATERIAL && ItemIdentity.isBox(id) ? "minecraft:shulker_box" : id;
@@ -95,7 +100,15 @@ public final class WarehouseModule {
 
     @FunctionalInterface
     public interface BoxInteraction {
-        TaskModuleExecutor move(ContainerTarget target, String exactKey, boolean withdraw);
+        TaskModuleExecutor move(ContainerTarget target, String exactKey, boolean withdraw, WithdrawalPlacement placement);
+
+        default TaskModuleExecutor borrow(TaskExecutionContext context, ContainerTarget target, String key) {
+            context.inventory().observe();
+            if (context.inventory().backpackContents().filter(pack -> pack.freeSlots() >= 1).isEmpty()) {
+                return WarehouseVisit.declined("背包没有可用空格借盒");
+            }
+            return move(target, key, true, WithdrawalPlacement.HOTBAR_FIRST);
+        }
     }
 
     public record StoredBox(String key, int count, Map<String, Integer> contents) {
@@ -268,7 +281,7 @@ public final class WarehouseModule {
 
     public static WarehouseModule forContext(TaskExecutionContext context,
             Interaction open) {
-        return forContext(context, open, (target, key, withdraw) -> {
+        return forContext(context, open, (target, key, withdraw, placement) -> {
             throw new UnsupportedOperationException("当前环境未提供指定潜影盒存取");
         });
     }
@@ -309,7 +322,8 @@ public final class WarehouseModule {
         if (key == null || !ItemIdentity.isBox(key)) {
             throw new IllegalArgumentException("请指定现场识别的潜影盒");
         }
-        return new WarehouseVisit(context.navigation(), target, () -> boxes.move(target, key, withdraw));
+        return new WarehouseVisit(context.navigation(), target, () -> withdraw ? boxes.borrow(context, target, key)
+                : boxes.move(target, key, false, WithdrawalPlacement.CARGO));
     }
 
     public List<Candidate> query(List<ContainerTarget> allowed, String itemId) {
@@ -422,18 +436,21 @@ public final class WarehouseModule {
                 candidates = ordered.map(Candidate::target).toList();
                 next = 0;
             }
-            if (next == candidates.size()) {
-                if (sourceBoxes.isEmpty()) return nextItem("候选容器已用尽");
-                var box = sourceBoxes.removeFirst();
-                target = box.source();
-                unpacking = packed.unpack(target, box.key(), item, remaining.get(item.itemId()), use);
-                return settleBox(unpacking.start());
-            }
+            if (next == candidates.size() && sourceBoxes.isEmpty()) return nextItem("候选容器已用尽");
             context.inventory().observe();
             var contents = context.inventory().backpackContents();
             if (contents.isEmpty()) {
                 reasons.add("背包不可用");
                 return finish();
+            }
+            if (next == candidates.size()) {
+                int wanted = Math.min(remaining.get(item.itemId()),
+                        withdrawalCapacity(contents.get(), item, WithdrawalPlacement.CARGO));
+                if (wanted == 0) return nextItem("背包没有可用容量");
+                var box = sourceBoxes.removeFirst();
+                target = box.source();
+                unpacking = packed.unpack(target, box.key(), item, wanted, use);
+                return settleBox(unpacking.start());
             }
             target = candidates.get(next++);
             var targetUse = operation == Operation.DEPOSIT && use == ItemUse.STORAGE
@@ -445,7 +462,7 @@ public final class WarehouseModule {
             if (sent == 0) return nextItem(operation == Operation.WITHDRAW
                     ? "背包没有可用容量" : "背包没有可存入的物品");
             var request = new ContainerInteraction(operation, ResourceReference.output("storage"),
-                    item.itemId(), sent);
+                    item.itemId(), sent, targetUse.withdrawalPlacement());
             visit = new WarehouseVisit(context.navigation(), target, () -> {
                 account = new WarehouseAccess(context, target);
                 return open.open(target, request, targetUse);
@@ -454,15 +471,21 @@ public final class WarehouseModule {
         }
 
         private int available(BackpackModule.Contents backpack, Item item, ItemUse targetUse) {
-            var unlocked = backpack.unlockedItems();
-            if (operation == Operation.DEPOSIT) return targetUse.depositItems(unlocked, item.itemId())
+            if (operation == Operation.DEPOSIT) return targetUse.depositItems(backpack.unlockedItems(), item.itemId())
                     .values().stream().mapToInt(Integer::intValue).sum();
+            return withdrawalCapacity(backpack, item, targetUse.withdrawalPlacement());
+        }
+
+        private int withdrawalCapacity(BackpackModule.Contents backpack, Item item, WithdrawalPlacement placement) {
             // Empty slots are shared by all component variants. Count their capacity only once.
-            int empty = Math.multiplyExact(backpack.freeSlots(), item.stackLimit());
+            boolean cargo = placement == WithdrawalPlacement.CARGO;
+            int empty = Math.multiplyExact(cargo ? backpack.cargoFreeSlots() : backpack.freeSlots(), item.stackLimit());
             int capacity = empty;
-            for (var key : unlocked.keySet()) {
+            for (var key : backpack.unlockedItems().keySet()) {
                 if (use.matches(item.itemId(), key)) {
-                    capacity += backpack.remainingCapacity(key, item.stackLimit()) - empty;
+                    int forKey = cargo ? backpack.cargoRemainingCapacity(key, item.stackLimit())
+                            : backpack.remainingCapacity(key, item.stackLimit());
+                    capacity += forKey - empty;
                 }
             }
             return capacity;

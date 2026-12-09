@@ -117,6 +117,43 @@ class DroppedItemPickupRoundTest {
     }
 
     @Test
+    void fillingTheLastCargoSlotWhileTrackingImmediatelyUnloadsHotbarAndMainInventory() {
+        var g = new Game();
+        String pick = "minecraft:diamond_pickaxe", bread = "minecraft:bread";
+        g.items.put(pick, 1);
+        g.items.put(bread, 5);
+        g.items.put(STONE, 26 * 64);
+        g.lock(pick);
+        g.lock(bread);
+        g.walk = NavigationStatus.NAVIGATING;
+        g.add(1, "minecraft:glass");
+        g.begin();
+        assertEquals(List.of(1), g.walks);
+        g.items.put(DIRT, 64);
+        assertEquals(TaskModuleResult.running("准备存入全部未锁定物品"), g.tick());
+        assertEquals(1, g.stops);
+        assertEquals(7, g.inventory.backpackContents().orElseThrow().cargoFreeSlots());
+        g.untilStored();
+        g.tick();
+        assertEquals(Map.of(STONE, 26 * 64, DIRT, 64), g.stored);
+        assertEquals(Map.of(pick, 1, bread, 5), g.items);
+    }
+
+    @Test
+    void atCargoLimitWalksPastNewItemToTopUpPartialStackThenUnloads() {
+        var g = new Game();
+        g.items.put(STONE, 27 * 64 - 1);
+        g.add(1, DIRT);
+        var matching = g.add(2, STONE);
+        g.begin();
+        assertEquals(List.of(2), g.walks);
+        g.collect(matching);
+        assertEquals(TaskModuleResult.running("准备存入全部未锁定物品"), g.tick());
+        g.untilStored();
+        assertEquals(Map.of(STONE, 27 * 64), g.stored);
+    }
+
+    @Test
     void lockedPartialStackDoesNotSupplyCapacity() {
         var g = new Game();
         g.items.put(STONE, 1);

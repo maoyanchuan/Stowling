@@ -9,6 +9,7 @@ import dev.stowling.automation.PlayerInventorySnapshot;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.ShulkerOperationsPort;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.runtime.modules.*;
@@ -25,6 +26,8 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.component.ItemContainerContents;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WarehouseBoxWithdrawalTest {
@@ -46,6 +49,7 @@ class WarehouseBoxWithdrawalTest {
     private boolean returned;
     private boolean recovered;
     private boolean mismatched;
+    private PlayerInventorySnapshot initialBackpack = new InventorySlotFixture().snapshot(Map.of());
     private final NavigationPort navigation = new NavigationPort() {
         public NavigationStatus start(BlockPosition p) { throw new AssertionError(); }
         public NavigationStatus status(BlockPosition p) { throw new AssertionError(); }
@@ -59,9 +63,8 @@ class WarehouseBoxWithdrawalTest {
             new TaskRunWorkspace(), new PlayerInventoryManager(() -> java.util.Optional.of(backpack())));
 
     private PlayerInventorySnapshot backpack() {
-        var empty = new InventorySlotFixture().snapshot(Map.of());
-        if (!recovered) return empty;
-        var slots = new ArrayList<>(empty.slots());
+        if (!recovered) return initialBackpack;
+        var slots = new ArrayList<>(initialBackpack.slots());
         slots.set(0, new PlayerInventorySlot(0, UPDATED, "minecraft:shulker_box", 1, 1,
                 List.of(), 0, 0, Map.of(GLASS, mismatched ? 1 : inside, IRON, 8)));
         return new PlayerInventorySnapshot(Map.of(UPDATED, 1), Map.of(), Map.of(), slots);
@@ -101,8 +104,9 @@ class WarehouseBoxWithdrawalTest {
         MinecraftTestBootstrap.initialize();
         var boxed = new WarehouseModule.StoredBox(KEY, boxCount, Map.of(GLASS, 64, IRON, 8));
         context.workspace().warehouse().observe(SOURCE, Map.of(KEY, boxCount, GLASS, looseGlass));
-        WarehouseModule.BoxInteraction boxes = (target, key, borrow) -> action(() -> {
+        WarehouseModule.BoxInteraction boxes = (target, key, borrow, placement) -> action(() -> {
             assertEquals(SOURCE, target);
+            if (borrow) assertEquals(WithdrawalPlacement.HOTBAR_FIRST, placement);
             calls.add(borrow ? "borrow" : "return");
             assertEquals(borrow || inside == 64 && !calls.contains("recover") ? KEY : UPDATED, key);
             if (key.equals(unconfirmedBox)) return TaskModuleResult.unconfirmed("等待核对", Map.of(key, 1));
@@ -137,7 +141,7 @@ class WarehouseBoxWithdrawalTest {
                                 calls.add("take");
                                 var plan = MinecraftWarehouseManagement.withdrawalPlan(List.of(
                                         new ItemStack(Items.GLASS, inside), new ItemStack(Items.IRON_INGOT, 8)),
-                                        selected.itemId(), wanted, context, use, 1);
+                                        selected.itemId(), wanted, context, use, true);
                                 assertEquals(Map.of(GLASS, 20), plan);
                                 if (uncertain) {
                                     moved = Map.of(GLASS, 3);
@@ -157,6 +161,31 @@ class WarehouseBoxWithdrawalTest {
 
     private WarehouseModule.Transfer request() { return warehouse().withdraw(List.of(SOURCE), List.of(item)); }
 
+    @ParameterizedTest
+    @CsvSource({"8, false, 128", "9, false, 64", "9, true, 64"})
+    void unpackUsesBothCargoSlotsOnlyWhenTheBoxCanReturnToTheHotbar(
+            int occupiedHotbar, boolean lockHotbar, int expectedGlass) {
+        MinecraftTestBootstrap.initialize();
+        var slots = new ArrayList<PlayerInventorySlot>();
+        for (int i = 0; i < 36; i++) {
+            boolean occupied = i < occupiedHotbar || i >= 9 && i < 34;
+            slots.add(occupied ? new PlayerInventorySlot(i, IRON, IRON, 64, 64, List.of(), 0, 0)
+                    : PlayerInventorySlot.empty(i));
+        }
+        initialBackpack = new PlayerInventorySnapshot(Map.of(IRON, (occupiedHotbar + 25) * 64),
+                Map.of(), Map.of(), slots);
+        if (lockHotbar) {
+            var locks = Set.of(0, 1, 2, 3, 4, 5, 6, 7, 8);
+            context.inventory().configureProtection(PlayerInventorySnapshot.locks(locks), ignored -> {});
+            context.inventory().observe();
+            assertEquals(locks, context.inventory().lockedSlots());
+        }
+        var glass = new ItemStack(Items.GLASS, 64);
+        var plan = MinecraftWarehouseManagement.withdrawalPlan(List.of(glass, glass.copy(), glass.copy()),
+                GLASS, 192, context, WarehouseModule.ItemUse.MATERIAL, true);
+        assertEquals(Map.of(GLASS, expectedGlass), plan);
+    }
+
     private TaskModuleResult finish(WarehouseModule.Transfer transfer) {
         for (int i = 0; i < 40; i++) {
             var result = transfer.tick();
@@ -171,6 +200,22 @@ class WarehouseBoxWithdrawalTest {
         assertEquals(TaskModuleState.FAILED, finish(transfer).state());
         assertTrue(calls.isEmpty());
         assertTrue(transfer.quantities().confirmed().isEmpty());
+    }
+
+    @Test void cargoFilledByLooseStockReportsCapacityBeforeBorrowing() {
+        var slots = new InventorySlotFixture();
+        slots.snapshot(Map.of(IRON, 35 * 64));
+        initialBackpack = slots.snapshot(Map.of(IRON, 35 * 64, GLASS, 63));
+        looseGlass = 1;
+        var transfer = request();
+        for (int i = 0; i < 5 && transfer.quantities().confirmed().isEmpty(); i++) transfer.tick();
+        assertEquals(Map.of(GLASS, 1), transfer.quantities().confirmed());
+        initialBackpack = slots.snapshot(Map.of(IRON, 35 * 64, GLASS, 64));
+        var result = finish(transfer);
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertTrue(result.message().endsWith(GLASS + " 背包没有可用容量"));
+        assertEquals(Map.of(GLASS, 19), transfer.quantities().remaining());
+        assertTrue(calls.isEmpty());
     }
 
     @Test void withdrawsTwentyAndReturnsTheRemainingFortyFour() {
@@ -283,7 +328,7 @@ class WarehouseBoxWithdrawalTest {
         var stock = context.workspace().warehouse();
         stock.observe(SOURCE, snapshot);
         var storage = WarehouseModule.forContext(context, (target, req, use) -> action(() ->
-                TaskModuleResult.succeeded("已盘点")), (target, key, withdraw) -> { throw new AssertionError(); },
+                TaskModuleResult.succeeded("已盘点")), (target, key, withdraw, placement) -> { throw new AssertionError(); },
                 new WarehouseModule.PackedStock() {
                     public List<WarehouseModule.StoredBox> boxesAt(ContainerTarget target) {
                         return MinecraftWarehouseManagement.storedBoxes(snapshot, snapshot.counts());
@@ -308,13 +353,13 @@ class WarehouseBoxWithdrawalTest {
 
             for (String id : List.of(GLASS, pickId, boxId)) {
                 var deposit = use.depositItems(snapshot.counts(), id);
-                var withdraw = MinecraftWarehouseManagement.withdrawalPlan(stacks, id, 64, context, use, 0);
+                var withdraw = MinecraftWarehouseManagement.withdrawalPlan(stacks, id, 64, context, use, false);
                 if (id.equals(GLASS) && use == WarehouseModule.ItemUse.STORAGE) {
                     assertEquals(Map.of(GLASS, 8, MinecraftItemIdentity.key(sample), 4), deposit);
                 } else {
                     assertEquals(withdraw, deposit);
                 }
-                assertEquals(withdraw, MinecraftWarehouseManagement.withdrawalPlan(stacks, id, 64, context, use, 1));
+                assertEquals(withdraw, MinecraftWarehouseManagement.withdrawalPlan(stacks, id, 64, context, use, true));
                 if (id.equals(GLASS)) assertEquals(Map.of(GLASS, 8), withdraw);
                 if (id.equals(pickId)) assertEquals(Map.of(pickId, 1, MinecraftItemIdentity.key(namedPick), 1), withdraw);
                 if (id.equals(boxId)) {

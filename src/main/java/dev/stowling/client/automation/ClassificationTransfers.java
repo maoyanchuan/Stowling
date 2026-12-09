@@ -1,6 +1,7 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
@@ -28,7 +29,12 @@ final class ClassificationTransfers {
     }
 
     MinecraftContainerModule.StorageRequest withdrawal(ContainerTarget target, Map<String, Integer> items) {
-        return requests.transfer(target, items, true, null);
+        return withdrawal(target, items, WithdrawalPlacement.CARGO);
+    }
+
+    MinecraftContainerModule.StorageRequest withdrawal(ContainerTarget target, Map<String, Integer> items,
+            WithdrawalPlacement placement) {
+        return requests.transfer(target, items, true, null, placement);
     }
 
     WarehouseVisit visit(MinecraftContainerModule.StorageRequest request) {

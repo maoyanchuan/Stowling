@@ -68,6 +68,14 @@ public final class WarehouseVisit implements TaskModuleExecutor {
         return interaction != null;
     }
 
+    public static TaskModuleExecutor declined(String reason) {
+        return new TaskModuleExecutor() {
+            public TaskModuleResult start() { return tick(); }
+            public TaskModuleResult tick() { return TaskModuleResult.failed(reason); }
+            public void cancel() {}
+        };
+    }
+
     private void stopApproach() {
         approach.cancel();
         terminal = TaskModuleResult.failed("已在开箱前停止");

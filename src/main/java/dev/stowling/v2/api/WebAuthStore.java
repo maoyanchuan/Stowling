@@ -42,6 +42,11 @@ public final class WebAuthStore {
     static final int SESSION_SECONDS = 7 * 24 * 60 * 60;
     private final Path file;
     final boolean enabled;
+    private Runnable changed = () -> {};
+
+    synchronized void onChange(Runnable listener) {
+        changed = listener;
+    }
     private Map<UUID, Account> accounts = new LinkedHashMap<>();
     private final Map<String, Session> sessions = new HashMap<>();
     private final ArrayDeque<LoginFailure> failures = new ArrayDeque<>();
@@ -114,6 +119,7 @@ public final class WebAuthStore {
             Files.deleteIfExists(temporary);
         }
         accounts = next;
+        changed.run();
     }
 
     synchronized boolean setupRequired() {
@@ -203,6 +209,10 @@ public final class WebAuthStore {
                 json.has("note") ? textField(json, "note") : before.note, before.createdAt,
                 Instant.now().toString(), json.has("permissions")
                         ? WebPermissions.parse(jsonObject(json.get("permissions"), "permissions")) : before.permissions);
+        if (info.admin == before.admin && info.enabled == before.enabled && info.note.equals(before.note)
+                && info.permissions.equals(before.permissions) && (!json.has("password") || textField(json, "password").isEmpty())) {
+            return before;
+        }
         if (!info.admin || !info.enabled) protectLastAdmin(before);
         String password = json.has("password") ? textField(json, "password") : "";
         var next = new LinkedHashMap<>(accounts);

@@ -12,6 +12,8 @@ import java.util.UUID;
 
 /** Runtime-owned history survives browser refreshes and records events between monitor polls. */
 public final class TaskDiagnosticLog {
+    private final Runnable changed;
+
     public static final int CAPACITY = 20000;
     private static final java.util.regex.Pattern BEARER = java.util.regex.Pattern.compile(
             "(?i)Bearer\\s+[^\\s;,]+"
@@ -32,13 +34,18 @@ public final class TaskDiagnosticLog {
     }
 
     public TaskDiagnosticLog(int capacity, Clock clock) {
+        this(capacity, clock, () -> {});
+    }
+
+    TaskDiagnosticLog(int capacity, Clock clock, Runnable changed) {
+        this.changed = changed;
         if (capacity <= 0) throw new IllegalArgumentException("capacity must be positive");
         this.capacity = capacity;
         this.clock = java.util.Objects.requireNonNull(clock);
     }
 
     public synchronized void captureContext(UUID runId, TaskDiagnosticContext context) {
-        contexts.putIfAbsent(runId, context);
+        if (contexts.putIfAbsent(runId, context) == null) changed.run();
         while (contexts.size() > 50) contexts.remove(contexts.keySet().iterator().next());
     }
 
@@ -63,11 +70,12 @@ public final class TaskDiagnosticLog {
         events.addLast(new Event(++sequence, now, runId, phase, step, module, kind, operation,
                 details, Math.max(0, elapsedMillis), repeated));
         while (events.size() > capacity) events.removeFirst();
+        changed.run();
     }
 
     synchronized void removeRuns(Set<UUID> runIds) {
-        events.removeIf(event -> runIds.contains(event.runId()));
-        contexts.keySet().removeAll(runIds);
+        boolean removed = events.removeIf(event -> runIds.contains(event.runId()));
+        if (contexts.keySet().removeAll(runIds) || removed) changed.run();
         repetitions.keySet().removeIf(key -> runIds.contains(key.runId()));
     }
 

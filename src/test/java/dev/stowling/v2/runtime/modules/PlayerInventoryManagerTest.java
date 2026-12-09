@@ -22,6 +22,32 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class PlayerInventoryManagerTest {
+    @Test void syncTracksObservedStacksLocksAndDirectManagedReceipts() {
+        var source = new AtomicReference<>(slots(Map.of(3, 4)));
+        var manager = new PlayerInventoryManager(() -> Optional.of(source.get()));
+        var changes = new java.util.concurrent.atomic.AtomicLong();
+        manager.onChange(changes::incrementAndGet);
+        manager.observe();
+        long initial = changes.get();
+        manager.observe();
+        assertEquals(initial, changes.get());
+        manager.setLocked(manager.view(false, false, Map.of()).revision(), 3, true);
+        long locked = changes.get();
+        assertTrue(locked > initial);
+        manager.setLocked(manager.view(false, false, Map.of()).revision(), 3, true);
+        assertEquals(locked, changes.get());
+        source.set(slots(Map.of(3, 3)));
+        manager.observe();
+        assertTrue(changes.get() > locked);
+        var account = manager.account(UUID.randomUUID());
+        long before = changes.get();
+        account.recordManagedAcquired("minecraft:stone", 1);
+        assertEquals(before + 1, changes.get());
+        account.consumeManaged("minecraft:stone", 1);
+        account.consumeManaged("minecraft:stone", 1);
+        assertEquals(before + 2, changes.get());
+    }
+
     @Test
     void pickupUnloadingAdoptsAllPhysicalUnprotectedItemsWithoutChangingGlobalCounts() {
         var source = new MutableInventory();

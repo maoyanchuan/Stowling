@@ -31,6 +31,11 @@ public final class CategoryMarkerCacheStore
             .create();
 
     private final Path path;
+    private Runnable changed = () -> {};
+
+    public synchronized void onChange(Runnable listener) {
+        changed = listener;
+    }
     private final Map<UUID, CachedBinding> bindings = new LinkedHashMap<>();
     private final Map<String, Visibility> markerVisibility = new LinkedHashMap<>();
 
@@ -126,6 +131,7 @@ public final class CategoryMarkerCacheStore
         bindings.putAll(updatedBindings);
         markerVisibility.clear();
         markerVisibility.putAll(updatedVisibility);
+        changed.run();
     }
 
     private void load() {

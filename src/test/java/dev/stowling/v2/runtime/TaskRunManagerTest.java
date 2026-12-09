@@ -49,6 +49,66 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class TaskRunManagerTest {
+    @Test void syncTracksFoldedAnomaliesScanRetentionAndRealClears() {
+        var tracker = new dev.stowling.v2.control.SyncVersionTracker();
+        var anomalies = new TaskAnomalyLog(() -> tracker.changed(
+                dev.stowling.v2.control.SyncVersionTracker.Domain.ANOMALIES));
+        var scans = new dev.stowling.v2.scan.CategoryScanDiagnosticLog(() -> tracker.changed(
+                dev.stowling.v2.control.SyncVersionTracker.Domain.SCANS));
+        UUID id = UUID.randomUUID();
+        var first = anomalies.record(id, "task", id, null, "", "", "failed", Instant.EPOCH);
+        assertEquals(first.id(), anomalies.record(id, "task", id, null, "", "", "failed", Instant.EPOCH).id());
+        assertEquals(2, tracker.snapshot().versions().get("anomalies").longValue());
+        assertTrue(anomalies.remove(first.id()));
+        anomalies.clear();
+        assertEquals(3, tracker.snapshot().versions().get("anomalies").longValue());
+        for (int i = 0; i < 4; i++) {
+            scans.begin("PREVIEW", new AreaBounds(0, 0, 0, 1, 1, 1), null, null, Map.of())
+                    .finish(null, new IllegalStateException("offline"));
+        }
+        assertEquals(4, tracker.snapshot().versions().get("scans").longValue());
+        assertEquals(3, scans.history().scans().size());
+        scans.clear();
+        scans.clear();
+        assertEquals(5, tracker.snapshot().versions().get("scans").longValue());
+    }
+
+    @Test void syncChangesForQueueProgressAndLogRemovalButIgnoresIdenticalTicks() {
+        UUID point = UUID.randomUUID();
+        var nav = new RecordingNavigation(NavigationStatus.NAVIGATING, NavigationStatus.NAVIGATING,
+                NavigationStatus.NAVIGATING, NavigationStatus.ARRIVED);
+        var manager = new TaskRunManager(nav);
+        var tracker = manager.syncVersions();
+        var idle = tracker.snapshot();
+        manager.tick();
+        assertEquals(idle, tracker.snapshot());
+        var task = task(step(point));
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), List.of(task));
+        manager.startOnce(task, config);
+        var started = tracker.snapshot();
+        assertTrue(started.active());
+        assertTrue(started.versions().get("backpack") > idle.versions().get("backpack"));
+        manager.tick();
+        manager.tick();
+        var moving = tracker.snapshot();
+        manager.tick();
+        assertEquals(moving.versions().get("runtime"), tracker.snapshot().versions().get("runtime"));
+        var other = task(step(point));
+        manager.startOnce(other, new AppConfig(config.schemaVersion(), coordinates(point), List.of(other)));
+        assertTrue(tracker.snapshot().versions().get("runtime") > moving.versions().get("runtime"));
+        for (int i = 0; i < 25; i++) manager.tick();
+        var completed = tracker.snapshot();
+        assertFalse(completed.active());
+        assertTrue(completed.versions().get("backpack") > started.versions().get("backpack"));
+        manager.clearFinishedRuns();
+        for (String field : List.of("runtime", "diagnostics")) {
+            assertTrue(tracker.snapshot().versions().get(field) > completed.versions().get(field));
+        }
+        var cleared = tracker.snapshot();
+        manager.clearFinishedRuns();
+        assertEquals(cleared, tracker.snapshot());
+    }
+
     @ParameterizedTest
     @EnumSource(AutoClassifyDefinition.Kind.class)
     void onlyStandaloneClassificationKeepsClassificationWorkspaceThroughCleanup(AutoClassifyDefinition.Kind kind) {

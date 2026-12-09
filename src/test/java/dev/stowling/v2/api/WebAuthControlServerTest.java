@@ -116,6 +116,34 @@ class WebAuthControlServerTest {
         result(send(admin, "PUT", guestPath, json(fields)), 200);
     }
 
+    @Test void syncVersionsUsesSessionAndFiltersEveryDomain() throws Exception {
+        String path = "/v1/sync-versions";
+        start(true, false);
+        error(send(null, "GET", path, null), 401, "auth_required");
+        setup();
+        var initial = result(send(admin, "GET", path, null), 200);
+        assertFalse(initial.get("active").getAsBoolean());
+        var versions = initial.getAsJsonObject("versions");
+        assertEquals(Set.of("runtime", "anomalies", "diagnostics", "scans", "backpack", "warehouse",
+                "config", "auth"), versions.keySet());
+        assertEquals(initial, result(send(admin, "GET", path, null), 200));
+        friend(Map.of("pages", Map.of("backpack", "view")));
+        assertEquals(Set.of("auth", "backpack"), result(send(guest, "GET", path, null), 200)
+                .getAsJsonObject("versions").keySet());
+        update(Map.of("permissions", Map.of("pages", Map.of("dashboard", "view", "storage", "view"))));
+        assertEquals(Set.of("auth", "runtime", "anomalies", "warehouse"), result(send(guest, "GET", path, null), 200)
+                .getAsJsonObject("versions").keySet());
+        update(Map.of("permissions", Map.of("pages", Map.of("coordinates", "view"))));
+        assertEquals(Set.of("auth", "scans", "config"), result(send(guest, "GET", path, null), 200)
+                .getAsJsonObject("versions").keySet());
+        update(Map.of("permissions", Map.of("tasks", Map.of("move", "view"))));
+        var allowed = result(send(guest, "GET", path, null), 200).getAsJsonObject("versions");
+        assertEquals(Set.of("auth", "runtime", "diagnostics", "scans", "config"), allowed.keySet());
+        assertTrue(allowed.get("auth").getAsLong() > versions.get("auth").getAsLong());
+        update(Map.of("enabled", false));
+        error(send(guest, "GET", path, null), 401, "auth_required");
+    }
+
     @Test void initializesDisabledAndPreservesExistingResponses() throws Exception {
         start(false, false);
         assertEquals(JsonParser.parseString("{\"enabled\":false,\"users\":[]}"),

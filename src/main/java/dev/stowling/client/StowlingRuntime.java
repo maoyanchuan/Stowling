@@ -1,5 +1,7 @@
 package dev.stowling.client;
 
+import dev.stowling.v2.control.SyncVersionTracker.Domain;
+import dev.stowling.client.automation.MinecraftContainerInteractions;
 import baritone.api.BaritoneAPI;
 import dev.stowling.Stowling;
 import dev.stowling.automation.NavigationPort;
@@ -42,14 +44,16 @@ public final class StowlingRuntime implements AutoCloseable {
 
     private final TaskRunManager taskRuns;
     private final MinecraftShulkerOperations shulkers;
+    private final Runnable observeWarehouse;
     private final ClientShutdownSequence shutdownSequence;
 
     private StowlingRuntime(
             TaskRunManager taskRuns, MinecraftShulkerOperations shulkers,
-            List<ClientShutdownSequence.ShutdownStep> shutdownSteps
+            Runnable observeWarehouse, List<ClientShutdownSequence.ShutdownStep> shutdownSteps
     ) {
         this.taskRuns = taskRuns;
         this.shulkers = shulkers;
+        this.observeWarehouse = observeWarehouse;
         this.shutdownSequence = new ClientShutdownSequence(shutdownSteps);
     }
 
@@ -64,7 +68,7 @@ public final class StowlingRuntime implements AutoCloseable {
             server.start();
             Stowling.LOGGER.warn("Stowling configuration requires repair. Open the console "
                     + "on loopback port {} for details.", port);
-            return new StowlingRuntime(null, null, List.of(httpShutdown(server)));
+            return new StowlingRuntime(null, null, () -> {}, List.of(httpShutdown(server)));
         }
         var configs = configuration.configs();
         var storageSettings = configuration.storageSettings();
@@ -120,21 +124,23 @@ public final class StowlingRuntime implements AutoCloseable {
         var protection = new PlayerInventoryProtectionStore(
                 configDirectory.resolve("stowling-player-inventory.json"));
         moduleRuntime.inventory().configureProtection(protection.load(), protection::save);
-        dev.stowling.client.automation.MinecraftContainerInteractions.configureLocks(
+        MinecraftContainerInteractions.configureLocks(
                 moduleRuntime.inventory()::lockedSlots);
+        TaskRunManager taskRuns = new TaskRunManager(
+                navigationPort,
+                moduleRuntime,
+                worldObserver::observeWorld
+        );
+        Runnable warehouseChanged = () -> taskRuns.syncVersions().changed(Domain.WAREHOUSE);
+        categoryMarkerCache.onChange(warehouseChanged);
         var warehouse = new dev.stowling.client.automation.ChestTrackerInventorySource(
-                minecraft, scheduler, configs, storageSettings, categoryMarkerCache);
+                minecraft, scheduler, configs, storageSettings, categoryMarkerCache, taskRuns.syncVersions());
         var warehouses = new dev.stowling.client.automation.MinecraftWarehouseManagement(
                 minecraft, warehouse, warehouse::getForMaterial, warehouse::getForDisplay);
         var shulkers = new MinecraftShulkerOperations(minecraft, containers);
         moduleRuntime.setStorageAutomation(
                 new dev.stowling.client.automation.MinecraftStorageAutomation(
                         minecraft, storageSettings, containerScanner, warehouses, containers, shulkers));
-        TaskRunManager taskRuns = new TaskRunManager(
-                navigationPort,
-                moduleRuntime,
-                worldObserver::observeWorld
-        );
         var versions = new java.util.TreeMap<String, String>();
         net.fabricmc.loader.api.FabricLoader.getInstance().getAllMods().forEach(mod ->
                 versions.put(mod.getMetadata().getId(),
@@ -146,18 +152,19 @@ public final class StowlingRuntime implements AutoCloseable {
                 taskRuns,
                 () -> inventory(inventories),
                 storageSettings,
-                warehouses::display
+                force -> warehouse.getForDisplay(force)
         ).withCategoryScanner(new dev.stowling.client.automation.MinecraftCategoryScan(
                 minecraft, scheduler)::read, versions);
 
         V2ControlServer server = V2ControlServer.loopback(service, port, auth, taskRuns);
         var baritoneCleanup = new BaritoneClientCleanup(
                 BaritoneAPI.getProvider().getPrimaryBaritone());
-        StowlingRuntime runtime = new StowlingRuntime(taskRuns, shulkers, List.of(
+        StowlingRuntime runtime = new StowlingRuntime(taskRuns, shulkers, warehouse::observeContext, List.of(
                 new ClientShutdownSequence.ShutdownStep("Baritone", baritoneCleanup::close),
                 httpShutdown(server)
         ));
         server.start();
+        MinecraftContainerInteractions.onContainerCacheChange(warehouseChanged);
         Stowling.LOGGER.info(
                 "Stowling movement runtime started on loopback port {}",
                 port
@@ -168,6 +175,7 @@ public final class StowlingRuntime implements AutoCloseable {
 
     public void tick() {
         if (taskRuns != null) {
+            observeWarehouse.run();
             shulkers.shulkerControl().tick();
             taskRuns.tick();
         }
@@ -176,6 +184,7 @@ public final class StowlingRuntime implements AutoCloseable {
     @Override
     public void close() {
         MinecraftInventoryPickups.setCollectionListener(null);
+        MinecraftContainerInteractions.onContainerCacheChange(null);
         if (taskRuns != null) {
             taskRuns.cancelAll();
         }

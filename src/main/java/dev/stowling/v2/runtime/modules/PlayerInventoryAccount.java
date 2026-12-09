@@ -8,6 +8,15 @@ import java.util.UUID;
 
 public final class PlayerInventoryAccount {
     private final UUID ownerId;
+    private Runnable managedChanged = () -> {};
+
+    synchronized void onManagedChange(Runnable listener) {
+        managedChanged = listener;
+    }
+
+    private void removeManaged(String key, int count) {
+        if (managed.recordRemoved(key, count) > 0) managedChanged.run();
+    }
     private final BackpackLedger collected = new BackpackLedger();
     private final BackpackLedger carried = new BackpackLedger();
     private final BackpackLedger managed = new BackpackLedger();
@@ -85,24 +94,27 @@ public final class PlayerInventoryAccount {
 
     public synchronized void recordCollected(String itemId, int count) {
         managed.recordReceived(itemId, count);
+        managedChanged.run();
         collected.recordReceived(itemId, count);
         if (collectionTask == null) collectedItemIds.add(itemId);
     }
 
     public synchronized void recordWithdrawn(String itemId, int count) {
         managed.recordReceived(itemId, count);
+        managedChanged.run();
         carried.recordReceived(itemId, count);
     }
 
     public synchronized void recordManagedAcquired(String itemId, int count) {
         managed.recordReceived(itemId, count);
+        managedChanged.run();
     }
 
     public synchronized void consumeManaged(String itemId, int count) {
         if (count <= 0) {
             throw new IllegalArgumentException("count must be positive");
         }
-        managed.recordRemoved(itemId, count);
+        removeManaged(itemId, count);
     }
 
     public synchronized void removeCollected(String itemId, int count) {
@@ -126,14 +138,14 @@ public final class PlayerInventoryAccount {
             switch (source) {
                 case "collected" -> {
                     collected.recordRemoved(itemId, count);
-                    managed.recordRemoved(itemId, count);
+                    removeManaged(itemId, count);
                 }
                 case "carried" -> {
                     carried.recordRemoved(itemId, count);
-                    managed.recordRemoved(itemId, count);
+                    removeManaged(itemId, count);
                 }
                 case "managed" -> {
-                    managed.recordRemoved(itemId, count);
+                    removeManaged(itemId, count);
                     int fromCarried = carried.recordRemoved(itemId, count);
                     collected.recordRemoved(itemId, count - fromCarried);
                 }

@@ -1,5 +1,6 @@
 package dev.stowling.v2.api;
 
+import dev.stowling.v2.control.SyncVersionTracker;
 import dev.stowling.v2.model.TaskStorageExperiments;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -82,6 +83,8 @@ public final class V2ControlServer implements AutoCloseable {
     private final V2ControlService service;
     private final TaskRunManager taskRuns;
     private final WebAuthStore auth;
+    private final SyncVersionTracker sync;
+    private final Runnable checkConfig;
     private final WebAuthHttp authHttp;
     private static final Map<String, String> AUTH_FILES = Map.of(
             "/login.html", "text/html; charset=utf-8", "/accounts.html", "text/html; charset=utf-8",
@@ -110,6 +113,19 @@ public final class V2ControlServer implements AutoCloseable {
         this.auth = Objects.requireNonNull(auth);
         this.authHttp = new WebAuthHttp(auth);
         this.configurationIssues = List.copyOf(configurationIssues);
+        if (service == null) {
+            sync = new SyncVersionTracker();
+            sync.changed(SyncVersionTracker.Domain.RUNTIME); // CONFIG_INVALID
+            var configs = new dev.stowling.v2.config.ConfigStore(
+                    java.nio.file.Path.of(configurationIssues.getFirst().file()));
+            configs.trackChanges(sync);
+            checkConfig = configs::checkExternalChanges;
+        } else {
+            sync = service.syncVersions();
+            checkConfig = service::checkExternalConfig;
+        }
+        if (auth.enabled) sync.changed(SyncVersionTracker.Domain.AUTH);
+        auth.onChange(() -> sync.changed(SyncVersionTracker.Domain.AUTH));
         this.staticContent = loadStaticContent();
     }
 
@@ -199,7 +215,10 @@ public final class V2ControlServer implements AutoCloseable {
                 serveStatic(exchange, content);
                 return;
             }
-            if (exchange.getRequestURI().getRawQuery() != null
+            String query = exchange.getRequestURI().getRawQuery();
+            boolean warehouseQuery = path.equals("/v1/warehouse-inventory") && method.equals("GET")
+                    && ("force=true".equals(query) || "force=false".equals(query));
+            if (query != null && !warehouseQuery
                     || path.contains("%")
                     || path.contains("\\")) {
                 throw new RequestFailure(400, "invalid_request", "Invalid request target");
@@ -225,7 +244,17 @@ public final class V2ControlServer implements AutoCloseable {
                 access = accessFor(user);
             }
             if (access != null) access.authorize(method, path);
-            if ("/v1/status".equals(path)) {
+            if ("/v1/sync-versions".equals(path)) {
+                requireMethod(method, "GET");
+                requireEmpty(body);
+                checkConfig.run();
+                var snapshot = sync.snapshot();
+                if (access != null) {
+                    var visibility = access;
+                    snapshot.versions().keySet().removeIf(domain -> !visibility.canSeeVersion(domain));
+                }
+                sendJson(exchange, 200, snapshot);
+            } else if ("/v1/status".equals(path)) {
                 requireMethod(method, "GET");
                 requireEmpty(body);
                 JsonObject status;
@@ -328,7 +357,7 @@ public final class V2ControlServer implements AutoCloseable {
         if ("/v1/warehouse-inventory".equals(path)) {
             requireMethod(method, "GET");
             requireEmpty(body);
-            sendJson(exchange, 200, service.warehouseInventory());
+            sendJson(exchange, 200, service.warehouseInventory("force=true".equals(exchange.getRequestURI().getRawQuery())));
             return;
         }
         if ("/v1/inventory".equals(path)) {

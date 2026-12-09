@@ -35,6 +35,10 @@ public interface V2ControlService {
                 batch.truncated(), batch.events().stream()
                         .filter(event -> runId.equals(event.runId())).toList());
     }
+    default dev.stowling.inventory.WarehouseInventory warehouseInventory(boolean force) {
+        return warehouseInventory();
+    }
+
     default dev.stowling.inventory.WarehouseInventory warehouseInventory() {
         return new dev.stowling.inventory.WarehouseInventory("UNAVAILABLE", "库存数据源未配置", "",
                 java.time.Instant.now(), List.of(), List.of());
@@ -48,6 +52,10 @@ public interface V2ControlService {
             String revision, dev.stowling.v2.model.StorageAutomationSettings settings) {
         throw new UnsupportedOperationException("storage settings unavailable");
     }
+
+    SyncVersionTracker syncVersions();
+
+    void checkExternalConfig();
 
     StatusResponse status();
 

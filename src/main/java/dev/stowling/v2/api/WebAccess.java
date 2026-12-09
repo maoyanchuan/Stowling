@@ -60,10 +60,24 @@ final class WebAccess {
         if (!allowed(method, path)) throw forbidden();
     }
 
+    boolean canSeeVersion(String domain) {
+        return switch (domain) {
+            case "runtime" -> allowed("GET", "/v1/task-runs");
+            case "anomalies" -> allowed("GET", "/v1/task-anomalies");
+            case "diagnostics" -> allowed("GET", "/v1/task-diagnostics");
+            case "scans" -> allowed("GET", "/v1/category-zones/scan-diagnostics");
+            case "config" -> allowed("GET", "/v1/coordinate-resources");
+            case "backpack" -> allowed("GET", "/v1/player-inventory");
+            case "warehouse" -> allowed("GET", "/v1/warehouse-inventory");
+            case "auth" -> true; // Every signed-in user can read their session and grants.
+            default -> false;
+        };
+    }
+
     private boolean allowed(String method, String path) {
         if (method.equals("GET")) {
             return switch (path) {
-                case "/v1/status" -> true;
+                case "/v1/status", "/v1/sync-versions" -> true;
                 case "/v1/task-anomalies" -> grants.allows(DASHBOARD, "view");
                 case "/v1/task-runs" -> grants.hasTasks() || grants.allows(DASHBOARD, "view");
                 case "/v1/inventory", "/v1/warehouse-inventory" -> grants.allows(STORAGE, "view");

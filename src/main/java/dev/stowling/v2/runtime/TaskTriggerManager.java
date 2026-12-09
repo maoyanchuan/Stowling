@@ -68,6 +68,11 @@ final class TaskTriggerManager {
     private final Map<UUID, TriggerRuntime> triggers = new LinkedHashMap<>();
     private final Map<UUID, UUID> collectionTriggers = new LinkedHashMap<>();
     private long ticks;
+    private Runnable changed = () -> {};
+
+    void onChange(Runnable listener) {
+        changed = listener;
+    }
 
     TaskTriggerManager(
             DroppedItemObserverPort droppedItems,
@@ -95,6 +100,7 @@ final class TaskTriggerManager {
 
     void refresh(AppConfig config) {
         Objects.requireNonNull(config, "config");
+        var before = snapshots();
         collectionTriggers.clear();
         config.autoClassifyTasks().stream()
                 .filter(task -> task.enabled() && task.collectionEnabled())
@@ -150,6 +156,7 @@ final class TaskTriggerManager {
                 existing.configuration = replacement;
             }
         }
+        if (!before.equals(snapshots())) changed.run();
     }
 
     Set<UUID> collectionTasks() {
@@ -212,19 +219,13 @@ final class TaskTriggerManager {
         for (TriggerRuntime trigger : triggers.values()) {
             if (trigger.nextAt != null) {
                 evaluateSchedule(trigger, now);
-                continue;
-            }
-            if (trigger.configuration.trigger.type()
-                    == TaskTriggerType.CACHE_UPDATED) {
+            } else if (trigger.configuration.trigger.type() == TaskTriggerType.CACHE_UPDATED) {
                 dispatchCacheEvent(trigger);
-                continue;
+            } else if ((trigger.state == TaskTriggerState.IDLE || trigger.state == TaskTriggerState.ERROR)
+                    && ticks >= trigger.nextCheckTick) {
+                evaluate(trigger);
             }
-            if ((trigger.state != TaskTriggerState.IDLE
-                    && trigger.state != TaskTriggerState.ERROR)
-                    || ticks < trigger.nextCheckTick) {
-                continue;
-            }
-            evaluate(trigger);
+            trigger.publishChanges(changed);
         }
     }
 
@@ -248,6 +249,7 @@ final class TaskTriggerManager {
                         + runtime.configuration.cacheRegion.name()
                         + "”有新物品，等待防抖后创建分类任务";
             }
+            runtime.publishChanges(changed);
         }
     }
 
@@ -573,6 +575,19 @@ final class TaskTriggerManager {
         private long cacheEventReadyAtTick;
         private Instant nextAt;
         private boolean onlineAtPreviousTick;
+        private TaskTriggerState publishedState;
+        private String publishedMessage;
+        private Instant publishedNextAt;
+
+        private void publishChanges(Runnable changed) {
+            if (publishedState != state || !Objects.equals(publishedMessage, message)
+                    || !Objects.equals(publishedNextAt, nextAt)) {
+                publishedState = state;
+                publishedMessage = message;
+                publishedNextAt = nextAt;
+                changed.run();
+            }
+        }
 
         private TriggerRuntime(
                 TriggerConfiguration configuration,
@@ -585,6 +600,9 @@ final class TaskTriggerManager {
                 nextAt = configuration.trigger.schedule().nextAfter(now);
             }
             this.message = idleMessage(configuration.trigger);
+            publishedState = state;
+            publishedMessage = message;
+            publishedNextAt = nextAt;
         }
     }
 }

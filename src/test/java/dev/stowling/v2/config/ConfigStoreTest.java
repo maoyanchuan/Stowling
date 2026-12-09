@@ -41,6 +41,26 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ConfigStoreTest {
+    @Test void syncProbeThrottlesExternalEditsAndKeepsStrictWriteConflicts(@TempDir Path temp) throws Exception {
+        var file = temp.resolve("stowling.json");
+        var store = new ConfigStore(file);
+        var original = store.loadOrReset();
+        var tracker = new dev.stowling.v2.control.SyncVersionTracker();
+        store.trackChanges(tracker);
+        var initial = tracker.snapshot();
+        Files.writeString(file, Files.readString(file) + " ");
+        store.checkExternalChanges();
+        assertEquals(initial, tracker.snapshot());
+        store.checkFileStamp(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5));
+        var external = tracker.snapshot();
+        assertTrue(external.versions().get("config") > initial.versions().get("config"));
+        assertThrows(V2RevisionConflictException.class, () -> store.save(original.revision(), original.config()));
+        assertEquals(external, tracker.snapshot());
+        Files.writeString(file, "broken");
+        store.checkFileStamp(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10));
+        assertTrue(tracker.snapshot().versions().get("warehouse") > external.versions().get("warehouse"));
+    }
+
     @TempDir
     Path directory;
 

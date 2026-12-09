@@ -1,5 +1,7 @@
 package dev.stowling.v2.runtime;
 
+import dev.stowling.v2.control.SyncVersionTracker.Domain;
+import dev.stowling.v2.control.SyncVersionTracker;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.PickupReceipt;
 import dev.stowling.schedule.StopOutcome;
@@ -53,8 +55,18 @@ public final class TaskRunManager {
         markerRefresh = Objects.requireNonNull(refresh);
     }
 
-    private final TaskDiagnosticLog diagnostics = new TaskDiagnosticLog();
-    private final TaskAnomalyLog anomalies = new TaskAnomalyLog();
+    private final SyncVersionTracker sync = new SyncVersionTracker();
+    private final TaskDiagnosticLog diagnostics = new TaskDiagnosticLog(TaskDiagnosticLog.CAPACITY,
+            Clock.systemUTC(), () -> sync.changed(Domain.DIAGNOSTICS));
+
+    public SyncVersionTracker syncVersions() {
+        return sync;
+    }
+
+    private void updateActivity() {
+        sync.setActive(inventoryBusy());
+    }
+    private final TaskAnomalyLog anomalies = new TaskAnomalyLog(() -> sync.changed(Domain.ANOMALIES));
     private Map<String, String> diagnosticVersions = Map.of("stowling", "unknown",
             "java", System.getProperty("java.version"));
     private java.util.function.Supplier<dev.stowling.v2.model.StorageAutomationSettings>
@@ -124,6 +136,7 @@ public final class TaskRunManager {
         this.navigation = Objects.requireNonNull(navigation, "navigation");
         this.registry = Objects.requireNonNull(registry, "registry");
         this.clock = Objects.requireNonNull(clock, "clock");
+        registry.inventory().onChange(() -> sync.changed(Domain.BACKPACK));
         this.triggers = new TaskTriggerManager(
                 registry.droppedItems(),
                 registry.foodConsumption(),
@@ -175,6 +188,7 @@ public final class TaskRunManager {
                     }
                 }, clock
         );
+        triggers.onChange(() -> sync.changed(Domain.RUNTIME));
     }
 
     public synchronized TaskRunSnapshot start(
@@ -315,6 +329,12 @@ public final class TaskRunManager {
 
     public synchronized void tick() {
         ticks++;
+        for (var queued : queue) {
+            if (queued.readyAtTick == ticks) {
+                sync.changed(Domain.RUNTIME);
+                break;
+            }
+        }
         createDueCompletionTasks();
         boolean inventoryAvailable = registry.inventory().observe().isPresent();
         if (inventoryAvailable && active == null && foodPausedRun == null) {
@@ -551,6 +571,7 @@ public final class TaskRunManager {
                 iterator.remove();
             }
         }
+        if (!finished.isEmpty()) sync.changed(Domain.RUNTIME);
         diagnostics.removeRuns(finished);
     }
 
@@ -588,7 +609,9 @@ public final class TaskRunManager {
     }
 
     public synchronized void refreshTriggers(AppConfig config) {
+        boolean wasClassifiable = classificationAvailable();
         inventoryConfig = config;
+        if (wasClassifiable != classificationAvailable()) sync.changed(Domain.BACKPACK);
         knownCategoryZones = indexCategoryZones(config.categoryZones());
         knownTriggers = List.copyOf(config.triggers());
         knownTasks = indexKnownTasks(config.tasks(), knownTriggers);
@@ -672,9 +695,13 @@ public final class TaskRunManager {
         return active != null;
     }
 
+    private boolean inventoryBusy() {
+        return active != null || !queue.isEmpty();
+    }
+
     public synchronized dev.stowling.v2.control.PlayerInventoryResponse playerInventory() {
         var observer = registry.droppedItems();
-        return registry.inventory().view(active != null || !queue.isEmpty(),
+        return registry.inventory().view(inventoryBusy(),
                 classificationAvailable(), observer.playerItemNames(),
                 observer.playerInventorySlots());
     }
@@ -691,7 +718,7 @@ public final class TaskRunManager {
 
     public synchronized dev.stowling.v2.control.PlayerInventoryResponse setPlayerInventoryLocked(
             String revision, int slotIndex, boolean locked) {
-        if (active != null || !queue.isEmpty()) {
+        if (inventoryBusy()) {
             throw new IllegalStateException("请等待任务和收尾结束后调整栏位锁定");
         }
         registry.inventory().setLocked(revision, slotIndex, locked);
@@ -714,6 +741,7 @@ public final class TaskRunManager {
             replaceRetained(cancelled);
         }
         queue.clear();
+        updateActivity();
         if (active == null || active.interruptionFailed) {
             return;
         }
@@ -1194,6 +1222,7 @@ public final class TaskRunManager {
         registry.inventory().closeAccount(active.workspace.inventoryAccount());
         ActiveRun finishedRun = active;
         active = null;
+        updateActivity();
         if (state == TaskRunState.SUCCEEDED && !hadManagedItems) {
             for (CompletionTask followUp : finishedRun.completionTasks) {
                 if (followUp.delaySeconds() == 0) {
@@ -1432,6 +1461,7 @@ public final class TaskRunManager {
         update(TaskRunState.WAITING, "分类已暂停：正在进食");
         foodPausedRun = active;
         active = null;
+        updateActivity();
     }
 
     private void updateFoodPausedSnapshot(String message) {
@@ -1567,6 +1597,7 @@ public final class TaskRunManager {
         }
         workspace.configureCleanup(queued.prepared.task.cleanupPolicy());
         workspace.setDiagnostics(diagnostics);
+        workspace.onCacheChange(() -> sync.changed(Domain.WAREHOUSE));
         PreparedRun prepared = queued.prepared;
         workspace.configureClassificationTask(prepared.taskSettings != null
                 && prepared.taskSettings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION,
@@ -1815,6 +1846,8 @@ public final class TaskRunManager {
     }
 
     private void retain(TaskRunSnapshot snapshot) {
+        updateActivity();
+        sync.changed(Domain.RUNTIME);
         history.addFirst(snapshot);
         trimHistory();
     }
@@ -1823,6 +1856,13 @@ public final class TaskRunManager {
         List<TaskRunSnapshot> values = new ArrayList<>(history);
         for (int index = 0; index < values.size(); index++) {
             if (values.get(index).runId().equals(snapshot.runId())) {
+                var old = values.get(index);
+                if (old.state() != snapshot.state() || old.completedSteps() != snapshot.completedSteps()
+                        || !old.message().equals(snapshot.message())
+                        || !old.storageToVerify().equals(snapshot.storageToVerify())) {
+                    sync.changed(Domain.RUNTIME);
+                }
+                updateActivity();
                 values.set(index, snapshot);
                 history.clear();
                 history.addAll(values);

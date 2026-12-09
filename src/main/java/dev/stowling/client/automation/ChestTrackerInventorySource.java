@@ -1,5 +1,6 @@
 package dev.stowling.client.automation;
 
+import dev.stowling.v2.control.SyncVersionTracker;
 import dev.stowling.client.interaction.ClientActionScheduler;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.inventory.RecordedContainerCapacity;
@@ -25,6 +26,9 @@ import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.ItemStack;
+import red.jackf.chesttracker.api.ClientBlockSource;
+import red.jackf.chesttracker.api.providers.InteractionTracker;
+import red.jackf.chesttracker.api.memory.MemoryBank;
 import red.jackf.chesttracker.api.memory.CommonKeys;
 import red.jackf.chesttracker.api.memory.Memory;
 import red.jackf.chesttracker.api.memory.MemoryBankAccess;
@@ -36,7 +40,13 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
     private final ConfigStore configs;
     private final StorageSettingsStore storageSettings;
     private final CategoryMarkerCacheStore markerCache;
-    private Object activeBank;
+    private final SyncVersionTracker sync;
+    private final WarehouseSnapshotCache display;
+    private net.minecraft.client.multiplayer.ClientLevel activeLevel;
+    private MemoryBank activeBank;
+    private net.minecraft.world.inventory.AbstractContainerMenu openMenu;
+    private ClientBlockSource openContainer;
+    private Memory openMemory;
     private final Map<String, CachedContainer> cached = new LinkedHashMap<>();
 
     public ChestTrackerInventorySource(Minecraft minecraft, ClientActionScheduler scheduler,
@@ -47,6 +57,15 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
     public ChestTrackerInventorySource(Minecraft minecraft, ClientActionScheduler scheduler,
             ConfigStore configs, StorageSettingsStore storageSettings,
             CategoryMarkerCacheStore markerCache) {
+        this(minecraft, scheduler, configs, storageSettings, markerCache, new SyncVersionTracker());
+    }
+
+    public ChestTrackerInventorySource(Minecraft minecraft, ClientActionScheduler scheduler,
+            ConfigStore configs, StorageSettingsStore storageSettings, CategoryMarkerCacheStore markerCache,
+            SyncVersionTracker sync) {
+        this.sync = sync;
+        display = new WarehouseSnapshotCache(() -> sync.version(SyncVersionTracker.Domain.WAREHOUSE),
+                System::nanoTime, () -> scheduler.submit(() -> read(View.DISPLAY)));
         this.markerCache = markerCache;
         this.minecraft = minecraft;
         this.scheduler = scheduler;
@@ -60,7 +79,11 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
     }
 
     public WarehouseInventory getForDisplay() {
-        return get(View.DISPLAY);
+        return getForDisplay(false);
+    }
+
+    public WarehouseInventory getForDisplay(boolean force) {
+        return await(display.get(force));
     }
 
     public WarehouseInventory getForMaterial() {
@@ -68,8 +91,12 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
     }
 
     private WarehouseInventory get(View view) {
+        return await(scheduler.submit(() -> read(view)));
+    }
+
+    private static WarehouseInventory await(java.util.concurrent.CompletableFuture<WarehouseInventory> result) {
         try {
-            return scheduler.submit(() -> read(view)).get(8, TimeUnit.SECONDS);
+            return result.get(8, TimeUnit.SECONDS);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("库存读取已中断", exception);
@@ -80,33 +107,53 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
         }
     }
 
-    private WarehouseInventory read(View view) {
-        if (minecraft.level == null || minecraft.player == null) {
+    /** Client thread only. Check the active bank and the one open container, never walk the bank here. */
+    public void observeContext() {
+        var bank = minecraft.level == null || minecraft.player == null ? null : MemoryBankAccess.INSTANCE.getLoaded().orElse(null);
+        if (activeLevel != minecraft.level || activeBank != bank) {
             cached.clear();
-            activeBank = null;
+            openMenu = null;
+            openContainer = null;
+            openMemory = null;
+            activeLevel = minecraft.level;
+            activeBank = bank;
+            sync.changed(SyncVersionTracker.Domain.WAREHOUSE);
+        }
+        if (bank == null) return;
+        var menu = minecraft.player.containerMenu;
+        if (menu == openMenu) return;
+        // Chest Tracker records the contents on close. Compare just that memory after the callback.
+        if (openContainer != null) {
+            var memory = bank.getMemory(openContainer).orElse(null);
+            if (openMemory != memory) {
+                sync.changed(SyncVersionTracker.Domain.WAREHOUSE);
+            }
+        }
+        openMenu = menu;
+        openContainer = menu == minecraft.player.inventoryMenu ? null
+                : InteractionTracker.INSTANCE.getLastBlockSource().orElse(null);
+        openMemory = openContainer == null ? null : bank.getMemory(openContainer).orElse(null);
+    }
+
+    private WarehouseInventory read(View view) {
+        observeContext();
+        if (minecraft.level == null || minecraft.player == null) {
             return snapshot("DISCONNECTED", "请先进入世界，库存仅读取当前连接的记忆库。", "",
                     List.of(), view);
         }
         String dimension = minecraft.level.dimension().identifier().toString();
-        var loaded = MemoryBankAccess.INSTANCE.getLoaded();
-        if (loaded.isEmpty()) {
-            cached.clear();
-            activeBank = null;
+        if (activeBank == null) {
             return snapshot("NO_MEMORY_BANK", "Chest Tracker 尚未加载记忆库，请先打开一个箱子。",
                     dimension, List.of(), view);
         }
         List<WarehouseInventory.Container> containers = new ArrayList<>();
-        if (activeBank != loaded.orElseThrow()) {
-            cached.clear();
-            activeBank = loaded.orElseThrow();
-        }
         Set<String> seen = new HashSet<>();
         List<AreaBounds> warehouseAreas = java.util.stream.Stream.concat(
                 storageSettings.overflowRegions().stream(),
                 storageSettings.robotWarehouseRegions(null).stream())
                 .map(region -> new AreaBounds(region.firstX(), region.firstY(), region.firstZ(),
                         region.secondX(), region.secondY(), region.secondZ())).toList();
-        for (var bankEntry : loaded.orElseThrow().getAllMemories().entrySet()) {
+        for (var bankEntry : activeBank.getAllMemories().entrySet()) {
             var key = bankEntry.getKey();
             if (key.equals(CommonKeys.ENDER_CHEST_KEY) || key.equals(CommonKeys.SHARE_ENDER_CHEST)) {
                 continue;

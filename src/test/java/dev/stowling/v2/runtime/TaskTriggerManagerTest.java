@@ -1,6 +1,7 @@
 package dev.stowling.v2.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.DroppedItemObserverPort;
@@ -339,6 +340,8 @@ class TaskTriggerManagerTest {
                 new NoopNavigation(),
                 host
         );
+        var changes = new java.util.concurrent.atomic.AtomicLong();
+        manager.onChange(changes::incrementAndGet);
         manager.refresh(config(
                 task,
                 trigger,
@@ -354,10 +357,13 @@ class TaskTriggerManagerTest {
                 ))
         ));
 
+        var initial = changes.get();
         manager.tick();
+        assertEquals(initial, changes.get());
         assertEquals(0, host.startCount);
 
         manager.cacheUpdated(regionId);
+        assertTrue(changes.get() > initial);
         manager.tick();
         assertEquals(1, host.startCount);
 

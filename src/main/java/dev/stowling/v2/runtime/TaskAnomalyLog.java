@@ -10,6 +10,16 @@ import java.util.UUID;
 
 /** Bounded in-memory anomaly feed displayed on the status overview page. */
 public final class TaskAnomalyLog {
+    private final Runnable changed;
+
+    public TaskAnomalyLog() {
+        this(() -> {});
+    }
+
+    public TaskAnomalyLog(Runnable changed) {
+        this.changed = changed;
+    }
+
     public static final int CAPACITY = 100;
 
     private final Deque<TaskAnomalyRecord> records = new ArrayDeque<>();
@@ -61,6 +71,7 @@ public final class TaskAnomalyLog {
         while (records.size() > CAPACITY) {
             records.removeLast();
         }
+        changed.run();
         return entry;
     }
 
@@ -70,10 +81,14 @@ public final class TaskAnomalyLog {
 
     public synchronized boolean remove(UUID id) {
         if (id == null) return false;
-        return records.removeIf(entry -> id.equals(entry.id()));
+        boolean removed = records.removeIf(entry -> id.equals(entry.id()));
+        if (removed) changed.run();
+        return removed;
     }
 
     public synchronized void clear() {
+        if (records.isEmpty()) return;
         records.clear();
+        changed.run();
     }
 }

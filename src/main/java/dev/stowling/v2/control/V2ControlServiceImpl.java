@@ -65,10 +65,10 @@ public final class V2ControlServiceImpl implements V2ControlService {
     private final TaskRunManager runs;
     private final Supplier<List<InventoryInfo>> inventory;
     private final String configurationNotice;
-    private Supplier<dev.stowling.inventory.WarehouseInventory> warehouse;
+    private java.util.function.Function<Boolean, dev.stowling.inventory.WarehouseInventory> warehouse;
+    private CoordinateDirectory cachedDirectory;
     private BiFunction<AreaBounds, String, CategoryScanSnapshot> categoryScanner;
-    private final dev.stowling.v2.scan.CategoryScanDiagnosticLog scanDiagnostics =
-            new dev.stowling.v2.scan.CategoryScanDiagnosticLog();
+    private final dev.stowling.v2.scan.CategoryScanDiagnosticLog scanDiagnostics;
     private Map<String, String> scanVersions = Map.of();
 
     public V2ControlServiceImpl withCategoryScanner(java.util.function.Function<AreaBounds,
@@ -164,7 +164,10 @@ public final class V2ControlServiceImpl implements V2ControlService {
         this.configs = Objects.requireNonNull(configs, "configs");
         this.runs = Objects.requireNonNull(runs, "runs");
         this.inventory = Objects.requireNonNull(inventory, "inventory");
+        scanDiagnostics = new dev.stowling.v2.scan.CategoryScanDiagnosticLog(
+                () -> syncVersions().changed(SyncVersionTracker.Domain.SCANS));
         AppConfig config = configs.read().config();
+        configs.trackChanges(syncVersions());
         this.configurationNotice = usesUnstackableCompatibility(config)
                 ? "已载入旧版不可堆叠分类设置，可以继续使用已有的储存范围和任务。"
                 : null;
@@ -242,13 +245,35 @@ public final class V2ControlServiceImpl implements V2ControlService {
             Supplier<List<InventoryInfo>> inventory,
             dev.stowling.v2.config.StorageSettingsStore settings,
             Supplier<dev.stowling.inventory.WarehouseInventory> warehouse) {
+        this(configs, runs, inventory, settings, force -> warehouse.get());
+        Objects.requireNonNull(warehouse);
+    }
+
+    public V2ControlServiceImpl(ConfigStore configs, TaskRunManager runs,
+            Supplier<List<InventoryInfo>> inventory, dev.stowling.v2.config.StorageSettingsStore settings,
+            java.util.function.Function<Boolean, dev.stowling.inventory.WarehouseInventory> warehouse) {
         this(configs, runs, inventory, settings);
         this.warehouse = Objects.requireNonNull(warehouse);
     }
 
     @Override
+    public SyncVersionTracker syncVersions() {
+        return runs.syncVersions();
+    }
+
+    @Override
+    public void checkExternalConfig() {
+        configs.checkExternalChanges();
+    }
+
+    @Override
     public dev.stowling.inventory.WarehouseInventory warehouseInventory() {
-        return warehouse == null ? V2ControlService.super.warehouseInventory() : warehouse.get();
+        return warehouseInventory(false);
+    }
+
+    @Override
+    public dev.stowling.inventory.WarehouseInventory warehouseInventory(boolean force) {
+        return warehouse == null ? V2ControlService.super.warehouseInventory() : warehouse.apply(force);
     }
 
     @Override
@@ -289,7 +314,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 || settings.fallbackPackingPosition() != null) {
             throw new IllegalArgumentException("请在坐标页创建位置，再选择公共设施引用");
         }
-        return storageSettings.save(revision, settings);
+        var saved = storageSettings.save(revision, settings);
+        syncVersions().changed(SyncVersionTracker.Domain.WAREHOUSE);
+        return saved;
     }
 
     @Override
@@ -364,7 +391,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
         return coordinateDirectory(saveSpatialConfig(revision, config.withCoordinateCatalog(updated)));
     }
 
-    private static CoordinateDirectory coordinateDirectory(V2ConfigSnapshot snapshot) {
+    private CoordinateDirectory coordinateDirectory(V2ConfigSnapshot snapshot) {
+        if (cachedDirectory != null && cachedDirectory.revision().equals(snapshot.revision())) return cachedDirectory;
         AppConfig config = snapshot.config();
         var references = new java.util.LinkedHashMap<String, List<String>>();
         config.coordinates().forEach(point -> addReferences(references, config,
@@ -376,8 +404,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
         var catalog = config.coordinateCatalog();
         catalog.warehouses().forEach(warehouse -> addReferences(references, config,
                 ResourceType.WAREHOUSE, warehouse.id()));
-        return new CoordinateDirectory(snapshot.revision(), config.coordinates(), config.regions(),
-                config.categoryZones(), catalog, references);
+        cachedDirectory = new CoordinateDirectory(snapshot.revision(), config.coordinates(), config.regions(),
+                config.categoryZones(), catalog, Map.copyOf(references));
+        return cachedDirectory;
     }
 
     private static void addReferences(java.util.Map<String, List<String>> values, AppConfig config,

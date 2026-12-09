@@ -36,6 +36,17 @@ public final class PlayerInventoryManager {
     private final Set<UUID> abandonedAccounts = new LinkedHashSet<>();
     private final Map<String, Integer> classificationItems = new LinkedHashMap<>();
     private long revision;
+    private Runnable changed = () -> {};
+
+    public synchronized void onChange(Runnable listener) {
+        changed = listener;
+        accounts.values().forEach(account -> account.onManagedChange(listener));
+    }
+
+    private void inventoryChanged() {
+        revision++;
+        changed.run();
+    }
     private boolean available;
     private final java.time.Clock clock;
     private PlayerInventoryAccount lateCollection;
@@ -63,15 +74,18 @@ public final class PlayerInventoryManager {
                     "available=false");
             if (available) {
                 clearCollectionInputs();
-                revision++;
+                inventoryChanged();
             }
             available = false;
             return Optional.empty();
         }
-        if (!available) revision++;
+        boolean becameAvailable = !available;
+        if (becameAvailable) revision++;
         available = true;
         PlayerInventorySnapshot current = observed.orElseThrow();
-        if (!previous.equals(observed)) revision++;
+        boolean snapshotChanged = !previous.equals(observed);
+        if (snapshotChanged) revision++;
+        if (becameAvailable || snapshotChanged) changed.run();
         backpack.restoreLocks(current);
         if (!current.slots().isEmpty()) {
             protectedInventory = lockedSnapshot(current);
@@ -92,6 +106,7 @@ public final class PlayerInventoryManager {
     }
 
     public synchronized void reset() {
+        boolean hadInventory = previous.isPresent() || !accounts.isEmpty() || !classificationItems.isEmpty();
         lateCollection = null;
         lateCollectionUntil = null;
         previous = Optional.empty();
@@ -102,6 +117,7 @@ public final class PlayerInventoryManager {
         classificationItems.clear();
         available = false;
         revision++;
+        if (hadInventory) changed.run();
     }
 
     /** Records a ground pickup at an enabled collection point. */
@@ -133,7 +149,7 @@ public final class PlayerInventoryManager {
                         classificationItems.merge(key, count, Math::addExact));
             }
             accounts.remove(input.ownerId());
-            revision++;
+            inventoryChanged();
             return true;
         });
     }
@@ -150,7 +166,7 @@ public final class PlayerInventoryManager {
                 previous.orElseThrow());
         receipts.settle(delta, classificationItems, (collectionTask, key, count) -> {
             inputFor(collectionTask).recordManagedAcquired(key, count);
-            revision++;
+            inventoryChanged();
         });
     }
 
@@ -209,7 +225,11 @@ public final class PlayerInventoryManager {
 
     public synchronized PlayerInventoryAccount account(UUID ownerId) {
         abandonedAccounts.remove(ownerId);
-        return accounts.computeIfAbsent(ownerId, PlayerInventoryAccount::new);
+        return accounts.computeIfAbsent(ownerId, id -> {
+            var account = new PlayerInventoryAccount(id);
+            account.onManagedChange(changed);
+            return account;
+        });
     }
 
     public synchronized void register(PlayerInventoryAccount account) {
@@ -217,6 +237,10 @@ public final class PlayerInventoryManager {
         PlayerInventoryAccount existing = accounts.putIfAbsent(account.ownerId(), account);
         if (existing != null && existing != account) {
             throw new IllegalArgumentException("inventory account already exists");
+        }
+        if (existing == null) {
+            account.onManagedChange(changed);
+            if (!account.managedItems().isEmpty()) changed.run();
         }
         abandonedAccounts.remove(account.ownerId());
     }
@@ -241,9 +265,11 @@ public final class PlayerInventoryManager {
     synchronized void reserveAcquiredFood(Set<Integer> acquiredSlots) {
         if (acquiredSlots.isEmpty()) return;
         var current = observe().orElseThrow(() -> new IllegalStateException("等待完整背包同步后锁定补给"));
+        var before = backpack.lockSources();
         backpack.setLocked(acquiredSlots, true, "取食补给接口");
         protectedInventory = lockedSnapshot(current.snapshot());
         revision++;
+        if (!before.equals(backpack.lockSources())) changed.run();
     }
 
     synchronized void consumeProtectedFood(String key, int count) {
@@ -299,7 +325,7 @@ public final class PlayerInventoryManager {
                 }
             }
         }
-        if (claimed > 0) revision++;
+        if (claimed > 0) inventoryChanged();
         return claimed;
     }
 
@@ -318,7 +344,7 @@ public final class PlayerInventoryManager {
                 inputs.remove(account.collectionTask());
             }
             if (claimed > 0) {
-                revision++;
+                inventoryChanged();
                 dev.stowling.v2.runtime.TaskTrace.event("INVENTORY", "inventory.claim",
                         "来源=收集点拾取回执；认领=" + claimed);
             }
@@ -344,7 +370,7 @@ public final class PlayerInventoryManager {
             accounts.remove(input.ownerId());
             inputs.remove(account.recoveryInputTask());
         }
-        revision++;
+        inventoryChanged();
         return claimed;
     }
 
@@ -407,7 +433,7 @@ public final class PlayerInventoryManager {
             abandonedAccounts.remove(owner);
             if (abandoned != null) accounts.remove(owner, abandoned);
         }
-        if (claimed > 0) revision++;
+        if (claimed > 0) inventoryChanged();
         return claimed;
     }
 
@@ -426,7 +452,7 @@ public final class PlayerInventoryManager {
                 claimed = Math.addExact(claimed, entry.getValue());
             }
         }
-        if (claimed > 0) revision++;
+        if (claimed > 0) inventoryChanged();
         dev.stowling.v2.runtime.TaskTrace.event("INVENTORY", "inventory.claim",
                 "claimed=" + claimed + "; managed=" + account.managedItems());
         return claimed;
@@ -469,7 +495,7 @@ public final class PlayerInventoryManager {
         }
         classificationItems.clear();
         classificationItems.putAll(queuedItems);
-        if (changed) revision++;
+        if (changed) inventoryChanged();
     }
 
     /** Preserve late arrivals of recently collected identities before queuing the remainder. */
@@ -486,7 +512,7 @@ public final class PlayerInventoryManager {
             lateCollection.recordCollected(entry.getKey(), entry.getValue());
             abandonedAccounts.add(lateCollection.ownerId());
             lateCollectionUntil = clock.instant().plusSeconds(2);
-            revision++;
+            inventoryChanged();
         }
     }
 
@@ -533,10 +559,12 @@ public final class PlayerInventoryManager {
         if (!available || previous.isEmpty() || previous.orElseThrow().slots().size() != 36) {
             throw new IllegalStateException("等待完整背包同步后修改锁定");
         }
+        var before = backpack.lockSources();
         backpack.setLocked(Set.of(slotIndex), locked, source);
         protectedInventory = lockedSnapshot(previous.orElseThrow());
         reconcileUnassignedItems();
         revision++;
+        if (!before.equals(backpack.lockSources())) changed.run();
     }
 
     private Map<String, Integer> managedCounts() {
@@ -629,7 +657,7 @@ public final class PlayerInventoryManager {
         });
         if (!missing.isEmpty()) {
             account.confirmDeposit("managed", missing, Map.of());
-            revision++;
+            inventoryChanged();
             dev.stowling.v2.runtime.TaskTrace.event("INVENTORY", "inventory.missing",
                     "已核对真实背包，移除不存在的余料账目；未记为存入或交付: " + missing);
         }

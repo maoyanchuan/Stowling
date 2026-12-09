@@ -26,6 +26,21 @@ public final class MinecraftContainerInteractions {
     private static final ContainerSyncTracker SYNC = new ContainerSyncTracker();
 
     private static Supplier<Set<Integer>> locks = Set::of;
+    private static Runnable containerChanged;
+
+    public static void onContainerCacheChange(Runnable listener) {
+        containerChanged = listener;
+    }
+
+    private static boolean observedContainer(AbstractContainerMenu menu) {
+        if (containerChanged == null) return false;
+        var player = Minecraft.getInstance().player;
+        return player != null && menu == player.containerMenu && menu != player.inventoryMenu;
+    }
+
+    private static boolean changedStack(ItemStack before, ItemStack after) {
+        return before.getCount() != after.getCount() || !ItemStack.isSameItemSameComponents(before, after);
+    }
     private record Snapshot(List<ItemStack> slots, boolean cursorEmpty) {}
 
     private static final Map<AbstractContainerMenu, Snapshot> SERVER =
@@ -175,15 +190,27 @@ public final class MinecraftContainerInteractions {
     }
 
     public static void contentsInitialized(AbstractContainerMenu menu, List<ItemStack> stacks, ItemStack carried) {
-        SERVER.put(menu, new Snapshot(new ArrayList<>(stacks.stream().map(ItemStack::copy).toList()),
+        var previous = SERVER.put(menu, new Snapshot(new ArrayList<>(stacks.stream().map(ItemStack::copy).toList()),
                 carried.isEmpty()));
         SYNC.initialized(menu);
+        if (observedContainer(menu)) {
+            for (int index = 0; index < stacks.size(); index++) {
+                if (!(menu.getSlot(index).container instanceof Inventory) && (previous == null
+                        || index >= previous.slots().size()
+                        || changedStack(previous.slots().get(index), stacks.get(index)))) {
+                    containerChanged.run();
+                    break;
+                }
+            }
+        }
     }
 
     public static void slotUpdated(AbstractContainerMenu menu, int index, ItemStack stack) {
         var snapshot = SERVER.get(menu);
         if (snapshot != null && index >= 0 && index < snapshot.slots().size()) {
-            snapshot.slots().set(index, stack.copy());
+            var before = snapshot.slots().set(index, stack.copy());
+            if (observedContainer(menu) && !(menu.getSlot(index).container instanceof Inventory)
+                    && changedStack(before, stack)) containerChanged.run();
         }
     }
 

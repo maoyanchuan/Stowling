@@ -52,6 +52,46 @@ import org.junit.jupiter.api.io.TempDir;
 
 class V2ControlServerTest {
     @Test
+    void syncPollingSkipsInventoryAndWarehouseQueryOnlyAcceptsOneBoolean() throws Exception {
+        var store = new ConfigStore(directory.resolve("stowling.json"));
+        store.loadOrReset();
+        var flags = new java.util.ArrayList<Boolean>();
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()),
+                () -> { throw new AssertionError("inventory traversal"); }, new dev.stowling.v2.config.StorageSettingsStore(),
+                force -> {
+                    flags.add(force);
+                    return new dev.stowling.inventory.WarehouseInventory("READY", "", "", java.time.Instant.EPOCH,
+                            List.of(), List.of());
+                });
+        try (var fixture = new Fixture(service)) {
+            var path = "/v1/warehouse-inventory";
+            var sync = "/v1/sync-versions";
+            var initial = fixture.send(sync, "GET", null);
+            assertEquals(200, initial.statusCode());
+            assertEquals(initial.body(), fixture.send(sync, "GET", null).body());
+            assertTrue(flags.isEmpty());
+            var before = service.coordinateDirectory();
+            org.junit.jupiter.api.Assertions.assertSame(before, service.coordinateDirectory());
+            assertEquals(201, fixture.send("/v1/coordinates", "POST", "{\"name\":\"New\",\"x\":0,\"y\":70,\"z\":0}").statusCode());
+            assertEquals(1, service.coordinateDirectory().coordinates().size());
+            var updated = JsonParser.parseString(fixture.send(sync, "GET", null).body()).getAsJsonObject()
+                    .getAsJsonObject("versions");
+            var original = JsonParser.parseString(initial.body()).getAsJsonObject().getAsJsonObject("versions");
+            for (String field : List.of("config", "warehouse")) {
+                assertTrue(updated.get(field).getAsLong() > original.get(field).getAsLong());
+            }
+            for (var suffix : List.of("", "?force=false", "?force=true")) {
+                assertEquals(200, fixture.send(path + suffix, "GET", null).statusCode());
+            }
+            for (var suffix : List.of("?force=1", "?force=true&force=false", "?other=true")) {
+                assertEquals(400, fixture.send(path + suffix, "GET", null).statusCode());
+            }
+            assertEquals(400, fixture.send(sync + "?force=true", "GET", null).statusCode());
+            assertEquals(List.of(false, false, true), flags);
+        }
+    }
+
+    @Test
     void placementOptionRoundTripsPerInstanceAndDefaultsOff() throws Exception {
         String kind = "CLASSIFICATION";
         String field = "packingRecoveryStandBeforePlaceEnabled";

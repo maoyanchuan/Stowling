@@ -61,6 +61,7 @@ public final class TaskRunWorkspace {
         sorting.inventoryAccount().setRecoveryInputTask(inventoryAccount.recoveryInputTask());
         sorting.configureCleanup(cleanupPolicy);
         sorting.setDiagnostics(diagnostics);
+        sorting.onCacheChange(cacheChanged);
         sorting.configureAnomalies(anomalies, anomalyTaskId, anomalyTaskName, anomalyRunId,
                 anomalyDimension, anomalyClock);
         inlineRecoveryOwner = sorting.inventoryAccount().ownerId();
@@ -252,6 +253,12 @@ public final class TaskRunWorkspace {
         }
         return slots > 0 && occupied * 100 >= slots * percent;
     }
+    private Runnable cacheChanged = () -> {};
+
+    public synchronized void onCacheChange(Runnable listener) {
+        cacheChanged = listener;
+    }
+
     private final Map<UUID, Integer> cacheUpdates = new LinkedHashMap<>();
     private final Map<ContainerTarget, Set<String>> acceptedItemsByContainer =
             new LinkedHashMap<>();
@@ -996,6 +1003,7 @@ public final class TaskRunWorkspace {
             return;
         }
         cacheUpdates.merge(regionId, itemCount, Math::addExact);
+        cacheChanged.run();
     }
 
     public synchronized Map<UUID, Integer> consumeCacheUpdates() {

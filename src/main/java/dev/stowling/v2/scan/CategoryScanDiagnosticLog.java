@@ -19,6 +19,16 @@ import java.util.UUID;
 
 /** Complete read-only observations are separate from the task event log's short status messages. */
 public final class CategoryScanDiagnosticLog {
+    private final Runnable changed;
+
+    public CategoryScanDiagnosticLog() {
+        this(() -> {});
+    }
+
+    public CategoryScanDiagnosticLog(Runnable changed) {
+        this.changed = changed;
+    }
+
     public static final int CAPACITY = 3;
     private static final int MAX_STAGES = 1024;
     private static final Gson GSON = new GsonBuilder().registerTypeAdapter(Instant.class,
@@ -60,7 +70,10 @@ public final class CategoryScanDiagnosticLog {
     }
 
     public synchronized History clear() {
-        entries.clear();
+        if (!entries.isEmpty()) {
+            entries.clear();
+            changed.run();
+        }
         return history();
     }
 
@@ -73,6 +86,7 @@ public final class CategoryScanDiagnosticLog {
     private synchronized void retain(Entry entry) {
         entries.addLast(entry);
         while (entries.size() > CAPACITY) entries.removeFirst();
+        changed.run();
     }
 
     public Capture begin(String operation, AreaBounds area, CategoryScanDefinition scan,

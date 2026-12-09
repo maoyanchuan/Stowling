@@ -1,5 +1,6 @@
 package dev.stowling.v2.config;
 
+import dev.stowling.v2.control.SyncVersionTracker;
 import dev.stowling.v2.model.TaskStorageExperiments;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -35,6 +36,54 @@ public final class ConfigStore {
             .create();
 
     private final Path path;
+    private SyncVersionTracker sync;
+    // Task-start scans may hold the ConfigStore monitor. Polling only needs this file stamp.
+    private final Object stampLock = new Object();
+    private java.nio.file.attribute.FileTime syncModified;
+    private long syncSize = -1;
+    private volatile long nextSyncCheck;
+    private boolean externalChangeReported;
+
+    public synchronized void trackChanges(SyncVersionTracker tracker) {
+        synchronized (stampLock) {
+            sync = tracker;
+            updateFileStamp();
+            nextSyncCheck = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(4);
+        }
+    }
+
+    public void checkExternalChanges() {
+        long now = System.nanoTime();
+        if (now - nextSyncCheck >= 0) checkFileStamp(now);
+    }
+
+    void checkFileStamp(long now) {
+        synchronized (stampLock) {
+            if (now - nextSyncCheck < 0) return;
+            nextSyncCheck = now + java.util.concurrent.TimeUnit.SECONDS.toNanos(4);
+            if (updateFileStamp()) {
+                externalChangeReported = true;
+                sync.configChanged();
+            }
+        }
+    }
+
+    private boolean updateFileStamp() {
+        java.nio.file.attribute.FileTime modified = null;
+        long size = -1;
+        try {
+            var attrs = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class);
+            modified = attrs.lastModifiedTime();
+            size = attrs.size();
+        } catch (IOException unavailable) {
+            // Missing or inaccessible is a distinct state. Keep polling for recovery.
+        }
+        boolean changed = !Objects.equals(modified, syncModified) || size != syncSize;
+        syncModified = modified;
+        syncSize = size;
+        return changed;
+    }
+
     private byte[] validatedBytes;
     private V2ConfigSnapshot validatedSnapshot;
 
@@ -72,6 +121,12 @@ public final class ConfigStore {
             ConfigValidator.requireValid(config);
             validatedSnapshot = new V2ConfigSnapshot(revision(bytes), config);
             validatedBytes = bytes;
+            if (sync != null) {
+                synchronized (stampLock) {
+                    if (updateFileStamp() || !externalChangeReported) sync.configChanged();
+                    externalChangeReported = false;
+                }
+            }
             return validatedSnapshot;
         } catch (IOException exception) {
             throw new V2ValidationException("无法读取配置文件，请检查文件和读取权限。", exception);
@@ -715,7 +770,15 @@ public final class ConfigStore {
         }
         backup();
         write(normalized);
-        return read();
+        var saved = read();
+        if (sync != null && saved.revision().equals(expectedRevision)) {
+            synchronized (stampLock) {
+                // An identical save replaced the file but did not change its content.
+                updateFileStamp();
+                externalChangeReported = false;
+            }
+        }
+        return saved;
     }
 
     private void backup() {

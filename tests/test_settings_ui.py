@@ -321,3 +321,56 @@ def test_delayed_native_toggle_does_not_reopen_a_module_after_user_closes_it() -
         "closed": {"open": False, "hidden": True, "expanded": "false"},
         "external": {"open": True, "hidden": False},
     }
+
+
+def test_reveal_skips_animation_inside_hidden_ancestor_or_zero_height_change() -> None:
+    result = run_ui("""(async () => {
+        const animations = [];
+        const cardBody = new Element('div');
+        cardBody.hidden = true;
+        cardBody.closest = (selector) => selector === '[hidden]' && cardBody.hidden ? cardBody : null;
+        const inner = new Element('div');
+        inner.style = {};
+        inner.scrollHeight = 0;
+        inner.getBoundingClientRect = () => ({height: 0});
+        inner.closest = (selector) => cardBody.closest(selector);
+        inner.animate = (frames, options) => {
+            animations.push({frames, options});
+            return {finished: Promise.resolve(), cancel() {}};
+        };
+        cardBody.append(inner);
+
+        await settings.reveal(inner, false);
+        await settings.reveal(inner, true);
+        const insideHidden = {hidden: inner.hidden, inert: inner.inert, animations: animations.length};
+
+        cardBody.hidden = false;
+        await settings.reveal(inner, false);
+        await settings.reveal(inner, true);
+        const zeroHeight = {hidden: inner.hidden, animations: animations.length};
+
+        inner.scrollHeight = 160;
+        await settings.reveal(inner, false, {instant: true});
+        await settings.reveal(inner, true, {instant: true});
+        const instantOpt = {hidden: inner.hidden, animations: animations.length};
+
+        await settings.reveal(inner, false);
+        await settings.reveal(inner, true);
+        return {insideHidden, zeroHeight, instantOpt, visibleAnimations: animations.length};
+    })()""")
+
+    assert result == {
+        "insideHidden": {"hidden": False, "inert": False, "animations": 0},
+        "zeroHeight": {"hidden": False, "animations": 0},
+        "instantOpt": {"hidden": False, "animations": 0},
+        "visibleAnimations": 1,
+    }
+
+
+def test_auto_classify_reveals_phase_sections_before_card_body() -> None:
+    source = (WEB / "auto-classify-ui.js").read_text("utf-8")
+    update_fn = source.split("function updateControls()", 1)[1].split("function selectTask(", 1)[0]
+    phase_idx = update_fn.index("window.StowlingSettings.reveal(body, expanded")
+    select_idx = update_fn.index("selectView?.refresh(true);")
+    row_idx = update_fn.index("window.StowlingSettings.reveal(row.body, expanded);")
+    assert phase_idx < select_idx < row_idx

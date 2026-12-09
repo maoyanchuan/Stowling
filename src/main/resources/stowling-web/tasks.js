@@ -313,6 +313,8 @@
      */
     function syncMoveDisclosure() {
         const newDraft = state.moveDraftActive && !state.moveDraft.id;
+        elements.moveForm.hidden = false;
+        moveSelect?.refresh(true);
         elements.moveDraftCard.hidden = !newDraft;
         void window.StowlingSettings.reveal(elements.moveDraftBody,
             newDraft && state.moveFormOpen);
@@ -321,7 +323,6 @@
         ));
         elements.moveDraftToggle.setAttribute("aria-label", state.moveFormOpen
             ? "收起移动到坐标设置" : "展开移动到坐标设置");
-        elements.moveForm.hidden = false;
         const savedCount = state.moveTasks.length + state.autoTaskCount + state.autoEatTaskCount
             + state.materialTaskCount + state.refreshTaskCount;
         elements.movePlaceholder.hidden = !state.moveResourcesReady || savedCount > 0 || newDraft
@@ -335,7 +336,15 @@
             row.button.setAttribute("aria-label", `${expanded ? "收起" : "展开"}任务设置`);
             void window.StowlingSettings.reveal(row.body, expanded);
         }
-        moveSelect?.refresh(true);
+    }
+
+    /**
+     * @returns {void}
+     */
+    function notifyMoveCardOpen() {
+        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
+            detail: {source: "move"}
+        }));
     }
 
     /**
@@ -349,6 +358,7 @@
         }
         if (task && state.moveDraft.id === task.id) {
             state.moveFormOpen = !state.moveFormOpen;
+            if (state.moveFormOpen) notifyMoveCardOpen();
             syncMoveDisclosure();
             return;
         }
@@ -363,6 +373,7 @@
         state.moveDirty = false;
         state.moveDraftActive = !task;
         state.moveFormOpen = true;
+        notifyMoveCardOpen();
         showMoveMessage(task ? "已保存" : "选择目标后自动保存");
         syncMoveForm();
         renderMoveTaskList();
@@ -382,6 +393,7 @@
             return;
         }
         state.moveFormOpen = !state.moveFormOpen;
+        if (state.moveFormOpen) notifyMoveCardOpen();
         syncMoveDisclosure();
     }
 
@@ -1652,6 +1664,11 @@
             state.moveDraftRevision = detail.revision;
         }
         void loadRuns();
+    });
+    document.addEventListener("stowling:task-card-open", (event) => {
+        if (event?.detail?.source === "move" || !state.moveFormOpen) return;
+        state.moveFormOpen = false;
+        syncMoveDisclosure();
     });
     document.addEventListener("stowling:monitor-refresh", () => void loadRuns());
     elements.newMove.addEventListener("click", () => selectMoveTask());

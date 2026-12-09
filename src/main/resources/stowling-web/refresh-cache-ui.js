@@ -226,6 +226,7 @@
         fieldset.disabled = disabled || !editAllowed || editingRunning;
         remove.hidden = !selectedTaskId || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
+        selects?.refresh(true);
         const isDraft = current?.task === null;
         draftCard.hidden = !isDraft;
         draftToggle.disabled = disabled;
@@ -262,7 +263,6 @@
             }
             disclose(button, body, selected && current.expanded);
         }
-        selects?.refresh(true);
     }
 
     /** @returns {void} */
@@ -442,6 +442,13 @@
         showMessage(task ? "" : "选择选区后自动保存");
     }
 
+    /** @returns {void} */
+    function notifyCardOpen() {
+        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
+            detail: {source: "refresh-cache"}
+        }));
+    }
+
     /** @param {object|null} task @returns {void} */
     function open(task = null) {
         const row = task ? savedCards.get(task.id) : {button: draftToggle, body: draftBody};
@@ -457,6 +464,7 @@
             formHost = row.body;
             fillForm(task);
         }
+        if (current.expanded) notifyCardOpen();
         controls();
         syncCount();
         row.button.focus();
@@ -748,6 +756,11 @@
             .map((trigger) => [trigger.targetTaskId, trigger.nextAt]));
         runStates = new Map(event.detail.pending.map((run) => [run.taskId, run.state]));
         renderNextTimes();
+        controls();
+    });
+    document.addEventListener("stowling:task-card-open", (event) => {
+        if (event?.detail?.source === "refresh-cache" || !current?.expanded) return;
+        current.expanded = false;
         controls();
     });
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {

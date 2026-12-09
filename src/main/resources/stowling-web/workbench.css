@@ -444,6 +444,8 @@ body[data-page] .console-workspace > .topbar {
     min-height: 84px;
     border-bottom: 1px solid var(--line);
     display: block;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
 }
 
 .topbar-inner {
@@ -540,6 +542,7 @@ body[data-page] .connection-state {
     display: flex;
     flex-direction: column;
     overflow: auto;
+    scrollbar-gutter: stable;
 }
 
 .console-canvas {

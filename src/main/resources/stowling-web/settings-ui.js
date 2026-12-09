@@ -5,11 +5,12 @@
     let nextId = 0;
     const reveals = new WeakMap();
 
-    /** @param {HTMLElement} content @param {boolean} expanded @returns {Promise<void>} */
-    function reveal(content, expanded) {
+    /** @param {HTMLElement} content @param {boolean} expanded @param {{instant?: boolean}} [options] @returns {Promise<void>} */
+    function reveal(content, expanded, options = {}) {
         const previous = reveals.get(content);
         if (previous?.expanded === expanded) return previous.done;
-        const animated = previous && content.animate
+        const hiddenAncestor = Boolean(content.parentElement?.closest?.("[hidden]"));
+        const animated = !options?.instant && !hiddenAncestor && previous && content.animate
             && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
         const height = animated && !content.hidden ? content.getBoundingClientRect().height : 0;
         const opacity = previous?.animation
@@ -26,6 +27,11 @@
         content.hidden = false;
         content.style.overflow = "hidden";
         const end = expanded ? content.scrollHeight : 0;
+        if (end === height) {
+            content.hidden = !expanded;
+            if (content.style) content.style.overflow = "";
+            return current.done;
+        }
         const animation = content.animate([
             {height: `${height}px`, opacity},
             {height: `${end}px`, opacity: expanded ? 1 : 0}

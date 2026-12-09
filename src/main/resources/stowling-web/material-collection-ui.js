@@ -162,6 +162,7 @@
         form.querySelector("fieldset").disabled = disabled || !editAllowed || editingRunning;
         remove.hidden = !current?.id || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
+        selects?.refresh(true);
         const isDraft = current?.id === null;
         draft.hidden = !isDraft;
         draftToggle.disabled = disabled;
@@ -200,7 +201,6 @@
             }
             disclose(row.button, row.body, selected && current.expanded);
         }
-        selects?.refresh(true);
     }
 
     /** @returns {void} */
@@ -365,6 +365,13 @@
         renderPreview();
     }
 
+    /** @returns {void} */
+    function notifyCardOpen() {
+        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
+            detail: {source: "material"}
+        }));
+    }
+
     /** @param {object|null} task @returns {void} */
     function selectTask(task) {
         const id = task?.id ?? null;
@@ -383,6 +390,7 @@
             unstackableSettings.setExpanded(false);
             fillForm(task);
         }
+        if (current.expanded) notifyCardOpen();
         controls();
         notifyCount();
         row.button.focus();
@@ -834,6 +842,11 @@
     document.addEventListener("stowling:refresh-task-status", (event) => {
         const pending = Array.isArray(event.detail?.pending) ? event.detail.pending : [];
         syncActiveRuns(pending);
+        controls();
+    });
+    document.addEventListener("stowling:task-card-open", (event) => {
+        if (event?.detail?.source === "material" || !current?.expanded) return;
+        current.expanded = false;
         controls();
     });
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {

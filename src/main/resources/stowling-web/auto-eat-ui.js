@@ -133,6 +133,7 @@
         fields.disabled = disabled || !editAllowed || editingRunning;
         remove.hidden = editor?.id === null || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
+        updateSource();
         draftToggle.disabled = disabled;
         draft.hidden = !isDraft;
         disclose(draftToggle, draftBody, isDraft && editor.expanded);
@@ -164,7 +165,6 @@
                 row.result.textContent = resultText;
             }
         }
-        updateSource();
     }
 
     /** @returns {void} */
@@ -387,6 +387,13 @@
         showMessage("");
     }
 
+    /** @returns {void} */
+    function notifyCardOpen() {
+        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
+            detail: {source: "auto-eat"}
+        }));
+    }
+
     /**
      * @param {object | null} [task]
      * @returns {void}
@@ -409,6 +416,7 @@
                 autosave.schedule();
             }
         }
+        if (editor.expanded) notifyCardOpen();
         updateControls();
         notifyTaskCount();
         row.button.focus();
@@ -541,7 +549,9 @@
 
     newTask.addEventListener("click", () => selectTask());
     draftToggle.addEventListener("click", () => {
+        if (!editor) return;
         editor.expanded = !editor.expanded;
+        if (editor.expanded) notifyCardOpen();
         updateControls();
     });
     form.addEventListener("input", () => {
@@ -584,6 +594,11 @@
         if (!busy && !saving && !switching) void load();
     }
 
+    document.addEventListener("stowling:task-card-open", (event) => {
+        if (event?.detail?.source === "auto-eat" || !editor?.expanded) return;
+        editor.expanded = false;
+        updateControls();
+    });
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {
         recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
         updateControls();

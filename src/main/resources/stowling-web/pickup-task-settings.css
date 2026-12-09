@@ -38,7 +38,7 @@ body[data-page="tasks"] .pickup-task-module {
     background: var(--theme-surface, #222427);
 }
 
-.pickup-task-module > .pickup-task-header:has(+ .pickup-task-body[hidden]) {
+.pickup-task-module > .pickup-task-header:has(~ .pickup-task-body[hidden]) {
     border-bottom: 0;
     border-bottom-left-radius: calc(var(--radius) - 1px);
     border-bottom-right-radius: calc(var(--radius) - 1px);

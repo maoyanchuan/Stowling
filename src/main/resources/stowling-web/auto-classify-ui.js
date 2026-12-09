@@ -681,11 +681,50 @@
         elements.collectEnabled.closest("label").hidden = Boolean(kind);
         const combinedHelp = document.querySelector("#combined-classification-help");
         if (combinedHelp) combinedHelp.hidden = Boolean(kind);
+        elements.form.hidden = false;
+        const phaseStates = [
+            ["collection", elements.collectHeader, elements.collectBody],
+            ["pickup", elements.pickupHeader, elements.pickupBody],
+            ["classification", elements.classifyHeader, elements.classifyBody],
+            ["followUp", elements.followUpHeader, elements.followUpBody],
+            ["warehouse", elements.warehouseHeader, elements.warehouseBody]
+        ];
+        for (const [phase, header, body] of phaseStates) {
+            if (!header || !body) {
+                continue;
+            }
+            const enabled = phaseEnabled(phase);
+            header.disabled = disabled || !enabled;
+            header.title = enabled ? "展开或收起子任务设置" : "";
+            const alwaysOpen = pickup && phase === "collection"
+                || classification && phase === "classification";
+            const expanded = enabled && (alwaysOpen || state.phase[phase]);
+            header.setAttribute("aria-expanded", String(expanded));
+            const labels = {collection: "缓存", pickup: "掉落物拾取点",
+                classification: "后台分类", followUp: "任务结束后创建任务",
+                warehouse: "机器人仓库"};
+            header.setAttribute("aria-label",
+                `${expanded ? "收起" : "展开"}${labels[phase]}设置`);
+            void window.StowlingSettings.reveal(body, expanded, {instant: alwaysOpen});
+            header.closest(".auto-config-section").dataset.enabled = String(enabled);
+            if (phase === "collection") continue;
+            for (const control of body.querySelectorAll("input, select, textarea, button")) {
+                if (!enabled && !phaseDisabledControls.has(control)) {
+                    phaseDisabledControls.set(control, control.disabled);
+                    control.disabled = true;
+                } else if (enabled && phaseDisabledControls.has(control)) {
+                    control.disabled = phaseDisabledControls.get(control);
+                    phaseDisabledControls.delete(control);
+                }
+            }
+        }
+        elements.followUpDelay.disabled = !elements.followUpEnabled.checked
+            || !elements.followUp.value;
+        selectView?.refresh(true);
         elements.draftToggle.disabled = disabled;
         const isNew = state.active && !state.draft.id;
         elements.draft.hidden = !isNew;
         void window.StowlingSettings.reveal(elements.draftBody, isNew && state.expanded);
-        elements.form.hidden = false;
         elements.draftToggle.setAttribute("aria-expanded", String(isNew && state.expanded));
         elements.draftToggle.setAttribute("aria-label",
             `${state.expanded ? "收起" : "展开"}${elements.draftTitle.textContent}设置`);
@@ -730,45 +769,13 @@
                 }
             }
         }
-        const phaseStates = [
-            ["collection", elements.collectHeader, elements.collectBody],
-            ["pickup", elements.pickupHeader, elements.pickupBody],
-            ["classification", elements.classifyHeader, elements.classifyBody],
-            ["followUp", elements.followUpHeader, elements.followUpBody],
-            ["warehouse", elements.warehouseHeader, elements.warehouseBody]
-        ];
-        for (const [phase, header, body] of phaseStates) {
-            if (!header || !body) {
-                continue;
-            }
-            const enabled = phaseEnabled(phase);
-            header.disabled = disabled || !enabled;
-            header.title = enabled ? "展开或收起子任务设置" : "";
-            const alwaysOpen = pickup && phase === "collection"
-                || classification && phase === "classification";
-            const expanded = enabled && (alwaysOpen || state.phase[phase]);
-            header.setAttribute("aria-expanded", String(expanded));
-            const labels = {collection: "缓存", pickup: "掉落物拾取点",
-                classification: "后台分类", followUp: "任务结束后创建任务",
-                warehouse: "机器人仓库"};
-            header.setAttribute("aria-label",
-                `${expanded ? "收起" : "展开"}${labels[phase]}设置`);
-            void window.StowlingSettings.reveal(body, expanded);
-            header.closest(".auto-config-section").dataset.enabled = String(enabled);
-            if (phase === "collection") continue;
-            for (const control of body.querySelectorAll("input, select, textarea, button")) {
-                if (!enabled && !phaseDisabledControls.has(control)) {
-                    phaseDisabledControls.set(control, control.disabled);
-                    control.disabled = true;
-                } else if (enabled && phaseDisabledControls.has(control)) {
-                    control.disabled = phaseDisabledControls.get(control);
-                    phaseDisabledControls.delete(control);
-                }
-            }
-        }
-        elements.followUpDelay.disabled = !elements.followUpEnabled.checked
-            || !elements.followUp.value;
-        selectView?.refresh(true);
+    }
+
+    /** @returns {void} */
+    function notifyCardOpen() {
+        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
+            detail: {source: "auto-classify"}
+        }));
     }
 
     /**
@@ -782,6 +789,7 @@
         }
         if (item && state.draft.id === item.id) {
             state.expanded = !state.expanded;
+            if (state.expanded) notifyCardOpen();
             updateControls();
             return;
         }
@@ -795,6 +803,7 @@
             : Auto.newDraft(kind);
         state.active = !item;
         state.expanded = true;
+        notifyCardOpen();
         state.dirty = false;
         state.phase.collection = false;
         state.phase.pickup = false;
@@ -1032,6 +1041,7 @@
     elements.draftToggle.addEventListener("click", () => {
         if (!unavailable()) {
             state.expanded = !state.expanded;
+            if (state.expanded) notifyCardOpen();
             updateControls();
         }
     });
@@ -1110,6 +1120,11 @@
     });
     document.addEventListener("stowling:refresh-task-status", ({detail}) => {
         syncClassificationRuns(detail.pending || []);
+    });
+    document.addEventListener("stowling:task-card-open", (event) => {
+        if (event?.detail?.source === "auto-classify" || !state.expanded) return;
+        state.expanded = false;
+        updateControls();
     });
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {
         state.recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];

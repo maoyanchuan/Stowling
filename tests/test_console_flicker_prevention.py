@@ -34,6 +34,15 @@ def test_pages_render_workspace_and_navigation_immediately_while_keeping_tab_ani
     assert "@keyframes workspace-tab-arrive" not in workbench
     assert ":is(.task-card-header, .pickup-task-header)" in workbench
     assert 'input.settings-switch[aria-busy="true"]' in workbench
+    assert ".console-scroll {\n    flex: 1;\n    min-height: 0;\n    display: flex;\n    flex-direction: column;\n    overflow: auto;\n    scrollbar-gutter: stable;\n}" in workbench
+    assert "body[data-page] .console-workspace > .topbar {" in workbench
+    topbar_block = workbench.split("body[data-page] .console-workspace > .topbar {", 1)[1].split("}", 1)[0]
+    assert "overflow-y: auto;" in topbar_block
+    assert "scrollbar-gutter: stable;" in topbar_block
+
+    pickup_css = (WEB / "pickup-task-settings.css").read_text(encoding="utf-8")
+    assert ".pickup-task-module > .pickup-task-header:has(~ .pickup-task-body[hidden]) {" in pickup_css
+    assert ".pickup-task-module > .pickup-task-header:has(+ .pickup-task-body[hidden])" not in pickup_css
 
 
 def test_common_reuses_static_navigation_and_skips_loading_flash_on_initial_connect() -> None:
@@ -526,6 +535,164 @@ document.addEventListener("stowling:monitor-refresh", () => { monitorRefreshes +
             script,
             str(WEB / "auto-classify-task-model.js"),
             str(WEB / "auto-classify-ui.js"),
+        ],
+        check=True,
+    )
+
+
+def test_task_modules_coordinate_single_open_card_via_shared_event() -> None:
+    expected_sources = {
+        "tasks.js": "move",
+        "auto-classify-ui.js": "auto-classify",
+        "auto-eat-ui.js": "auto-eat",
+        "material-collection-ui.js": "material",
+        "refresh-cache-ui.js": "refresh-cache",
+    }
+    for filename, source in expected_sources.items():
+        text = (WEB / filename).read_text(encoding="utf-8")
+        assert 'new CustomEvent("stowling:task-card-open"' in text
+        assert f'source: "{source}"' in text
+        assert 'document.addEventListener("stowling:task-card-open"' in text
+        assert f'event?.detail?.source === "{source}"' in text
+
+    if NODE is None:
+        pytest.skip("Node.js is required")
+    script = r"""
+const assert = require("node:assert/strict");
+
+class Element extends EventTarget {
+    children = [];
+    attributes = new Map();
+    dataset = {};
+    value = "";
+    valueAsNumber = 18;
+    checked = false;
+    disabled = false;
+    classList = {add() {}, toggle() {}};
+    append(...nodes) { this.children.push(...nodes); }
+    prepend(...nodes) { this.children.unshift(...nodes); }
+    get firstElementChild() { return this.children[0]; }
+    get options() { return this.children; }
+    get selectedOptions() { return this.children.filter((c) => c.selected); }
+    replaceChildren(...nodes) { this.children = nodes; }
+    querySelector(selector) {
+        if (selector === "fieldset") return element(this.id + "-fieldset");
+        return element("fallback-fieldset");
+    }
+    querySelectorAll() { return []; }
+    checkValidity() { return true; }
+    setAttribute(key, value) { this.attributes.set(key, String(value)); }
+    removeAttribute(key) { this.attributes.delete(key); }
+    closest() { return this; }
+    insertBefore() {}
+    focus() {}
+}
+
+const elements = new Map();
+function element(id) {
+    const key = id.startsWith("#") ? id.slice(1) : id;
+    if (!elements.has(key)) {
+        const node = new Element();
+        node.id = key;
+        elements.set(key, node);
+    }
+    return elements.get(key);
+}
+globalThis.document = Object.assign(new EventTarget(), {
+    getElementById: element,
+    querySelector: element,
+    createElement: () => new Element(),
+    createElementNS: () => new Element(),
+});
+globalThis.Option = class extends Element {
+    constructor(text, value) { super(); this.textContent = text; this.value = value; }
+};
+globalThis.CustomEvent = class extends Event {
+    constructor(type, options) { super(type, options); this.detail = options.detail; }
+};
+
+const eatTask = {
+    id: "eat-1",
+    settings: {
+        name: "自动进食", enabled: false, foodItemId: "minecraft:bread",
+        foodLevelThreshold: 18, intervalSeconds: 60, priority: "URGENT",
+        autoRefill: false, refillCount: 64,
+    },
+};
+const pickupTask = {
+    id: "pickup-1", name: "掉落物拾取", kind: "PICKUP",
+    enabled: false, collectionEnabled: true, classificationAreas: [],
+};
+const connectors = [];
+const expandedState = new Map();
+globalThis.window = {
+    addEventListener() {},
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 0,
+    StowlingTaskSelect: {create: () => ({refresh() {}})},
+    StowlingResourcePicker: {
+        load: async () => ({coordinates: [], regions: [], categoryZones: [], catalog: {}}),
+        group: () => {},
+    },
+    StowlingTaskModel: {priorityLabel: () => "普通"},
+    StowlingTaskCleanupSettings: {create: () => ({resources() {}, set() {}, read: () => ({})})},
+    StowlingTaskAutosave: {create: () => ({cancel() {}, schedule() {}, flush() {}})},
+    StowlingSettings: {
+        switchControl: (input) => input,
+        disclosure: () => ({root: new Element(), summary: new Element()}),
+        reveal(body, expanded) {
+            body.hidden = !expanded;
+            if (body.id) expandedState.set(body.id, expanded);
+        },
+    },
+    Stowling: {
+        isConnected: () => true,
+        onConnected: (cb) => connectors.push(cb),
+        element: (tag, css, textContent) => Object.assign(new Element(), {textContent}),
+        handleError(error) { throw error; },
+        showToast() {},
+        request(path) {
+            if (path === "/v1/coordinates") return Promise.resolve({coordinates: []});
+            if (path.includes("auto-eat")) return Promise.resolve({revision: "r1", items: [eatTask]});
+            return Promise.resolve({revision: "r1", items: [pickupTask], tasks: []});
+        },
+    },
+};
+
+(async () => {
+    require(process.argv[1]);
+    require(process.argv[2]);
+    require(process.argv[3]);
+    for (const connect of connectors) await connect();
+
+    const pickupExpand = element("auto-task-list").children[0].children[0].children[1];
+    const eatExpand = element("auto-eat-list").children[0].children[0].children[1];
+
+    pickupExpand.dispatchEvent(new Event("click"));
+    assert.equal(expandedState.get("auto-task-body-pickup-1"), true);
+    assert.equal(expandedState.get("auto-eat-task-body-eat-1"), false);
+
+    eatExpand.dispatchEvent(new Event("click"));
+    assert.equal(expandedState.get("auto-eat-task-body-eat-1"), true);
+    assert.equal(expandedState.get("auto-task-body-pickup-1"), false);
+
+    pickupExpand.dispatchEvent(new Event("click"));
+    assert.equal(expandedState.get("auto-task-body-pickup-1"), true);
+    assert.equal(expandedState.get("auto-eat-task-body-eat-1"), false);
+})().catch((error) => {
+    console.error(error);
+    process.exit(1);
+});
+"""
+    subprocess.run(
+        [
+            str(NODE),
+            "-e",
+            script,
+            str(WEB / "auto-classify-task-model.js"),
+            str(WEB / "auto-classify-ui.js"),
+            str(WEB / "auto-eat-ui.js"),
         ],
         check=True,
     )

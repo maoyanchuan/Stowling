@@ -8,6 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.automation.ContainerStockSnapshot;
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ContainerTransferPort;
+import dev.stowling.automation.ContainerTransferResult;
+import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.InventorySlotFixture;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
@@ -32,6 +35,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class WarehouseModuleTest {
     private static final String STONE = "minecraft:stone";
+    private static final String DIRT = "minecraft:dirt";
     private static final ContainerTarget A = chest(1);
     private static final ContainerTarget B = chest(2);
     private static final ContainerTarget C = chest(3);
@@ -44,7 +48,7 @@ class WarehouseModuleTest {
 
     private record Slots(int slots, int occupiedSlots, Map<String, Integer> counts) implements ContainerStockSnapshot {}
 
-    private static class Game implements NavigationPort {
+    private static class Game implements NavigationPort, ContainerTransferPort {
         final TaskRunWorkspace workspace = new TaskRunWorkspace();
         final WarehouseStock stock = workspace.warehouse();
         final List<BlockPosition> walks = new ArrayList<>();
@@ -76,11 +80,24 @@ class WarehouseModuleTest {
             inventory.configureProtection(PlayerInventorySnapshot.locks(locks), ignored -> {});
             var ports = TaskModuleRuntimeRegistry.unavailablePorts(this);
             var context = new TaskExecutionContext(this, ports.droppedItems(), ports.containerRegions(),
-                    ports.containerTransfers(), ports.containerWithdrawals(), ports.containerInspections(),
+                    this, ports.containerWithdrawals(), ports.containerInspections(),
                     ports.categoryMarkerCache(), ports.foodConsumption(), ports.categoryZones(),
                     Map.of(), Map.of(), Map.of(), workspace, inventory);
             return WarehouseModule.forContext(context, this::open, boxes);
         }
+
+        public ContainerTransferResult startDeposit(ContainerTarget target, Map<String, Integer> items) {
+            opens.add(target);
+            int wanted = items.get(exactItem);
+            quantities.add(wanted);
+            int moved = target.equals(A) ? Math.min(wanted, firstConfirmed) : wanted;
+            carried -= moved;
+            return ContainerTransferResult.succeeded("已结算", moved == wanted ? Map.of() : Map.of(exactItem, wanted - moved),
+                    Map.of(exactItem, moved));
+        }
+
+        public ContainerTransferResult pollDeposit() { throw new AssertionError(); }
+        public void cancelDeposit() { throw new AssertionError(); }
 
         private TaskModuleExecutor open(ContainerTarget target, ContainerInteraction request, WarehouseModule.ItemUse use) {
             opens.add(target);
@@ -102,8 +119,7 @@ class WarehouseModuleTest {
                 public TaskModuleResult tick() {
                     if (waiting && !stopped) return TaskModuleResult.waiting("等待确认");
                     int moved = Math.min(request.count(), target.equals(A) ? firstConfirmed : Integer.MAX_VALUE);
-                    boolean withdraw = request.operation() == ContainerInteraction.Operation.WITHDRAW;
-                    carried += withdraw ? moved : -moved;
+                    carried += moved;
                     var items = moved == 0 ? Map.<String, Integer>of() : Map.of(exactItem, moved);
                     if (finalObservation != null) stock.observe(target, finalObservation);
                     var unresolved = unknown == 0 ? Map.<String, Integer>of() : Map.of(STONE, unknown);
@@ -131,6 +147,183 @@ class WarehouseModuleTest {
             }
         }
         throw new AssertionError("请求未结束");
+    }
+
+    private static final class BatchGame extends Game {
+        final List<Map<String, Integer>> plans = new ArrayList<>();
+        final Map<ContainerTarget, ContainerTransferResult> receipts = new HashMap<>();
+        final Map<String, Integer> cargo;
+        final Set<String> unstackable;
+
+        BatchGame(Map<String, Integer> items, String... unstackable) {
+            this.unstackable = Set.of(unstackable);
+            cargo = new HashMap<>(items);
+            backpack = slots.snapshot(cargo, this.unstackable);
+            items.forEach(workspace::recordWithdrawn);
+        }
+
+        @Override
+        public ContainerTransferResult startDeposit(ContainerTarget target, Map<String, Integer> items) {
+            opens.add(target);
+            plans.add(Map.copyOf(items));
+            return pollDeposit();
+        }
+
+        @Override
+        public ContainerTransferResult startCollectedCacheDeposit(ContainerTarget target, Map<String, Integer> items) {
+            throw new AssertionError("仓库必须调用普通批量存入");
+        }
+
+        @Override
+        public ContainerTransferResult pollDeposit() {
+            var plan = plans.getLast();
+            if (waiting) return ContainerTransferResult.pending("等待单箱回执", plan);
+            var receipt = receipts.getOrDefault(opens.getLast(), ContainerTransferResult.succeeded("已存入", Map.of(), plan));
+            receipt.transferred().forEach((key, count) ->
+                    cargo.compute(key, (ignored, before) -> before.equals(count) ? null : before - count));
+            backpack = slots.snapshot(cargo, unstackable);
+            return receipt;
+        }
+
+        @Override
+        public void cancelDeposit() { stopped = true; }
+    }
+
+    private static List<WarehouseModule.Item> order(Map<String, Integer> items) {
+        return items.entrySet().stream().map(e -> new WarehouseModule.Item(e.getKey(), e.getValue(), 64)).toList();
+    }
+
+    @Test
+    void fourteenKindsForOneChestStartOneOrdinaryDepositAndPollTheSameVisit() {
+        var cargo = new HashMap<String, Integer>();
+        for (String color : List.of("white", "orange", "magenta", "light_blue", "yellow", "lime", "pink",
+                "gray", "light_gray", "cyan", "purple", "blue", "brown", "green")) {
+            cargo.put("minecraft:" + color + "_wool", 2);
+        }
+        var game = new BatchGame(cargo);
+        game.waiting = true;
+        var request = game.warehouse().deposit(List.of(A, A, B), order(cargo));
+        request.start();
+        assertTrue(game.plans.isEmpty());
+        assertEquals(TaskModuleState.WAITING, request.tick().state());
+        assertEquals(TaskModuleState.WAITING, request.tick().state());
+        game.waiting = false;
+        assertEquals(TaskModuleState.SUCCEEDED, finish(request).state());
+        assertEquals(List.of(A.position()), game.walks);
+        assertEquals(List.of(A), game.opens);
+        assertEquals(List.of(cargo), game.plans);
+        assertEquals(new WarehouseModule.Quantities(cargo, Map.of(), Map.of()), request.quantities());
+    }
+
+    @Test
+    void ordinaryDepositCapsVariantsTogetherAndSettlesEachExactKey() {
+        String named = STONE + "#sample@stowling:named_item";
+        String box = "minecraft:blue_shulker_box";
+        String stoneBox = box + "#s1-1@minecraft:stone", dirtBox = box + "#s1-2@minecraft:dirt";
+        var cargo = Map.of(STONE, 4, named, 4, stoneBox, 2, dirtBox, 2);
+        var game = new BatchGame(cargo, box);
+        game.stock.observe(A, Map.of());
+        var request = game.warehouse().deposit(List.of(A), List.of(
+                new WarehouseModule.Item(STONE, 6, 64), new WarehouseModule.Item(box, 3, 1)));
+        assertEquals(TaskModuleState.SUCCEEDED, finish(request).state());
+        assertEquals(List.of(A), game.opens);
+        var plan = game.plans.getFirst();
+        assertEquals(cargo.keySet(), plan.keySet());
+        assertEquals(6, plan.get(STONE) + plan.get(named));
+        assertEquals(3, plan.get(stoneBox) + plan.get(dirtBox));
+        var left = new HashMap<>(cargo);
+        plan.forEach((key, count) -> left.merge(key, -count, Integer::sum));
+        left.values().removeIf(count -> count == 0);
+        assertEquals(left, game.workspace.managedItems());
+        assertEquals(plan, game.stock.contents(A).orElseThrow());
+        assertEquals(plan, game.workspace.progress().deliveredTo(A.position()));
+        assertEquals(Map.of(STONE, 6, "minecraft:shulker_box", 3), request.quantities().confirmed());
+    }
+
+    @Test
+    void classifiedChestBatchesOnlyAllowedMaterialsAndLeavesNamedStacksForStorage() {
+        String named = STONE + "#sample@stowling:named_item";
+        String glass = "minecraft:glass";
+        var game = new BatchGame(Map.of(STONE, 3, named, 2, DIRT, 4, glass, 6));
+        var request = game.warehouse().deposit(List.of(A, B), order(Map.of(STONE, 5, DIRT, 4, glass, 6)),
+                Map.of(A, Set.of(STONE, glass)));
+        assertEquals(TaskModuleState.SUCCEEDED, finish(request).state());
+        assertEquals(List.of(A, B), game.opens);
+        assertEquals(List.of(Map.of(STONE, 3, glass, 6), Map.of(named, 2, DIRT, 4)), game.plans);
+    }
+
+    @Test
+    void fullThenPartiallyFilledChestPassOnlyOutstandingQuantitiesToNextChest() {
+        var wanted = Map.of(STONE, 8, DIRT, 4);
+        var game = new BatchGame(Map.of(STONE, 12, DIRT, 9));
+        game.receipts.put(A, ContainerTransferResult.succeeded("箱满", wanted, Map.of()));
+        game.receipts.put(B, ContainerTransferResult.succeeded("空间不足", Map.of(STONE, 5), Map.of(STONE, 3, DIRT, 4)));
+        var request = game.warehouse().deposit(List.of(A, B, C), order(wanted));
+        assertEquals(TaskModuleState.SUCCEEDED, finish(request).state());
+        assertEquals(List.of(A, B, C), game.opens);
+        assertEquals(List.of(wanted, wanted, Map.of(STONE, 5)), game.plans);
+        assertEquals(new WarehouseModule.Quantities(wanted, Map.of(), Map.of()), request.quantities());
+    }
+
+    @Test
+    void oneUnconfirmedItemStopsTheWholeBatchAndInvalidatesOnlyThatChest() {
+        var cargo = Map.of(STONE, 8, DIRT, 4);
+        var game = new BatchGame(cargo);
+        var moved = Map.of(STONE, 3, DIRT, 1);
+        var unknown = Map.of(DIRT, 2);
+        game.stock.observe(A, new Slots(27, 1, Map.of(STONE, 6)));
+        game.stock.observe(B, Map.of(STONE, 7));
+        game.receipts.put(A, new ContainerTransferResult(ContainerTransferState.FAILED, "回执不完整",
+                Map.of(STONE, 5, DIRT, 3), moved, unknown));
+        var request = game.warehouse().deposit(List.of(A, B), order(cargo));
+        assertEquals(TaskModuleState.FAILED, finish(request).state());
+        assertEquals(List.of(A.position()), game.walks);
+        assertEquals(List.of(cargo), game.plans);
+        assertEquals(new WarehouseModule.Quantities(moved, Map.of(STONE, 5, DIRT, 1), unknown), request.quantities());
+        assertEquals(moved, game.workspace.progress().deliveredTo(A.position()));
+        assertTrue(game.stock.contents(A).isEmpty());
+        assertTrue(game.stock.capacity(A).isEmpty());
+        assertEquals(Map.of(STONE, 7), game.stock.contents(B).orElseThrow());
+    }
+
+    @Test
+    void cancellingDepositWhileWalkingStopsBeforeOpening() {
+        var cargo = Map.of(STONE, 8, DIRT, 4);
+        var game = new BatchGame(cargo);
+        var request = game.warehouse().deposit(List.of(A, B), order(cargo));
+        request.start();
+        request.cancel();
+        assertEquals(TaskModuleState.FAILED, finish(request).state());
+        assertEquals(1, game.cancelledWalks);
+        assertEquals(List.of(A.position()), game.walks);
+        assertTrue(game.opens.isEmpty());
+        assertEquals(new WarehouseModule.Quantities(Map.of(), cargo, Map.of()), request.quantities());
+    }
+
+    @Test
+    void stoppingPendingDepositWaitsForFinalReceiptAndBooksItOnce() {
+        var cargo = Map.of(STONE, 8, DIRT, 4);
+        var moved = Map.of(STONE, 3, DIRT, 4);
+        var game = new BatchGame(cargo);
+        game.receipts.put(A, new ContainerTransferResult(ContainerTransferState.FAILED, "已停止", Map.of(STONE, 5), moved));
+        game.waiting = true;
+        var request = game.warehouse().deposit(List.of(A, B), order(cargo));
+        request.start();
+        assertEquals(TaskModuleState.WAITING, request.tick().state());
+        request.requestStop();
+        assertTrue(game.stopped);
+        assertFalse(request.safeToStop());
+        assertEquals(TaskModuleState.WAITING, request.tick().state());
+        assertEquals(cargo, game.workspace.managedItems());
+        game.waiting = false;
+        var result = finish(request);
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertSame(result, request.tick());
+        assertTrue(request.safeToStop());
+        assertEquals(List.of(A), game.opens);
+        assertEquals(new WarehouseModule.Quantities(moved, Map.of(STONE, 5), Map.of()), request.quantities());
+        assertEquals(Map.of(STONE, 5), game.workspace.managedItems());
+        assertEquals(moved, game.workspace.progress().deliveredTo(A.position()));
     }
 
     @Test

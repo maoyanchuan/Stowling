@@ -2,6 +2,8 @@ package dev.stowling.v2.runtime.modules;
 
 import dev.stowling.automation.ContainerStockSnapshot;
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ContainerTransferResult;
+import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.ItemIdentity;
 import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.backpack.BackpackModule;
@@ -328,9 +330,7 @@ public final class WarehouseModule {
 
     public List<Candidate> query(List<ContainerTarget> allowed, String itemId) {
         var candidates = new ArrayList<Candidate>();
-        var seen = new HashSet<BlockPosition>();
-        for (var target : ContainerTarget.distinct(allowed)) {
-            if (!seen.add(stock.position(target))) continue;
+        for (var target : distinctTargets(allowed)) {
             var count = stock.contents(target).map(items -> {
                 int quantity = use.total(items, itemId);
                 if (packed != null) {
@@ -344,6 +344,11 @@ public final class WarehouseModule {
             candidates.add(new Candidate(target, count, stock.capacity(target)));
         }
         return List.copyOf(candidates);
+    }
+
+    private List<ContainerTarget> distinctTargets(List<ContainerTarget> allowed) {
+        var seen = new HashSet<BlockPosition>();
+        return ContainerTarget.distinct(allowed).stream().filter(target -> seen.add(stock.position(target))).toList();
     }
 
     public Transfer deposit(List<ContainerTarget> allowed, List<Item> items) {
@@ -422,18 +427,13 @@ public final class WarehouseModule {
             if (terminal != null) return terminal;
             if (unpacking != null) return settleBox(unpacking.tick());
             if (visit != null) return settle(visit.tick());
+            if (operation == Operation.DEPOSIT) return nextDeposit();
             if (stopping || itemIndex == items.size()) return finish();
             var item = items.get(itemIndex);
             if (candidates == null) {
-                var ordered = query(allowed, item.itemId()).stream().filter(candidate -> {
-                    var ids = acceptedItems.get(stock.position(candidate.target()));
-                    return ids == null || ids.contains(item.itemId());
-                });
-                if (operation == Operation.WITHDRAW) {
-                    ordered = ordered.sorted(Comparator.comparingInt(c ->
-                            c.recordedCount().isEmpty() ? 1 : c.recordedCount().getAsInt() > 0 ? 0 : 2));
-                }
-                candidates = ordered.map(Candidate::target).toList();
+                candidates = query(allowed, item.itemId()).stream().sorted(Comparator.comparingInt(c ->
+                        c.recordedCount().isEmpty() ? 1 : c.recordedCount().getAsInt() > 0 ? 0 : 2))
+                        .map(Candidate::target).toList();
                 next = 0;
             }
             if (next == candidates.size() && sourceBoxes.isEmpty()) return nextItem("候选容器已用尽");
@@ -453,27 +453,90 @@ public final class WarehouseModule {
                 return settleBox(unpacking.start());
             }
             target = candidates.get(next++);
-            var targetUse = operation == Operation.DEPOSIT && use == ItemUse.STORAGE
-                    && acceptedItems.containsKey(stock.position(target)) ? ItemUse.CLASSIFIED_STORAGE : use;
-            sent = Math.min(remaining.get(item.itemId()), available(contents.get(), item, targetUse));
-            if (sent == 0 && targetUse != use && next < candidates.size()) {
-                return TaskModuleResult.running("当前分类箱没有可收物品，继续检查下一箱");
-            }
-            if (sent == 0) return nextItem(operation == Operation.WITHDRAW
-                    ? "背包没有可用容量" : "背包没有可存入的物品");
+            sent = Math.min(remaining.get(item.itemId()), withdrawalCapacity(contents.get(), item, use.withdrawalPlacement()));
+            if (sent == 0) return nextItem("背包没有可用容量");
             var request = new ContainerInteraction(operation, ResourceReference.output("storage"),
-                    item.itemId(), sent, targetUse.withdrawalPlacement());
+                    item.itemId(), sent, use.withdrawalPlacement());
             visit = new WarehouseVisit(context.navigation(), target, () -> {
                 account = new WarehouseAccess(context, target);
-                return open.open(target, request, targetUse);
+                return open.open(target, request, use);
             });
             return settle(visit.start());
         }
 
-        private int available(BackpackModule.Contents backpack, Item item, ItemUse targetUse) {
-            if (operation == Operation.DEPOSIT) return targetUse.depositItems(backpack.unlockedItems(), item.itemId())
-                    .values().stream().mapToInt(Integer::intValue).sum();
-            return withdrawalCapacity(backpack, item, targetUse.withdrawalPlacement());
+        private TaskModuleResult nextDeposit() {
+            if (stopping || remaining.isEmpty()) return finish();
+            if (candidates == null) candidates = distinctTargets(allowed);
+            if (next == candidates.size()) {
+                reasons.add("候选容器已用尽");
+                return finish();
+            }
+            context.inventory().observe();
+            var contents = context.inventory().backpackContents();
+            if (contents.isEmpty()) {
+                reasons.add("背包不可用");
+                return finish();
+            }
+            target = candidates.get(next++);
+            var accepted = acceptedItems.get(stock.position(target));
+            var targetUse = accepted != null && use == ItemUse.STORAGE ? ItemUse.CLASSIFIED_STORAGE : use;
+            if (depositPlan(contents.get().unlockedItems(), accepted, targetUse).isEmpty()) {
+                return TaskModuleResult.running("当前容器没有可存入的物品");
+            }
+            visit = new WarehouseVisit(context.navigation(), target, () -> {
+                context.inventory().observe();
+                var plan = depositPlan(context.inventory().unlockedItems(), accepted, targetUse);
+                if (plan.isEmpty()) return WarehouseVisit.declined("背包没有可存入的物品");
+                return depositBatch(plan);
+            });
+            return settle(visit.start());
+        }
+
+        private Map<String, Integer> depositPlan(Map<String, Integer> unlocked, Set<String> accepted, ItemUse targetUse) {
+            var plan = new LinkedHashMap<String, Integer>();
+            remaining.forEach((id, needed) -> {
+                if (accepted != null && !accepted.contains(id)) return;
+                int left = needed;
+                for (var entry : targetUse.depositItems(unlocked, id).entrySet()) {
+                    int count = Math.min(left, entry.getValue());
+                    plan.put(entry.getKey(), count);
+                    left -= count;
+                    if (left == 0) break;
+                }
+            });
+            return plan;
+        }
+
+        private TaskModuleExecutor depositBatch(Map<String, Integer> plan) {
+            var access = new WarehouseAccess(context, target);
+            return new TaskModuleExecutor() {
+                public TaskModuleResult start() {
+                    return receive(access.startDeposit("managed", plan, WarehouseAccess.DepositMode.ORDINARY));
+                }
+                public TaskModuleResult tick() { return receive(access.pollDeposit("managed")); }
+
+                private TaskModuleResult receive(ContainerTransferResult result) {
+                    if (result.state() == ContainerTransferState.PENDING) return TaskModuleResult.waiting(result.message());
+                    recordDeposit(result.transferred(), confirmed);
+                    recordDeposit(result.unconfirmed(), unconfirmed);
+                    return result.state() == ContainerTransferState.SUCCEEDED && result.remaining().isEmpty()
+                            ? TaskModuleResult.succeeded(result.message()) : TaskModuleResult.failed(result.message());
+                }
+
+                // Cancellation still needs the final receipt from pollDeposit().
+                public void cancel() { context.containerTransfers().cancelDeposit(); }
+                public boolean safeToStop() { return false; }
+            };
+        }
+
+        private void recordDeposit(Map<String, Integer> exactCounts, Map<String, Integer> totals) {
+            exactCounts.forEach((key, count) -> {
+                String id = use.requestId(ItemIdentity.base(key));
+                totals.merge(id, count, Math::addExact);
+                int left = remaining.get(id) - count;
+                if (left == 0) remaining.remove(id);
+                else remaining.put(id, left);
+            });
         }
 
         private int withdrawalCapacity(BackpackModule.Contents backpack, Item item, WithdrawalPlacement placement) {
@@ -501,13 +564,18 @@ public final class WarehouseModule {
                 reasons.add(result.message());
                 return stopping ? finish() : TaskModuleResult.running("尝试下一个仓库容器");
             }
+            if (operation == Operation.DEPOSIT) {
+                if (result.state() == TaskModuleState.FAILED) reasons.add(result.message());
+                if (!unconfirmed.isEmpty()) reasons.add("本次容器操作数量未确认");
+                if (stopping || !unconfirmed.isEmpty() || remaining.isEmpty()) return finish();
+                return TaskModuleResult.running("已结算当前容器，继续处理余量");
+            }
             String id = items.get(itemIndex).itemId();
             var receipt = result.containerReceipt();
             int moved = receipt == null ? 0 : receipt.confirmedCount();
             int unknown = receipt == null ? sent : receipt.unknownCount();
             if (moved > 0) {
-                if (operation == Operation.WITHDRAW) account.withdraw(receipt.transferred(), Map.of());
-                else account.deposit("managed", receipt.transferred(), true);
+                account.withdraw(receipt.transferred(), Map.of());
                 confirmed.merge(id, moved, Math::addExact);
             }
             account = null;
@@ -522,7 +590,7 @@ public final class WarehouseModule {
             }
             if (stopping) return finish();
             if (left == 0) return nextItem(null);
-            if (packed != null && operation == Operation.WITHDRAW) {
+            if (packed != null) {
                 for (var box : packed.boxesAt(target)) {
                     if (use.total(box.contents(), id) == 0) continue;
                     for (int i = 0; i < box.count(); i++) {

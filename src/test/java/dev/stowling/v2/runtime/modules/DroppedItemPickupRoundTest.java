@@ -3,6 +3,9 @@ package dev.stowling.v2.runtime.modules;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ContainerTransferPort;
+import dev.stowling.automation.ContainerTransferResult;
+import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.InventorySlotFixture;
 import dev.stowling.automation.NavigationPort;
@@ -306,7 +309,7 @@ class DroppedItemPickupRoundTest {
                 new BlockPos(x, 64, 0), null, null, new WorldScanResult.Item(item, 1));
     }
 
-    private static final class Game extends Clock implements NavigationPort, PickupScan, StorageAutomationPort {
+    private static final class Game extends Clock implements NavigationPort, PickupScan, StorageAutomationPort, ContainerTransferPort {
         final CoordinatePoint point = new CoordinatePoint(UUID.randomUUID(), "检测点", 0, 64, 0, null, 5);
         final CoordinatePoint chest = new CoordinatePoint(UUID.randomUUID(), "第一箱", 10, 64, 0);
         final CoordinatePoint second = new CoordinatePoint(UUID.randomUUID(), "第二箱", 11, 64, 0);
@@ -321,6 +324,8 @@ class DroppedItemPickupRoundTest {
                 requests = new ArrayList<>(), radii = new ArrayList<>();
         final InventorySlotFixture slots = new InventorySlotFixture();
         boolean available = true, hold, stopInteraction;
+        Map<String, Integer> pendingDeposit;
+        int depositX;
         final PlayerInventoryManager inventory = new PlayerInventoryManager(
                 () -> available ? Optional.of(slots.snapshot(items)) : Optional.empty());
         final TaskRunWorkspace workspace = new TaskRunWorkspace();
@@ -360,7 +365,7 @@ class DroppedItemPickupRoundTest {
         TaskModuleResult begin(String type) {
             var ports = TaskModuleRuntimeRegistry.unavailablePorts(this);
             var context = new TaskExecutionContext(this, ports.droppedItems(), ports.containerRegions(),
-                    ports.containerTransfers(), ports.containerWithdrawals(), ports.containerInspections(),
+                    this, ports.containerWithdrawals(), ports.containerInspections(),
                     ports.categoryMarkerCache(), ports.foodConsumption(), ports.categoryZones(),
                     Map.of(point.id(), point, chest.id(), chest, second.id(), second), Map.of(region.id(), region),
                     Map.of(), workspace, inventory, this, Map.of(warehouse.id(), warehouse), workspace.shulkerPolicy(), this);
@@ -421,29 +426,59 @@ class DroppedItemPickupRoundTest {
         }
 
         public TaskModuleExecutor interact(TaskExecutionContext context, ContainerTarget target, ContainerInteraction request) {
-            int x = target.position().x();
-            opens.add(x);
-            requests.add(request.count());
             return new TaskModuleExecutor() {
-                public TaskModuleResult start() { return tick(); }
-                public TaskModuleResult tick() {
-                    if (hold) return TaskModuleResult.waiting("等待单箱回执");
-                    String item = request.itemId();
-                    int moved = Math.min(capacity.getOrDefault(x, request.count()), request.count() - unknown);
-                    assertTrue(moved <= inventory.unlockedItems().getOrDefault(item, 0));
-                    if (moved > 0) {
-                        items.compute(item, (id, count) -> count == moved ? null : count - moved);
-                        stored.merge(item, moved, Integer::sum);
-                    }
-                    var receipt = new ContainerInteractionReceipt(request, target, moved == 0 ? Map.of() : Map.of(item, moved),
-                            unknown == 0 ? Map.of() : Map.of(item, unknown));
-                    return receipt.finish(receipt.remainingCount() > 0 ? TaskModuleResult.failed("目标容器已满")
-                            : TaskModuleResult.succeeded("已确认"));
+                public TaskModuleResult start() {
+                    return settle(startDeposit(target, Map.of(request.itemId(), request.count())));
+                }
+                public TaskModuleResult tick() { return settle(pollDeposit()); }
+                private TaskModuleResult settle(ContainerTransferResult result) {
+                    if (result.state() == ContainerTransferState.PENDING) return TaskModuleResult.waiting(result.message());
+                    return new ContainerInteractionReceipt(request, target, result.transferred(), result.unconfirmed())
+                            .finish(TaskModuleResult.succeeded(result.message()));
                 }
                 public void requestStop() { stopInteraction = true; }
                 public void cancel() { throw new AssertionError("应先等待容器回执"); }
             };
         }
+
+        public ContainerTransferResult startDeposit(ContainerTarget target, Map<String, Integer> plan) {
+            assertNull(pendingDeposit);
+            depositX = target.position().x();
+            opens.add(depositX);
+            requests.add(plan.values().stream().mapToInt(Integer::intValue).sum());
+            pendingDeposit = plan;
+            return pollDeposit();
+        }
+
+        public ContainerTransferResult pollDeposit() {
+            if (hold) return ContainerTransferResult.pending("等待单箱回执", pendingDeposit);
+            int space = capacity.getOrDefault(depositX, Integer.MAX_VALUE);
+            int unresolved = unknown;
+            var moved = new HashMap<String, Integer>();
+            var remaining = new HashMap<String, Integer>();
+            var unconfirmed = new HashMap<String, Integer>();
+            for (var entry : pendingDeposit.entrySet()) {
+                String key = entry.getKey();
+                int wanted = entry.getValue();
+                int uncertain = Math.min(unresolved, wanted);
+                int accepted = Math.min(space, wanted - uncertain);
+                assertTrue(wanted <= inventory.unlockedItems().getOrDefault(key, 0));
+                if (accepted > 0) {
+                    items.compute(key, (id, count) -> count == accepted ? null : count - accepted);
+                    stored.merge(key, accepted, Integer::sum);
+                    moved.put(key, accepted);
+                }
+                if (wanted > accepted) remaining.put(key, wanted - accepted);
+                if (uncertain > 0) unconfirmed.put(key, uncertain);
+                space -= accepted;
+                unresolved -= uncertain;
+            }
+            pendingDeposit = null;
+            return new ContainerTransferResult(ContainerTransferState.SUCCEEDED,
+                    remaining.isEmpty() ? "已确认" : "目标容器已满", remaining, moved, unconfirmed);
+        }
+
+        public void cancelDeposit() { stopInteraction = true; }
 
         public TaskModuleExecutor deposit(TaskExecutionContext c, ContainerTarget t, Map<String, Integer> cargo) {
             throw new AssertionError("不应启动缓存打包");

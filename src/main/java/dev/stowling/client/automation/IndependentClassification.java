@@ -3,6 +3,7 @@ package dev.stowling.client.automation;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ShulkerOperationsPort;
 import dev.stowling.automation.TemporaryContainerResolver;
+import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.category.CategoryRuleResult;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.ContainerCacheRefresh;
@@ -13,9 +14,11 @@ import dev.stowling.v2.model.ResourceType;
 import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.runtime.modules.*;
 import java.util.ArrayDeque;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 
@@ -44,7 +47,7 @@ final class IndependentClassification implements TaskModuleExecutor {
     private MinecraftContainerModule.StorageRequest sampleRead;
     private boolean stopping;
     private boolean stopSent;
-    private int skipped;
+    private final Set<BlockPosition> skipped = new LinkedHashSet<>();
     private TaskModuleResult terminal;
     private ClassificationRound round;
 
@@ -159,8 +162,8 @@ final class IndependentClassification implements TaskModuleExecutor {
     }
 
     private void skip(ContainerTarget target, String reason) {
-        skipped++;
-        context.workspace().recordAnomaly(target.position(), "待分类区盘点", reason);
+        skipped.add(target.position());
+        context.workspace().recordAnomaly(target.position(), "待分类区盘点", "未核对来源箱，" + reason);
     }
 
     private TaskModuleResult surveyNext() {

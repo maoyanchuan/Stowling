@@ -125,6 +125,189 @@ class IndependentClassificationAcceptanceTest {
         world.parameters.put(TaskCleanupRouting.OVERFLOW_DESTINATION, world.point(OVERFLOW));
     }
 
+    private void stoneBin() {
+        world.bind(NEXT, Blocks.STONE.defaultBlockState(), StoragePolicy.DEFAULT);
+        game.chest(NEXT);
+    }
+
+    // Leave slots 1 through usable free. In particular, the first hotbar slot stays protected.
+    private void lockAllBut(int usable) {
+        var inventory = world.registry.inventory();
+        for (int i = 0; i < 36; i++) {
+            if (i == 0 || i > usable) game.backpack.setItem(i, new ItemStack(Items.BREAD, 64));
+        }
+        inventory.observe();
+        for (int i = 0; i < 36; i++) {
+            if (i == 0 || i > usable) inventory.setLocked(inventory.view(false, true, Map.of()).revision(), i, true);
+        }
+    }
+
+    private MaterialCollectionWorld.Visit take(BlockPosition source, Map<String, Integer> items) {
+        return new MaterialCollectionWorld.Visit(source, true, items);
+    }
+
+    private MaterialCollectionWorld.Visit send(BlockPosition target, String item, int count) {
+        return new MaterialCollectionWorld.Visit(target, false, Map.of(item, count));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void takesAllFittingItemsFromOneChestBeforeDelivering(boolean preprocess) {
+        glassBin(StoragePolicy.DEFAULT);
+        stoneBin();
+        game.chest(LEFT, glass(17), new ItemStack(Items.STONE, 6));
+        complete(preprocess);
+        assertEquals(List.of(take(LEFT, Map.of(GLASS, 17, STONE, 6)),
+                send(BIN, GLASS, 17), send(NEXT, STONE, 6)), game.visits);
+    }
+
+    @Test void loadsBothSourcesBeforeVisitingEitherDestination() {
+        glassBin(StoragePolicy.DEFAULT);
+        stoneBin();
+        game.chest(LEFT, glass(17));
+        game.chest(SECOND, new ItemStack(Items.STONE, 6));
+        complete(false);
+        assertEquals(List.of(take(LEFT, Map.of(GLASS, 17)), take(SECOND, Map.of(STONE, 6)),
+                send(BIN, GLASS, 17), send(NEXT, STONE, 6)), game.visits);
+    }
+
+    @Test void fillsOnlyUnlockedSlotsAndMatchingStacksBeforeStartingAnotherBatch() {
+        glassBin(StoragePolicy.DEFAULT);
+        stoneBin();
+        lockAllBut(2);
+        var protectedStack = game.backpack.getItem(0);
+        game.backpack.setItem(1, glass(60));
+        game.chest(LEFT, glass(4), new ItemStack(Items.STONE, 64), new ItemStack(Items.STONE, 12));
+        var result = complete(false);
+        assertEquals(List.of(take(LEFT, Map.of(GLASS, 4, STONE, 64)), send(BIN, GLASS, 64),
+                send(NEXT, STONE, 64), take(LEFT, Map.of(STONE, 12)), send(NEXT, STONE, 12)), game.visits);
+        assertSame(protectedStack, game.backpack.getItem(0));
+        assertEquals(Map.of("minecraft:bread", 34 * 64), MaterialCollectionWorld.counts(game.backpack));
+        assertTrue(stock(LEFT).isEmpty());
+        assertTrue(result.message().contains("已分 140 件"), result::message);
+    }
+
+    @Test void combinesIntactFullBoxesWithLooseCargoAndLeavesEmptyShellsForSettlement() {
+        glassBin(mixed(0, false));
+        stoneBin();
+        var full = box(stacks(27));
+        String key = MinecraftItemIdentity.key(full);
+        game.chest(LEFT, full, full, new ItemStack(Items.STONE, 8), box());
+        overflow();
+        complete(true);
+        assertEquals(take(LEFT, Map.of(key, 2, STONE, 8)), game.visits.getFirst());
+        assertEquals(List.of(Map.of(key, 2)), offers(BIN, false));
+        assertEquals(List.of(Map.of(STONE, 8)), offers(NEXT, false));
+        assertEquals(take(LEFT, Map.of(MinecraftItemIdentity.key(box()), 1)), game.visits.get(3));
+        assertTrue(world.placements.isEmpty());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void leavesRoomToBorrowAndRecoverABoxAlongsideOtherCargo(boolean preprocess) {
+        glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        stoneBin();
+        lockAllBut(3);
+        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 64), new ItemStack(Items.STONE, 6), box());
+        complete(preprocess);
+        assertEquals(take(LEFT, Map.of(GLASS, 8, STONE, 64)), game.visits.getFirst());
+        assertEquals(take(LEFT, Map.of(MinecraftItemIdentity.key(box()), 1)), game.visits.get(1));
+        assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
+        assertEquals(List.of(Map.of(STONE, 64), Map.of(STONE, 6)), offers(NEXT, false));
+        assertEquals(send(NEXT, STONE, 64), game.visits.get(game.visits.size() - 3));
+        assertEquals(take(LEFT, Map.of(STONE, 6)), game.visits.get(game.visits.size() - 2));
+        assertEquals(1, world.recoveries.size());
+        assertFalse(game.containers.containsKey(SITE));
+    }
+
+    @Test void prepacksAcrossChestsWithJustEnoughRoomForTheBoxAndItsLooseQuota() {
+        glassBin(new StoragePolicy(StorageMode.PER_ITEM_MIXED, 0, true, null, false, 1, null));
+        stoneBin();
+        lockAllBut(28);
+        var first = new ArrayList<>(List.of(stacks(26)));
+        first.addFirst(new ItemStack(Items.STONE, 64));
+        game.chest(LEFT, first.toArray(ItemStack[]::new));
+        game.chest(SECOND, glass(64), glass(64), box());
+        complete(true);
+        String shell = MinecraftItemIdentity.key(box());
+        assertEquals(List.of(take(LEFT, Map.of(GLASS, 26 * 64)), take(SECOND, Map.of(GLASS, 64)),
+                take(SECOND, Map.of(shell, 1)), send(SITE, GLASS, FULL)), game.visits.subList(0, 4));
+        assertEquals(List.of(Map.of(GLASS, 64), Map.of(MinecraftItemIdentity.key(box(stacks(27))), 1)), offers(BIN, false));
+        assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(BIN));
+        assertEquals(64, stock(NEXT).get(STONE));
+        assertTrue(stock(LEFT).isEmpty() && stock(SECOND).isEmpty());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void sendsTheLoadedBatchBeforeFetchingABoxThatNeedsUnpacking(boolean preprocess) {
+        glassBin(StoragePolicy.DEFAULT);
+        stoneBin();
+        lockAllBut(2);
+        var mixedBox = box(glass(8), new ItemStack(Items.STONE, 5));
+        var pureBox = preprocess ? box(glass(12)) : box(stacks(27));
+        game.chest(LEFT, new ItemStack(Items.STONE, 64), mixedBox, pureBox);
+        game.chest(SECOND, glass(64));
+        overflow();
+        complete(preprocess);
+        assertEquals(List.of(take(LEFT, Map.of(STONE, 64)), take(SECOND, Map.of(GLASS, 64)),
+                send(BIN, GLASS, 64), send(NEXT, STONE, 64), take(LEFT, Map.of(MinecraftItemIdentity.key(mixedBox), 1))),
+                game.visits.subList(0, 5));
+        assertEquals(List.of(Map.of(STONE, 64), Map.of(MinecraftItemIdentity.key(mixedBox), 1),
+                Map.of(MinecraftItemIdentity.key(pureBox), 1)), offers(LEFT, true).stream()
+                        .filter(items -> !items.containsKey(MinecraftItemIdentity.key(box()))).toList());
+        assertTrue(stock(LEFT).isEmpty() && stock(SECOND).isEmpty());
+        assertEquals(69, stock(NEXT).get(STONE));
+        assertEquals(preprocess ? 84 : FULL + 72, stock(BIN).get(GLASS) + stock(OVERFLOW).getOrDefault(GLASS, 0));
+        assertEquals(world.placements.size(), world.recoveries.size());
+        assertFalse(game.containers.containsKey(SITE));
+    }
+
+    @Test void reconcilesEachItemInAShortMultiItemReceipt() {
+        glassBin(StoragePolicy.DEFAULT);
+        stoneBin();
+        game.chest(LEFT, glass(10), new ItemStack(Items.STONE, 6));
+        var task = world.classification(false);
+        // The player fills the pack between planning the withdrawal and receiving it.
+        awaitWithdrawalPlan(task);
+        for (int i = 0; i < 36; i++) game.backpack.setItem(i, new ItemStack(Items.BREAD, 64));
+        game.backpack.setItem(1, glass(61));
+        until(task, () -> !game.visits.isEmpty());
+        game.backpack.clearContent();
+        game.backpack.setItem(1, glass(3)); // The player removes only their own items.
+        var result = finish(task, TaskModuleState.FAILED);
+        assertEquals(List.of(take(LEFT, Map.of(GLASS, 10, STONE, 6)), take(LEFT, Map.of(GLASS, 7)),
+                send(BIN, GLASS, 10)), game.visits);
+        assertEquals(Map.of(STONE, 6), stock(LEFT));
+        anomaly(LEFT, "实收 3/10");
+        anomaly(LEFT, "实收 0/6");
+        assertTrue(result.message().contains("未处理来源物品") && result.message().contains(STONE + "=6"), result::message);
+    }
+
+    private void awaitWithdrawalPlan(TaskModuleExecutor task) {
+        for (int tick = 0; tick < 300; tick++) {
+            var step = task.tick();
+            assertTrue(ClassificationTransfers.pending(step), step::message);
+            if (step.message().startsWith("取出 ")) return;
+        }
+        fail("未安排来源箱取货");
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void cancellationBetweenSourceChestsReturnsTheWholeLoad(boolean secondVisitScheduled) {
+        glassBin(StoragePolicy.DEFAULT);
+        stoneBin();
+        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 6));
+        game.chest(SECOND, glass(5));
+        var task = world.classification(false);
+        until(task, () -> !game.visits.isEmpty());
+        if (secondVisitScheduled) awaitWithdrawalPlan(task);
+        task.requestStop();
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        var items = Map.of(GLASS, 8, STONE, 6);
+        assertEquals(List.of(take(LEFT, items), new MaterialCollectionWorld.Visit(LEFT, false, items)), game.visits);
+        assertEquals(items, stock(LEFT));
+        assertTrue(result.message().contains("已退回待分类区"), result::message);
+        assertTrue(game.backpack.isEmpty());
+    }
+
     @Test void combinesBothSourcesAndUnlockedBackpackWhileRecoveringWithProtectedToolsExcluded() {
         glassBin(StoragePolicy.DEFAULT);
         var full = box(stacks(27));
@@ -259,13 +442,116 @@ class IndependentClassificationAcceptanceTest {
         game.chest(SECOND, glass(7));
         game.chest(NEXT);
         world.blocked.addAll(List.of(LEFT, RIGHT, BIN));
-        complete(false);
+        var result = finish(world.classification(false), TaskModuleState.FAILED);
+        assertTrue(result.message().contains("未核对来源箱") && result.message().contains(LEFT.toString()), result::message);
         assertEquals(Map.of(GLASS, 40), stock(LEFT));
         assertTrue(offers(LEFT, true).isEmpty() && offers(BIN, false).isEmpty());
         assertEquals(Map.of(GLASS, 7), stock(NEXT));
         anomaly(LEFT, "无法到达");
         anomaly(BIN, "无法到达");
         assertEquals(NEXT, world.position);
+    }
+
+    @Test void shortWithdrawalUsesTheObservedRemainderOnTheNextTrip() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, glass(10));
+        var task = world.classification(false);
+        until(task, () -> game.reads.contains(LEFT));
+        game.chest(LEFT, glass(8));
+        game.fault = new MaterialCollectionWorld.Fault(LEFT, true, 3, 0, false);
+        finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(Map.of(GLASS, 10), Map.of(GLASS, 5)), offers(LEFT, true));
+        assertEquals(Map.of(GLASS, 8), stock(BIN));
+        assertTrue(stock(LEFT).isEmpty());
+    }
+
+    @ParameterizedTest @ValueSource(ints = {0, 3})
+    void shortWithdrawalCanConfirmTheSourceIsEmpty(int actual) {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, glass(10));
+        var task = world.classification(false);
+        until(task, () -> game.reads.contains(LEFT));
+        game.chest(LEFT, glass(actual));
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(Map.of(GLASS, 10)), offers(LEFT, true));
+        assertEquals(actual, stock(BIN).getOrDefault(GLASS, 0));
+        assertFalse(result.message().contains("未核对来源箱"), result::message);
+    }
+
+    @Test void unreachableAfterStocktakeReportsTheSourceAndDeliversFromTheNextChest() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, glass(10), new ItemStack(Items.STONE, 9));
+        game.chest(SECOND, glass(4));
+        var task = world.classification(false);
+        until(task, () -> game.reads.contains(SECOND));
+        world.blocked.addAll(List.of(LEFT, RIGHT));
+        var result = finish(task, TaskModuleState.FAILED);
+        anomaly(LEFT, "无法到达");
+        anomaly(LEFT, "未核对来源箱");
+        assertTrue(result.message().contains("未核对来源箱") && result.message().contains(LEFT.toString()), result::message);
+        assertTrue(offers(LEFT, true).isEmpty());
+        assertEquals(Map.of(GLASS, 10, STONE, 9), stock(LEFT));
+        anomaly(LEFT, STONE + " 实收 0/9");
+        anomaly(LEFT, GLASS + " 实收 0/10");
+        assertEquals(Map.of(GLASS, 4), stock(BIN));
+    }
+
+    @Test void zeroReceiptWithVisibleStockReportsOnlyTheObservedRemainder() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, glass(10));
+        var task = world.classification(false);
+        until(task, () -> game.reads.contains(LEFT));
+        game.chest(LEFT, glass(6));
+        game.fault = new MaterialCollectionWorld.Fault(LEFT, true, 0, 0, false);
+        var result = finish(task, TaskModuleState.FAILED);
+        assertEquals(List.of(Map.of(GLASS, 10)), offers(LEFT, true));
+        assertEquals(Map.of(GLASS, 6), stock(LEFT));
+        assertTrue(result.message().contains("未处理来源物品") && result.message().contains(GLASS + "=6"), result::message);
+        anomaly(LEFT, "实收 0/10");
+    }
+
+    @Test void failedSourceBoxLoanReportsTheShellAndUsesTheNextSource() {
+        glassBin(mixed(0, false));
+        game.backpack.setItem(0, glass(8));
+        game.chest(LEFT, box());
+        game.chest(SECOND, box());
+        game.fault = new MaterialCollectionWorld.Fault(LEFT, true, 0, 0, false);
+        var result = finish(world.classification(false), TaskModuleState.FAILED);
+        String shell = MinecraftItemIdentity.key(box());
+        assertEquals(List.of(Map.of(shell, 1)), offers(LEFT, true));
+        assertEquals(Map.of(shell, 1), stock(LEFT));
+        assertTrue(result.message().contains("未处理来源物品") && result.message().contains(shell + "=1"), result::message);
+        anomaly(LEFT, "实收 0/1");
+        assertEquals(List.of(Map.of(shell, 1)), offers(SECOND, true));
+        assertTrue(stock(SECOND).isEmpty());
+        assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
+    }
+
+    @Test void shortWithdrawalDoesNotRequeueGoodsReturnedToTheSameChest() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, new ItemStack(Items.STONE, 10));
+        lockAllBut(1);
+        game.backpack.setItem(1, new ItemStack(Items.STONE, 64));
+        game.fault = new MaterialCollectionWorld.Fault(LEFT, true, 3, 0, false);
+        var result = complete(false);
+        assertEquals(List.of(Map.of(STONE, 10), Map.of(STONE, 7)), offers(LEFT, true));
+        assertEquals(Map.of(STONE, 74), stock(LEFT));
+        assertTrue(result.message().contains("已退回待分类区 {minecraft:stone=74}"), result::message);
+    }
+
+    @Test void zeroReceiptExcludesTheEmptyShellKeptUnderTheLimit() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, box(), box(), box());
+        game.chest(EMPTY);
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), true, 1));
+        game.fault = new MaterialCollectionWorld.Fault(LEFT, true, 0, 0, false);
+        var result = finish(world.classification(false), TaskModuleState.FAILED);
+        String shell = MinecraftItemIdentity.key(box());
+        assertEquals(List.of(Map.of(shell, 1)), offers(LEFT, true));
+        assertEquals(Map.of(shell, 3), stock(LEFT));
+        assertTrue(result.message().contains("按上限保留空盒 1 个"), result::message);
+        assertTrue(result.message().contains("未处理来源物品") && result.message().contains(shell + "=2"), result::message);
     }
 
     @ParameterizedTest @ValueSource(strings = {"available", "full", "disabled"})
@@ -319,7 +605,7 @@ class IndependentClassificationAcceptanceTest {
         var donor = box(stacks(27));
         if (boxMove) game.chest(BIN, donor);
         game.chest(LEFT, glass(4));
-        game.chest(SECOND, glass(9));
+        game.chest(SECOND, box(glass(9), new ItemStack(Items.STONE, 1)));
         overflow();
         world.parameters.put(TaskCleanupRouting.ROBOT_WAREHOUSE, world.point(ROBOT));
         game.chest(ROBOT);
@@ -351,19 +637,18 @@ class IndependentClassificationAcceptanceTest {
 
     @Test void cancellationAfterFirstDeliveryFinishesOnlyTheCurrentBackpackBatch() {
         glassBin(StoragePolicy.DEFAULT);
-        world.bind(NEXT, Blocks.STONE.defaultBlockState(), StoragePolicy.DEFAULT);
-        game.chest(NEXT);
-        game.chest(LEFT, glass(19));
-        game.backpack.setItem(0, glass(5));
-        game.backpack.setItem(1, new ItemStack(Items.STONE, 3));
+        stoneBin();
+        lockAllBut(2);
+        game.chest(LEFT, glass(64), new ItemStack(Items.STONE, 64));
+        game.chest(SECOND, glass(19));
         var task = world.classification(false);
-        until(task, () -> !game.visits.isEmpty());
+        until(task, () -> !offers(BIN, false).isEmpty());
         task.requestStop();
         finish(task, TaskModuleState.SUCCEEDED);
-        assertEquals(Map.of(GLASS, 5), stock(BIN));
-        assertEquals(Map.of(STONE, 3), stock(NEXT));
-        assertEquals(Map.of(GLASS, 19), stock(LEFT));
-        assertTrue(offers(LEFT, true).isEmpty() && game.backpack.isEmpty());
+        assertEquals(List.of(take(LEFT, Map.of(GLASS, 64, STONE, 64)), send(BIN, GLASS, 64),
+                send(NEXT, STONE, 64)), game.visits);
+        assertEquals(Map.of(GLASS, 19), stock(SECOND));
+        assertEquals(Map.of("minecraft:bread", 34 * 64), MaterialCollectionWorld.counts(game.backpack));
         assertEquals(game.visits.getLast().at(), world.position);
     }
 

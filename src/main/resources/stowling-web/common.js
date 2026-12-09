@@ -5,6 +5,12 @@
     const SIDEBAR_KEY = "stowling.sidebar";
     const SHELL_STATE_KEY = "stowling.shell-state";
     const PAGE_FADE_KEY = "stowling.page-fade";
+    const SYNC_CHANNEL_NAME = "stowling.sync.v1";
+    const SYNC_LEADER_KEY = "stowling.sync.leader.v1";
+    const SYNC_LEASE_TTL_MS = 12000;
+    const SYNC_LEASE_RENEW_MS = 4000;
+    const SYNC_WATCHDOG_MS = 5000;
+    const SSE_BACKOFF_MS = Object.freeze([2000, 4000, 8000, 15000, 30000]);
     const NAV_ITEMS = Object.freeze([
         { page: "dashboard", href: "/index.html", label: "状态概览" },
         { page: "coordinates", href: "/coordinates.html", label: "坐标" },
@@ -28,6 +34,7 @@
     const connectedHandlers = new Set();
     const itemIcons = new Map();
     const syncWatchers = new Set();
+    const syncTabId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
     let connected = false;
     let optimisticConnected = false;
@@ -41,9 +48,22 @@
     let syncInFlight = false;
     let syncVersionsSupported = true;
     let syncSnapshot = null;
+    let syncLatestKnownSnapshot = null;
     let syncActive = false;
     let syncVisibilityBound = false;
     let syncAccessRevoked = false;
+    let sseSource = null;
+    let sseConnected = false;
+    let sseDisabled = false;
+    let sseReconnectTimer = 0;
+    let sseReconnectAttempt = 0;
+    let syncChannel = null;
+    let isSyncLeader = false;
+    let leaderSseConnected = false;
+    let leaderLastSeenAt = 0;
+    let leaderRenewTimer = 0;
+    let leaderWatchdogTimer = 0;
+    let syncUnloadBound = false;
 
     /** @returns {void} */
     function finishPageEnter() {
@@ -760,6 +780,7 @@
             }
             connected = true;
             syncAccessRevoked = false;
+            sseDisabled = false;
             optimisticConnected = false;
             connectionFailed = false;
             writeShellSnapshot({ auth: authState, connected: true });
@@ -768,7 +789,8 @@
             document.querySelector("#workspace")?.setAttribute("aria-hidden", "false");
             document.querySelector("#connection-shell")?.classList.add("connected");
             if (!configurationUnavailable) {
-                const baselinePromise = syncWatchers.size > 0
+                const usePush = Boolean(getEventSourceCtor()) && !sseDisabled;
+                const baselinePromise = syncWatchers.size > 0 && !usePush
                     ? runSyncCheck({ primeOnly: true })
                     : null;
                 await Promise.allSettled(
@@ -819,12 +841,139 @@
         return typeof document !== "undefined" && document.visibilityState === "hidden";
     }
 
+    /** @returns {typeof EventSource | null} */
+    function getEventSourceCtor() {
+        if (typeof window !== "undefined" && typeof window.EventSource === "function") {
+            return window.EventSource;
+        }
+        if (typeof EventSource === "function") {
+            return EventSource;
+        }
+        return null;
+    }
+
+    /** @returns {typeof BroadcastChannel | null} */
+    function getBroadcastChannelCtor() {
+        if (typeof window !== "undefined" && typeof window.BroadcastChannel === "function") {
+            return window.BroadcastChannel;
+        }
+        if (typeof BroadcastChannel === "function") {
+            return BroadcastChannel;
+        }
+        return null;
+    }
+
+    /** @returns {{ tabId: string, expiresAt: number } | null} */
+    function readSyncLeaderLease() {
+        try {
+            const raw = window.localStorage?.getItem(SYNC_LEADER_KEY);
+            if (!raw) {
+                return null;
+            }
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed.tabId === "string" && Number.isFinite(parsed.expiresAt)) {
+                return parsed;
+            }
+            return null;
+        } catch {
+            return null;
+        }
+    }
+
+    /** @param {number} expiresAt @returns {boolean} */
+    function writeSyncLeaderLease(expiresAt) {
+        try {
+            if (!window.localStorage) {
+                return false;
+            }
+            window.localStorage.setItem(SYNC_LEADER_KEY, JSON.stringify({
+                tabId: syncTabId,
+                expiresAt
+            }));
+            const check = readSyncLeaderLease();
+            return check?.tabId === syncTabId;
+        } catch {
+            return false;
+        }
+    }
+
+    /** @returns {void} */
+    function clearOwnLeaderLease() {
+        try {
+            const current = readSyncLeaderLease();
+            if (current?.tabId === syncTabId) {
+                window.localStorage?.removeItem(SYNC_LEADER_KEY);
+            }
+        } catch {
+            // Ignore storage errors during unload.
+        }
+    }
+
+    /** @param {object} message @returns {void} */
+    function postSyncMessage(message) {
+        if (!syncChannel) {
+            return;
+        }
+        try {
+            syncChannel.postMessage(message);
+        } catch {
+            // Ignore closed channel errors.
+        }
+    }
+
+    /** @returns {boolean} */
+    function isPushHealthy() {
+        if (sseDisabled || syncAccessRevoked || !isConnected()) {
+            return false;
+        }
+        if (isSyncLeader) {
+            return sseConnected;
+        }
+        return syncChannel !== null
+            && leaderSseConnected
+            && (Date.now() - leaderLastSeenAt) < SYNC_LEASE_TTL_MS;
+    }
+
     /** @returns {void} */
     function clearSyncTimer() {
         if (syncTimer && typeof window.clearTimeout === "function") {
             window.clearTimeout(syncTimer);
         }
         syncTimer = 0;
+    }
+
+    /** @returns {void} */
+    function clearSseReconnectTimer() {
+        if (sseReconnectTimer && typeof window.clearTimeout === "function") {
+            window.clearTimeout(sseReconnectTimer);
+        }
+        sseReconnectTimer = 0;
+    }
+
+    /** @returns {void} */
+    function clearLeaderTimers() {
+        if (leaderRenewTimer && typeof window.clearTimeout === "function") {
+            window.clearTimeout(leaderRenewTimer);
+        }
+        leaderRenewTimer = 0;
+        if (leaderWatchdogTimer && typeof window.clearTimeout === "function") {
+            window.clearTimeout(leaderWatchdogTimer);
+        }
+        leaderWatchdogTimer = 0;
+    }
+
+    /** @returns {void} */
+    function closeSseStream() {
+        clearSseReconnectTimer();
+        if (sseSource) {
+            try {
+                sseSource.close();
+            } catch {
+                // Ignore close errors.
+            }
+            sseSource = null;
+        }
+        sseConnected = false;
     }
 
     /** @returns {number} */
@@ -845,6 +994,9 @@
         if (!isConnected() || syncAccessRevoked || syncWatchers.size === 0 || isPageHidden() || syncInFlight) {
             return;
         }
+        if (isPushHealthy()) {
+            return;
+        }
         if (typeof window.setTimeout !== "function") {
             return;
         }
@@ -857,7 +1009,25 @@
     /** @returns {void} */
     function stopSyncCoordinator() {
         clearSyncTimer();
+        closeSseStream();
+        clearLeaderTimers();
+        if (isSyncLeader) {
+            clearOwnLeaderLease();
+            postSyncMessage({ type: "leader-bye", tabId: syncTabId });
+        }
+        isSyncLeader = false;
+        leaderSseConnected = false;
+        leaderLastSeenAt = 0;
+        if (syncChannel) {
+            try {
+                syncChannel.close();
+            } catch {
+                // Ignore channel close errors.
+            }
+            syncChannel = null;
+        }
         syncSnapshot = null;
+        syncLatestKnownSnapshot = null;
         for (const watcher of syncWatchers) {
             if (watcher.debounceTimer && typeof window.clearTimeout === "function") {
                 window.clearTimeout(watcher.debounceTimer);
@@ -865,6 +1035,358 @@
             watcher.debounceTimer = 0;
             watcher.pendingDomains.clear();
         }
+    }
+
+    /**
+     * @param {{ active?: boolean, versions?: Record<string, number> }} snapshot
+     * @returns {void}
+     */
+    function handleIncomingPushSnapshot(snapshot) {
+        if (!snapshot || typeof snapshot !== "object" || !snapshot.versions || typeof snapshot.versions !== "object") {
+            return;
+        }
+        syncLatestKnownSnapshot = snapshot;
+        syncActive = Boolean(snapshot.active);
+        if (isPageHidden()) {
+            if (!syncSnapshot) {
+                syncSnapshot = snapshot;
+            }
+            return;
+        }
+        void applySyncSnapshot(snapshot);
+    }
+
+    /** @returns {void} */
+    function scheduleSseReconnect() {
+        clearSseReconnectTimer();
+        if (sseDisabled || syncAccessRevoked || !isConnected() || !isSyncLeader || syncWatchers.size === 0) {
+            return;
+        }
+        if (typeof window.setTimeout !== "function") {
+            return;
+        }
+        const index = Math.min(sseReconnectAttempt, SSE_BACKOFF_MS.length - 1);
+        const delay = SSE_BACKOFF_MS[index];
+        sseReconnectAttempt += 1;
+        sseReconnectTimer = window.setTimeout(() => {
+            sseReconnectTimer = 0;
+            openSseStream();
+        }, delay);
+    }
+
+    /** @returns {void} */
+    function openSseStream() {
+        if (sseDisabled || syncAccessRevoked || !isConnected() || !isSyncLeader || syncWatchers.size === 0) {
+            return;
+        }
+        const EventSourceCtor = getEventSourceCtor();
+        if (!EventSourceCtor) {
+            return;
+        }
+        if (sseSource) {
+            return;
+        }
+        clearSseReconnectTimer();
+        let source;
+        try {
+            source = new EventSourceCtor("/v1/sync-events");
+        } catch {
+            scheduleSseReconnect();
+            scheduleSyncCheck();
+            return;
+        }
+        sseSource = source;
+        const onSync = (event) => {
+            if (sseSource !== source) {
+                return;
+            }
+            let snapshot = null;
+            try {
+                snapshot = JSON.parse(String(event?.data || ""));
+            } catch {
+                return;
+            }
+            if (!snapshot || typeof snapshot !== "object" || !snapshot.versions || typeof snapshot.versions !== "object") {
+                return;
+            }
+            sseConnected = true;
+            sseReconnectAttempt = 0;
+            clearSyncTimer();
+            clearSseReconnectTimer();
+            postSyncMessage({
+                type: "sync-snapshot",
+                tabId: syncTabId,
+                snapshot
+            });
+            handleIncomingPushSnapshot(snapshot);
+        };
+        const onAuthExpired = () => {
+            if (sseSource !== source) {
+                return;
+            }
+            sseDisabled = true;
+            closeSseStream();
+            postSyncMessage({ type: "auth-expired", tabId: syncTabId });
+            void refreshAuthFromStatus();
+        };
+        const onError = () => {
+            if (sseSource !== source) {
+                return;
+            }
+            closeSseStream();
+            postSyncMessage({
+                type: "leader-heartbeat",
+                tabId: syncTabId,
+                connected: false,
+                snapshot: syncLatestKnownSnapshot || syncSnapshot
+            });
+            if (!isPageHidden()) {
+                void runSyncCheck().then(() => {
+                    scheduleSseReconnect();
+                });
+            } else {
+                scheduleSseReconnect();
+            }
+        };
+        if (typeof source.addEventListener === "function") {
+            source.addEventListener("sync", onSync);
+            source.addEventListener("auth-expired", onAuthExpired);
+        }
+        source.onerror = onError;
+    }
+
+    /** @returns {void} */
+    function scheduleLeaderRenew() {
+        clearLeaderTimers();
+        if (!isSyncLeader || !isConnected() || syncAccessRevoked || syncWatchers.size === 0) {
+            return;
+        }
+        if (typeof window.setTimeout !== "function") {
+            return;
+        }
+        leaderRenewTimer = window.setTimeout(() => {
+            leaderRenewTimer = 0;
+            if (!isSyncLeader || !isConnected() || syncAccessRevoked || syncWatchers.size === 0) {
+                return;
+            }
+            if (syncChannel) {
+                const kept = writeSyncLeaderLease(Date.now() + SYNC_LEASE_TTL_MS);
+                if (!kept) {
+                    becomeSyncFollower();
+                    return;
+                }
+                postSyncMessage({
+                    type: "leader-heartbeat",
+                    tabId: syncTabId,
+                    connected: sseConnected,
+                    snapshot: syncLatestKnownSnapshot || syncSnapshot
+                });
+            }
+            scheduleLeaderRenew();
+        }, SYNC_LEASE_RENEW_MS);
+    }
+
+    /** @returns {void} */
+    function scheduleFollowerWatchdog() {
+        clearLeaderTimers();
+        if (isSyncLeader || !syncChannel || !isConnected() || syncAccessRevoked || syncWatchers.size === 0) {
+            return;
+        }
+        if (typeof window.setTimeout !== "function") {
+            return;
+        }
+        leaderWatchdogTimer = window.setTimeout(() => {
+            leaderWatchdogTimer = 0;
+            if (isSyncLeader || !isConnected() || syncAccessRevoked || syncWatchers.size === 0) {
+                return;
+            }
+            const lease = readSyncLeaderLease();
+            const now = Date.now();
+            if (!lease || lease.expiresAt <= now || (leaderLastSeenAt > 0 && (now - leaderLastSeenAt) >= SYNC_LEASE_TTL_MS)) {
+                leaderSseConnected = false;
+                electSyncLeader();
+                return;
+            }
+            if (!isPushHealthy()) {
+                scheduleSyncCheck();
+            }
+            scheduleFollowerWatchdog();
+        }, SYNC_WATCHDOG_MS);
+    }
+
+    /** @returns {void} */
+    function becomeSyncLeader() {
+        isSyncLeader = true;
+        leaderSseConnected = false;
+        leaderLastSeenAt = Date.now();
+        if (syncChannel) {
+            postSyncMessage({
+                type: "leader-hello",
+                tabId: syncTabId,
+                connected: sseConnected,
+                snapshot: syncLatestKnownSnapshot || syncSnapshot
+            });
+            scheduleLeaderRenew();
+        }
+        openSseStream();
+    }
+
+    /** @returns {void} */
+    function becomeSyncFollower() {
+        if (isSyncLeader) {
+            clearOwnLeaderLease();
+        }
+        isSyncLeader = false;
+        closeSseStream();
+        clearLeaderTimers();
+        if (syncChannel) {
+            postSyncMessage({ type: "follower-hello", tabId: syncTabId });
+            scheduleFollowerWatchdog();
+        }
+        scheduleSyncCheck();
+    }
+
+    /** @returns {void} */
+    function ensureSyncChannel() {
+        if (syncChannel) {
+            return;
+        }
+        const BroadcastChannelCtor = getBroadcastChannelCtor();
+        if (!BroadcastChannelCtor) {
+            return;
+        }
+        try {
+            syncChannel = new BroadcastChannelCtor(SYNC_CHANNEL_NAME);
+        } catch {
+            syncChannel = null;
+            return;
+        }
+        syncChannel.onmessage = (event) => {
+            const msg = event?.data;
+            if (!msg || typeof msg !== "object" || msg.tabId === syncTabId) {
+                return;
+            }
+            if (!isConnected() || syncAccessRevoked || syncWatchers.size === 0) {
+                return;
+            }
+            if (msg.type === "leader-hello" || msg.type === "leader-heartbeat") {
+                if (isSyncLeader && msg.type === "leader-hello") {
+                    if (String(msg.tabId) < syncTabId) {
+                        becomeSyncFollower();
+                    } else {
+                        writeSyncLeaderLease(Date.now() + SYNC_LEASE_TTL_MS);
+                        postSyncMessage({
+                            type: "leader-hello",
+                            tabId: syncTabId,
+                            connected: sseConnected,
+                            snapshot: syncLatestKnownSnapshot || syncSnapshot
+                        });
+                        return;
+                    }
+                }
+                if (!isSyncLeader) {
+                    leaderLastSeenAt = Date.now();
+                    leaderSseConnected = msg.connected === true;
+                    if (msg.snapshot) {
+                        handleIncomingPushSnapshot(msg.snapshot);
+                    }
+                    if (leaderSseConnected) {
+                        clearSyncTimer();
+                    } else {
+                        scheduleSyncCheck();
+                    }
+                }
+                return;
+            }
+            if (msg.type === "follower-hello") {
+                if (isSyncLeader) {
+                    postSyncMessage({
+                        type: "leader-heartbeat",
+                        tabId: syncTabId,
+                        connected: sseConnected,
+                        snapshot: syncLatestKnownSnapshot || syncSnapshot
+                    });
+                }
+                return;
+            }
+            if (msg.type === "sync-snapshot") {
+                if (!isSyncLeader) {
+                    leaderLastSeenAt = Date.now();
+                    leaderSseConnected = true;
+                    clearSyncTimer();
+                    handleIncomingPushSnapshot(msg.snapshot);
+                }
+                return;
+            }
+            if (msg.type === "auth-expired") {
+                sseDisabled = true;
+                closeSseStream();
+                void refreshAuthFromStatus();
+                return;
+            }
+            if (msg.type === "leader-bye") {
+                if (!isSyncLeader) {
+                    leaderSseConnected = false;
+                    leaderLastSeenAt = 0;
+                    electSyncLeader();
+                }
+            }
+        };
+    }
+
+    /** @returns {void} */
+    function bindSyncUnload() {
+        if (syncUnloadBound || typeof window === "undefined" || typeof window.addEventListener !== "function") {
+            return;
+        }
+        syncUnloadBound = true;
+        const releaseOnExit = () => {
+            const wasLeader = isSyncLeader;
+            isSyncLeader = false;
+            closeSseStream();
+            clearLeaderTimers();
+            clearSyncTimer();
+            if (wasLeader) {
+                clearOwnLeaderLease();
+                postSyncMessage({ type: "leader-bye", tabId: syncTabId });
+            }
+            if (syncChannel) {
+                try {
+                    syncChannel.close();
+                } catch {
+                    // Ignore channel close errors.
+                }
+                syncChannel = null;
+            }
+        };
+        window.addEventListener("beforeunload", releaseOnExit);
+        window.addEventListener("pagehide", releaseOnExit);
+    }
+
+    /** @returns {void} */
+    function electSyncLeader() {
+        if (sseDisabled || syncAccessRevoked || !isConnected() || syncWatchers.size === 0) {
+            return;
+        }
+        if (!getEventSourceCtor()) {
+            scheduleSyncCheck();
+            return;
+        }
+        bindSyncUnload();
+        ensureSyncChannel();
+        if (!syncChannel) {
+            becomeSyncLeader();
+            return;
+        }
+        const now = Date.now();
+        const lease = readSyncLeaderLease();
+        if (!lease || lease.expiresAt <= now || lease.tabId === syncTabId) {
+            if (writeSyncLeaderLease(now + SYNC_LEASE_TTL_MS)) {
+                becomeSyncLeader();
+                return;
+            }
+        }
+        becomeSyncFollower();
     }
 
     /** @returns {Promise<void>} */
@@ -1048,6 +1570,8 @@
         } catch (error) {
             if (error instanceof ApiError && (error.status === 404 || error.code === "not_found")) {
                 syncVersionsSupported = false;
+                sseDisabled = true;
+                closeSseStream();
                 return;
             }
             if (!primeOnly) {
@@ -1091,17 +1615,37 @@
             }
             for (const watcher of Array.from(syncWatchers)) {
                 if (watcher.pendingDomains.size > 0) {
-                    void flushWatcher(watcher, syncSnapshot);
+                    void flushWatcher(watcher, syncLatestKnownSnapshot || syncSnapshot);
                 }
             }
+            if (isPushHealthy()) {
+                if (syncLatestKnownSnapshot) {
+                    void applySyncSnapshot(syncLatestKnownSnapshot);
+                }
+                return;
+            }
             void runSyncCheck();
+            if (!sseDisabled && getEventSourceCtor()) {
+                if (isSyncLeader) {
+                    if (!sseSource) {
+                        sseReconnectAttempt = 0;
+                        openSseStream();
+                    }
+                } else {
+                    electSyncLeader();
+                }
+            }
         });
     }
 
     /** @returns {void} */
     function startSyncCoordinator() {
         bindSyncVisibility();
-        if (!isConnected() || syncWatchers.size === 0) {
+        if (!isConnected() || syncAccessRevoked || syncWatchers.size === 0) {
+            return;
+        }
+        if (getEventSourceCtor() && !sseDisabled) {
+            electSyncLeader();
             return;
         }
         scheduleSyncCheck();
@@ -1132,8 +1676,10 @@
             rerunAfterFinish: false
         };
         syncWatchers.add(watcher);
-        if (isConnected()) {
-            if (!syncSnapshot && !syncInFlight) {
+        if (isConnected() && !syncAccessRevoked) {
+            if (getEventSourceCtor() && !sseDisabled) {
+                startSyncCoordinator();
+            } else if (!syncSnapshot && !syncInFlight) {
                 void runSyncCheck({ primeOnly: true }).then(() => startSyncCoordinator());
             } else {
                 startSyncCoordinator();
@@ -1148,7 +1694,7 @@
                 watcher.pendingDomains.clear();
                 syncWatchers.delete(watcher);
                 if (syncWatchers.size === 0) {
-                    clearSyncTimer();
+                    stopSyncCoordinator();
                 } else {
                     scheduleSyncCheck();
                 }

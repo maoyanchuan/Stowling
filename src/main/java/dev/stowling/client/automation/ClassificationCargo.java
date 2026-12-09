@@ -15,7 +15,7 @@ import net.minecraft.world.item.ItemStack;
 
 /** Surface quantities are kept separately from contents. A box can leave its source only once. */
 final class ClassificationCargo {
-    record Route(List<ContainerTarget> targets, ResourceReference localOverflow) {}
+    record Route(int zoneIndex, List<ContainerTarget> targets, ResourceReference localOverflow) {}
     final Map<ContainerTarget, Map<String, Integer>> sources = new LinkedHashMap<>();
     private final Map<String, ClassificationManifest.Entry> identities = new LinkedHashMap<>();
     private final IndependentClassification.Plan plan;
@@ -71,6 +71,7 @@ final class ClassificationCargo {
     }
 
     Route route(String key, int stackLimit) {
+        int zoneIndex = 0;
         for (var zone : plan.zones().entrySet()) {
             var categories = zone.getValue().categories();
             var targets = categories.get(ItemIdentity.exact(key));
@@ -85,9 +86,10 @@ final class ClassificationCargo {
                 var options = context.categoryZones().get(zone.getKey()).categoryOptions();
                 var local = dedicated && options != null && !options.unstackableOverflowRef().isEmpty()
                         ? ResourceReference.parse(options.unstackableOverflowRef()) : null;
-                return new Route(targets, local);
+                return new Route(zoneIndex, targets, local);
             }
+            zoneIndex++;
         }
-        return new Route(List.of(), null);
+        return new Route(zoneIndex, List.of(), null);
     }
 }

@@ -169,6 +169,61 @@ class IndependentClassificationAcceptanceTest {
                 send(BIN, GLASS, 17), send(NEXT, STONE, 6)), game.visits);
     }
 
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void deliversEachConfiguredZoneInOrderBeforeOverflow(boolean reverseZones) {
+        var logs = new CategoryZoneDefinition(UUID.randomUUID(), "A", List.of(
+                world.binding(NEXT, Blocks.BIRCH_LOG.defaultBlockState(), StoragePolicy.DEFAULT),
+                world.binding(BIN, Blocks.SPRUCE_LOG.defaultBlockState(), mixed(0, false))));
+        var oak = new CategoryZoneDefinition(UUID.randomUUID(), "B", List.of(
+                world.binding(PARTIAL, Blocks.OAK_LOG.defaultBlockState(), StoragePolicy.DEFAULT)));
+        world.zones.put(logs.id(), logs);
+        world.zones.put(oak.id(), oak);
+        var first = reverseZones ? oak : logs;
+        var second = reverseZones ? logs : oak;
+        world.parameters.put(ContainerCacheRefresh.TARGET_REFS,
+                "[\"category-zone:" + first.id() + "\",\"category-zone:" + second.id() + "\"]");
+        game.chest(NEXT);
+        game.chest(PARTIAL);
+        overflow();
+        var full = box(Collections.nCopies(27, new ItemStack(Items.SPRUCE_LOG, 64)).toArray(ItemStack[]::new));
+        var birch = new ItemStack(Items.BIRCH_LOG, 7);
+        var oakLogs = new ItemStack(Items.OAK_LOG, 11);
+        var unmatched = new ItemStack(Items.ANDESITE, 5);
+        game.chest(LEFT, unmatched, full, oakLogs, birch);
+        complete(false);
+
+        String boxKey = MinecraftItemIdentity.key(full);
+        var load = take(LEFT, Map.of("minecraft:andesite", 5, boxKey, 1, "minecraft:oak_log", 11, "minecraft:birch_log", 7));
+        var looseA = send(NEXT, "minecraft:birch_log", 7);
+        var boxedA = send(BIN, boxKey, 1);
+        var looseB = send(PARTIAL, "minecraft:oak_log", 11);
+        var overflowDelivery = send(OVERFLOW, "minecraft:andesite", 5);
+        assertEquals(reverseZones ? List.of(load, looseB, looseA, boxedA, overflowDelivery)
+                : List.of(load, looseA, boxedA, looseB, overflowDelivery), game.visits);
+        assertEquals(List.of(Map.of("minecraft:spruce_log", FULL)), boxesAt(BIN));
+        assertEquals(looseA.offered(), stock(NEXT));
+        assertEquals(looseB.offered(), stock(PARTIAL));
+        assertEquals(overflowDelivery.offered(), stock(OVERFLOW));
+        assertTrue(stock(LEFT).isEmpty() && game.backpack.isEmpty());
+    }
+
+    @Test void choosesTheNextBinFromTheLatestPlayerPosition() {
+        // From the source at y=64, glass is closer than oak. From stone at y=70, oak is closer.
+        var stone = new BlockPosition(LEFT.x(), 70, LEFT.z());
+        var glass = new BlockPosition(LEFT.x(), 56, LEFT.z());
+        var oak = new BlockPosition(LEFT.x(), 75, LEFT.z());
+        world.bind(glass, Blocks.GLASS.defaultBlockState(), StoragePolicy.DEFAULT);
+        world.bind(oak, Blocks.OAK_LOG.defaultBlockState(), StoragePolicy.DEFAULT);
+        world.bind(stone, Blocks.STONE.defaultBlockState(), StoragePolicy.DEFAULT);
+        game.chest(glass);
+        game.chest(oak);
+        game.chest(stone);
+        game.chest(LEFT, glass(3), new ItemStack(Items.OAK_LOG, 5), new ItemStack(Items.STONE, 7));
+        complete(false);
+        assertEquals(List.of(take(LEFT, Map.of(GLASS, 3, "minecraft:oak_log", 5, STONE, 7)),
+                send(stone, STONE, 7), send(oak, "minecraft:oak_log", 5), send(glass, GLASS, 3)), game.visits);
+    }
+
     @Test void deliversFullCargoBeforeCollectingFromTheSecondChestWithAnEmptyHotbar() {
         glassBin(StoragePolicy.DEFAULT);
         stoneBin();

@@ -33,6 +33,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /** Adds classification markers, a physical double chest and observable movement to the slot fixture. */
 final class IndependentClassificationWorld {
@@ -50,6 +51,7 @@ final class IndependentClassificationWorld {
     final Map<UUID, CoordinatePoint> points = new LinkedHashMap<>();
     final Map<String, String> parameters = new LinkedHashMap<>();
     final List<CategoryBindingDefinition> bindings = new ArrayList<>();
+    final Map<UUID, CategoryZoneDefinition> zones = new LinkedHashMap<>();
     final TaskModuleRuntimeRegistry registry;
     final TaskRunManager manager;
     private final Minecraft view;
@@ -82,10 +84,18 @@ final class IndependentClassificationWorld {
         level.world = this;
         view.level = level;
         var regions = new MinecraftContainerRegionScanner(view, new MinecraftClientActionScheduler(view));
+        // The fixture player has no physics state. Navigation only needs to publish its arrival position.
+        var playerPosition = Entity.class.getDeclaredField("position");
+        playerPosition.setAccessible(true);
         var nav = new NavigationPort() {
             public NavigationStatus start(BlockPosition p) {
                 if (blocked.contains(p)) return NavigationStatus.FAILED;
                 position = p;
+                try {
+                    playerPosition.set(view.player, new Vec3(p.x() + 0.5, p.y(), p.z() + 0.5));
+                } catch (IllegalAccessException e) {
+                    throw new AssertionError(e);
+                }
                 return NavigationStatus.ARRIVED;
             }
             public NavigationStatus startInteraction(BlockPosition p, AreaBounds area) { return start(p); }
@@ -130,13 +140,17 @@ final class IndependentClassificationWorld {
     }
 
     void bind(BlockPosition bin, BlockState sample, StoragePolicy policy) {
+        bindings.add(binding(bin, sample, policy));
+    }
+
+    CategoryBindingDefinition binding(BlockPosition bin, BlockState sample, StoragePolicy policy) {
         var marker = new BlockPos(bin.x(), bin.y() + 1, bin.z());
         markers.put(marker, sample);
         var markerArea = new AreaBounds(marker.getX(), marker.getY(), marker.getZ(),
                 marker.getX(), marker.getY(), marker.getZ());
         var storage = new AreaBounds(bin.x(), bin.y(), bin.z(), bin.x(), bin.y(), bin.z());
-        bindings.add(new CategoryBindingDefinition(UUID.randomUUID(), markerArea, storage,
-                DirectBlockIdCategoryRule.ID, List.of(), List.of(), null, policy));
+        return new CategoryBindingDefinition(UUID.randomUUID(), markerArea, storage,
+                DirectBlockIdCategoryRule.ID, List.of(), List.of(), null, policy);
     }
 
     String point(BlockPosition p) {
@@ -146,9 +160,11 @@ final class IndependentClassificationWorld {
     }
 
     void configure(boolean preprocess) {
-        zone = new CategoryZoneDefinition(UUID.randomUUID(), "分类区", bindings);
+        zone = zones.isEmpty() ? new CategoryZoneDefinition(UUID.randomUUID(), "分类区", bindings)
+                : zones.values().iterator().next();
         parameters.put(ConfigValidator.CACHE_LOCATION_REF, "region:" + source.id());
-        parameters.put(ContainerCacheRefresh.TARGET_REFS, "[\"category-zone:" + zone.id() + "\"]");
+        var availableZones = zones.isEmpty() ? Map.of(zone.id(), zone) : zones;
+        if (zones.isEmpty()) parameters.put(ContainerCacheRefresh.TARGET_REFS, "[\"category-zone:" + zone.id() + "\"]");
         parameters.put("sourceBoxPreprocessingEnabled", Boolean.toString(preprocess));
         step = TaskStep.action(UUID.randomUUID(), AutoClassifyDefinition.CLASSIFICATION_MODULE, parameters);
         var workspace = new TaskRunWorkspace();
@@ -158,7 +174,7 @@ final class IndependentClassificationWorld {
         context = new TaskExecutionContext(registry.navigation(), registry.droppedItems(), registry.containerRegions(),
                 registry.containerTransfers(), registry.containerWithdrawals(), registry.containerInspections(),
                 registry.categoryMarkerCache(), registry.foodConsumption(), registry.categoryZones(), points,
-                Map.of(source.id(), source), Map.of(zone.id(), zone), workspace, registry.inventory(),
+                Map.of(source.id(), source), availableZones, workspace, registry.inventory(),
                 registry.storageAutomation());
     }
 

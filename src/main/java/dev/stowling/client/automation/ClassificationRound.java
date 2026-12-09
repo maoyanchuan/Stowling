@@ -121,11 +121,11 @@ final class ClassificationRound implements TaskModuleExecutor {
         refresh(!stopping && claimBatch);
         claimBatch = false;
         var carried = backpack();
-        String held = carried.keySet().stream().filter(k -> cargo.identity(k).kind() != EMPTY_BOX)
-                .min(Comparator.<String>comparingInt(k -> cargo.identity(k).kind() == LOOSE ? 0 : 1)
-                        .thenComparing(Comparator.naturalOrder())).orElse(null);
-        if (phase == Phase.DELIVERING && held != null) {
-            beginItem(held);
+        boolean hasCargo = carried.keySet().stream().anyMatch(k -> cargo.identity(k).kind() != EMPTY_BOX);
+        if (phase == Phase.DELIVERING && hasCargo) {
+            if (!prepareCarriedBoxes(carried, context.inventory().backpackContents().orElseThrow(), null)) {
+                beginDelivery(carried.keySet());
+            }
             return;
         }
         if (stopping) {
@@ -138,10 +138,10 @@ final class ClassificationRound implements TaskModuleExecutor {
             claimBatch = true;
             return;
         }
-        load(carried, held);
+        load(carried, hasCargo);
     }
 
-    private void load(Map<String, Integer> carried, String held) {
+    private void load(Map<String, Integer> carried, boolean hasCargo) {
         var pack = context.inventory().backpackContents().orElseThrow();
         var pooled = plan.preprocessSourceBoxes() ? pooledMaterials(carried) : Map.<String, Long>of();
         String focus = packingFocus(pooled, carried, pack);
@@ -150,15 +150,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             if (surveyQuota(itemRoute(cargo.identity(focus)).targets())) return;
             if (carried.getOrDefault(focus, 0) >= full && prepack(focus, full)) return;
         }
-        for (String item : carried.keySet()) {
-            var entry = cargo.identity(item);
-            if (entry.kind() == FULL_BOX && surveyQuota(itemRoute(entry).targets())) return;
-            int unpack = unpackLimit(entry);
-            if (unpack > 0) {
-                unpack(entry, unpack, pack, focus);
-                return;
-            }
-        }
+        if (prepareCarriedBoxes(carried, pack, focus)) return;
         int focusSlots = 0;
         if (focus != null) {
             var entry = cargo.identity(focus);
@@ -193,7 +185,7 @@ final class ClassificationRound implements TaskModuleExecutor {
                 if (unpackLimit(entry) > 0) {
                     boolean suppliesFocus = focus != null && entry.contents().containsKey(focus)
                             && carried.getOrDefault(focus, 0) < StoragePackingPlanner.BOX_SLOTS * cargo.identity(focus).stackLimit();
-                    if (request.isEmpty() && (held == null || suppliesFocus) && slots > operationSlots(pack)) {
+                    if (request.isEmpty() && (!hasCargo || suppliesFocus) && slots > operationSlots(pack)) {
                         fetch(source.getKey(), Map.of(entry.key(), 1), WithdrawalPlacement.CARGO);
                         return;
                     }
@@ -216,7 +208,7 @@ final class ClassificationRound implements TaskModuleExecutor {
                 return;
             }
         }
-        if (held != null) beginItem(held);
+        if (hasCargo) beginDelivery(carried.keySet());
         else if (pending && !carried.isEmpty()) stageEmptyShells(carried);
         else if (pending) finish("背包没有足够的可用空间装货或操作潜影盒", Map.of(), true);
         else settleEmpty(carried);
@@ -315,6 +307,19 @@ final class ClassificationRound implements TaskModuleExecutor {
         return 0;
     }
 
+    private boolean prepareCarriedBoxes(Map<String, Integer> carried, BackpackModule.Contents pack, String focus) {
+        for (String item : carried.keySet()) {
+            var entry = cargo.identity(item);
+            if (entry.kind() == FULL_BOX && surveyQuota(itemRoute(entry).targets())) return true;
+            int unpack = unpackLimit(entry);
+            if (unpack > 0) {
+                unpack(entry, unpack, pack, focus);
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void unpack(ClassificationManifest.Entry entry, int maximum, BackpackModule.Contents pack, String focus) {
         var request = new LinkedHashMap<String, Integer>();
         // Placing a single box releases its slot. With no hotbar space that slot is needed for recovery.
@@ -337,10 +342,8 @@ final class ClassificationRound implements TaskModuleExecutor {
             }
         }
         if (request.isEmpty()) {
-            var other = backpack().keySet().stream()
-                    .filter(k -> cargo.identity(k).kind() != EMPTY_BOX && unpackLimit(cargo.identity(k)) == 0).findFirst();
-            if (other.isPresent()) beginItem(other.get());
-            else returnCargo(Map.of(entry.key(), 1), "缺少拆盒和回收空间");
+            var ready = backpack().keySet().stream().filter(k -> unpackLimit(cargo.identity(k)) == 0).toList();
+            if (!beginDelivery(ready)) returnCargo(Map.of(entry.key(), 1), "缺少拆盒和回收空间");
             return;
         }
         var targets = itemRoute(entry).targets();
@@ -349,17 +352,28 @@ final class ClassificationRound implements TaskModuleExecutor {
         });
     }
 
-    private void beginItem(String item) {
-        var entry = cargo.identity(item);
-        route = itemRoute(entry);
-        int unpack = unpackLimit(entry);
-        if (unpack > 0) {
-            unpack(entry, unpack, context.inventory().backpackContents().orElseThrow(), null);
-            return;
-        }
-        key = item;
+    private boolean beginDelivery(Collection<String> ready) {
+        record Stop(ClassificationManifest.Entry entry, ClassificationCargo.Route route, double distance) {}
+        var position = client.player == null ? null : client.player.position();
+        var next = ready.stream().map(cargo::identity).filter(entry -> entry.kind() != EMPTY_BOX).map(entry -> {
+            var candidateRoute = itemRoute(entry);
+            double distance = 0;
+            if (position != null && !candidateRoute.targets().isEmpty()) {
+                var target = candidateRoute.targets().getFirst().position();
+                distance = position.distanceToSqr(target.x() + 0.5, target.y() + 0.5, target.z() + 0.5);
+            }
+            return new Stop(entry, candidateRoute, distance);
+        }).min(Comparator.comparingInt((Stop stop) -> stop.route().zoneIndex())
+                .thenComparing(stop -> stop.entry().kind()) // Loose, intact full boxes, then eligible partial boxes.
+                .thenComparingDouble(Stop::distance).thenComparing(stop -> stop.entry().key())).orElse(null);
+        if (next == null) return false;
+        // The no-space fallback can encounter a carried full box before its loose quota was surveyed.
+        if (next.entry().kind() == FULL_BOX && surveyQuota(next.route().targets())) return true;
+        key = next.entry().key();
+        route = next.route();
         if (route.targets().isEmpty()) enter(Stage.OVERFLOW, facility(routing.overflowDestination()));
         else enter(Stage.CATEGORY, route.targets());
+        return true;
     }
 
     private Map<String, Long> pooledMaterials(Map<String, Integer> carried) {

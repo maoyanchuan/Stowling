@@ -15,15 +15,22 @@
     let snapshot = {containers: [], areas: []};
     let page = 0;
     let busy = false;
+    const expandedKeys = new Set();
+    let syncHandle = null;
 
-    /** @returns {Promise<void>} */
-    async function load() {
+    /** @param {{force?: boolean, background?: boolean}} [options] @returns {Promise<void>} */
+    async function load(options = {}) {
+        const force = options?.force === true;
+        const background = options?.background === true;
         if (busy || !S.isConnected()) return;
         busy = true;
-        refresh.disabled = true;
-        message.textContent = "正在读取 Chest Tracker 记录…";
+        if (!background) {
+            refresh.disabled = true;
+            message.textContent = "正在读取 Chest Tracker 记录…";
+        }
         try {
-            const response = await S.request("/v1/warehouse-inventory");
+            const path = force ? "/v1/warehouse-inventory?force=true" : "/v1/warehouse-inventory";
+            const response = await S.request(path);
             snapshot = response;
             const selectedArea = area.value;
             area.replaceChildren(new Option("整个仓库", ""));
@@ -36,7 +43,9 @@
         } catch (error) {
             message.classList.add("error");
             message.textContent = "库存读取失败；当前列表保留上次成功读取的数据。";
-            S.handleError(error, "读取库存失败");
+            if (!background) {
+                S.handleError(error, "读取库存失败");
+            }
         } finally {
             busy = false;
             refresh.disabled = false;
@@ -73,6 +82,11 @@
         for (const item of rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) {
             const card = document.createElement("details");
             card.className = "warehouse-item";
+            card.open = expandedKeys.has(item.key);
+            card.addEventListener("toggle", () => {
+                if (card.open) expandedKeys.add(item.key);
+                else expandedKeys.delete(item.key);
+            });
             const summary = document.createElement("summary");
             const heading = S.element("div", "warehouse-item-heading");
             const title = S.element("div", "warehouse-item-name");
@@ -135,10 +149,23 @@
     query.addEventListener("input", () => {page = 0; render();});
     previous.addEventListener("click", () => {page--; render();});
     next.addEventListener("click", () => {page++; render();});
-    refresh.addEventListener("click", () => void load());
-    window.setInterval(() => {
-        if (document.visibilityState === "visible") void load();
-    }, 15000);
+    refresh.addEventListener("click", () => {
+        syncHandle?.cancelPending();
+        void load({force: true});
+    });
+    if (typeof S.watchSync === "function") {
+        syncHandle = S.watchSync({
+            domains: ["warehouse"],
+            busyIntervalMs: 2500,
+            idleIntervalMs: 8000,
+            debounceMs: 2500,
+            onChange: () => load({background: true})
+        });
+    } else {
+        window.setInterval(() => {
+            if (document.visibilityState === "visible") void load({background: true});
+        }, 15000);
+    }
     S.onConnected(() => load());
     S.mountPage("storage");
 })();

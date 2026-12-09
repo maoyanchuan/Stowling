@@ -27,6 +27,7 @@
     });
     const connectedHandlers = new Set();
     const itemIcons = new Map();
+    const syncWatchers = new Set();
 
     let connected = false;
     let optimisticConnected = false;
@@ -36,6 +37,13 @@
     let authState = { enabled: false, user: null };
     let pendingNavTimer = 0;
     let enterFallbackTimer = 0;
+    let syncTimer = 0;
+    let syncInFlight = false;
+    let syncVersionsSupported = true;
+    let syncSnapshot = null;
+    let syncActive = false;
+    let syncVisibilityBound = false;
+    let syncAccessRevoked = false;
 
     /** @returns {void} */
     function finishPageEnter() {
@@ -751,6 +759,7 @@
                 return;
             }
             connected = true;
+            syncAccessRevoked = false;
             optimisticConnected = false;
             connectionFailed = false;
             writeShellSnapshot({ auth: authState, connected: true });
@@ -759,11 +768,19 @@
             document.querySelector("#workspace")?.setAttribute("aria-hidden", "false");
             document.querySelector("#connection-shell")?.classList.add("connected");
             if (!configurationUnavailable) {
+                const baselinePromise = syncWatchers.size > 0
+                    ? runSyncCheck({ primeOnly: true })
+                    : null;
                 await Promise.allSettled(
                     Array.from(connectedHandlers, (handler) => Promise.resolve().then(handler))
                 );
+                if (baselinePromise) {
+                    await baselinePromise;
+                }
+                startSyncCoordinator();
             }
         } catch (error) {
+            stopSyncCoordinator();
             connected = false;
             optimisticConnected = false;
             connectionFailed = true;
@@ -795,6 +812,367 @@
      */
     function isConnected() {
         return connected && !configurationUnavailable;
+    }
+
+    /** @returns {boolean} */
+    function isPageHidden() {
+        return typeof document !== "undefined" && document.visibilityState === "hidden";
+    }
+
+    /** @returns {void} */
+    function clearSyncTimer() {
+        if (syncTimer && typeof window.clearTimeout === "function") {
+            window.clearTimeout(syncTimer);
+        }
+        syncTimer = 0;
+    }
+
+    /** @returns {number} */
+    function nextSyncDelay() {
+        let delay = syncActive ? 1500 : 6000;
+        for (const watcher of syncWatchers) {
+            const candidate = syncActive ? watcher.busyIntervalMs : watcher.idleIntervalMs;
+            if (Number.isFinite(candidate) && candidate > 0 && candidate < delay) {
+                delay = candidate;
+            }
+        }
+        return delay;
+    }
+
+    /** @returns {void} */
+    function scheduleSyncCheck() {
+        clearSyncTimer();
+        if (!isConnected() || syncAccessRevoked || syncWatchers.size === 0 || isPageHidden() || syncInFlight) {
+            return;
+        }
+        if (typeof window.setTimeout !== "function") {
+            return;
+        }
+        syncTimer = window.setTimeout(() => {
+            syncTimer = 0;
+            void runSyncCheck();
+        }, nextSyncDelay());
+    }
+
+    /** @returns {void} */
+    function stopSyncCoordinator() {
+        clearSyncTimer();
+        syncSnapshot = null;
+        for (const watcher of syncWatchers) {
+            if (watcher.debounceTimer && typeof window.clearTimeout === "function") {
+                window.clearTimeout(watcher.debounceTimer);
+            }
+            watcher.debounceTimer = 0;
+            watcher.pendingDomains.clear();
+        }
+    }
+
+    /** @returns {Promise<void>} */
+    async function refreshAuthFromStatus() {
+        try {
+            const status = await request("/v1/status");
+            const nextAuth = status?.auth?.enabled === true
+                ? { enabled: true, user: status.auth.user || null }
+                : { enabled: false, user: null };
+            const changed = JSON.stringify(nextAuth) !== JSON.stringify(authState);
+            authState = nextAuth;
+            if (changed) {
+                writeShellSnapshot({ auth: authState, connected: true });
+                mountNavigation();
+                mountAuthControls();
+            }
+            const currentPage = String(document.body?.dataset?.page || "");
+            if (authState.enabled && currentPage && !canViewPage(currentPage)) {
+                syncAccessRevoked = true;
+                stopSyncCoordinator();
+                showAccessDenied();
+                return;
+            }
+            if (changed && typeof document.dispatchEvent === "function" && typeof Event === "function") {
+                document.dispatchEvent(new Event("stowling:auth-updated"));
+            }
+        } catch {
+            // 401 redirect is handled inside request(); ignore transient failures here.
+        }
+    }
+
+    /**
+     * @param {object} watcher
+     * @param {Set<string> | null} changedDomains
+     * @param {object | null} snapshot
+     * @returns {Promise<void>}
+     */
+    async function invokeWatcher(watcher, changedDomains, snapshot) {
+        if (!syncWatchers.has(watcher) || !isConnected() || isPageHidden()) {
+            return;
+        }
+        if (watcher.running) {
+            if (changedDomains) {
+                for (const domain of changedDomains) {
+                    watcher.pendingDomains.add(domain);
+                }
+            }
+            watcher.rerunAfterFinish = true;
+            return;
+        }
+        watcher.running = true;
+        try {
+            await Promise.resolve().then(() => watcher.onChange(changedDomains, snapshot));
+        } finally {
+            watcher.running = false;
+            if (watcher.rerunAfterFinish && syncWatchers.has(watcher) && isConnected() && !isPageHidden()) {
+                watcher.rerunAfterFinish = false;
+                const nextDomains = watcher.pendingDomains.size > 0
+                    ? new Set(watcher.pendingDomains)
+                    : null;
+                watcher.pendingDomains.clear();
+                if (nextDomains) {
+                    void invokeWatcher(watcher, nextDomains, syncSnapshot);
+                }
+            } else {
+                watcher.rerunAfterFinish = false;
+            }
+        }
+    }
+
+    /**
+     * @param {object} watcher
+     * @param {object | null} snapshot
+     * @returns {Promise<void>}
+     */
+    async function flushWatcher(watcher, snapshot) {
+        if (watcher.debounceTimer && typeof window.clearTimeout === "function") {
+            window.clearTimeout(watcher.debounceTimer);
+        }
+        watcher.debounceTimer = 0;
+        if (watcher.pendingDomains.size === 0) {
+            return;
+        }
+        const domains = new Set(watcher.pendingDomains);
+        watcher.pendingDomains.clear();
+        await invokeWatcher(watcher, domains, snapshot || syncSnapshot);
+    }
+
+    /**
+     * @param {{ active?: boolean, versions?: Record<string, number> }} snapshot
+     * @returns {Promise<void>}
+     */
+    async function applySyncSnapshot(snapshot) {
+        if (!snapshot || typeof snapshot !== "object" || !snapshot.versions || typeof snapshot.versions !== "object") {
+            return;
+        }
+        syncActive = Boolean(snapshot.active);
+        const previous = syncSnapshot?.versions || null;
+        syncSnapshot = snapshot;
+        if (!previous) {
+            return;
+        }
+        const next = snapshot.versions;
+        const changed = new Set();
+        for (const key of Object.keys(next)) {
+            if (!Object.prototype.hasOwnProperty.call(previous, key) || previous[key] !== next[key]) {
+                changed.add(key);
+            }
+        }
+        if (changed.has("auth")) {
+            await refreshAuthFromStatus();
+            if (!isConnected() || syncAccessRevoked) {
+                return;
+            }
+        }
+        if (changed.size === 0) {
+            return;
+        }
+        const immediateTasks = [];
+        for (const watcher of Array.from(syncWatchers)) {
+            const matched = new Set();
+            for (const domain of watcher.domains) {
+                if (changed.has(domain)) {
+                    matched.add(domain);
+                }
+            }
+            if (matched.size === 0) {
+                continue;
+            }
+            if (watcher.debounceMs > 0 && typeof window.setTimeout === "function") {
+                for (const domain of matched) {
+                    watcher.pendingDomains.add(domain);
+                }
+                if (!watcher.debounceTimer) {
+                    watcher.debounceTimer = window.setTimeout(() => {
+                        void flushWatcher(watcher, syncSnapshot);
+                    }, watcher.debounceMs);
+                }
+            } else {
+                immediateTasks.push(invokeWatcher(watcher, matched, snapshot));
+            }
+        }
+        if (immediateTasks.length > 0) {
+            await Promise.allSettled(immediateTasks);
+        }
+    }
+
+    /**
+     * @param {{ primeOnly?: boolean }} [options]
+     * @returns {Promise<void>}
+     */
+    async function runSyncCheck(options = {}) {
+        const primeOnly = options.primeOnly === true;
+        if (syncInFlight || !isConnected() || syncAccessRevoked || syncWatchers.size === 0) {
+            return;
+        }
+        if (!primeOnly && isPageHidden()) {
+            return;
+        }
+        clearSyncTimer();
+        syncInFlight = true;
+        try {
+            if (!syncVersionsSupported) {
+                if (!primeOnly) {
+                    await Promise.allSettled(
+                        Array.from(syncWatchers, (watcher) => invokeWatcher(watcher, null, null))
+                    );
+                }
+                return;
+            }
+            const snapshot = await request("/v1/sync-versions");
+            if (!snapshot || typeof snapshot !== "object" || !snapshot.versions || typeof snapshot.versions !== "object") {
+                return;
+            }
+            if (primeOnly && !syncSnapshot) {
+                syncActive = Boolean(snapshot.active);
+                syncSnapshot = snapshot;
+                return;
+            }
+            await applySyncSnapshot(snapshot);
+        } catch (error) {
+            if (error instanceof ApiError && (error.status === 404 || error.code === "not_found")) {
+                syncVersionsSupported = false;
+                return;
+            }
+            if (!primeOnly) {
+                for (const watcher of Array.from(syncWatchers)) {
+                    if (typeof watcher.onError === "function") {
+                        try {
+                            watcher.onError(error);
+                        } catch {
+                            // Isolate watcher error handlers.
+                        }
+                    }
+                }
+            }
+        } finally {
+            syncInFlight = false;
+            if (!primeOnly) {
+                scheduleSyncCheck();
+            }
+        }
+    }
+
+    /** @returns {void} */
+    function bindSyncVisibility() {
+        if (syncVisibilityBound || typeof document === "undefined" || typeof document.addEventListener !== "function") {
+            return;
+        }
+        syncVisibilityBound = true;
+        document.addEventListener("visibilitychange", () => {
+            if (isPageHidden()) {
+                clearSyncTimer();
+                for (const watcher of syncWatchers) {
+                    if (watcher.debounceTimer && typeof window.clearTimeout === "function") {
+                        window.clearTimeout(watcher.debounceTimer);
+                        watcher.debounceTimer = 0;
+                    }
+                }
+                return;
+            }
+            if (!isConnected() || syncAccessRevoked || syncWatchers.size === 0) {
+                return;
+            }
+            for (const watcher of Array.from(syncWatchers)) {
+                if (watcher.pendingDomains.size > 0) {
+                    void flushWatcher(watcher, syncSnapshot);
+                }
+            }
+            void runSyncCheck();
+        });
+    }
+
+    /** @returns {void} */
+    function startSyncCoordinator() {
+        bindSyncVisibility();
+        if (!isConnected() || syncWatchers.size === 0) {
+            return;
+        }
+        scheduleSyncCheck();
+    }
+
+    /**
+     * @param {{
+     *   domains: string[],
+     *   busyIntervalMs?: number,
+     *   idleIntervalMs?: number,
+     *   debounceMs?: number,
+     *   onChange: (changedDomains: Set<string> | null, snapshot: object | null) => void | Promise<void>,
+     *   onError?: (error: unknown) => void
+     * }} options
+     * @returns {{ stop: () => void, checkNow: () => Promise<void>, cancelPending: () => void, setActiveHint: (active: boolean) => void }}
+     */
+    function watchSync(options) {
+        const watcher = {
+            domains: Array.isArray(options?.domains) ? options.domains.map(String) : [],
+            busyIntervalMs: Number.isFinite(options?.busyIntervalMs) ? options.busyIntervalMs : 1500,
+            idleIntervalMs: Number.isFinite(options?.idleIntervalMs) ? options.idleIntervalMs : 6000,
+            debounceMs: Number.isFinite(options?.debounceMs) && options.debounceMs > 0 ? options.debounceMs : 0,
+            onChange: typeof options?.onChange === "function" ? options.onChange : () => {},
+            onError: typeof options?.onError === "function" ? options.onError : null,
+            debounceTimer: 0,
+            pendingDomains: new Set(),
+            running: false,
+            rerunAfterFinish: false
+        };
+        syncWatchers.add(watcher);
+        if (isConnected()) {
+            if (!syncSnapshot && !syncInFlight) {
+                void runSyncCheck({ primeOnly: true }).then(() => startSyncCoordinator());
+            } else {
+                startSyncCoordinator();
+            }
+        }
+        return {
+            stop() {
+                if (watcher.debounceTimer && typeof window.clearTimeout === "function") {
+                    window.clearTimeout(watcher.debounceTimer);
+                    watcher.debounceTimer = 0;
+                }
+                watcher.pendingDomains.clear();
+                syncWatchers.delete(watcher);
+                if (syncWatchers.size === 0) {
+                    clearSyncTimer();
+                } else {
+                    scheduleSyncCheck();
+                }
+            },
+            checkNow() {
+                return runSyncCheck();
+            },
+            cancelPending() {
+                if (watcher.debounceTimer && typeof window.clearTimeout === "function") {
+                    window.clearTimeout(watcher.debounceTimer);
+                    watcher.debounceTimer = 0;
+                }
+                watcher.pendingDomains.clear();
+            },
+            setActiveHint(active) {
+                const next = Boolean(active);
+                if (syncActive !== next) {
+                    syncActive = next;
+                    if (!syncInFlight) {
+                        scheduleSyncCheck();
+                    }
+                }
+            }
+        };
     }
 
     /** @returns {void} */
@@ -1130,6 +1508,7 @@
         revisionLabel,
         showToast,
         taskPermission,
-        translatedLabel
+        translatedLabel,
+        watchSync
     });
 })();

@@ -341,11 +341,17 @@
     }
 
     /**
-     * @param {boolean} background
+     * @param {boolean} [background]
+     * @param {Set<string> | null} [domains]
      * @returns {Promise<void>}
      */
-    async function refresh(background = false) {
+    async function refresh(background = false, domains = null) {
         if (refreshBusy) {
+            return;
+        }
+        const loadRuntime = !domains || domains.has("runtime");
+        const loadAnomalies = !domains || domains.has("anomalies");
+        if (!loadRuntime && !loadAnomalies) {
             return;
         }
         refreshBusy = true;
@@ -356,21 +362,25 @@
         try {
             const revision = feedRevision;
             const [status, runs, anomalies] = await Promise.all([
-                Stowling.request("/v1/status"),
-                Stowling.request("/v1/task-runs"),
-                Stowling.request("/v1/task-anomalies")
+                loadRuntime ? Stowling.request("/v1/status") : Promise.resolve(null),
+                loadRuntime ? Stowling.request("/v1/task-runs") : Promise.resolve(null),
+                loadAnomalies ? Stowling.request("/v1/task-anomalies") : Promise.resolve(null)
             ]);
-            latestStatus = status;
-            latestRunsPayload = runs;
-            if (revision === feedRevision) {
+            if (loadRuntime) {
+                latestStatus = status;
+                latestRunsPayload = runs;
+            }
+            if (loadAnomalies && revision === feedRevision) {
                 latestAnomalies = Array.isArray(anomalies?.items) ? anomalies.items : [];
                 renderAnomalies(latestAnomalies);
             }
             renderOverview();
-            renderTriggerStatuses(
-                Array.isArray(runs?.triggers) ? runs.triggers : []
-            );
-            renderRuns(Array.isArray(runs?.runs) ? runs.runs : []);
+            if (loadRuntime) {
+                renderTriggerStatuses(
+                    Array.isArray(runs?.triggers) ? runs.triggers : []
+                );
+                renderRuns(Array.isArray(runs?.runs) ? runs.runs : []);
+            }
             elements.errors.replaceChildren();
         } catch (error) {
             const message = error instanceof Error ? error.message : "未知错误";
@@ -566,15 +576,31 @@
 
     elements.clearAllAnomalies?.addEventListener("click", () => void clearAllAnomalies());
     Stowling.onConnected(() => refresh());
-    window.setInterval(() => {
-        if (Stowling.isConnected() && document.visibilityState !== "hidden") {
-            void refresh(true);
-        }
-    }, 5000);
-    document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible" && Stowling.isConnected()) {
-            void refresh(true);
-        }
-    });
+    if (typeof Stowling.watchSync === "function") {
+        Stowling.watchSync({
+            domains: ["runtime", "anomalies"],
+            busyIntervalMs: 1500,
+            idleIntervalMs: 6000,
+            onChange: (changed) => refresh(true, changed),
+            onError: (error) => {
+                const message = error instanceof Error ? error.message : "未知错误";
+                const staleMessage = `同步失败，正在显示上次数据。${message}`;
+                if (elements.errors.textContent !== staleMessage) {
+                    elements.errors.textContent = staleMessage;
+                }
+            }
+        });
+    } else {
+        window.setInterval(() => {
+            if (Stowling.isConnected() && document.visibilityState !== "hidden") {
+                void refresh(true);
+            }
+        }, 5000);
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible" && Stowling.isConnected()) {
+                void refresh(true);
+            }
+        });
+    }
     Stowling.mountPage("dashboard");
 })();

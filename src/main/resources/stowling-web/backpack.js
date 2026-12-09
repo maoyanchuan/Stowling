@@ -243,9 +243,18 @@
         focused = null;
         showTooltip();
     });
-    window.setInterval(() => {
-        if (document.visibilityState === "visible") void load();
-    }, 2000);
+    if (typeof S.watchSync === "function") {
+        S.watchSync({
+            domains: ["backpack"],
+            busyIntervalMs: 1500,
+            idleIntervalMs: 5000,
+            onChange: () => load()
+        });
+    } else {
+        window.setInterval(() => {
+            if (document.visibilityState === "visible") void load();
+        }, 2000);
+    }
     S.onConnected(() => load());
     S.mountPage("backpack");
 })();

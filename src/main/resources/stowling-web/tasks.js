@@ -806,14 +806,27 @@
         return state.queue.length > 0 || state.runs.some(isActiveRun);
     }
 
+    let syncHandle = null;
+
     /**
      * @returns {void}
      */
     function scheduleMonitorPoll() {
         window.clearTimeout(state.monitorTimer);
-        const delay = hasLiveRuns() ? 1000 : 3000;
+        state.monitorTimer = 0;
+        if (syncHandle) {
+            syncHandle.setActiveHint(hasLiveRuns());
+            return;
+        }
+        if (document.visibilityState === "hidden") {
+            return;
+        }
+        const delay = hasLiveRuns() ? 1200 : 6000;
         state.monitorTimer = window.setTimeout(() => {
             updateMoveControls();
+            if (document.visibilityState === "hidden") {
+                return;
+            }
             if (Stowling.isConnected()) {
                 void loadRuns();
             } else {
@@ -825,46 +838,52 @@
     }
 
     /**
+     * @param {{ runtime?: boolean, scans?: boolean }} [options]
      * @returns {Promise<void>}
      */
-    async function loadRuns() {
+    async function loadRuns(options = {}) {
+        const fetchRuntime = options?.runtime !== false;
+        const fetchScans = options?.scans !== false;
+        if (!fetchRuntime && !fetchScans) return;
         const requestId = ++state.runRequestId;
         try {
             const [runtime, diagnostics] = await Promise.allSettled([
-                Stowling.request("/v1/task-runs"),
-                window.StowlingScanDiagnostics.history()
+                fetchRuntime ? Stowling.request("/v1/task-runs") : Promise.resolve(null),
+                fetchScans ? window.StowlingScanDiagnostics.history() : Promise.resolve(null)
             ]);
             if (requestId <= state.lastRunResponseId) return;
-            if (diagnostics.status === "fulfilled") {
+            if (fetchScans && diagnostics.status === "fulfilled" && diagnostics.value) {
                 state.scans = diagnostics.value.scans || [];
                 state.scanSession = diagnostics.value.session;
             }
-            if (runtime.status === "rejected") throw runtime.reason;
-            const response = runtime.value;
-            state.runs = Array.isArray(response?.runs) ? response.runs : [];
-            state.queue = Array.isArray(response?.queue)
-                ? response.queue
-                : [];
-            state.triggerStatuses = Array.isArray(response?.triggers)
-                ? response.triggers
-                : [];
-            const liveRunIds = new Set(
-                [...state.runs.filter(isActiveRun), ...state.queue]
-                    .map((run) => String(run?.runId || ""))
-                    .filter(Boolean)
-            );
-            for (const runId of [...state.stopArmedRuns]) {
-                if (!liveRunIds.has(runId)) {
-                    state.stopArmedRuns.delete(runId);
+            if (fetchRuntime) {
+                if (runtime.status === "rejected") throw runtime.reason;
+                const response = runtime.value;
+                state.runs = Array.isArray(response?.runs) ? response.runs : [];
+                state.queue = Array.isArray(response?.queue)
+                    ? response.queue
+                    : [];
+                state.triggerStatuses = Array.isArray(response?.triggers)
+                    ? response.triggers
+                    : [];
+                const liveRunIds = new Set(
+                    [...state.runs.filter(isActiveRun), ...state.queue]
+                        .map((run) => String(run?.runId || ""))
+                        .filter(Boolean)
+                );
+                for (const runId of [...state.stopArmedRuns]) {
+                    if (!liveRunIds.has(runId)) {
+                        state.stopArmedRuns.delete(runId);
+                    }
                 }
+                renderRuntime();
+                renderQueue();
+                appendMonitorLogs();
+                notifyTaskRuns();
             }
-            renderRuntime();
-            renderQueue();
-            appendMonitorLogs();
             showMonitorSync();
             state.lastRunResponseId = requestId;
             updateMoveControls();
-            notifyTaskRuns();
         } catch (error) {
             if (requestId <= state.lastRunResponseId) return;
             elements.monitorMessage.textContent = "同步失败 · 显示上次状态";
@@ -1693,11 +1712,35 @@
     elements.refreshRuns.addEventListener("click", () => void loadRuns());
     elements.exportLogs.addEventListener("click", exportMonitorLogs);
     elements.clearLogs.addEventListener("click", () => void clearMonitorLogs());
-    document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible" && Stowling.isConnected()) {
-            void loadRuns();
-        }
-    });
+    if (typeof Stowling.watchSync === "function") {
+        syncHandle = Stowling.watchSync({
+            domains: ["runtime", "scans"],
+            busyIntervalMs: 1200,
+            idleIntervalMs: 6000,
+            onChange: (changed) => {
+                if (!changed) {
+                    return loadRuns();
+                }
+                return loadRuns({
+                    runtime: changed.has("runtime"),
+                    scans: changed.has("scans")
+                });
+            },
+            onError: () => {
+                elements.monitorMessage.textContent = "同步失败 · 显示上次状态";
+                elements.monitorMessage.classList.add("is-stale");
+            }
+        });
+    } else {
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible" && Stowling.isConnected()) {
+                void loadRuns();
+            } else if (document.visibilityState === "hidden") {
+                window.clearTimeout(state.monitorTimer);
+                state.monitorTimer = 0;
+            }
+        });
+    }
     elements.showRunDetails.addEventListener("click", () => {
         renderRuntime();
         elements.runDetails.showModal();

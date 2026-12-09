@@ -139,6 +139,6 @@
     window.setInterval(() => {
         if (document.visibilityState === "visible") void load();
     }, 15000);
-    S.onConnected(() => void load());
+    S.onConnected(() => load());
     S.mountPage("storage");
 })();

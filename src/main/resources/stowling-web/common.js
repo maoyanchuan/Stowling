@@ -4,6 +4,7 @@
     const THEME_KEY = "stowling.theme";
     const SIDEBAR_KEY = "stowling.sidebar";
     const SHELL_STATE_KEY = "stowling.shell-state";
+    const PAGE_FADE_KEY = "stowling.page-fade";
     const NAV_ITEMS = Object.freeze([
         { page: "dashboard", href: "/index.html", label: "状态概览" },
         { page: "coordinates", href: "/coordinates.html", label: "坐标" },
@@ -33,6 +34,92 @@
     let connectionFailed = false;
     let configurationUnavailable = false;
     let authState = { enabled: false, user: null };
+    let pendingNavTimer = 0;
+    let enterFallbackTimer = 0;
+
+    /** @returns {void} */
+    function finishPageEnter() {
+        if (enterFallbackTimer) {
+            window.clearTimeout(enterFallbackTimer);
+            enterFallbackTimer = 0;
+        }
+        const root = document.documentElement?.dataset;
+        if (!root || root.pageEntering !== "true") {
+            return;
+        }
+        const reveal = () => {
+            delete root.pageEntering;
+        };
+        if (typeof window.requestAnimationFrame === "function") {
+            window.requestAnimationFrame(reveal);
+        } else {
+            reveal();
+        }
+    }
+
+    /** @returns {void} */
+    function bindPageFadeNavigation() {
+        const nav = document.querySelector("#app-nav");
+        if (!nav || nav.dataset?.fadeBound === "true") {
+            return;
+        }
+        if (nav.dataset) {
+            nav.dataset.fadeBound = "true";
+        }
+        nav.addEventListener("click", (event) => {
+            if (event.defaultPrevented || event.button !== 0
+                    || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+                return;
+            }
+            const link = event.target?.closest?.("a.workspace-nav-link[href]");
+            if (!link) {
+                return;
+            }
+            const targetHref = link.getAttribute?.("href") || link.href || "";
+            if (!targetHref) {
+                return;
+            }
+            const targetPage = link.dataset?.page || "";
+            const currentPage = String(document.body.dataset.page || "");
+            if (targetPage && targetPage === currentPage && !pendingNavTimer) {
+                return;
+            }
+            event.preventDefault();
+            for (const item of Array.from(nav.children || [])) {
+                const active = item === link;
+                item.classList?.toggle("active", active);
+                if (active) {
+                    item.setAttribute?.("aria-current", "page");
+                } else {
+                    item.removeAttribute?.("aria-current");
+                }
+            }
+            const reduced = typeof window.matchMedia === "function"
+                && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            try {
+                if (!reduced) {
+                    window.sessionStorage?.setItem(PAGE_FADE_KEY, "1");
+                }
+            } catch {
+                // Ignore storage errors when session storage is blocked.
+            }
+            if (pendingNavTimer) {
+                window.clearTimeout(pendingNavTimer);
+                pendingNavTimer = 0;
+            }
+            if (reduced) {
+                window.location?.assign?.(targetHref);
+                return;
+            }
+            if (document.documentElement?.dataset) {
+                document.documentElement.dataset.pageLeaving = "true";
+            }
+            pendingNavTimer = window.setTimeout(() => {
+                pendingNavTimer = 0;
+                window.location?.assign?.(targetHref);
+            }, 80);
+        });
+    }
 
     /** @returns {{ auth?: { enabled: boolean, user: object | null }, connected?: boolean } | null} */
     function readShellSnapshot() {
@@ -672,9 +759,9 @@
             document.querySelector("#workspace")?.setAttribute("aria-hidden", "false");
             document.querySelector("#connection-shell")?.classList.add("connected");
             if (!configurationUnavailable) {
-                for (const handler of connectedHandlers) {
-                    await handler();
-                }
+                await Promise.allSettled(
+                    Array.from(connectedHandlers, (handler) => Promise.resolve().then(handler))
+                );
             }
         } catch (error) {
             connected = false;
@@ -691,6 +778,7 @@
             handleError(error, "连接失败");
         } finally {
             connectBusy = false;
+            finishPageEnter();
         }
     }
 
@@ -877,17 +965,31 @@
             };
         }
         optimisticConnected = snapshot?.connected === true;
+        if (document.documentElement?.dataset?.pageEntering === "true") {
+            enterFallbackTimer = window.setTimeout(finishPageEnter, 320);
+        }
         mountSkipLink();
         document.body.dataset.page = page;
         mountSidebar();
         mountTheme();
         mountNavigation();
+        bindPageFadeNavigation();
         if (authState.enabled && authState.user) {
             mountAuthControls();
         }
         if (optimisticConnected) {
             setConnectionState("已连接", true);
         }
+        window.addEventListener("pageshow", () => {
+            if (pendingNavTimer) {
+                window.clearTimeout(pendingNavTimer);
+                pendingNavTimer = 0;
+            }
+            if (document.documentElement?.dataset) {
+                delete document.documentElement.dataset.pageLeaving;
+            }
+            finishPageEnter();
+        });
         window.addEventListener("hashchange", mountNavigation);
         void connectConsole();
     }

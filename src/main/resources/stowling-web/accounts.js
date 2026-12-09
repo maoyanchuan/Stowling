@@ -488,6 +488,6 @@
     }
     elements.form.addEventListener("submit", (event) => void handleSave(event));
 
-    S.onConnected(() => void loadUsers());
+    S.onConnected(() => loadUsers());
     S.mountPage("accounts");
 })();

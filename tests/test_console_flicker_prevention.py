@@ -32,10 +32,10 @@ def test_pages_render_workspace_and_navigation_immediately_while_keeping_tab_ani
 
     workbench = (WEB / "workbench.css").read_text(encoding="utf-8")
     assert "@keyframes workspace-tab-arrive" not in workbench
-    assert "@view-transition {" in workbench
-    assert "navigation: auto;" in workbench
-    assert "view-transition-name: console-sidebar;" in workbench
-    assert "view-transition-name: console-topbar;" in workbench
+    assert "@view-transition" not in workbench
+    assert "view-transition-name" not in workbench
+    assert ':root[data-page-leaving="true"] body[data-page] :is(.console-canvas > main, .page-heading)' in workbench
+    assert ':root[data-page-entering="true"] body[data-page] :is(.console-canvas > main, .page-heading)' in workbench
     assert ":is(.task-card-header, .pickup-task-header)" in workbench
     assert 'input.settings-switch[aria-busy="true"]' in workbench
     assert ".console-scroll {\n    flex: 1;\n    min-height: 0;\n    display: flex;\n    flex-direction: column;\n    overflow: auto;\n    scrollbar-gutter: stable;\n}" in workbench
@@ -863,6 +863,48 @@ function makeNode(tag, id = "") {
     // When /v1/status confirms the same user, nav is not rebuilt a second time.
     assert.equal(nav.replaceCalls, replaceBeforeResolve);
     assert.equal(label.textContent, "已连接");
+
+    // Rapid sidebar clicks cancel intermediate navigation and fade straight to the final target.
+    const timers = new Map();
+    let nextTimer = 1;
+    const navigated = [];
+    window.setTimeout = (fn) => {
+        const id = nextTimer++;
+        timers.set(id, fn);
+        return id;
+    };
+    window.clearTimeout = (id) => timers.delete(id);
+    window.location = {assign: (href) => navigated.push(href)};
+    const tasksLink = nav.children[2];
+    const backpackLink = nav.children[3];
+    tasksLink.href = "/tasks.html";
+    tasksLink.getAttribute = (k) => (k === "href" ? "/tasks.html" : null);
+    tasksLink.closest = () => tasksLink;
+    backpackLink.href = "/backpack.html";
+    backpackLink.getAttribute = (k) => (k === "href" ? "/backpack.html" : null);
+    backpackLink.closest = () => backpackLink;
+
+    nav.listeners.click({
+        button: 0,
+        defaultPrevented: false,
+        target: tasksLink,
+        preventDefault() {},
+    });
+    assert.equal(document.documentElement.dataset.pageLeaving, "true");
+    assert.equal(storage.get("stowling.page-fade"), "1");
+    assert.equal(timers.size, 1);
+
+    nav.listeners.click({
+        button: 0,
+        defaultPrevented: false,
+        target: backpackLink,
+        preventDefault() {},
+    });
+    assert.equal(timers.size, 1);
+    assert.equal(backpackLink.attributes["aria-current"], "page");
+    assert.equal(tasksLink.attributes["aria-current"], undefined);
+    for (const fn of timers.values()) fn();
+    assert.deepEqual(navigated, ["/backpack.html"]);
 })().catch((error) => {
     console.error(error);
     process.exit(1);

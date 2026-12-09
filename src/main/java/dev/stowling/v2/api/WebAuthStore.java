@@ -174,10 +174,17 @@ public final class WebAuthStore {
         return token;
     }
 
-    synchronized void logout(String token) { sessions.remove(token); }
+    synchronized void logout(String token) {
+        if (sessions.remove(token) != null) changed.run();
+    }
+
     synchronized void revoke(UUID id) {
         account(id);
-        sessions.values().removeIf(s -> s.userId.equals(id));
+        if (removeSessions(id)) changed.run();
+    }
+
+    private boolean removeSessions(UUID id) {
+        return sessions.values().removeIf(s -> s.userId.equals(id));
     }
 
     synchronized List<AccountInfo> users() {
@@ -218,7 +225,7 @@ public final class WebAuthStore {
         var next = new LinkedHashMap<>(accounts);
         next.put(id, password.isEmpty() ? new Account(info, old.salt, old.passwordHash) : withPassword(info, password));
         persist(next);
-        if (!info.enabled || !password.isEmpty()) revoke(id);
+        if (!info.enabled || !password.isEmpty()) removeSessions(id);
         return info;
     }
 
@@ -228,7 +235,7 @@ public final class WebAuthStore {
         var next = new LinkedHashMap<>(accounts);
         next.remove(id);
         persist(next);
-        sessions.values().removeIf(s -> s.userId.equals(id));
+        removeSessions(id);
     }
 
     private void protectLastAdmin(AccountInfo before) {

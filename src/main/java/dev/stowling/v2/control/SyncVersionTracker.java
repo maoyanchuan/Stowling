@@ -2,6 +2,7 @@ package dev.stowling.v2.control;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Process-local change numbers shared by the game and web readers. */
 public final class SyncVersionTracker {
@@ -10,6 +11,7 @@ public final class SyncVersionTracker {
     }
 
     private final long[] versions = new long[Domain.values().length];
+    private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
     private boolean active;
 
     public SyncVersionTracker() {
@@ -18,21 +20,41 @@ public final class SyncVersionTracker {
         }
     }
 
-    public synchronized void changed(Domain domain) {
-        versions[domain.ordinal()]++;
+    public void addListener(Runnable listener) {
+        listeners.addIfAbsent(listener);
     }
 
-    public synchronized void configChanged() {
-        changed(Domain.CONFIG);
-        changed(Domain.WAREHOUSE);
+    public void removeListener(Runnable listener) {
+        listeners.remove(listener);
     }
 
-    public synchronized void setActive(boolean value) {
-        if (active != value) {
-            active = value;
-            changed(Domain.BACKPACK);
-            changed(Domain.RUNTIME);
+    public void changed(Domain domain) {
+        synchronized (this) {
+            versions[domain.ordinal()]++;
         }
+        notifyListeners();
+    }
+
+    public void configChanged() {
+        synchronized (this) {
+            versions[Domain.CONFIG.ordinal()]++;
+            versions[Domain.WAREHOUSE.ordinal()]++;
+        }
+        notifyListeners();
+    }
+
+    public void setActive(boolean value) {
+        synchronized (this) {
+            if (active == value) return;
+            active = value;
+            versions[Domain.BACKPACK.ordinal()]++;
+            versions[Domain.RUNTIME.ordinal()]++;
+        }
+        notifyListeners();
+    }
+
+    private void notifyListeners() {
+        listeners.forEach(Runnable::run);
     }
 
     public synchronized long version(Domain domain) {

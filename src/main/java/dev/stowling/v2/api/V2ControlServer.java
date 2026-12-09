@@ -59,6 +59,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -85,6 +86,7 @@ public final class V2ControlServer implements AutoCloseable {
     private final WebAuthStore auth;
     private final SyncVersionTracker sync;
     private final Runnable checkConfig;
+    private final Duration syncHeartbeat;
     private final WebAuthHttp authHttp;
     private static final Map<String, String> AUTH_FILES = Map.of(
             "/login.html", "text/html; charset=utf-8", "/accounts.html", "text/html; charset=utf-8",
@@ -95,6 +97,7 @@ public final class V2ControlServer implements AutoCloseable {
     private final Map<String, StaticContent> staticContent;
     private HttpServer server;
     private ExecutorService executor;
+    private SyncEventHub events;
 
     public V2ControlServer(InetSocketAddress address, V2ControlService service) {
         this(address, Objects.requireNonNull(service, "service"), List.of(), WebAuthStore.disabled(), null);
@@ -107,7 +110,13 @@ public final class V2ControlServer implements AutoCloseable {
             WebAuthStore auth,
             TaskRunManager taskRuns
     ) {
+        this(address, service, configurationIssues, auth, taskRuns, Duration.ofSeconds(15));
+    }
+
+    V2ControlServer(InetSocketAddress address, V2ControlService service, List<Issue> configurationIssues,
+            WebAuthStore auth, TaskRunManager taskRuns, Duration syncHeartbeat) {
         this.address = Objects.requireNonNull(address, "address");
+        this.syncHeartbeat = syncHeartbeat;
         this.service = service;
         this.taskRuns = taskRuns;
         this.auth = Objects.requireNonNull(auth);
@@ -159,11 +168,13 @@ public final class V2ControlServer implements AutoCloseable {
                 4,
                 new ControlThreadFactory()
         );
-        created.createContext("/", this::handle);
+        var createdEvents = new SyncEventHub(sync, checkConfig, syncHeartbeat);
+        created.createContext("/", exchange -> handle(exchange, createdEvents));
         created.setExecutor(createdExecutor);
         created.start();
         server = created;
         executor = createdExecutor;
+        events = createdEvents;
     }
 
     public synchronized InetSocketAddress localAddress() {
@@ -179,7 +190,10 @@ public final class V2ControlServer implements AutoCloseable {
         server = null;
         executor = null;
         if (active != null) {
+            // Close the sockets first so even a stalled stream write can return.
             active.stop(0);
+            events.close();
+            events = null;
         }
         if (activeExecutor != null) {
             activeExecutor.shutdownNow();
@@ -196,7 +210,8 @@ public final class V2ControlServer implements AutoCloseable {
         stop();
     }
 
-    private void handle(HttpExchange exchange) {
+    private void handle(HttpExchange exchange, SyncEventHub hub) {
+        boolean handOff = false;
         try {
             applySecurityHeaders(exchange);
             String path = exchange.getRequestURI().getRawPath();
@@ -234,7 +249,7 @@ public final class V2ControlServer implements AutoCloseable {
                 authHttp.handle(exchange, path, method, body, token);
                 return;
             }
-            if (auth.enabled && !method.equals("GET") && !method.equals("HEAD")) {
+            if (auth.enabled && (!method.equals("GET") && !method.equals("HEAD") || path.equals("/v1/sync-events"))) {
                 // The session or grants can change while the client is uploading the request.
                 user = auth.user(token);
                 if (user == null) {
@@ -244,16 +259,16 @@ public final class V2ControlServer implements AutoCloseable {
                 access = accessFor(user);
             }
             if (access != null) access.authorize(method, path);
-            if ("/v1/sync-versions".equals(path)) {
+            if ("/v1/sync-events".equals(path)) {
+                requireMethod(method, "GET");
+                requireEmpty(body);
+                hub.open(exchange, () -> sessionSnapshot(token));
+                handOff = true;
+            } else if ("/v1/sync-versions".equals(path)) {
                 requireMethod(method, "GET");
                 requireEmpty(body);
                 checkConfig.run();
-                var snapshot = sync.snapshot();
-                if (access != null) {
-                    var visibility = access;
-                    snapshot.versions().keySet().removeIf(domain -> !visibility.canSeeVersion(domain));
-                }
-                sendJson(exchange, 200, snapshot);
+                sendJson(exchange, 200, visibleSnapshot(access));
             } else if ("/v1/status".equals(path)) {
                 requireMethod(method, "GET");
                 requireEmpty(body);
@@ -318,8 +333,23 @@ public final class V2ControlServer implements AutoCloseable {
                     "The request could not be completed"
             );
         } finally {
-            exchange.close();
+            if (!handOff) exchange.close();
         }
+    }
+
+    private SyncVersionTracker.Snapshot sessionSnapshot(String token) {
+        if (!auth.enabled) return visibleSnapshot(null);
+        // Pair the grants with their auth version before releasing the store lock.
+        synchronized (auth) {
+            var user = auth.user(token);
+            return user == null ? null : visibleSnapshot(accessFor(user));
+        }
+    }
+
+    private SyncVersionTracker.Snapshot visibleSnapshot(WebAccess access) {
+        var snapshot = sync.snapshot();
+        if (access != null) snapshot.versions().keySet().removeIf(domain -> !access.canSeeVersion(domain));
+        return snapshot;
     }
 
     private WebAccess accessFor(WebAuthStore.User user) {

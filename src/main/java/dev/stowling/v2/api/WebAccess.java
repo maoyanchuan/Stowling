@@ -77,7 +77,7 @@ final class WebAccess {
     private boolean allowed(String method, String path) {
         if (method.equals("GET")) {
             return switch (path) {
-                case "/v1/status", "/v1/sync-versions" -> true;
+                case "/v1/status", "/v1/sync-versions", "/v1/sync-events" -> true;
                 case "/v1/task-anomalies" -> grants.allows(DASHBOARD, "view");
                 case "/v1/task-runs" -> grants.hasTasks() || grants.allows(DASHBOARD, "view");
                 case "/v1/inventory", "/v1/warehouse-inventory" -> grants.allows(STORAGE, "view");

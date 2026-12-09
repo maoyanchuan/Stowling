@@ -31,7 +31,7 @@ class CategoryScanDiagnosticLogTest {
         }
         assertFalse(entry.world().attachments().isEmpty());
         assertTrue(entry.stages().stream().anyMatch(stage ->
-                stage.stage().equals("MARKER_CANDIDATES")));
+                stage.stage().equals("ROLE_SLOT_ASSIGNMENT")));
         assertTrue(entry.world().markers().stream().anyMatch(marker ->
                 marker.itemId().equals("minecraft:oak_pressure_plate")));
         assertTrue(entry.stages().stream().anyMatch(stage ->

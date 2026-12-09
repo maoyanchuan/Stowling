@@ -572,6 +572,7 @@ public final class TaskFlowExecutor {
             this.root = root;
             this.repeat = repeat;
             this.maxIterations = maxIterations;
+            this.iterations = repeat ? 1 : 0;
         }
 
         private static Frame root(List<TaskStep> steps) {

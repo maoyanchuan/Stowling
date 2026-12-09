@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Test;
 class CollectionPointIntakeTest {
     private static final String WORLD = "minecraft:overworld";
     private static final String TOOL = "minecraft:netherite_pickaxe";
+    private static final Set<String> UNSTACKABLE = Set.of(TOOL, "minecraft:black_shulker_box");
     private static final BlockPosition POINT = new BlockPosition(0, 64, 0);
     private static final Map<String, Integer> PERSONAL = Map.of(TOOL, 1, box(0), 1);
 
@@ -115,7 +116,8 @@ class CollectionPointIntakeTest {
     void cleanupAndRestartOnlyTransferTheOwningPointsReceiptsOnce() {
         Map<String, Integer> backpack = new LinkedHashMap<>(PERSONAL);
         var layout = new InventorySlotFixture();
-        var manager = new PlayerInventoryManager(() -> Optional.of(layout.snapshot(backpack)));
+        var manager = new PlayerInventoryManager(
+                () -> Optional.of(layout.snapshot(backpack, UNSTACKABLE)));
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
         manager.retainCollectionTasks(Set.of(first, second));
@@ -251,7 +253,7 @@ class CollectionPointIntakeTest {
 
         @Override
         public Optional<PlayerInventorySnapshot> playerInventorySnapshot() {
-            return Optional.of(slots.snapshot(backpack));
+            return Optional.of(slots.snapshot(backpack, UNSTACKABLE));
         }
 
         @Override

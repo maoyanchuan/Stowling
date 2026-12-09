@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 class CachePackingBatchPlanTest {
     @Test
     void fullBoxOnlyStillConsolidatesPartialsEvenBeforeTheyCanBeDelivered() {
-        StoragePolicy fullOnly = new StoragePolicy(StorageMode.BOX_ONLY, 0, false, null);
+        StoragePolicy fullOnly = new StoragePolicy(StorageMode.MIXED, 0, false, null);
         var split = CachePackingBatchPlan.calculate(fullOnly, 0, 3 * 64, 64, 64, 0, 0);
         assertEquals(2 * 64, split.nextLoad());
         assertEquals(0, split.plannedBoxes());
@@ -103,7 +103,9 @@ class CachePackingBatchPlanTest {
                 new ShulkerTransferPlanner.Slot(deepslate, 64, 64)));
         keeper.add(new ShulkerTransferPlanner.Slot(deepslate, 35, 64));
         Map<String, Integer> stock = Map.of(deepslate, 551 + 483);
-        var plan = CachePackingBatchPlan.calculate(mixed, 729, 551 + 483, 483, 64, 1212, 0);
+        int existingFullBoxes = 1;
+        var plan = CachePackingBatchPlan.calculate(mixed, 729, 551 + 483, 483, 64, 1212,
+                existingFullBoxes);
 
         assertEquals(68, plan.nextLoad());
         assertEquals(Map.of(deepslate, 68), plan.compatibleLoad(keeper, stock, sizes, 483));

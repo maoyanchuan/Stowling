@@ -5,18 +5,30 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class InventorySlotFixture {
     private final Map<String, List<Integer>> positions = new LinkedHashMap<>();
 
     public PlayerInventorySnapshot snapshot(Map<String, Integer> items) {
+        return snapshot(items, Set.of());
+    }
+
+    public PlayerInventorySnapshot snapshot(Map<String, Integer> items, Set<String> unstackableTypes) {
         List<PlayerInventorySlot> slots = new ArrayList<>();
         for (int index = 0; index < 36; index++) slots.add(PlayerInventorySlot.empty(index));
         positions.keySet().removeIf(key -> !items.containsKey(key));
         java.util.Set<Integer> occupied = new java.util.HashSet<>();
-        positions.values().forEach(occupied::addAll);
+        positions.forEach((key, assigned) -> {
+            int count = items.get(key);
+            if (unstackableTypes.contains(ItemIdentity.base(key)) && assigned.size() > count) {
+                assigned.subList(count, assigned.size()).clear();
+            }
+            occupied.addAll(assigned);
+        });
         items.forEach((key, count) -> {
             String base = ItemIdentity.base(key);
+            int maxCount = unstackableTypes.contains(base) ? 1 : 64;
             List<Integer> assigned = positions.computeIfAbsent(key, ignored -> new ArrayList<>());
             int remaining = count;
             int stack = 0;
@@ -28,8 +40,8 @@ public final class InventorySlotFixture {
                     occupied.add(free);
                 }
                 int index = assigned.get(stack++);
-                int amount = Math.min(64, remaining);
-                slots.set(index, new PlayerInventorySlot(index, key, base, amount, 64,
+                int amount = Math.min(maxCount, remaining);
+                slots.set(index, new PlayerInventorySlot(index, key, base, amount, maxCount,
                         List.of(), 0, 0));
                 remaining -= amount;
             }

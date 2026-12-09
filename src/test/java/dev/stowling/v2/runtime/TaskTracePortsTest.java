@@ -28,9 +28,9 @@ class TaskTracePortsTest {
 
         var call = log.read(0, 10).events().getFirst();
         assertEquals("NavigationPort.startInteraction", call.operation());
-        assertTrue(call.details().contains("minX=4"));
-        assertTrue(call.details().contains("minY=-45"));
-        assertTrue(call.details().contains("maxX=6"));
+        assertTrue(call.details().contains("firstX=4"));
+        assertTrue(call.details().contains("firstY=-45"));
+        assertTrue(call.details().contains("secondX=6"));
         assertTrue(call.details().contains("false"));
         var container = new dev.stowling.automation.ContainerTarget(target, "minecraft:chest",
                 standing);

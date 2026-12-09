@@ -211,6 +211,11 @@ class TaskFlowValidationTest {
                 ConfigValidator.SELECT_STORAGE_TARGET,
                 Map.of(ConfigValidator.ITEM_SOURCE, "managed")
         );
+        TaskStep unknownStorageSource = TaskStep.action(
+                UUID.randomUUID(),
+                ConfigValidator.SELECT_STORAGE_TARGET,
+                Map.of(ConfigValidator.ITEM_SOURCE, "inventory")
+        );
 
         assertThrows(V2ValidationException.class, () ->
                 ConfigValidator.requireValidStep(unknown, Map.of(), Map.of())
@@ -218,12 +223,11 @@ class TaskFlowValidationTest {
         assertThrows(V2ValidationException.class, () ->
                 ConfigValidator.requireValidStep(blank, Map.of(), Map.of())
         );
+        assertDoesNotThrow(() ->
+                ConfigValidator.requireValidStep(storageSelection, Map.of(), Map.of())
+        );
         assertThrows(V2ValidationException.class, () ->
-                ConfigValidator.requireValidStep(
-                        storageSelection,
-                        Map.of(),
-                        Map.of()
-                )
+                ConfigValidator.requireValidStep(unknownStorageSource, Map.of(), Map.of())
         );
     }
 

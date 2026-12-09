@@ -9,8 +9,10 @@ import dev.stowling.automation.ContainerTransferPort;
 import dev.stowling.automation.ContainerTransferResult;
 import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.DroppedItemObserverPort;
+import dev.stowling.automation.InventorySlotFixture;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
+import dev.stowling.automation.PlayerInventorySnapshot;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.RegionDefinition;
@@ -22,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -63,13 +66,20 @@ class DroppedItemCollectionFlowTest {
         var point = new CoordinatePoint(UUID.randomUUID(), "Pickup", 0, 64, 0);
         var region = new RegionDefinition(UUID.randomUUID(), "Cache", 10, 64, 0, 10, 64, 0);
         var cache = new ContainerTarget(new BlockPosition(10, 64, 0), "minecraft:chest");
-        var spare = new ContainerTarget(new BlockPosition(11, 64, 0), "minecraft:chest");
         var registry = TaskModuleRuntimeRegistry.unavailablePorts(scenario);
         var context = new TaskExecutionContext(scenario, scenario,
-                (area, types, volume) -> ContainerScanResult.success(List.of(cache, spare)),
+                (area, types, volume) -> ContainerScanResult.success(List.of(cache)),
                 scenario,
                 registry.containerWithdrawals(), registry.categoryZones(),
                 Map.of(point.id(), point), Map.of(region.id(), region), Map.of(), workspace);
+        var inventory = context.inventory();
+        var personal = inventory.observe().orElseThrow().snapshot();
+        for (var slot : personal.slots()) {
+            if (slot.count() > 0) {
+                inventory.setLocked(inventory.view(false, false, Map.of()).revision(),
+                        slot.index(), true);
+            }
+        }
         var flow = new TaskFlowExecutor(TaskFlowTemplates.collect("coordinate:" + point.id(),
                 "region:" + region.id(), Map.of()), context, new TaskFlowExecutor.Host() {
                     @Override
@@ -95,6 +105,7 @@ class DroppedItemCollectionFlowTest {
     private static final class Scenario
             implements NavigationPort, DroppedItemObserverPort, ContainerTransferPort {
         private final boolean acceptsDeposits;
+        private final InventorySlotFixture slots = new InventorySlotFixture();
         private final List<Integer> deposits = new ArrayList<>();
         private int remaining = 11;
         private int carried = 2;
@@ -155,6 +166,11 @@ class DroppedItemCollectionFlowTest {
         @Override
         public Optional<Map<String, Integer>> playerItemCounts() {
             return Optional.of(Map.of(DISC, carried, TOOL, 1));
+        }
+
+        @Override
+        public Optional<PlayerInventorySnapshot> playerInventorySnapshot() {
+            return playerItemCounts().map(items -> slots.snapshot(items, Set.of(DISC, TOOL)));
         }
 
         @Override

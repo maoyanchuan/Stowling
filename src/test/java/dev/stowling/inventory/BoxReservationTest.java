@@ -38,9 +38,12 @@ class BoxReservationTest {
     }
 
     @Test
-    void partialBoxRoomDoesNotSuppressReservationWhenLooseStockExceedsHalf() {
+    void reservesOnlyWhenIncomingExceedsPartialBoxRoomAtTheLooseLimit() {
         var stock = stock(54, 27 * 64, List.of(box(1, 64)));
-        assertTrue(reserve(stock, FULL_ONLY, 64, 64));
+        int remainingRoom = 27 * 64 - 1;
+        assertFalse(reserve(stock, FULL_ONLY, 64, 64));
+        assertFalse(reserve(stock, FULL_ONLY, remainingRoom, 64));
+        assertTrue(reserve(stock, FULL_ONLY, remainingRoom + 1, 64));
     }
 
     @Test

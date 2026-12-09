@@ -35,8 +35,9 @@ class CategoryStandingPersistenceTest {
                 """);
         CategoryStandingJson.validate(json);
         var plan = new Gson().fromJson(json, CategoryStandingPlan.class);
-        var bounds = new AreaBounds(0, 64, 0, 1, 64, 9);
-        var binding = new CategoryBindingDefinition(UUID.randomUUID(), bounds, bounds,
+        var marker = new AreaBounds(0, 64, 0, 0, 64, 9);
+        var storage = new AreaBounds(1, 64, 0, 1, 64, 9);
+        var binding = new CategoryBindingDefinition(UUID.randomUUID(), marker, storage,
                 "DIRECT_BLOCK_ID", List.of(), List.of(), null, null, false, "组", false,
                 null, plan);
         var zone = new CategoryZoneDefinition(UUID.randomUUID(), "仓库", List.of(binding));

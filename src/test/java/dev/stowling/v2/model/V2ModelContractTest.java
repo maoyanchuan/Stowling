@@ -29,7 +29,9 @@ class V2ModelContractTest {
                         "interruptionTaskRef",
                         "defaultInterruptionFlow",
                         "requeueAfterInterruption",
-                        "folderId"
+                        "folderId",
+                        "cleanupPolicy",
+                        "autoEatOptions"
                 ),
                 components(TaskDefinition.class)
         );
@@ -50,7 +52,11 @@ class V2ModelContractTest {
                         "coordinateId",
                         "itemFilter",
                         "foodLevelThreshold",
-                        "cacheRegionId"
+                        "cacheRegionId",
+                        "radius",
+                        "disabled",
+                        "requiredProtectedFood",
+                        "schedule"
                 ),
                 components(TaskTriggerDefinition.class)
         );

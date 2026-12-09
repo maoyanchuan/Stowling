@@ -30,8 +30,9 @@ class CategoryStandingBaselineMigrationTest {
 
     @Test
     void legacyTaskFlagValuesAllUseTheSameBaselineAndAreNotSavedAgain() throws Exception {
-        var area = new AreaBounds(0, 64, 0, 0, 64, 0);
-        var binding = new CategoryBindingDefinition(UUID.randomUUID(), area, area,
+        var marker = new AreaBounds(0, 64, 0, 0, 64, 0);
+        var storage = new AreaBounds(1, 64, 0, 1, 64, 0);
+        var binding = new CategoryBindingDefinition(UUID.randomUUID(), marker, storage,
                 "DIRECT_BLOCK_ID", List.of(), List.of(), new AreaBounds(2, 65, 7, 2, 65, 7));
         var zone = new CategoryZoneDefinition(UUID.randomUUID(), "仓库", List.of(binding));
         var source = new RegionDefinition(UUID.randomUUID(), "来源", 10, 64, 0, 10, 64, 0);

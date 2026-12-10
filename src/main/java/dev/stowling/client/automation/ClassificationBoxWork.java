@@ -25,6 +25,7 @@ final class ClassificationBoxWork implements TaskModuleExecutor {
     private CompletableFuture<RecoverResult> recovery;
     private RecoveredBox recovered;
     private Map<String, Integer> moved = Map.of();
+    private boolean placementFailedBeforePlacing;
     private boolean stopping;
     private TaskModuleResult terminal;
 
@@ -42,6 +43,7 @@ final class ClassificationBoxWork implements TaskModuleExecutor {
 
     Map<String, Integer> moved() { return moved; }
     RecoveredBox recovered() { return recovered; }
+    boolean placementFailedBeforePlacing() { return placementFailedBeforePlacing; }
 
     public TaskModuleResult start() { return tick(); }
 
@@ -59,7 +61,10 @@ final class ClassificationBoxWork implements TaskModuleExecutor {
             if (result.unconfirmed() != null || result.status() == PlaceStatus.UNCONFIRMED) {
                 return terminal = TaskModuleResult.unconfirmed("放盒位置待核对 " + result.unconfirmed(), Map.of(key, 1));
             }
-            if (result.placed().isEmpty()) return terminal = TaskModuleResult.failed("无法放置潜影盒 " + result.reason());
+            if (result.placed().isEmpty()) {
+                placementFailedBeforePlacing = result.status() == PlaceStatus.FAILED;
+                return terminal = TaskModuleResult.failed("无法放置潜影盒 " + result.reason());
+            }
             placed = result.placed().getFirst();
         }
         if (transferResult == null && (!stopping || access != null)) {

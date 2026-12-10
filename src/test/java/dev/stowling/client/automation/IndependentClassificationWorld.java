@@ -18,6 +18,7 @@ import dev.stowling.v2.runtime.modules.*;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
@@ -45,8 +46,9 @@ final class IndependentClassificationWorld {
     final Set<BlockPosition> blocked = new HashSet<>();
     BlockPosition position = START;
     final List<ShulkerOperationsPort.PlaceRequest> placements = new ArrayList<>();
+    final Map<BlockPosition, ShulkerOperationsPort.PlaceResult> placementFailures = new HashMap<>();
     final List<ShulkerOperationsPort.RecoverRequest> recoveries = new ArrayList<>();
-    final TaskAnomalyLog anomalies = new TaskAnomalyLog();
+    private final TaskAnomalyLog anomalies;
     final RegionDefinition source = new RegionDefinition(UUID.randomUUID(), "待分类", 2, 64, 0, 4, 64, 0);
     final Map<UUID, CoordinatePoint> points = new LinkedHashMap<>();
     final Map<String, String> parameters = new LinkedHashMap<>();
@@ -108,6 +110,7 @@ final class IndependentClassificationWorld {
         registry.setStorageAutomation(new MinecraftStorageAutomation(view, new StorageSettingsStore(), regions,
                 warehouse, containers, shulkers));
         manager = new TaskRunManager(nav, registry);
+        anomalies = field(manager, "anomalies", TaskAnomalyLog.class);
         game.chest(LEFT);
         game.chest(BIN);
     }
@@ -187,6 +190,8 @@ final class IndependentClassificationWorld {
             }
             public CompletionStage<PlaceResult> place(PlaceRequest r) {
                 placements.add(r);
+                var failure = placementFailures.get(r.constraints().anchor());
+                if (failure != null) return CompletableFuture.completedFuture(failure);
                 return port.place(r);
             }
             public CompletionStage<RecoverResult> recover(RecoverRequest r) {

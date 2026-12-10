@@ -4,6 +4,8 @@ import static dev.stowling.client.automation.IndependentClassificationWorld.*;
 import static dev.stowling.client.automation.MaterialCollectionWorld.SITE;
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.*;
 import dev.stowling.v2.runtime.TaskRunState;
@@ -116,9 +118,9 @@ class IndependentClassificationAcceptanceTest {
         assertTrue(reached.getAsBoolean(), "未到达指定搬运阶段");
     }
     private void anomaly(BlockPosition p, String reason) {
-        assertTrue(world.anomalies.list().stream().anyMatch(a ->
+        assertTrue(world.manager.anomalies().stream().anyMatch(a ->
                 a.location().equals(p.x() + ", " + p.y() + ", " + p.z()) && a.reason().contains(reason)),
-                () -> world.anomalies.list().toString());
+                () -> world.manager.anomalies().toString());
     }
     private void overflow() {
         game.chest(OVERFLOW);
@@ -244,6 +246,95 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(List.of(Map.of(GLASS, FULL)), offers(LEFT, true));
         finish(task, TaskModuleState.SUCCEEDED);
         assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(BIN));
+    }
+
+    private void noPlacementSite(BlockPosition at) {
+        world.placementFailures.put(at, new PlaceResult(PlaceStatus.FAILED, PlacementFailure.NO_VALID_SITE,
+                List.of(), null, List.of(MinecraftItemIdentity.key(box()))));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void skipsFailedPlacementAcrossBatchesAndDeliversTheRemainder(boolean borrowShell) {
+        glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        world.bind(NEXT, Blocks.GLASS.defaultBlockState(), StoragePolicy.DEFAULT);
+        world.bind(PARTIAL, Blocks.STONECUTTER.defaultBlockState(), StoragePolicy.DEFAULT);
+        var almostFull = stacks(27);
+        almostFull[0] = glass(62);
+        game.chest(NEXT, almostFull);
+        game.chest(PARTIAL);
+        overflow();
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), true, 1));
+        game.chest(EMPTY);
+        lockAllBut(2, 1);
+        game.backpack.setItem(9, glass(64));
+        game.backpack.setItem(10, new ItemStack(Items.STONECUTTER));
+        if (borrowShell) game.chest(LEFT, box(), glass(4));
+        else {
+            game.backpack.setItem(8, box());
+            game.chest(LEFT, glass(4));
+        }
+        noPlacementSite(BIN);
+        // NEXT confirms only one of its two free spaces on the first trip.
+        game.fault = new MaterialCollectionWorld.Fault(NEXT, false, 1, 0, false);
+
+        var result = complete(false);
+        var shell = Map.of(MinecraftItemIdentity.key(box()), 1);
+        assertEquals(List.of(BIN), world.placements.stream().map(r -> r.constraints().anchor()).toList());
+        assertTrue(world.recoveries.isEmpty());
+        assertEquals(borrowShell ? 1L : 0L, offers(LEFT, true).stream().filter(shell::equals).count());
+        assertEquals(List.of(shell), offers(LEFT, false));
+        assertEquals(shell, stock(LEFT));
+        assertEquals(FULL, stock(NEXT).get(GLASS));
+        assertEquals(List.of(Map.of(GLASS, 63), Map.of(GLASS, 3)), offers(OVERFLOW, false));
+        assertEquals(Map.of(GLASS, 66), stock(OVERFLOW));
+        assertEquals(Map.of("minecraft:stonecutter", 1), stock(PARTIAL));
+        assertTrue(world.context.workspace().managedItems().isEmpty());
+        assertTrue(result.message().contains("按上限保留空盒 1 个"), result::message);
+        anomaly(BIN, "NO_VALID_SITE");
+        var failures = world.manager.anomalies().stream().filter(a -> a.reason().contains("NO_VALID_SITE")).toList();
+        assertEquals(1, failures.size());
+        assertEquals(world.context.workspace().runId(), failures.getFirst().runId());
+        assertTrue(failures.getFirst().reason().contains(borrowShell ? "借盒已归还" : "空盒留在背包"));
+    }
+
+    @Test void skipsFailedSourcePrepackAndUsesTheCarriedShellAtTheCategory() {
+        glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        game.backpack.setItem(0, box());
+        game.chest(LEFT, stacks(27));
+        noPlacementSite(LEFT);
+        complete(true);
+        assertEquals(List.of(LEFT, BIN), world.placements.stream().map(r -> r.constraints().anchor()).toList());
+        assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(BIN));
+        anomaly(LEFT, "空盒留在背包");
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"placement", "shortReturn", "unconfirmedReturn"})
+    void stopsWhenPlacementOrLoanReturnIsUnsettled(String failure) {
+        glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        game.chest(LEFT, box());
+        game.backpack.setItem(9, glass(7));
+        overflow();
+        String key = MinecraftItemIdentity.key(box());
+        var shell = Map.of(key, 1);
+        boolean placement = failure.equals("placement");
+        if (placement) {
+            var unknown = new UnconfirmedPlacement(key, new ContainerTarget(SITE, "minecraft:shulker_box"), DIMENSION);
+            world.placementFailures.put(BIN, new PlaceResult(PlaceStatus.UNCONFIRMED, null, List.of(), unknown, List.of()));
+        } else {
+            noPlacementSite(BIN);
+            game.fault = new MaterialCollectionWorld.Fault(LEFT, false, 0, failure.equals("shortReturn") ? 0 : 1, false);
+        }
+        var task = world.classification(false);
+        var result = finish(task, TaskModuleState.FAILED);
+        assertEquals(failure.equals("shortReturn") ? Map.of() : shell, result.unconfirmed());
+        assertEquals(List.of(shell), offers(LEFT, true));
+        assertEquals(placement ? List.of() : List.of(shell), offers(LEFT, false));
+        assertTrue(offers(OVERFLOW, false).isEmpty());
+        assertEquals(7, MaterialCollectionWorld.counts(game.backpack).get(GLASS));
+        assertEquals(1, world.placements.size());
+        assertTrue(world.manager.anomalies().stream().noneMatch(a -> a.reason().contains("本轮跳过")));
+        assertEquals(result, task.tick());
     }
 
     @ParameterizedTest @ValueSource(ints = {0, 9})

@@ -30,6 +30,7 @@ final class ClassificationRound implements TaskModuleExecutor {
     private final List<ContainerTarget> sources;
     private final Map<ResourceReference, List<ContainerTarget>> facilities = new LinkedHashMap<>();
     private final Set<BlockPosition> failedTargets = new HashSet<>();
+    private final Set<BlockPosition> failedPlacementTargets = new HashSet<>();
     private final Map<String, Integer> returned = new LinkedHashMap<>();
     private final Map<ContainerTarget, Map<String, Integer>> leftInPlace = new HashMap<>();
     private final Map<BlockPosition, Map<String, Integer>> sourceRemainders = new LinkedHashMap<>();
@@ -52,11 +53,13 @@ final class ClassificationRound implements TaskModuleExecutor {
     private List<ContainerTarget> destinations = List.of();
     private int destination;
     private boolean reachable, accessFailed, unverifiedSpace;
+    private boolean skippedPlacementForDelivery;
     private final Set<String> attemptedRefills = new HashSet<>();
     private final Set<ContainerTarget> surveyed = new HashSet<>();
     private ContainerTarget lastSource;
     private ContainerTarget borrowedFrom;
     private String borrowedKey;
+    private boolean borrowedSourceShell;
 
     ClassificationRound(Minecraft client, TaskExecutionContext context, IndependentClassification.Plan plan,
             TaskCleanupRouting routing, MinecraftWarehouseManagement warehouses, MinecraftContainerModule containers,
@@ -371,6 +374,7 @@ final class ClassificationRound implements TaskModuleExecutor {
         if (next.entry().kind() == FULL_BOX && surveyQuota(next.route().targets())) return true;
         key = next.entry().key();
         route = next.route();
+        skippedPlacementForDelivery = false;
         if (route.targets().isEmpty()) enter(Stage.OVERFLOW, facility(routing.overflowDestination()));
         else enter(Stage.CATEGORY, route.targets());
         return true;
@@ -415,10 +419,12 @@ final class ClassificationRound implements TaskModuleExecutor {
     }
 
     private boolean prepack(String item, int amount) {
+        var target = lastSource == null ? anchor() : lastSource;
+        if (failedPlacementTargets.contains(target.physicalPosition())) return false;
         String shell = backpack().keySet().stream().filter(k -> cargo.identity(k).kind() == EMPTY_BOX)
                 .findFirst().orElse(null);
         if (shell != null) {
-            workBox(lastSource == null ? anchor() : lastSource, shell, Map.of(item, amount), false, work -> {
+            workBox(target, shell, Map.of(item, amount), false, work -> {
                 if (!stopping && work.moved().getOrDefault(item, 0) != amount) {
                     stopWithCargo("来源装盒未达到计划数量，已收回潜影盒");
                 }
@@ -547,6 +553,10 @@ final class ClassificationRound implements TaskModuleExecutor {
 
     private void refillOrPack(ContainerTarget target, ClassificationBin bin, StoragePolicy policy,
             int remaining) {
+        if (failedPlacementTargets.contains(target.physicalPosition())) {
+            if (remaining > 0) skippedPlacementForDelivery = true;
+            return;
+        }
         int limit = cargo.identity(key).stackLimit();
         if (remaining == 0) {
             if (stopping || !policy.refillLoose()) return;
@@ -620,7 +630,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             String recovered = work.recovered().actualBoxItemKey();
             deposit(List.of(source), recovered, 1, false, returnedBox -> {
                 if (returnedBox == 0) { stopWithCargo("补货后的潜影盒无法归还 " + source.position()); return; }
-                borrowedFrom = null;
+                clearBorrowedBox();
                 int moved = work.moved().getOrDefault(material, 0);
                 if (moved > 0) deposit(List.of(source), material, moved, false, accepted -> {
                     if (accepted < moved) stopWithCargo("拆盒补散货无法完成 " + source.position());
@@ -680,16 +690,16 @@ final class ClassificationRound implements TaskModuleExecutor {
                     ? partials(policy) : List.of(target);
             deposit(bins, packed, 1, false, accepted -> {
                 int moved = work.moved().getOrDefault(material, 0);
+                clearBorrowedBox();
                 if (accepted > 0) {
-                    borrowedFrom = null;
                     delivered += moved;
                     if (moved > 0 && moved < available) destination--;
                 } else {
                     // Keep the physical box intact through the remaining destinations and tiers.
                     // Existing contents of a borrowed partial are not a new delivery.
                     packedCredit.put(packed, moved);
-                    borrowedFrom = null;
                     key = packed;
+                    skippedPlacementForDelivery = false;
                 }
             });
         });
@@ -712,6 +722,7 @@ final class ClassificationRound implements TaskModuleExecutor {
                 if (sourceShell) pending.put(box, pending.get(box) - 1);
                 borrowedFrom = source;
                 borrowedKey = box;
+                borrowedSourceShell = sourceShell;
                 next.run();
             } else if (sourceShell) {
                 failedBoxSources.add(source);
@@ -739,8 +750,49 @@ final class ClassificationRound implements TaskModuleExecutor {
             if (work.recovered() != null && borrowedFrom != null) borrowedKey = work.recovered().actualBoxItemKey();
             if (work.recovered() != null && result.state() == TaskModuleState.SUCCEEDED) done.accept(work);
             else if (stopping && work.recovered() == null && result.state() == TaskModuleState.SUCCEEDED) stage = null;
-            else stopWithCargo(result.message());
+            else if (!stopping && work.placementFailedBeforePlacing()) {
+                context.inventory().observe();
+                if (backpack().getOrDefault(box, 0) == 0) stopWithCargo(result.message());
+                else if (borrowedFrom != null) returnUnplacedBox(anchor, result.message());
+                else if (!withdraw && cargo.identity(box).kind() == EMPTY_BOX) {
+                    skipPlacement(anchor, result.message() + "，空盒留在背包");
+                } else stopWithCargo(result.message());
+            } else stopWithCargo(result.message());
         });
+    }
+
+    private void returnUnplacedBox(ContainerTarget target, String reason) {
+        var origin = borrowedFrom;
+        String box = borrowedKey;
+        status = reason + "，归还借盒到 " + origin.position();
+        var range = moves.deposit(List.of(origin), Map.of(box, 1), (request, receipt) -> {
+            if (receipt.state() == TaskModuleState.SUCCEEDED && receipt.unconfirmed().isEmpty()
+                    && request.transferred().getOrDefault(box, 0) == 1) {
+                if (borrowedSourceShell) cargo.sources.get(origin).merge(box, 1, Math::addExact);
+                clearBorrowedBox();
+            }
+        });
+        run(range, false, result -> {
+            if (borrowedFrom != null || result.state() != TaskModuleState.SUCCEEDED) {
+                finish(reason + "，借盒未能归还 " + origin.position(), Map.of(), true);
+            } else if (stopping) {
+                finish(reason + "，借盒已归还 " + origin.position(), Map.of(), true);
+            } else {
+                skipPlacement(target, reason + "，借盒已归还");
+            }
+        });
+    }
+
+    private void skipPlacement(ContainerTarget target, String reason) {
+        failedPlacementTargets.add(target.physicalPosition());
+        if (stage != null) skippedPlacementForDelivery = true;
+        anomaly(target, "分类放盒", reason + "，本轮跳过此处放盒");
+    }
+
+    private void clearBorrowedBox() {
+        borrowedFrom = null;
+        borrowedKey = null;
+        borrowedSourceShell = false;
     }
 
     private boolean boxOperationsAvailable(String box) {
@@ -775,7 +827,7 @@ final class ClassificationRound implements TaskModuleExecutor {
     }
 
     private void advanceStage(int count) {
-        if (accessFailed && !reachable || unverifiedSpace) {
+        if ((stage == Stage.OVERFLOW || !skippedPlacementForDelivery) && (accessFailed && !reachable || unverifiedSpace)) {
             String reason = unverifiedSpace ? "目标仍有未能使用的容量" : "目的地无法访问";
             returnCargo(Map.of(key, count), reason);
         } else if (stage == Stage.CATEGORY && route.localOverflow() != null) {
@@ -867,6 +919,7 @@ final class ClassificationRound implements TaskModuleExecutor {
         }
         if (carried.isEmpty()) { finish("分类结束", Map.of(), !stranded.isEmpty()); return; }
         key = carried.keySet().iterator().next();
+        skippedPlacementForDelivery = false;
         int held = carried.get(key);
         if (policy == null || !policy.enabled()) {
             route = cargo.route(key, 1);
@@ -907,9 +960,10 @@ final class ClassificationRound implements TaskModuleExecutor {
     private void stopWithCargo(String reason) {
         if (borrowedFrom != null && context.workspace().managedItems().getOrDefault(borrowedKey, 0) > 0) {
             var origin = borrowedFrom;
-            borrowedFrom = null;
-            deposit(List.of(origin), borrowedKey, 1, false, n -> finish(reason
-                    + (n == 1 ? "，借盒已归还 " : "，借盒未能归还 ") + origin.position(), Map.of(), true));
+            deposit(List.of(origin), borrowedKey, 1, false, n -> {
+                if (n == 1) clearBorrowedBox();
+                finish(reason + (n == 1 ? "，借盒已归还 " : "，借盒未能归还 ") + origin.position(), Map.of(), true);
+            });
         } else finish(reason, Map.of(), true);
     }
 

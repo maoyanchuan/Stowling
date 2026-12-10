@@ -15,6 +15,7 @@ import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.DroppedItemObserverPort;
 import dev.stowling.automation.FoodConsumptionPort;
 import dev.stowling.automation.NavigationPort;
+import dev.stowling.automation.WorkstationInteractionPort;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskStep;
@@ -39,6 +40,7 @@ public final class TaskModuleRuntimeRegistry {
     private final NavigationPort navigation;
     private final DroppedItemObserverPort droppedItems;
     private final PlayerInventoryManager inventory;
+    private CraftingModule crafting;
     private final ContainerRegionPort containerRegions;
     private final ContainerTransferPort containerTransfers;
     private final ContainerWithdrawalPort containerWithdrawals;
@@ -63,6 +65,7 @@ public final class TaskModuleRuntimeRegistry {
         this.navigation = Objects.requireNonNull(navigation, "navigation");
         this.droppedItems = Objects.requireNonNull(droppedItems, "droppedItems");
         this.inventory = new PlayerInventoryManager(this.droppedItems::playerInventorySnapshot);
+        this.crafting = CraftingModule.unavailable(navigation, inventory);
         this.containerRegions = Objects.requireNonNull(
                 containerRegions,
                 "containerRegions"
@@ -234,6 +237,18 @@ public final class TaskModuleRuntimeRegistry {
 
     public PlayerInventoryManager inventory() {
         return inventory;
+    }
+
+    public void setCrafting(CraftingModule crafting) {
+        this.crafting = Objects.requireNonNull(crafting);
+    }
+
+    public CraftingModule crafting() {
+        return crafting;
+    }
+
+    public WorkstationInteractionPort workstations() {
+        return crafting.workstations();
     }
 
     public ContainerRegionPort containerRegions() {

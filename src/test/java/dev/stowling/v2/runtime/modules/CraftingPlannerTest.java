@@ -1,0 +1,203 @@
+package dev.stowling.v2.runtime.modules;
+
+import static dev.stowling.automation.CraftingRecipeSnapshot.Layout.SHAPED;
+import static dev.stowling.automation.CraftingRecipeSnapshot.Layout.STONECUTTING;
+import static dev.stowling.automation.WorkstationType.CRAFTING_TABLE;
+import static dev.stowling.automation.WorkstationType.STONECUTTER;
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.stowling.automation.CraftingRecipeSnapshot;
+import dev.stowling.automation.CraftingRecipeSnapshot.Amount;
+import dev.stowling.automation.CraftingRecipeSnapshot.Layout;
+import dev.stowling.automation.CraftingRecipeSnapshot.Recipe;
+import dev.stowling.automation.CraftingRecipeSnapshot.Slot;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+class CraftingPlannerTest {
+    private final CraftingPlanner planner = new CraftingPlanner();
+
+    private static Slot slot(String... keys) {
+        Map<String, Optional<Amount>> options = new HashMap<>();
+        for (String key : keys) options.put(key, Optional.empty());
+        return new Slot(options);
+    }
+
+    private static Recipe recipe(Layout layout, String result, int count, Slot... cells) {
+        Map<Integer, Slot> slots = new HashMap<>();
+        for (int i = 0; i < cells.length; i++) slots.put(i, cells[i]);
+        return new Recipe(layout, Math.min(3, cells.length), (cells.length + 2) / 3, slots, new Amount(result, count));
+    }
+
+    private static CraftingRecipeSnapshot book(Recipe... recipes) {
+        return new CraftingRecipeSnapshot(47, List.of(recipes), List.of());
+    }
+
+    private static CraftingPlanRequest request(String key, int count, Map<String, Integer> stock) {
+        return new CraftingPlanRequest(key, count, stock, Set.of(CRAFTING_TABLE, STONECUTTER));
+    }
+
+    @Test
+    void pistonsUseExistingIntermediatesBeforeUnpackingAndKeepOpeningTargets() {
+        var plank = slot("plank");
+        var stone = slot("stone");
+        var snapshot = book(recipe(SHAPED, "plank", 4, slot("log")), recipe(SHAPED, "iron", 9, slot("iron_block")),
+                recipe(SHAPED, "dust", 9, slot("redstone_block")),
+                recipe(SHAPED, "piston", 1, plank, plank, plank, stone, slot("iron"), stone, stone, slot("dust"), stone));
+        var stock = Map.of("piston", 7, "plank", 3, "iron", 1, "dust", 1, "stone", 8, "log", 1,
+                "iron_block", 1, "redstone_block", 1);
+        var result = planner.plan(snapshot, request("piston", 2, stock));
+        assertTrue(result.complete());
+        assertEquals(47, result.generation());
+        assertEquals(2, result.produced());
+        assertEquals(List.of("piston", "plank", "iron", "dust", "piston"),
+                result.steps().stream().map(s -> s.resultPerCraft().itemKey()).toList());
+        assertEquals(Map.of("plank", 3L, "iron", 1L, "dust", 1L, "stone", 8L, "log", 1L, "iron_block", 1L,
+                "redstone_block", 1L), result.baseMaterials());
+        assertEquals(Map.of("plank", 1L, "iron", 8L, "dust", 8L), result.leftovers());
+        assertTrue(result.obstacles().isEmpty());
+    }
+
+    @Test
+    void prefersStonecuttingAndFallsBackWhenDisabledOrOutOfInputs() {
+        var stone = slot("stone");
+        var snapshot = book(recipe(SHAPED, "slab", 6, stone, stone, stone),
+                recipe(STONECUTTING, "slab", 2, stone));
+        var req = request("slab", 3, Map.of("stone", 9));
+        var cut = planner.plan(snapshot, req);
+        assertEquals(STONECUTTER, cut.steps().getFirst().workstation());
+        assertEquals(Map.of(0, "stone"), cut.steps().getFirst().inputs());
+        assertEquals(2, cut.steps().getFirst().crafts());
+        assertEquals(4, cut.steps().getFirst().produced());
+        assertEquals(1, cut.excess());
+        assertEquals(Map.of("slab", 1L), cut.leftovers());
+        assertEquals(OptionalLong.of(18), planner.maximum(snapshot, req));
+        var table = planner.plan(snapshot, new CraftingPlanRequest("slab", 3, req.available(), Set.of(CRAFTING_TABLE)));
+        assertEquals(CRAFTING_TABLE, table.steps().getFirst().workstation());
+        assertEquals(6, table.produced());
+
+        var differentInputs = book(recipe(SHAPED, "slab", 1, slot("offcut")), recipe(STONECUTTING, "slab", 2, stone));
+        var mixed = planner.plan(differentInputs, request("slab", 3, Map.of("stone", 1, "offcut", 1)));
+        assertEquals(List.of(STONECUTTER, CRAFTING_TABLE), mixed.steps().stream().map(CraftingPlan.Step::workstation).toList());
+    }
+
+    @Test
+    void alternativesPreferOneAbundantExactIdentityButBacktrackAcrossCraftsForScarceInputs() {
+        var family = slot("oak", "spruce{custom=1}");
+        var snapshot = book(recipe(SHAPED, "board", 1, family, family));
+        var board = planner.plan(snapshot, request("board", 1, Map.of("oak", 2, "spruce{custom=1}", 3)));
+        assertEquals(Map.of(0, "spruce{custom=1}", 1, "spruce{custom=1}"), board.steps().getFirst().inputs());
+
+        // Spending two oak first works once. The second target forces the earlier flexible cell to use spruce.
+        var target = book(recipe(SHAPED, "part", 1, family),
+                recipe(SHAPED, "target", 1, slot("part"), slot("oak")));
+        var req = request("target", 3, Map.of("oak", 2, "spruce{custom=1}", 2));
+        var partial = planner.plan(target, req);
+        assertFalse(partial.complete());
+        assertEquals(2, partial.produced());
+        assertEquals(Map.of("oak", 2L, "spruce{custom=1}", 2L), partial.baseMaterials());
+        assertEquals(Map.of(0, "spruce{custom=1}"), partial.steps().getFirst().inputs());
+        assertFalse(partial.obstacles().isEmpty());
+        assertEquals(OptionalLong.of(2), planner.maximum(target, req));
+    }
+
+    @Test
+    void siblingsShareRoundedBatchesInDependencyOrderAndKeepOnlyFinalSurplus() {
+        var p = slot("plank");
+        var snapshot = book(recipe(SHAPED, "plank", 4, slot("log")), recipe(SHAPED, "five", 1, p, p, p, p, p),
+                recipe(SHAPED, "pair", 1, p, p), recipe(SHAPED, "kit", 1, slot("five"), slot("pair")));
+        var five = planner.plan(snapshot, request("five", 1, Map.of("log", 2)));
+        assertEquals(Map.of("plank", 3L), five.leftovers());
+        var kit = planner.plan(snapshot, request("kit", 1, Map.of("log", 2)));
+        assertEquals(List.of("plank", "five", "pair", "kit"),
+                kit.steps().stream().map(s -> s.resultPerCraft().itemKey()).toList());
+        assertEquals(2, kit.steps().getFirst().crafts());
+        assertEquals(Map.of("log", 2L), kit.baseMaterials());
+        assertEquals(Map.of("plank", 1L), kit.leftovers());
+    }
+
+    @Test
+    void conditionalReturnsCanSupplyEarlierNumberedSiblingAndAreCountedOnce() {
+        var milk = new Slot(Map.of("milk", Optional.of(new Amount("bucket", 1)), "wheat", Optional.empty()));
+        var snapshot = book(recipe(SHAPED, "filling", 1, milk), recipe(SHAPED, "kit", 1, slot("bucket"), slot("filling")));
+        var result = planner.plan(snapshot, request("kit", 2, Map.of("milk", 2)));
+        assertTrue(result.complete());
+        assertEquals(Map.of("milk", 2L), result.baseMaterials());
+        assertEquals(Map.of("bucket", 2L), result.returned());
+        assertEquals(Map.of("bucket", 1L), result.steps().getFirst().returned());
+        assertTrue(result.leftovers().isEmpty());
+        var stocked = planner.plan(snapshot, request("kit", 1, Map.of("filling", 1, "milk", 1)));
+        assertTrue(stocked.complete());
+        assertEquals(Map.of("milk", 1L), stocked.baseMaterials());
+        var unused = planner.plan(snapshot, request("filling", 2, Map.of("milk", 2)));
+        assertEquals(Map.of("bucket", 2L), unused.steps().getFirst().returned());
+        assertEquals(unused.returned(), unused.leftovers());
+        assertTrue(planner.plan(snapshot, request("filling", 1, Map.of("wheat", 1))).returned().isEmpty());
+    }
+
+    @Test
+    void compressionCyclesStopAtRealStockAndDepthCountsOnlyExpandedRecipes() {
+        var iron = slot("iron");
+        var snapshot = book(recipe(SHAPED, "iron", 9, slot("block")),
+                recipe(SHAPED, "block", 1, iron, iron, iron, iron, iron, iron, iron, iron, iron));
+        var result = planner.plan(snapshot, request("iron", 10, Map.of("block", 1, "iron", 90)));
+        assertEquals(9, result.produced());
+        assertEquals(Map.of("block", 1L), result.baseMaterials());
+        assertTrue(result.obstacles().stream().anyMatch(o -> o.reason().contains("循环")));
+        var deep = book(recipe(SHAPED, "bar", 1, slot("iron")), recipe(SHAPED, "iron", 9, slot("block")));
+        var limited = planner.plan(deep, new CraftingPlanRequest("bar", 1, Map.of("block", 1), Set.of(CRAFTING_TABLE), 1));
+        assertTrue(limited.steps().isEmpty());
+        assertTrue(limited.obstacles().stream().anyMatch(o -> o.reason().contains("深度")));
+        assertTrue(planner.plan(deep, request("bar", 1, Map.of("block", 1))).complete());
+    }
+
+    @Test
+    void shortfallReturnsReachableWholeBatchesAndExplainsUnknownOrDisabledRecipes() {
+        var snapshot = book(recipe(STONECUTTING, "slab", 2, slot("stone")));
+        var result = planner.plan(snapshot, request("slab", 7, Map.of("stone", 3)));
+        assertEquals(6, result.produced());
+        assertEquals(3, result.steps().getFirst().crafts());
+        assertEquals("stone", result.obstacles().getFirst().itemKey());
+        var none = planner.plan(snapshot, request("slab", 1, Map.of()));
+        assertEquals(0, none.produced());
+        assertTrue(none.steps().isEmpty());
+        assertEquals("stone", none.obstacles().getFirst().itemKey());
+        var unknown = planner.plan(snapshot, request("unknown", 1, Map.of("unknown", 5)));
+        assertTrue(unknown.obstacles().getFirst().reason().contains("无已知方案"));
+        var disabled = planner.plan(snapshot, new CraftingPlanRequest("slab", 1, Map.of("stone", 1), Set.of(CRAFTING_TABLE)));
+        assertTrue(disabled.obstacles().getFirst().reason().contains("工位"));
+    }
+
+    @Test
+    void wholeBoxDoesNotDependOnJavaStackDepthAndReusableInputsHaveNoFiniteCapacity() {
+        var tool = new Slot(Map.of("mold", Optional.of(new Amount("mold", 1))));
+        var snapshot = book(recipe(SHAPED, "part", 1, tool, slot("powder")));
+        var req = request("part", 27 * 64 + 1, Map.of("mold", 1, "powder", 27 * 64));
+        var result = planner.plan(snapshot, req);
+        assertEquals(27 * 64, result.produced());
+        assertEquals(1, result.steps().size());
+        assertEquals(Map.of("mold", 1L, "powder", 1728L), result.baseMaterials());
+        assertEquals(Map.of("mold", 1L), result.leftovers());
+        assertEquals(Map.of("mold", 1728L), result.returned());
+        assertEquals(OptionalLong.empty(), planner.maximum(book(recipe(SHAPED, "part", 1, tool)), req));
+    }
+
+    @Test
+    void wholeBoxFromTwoUpstreamSuppliesStopsAtTheAttainableLimit() {
+        var snapshot = book(recipe(SHAPED, "plank", 4, slot("log")), recipe(SHAPED, "iron", 9, slot("block")),
+                recipe(SHAPED, "part", 1, slot("plank"), slot("iron")));
+        var req = request("part", 1729, Map.of("log", 432, "block", 193));
+        var result = planner.plan(snapshot, req);
+        assertFalse(result.complete());
+        assertEquals(1728, result.produced());
+        assertEquals(Map.of("log", 432L, "block", 192L), result.baseMaterials());
+        assertTrue(result.leftovers().isEmpty());
+        assertTrue(result.obstacles().stream().anyMatch(o -> o.itemKey().equals("log")));
+        assertEquals(OptionalLong.of(1728), planner.maximum(snapshot, req));
+    }
+}

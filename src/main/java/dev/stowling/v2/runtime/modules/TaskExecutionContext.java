@@ -9,6 +9,7 @@ import dev.stowling.automation.CategoryZonePort;
 import dev.stowling.automation.DroppedItemObserverPort;
 import dev.stowling.automation.FoodConsumptionPort;
 import dev.stowling.automation.NavigationPort;
+import dev.stowling.automation.WorkstationInteractionPort;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.CoordinateCatalog;
 import dev.stowling.v2.model.CategoryZoneDefinition;
@@ -36,7 +37,8 @@ public record TaskExecutionContext(
         StorageAutomationPort storageAutomation,
         Map<UUID, CoordinateCatalog.Warehouse> warehouses,
         StorageAutomationPort.ShulkerPolicy shulkerPolicy,
-        PickupScan pickupScan
+        PickupScan pickupScan,
+        CraftingModule crafting
 ) {
     public TaskExecutionContext {
         navigation = Objects.requireNonNull(navigation, "navigation");
@@ -76,6 +78,7 @@ public record TaskExecutionContext(
         );
         workspace = Objects.requireNonNull(workspace, "workspace");
         inventory = Objects.requireNonNull(inventory, "inventory");
+        crafting = Objects.requireNonNull(crafting, "crafting");
         storageAutomation = Objects.requireNonNull(storageAutomation);
         warehouses = Map.copyOf(warehouses);
         workspace.useWarehouse(storageAutomation.warehouse(workspace));
@@ -101,6 +104,26 @@ public record TaskExecutionContext(
             storageAutomation = TaskTracePorts.wrap(
                     StorageAutomationPort.class, storageAutomation);
         }
+    }
+
+    public TaskExecutionContext(
+            NavigationPort navigation, DroppedItemObserverPort droppedItems,
+            ContainerRegionPort containerRegions, ContainerTransferPort containerTransfers,
+            ContainerWithdrawalPort containerWithdrawals, ContainerInspectionPort containerInspections,
+            CategoryMarkerCachePort categoryMarkerCache, FoodConsumptionPort foodConsumption,
+            CategoryZonePort categoryZonesPort, Map<UUID, CoordinatePoint> coordinates,
+            Map<UUID, RegionDefinition> regions, Map<UUID, CategoryZoneDefinition> categoryZones,
+            TaskRunWorkspace workspace, PlayerInventoryManager inventory, StorageAutomationPort storageAutomation,
+            Map<UUID, CoordinateCatalog.Warehouse> warehouses, StorageAutomationPort.ShulkerPolicy policy,
+            PickupScan pickupScan) {
+        this(navigation, droppedItems, containerRegions, containerTransfers, containerWithdrawals, containerInspections,
+                categoryMarkerCache, foodConsumption, categoryZonesPort, coordinates, regions, categoryZones,
+                workspace, inventory, storageAutomation, warehouses, policy, pickupScan,
+                CraftingModule.unavailable(navigation, inventory));
+    }
+
+    public WorkstationInteractionPort workstations() {
+        return crafting.workstations();
     }
 
     public TaskExecutionContext(

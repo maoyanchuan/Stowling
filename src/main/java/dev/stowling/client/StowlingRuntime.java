@@ -5,6 +5,9 @@ import dev.stowling.client.automation.MinecraftContainerInteractions;
 import baritone.api.BaritoneAPI;
 import dev.stowling.Stowling;
 import dev.stowling.automation.NavigationPort;
+import dev.stowling.automation.ItemIdentity;
+import dev.stowling.client.automation.ClientCraftingRecipes;
+import dev.stowling.client.automation.MinecraftWorkstationInteraction;
 import dev.stowling.client.automation.MinecraftCategoryZoneResolver;
 import dev.stowling.client.automation.MinecraftShulkerOperations;
 import dev.stowling.client.automation.MinecraftContainerModule;
@@ -30,6 +33,7 @@ import dev.stowling.v2.config.StartupConfiguration;
 import dev.stowling.v2.control.V2ControlService;
 import dev.stowling.v2.control.V2ControlServiceImpl;
 import dev.stowling.v2.runtime.TaskRunManager;
+import dev.stowling.v2.runtime.modules.CraftingModule;
 import dev.stowling.v2.runtime.modules.StandardTaskModuleFactories;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
 import java.io.IOException;
@@ -126,6 +130,11 @@ public final class StowlingRuntime implements AutoCloseable {
         moduleRuntime.inventory().configureProtection(protection.load(), protection::save);
         MinecraftContainerInteractions.configureLocks(
                 moduleRuntime.inventory()::lockedSlots);
+        var workstations = new MinecraftWorkstationInteraction(minecraft, moduleRuntime.inventory()::lockedSlots);
+        moduleRuntime.setCrafting(new CraftingModule(new ClientCraftingRecipes(minecraft), navigationPort,
+                moduleRuntime.inventory(), workstations,
+                // An unseen component variant may override the base item's stack size.
+                key -> key.equals(ItemIdentity.base(key)) ? moduleRuntime.foodConsumption().maxStackSize(key) : 1));
         TaskRunManager taskRuns = new TaskRunManager(
                 navigationPort,
                 moduleRuntime,

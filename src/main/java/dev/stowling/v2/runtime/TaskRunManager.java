@@ -1743,7 +1743,7 @@ public final class TaskRunManager {
                 registry.inventory(),
                 registry.storageAutomation(),
                 prepared.warehouses,
-                workspace.shulkerPolicy(), registry.pickupScan()
+                workspace.shulkerPolicy(), registry.pickupScan(), registry.crafting()
         );
     }
 

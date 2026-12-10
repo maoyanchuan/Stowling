@@ -3,6 +3,7 @@ package dev.stowling.client.automation;
 import dev.stowling.automation.CoordinateStandRoute;
 import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.model.AreaBounds;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -34,7 +35,7 @@ final class MinecraftShulkerSites {
     private final WorldScanModule scanner;
     private final PlacementConstraints constraints;
     private final Set<BlockPosition> excluded;
-    private final List<PackingStandSearch.Range> ranges = new ArrayList<>();
+    private final List<AreaBounds> areas;
 
     MinecraftShulkerSites(Minecraft minecraft, PlacementConstraints constraints, Set<BlockPosition> occupied) {
         this.minecraft = minecraft;
@@ -42,20 +43,14 @@ final class MinecraftShulkerSites {
         this.constraints = constraints;
         excluded = exclusions(constraints, occupied);
         BlockPos feet = minecraft.player.blockPosition();
-        // On a chest or slab the support block defines the experimental search layer.
-        int layer = constraints.siteSearchScope() == SiteSearchScope.LAYERED && minecraft.player.onGround()
-                ? minecraft.player.getOnPos().getY() + 1 : feet.getY();
-        var origin = new BlockPosition(feet.getX(), layer, feet.getZ());
-        switch (constraints.siteSearchScope()) {
-            case SPECIFIED_AREA -> ranges.add(new PackingStandSearch.Range(constraints.area(), null));
-            case BASELINE -> ranges.add(new PackingStandSearch.Range(PackingStandSearch.bounds(origin, 5, 1), null));
-            case LAYERED -> ranges.addAll(PackingStandSearch.ranges(origin, null, null));
-        }
-        for (var site : constraints.fallbackPolicy().positions()) {
-            if (ranges.stream().noneMatch(range -> range.area().contains(site))) {
-                ranges.add(new PackingStandSearch.Range(PackingStandSearch.bounds(site, 0, 0), null));
-            }
-        }
+        areas = searchAreas(feet.getX(), minecraft.player.getY(), feet.getZ(), constraints.area());
+    }
+
+    static List<AreaBounds> searchAreas(int x, double feetY, int z, AreaBounds allowedArea) {
+        if (allowedArea != null) return List.of(allowedArea);
+        var center = new BlockPosition(x, (int) Math.round(feetY), z);
+        return List.of(PackingStandSearch.bounds(center, 2, 0),
+                PackingStandSearch.bounds(center, 3, 1), PackingStandSearch.bounds(center, 4, 2));
     }
 
     static Set<BlockPosition> exclusions(PlacementConstraints constraints, Set<BlockPosition> occupied) {
@@ -66,32 +61,36 @@ final class MinecraftShulkerSites {
     }
 
     Selection select(Set<Candidate> rejected) {
+        return selectAreas(areas, area -> scanArea(area, rejected));
+    }
+
+    static Selection selectAreas(List<AreaBounds> areas, Function<AreaBounds, Selection> scan) {
         boolean placeable = false;
         boolean incomplete = false;
-        for (var range : ranges) {
-            var area = range.area();
-            if (((long)area.maxX() - area.minX() + 1) * ((long)area.maxY() - area.minY() + 1)
-                    * ((long)area.maxZ() - area.minZ() + 1) > 4096) {
-                throw new IllegalArgumentException("单片打包区域最多包含 4096 个方块位置");
-            }
-            var scan = scanner.scan(constraints.dimensionId(), area, AIR).join();
-            if (!scan.succeeded()) {
-                incomplete = true;
-                continue;
-            }
-            var hazards = constraints.avoidDroppedItems() ? MinecraftPickupSafety.hazards(minecraft.player,
-                    new AABB(area.minX(), area.minY(), area.minZ(), area.maxX() + 1., area.maxY() + 2.,
-                            area.maxZ() + 1.).inflate(4)) : List.<AABB>of();
-            var selection = selectRange(scan.blocks().stream().map(WorldScanResult.BlockHit::position)::iterator,
-                    site -> (range.exclude() == null || !range.exclude().contains(site)) && valid(site, hazards),
-                    site -> candidates(site, constraints,
+        for (var area : areas) {
+            var selection = scan.apply(area);
+            if (selection.candidate() != null) return selection;
+            placeable |= selection.failure() == PlacementFailure.NO_REACHABLE_STAND;
+            incomplete |= selection.failure() == PlacementFailure.WORLD_UNAVAILABLE;
+        }
+        return incomplete ? new Selection(null, PlacementFailure.WORLD_UNAVAILABLE) : Selection.exhausted(placeable);
+    }
+
+    private Selection scanArea(AreaBounds area, Set<Candidate> rejected) {
+        if (((long)area.maxX() - area.minX() + 1) * ((long)area.maxY() - area.minY() + 1)
+                * ((long)area.maxZ() - area.minZ() + 1) > 4096) {
+            throw new IllegalArgumentException("单片打包区域最多包含 4096 个方块位置");
+        }
+        var scan = scanner.scan(constraints.dimensionId(), area, AIR).join();
+        if (!scan.succeeded()) return new Selection(null, PlacementFailure.WORLD_UNAVAILABLE);
+        var hazards = constraints.avoidDroppedItems() ? MinecraftPickupSafety.hazards(minecraft.player,
+                new AABB(area.minX(), area.minY(), area.minZ(), area.maxX() + 1., area.maxY() + 2.,
+                        area.maxZ() + 1.).inflate(4)) : List.<AABB>of();
+        return selectRange(scan.blocks().stream().map(WorldScanResult.BlockHit::position)::iterator,
+                site -> valid(site, hazards), site -> candidates(site, constraints,
                         () -> minecraft.player.isWithinBlockInteractionRange(pos(site).below(), 0)
                                 || CoordinateStandRoute.placementStances(site).stream().anyMatch(this::ordinaryStand),
                         stand -> standAllowed(site, stand, hazards)), rejected, order());
-            if (selection.candidate() != null) return selection;
-            placeable |= selection.failure() == PlacementFailure.NO_REACHABLE_STAND;
-        }
-        return incomplete ? new Selection(null, PlacementFailure.WORLD_UNAVAILABLE) : Selection.exhausted(placeable);
     }
 
     static Selection selectRange(Iterable<BlockPos> positions, Predicate<BlockPosition> valid,

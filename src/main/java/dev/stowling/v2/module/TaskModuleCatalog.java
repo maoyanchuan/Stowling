@@ -300,6 +300,24 @@ public final class TaskModuleCatalog {
                     )
             ),
             action(
+                    dev.stowling.v2.model.TaskDefinition.AUTO_CRAFT_RESTOCK,
+                    "自动合成补货",
+                    "从指定来源取料，在工作区或指定工位合成缺货物品，按顺序补入目标分类区。",
+                    List.of(
+                            text(dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS, "补货目标分类区列表", true),
+                            text("sources", "原材料来源列表", true),
+                            reference("workAreaRef", "工作区范围", "region-reference", false),
+                            reference("craftingTableRef", "工作台", "coordinate-reference", false),
+                            reference("craftingStandRef", "工作台站位", "coordinate-reference", false),
+                            reference("stonecutterRef", "切石机", "coordinate-reference", false),
+                            reference("stonecutterStandRef", "切石机站位", "coordinate-reference", false),
+                            reference("boxPlacementAreaRef", "放盒空地", "region-reference", false),
+                            integer("maxBoxes", "单次任务盒数上限", false, 1, Integer.MAX_VALUE, "2"),
+                            reference("emptyBoxSourceRef", "打包空盒来源", "area-reference", false),
+                            reference("overflowRef", "超产溢出点", "resource-reference", false)
+                    )
+            ),
+            action(
                     dev.stowling.v2.model.MaterialRequirements.MODULE,
                     "自动收集材料",
                     "从仓库批量取出投影材料并交付到指定容器或区域。",

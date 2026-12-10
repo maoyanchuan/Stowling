@@ -80,6 +80,19 @@ class CraftRestockApiTest {
         return request;
     }
 
+    @Test void servesRestockScriptAndListsItsTaskModule() throws Exception {
+        try (var http = server()) {
+            var script = http.send("/craft-restock-ui.js", "GET", null);
+            assertEquals(200, script.statusCode());
+            assertTrue(script.headers().firstValue("Content-Type").orElse("").contains("javascript"));
+            assertTrue(script.body().contains("StowlingCraftRestockModel"));
+
+            var modules = send(http, "GET", "/v1/task-modules", null, 200).getAsJsonArray("modules");
+            assertTrue(modules.asList().stream().anyMatch(module -> TaskDefinition.AUTO_CRAFT_RESTOCK
+                    .equals(module.getAsJsonObject().get("id").getAsString())));
+        }
+    }
+
     @Test void scopedAccountsUseTheRestockTaskPermission() {
         var module = WebPermissions.Module.resolveTaskModule(TaskDefinition.AUTO_CRAFT_RESTOCK);
         assertEquals("auto_craft_restock", module.id);

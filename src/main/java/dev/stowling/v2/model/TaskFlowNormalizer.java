@@ -34,7 +34,7 @@ public final class TaskFlowNormalizer {
         var tasks = config.tasks().stream().map(task -> new TaskDefinition(task.id(), task.name(),
                 task.priority(), task.repeatWhenIdle(), migrateSavedSteps(task.steps()), task.interruptionMode(),
                 task.interruptionTaskRef(), task.defaultInterruptionFlow(), task.requeueAfterInterruption(),
-                task.folderId(), task.cleanupPolicy(), task.autoEatOptions())).toList();
+                task.folderId(), task.cleanupPolicy(), task.autoEatOptions(), task.lastRestockResult())).toList();
         return new AppConfig(config.schemaVersion(), config.coordinates(), tasks, config.regions(), config.categoryZones(),
                 config.triggers(), config.taskFolders(), config.autoClassifyTasks(), config.coordinateCatalog());
     }
@@ -470,7 +470,8 @@ public final class TaskFlowNormalizer {
                 task.requeueAfterInterruption(),
                 task.folderId(),
                 task.cleanupPolicy(),
-                task.autoEatOptions()
+                task.autoEatOptions(),
+                task.lastRestockResult()
         );
     }
 
@@ -1242,6 +1243,9 @@ public final class TaskFlowNormalizer {
                 && step.parameters().containsKey(ContainerCacheRefresh.TARGET_REFS)
                 && ContainerCacheRefresh.readTargets(step.parameters()).contains(reference)) {
             return true;
+        }
+        if (TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId())) {
+            return CraftRestockConfig.from(step.parameters()).references().anyMatch(reference::equals);
         }
         for (Map.Entry<String, String> entry : step.parameters().entrySet()) {
             if (parameterReferences(entry.getKey(), entry.getValue(), reference)) {

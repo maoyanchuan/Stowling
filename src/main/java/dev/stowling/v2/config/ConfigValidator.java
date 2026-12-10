@@ -1,6 +1,7 @@
 package dev.stowling.v2.config;
 
 import dev.stowling.v2.model.ContainerInteraction;
+import dev.stowling.v2.model.CraftRestockConfig;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.category.CategoryRuleRegistry;
 import dev.stowling.v2.category.CategoryMarkerSource;
@@ -488,6 +489,11 @@ public final class ConfigValidator {
 
     private static void requireStepWarehouses(List<TaskStep> steps, Set<UUID> warehouses) {
         for (TaskStep step : steps) {
+            if (TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId())) {
+                CraftRestockConfig.from(step.parameters()).references()
+                        .filter(ref -> ref.type() == ResourceType.WAREHOUSE)
+                        .forEach(ref -> requireWarehouseReference(ref.encode(), warehouses));
+            }
             requireWarehouseReference(step.parameters().get(CACHE_LOCATION_REF), warehouses);
             requireWarehouseReference(step.parameters().get(TARGET_REF), warehouses);
             requireStepWarehouses(step.steps(), warehouses);
@@ -600,11 +606,13 @@ public final class ConfigValidator {
                                 + trigger.targetTaskId()
                 );
             }
-            if (trigger.schedule() != null
-                    && (!dev.stowling.v2.model.ContainerCacheRefresh.isManualTask(
-                            tasks.get(trigger.targetTaskId()))
-                    || !scheduledTasks.add(trigger.targetTaskId()))) {
-                throw new V2ValidationException("每个刷新缓存任务只能配置一条定时规则");
+            if (trigger.schedule() != null) {
+                if (!TaskTriggerDefinition.supportsSchedule(tasks.get(trigger.targetTaskId()))) {
+                    throw new V2ValidationException("只可为刷新缓存或自动合成补货任务配置定时");
+                }
+                if (!scheduledTasks.add(trigger.targetTaskId())) {
+                    throw new V2ValidationException("每个任务只能配置一条定时规则");
+                }
             }
             if (trigger.coordinateId() != null
                     && !coordinates.containsKey(trigger.coordinateId())) {
@@ -826,6 +834,22 @@ public final class ConfigValidator {
             );
         }
         switch (step.moduleId()) {
+            case TaskDefinition.AUTO_CRAFT_RESTOCK -> {
+                requireParameters(step, CraftRestockConfig.PARAMETERS, Set.of());
+                try {
+                    CraftRestockConfig.from(step.parameters()).references().forEach(ref -> {
+                        if (ref.type() == ResourceType.CATEGORY_ZONE) {
+                            if (!categoryZones.containsKey(ref.uuid())) {
+                                throw new V2ValidationException("分类区不存在: " + ref);
+                            }
+                        } else {
+                            requireSpatialReference(ref.encode(), coordinates, regions);
+                        }
+                    });
+                } catch (IllegalArgumentException exception) {
+                    throw new V2ValidationException(exception.getMessage(), exception);
+                }
+            }
             case "SETTLE_EMPTY_BOXES" -> requireParameters(step, Set.of(), Set.of());
             case "MANAGE_CACHE_INTAKE" -> {
                 requireParameters(step, Set.of("cacheIntakeMode", "cacheThresholdPercent",

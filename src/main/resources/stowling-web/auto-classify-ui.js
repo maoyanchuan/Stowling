@@ -274,7 +274,7 @@
         elements.detectionInterval.value = draft.detectionIntervalSeconds;
         elements.followUpDelay.value = draft.followUpDelaySeconds ?? "30";
         elements.followUpEnabled.checked = draft.followUpEnabled === true;
-        elements.priority.value = draft.collectionPriority;
+        elements.priority.value = "NORMAL";
         if (elements.sourceBoxPreprocessing) {
             elements.sourceBoxPreprocessing.checked = draft.sourceBoxPreprocessingEnabled === true;
         }
@@ -334,7 +334,7 @@
             classificationAreas: Auto.classificationAreasFromSelection(
                 state.draft.classificationAreas,
                 Array.from(elements.targets.selectedOptions, option => option.value)),
-            collectionPriority: elements.priority.value,
+            collectionPriority: "NORMAL",
             collectionEnabled: kind ? kind === "PICKUP" : elements.collectEnabled.checked,
             classificationEnabled: kind ? kind === "CLASSIFICATION"
                 : elements.classifyEnabled.checked,
@@ -390,7 +390,7 @@
             } else if (zoneNames.length > 0) {
                 description = source + " → " + zoneNames.join("、");
             }
-            const priority = window.StowlingTaskModel.priorityLabel(item.collectionPriority);
+            const priority = "普通";
             const priorityText = item.kind === "CLASSIFICATION" ? "后台"
                 : item.kind === "PICKUP" ? priority : priority + " / 后台";
             let row = rows.get(item.id);

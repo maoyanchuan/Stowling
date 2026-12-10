@@ -1491,7 +1491,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.requeueAfterInterruption(),
                 request.folderId(),
                 request.cleanupPolicy() == null ? existing.cleanupPolicy() : request.cleanupPolicy(),
-                existing.autoEatOptions()
+                existing.autoEatOptions(),
+                existing.lastRestockResult()
         );
         var triggers = updateSchedule(current.config(), updatedTask, request.schedule());
         List<TaskDefinition> tasks = current.config().tasks().stream()
@@ -1518,11 +1519,11 @@ public final class V2ControlServiceImpl implements V2ControlService {
         if (request == null) {
             return config.triggers();
         }
-        if (!ContainerCacheRefresh.isManualTask(task)) {
-            throw new V2ValidationException("只可为刷新缓存任务配置定时");
+        if (!TaskTriggerDefinition.supportsSchedule(task)) {
+            throw new V2ValidationException("只可为刷新缓存或自动合成补货任务配置定时");
         }
         List<TaskTriggerDefinition> triggers = new ArrayList<>(config.triggers());
-        TaskTriggerDefinition previous = refreshSchedule(config, task.id());
+        TaskTriggerDefinition previous = scheduleForTask(config, task.id());
         if (previous != null) {
             triggers.remove(previous);
         }
@@ -1531,13 +1532,13 @@ public final class V2ControlServiceImpl implements V2ControlService {
             boolean enabled = previous != null && previous.enabled();
             TaskSchedule schedule = enabled ? request.activate(previous.schedule(), Instant.now())
                     : request;
-            triggers.add(TaskTriggerDefinition.scheduled(id, "刷新缓存 " + id, task.id(),
+            triggers.add(TaskTriggerDefinition.scheduled(id, "定时任务 " + id, task.id(),
                     schedule, enabled));
         }
         return List.copyOf(triggers);
     }
 
-    private static TaskTriggerDefinition refreshSchedule(AppConfig config, UUID taskId) {
+    private static TaskTriggerDefinition scheduleForTask(AppConfig config, UUID taskId) {
         return config.triggers().stream().filter(trigger -> trigger.schedule() != null
                 && trigger.targetTaskId().equals(taskId)).findFirst().orElse(null);
     }
@@ -1549,11 +1550,11 @@ public final class V2ControlServiceImpl implements V2ControlService {
         requireRevision(snapshot, request.revision());
         AppConfig config = snapshot.config();
         TaskDefinition task = requireTask(config, id);
-        if (!ContainerCacheRefresh.isManualTask(task)) {
-            throw new V2NotFoundException("刷新缓存任务不存在");
+        if (!TaskTriggerDefinition.supportsSchedule(task)) {
+            throw new V2NotFoundException("刷新缓存或自动合成补货任务不存在");
         }
 
-        TaskTriggerDefinition trigger = refreshSchedule(config, id);
+        TaskTriggerDefinition trigger = scheduleForTask(config, id);
         if (trigger != null && trigger.enabled() != enabled) {
             TaskSchedule schedule = enabled ? trigger.schedule().activate(null, Instant.now())
                     : trigger.schedule();
@@ -1681,7 +1682,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
         requireRevision(current, request.revision());
         TaskTriggerDefinition existing = requireTaskTrigger(current.config(), id);
         if (existing.schedule() != null) {
-            throw new V2ValidationException("请在刷新缓存任务中修改定时");
+            throw new V2ValidationException("请在目标任务中修改定时");
         }
         TaskTriggerDefinition replacement = new TaskTriggerDefinition(
                 id,
@@ -1985,6 +1986,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
             case ConfigValidator.MOVE_TO_COORDINATE -> "移动到坐标";
             case MaterialRequirements.MODULE -> "自动收集材料";
             case ContainerCacheRefresh.MODULE -> "刷新缓存";
+            case TaskDefinition.AUTO_CRAFT_RESTOCK -> "自动合成补货";
             default -> "任务";
         };
     }
@@ -2164,7 +2166,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 task.requeueAfterInterruption(),
                 folderId,
                 task.cleanupPolicy(),
-                task.autoEatOptions()
+                task.autoEatOptions(),
+                task.lastRestockResult()
         );
     }
 

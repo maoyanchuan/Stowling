@@ -18,8 +18,23 @@ public record TaskDefinition(
         boolean requeueAfterInterruption,
         UUID folderId,
         TaskCleanupPolicy cleanupPolicy,
-        AutoEatOptions autoEatOptions
+        AutoEatOptions autoEatOptions,
+        CraftRestockResult lastRestockResult
 ) {
+    public TaskDefinition(UUID id, String name, TaskPriority priority, boolean repeatWhenIdle,
+            List<TaskStep> steps, TaskInterruptionMode interruptionMode, String interruptionTaskRef,
+            boolean defaultInterruptionFlow, boolean requeueAfterInterruption, UUID folderId,
+            TaskCleanupPolicy cleanupPolicy, AutoEatOptions autoEatOptions) {
+        this(id, name, priority, repeatWhenIdle, steps, interruptionMode, interruptionTaskRef,
+                defaultInterruptionFlow, requeueAfterInterruption, folderId, cleanupPolicy, autoEatOptions, null);
+    }
+
+    public TaskDefinition withRestockResult(CraftRestockResult result) {
+        return new TaskDefinition(id, name, priority, repeatWhenIdle, steps, interruptionMode,
+                interruptionTaskRef, defaultInterruptionFlow, requeueAfterInterruption, folderId,
+                cleanupPolicy, autoEatOptions, result);
+    }
+
     public TaskDefinition(
             UUID id, String name, TaskPriority priority, boolean repeatWhenIdle,
             List<TaskStep> steps, TaskInterruptionMode interruptionMode,
@@ -44,6 +59,16 @@ public record TaskDefinition(
     ) {
         this(id, name, priority, repeatWhenIdle, steps, interruptionMode, interruptionTaskRef,
                 defaultInterruptionFlow, requeueAfterInterruption, folderId, null);
+    }
+
+    public static final String AUTO_CRAFT_RESTOCK = "AUTO_CRAFT_RESTOCK";
+
+    public boolean isCraftRestock() {
+        return isCraftRestock(steps);
+    }
+
+    private static boolean isCraftRestock(List<TaskStep> steps) {
+        return steps.size() == 1 && AUTO_CRAFT_RESTOCK.equals(steps.getFirst().moduleId());
     }
 
     public static final int MAX_STEP_DEPTH = 16;
@@ -71,6 +96,7 @@ public record TaskDefinition(
         if (steps.isEmpty() || steps.size() > 128) {
             throw new IllegalArgumentException("tasks require 1 to 128 steps");
         }
+        if (!isCraftRestock(steps)) lastRestockResult = null;
         StepCounter counter = new StepCounter();
         validateSteps(steps, 1, counter);
         if (defaultInterruptionFlow) {

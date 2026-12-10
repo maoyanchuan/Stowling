@@ -116,6 +116,10 @@ public final class TaskRunWorkspace {
                 && ItemIdentity.MIXED_BOX_CATEGORY.equals(classificationCategory(key));
     }
 
+    public synchronized UUID taskId() { return anomalyTaskId; }
+
+    public synchronized UUID runId() { return anomalyRunId; }
+
     public synchronized void configureAnomalies(
             dev.stowling.v2.runtime.TaskAnomalyLog log,
             UUID taskId,

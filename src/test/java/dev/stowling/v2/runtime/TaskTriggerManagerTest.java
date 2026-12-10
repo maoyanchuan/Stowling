@@ -84,7 +84,7 @@ class TaskTriggerManagerTest {
         assertEquals(0, host.startCount);
         manager.tick();
         assertEquals(1, host.startCount);
-        assertEquals(TaskPriority.URGENT, host.priority);
+        assertEquals(TaskPriority.NORMAL, host.priority);
     }
 
     @Test
@@ -510,18 +510,18 @@ class TaskTriggerManagerTest {
         @Override
         public TaskRunSnapshot start(
                 TaskDefinition task,
-                TaskPriority runPriority,
+                TaskTriggerDefinition trigger,
                 AppConfig config
         ) {
             startCount++;
             taskId = task.id();
-            priority = runPriority;
+            priority = trigger.priority();
             Instant now = Instant.now();
             return new TaskRunSnapshot(
                     UUID.randomUUID(),
                     task.id(),
                     task.name(),
-                    runPriority,
+                    priority,
                     false,
                     TaskRunState.RUNNING,
                     0,

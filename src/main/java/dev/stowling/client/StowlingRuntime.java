@@ -122,7 +122,7 @@ public final class StowlingRuntime implements AutoCloseable {
                         containerScanner,
                         CategoryRuleRegistry.standard()
                 ),
-                StandardTaskModuleFactories.create()
+                StandardTaskModuleFactories.create(configs::recordRestockResult)
         );
         moduleRuntime.setPickupScan(new dev.stowling.client.automation.MinecraftPickupScan(minecraft));
         var protection = new PlayerInventoryProtectionStore(

@@ -1,0 +1,267 @@
+package dev.stowling.client.automation;
+
+import dev.stowling.automation.*;
+import dev.stowling.automation.ShulkerOperationsPort.*;
+import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.model.*;
+import dev.stowling.v2.runtime.modules.*;
+import dev.stowling.v2.runtime.modules.CraftingExecutionRequest.Station;
+import java.util.*;
+import java.util.concurrent.CompletionStage;
+import java.util.function.*;
+import net.minecraft.client.Minecraft;
+
+final class MinecraftRestockWork implements RestockWork {
+    private final Minecraft client;
+    private final TaskExecutionContext context;
+    private final CraftRestockConfig config;
+    private final StorageAutomationSettings settings;
+    private final ClassificationTransfers transfers;
+    private final WarehouseModule warehouse;
+    private final ShulkerOperationsPort boxes;
+    private final BiFunction<ContainerTarget, AreaBounds, PlacementConstraints> placement;
+    private final String dimension;
+    private final List<CategoryZoneDefinition> zones = new ArrayList<>();
+    private final Map<WorkstationType, Station> stations = new EnumMap<>(WorkstationType.class);
+    private final Set<BlockPosition> targetPositions = new HashSet<>();
+
+    MinecraftRestockWork(Minecraft client, TaskExecutionContext context, CraftRestockConfig config,
+            StorageAutomationSettings settings, MinecraftContainerModule containers, ShulkerOperationsPort boxes,
+            BiFunction<ContainerTarget, AreaBounds, PlacementConstraints> placement) {
+        this.client = client;
+        this.context = context;
+        this.config = config;
+        this.settings = settings;
+        this.boxes = boxes;
+        this.placement = placement;
+        this.transfers = new ClassificationTransfers(context, containers);
+        this.warehouse = context.storageAutomation().warehouseManagement(context);
+        dimension = client.level == null ? "" : client.level.dimension().identifier().toString();
+    }
+
+    public List<Target> targets() {
+        var result = new ArrayList<Target>();
+        for (var ref : config.targets()) {
+            var zone = Objects.requireNonNull(context.categoryZones().get(ref.uuid()), "目标分类区不存在");
+            zones.add(zone);
+            var grouped = new LinkedHashMap<String,List<RestockTargets.Candidate>>();
+            for (var c : RestockTargets.shortlist(context, List.of(zone), this::stackLimit)) {
+                grouped.computeIfAbsent(c.item(), ignored -> new ArrayList<>()).add(c);
+                targetPositions.addAll(c.target().entrances());
+            }
+            grouped.forEach((k, group) -> result.add(new Target(zone.id(), k, group.getFirst().limit(), group)));
+            for (var binding : zone.bindings()) {
+                var policy = binding.storagePolicy();
+                if (policy != null && policy.partialBoxDestinationRef() != null)
+                    scan(ResourceReference.parse(policy.partialBoxDestinationRef())).forEach(t -> targetPositions.addAll(t.entrances()));
+            }
+        }
+        return result;
+    }
+
+    public int stackLimit(String key) { return context.foodConsumption().maxStackSize(ItemIdentity.base(key)); }
+
+    private BlockPosition point(ResourceReference ref) {
+        if (ref == null) return null;
+        var p = context.coordinates().get(ref.uuid());
+        if (p == null || !CacheLocations.inCurrentDimension(context, p))
+            throw new IllegalStateException("工位或站位不在当前维度");
+        return new BlockPosition(p.x(), p.y(), p.z());
+    }
+
+    private AreaBounds area(ResourceReference ref) {
+        if (ref == null) return null;
+        var r = Objects.requireNonNull(context.regions().get(ref.uuid()), "工作区不存在");
+        return new AreaBounds(r.firstX(), r.firstY(), r.firstZ(), r.secondX(), r.secondY(), r.secondZ());
+    }
+
+    public Set<WorkstationType> stations() {
+        if (!stations.isEmpty()) return stations.keySet();
+        if (config.workArea() != null) {
+            var types = new WorldScanModule.Targets(Set.of("minecraft:crafting_table","minecraft:stonecutter"), Set.of(), false);
+            var scan = new WorldScanModule(client).scan(dimension, area(config.workArea()), types).join();
+            if (!scan.succeeded()) throw new IllegalStateException(scan.error());
+            for (var hit : scan.blocks()) {
+                var p = hit.position();
+                stations.putIfAbsent(hit.type().equals("minecraft:crafting_table") ? WorkstationType.CRAFTING_TABLE
+                        : WorkstationType.STONECUTTER, new Station(dimension, new BlockPosition(p.getX(), p.getY(), p.getZ())));
+            }
+        } else {
+            if (config.craftingTable() != null) stations.put(WorkstationType.CRAFTING_TABLE,
+                    new Station(dimension, point(config.craftingTable()), point(config.craftingStand())));
+            if (config.stonecutter() != null) stations.put(WorkstationType.STONECUTTER,
+                    new Station(dimension, point(config.stonecutter()), point(config.stonecutterStand())));
+        }
+        return stations.keySet();
+    }
+
+    private List<ContainerTarget> scan(ResourceReference ref) {
+        var scan = CacheLocations.scan(context, ref, TemporaryContainerResolver.TYPES, 1_000_000, true);
+        if (!scan.succeeded()) throw new IllegalStateException(scan.message());
+        return scan.containers();
+    }
+
+    public List<ContainerTarget> sources() {
+        var refs = config.sources().stream().map(s -> new RestockSources.Source(s.ref())).toList();
+        return RestockSources.resolve(context, refs, zones, settings, supplies()).stream()
+                .filter(t -> Collections.disjoint(t.entrances(), targetPositions)).toList();
+    }
+
+    public List<ContainerTarget> supplies() {
+        if (config.emptyBoxSource() != null) return scan(config.emptyBoxSource());
+        var result = new ArrayList<ContainerTarget>();
+        settings.emptyBoxContainers().forEach(p -> result.add(new ContainerTarget(p,"container")));
+        for (var id : settings.emptyBoxCoordinateIds()) {
+            var p = context.coordinates().get(id);
+            if (p != null && CacheLocations.inCurrentDimension(context, p))
+                result.addAll(scan(ResourceReference.of(ResourceType.COORDINATE, id)));
+        }
+        return ContainerTarget.distinct(result);
+    }
+
+    public List<ContainerTarget> robots() {
+        var result = new ArrayList<ContainerTarget>();
+        for (var id : settings.robotWarehouseCoordinateIds()) {
+            var p = context.coordinates().get(id);
+            if (p != null && CacheLocations.inCurrentDimension(context, p))
+                result.addAll(routeDestinations(ResourceReference.of(ResourceType.COORDINATE, id)));
+        }
+        for (var id : settings.robotWarehouseRegionIds())
+            result.addAll(routeDestinations(ResourceReference.of(ResourceType.REGION,id)));
+        return ContainerTarget.distinct(result);
+    }
+    public List<ContainerTarget> overflow() {
+        return config.overflow() == null ? List.of() : routeDestinations(config.overflow());
+    }
+
+    private List<ContainerTarget> routeDestinations(ResourceReference ref) {
+        var read = CacheLocations.scan(context, ref, TemporaryContainerResolver.TYPES, 1_000_000, true);
+        return read.succeeded() ? read.containers() : List.of();
+    }
+
+    public TaskModuleExecutor inspect(List<ContainerTarget> targets, Consumer<Map<BlockPosition,RestockStock>> done) {
+        var read = warehouse.stocktakeBestEffort(targets);
+        return settled(read, result -> {
+            if (!result.unconfirmed().isEmpty()) return result;
+            if (read.cancelled()) return TaskModuleResult.succeeded("已停止盘点");
+            if (result.state() != TaskModuleState.SUCCEEDED
+                    && !read.hasFailures()) return result;
+            var failed = new HashSet<BlockPosition>();
+            read.failures().forEach(f -> failed.add(f.target().physicalPosition()));
+            var fresh = new LinkedHashMap<BlockPosition,RestockStock>();
+            for (var t : targets) if (!failed.contains(t.physicalPosition()))
+                RestockStock.recorded(context.workspace().warehouse(), t).ifPresent(s -> fresh.put(t.physicalPosition(), s));
+            done.accept(fresh);
+            return TaskModuleResult.succeeded("已完成现场盘点");
+        });
+    }
+
+    public CraftingRecipeSnapshot recipes() { return context.crafting().snapshot(); }
+
+    public RestockPacking.Plan plan(RestockTargets.Gap gap, RestockSources.Ledger stock, CraftingRecipeSnapshot book) {
+        context.inventory().observe();
+        var pack = context.inventory().backpackContents().orElseThrow(() -> new IllegalStateException("无法读取背包"));
+        int workspace = Math.min(26, pack.cargoFreeSlots() - 1);
+        if (workspace < 1) throw new IllegalStateException("主背包没有足够的制作和周转空间");
+        return RestockPacking.plan(context.crafting(), book, stations.keySet(), gap.item(), gap.boxes(), stock,
+                RestockPacking.Space.from(pack, workspace), this::stackLimit);
+    }
+
+    public TaskModuleExecutor borrow(ContainerTarget source, String key) { return warehouse.withdrawBox(source, key); }
+    public TaskModuleExecutor giveBack(ContainerTarget source, String key) { return warehouse.returnBox(source, key); }
+
+    public TaskModuleExecutor supply(List<ContainerTarget> sources, int n, Consumer<Map<String,Integer>> done) {
+        var account = context.workspace().inventoryAccount();
+        var before = account.managedItems();
+        var transfer = warehouse.forUse(WarehouseModule.ItemUse.PACKING).withdraw(sources,
+                List.of(new WarehouseModule.Item("minecraft:shulker_box", n, 1)));
+        return settled(transfer, r -> {
+            var keys = new LinkedHashMap<String,Integer>();
+            account.managedItems().forEach((key,count) -> {
+                int gained = count - before.getOrDefault(key,0);
+                if (ItemIdentity.isEmptyBox(key) && gained > 0) keys.put(key,gained);
+            });
+            done.accept(keys);
+            return r;
+        });
+    }
+
+    public TaskModuleExecutor place(String key, Consumer<PlacedBox> done) {
+        var anchor = new ContainerTarget(stations.values().iterator().next().position(), "station");
+        var c = placement.apply(anchor, area(config.boxPlacementArea() != null ? config.boxPlacementArea() : config.workArea()));
+        var reserved = new HashSet<>(c.forbiddenPositions());
+        stations.values().forEach(s -> { reserved.add(s.position()); if (s.standing() != null) reserved.add(s.standing()); });
+        var constraints = new PlacementConstraints(c.dimensionId(), c.anchor(), c.siteSearchScope(), c.area(),
+                c.fallbackPolicy(), c.siteScoreOrder(), c.standBeforePlace(), c.requireSameLevelRecoveryStand(),
+                c.avoidEntities(), c.avoidDroppedItems(), c.reselectOnPreClickInvalid(), c.reservedStandPositions(), reserved);
+        return future(boxes.place(new PlaceRequest(context.workspace().inventoryAccount().ownerId(), PlacementMode.TEMPORARY,
+                List.of(key), constraints)), r -> {
+            r.placed().forEach(done);
+            if (r.unconfirmed() != null) return TaskModuleResult.unconfirmed("放盒位置待核对 " + r.unconfirmed().target().position(), Map.of(key,1));
+            return r.status() == PlaceStatus.PLACED ? TaskModuleResult.succeeded("已放盒")
+                    : TaskModuleResult.failed("工作区放盒失败 " + r.reason());
+        });
+    }
+
+    public TaskModuleExecutor recover(PlacedBox box, Consumer<RecoveredBox> done) {
+        return future(boxes.recover(new RecoverRequest(List.of(box.handle()),true)), r -> {
+            r.recoveredItems().forEach(done);
+            return r.status() == RecoverStatus.ALL_RECOVERED ? TaskModuleResult.succeeded("已回收临时盒")
+                    : TaskModuleResult.failed("临时盒回收未完成 " + box.target().position() + " " + r.status() + " " + r.reason());
+        });
+    }
+
+    public TaskModuleExecutor take(ContainerTarget from, String key, int n, IntConsumer done) {
+        var req = transfers.withdrawal(from, Map.of(key,n));
+        return settled(transfers.visit(req), r -> {
+            transfers.observe(req,r);
+            done.accept(req.transferred().getOrDefault(key,0));
+            return r;
+        });
+    }
+
+    public TaskModuleExecutor deposit(List<ContainerTarget> targets, String key, int n, IntConsumer done) {
+        var transfer = transfers.deposit(targets, Map.of(key,n), (req,r) -> {});
+        return settled(transfer, r -> { done.accept(transfer.confirmed().getOrDefault(key,0)); return r; });
+    }
+
+    public TaskModuleExecutor craft(CraftingRecipeSnapshot book, CraftingPlan plan, Consumer<CraftingExecutionResult> done) {
+        var execution = context.crafting().start(new CraftingExecutionRequest(book, plan, stations, context.workspace().inventoryAccount()));
+        return new TaskModuleExecutor() {
+            boolean stopping;
+            public TaskModuleResult start() { return tick(); }
+            public TaskModuleResult tick() {
+                var r = stopping ? execution.cancel() : execution.poll();
+                if (r.state() == CraftingExecutionResult.State.PENDING) return TaskModuleResult.running(r.reason());
+                done.accept(r);
+                if (r.unconfirmedCrafts() > 0 || !r.residues().isEmpty())
+                    return TaskModuleResult.failed("制作数量或工位残留待核对：" + r.reason());
+                if (r.state() == CraftingExecutionResult.State.SUCCEEDED
+                        || stopping && r.state() == CraftingExecutionResult.State.CANCELLED)
+                    return TaskModuleResult.succeeded(r.reason());
+                return TaskModuleResult.failed(r.reason());
+            }
+            public void cancel() { stopping = true; }
+        };
+    }
+
+    private static <T> TaskModuleExecutor future(CompletionStage<T> stage, Function<T,TaskModuleResult> done) {
+        var future = stage.toCompletableFuture();
+        return new TaskModuleExecutor() {
+            public TaskModuleResult start() { return tick(); }
+            public TaskModuleResult tick() { return future.isDone() ? done.apply(future.join()) : TaskModuleResult.running("等待潜影盒回执"); }
+            public void cancel() {} // Let the in-flight place/recovery publish its final handle.
+        };
+    }
+
+    static TaskModuleExecutor settled(TaskModuleExecutor action, Function<TaskModuleResult,TaskModuleResult> done) {
+        return new TaskModuleExecutor() {
+            private TaskModuleResult receive(TaskModuleResult r) { return ClassificationTransfers.pending(r) ? r : done.apply(r); }
+            public TaskModuleResult start() { return receive(action.start()); }
+            public TaskModuleResult tick() { return receive(action.tick()); }
+            public void requestStop() { action.requestStop(); }
+            public void cancel() { action.cancel(); }
+        };
+    }
+}
+

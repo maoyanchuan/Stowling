@@ -28,6 +28,7 @@
     <script src="/auto-eat-ui.js" defer></script>
     <script src="/material-collection-ui.js" defer></script>
     <script src="/refresh-cache-ui.js" defer></script>
+    <script src="/craft-restock-ui.js" defer></script>
 </head>
 <body data-page="tasks">
     <aside id="app-sidebar" class="console-sidebar" aria-label="控制台导航">
@@ -177,6 +178,240 @@
                              aria-label="已保存的自动收集材料任务"></div>
                         <div id="refresh-cache-list" class="move-task-list"
                              aria-label="已保存的刷新缓存任务"></div>
+                        <div id="craft-restock-list" class="move-task-list"
+                             aria-label="已保存的自动合成补货任务"></div>
+                        <article id="craft-restock-editor"
+                                 class="pickup-task-module craft-restock-task-module" hidden>
+                            <div class="pickup-task-header">
+                                <h3 class="pickup-task-title">
+                                    <svg width="32" height="32" viewBox="0 0 32 32" fill="none"
+                                         stroke="currentColor" stroke-width="1.65"
+                                         stroke-linecap="round" stroke-linejoin="round"
+                                         aria-hidden="true">
+                                        <rect x="4" y="5" width="24" height="9" rx="2.2"
+                                              fill="var(--tile-top)" />
+                                        <rect x="5" y="14" width="22" height="13" rx="2.2"
+                                              fill="var(--tile-left)" />
+                                        <path d="M12 5v9M20 5v9M11 20.5h10M16 17.5v6" />
+                                    </svg>
+                                    新建 · 自动合成补货
+                                </h3>
+                                <button id="toggle-craft-restock-draft" class="pickup-task-expand"
+                                        type="button" aria-expanded="false"
+                                        aria-label="展开自动合成补货设置"
+                                        aria-controls="craft-restock-draft-body">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+                                         stroke="currentColor" stroke-width="1.8"
+                                         stroke-linecap="round" stroke-linejoin="round"
+                                         aria-hidden="true">
+                                        <path d="m6 9 6 6 6-6" />
+                                    </svg>
+                                </button>
+                                <input class="settings-switch" type="checkbox" role="switch"
+                                       disabled aria-label="运行自动合成补货任务"
+                                       title="填写目标、原料来源与工作区并自动保存后可启动任务">
+                            </div>
+                            <div id="craft-restock-draft-body" class="pickup-task-body" hidden>
+                                <form id="craft-restock-form" class="craft-restock-task-form" novalidate>
+                                    <fieldset disabled>
+                                        <div class="move-field">
+                                            <span class="settings-copy">
+                                                <label for="craft-restock-targets">补货目标</label>
+                                                <span id="craft-restock-targets-note"
+                                                      class="settings-description">
+                                                    可多选分类区，按顺序排查缺口并按整盒补货（默认不满 1 盒不补）。
+                                                </span>
+                                            </span>
+                                            <select id="craft-restock-targets" required multiple
+                                                    data-placeholder="选择目标分类区"
+                                                    data-summary-limit="2" data-selection-noun="分类区"
+                                                    data-option-description="沿用分类区的样品认领与储存规则"
+                                                    aria-describedby="craft-restock-targets-note">
+                                            </select>
+                                        </div>
+                                        <p id="craft-restock-target-order" class="move-target-note"
+                                           aria-live="polite" hidden></p>
+
+                                        <div class="craft-restock-sources-block">
+                                            <div class="craft-restock-sources-head">
+                                                <span class="settings-copy">
+                                                    <span>原材料来源</span>
+                                                    <span class="settings-description">
+                                                        支持机器人仓库、指定箱子、已保存仓库、普通区域或分类区，自动排除目标区、样品箱与空盒点。
+                                                    </span>
+                                                </span>
+                                                <button id="add-craft-restock-source"
+                                                        class="ghost compact" type="button">
+                                                    ＋ 添加来源
+                                                </button>
+                                            </div>
+                                            <div id="craft-restock-sources-list"
+                                                 class="craft-restock-sources-list"></div>
+                                        </div>
+
+                                        <label class="move-field" for="craft-restock-work-mode">
+                                            <span class="settings-copy">
+                                                <span>工作区设置方式</span>
+                                                <span class="settings-description">
+                                                    选择整个工作区范围，或分别指定工作台与切石机坐标。
+                                                </span>
+                                            </span>
+                                            <select id="craft-restock-work-mode">
+                                                <option value="AREA"
+                                                        data-description="在选定区域内自动寻找工作台与切石机">
+                                                    按工作区范围
+                                                </option>
+                                                <option value="STATIONS"
+                                                        data-description="手动指定工作台或切石机坐标（可附站位）">
+                                                    单独指定工位
+                                                </option>
+                                            </select>
+                                        </label>
+
+                                        <div id="craft-restock-work-area-field" class="settings-detail">
+                                            <div class="task-settings-inner">
+                                                <label class="move-field" for="craft-restock-work-area">
+                                                    <span>工作区范围</span>
+                                                    <select id="craft-restock-work-area"></select>
+                                                </label>
+                                            </div>
+                                        </div>
+
+                                        <div id="craft-restock-stations-field" class="settings-detail" hidden>
+                                            <div class="task-settings-inner">
+                                                <label class="move-field" for="craft-restock-crafting-table">
+                                                    <span>工作台坐标</span>
+                                                    <select id="craft-restock-crafting-table"></select>
+                                                </label>
+                                                <label class="move-field" for="craft-restock-crafting-stand">
+                                                    <span>工作台站位（可选）</span>
+                                                    <select id="craft-restock-crafting-stand"></select>
+                                                </label>
+                                                <label class="move-field" for="craft-restock-stonecutter">
+                                                    <span>切石机坐标</span>
+                                                    <select id="craft-restock-stonecutter"></select>
+                                                </label>
+                                                <label class="move-field" for="craft-restock-stonecutter-stand">
+                                                    <span>切石机站位（可选）</span>
+                                                    <select id="craft-restock-stonecutter-stand"></select>
+                                                </label>
+                                            </div>
+                                        </div>
+
+                                        <label class="move-field" for="craft-restock-box-area">
+                                            <span class="settings-copy">
+                                                <span>放盒空地（可选）</span>
+                                                <span class="settings-description">
+                                                    留空则在工作区附近自动寻找可放盒位置。
+                                                </span>
+                                            </span>
+                                            <select id="craft-restock-box-area"></select>
+                                        </label>
+
+                                        <label class="move-field" for="craft-restock-max-boxes">
+                                            <span class="settings-copy">
+                                                <span>单次任务上限（盒）</span>
+                                                <span class="settings-description">
+                                                    整次运行最多合成的成品盒数，到达上限即稳步收尾。
+                                                </span>
+                                            </span>
+                                            <input id="craft-restock-max-boxes" type="number"
+                                                   min="1" max="1000" step="1" value="2" required>
+                                        </label>
+
+                                        <label class="move-field" for="craft-restock-empty-box-source">
+                                            <span class="settings-copy">
+                                                <span>打包空盒来源（可选）</span>
+                                                <span class="settings-description">
+                                                    优先复用用空的原料盒；周转不够时才从此位置补领最少空盒。
+                                                </span>
+                                            </span>
+                                            <select id="craft-restock-empty-box-source"></select>
+                                        </label>
+
+                                        <label class="move-field" for="craft-restock-overflow">
+                                            <span class="settings-copy">
+                                                <span>超产与副产物溢出点（可选）</span>
+                                                <span class="settings-description">
+                                                    目标箱放不下时优先送机器人仓库，再满送此处，最后留包汇报。
+                                                </span>
+                                            </span>
+                                            <select id="craft-restock-overflow"></select>
+                                        </label>
+
+                                        <label class="move-field" for="craft-restock-schedule-mode">
+                                            <span class="settings-copy">
+                                                <span>触发方式</span>
+                                                <span class="settings-description">
+                                                    定时到点后正常进队列排队，不打断运行中任务；开跑后排在拾取前且不被拾取打断。
+                                                </span>
+                                            </span>
+                                            <select id="craft-restock-schedule-mode">
+                                                <option value="MANUAL"
+                                                        data-description="开启任务开关时执行一次补货">
+                                                    仅手动
+                                                </option>
+                                                <option value="DAILY"
+                                                        data-description="启用后每天在设定时间入队补货">
+                                                    每天固定时间
+                                                </option>
+                                                <option value="INTERVAL"
+                                                        data-description="启用后按设定的时间间隔入队补货">
+                                                    每隔指定时长
+                                                </option>
+                                            </select>
+                                        </label>
+                                        <div id="craft-restock-daily-field" class="settings-detail" hidden>
+                                            <div class="task-settings-inner">
+                                                <div class="move-field">
+                                                    <span class="settings-copy">
+                                                        <label for="craft-restock-daily-time">
+                                                            每天触发时间
+                                                        </label>
+                                                        <span id="craft-restock-zone"
+                                                              class="settings-description"></span>
+                                                    </span>
+                                                    <input id="craft-restock-daily-time" type="time"
+                                                           aria-describedby="craft-restock-zone" required>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div id="craft-restock-interval-field" class="settings-detail"
+                                             hidden>
+                                            <div class="task-settings-inner">
+                                                <label class="move-field" for="craft-restock-interval">
+                                                    <span>巡检间隔</span>
+                                                    <input id="craft-restock-interval" type="number"
+                                                           min="1" step="1" required>
+                                                </label>
+                                                <label class="move-field"
+                                                       for="craft-restock-interval-unit">
+                                                    <span>时间单位</span>
+                                                    <select id="craft-restock-interval-unit">
+                                                        <option value="1"
+                                                                data-description="按分钟计算巡检间隔">
+                                                            分钟
+                                                        </option>
+                                                        <option value="60"
+                                                                data-description="按小时计算巡检间隔">
+                                                            小时
+                                                        </option>
+                                                    </select>
+                                                </label>
+                                            </div>
+                                        </div>
+
+                                        <p id="craft-restock-message" class="field-message"
+                                           role="status" aria-live="polite" hidden></p>
+                                        <div class="coordinate-task-actions">
+                                            <button id="delete-craft-restock-task" type="button"
+                                                    class="ghost danger-action task-delete-action"
+                                                    hidden>删除任务</button>
+                                        </div>
+                                    </fieldset>
+                                </form>
+                            </div>
+                        </article>
                         <article id="refresh-cache-editor"
                                  class="pickup-task-module refresh-cache-task-module" hidden>
                             <div class="pickup-task-header">
@@ -896,14 +1131,10 @@
                                                 <label class="move-field move-priority"
                                                        for="auto-collect-priority">
                                                     <span>任务优先级</span>
-                                                    <select id="auto-collect-priority">
+                                                    <select id="auto-collect-priority" disabled>
                                                         <option value="NORMAL"
-                                                                data-description="加入普通任务队列">
-                                                            普通
-                                                        </option>
-                                                        <option value="URGENT"
-                                                                data-description="优先于普通任务执行">
-                                                            紧急
+                                                                data-description="固定排在手动任务与定时补货之后，不打断运行中任务">
+                                                            普通（固定档 · 不打断运行中任务）
                                                         </option>
                                                     </select>
                                                 </label>
@@ -1146,6 +1377,11 @@
                                     type="button" disabled>
                                 <strong>＋ 刷新缓存</strong>
                                 <span>前往选区逐一开箱，按需定时更新库存</span>
+                            </button>
+                            <button id="new-craft-restock-task" class="move-task-option is-new"
+                                    type="button" disabled>
+                                <strong>＋ 自动合成补货</strong>
+                                <span>按盒检查缺口，多级分解合成并送回分类区</span>
                             </button>
                         </div>
                     </section>

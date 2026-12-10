@@ -39,6 +39,62 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class V2ControlServiceImplTest {
+    @Test
+    void restockSchedulePersistsThroughCreateEditAndRemoval() {
+        var path = directory.resolve("scheduled-restock.json");
+        var store = new ConfigStore(path);
+        store.loadOrReset();
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var point = createPoint(service, "工作台");
+        var zone = service.createCategoryZone(new CategoryZoneRequest("补货区", List.of(
+                new CategoryBindingRequest(10, 64, 0, 10, 64, 0, 11, 64, 0, 11, 64, 0,
+                        "DIRECT_BLOCK_ID", List.of(), List.of())))).categoryZones().getFirst();
+        var steps = List.of(new TaskStepRequest(null, "AUTO_CRAFT_RESTOCK", Map.of(
+                "targetRefs", "[\"category-zone:" + zone.id() + "\"]",
+                "sources", "[{\"kind\":\"ROBOT_WAREHOUSE\"}]",
+                "craftingTableRef", "coordinate:" + point.id())));
+        var daily = new TaskSchedule(TaskSchedule.Mode.DAILY, "04:00", "Asia/Shanghai", null, null);
+        var saved = service.createTask(new TaskRequest("补货", TaskPriority.NORMAL, false, steps,
+                null, null, false, false, null, null, daily));
+        assertEquals(daily, saved.schedules().get(saved.taskId()));
+        assertFalse(saved.enabledSchedules().contains(saved.taskId()));
+        var rule = new ConfigStore(path).loadOrReset().config().triggers().getFirst();
+        var hourly = new TaskSchedule(TaskSchedule.Mode.INTERVAL, null, null, 60, null);
+        var updated = service.updateTask(saved.taskId(), new TaskUpdateRequest(saved.revision(),
+                "补货", TaskPriority.NORMAL, false, steps, null, null, false, false, null, null, hourly));
+        var rules = new ConfigStore(path).loadOrReset().config().triggers();
+        assertEquals(1, rules.size());
+        assertEquals(rule.id(), rules.getFirst().id());
+        assertEquals(hourly, rules.getFirst().schedule());
+        var manual = new TaskSchedule(TaskSchedule.Mode.MANUAL, null, null, null, null);
+        service.updateTask(saved.taskId(), new TaskUpdateRequest(updated.revision(), "补货",
+                TaskPriority.NORMAL, false, steps, null, null, false, false, null, null, manual));
+        assertTrue(new ConfigStore(path).loadOrReset().config().triggers().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"URGENT", "NORMAL", "BACKGROUND"})
+    void loadsLegacyPickupPriorities(String priority) throws Exception {
+        var path = directory.resolve("legacy-priority.json");
+        var store = new ConfigStore(path);
+        store.loadOrReset();
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var point = "coordinate:" + createPoint(service, "掉落点").id();
+        var pickup = service.createAutoClassifyTask(new AutoClassifyTaskRequest("拾取", false,
+                null, null, new AutoClassifyDetectionRequest(point, 8), point, List.of(),
+                TaskPriority.NORMAL, null, null, null, null, Kind.PICKUP, null));
+        service.startAutoClassifyTask(pickup.item().id(), new RevisionRequest(pickup.revision()));
+        var json = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(path)).getAsJsonObject();
+        json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject().addProperty("collectionPriority", priority);
+        json.getAsJsonArray("triggers").get(0).getAsJsonObject().addProperty("priority", priority);
+        json.getAsJsonArray("tasks").get(0).getAsJsonObject().addProperty("priority", priority);
+        java.nio.file.Files.writeString(path, json.toString());
+        var loaded = new ConfigStore(path).loadOrReset().config();
+        assertEquals(TaskPriority.NORMAL, loaded.autoClassifyTasks().getFirst().collectionPriority());
+        assertEquals(TaskPriority.NORMAL, loaded.triggers().getFirst().priority());
+        assertEquals(TaskPriority.valueOf(priority), loaded.tasks().getFirst().priority());
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void classificationDeletionNamesSavedReferencesUntilCleared(boolean followUpEnabled) {

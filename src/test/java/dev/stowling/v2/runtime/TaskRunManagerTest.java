@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
+import dev.stowling.automation.WorldObservation;
+import dev.stowling.client.automation.WorldScanResult;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.schedule.StopOutcome;
 import dev.stowling.v2.config.ConfigValidator;
@@ -19,13 +21,18 @@ import dev.stowling.v2.model.AutoClassifyTaskFactory;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CoordinatePoint;
+import dev.stowling.v2.model.CraftRestockConfig;
+import dev.stowling.v2.model.CraftRestockResult;
 import dev.stowling.v2.model.EmptyBoxWarehousePolicy;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.StorageMode;
 import dev.stowling.v2.model.StoragePolicy;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskPriority;
+import dev.stowling.v2.model.TaskSchedule;
 import dev.stowling.v2.model.TaskStep;
+import dev.stowling.v2.model.TaskTriggerDefinition;
+import dev.stowling.v2.runtime.modules.PickupScan;
 import dev.stowling.v2.runtime.modules.StorageAutomationPort;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
@@ -42,13 +49,85 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class TaskRunManagerTest {
+    @Test
+    void schedulesRestockOnceAndOrdersAllWaitingWorkBySource() {
+        var clock = new MutableClock();
+        var point = UUID.randomUUID();
+        var nav = new RecordingNavigation(NavigationStatus.NAVIGATING, NavigationStatus.NAVIGATING);
+        var ports = TaskModuleRuntimeRegistry.unavailablePorts(nav);
+        var drop = new WorldScanResult.EntityHit("minecraft:item",
+                UUID.randomUUID(), Vec3.ZERO, BlockPos.ZERO,
+                null, null, new WorldScanResult.Item("minecraft:stone", 1));
+        ports.setPickupScan(new PickupScan() {
+            @Override
+            public WorldScanResult drops(CoordinatePoint target, int radius) {
+                return new WorldScanResult("", List.of(), List.of(drop));
+            }
+        });
+        var manager = new TaskRunManager(nav, ports, () -> new WorldObservation(
+                true, true, "overworld", Optional.empty()), clock);
+        var classify = task("分类", TaskPriority.URGENT, false,
+                new TaskStep(UUID.randomUUID(), AutoClassifyDefinition.CLASSIFICATION_MODULE, Map.of()));
+        var current = new TaskDefinition(UUID.randomUUID(), "工作中", List.of(
+                TaskStep.createTask(UUID.randomUUID(), Map.of("taskRef", "task:" + classify.id())), step(point)));
+        var pickup = task(new TaskStep(UUID.randomUUID(), ConfigValidator.DROPPED_ITEM_PICKUP, Map.of()));
+        var refresh = task(new TaskStep(UUID.randomUUID(), "REFRESH_CONTAINER_CACHE", Map.of()));
+        var restock = task(new TaskStep(UUID.randomUUID(), TaskDefinition.AUTO_CRAFT_RESTOCK, Map.of()));
+        var manualRestock = task("手动补货", TaskPriority.BACKGROUND, false, restock.steps().getFirst());
+        var move = task(step(point));
+        var meal = task("进食", TaskPriority.BACKGROUND, false,
+                new TaskStep(UUID.randomUUID(), ConfigValidator.AUTO_EAT, Map.of()));
+        var minute = new TaskSchedule(TaskSchedule.Mode.INTERVAL, null, null, 1, null)
+                .activate(null, clock.instant());
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point),
+                List.of(current, classify, restock, pickup, refresh, manualRestock, move, meal),
+                List.of(), List.of(), List.of(
+                TaskTriggerDefinition.droppedItems(UUID.randomUUID(), "掉落物", pickup.id(),
+                        TaskPriority.URGENT, 1, 100, point, null),
+                TaskTriggerDefinition.scheduled(UUID.randomUUID(), "刷新", refresh.id(), minute),
+                TaskTriggerDefinition.scheduled(UUID.randomUUID(), "补货", restock.id(), minute)));
+        manager.refreshTriggers(config);
+        var running = manager.startOnce(current, config);
+        manager.tick();
+        clock.advance(Duration.ofMinutes(1));
+        manager.tick();
+        var restockRun = manager.pendingTask(restock.id()).orElseThrow();
+        manager.startOnce(manualRestock, config);
+        manager.start(move, config, TaskPriority.URGENT);
+        clock.advance(Duration.ofMinutes(1));
+        manager.tick();
+        assertEquals(running.runId(), manager.status().orElseThrow().runId());
+        assertEquals(TaskRunState.RUNNING, manager.status().orElseThrow().state());
+        assertEquals(restockRun.runId(), manager.pendingTask(restock.id()).orElseThrow().runId());
+        assertEquals(List.of(manualRestock.id(), move.id(), restock.id(), pickup.id(), classify.id(), refresh.id()),
+                manager.queued().stream().map(TaskRunSnapshot::taskId).toList());
+        manager.start(meal, config, null);
+        assertEquals(TaskRunState.INTERRUPTING, manager.status().orElseThrow().state());
+        assertEquals(meal.id(), manager.queued().getFirst().taskId());
+        manager.tick();
+        assertEquals(meal.id(), manager.status().orElseThrow().taskId());
+        for (var task : List.of(meal, manualRestock, move)) {
+            assertEquals(task.id(), manager.status().orElseThrow().taskId());
+            manager.cancel(manager.status().orElseThrow().runId());
+            manager.tick();
+        }
+        assertEquals(restockRun.runId(), manager.status().orElseThrow().runId());
+        clock.advance(Duration.ofMinutes(1));
+        manager.tick();
+        assertEquals(1, manager.runs().stream().filter(run -> run.taskId().equals(restock.id())).count());
+    }
+
     @Test void syncTracksFoldedAnomaliesScanRetentionAndRealClears() {
         var tracker = new dev.stowling.v2.control.SyncVersionTracker();
         var anomalies = new TaskAnomalyLog(() -> tracker.changed(
@@ -278,6 +357,52 @@ class TaskRunManagerTest {
             assertEquals(local, resolved.getLast().bindings().getLast());
         }
         assertEquals(StorageMode.values().length, resolved.size());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = TaskRunState.class, names = {"SUCCEEDED", "FAILED", "CANCELLED"})
+    void craftRestockFinishesInPlaceWithGlobalCleanupEnabled(TaskRunState expected) {
+        var navigation = new RecordingNavigation();
+        var ports = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
+        var pending = Map.of("minecraft:stone", 2);
+        ports.setStorageAutomation(new StorageAutomationPort() {
+            public boolean cleanupEnabled() { return true; }
+            public boolean hasTemporaryResources(UUID runId) { return true; }
+            public TaskModuleExecutor cleanup(TaskExecutionContext context) {
+                throw new AssertionError("unexpected global cleanup");
+            }
+            public TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
+                    Map<String, Integer> items) { throw new AssertionError("unexpected deposit"); }
+            public TaskModuleExecutor craftRestock(TaskExecutionContext context, CraftRestockConfig config,
+                    Consumer<CraftRestockResult> save) {
+                return new TaskModuleExecutor() {
+                    public TaskModuleResult start() {
+                        context.workspace().recordManagedAcquired("minecraft:stone", 1);
+                        return TaskModuleResult.waiting("补货中");
+                    }
+                    public TaskModuleResult tick() {
+                        return expected == TaskRunState.SUCCEEDED ? TaskModuleResult.succeeded("补货完成")
+                                : TaskModuleResult.unconfirmed("地面盒待核对", pending);
+                    }
+                    public boolean safeToStop() { return false; }
+                    public void cancel() {}
+                };
+            }
+        });
+        var manager = new TaskRunManager(navigation, ports);
+        var restock = task(new TaskStep(UUID.randomUUID(), TaskDefinition.AUTO_CRAFT_RESTOCK, Map.of(
+                "targetRefs", "[\"category-zone:" + UUID.randomUUID() + "\"]",
+                "sources", "[{\"kind\":\"ROBOT_WAREHOUSE\"}]",
+                "workAreaRef", "region:" + UUID.randomUUID())));
+        var run = manager.start(restock, List.of());
+        manager.tick();
+        assertEquals(TaskRunState.WAITING, manager.status().orElseThrow().state());
+        if (expected == TaskRunState.CANCELLED) manager.cancel(run.runId());
+        manager.tick();
+        var finished = manager.runs().getFirst();
+        assertEquals(expected, finished.state());
+        assertEquals(expected == TaskRunState.SUCCEEDED ? Map.of() : pending, finished.storageToVerify());
+        assertTrue(navigation.positions().isEmpty());
     }
 
     @ParameterizedTest
@@ -523,7 +648,7 @@ class TaskRunManagerTest {
     }
 
     @Test
-    void higherPriorityPreemptsAndRestartsInterruptedTaskFromFirstStep() {
+    void urgentManualTaskWaitsForTheCurrentRoundToFinish() {
         UUID coordinateId = UUID.randomUUID();
         TaskDefinition background = task(
                 "Classify",
@@ -561,7 +686,6 @@ class TaskRunManagerTest {
         assertEquals(
                 List.of(
                         new BlockPosition(0, 64, 0),
-                        new BlockPosition(0, 64, 0),
                         new BlockPosition(0, 64, 0)
                 ),
                 navigation.positions()
@@ -575,7 +699,7 @@ class TaskRunManagerTest {
                         .state()
         );
         assertEquals(
-                TaskRunState.PREEMPTED,
+                TaskRunState.SUCCEEDED,
                 manager.runs().stream()
                         .filter(run -> run.runId()
                                 .equals(firstBackground.runId()))
@@ -583,7 +707,7 @@ class TaskRunManagerTest {
                         .orElseThrow()
                         .state()
         );
-        assertTrue(manager.runs().stream().anyMatch(
+        assertFalse(manager.runs().stream().anyMatch(
                 run -> run.taskId().equals(background.id())
                         && !run.runId().equals(firstBackground.runId())
                         && run.state() == TaskRunState.SUCCEEDED

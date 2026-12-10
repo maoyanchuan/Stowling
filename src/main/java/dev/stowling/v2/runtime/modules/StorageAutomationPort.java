@@ -96,6 +96,12 @@ public interface StorageAutomationPort {
         throw new IllegalStateException("当前环境不支持刷新容器缓存");
     }
 
+    default TaskModuleExecutor craftRestock(TaskExecutionContext context,
+            dev.stowling.v2.model.CraftRestockConfig config,
+            java.util.function.Consumer<dev.stowling.v2.model.CraftRestockResult> save) {
+        throw new IllegalStateException("当前环境不支持自动合成补货");
+    }
+
     default TaskModuleExecutor classifyItems(TaskExecutionContext context, TaskStep step) {
         throw new IllegalStateException("当前环境不支持独立分类");
     }

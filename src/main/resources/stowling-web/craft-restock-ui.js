@@ -1,0 +1,1253 @@
+(() => {
+    "use strict";
+
+    const moduleId = "AUTO_CRAFT_RESTOCK";
+    const SOURCE_KINDS = Object.freeze([
+        {kind: "ROBOT_WAREHOUSE", label: "机器人仓库", optionalRef: true},
+        {kind: "CHEST", label: "指定箱子", optionalRef: false},
+        {kind: "WAREHOUSE", label: "已保存仓库", optionalRef: false},
+        {kind: "REGION", label: "普通区域", optionalRef: false},
+        {kind: "CATEGORY_ZONE", label: "分类区", optionalRef: false}
+    ]);
+    const VALID_SOURCE_KINDS = new Set(SOURCE_KINDS.map((item) => item.kind));
+    const runLabels = Object.freeze({
+        QUEUED: "排队中",
+        RUNNING: "运行中",
+        WAITING: "运行中",
+        INTERRUPTING: "正在停止",
+        INTERRUPTION_FAILED: "收尾失败"
+    });
+    const ROUTE_LABELS = Object.freeze([
+        ["target", "目标箱"],
+        ["robotWarehouse", "机器人仓库"],
+        ["overflow", "溢出点"],
+        ["inventory", "留包"]
+    ]);
+
+    /** @param {object} task @returns {boolean} */
+    function isRestockTask(task) {
+        const step = task?.steps?.[0];
+        return task?.steps?.length === 1 && step?.moduleId === moduleId;
+    }
+
+    /** @returns {object} */
+    function defaultDraft() {
+        return {
+            targetRefs: [],
+            sources: [{kind: "ROBOT_WAREHOUSE", ref: ""}],
+            workMode: "AREA",
+            workAreaRef: "",
+            craftingTableRef: "",
+            stonecutterRef: "",
+            craftingStandRef: "",
+            stonecutterStandRef: "",
+            boxPlacementAreaRef: "",
+            maxBoxes: 2,
+            emptyBoxSourceRef: "",
+            overflowRef: ""
+        };
+    }
+
+    /** @param {unknown} raw @returns {string[]} */
+    function parseTargetRefs(raw) {
+        if (raw === undefined || raw === null || raw === "") return [];
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (!Array.isArray(parsed) || parsed.some((v) => typeof v !== "string" || !v.trim())) {
+            throw new Error("补货目标格式无效");
+        }
+        return [...new Set(parsed.map((v) => v.trim()))];
+    }
+
+    /** @param {unknown} raw @returns {Array<{kind: string, ref: string}>} */
+    function parseSources(raw) {
+        if (raw === undefined || raw === null || raw === "") {
+            return [{kind: "ROBOT_WAREHOUSE", ref: ""}];
+        }
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (!Array.isArray(parsed)) {
+            throw new Error("原材料来源格式无效");
+        }
+        return parsed.map((entry) => {
+            const kind = String(entry?.kind || "").trim();
+            const ref = String(entry?.ref || "").trim();
+            if (!VALID_SOURCE_KINDS.has(kind)) {
+                throw new Error("原材料来源类型无效");
+            }
+            return {kind, ref};
+        });
+    }
+
+    /** @param {object} [parameters] @returns {object} */
+    function settings(parameters = {}) {
+        const base = defaultDraft();
+        if (!parameters || typeof parameters !== "object") return base;
+        const workAreaRef = String(parameters.workAreaRef || "").trim();
+        const craftingTableRef = String(parameters.craftingTableRef || "").trim();
+        const stonecutterRef = String(parameters.stonecutterRef || "").trim();
+        const craftingStandRef = String(parameters.craftingStandRef || "").trim();
+        const stonecutterStandRef = String(parameters.stonecutterStandRef || "").trim();
+        const workMode = workAreaRef
+            ? "AREA"
+            : (craftingTableRef || stonecutterRef ? "STATIONS" : "AREA");
+        const parsedMax = parameters.maxBoxes === undefined || parameters.maxBoxes === ""
+            ? 2 : Number(parameters.maxBoxes);
+        return {
+            targetRefs: parseTargetRefs(parameters.targetRefs),
+            sources: parseSources(parameters.sources),
+            workMode,
+            workAreaRef,
+            craftingTableRef,
+            stonecutterRef,
+            craftingStandRef,
+            stonecutterStandRef,
+            boxPlacementAreaRef: String(parameters.boxPlacementAreaRef || "").trim(),
+            maxBoxes: Number.isSafeInteger(parsedMax) && parsedMax >= 1 ? parsedMax : 2,
+            emptyBoxSourceRef: String(parameters.emptyBoxSourceRef || "").trim(),
+            overflowRef: String(parameters.overflowRef || "").trim()
+        };
+    }
+
+    /** @param {object} draft @returns {object} */
+    function parameters(draft) {
+        const targetRefs = Array.isArray(draft?.targetRefs)
+            ? [...new Set(draft.targetRefs.map((v) => String(v || "").trim()).filter(Boolean))]
+            : [];
+        if (!targetRefs.length) {
+            throw new Error("请至少选择一个补货目标分类区");
+        }
+        const rawSources = Array.isArray(draft?.sources) ? draft.sources : [];
+        if (!rawSources.length) {
+            throw new Error("请至少添加一个原材料来源");
+        }
+        const sources = rawSources.map((entry) => {
+            const kind = String(entry?.kind || "").trim();
+            const ref = String(entry?.ref || "").trim();
+            if (!VALID_SOURCE_KINDS.has(kind)) {
+                throw new Error("存在无效的原材料来源类型");
+            }
+            if (kind === "ROBOT_WAREHOUSE") {
+                return ref ? {kind, ref} : {kind};
+            }
+            if (!ref) {
+                const meta = SOURCE_KINDS.find((item) => item.kind === kind);
+                throw new Error(`请选择「${meta?.label || kind}」对应的位置`);
+            }
+            return {kind, ref};
+        });
+        const maxBoxes = Number(draft?.maxBoxes);
+        if (!Number.isSafeInteger(maxBoxes) || maxBoxes < 1 || maxBoxes > 2147483647) {
+            throw new Error("单次任务盒数上限需为正整数");
+        }
+        const workMode = draft?.workMode === "STATIONS" ? "STATIONS" : "AREA";
+        const out = {
+            targetRefs: JSON.stringify(targetRefs),
+            sources: JSON.stringify(sources),
+            maxBoxes: String(maxBoxes)
+        };
+        if (workMode === "AREA") {
+            const areaRef = String(draft?.workAreaRef || "").trim();
+            if (!areaRef) {
+                throw new Error("请选择工作区范围");
+            }
+            out.workAreaRef = areaRef;
+        } else {
+            const craftingTableRef = String(draft?.craftingTableRef || "").trim();
+            const stonecutterRef = String(draft?.stonecutterRef || "").trim();
+            const craftingStandRef = String(draft?.craftingStandRef || "").trim();
+            const stonecutterStandRef = String(draft?.stonecutterStandRef || "").trim();
+            if (!craftingTableRef && !stonecutterRef) {
+                throw new Error("单独指定工位时，工作台与切石机至少选择一个");
+            }
+            if (craftingStandRef && !craftingTableRef) {
+                throw new Error("指定工作台站位前请先选择工作台坐标");
+            }
+            if (stonecutterStandRef && !stonecutterRef) {
+                throw new Error("指定切石机站位前请先选择切石机坐标");
+            }
+            if (craftingTableRef) out.craftingTableRef = craftingTableRef;
+            if (stonecutterRef) out.stonecutterRef = stonecutterRef;
+            if (craftingStandRef) out.craftingStandRef = craftingStandRef;
+            if (stonecutterStandRef) out.stonecutterStandRef = stonecutterStandRef;
+        }
+        const boxPlacementAreaRef = String(draft?.boxPlacementAreaRef || "").trim();
+        if (boxPlacementAreaRef) out.boxPlacementAreaRef = boxPlacementAreaRef;
+        const emptyBoxSourceRef = String(draft?.emptyBoxSourceRef || "").trim();
+        if (emptyBoxSourceRef) out.emptyBoxSourceRef = emptyBoxSourceRef;
+        const overflowRef = String(draft?.overflowRef || "").trim();
+        if (overflowRef) out.overflowRef = overflowRef;
+        return out;
+    }
+
+    /** @param {string[]} saved @param {string[]} selected @returns {string[]} */
+    function selectionOrder(saved, selected) {
+        return [...saved.filter((v) => selected.includes(v)),
+            ...selected.filter((v) => !saved.includes(v))];
+    }
+
+    /** @param {object} draft @returns {object} */
+    function schedulePayload({mode, time, zoneId, intervalMinutes}) {
+        if (mode === "DAILY") {
+            return {mode, time, zoneId};
+        }
+        if (mode === "INTERVAL") {
+            if (!Number.isSafeInteger(intervalMinutes) || intervalMinutes < 1
+                    || intervalMinutes > 2147483647) {
+                throw new Error("请输入有效的正整数时间间隔");
+            }
+            return {mode, intervalMinutes};
+        }
+        return {mode: "MANUAL"};
+    }
+
+    /**
+     * @param {boolean} scheduled
+     * @param {boolean} scheduleEnabled
+     * @param {string|null} runState
+     * @returns {{checked: boolean, stopping: boolean, label: string}}
+     */
+    function taskSwitch(scheduled, scheduleEnabled, runState) {
+        const label = Object.hasOwn(runLabels, runState) ? runLabels[runState] : "";
+        const stopping = runState === "INTERRUPTING" || runState === "INTERRUPTION_FAILED";
+        return {
+            checked: scheduled ? scheduleEnabled : Boolean(label) && !stopping,
+            stopping,
+            label: label || (scheduled && scheduleEnabled ? "已启用" : "已暂停")
+        };
+    }
+
+    /** @param {string} itemId @returns {string} */
+    function shortItemName(itemId) {
+        const text = String(itemId || "").trim();
+        return text.startsWith("minecraft:") ? text.slice("minecraft:".length) : text;
+    }
+
+    /** @param {object|null|undefined} map @param {string} unit @returns {string} */
+    function formatItemCounts(map, unit) {
+        if (!map || typeof map !== "object") return "";
+        const parts = [];
+        for (const [itemId, count] of Object.entries(map)) {
+            const n = Number(count);
+            if (!Number.isFinite(n) || n <= 0) continue;
+            parts.push(`${shortItemName(itemId)} ${n} ${unit}`);
+        }
+        return parts.join("、");
+    }
+
+    /** @param {string} label @param {object|null|undefined} routed @returns {string} */
+    function formatRoutedLine(label, routed) {
+        if (!routed || typeof routed !== "object") return "";
+        const stages = [];
+        for (const [key, stageLabel] of ROUTE_LABELS) {
+            const text = formatItemCounts(routed[key], "件");
+            if (text) stages.push(`${stageLabel}：${text}`);
+        }
+        return stages.length ? `${label}（${stages.join("；")}）` : "";
+    }
+
+    /**
+     * @param {object|null|undefined} task
+     * @param {object|null|undefined} latestRun
+     * @param {Map<string, string>} [zoneNames]
+     * @returns {{headline: string, tone: string, chips: string[], details: string[]} | null}
+     */
+    function formatResultCard(task, latestRun, zoneNames = new Map()) {
+        const cleanMessage = String(latestRun?.message || "")
+            .replace(/^第 [\d.]+ 步（[^）]+）执行失败[:：]\s*/, "")
+            .trim();
+        if (latestRun && (latestRun.state === "RUNNING" || latestRun.state === "WAITING"
+                || latestRun.state === "INTERRUPTING"
+                || latestRun.state === "INTERRUPTION_FAILED")) {
+            const headline = latestRun.state === "INTERRUPTING"
+                ? (cleanMessage || "正在回收盒子并安全停止…")
+                : latestRun.state === "INTERRUPTION_FAILED"
+                    ? (cleanMessage ? `停止失败：${cleanMessage}` : "停止失败，请检查现场")
+                    : (cleanMessage || (latestRun.state === "WAITING" ? "等待确认中…" : "正在补货…"));
+            return {
+                headline,
+                tone: latestRun.state === "INTERRUPTION_FAILED" ? "error" : "active",
+                chips: [],
+                details: []
+            };
+        }
+
+        const saved = task?.lastRestockResult || null;
+        const matchesLatest = Boolean(saved) && (!latestRun || !saved.runId
+            || saved.runId === latestRun.runId);
+        if (matchesLatest) {
+            const failed = latestRun?.state === "FAILED"
+                || /待回收|核对|失败/.test(String(saved.summary || ""));
+            const chips = [];
+            const restockedText = formatItemCounts(saved.restockedBoxes, "盒");
+            if (restockedText) chips.push(`已补：${restockedText}`);
+            if (saved.usedMultiLevelCrafting) chips.push("已触发多级合成");
+            if (Number(saved.reusedSourceBoxes) > 0) {
+                chips.push(`复用原料盒 ${saved.reusedSourceBoxes} 只`);
+            }
+            if (saved.reachedBoxLimit) chips.push("已达单次盒数上限");
+            const details = [];
+            const surplusLine = formatRoutedLine("超产去向", saved.surplus);
+            if (surplusLine) details.push(surplusLine);
+            const byproductLine = formatRoutedLine("副产物去向", saved.byproducts);
+            if (byproductLine) details.push(byproductLine);
+            if (Array.isArray(saved.skippedTargets) && saved.skippedTargets.length) {
+                const items = saved.skippedTargets.slice(0, 4).map((skip) => {
+                    const zoneName = zoneNames.get("category-zone:" + skip.categoryZoneId)
+                        || zoneNames.get(String(skip.categoryZoneId || "")) || "";
+                    const itemLabel = skip.itemId ? shortItemName(skip.itemId) : "目标箱";
+                    const prefix = zoneName ? `${zoneName} · ${itemLabel}` : itemLabel;
+                    return `${prefix}（${skip.reason || "已跳过"}）`;
+                });
+                const extra = saved.skippedTargets.length > 4
+                    ? ` 等共 ${saved.skippedTargets.length} 项` : "";
+                details.push(`跳过：${items.join("；")}${extra}`);
+            }
+            const headline = String(saved.summary || "").trim()
+                || (restockedText ? `补货完成：${restockedText}` : "补货完成");
+            return {
+                headline,
+                tone: failed ? "error" : "idle",
+                chips,
+                details
+            };
+        }
+
+        if (latestRun) {
+            const state = latestRun.state;
+            const prefix = state === "FAILED" ? "补货失败"
+                : state === "CANCELLED" ? "已取消补货"
+                : state === "SKIPPED" ? "已跳过"
+                : state === "PREEMPTED" ? "已中断"
+                : "补货完成";
+            return {
+                headline: cleanMessage ? `${prefix}：${cleanMessage}` : prefix,
+                tone: state === "FAILED" ? "error" : "idle",
+                chips: [],
+                details: []
+            };
+        }
+        return null;
+    }
+
+    globalThis.StowlingCraftRestockModel = Object.freeze({
+        moduleId,
+        SOURCE_KINDS,
+        isRestockTask,
+        defaultDraft,
+        settings,
+        parameters,
+        selectionOrder,
+        schedulePayload,
+        taskSwitch,
+        formatResultCard
+    });
+    if (typeof document === "undefined") return;
+
+    const S = window.Stowling;
+    const Settings = window.StowlingSettings;
+    const Autosave = window.StowlingTaskAutosave;
+    const endpoint = "/v1/tasks";
+    /** @param {string} value @returns {HTMLElement} */
+    const id = (value) => document.getElementById(value);
+    const add = id("new-craft-restock-task");
+    const draftCard = id("craft-restock-editor");
+    const draftToggle = id("toggle-craft-restock-draft");
+    const draftBody = id("craft-restock-draft-body");
+    const form = id("craft-restock-form");
+    const fieldset = form.querySelector("fieldset");
+    const list = id("craft-restock-list");
+    const targetsSelect = id("craft-restock-targets");
+    const targetOrderNote = id("craft-restock-target-order");
+    const sourcesContainer = id("craft-restock-sources-list");
+    const addSourceButton = id("add-craft-restock-source");
+    const workModeSelect = id("craft-restock-work-mode");
+    const workAreaField = id("craft-restock-work-area-field");
+    const workAreaSelect = id("craft-restock-work-area");
+    const stationsField = id("craft-restock-stations-field");
+    const craftingTableSelect = id("craft-restock-crafting-table");
+    const craftingStandSelect = id("craft-restock-crafting-stand");
+    const stonecutterSelect = id("craft-restock-stonecutter");
+    const stonecutterStandSelect = id("craft-restock-stonecutter-stand");
+    const boxPlacementSelect = id("craft-restock-box-area");
+    const maxBoxesInput = id("craft-restock-max-boxes");
+    const emptyBoxSelect = id("craft-restock-empty-box-source");
+    const overflowSelect = id("craft-restock-overflow");
+    const mode = id("craft-restock-schedule-mode");
+    const time = id("craft-restock-daily-time");
+    const interval = id("craft-restock-interval");
+    const unit = id("craft-restock-interval-unit");
+    const remove = id("delete-craft-restock-task");
+    const message = id("craft-restock-message");
+    const selects = window.StowlingTaskSelect?.create(form);
+    const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const savedCards = new Map();
+
+    let formHost = draftBody;
+    let selection = [];
+    let draftSources = [{kind: "ROBOT_WAREHOUSE", ref: ""}];
+    let resourcesData = {coordinates: [], regions: [], warehouses: [], categoryZones: []};
+    let categoryZoneNames = new Map();
+    let nextTimes = new Map();
+    let runStates = new Map();
+    let recentRuns = [];
+    let enabledSchedules = new Set();
+    let pendingSwitch = null;
+    let tasks = [];
+    let schedules = {};
+    let revision = "";
+    let current = null;
+    let ready = false;
+    let loading = false;
+    let busy = false;
+    let saving = false;
+    let switching = false;
+    let editVersion = 0;
+    const autosave = Autosave.create(form, save, () => busy || loading || saving || switching);
+
+    const canView = () => (typeof S.canViewTask === "function"
+        ? S.canViewTask("auto_craft_restock") : true);
+    const canRun = () => (typeof S.canRunTask === "function"
+        ? S.canRunTask("auto_craft_restock") : true);
+    const canEdit = () => (typeof S.canEditTask === "function"
+        ? S.canEditTask("auto_craft_restock") : true);
+    const isAdmin = () => (typeof S.canManageRuntime === "function"
+        ? S.canManageRuntime() : true);
+
+    /** @param {HTMLElement} button @param {HTMLElement} body @param {boolean} expanded */
+    function disclose(button, body, expanded) {
+        button.setAttribute("aria-expanded", String(expanded));
+        button.setAttribute("aria-label", (expanded ? "收起" : "展开") + "自动合成补货设置");
+        body.inert = !expanded;
+        void Settings.reveal(body, expanded);
+    }
+
+    /** @param {object} run @returns {number} */
+    function runTimestamp(run) {
+        const value = Date.parse(String(run?.updatedAt || run?.startedAt || ""));
+        return Number.isNaN(value) ? 0 : value;
+    }
+
+    /** @param {string} taskId @returns {object | null} */
+    function latestRunFor(taskId) {
+        let best = null;
+        let bestTime = -1;
+        for (const run of recentRuns) {
+            if (!run || run.taskId !== taskId || run.state === "QUEUED") continue;
+            const value = runTimestamp(run);
+            if (!best || value >= bestTime) {
+                best = run;
+                bestTime = value;
+            }
+        }
+        return best;
+    }
+
+    /** @param {string} kind @returns {Array<{value: string, label: string}>} */
+    function sourceOptionsFor(kind) {
+        const coords = (resourcesData.coordinates || []).map((c) => ({
+            value: "coordinate:" + c.id,
+            label: `点位 · ${c.name}`
+        }));
+        const regions = (resourcesData.regions || []).map((r) => ({
+            value: "region:" + r.id,
+            label: `区域 · ${r.name}`
+        }));
+        const warehouses = (resourcesData.warehouses || []).map((w) => ({
+            value: "warehouse:" + w.id,
+            label: `仓库 · ${w.name}`
+        }));
+        const zones = (resourcesData.categoryZones || []).map((z) => ({
+            value: "category-zone:" + z.id,
+            label: `分类区 · ${z.name}`
+        }));
+        switch (kind) {
+            case "CHEST":
+                return coords;
+            case "WAREHOUSE":
+                return warehouses;
+            case "REGION":
+                return regions;
+            case "CATEGORY_ZONE":
+                return zones;
+            case "ROBOT_WAREHOUSE":
+            default:
+                return [
+                    {value: "", label: "默认使用全局机器人仓库"},
+                    ...warehouses,
+                    ...regions,
+                    ...coords
+                ];
+        }
+    }
+
+    /** @param {HTMLSelectElement} select @param {Array<{value: string, label: string}>} options
+     * @param {string} selected @param {string} [placeholder] */
+    function fillSelect(select, options, selected, placeholder = "") {
+        select.replaceChildren();
+        if (placeholder) {
+            select.append(new Option(placeholder, ""));
+        }
+        const known = new Set();
+        for (const item of options) {
+            known.add(item.value);
+            select.append(new Option(item.label, item.value));
+        }
+        if (selected && !known.has(selected)) {
+            select.append(new Option("已失效引用：" + selected, selected));
+        }
+        select.value = selected;
+    }
+
+    /** @returns {void} */
+    function renderTargetOptions() {
+        targetsSelect.replaceChildren();
+        for (const zone of resourcesData.categoryZones || []) {
+            targetsSelect.append(new Option(`分类区 · ${zone.name}`, "category-zone:" + zone.id));
+        }
+        for (const value of selection) {
+            if (!categoryZoneNames.has(value)) {
+                targetsSelect.append(new Option("已失效分类区：" + value, value));
+            }
+        }
+        for (const option of targetsSelect.options) {
+            option.selected = selection.includes(option.value);
+            option.dataset.selectionOrder = String(selection.indexOf(option.value));
+        }
+        window.StowlingResourcePicker?.group(targetsSelect, undefined, "category-zones", false);
+    }
+
+    /** @returns {void} */
+    function renderLocationSelects(draft) {
+        const coords = (resourcesData.coordinates || []).map((c) => ({
+            value: "coordinate:" + c.id,
+            label: `${c.name} · ${c.x}, ${c.y}, ${c.z}`
+        }));
+        const regions = (resourcesData.regions || []).map((r) => ({
+            value: "region:" + r.id,
+            label: `区域 · ${r.name}`
+        }));
+        const warehouses = (resourcesData.warehouses || []).map((w) => ({
+            value: "warehouse:" + w.id,
+            label: `仓库 · ${w.name}`
+        }));
+        const coordsAndRegions = [
+            ...coords.map((c) => ({value: c.value, label: "点位 · " + c.label})),
+            ...regions
+        ];
+        const overflowOptions = [...coordsAndRegions, ...warehouses];
+
+        fillSelect(workAreaSelect, regions, draft.workAreaRef, "请选择工作区区域");
+        fillSelect(craftingTableSelect, coords, draft.craftingTableRef, "不指定工作台");
+        fillSelect(craftingStandSelect, coords, draft.craftingStandRef, "自动找站位");
+        fillSelect(stonecutterSelect, coords, draft.stonecutterRef, "不指定切石机");
+        fillSelect(stonecutterStandSelect, coords, draft.stonecutterStandRef, "自动找站位");
+        fillSelect(boxPlacementSelect, regions, draft.boxPlacementAreaRef, "自动在工作区附近放盒");
+        fillSelect(emptyBoxSelect, coordsAndRegions, draft.emptyBoxSourceRef, "沿用全局空盒仓库");
+        fillSelect(overflowSelect, overflowOptions, draft.overflowRef, "不指定额外溢出点");
+    }
+
+    /** @returns {void} */
+    function markDirty() {
+        if (!current) return;
+        editVersion += 1;
+        current.dirty = true;
+        showMessage("未保存修改");
+        controls();
+        autosave.schedule();
+    }
+
+    /** @returns {void} */
+    function renderSourcesEditor() {
+        sourcesContainer.replaceChildren();
+        const disabled = fieldset.disabled;
+        draftSources.forEach((source, index) => {
+            const row = S.element("div", "craft-restock-source-row");
+            const kindSelect = S.element("select", "craft-restock-source-kind");
+            kindSelect.setAttribute("aria-label", `第 ${index + 1} 个原料来源类型`);
+            for (const item of SOURCE_KINDS) {
+                kindSelect.append(new Option(item.label, item.kind));
+            }
+            kindSelect.value = source.kind;
+            kindSelect.disabled = disabled;
+
+            const refSelect = S.element("select", "craft-restock-source-ref");
+            refSelect.setAttribute("aria-label", `第 ${index + 1} 个原料来源位置`);
+            const options = sourceOptionsFor(source.kind);
+            const placeholder = source.kind === "ROBOT_WAREHOUSE" ? "" : "请选择位置";
+            fillSelect(refSelect, options, source.ref, placeholder);
+            refSelect.disabled = disabled;
+
+            const removeBtn = S.element("button", "ghost compact craft-restock-source-remove", "移除");
+            removeBtn.type = "button";
+            removeBtn.disabled = disabled || draftSources.length <= 1;
+            removeBtn.addEventListener("click", () => {
+                if (draftSources.length <= 1) return;
+                draftSources.splice(index, 1);
+                renderSourcesEditor();
+                markDirty();
+            });
+
+            kindSelect.addEventListener("change", () => {
+                draftSources[index] = {kind: kindSelect.value, ref: ""};
+                renderSourcesEditor();
+                markDirty();
+            });
+            refSelect.addEventListener("change", () => {
+                draftSources[index] = {...draftSources[index], ref: refSelect.value};
+                markDirty();
+            });
+
+            row.append(kindSelect, refSelect, removeBtn);
+            sourcesContainer.append(row);
+        });
+    }
+
+    /** @returns {object} */
+    function readDraftFromForm() {
+        return {
+            targetRefs: [...selection],
+            sources: draftSources.map((s) => ({kind: s.kind, ref: s.ref})),
+            workMode: workModeSelect.value === "STATIONS" ? "STATIONS" : "AREA",
+            workAreaRef: workAreaSelect.value,
+            craftingTableRef: craftingTableSelect.value,
+            stonecutterRef: stonecutterSelect.value,
+            craftingStandRef: craftingStandSelect.value,
+            stonecutterStandRef: stonecutterStandSelect.value,
+            boxPlacementAreaRef: boxPlacementSelect.value,
+            maxBoxes: Number(maxBoxesInput.value),
+            emptyBoxSourceRef: emptyBoxSelect.value,
+            overflowRef: overflowSelect.value
+        };
+    }
+
+    /** @param {object} cardRow @param {object} task */
+    function renderResultBlock(cardRow, task) {
+        const cardData = formatResultCard(task, latestRunFor(task.id), categoryZoneNames);
+        if (!cardData) {
+            cardRow.result.hidden = true;
+            cardRow.result.replaceChildren();
+            return;
+        }
+        cardRow.result.hidden = false;
+        cardRow.result.dataset.tone = cardData.tone;
+        cardRow.result.replaceChildren();
+        cardRow.result.append(S.element("span", "craft-restock-result-summary", cardData.headline));
+        if (cardData.chips.length) {
+            const chipsRow = S.element("span", "craft-restock-result-chips");
+            for (const chip of cardData.chips) {
+                chipsRow.append(S.element("span", "craft-restock-result-chip", chip));
+            }
+            cardRow.result.append(chipsRow);
+        }
+        for (const detail of cardData.details) {
+            cardRow.result.append(S.element("span", "craft-restock-result-detail", detail));
+        }
+    }
+
+    /** @returns {void} */
+    function controls() {
+        for (const option of targetsSelect.options) {
+            option.dataset.selectionOrder = String(selection.indexOf(option.value));
+        }
+        const names = selection.map((v) => categoryZoneNames.get(v) || "已失效分类区：" + v);
+        targetOrderNote.textContent = names.length > 1
+            ? "补货顺序：" + names.join(" → ") : "";
+        targetOrderNote.hidden = names.length < 2;
+
+        const isArea = workModeSelect.value !== "STATIONS";
+        void Settings.reveal(workAreaField, isArea);
+        void Settings.reveal(stationsField, !isArea);
+        workAreaSelect.disabled = !isArea;
+        craftingTableSelect.disabled = isArea;
+        stonecutterSelect.disabled = isArea;
+        craftingStandSelect.disabled = isArea || !craftingTableSelect.value;
+        stonecutterStandSelect.disabled = isArea || !stonecutterSelect.value;
+
+        void Settings.reveal(id("craft-restock-daily-field"), mode.value === "DAILY");
+        void Settings.reveal(id("craft-restock-interval-field"), mode.value === "INTERVAL");
+        time.disabled = mode.value !== "DAILY";
+        unit.disabled = interval.disabled = mode.value !== "INTERVAL";
+
+        const disabled = !ready || busy || !S.isConnected();
+        const editAllowed = canEdit();
+        const runAllowed = canRun();
+        const admin = isAdmin();
+        const selectedTaskId = current?.task?.id;
+        const selectedRunning = Boolean(selectedTaskId)
+            && (enabledSchedules.has(selectedTaskId) || runStates.has(selectedTaskId));
+        const editingRunning = !admin && selectedRunning;
+
+        add.hidden = !editAllowed;
+        add.disabled = disabled || !editAllowed;
+        fieldset.disabled = disabled || !editAllowed || editingRunning;
+        addSourceButton.disabled = fieldset.disabled;
+        for (const el of sourcesContainer.querySelectorAll("select, button")) {
+            if (el.classList.contains("craft-restock-source-remove")) {
+                el.disabled = fieldset.disabled || draftSources.length <= 1;
+            } else {
+                el.disabled = fieldset.disabled;
+            }
+        }
+        remove.hidden = !selectedTaskId || !editAllowed;
+        remove.disabled = disabled || !editAllowed || editingRunning;
+        selects?.refresh(true);
+
+        const isDraft = current?.task === null;
+        draftCard.hidden = !isDraft;
+        draftToggle.disabled = disabled;
+        disclose(draftToggle, draftBody, isDraft && current.expanded);
+
+        for (const [taskId, row] of savedCards) {
+            const selected = current?.task?.id === taskId;
+            const dirty = selected && current.dirty;
+            const scheduled = Boolean(schedules[taskId]);
+            const state = taskSwitch(scheduled, enabledSchedules.has(taskId), runStates.get(taskId));
+            const savedTask = tasks.find((task) => task.id === taskId);
+            const pending = pendingSwitch?.id === taskId;
+            const stopBlocked = state.checked && !admin;
+            row.button.disabled = disabled;
+            row.toggle.checked = pending ? pendingSwitch.enabled : state.checked;
+            row.toggle.disabled = disabled || pending || dirty
+                || (state.stopping && !state.checked)
+                || (!state.checked && !runAllowed) || stopBlocked;
+            row.toggle.setAttribute("aria-busy", String(pending));
+            row.toggle.title = stopBlocked ? "仅管理员可停止正在运行的任务"
+                : !state.checked && !runAllowed ? "当前账号仅有查看权限"
+                : dirty ? "修改保存后可切换任务"
+                : state.checked ? "停止任务" : "启动任务";
+            row.status.textContent = dirty ? "未保存修改" : state.label;
+            if (savedTask) renderResultBlock(row, savedTask);
+            disclose(row.button, row.body, selected && current.expanded);
+        }
+    }
+
+    /** @returns {void} */
+    function syncCount() {
+        document.dispatchEvent(new CustomEvent("stowling:craft-restock-task-count", {
+            detail: {count: tasks.filter(isRestockTask).length, draftActive: current?.task === null}
+        }));
+    }
+
+    /** @param {number} minutes @returns {string} */
+    function intervalLabel(minutes) {
+        return minutes % 60 === 0 ? "每隔 " + minutes / 60 + " 小时"
+            : "每隔 " + minutes + " 分钟";
+    }
+
+    /** @returns {void} */
+    function renderNextTimes() {
+        for (const [taskId, {nextLabel: label}] of savedCards) {
+            const schedule = schedules[taskId];
+            const next = nextTimes.get(taskId);
+            const zone = schedule?.zoneId || browserZone;
+            label.textContent = schedule?.mode === "DAILY" ? "每天 " + schedule.time
+                : schedule ? intervalLabel(schedule.intervalMinutes) : "仅手动";
+            label.title = schedule?.zoneId || "";
+            if (schedule && enabledSchedules.has(taskId) && next) {
+                const formatted = new Intl.DateTimeFormat("zh-CN", {timeZone: zone,
+                    month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"})
+                    .format(new Date(next));
+                label.textContent = "下次触发 " + formatted;
+                label.title = zone;
+            }
+        }
+    }
+
+    /** @param {string} path @returns {SVGElement} */
+    function chevronIcon(path) {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        for (const [k, v] of Object.entries({width: "18", height: "18", viewBox: "0 0 24 24",
+            fill: "none", stroke: "currentColor", "stroke-width": "1.8",
+            "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"})) {
+            svg.setAttribute(k, v);
+        }
+        const shape = document.createElementNS(ns, "path");
+        shape.setAttribute("d", path);
+        svg.append(shape);
+        return svg;
+    }
+
+    /** @returns {SVGElement} */
+    function restockTaskIcon() {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        for (const [k, v] of Object.entries({width: "32", height: "32", viewBox: "0 0 32 32",
+            fill: "none", stroke: "currentColor", "stroke-width": "1.65",
+            "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"})) {
+            svg.setAttribute(k, v);
+        }
+        const top = document.createElementNS(ns, "rect");
+        for (const [k, v] of Object.entries({x: "4", y: "5", width: "24", height: "9",
+            rx: "2.2", fill: "var(--tile-top)"})) top.setAttribute(k, v);
+        const body = document.createElementNS(ns, "rect");
+        for (const [k, v] of Object.entries({x: "5", y: "14", width: "22", height: "13",
+            rx: "2.2", fill: "var(--tile-left)"})) body.setAttribute(k, v);
+        const grid = document.createElementNS(ns, "path");
+        grid.setAttribute("d", "M12 5v9M20 5v9M11 20.5h10M16 17.5v6");
+        svg.append(top, body, grid);
+        return svg;
+    }
+
+    /** @returns {void} */
+    function renderRows() {
+        const restockTasks = tasks.filter(isRestockTask);
+        const keep = new Set(restockTasks.map((task) => task.id));
+        for (const [taskId, row] of [...savedCards.entries()]) {
+            if (keep.has(taskId)) continue;
+            if (formHost === row.body) {
+                draftBody.append(form);
+                formHost = draftBody;
+            }
+            savedCards.delete(taskId);
+        }
+        const ordered = [];
+        let targetHost = draftBody;
+        for (const task of restockTasks) {
+            let row = savedCards.get(task.id);
+            if (!row) {
+                const card = S.element("article", "pickup-task-module craft-restock-task-module");
+                card.dataset.taskId = task.id;
+                const header = S.element("div", "pickup-task-header");
+                const title = S.element("h3", "pickup-task-title");
+                const titleText = S.element("span", "", task.name);
+                title.append(restockTaskIcon(), titleText);
+                const edit = S.element("button", "pickup-task-expand");
+                edit.type = "button";
+                edit.append(chevronIcon("m6 9 6 6 6-6"));
+                const body = S.element("div", "pickup-task-body");
+                body.id = "craft-restock-body-" + task.id;
+                void Settings.reveal(body, current?.task?.id === task.id && current.expanded);
+                edit.setAttribute("aria-controls", body.id);
+                const nextLabel = S.element("p", "refresh-task-timing field-message");
+                const result = S.element("div", "move-task-result craft-restock-result");
+                result.setAttribute("role", "status");
+                result.setAttribute("aria-live", "polite");
+                result.hidden = true;
+                const status = S.element("span", "visually-hidden");
+                status.id = "craft-restock-status-" + task.id;
+                status.setAttribute("role", "status");
+                status.setAttribute("aria-live", "polite");
+                edit.addEventListener("click", () => {
+                    open(tasks.find((item) => item.id === task.id));
+                });
+                const toggle = Settings.switchControl(document.createElement("input"),
+                    "运行任务：" + task.name);
+                toggle.setAttribute("aria-describedby", status.id);
+                toggle.addEventListener("change", () => void setRunning(task.id, toggle.checked));
+                header.append(title, edit, toggle);
+                body.append(nextLabel);
+                card.append(header, result, body, status);
+                row = {card, titleText, button: edit, body, toggle, status, nextLabel, result};
+                savedCards.set(task.id, row);
+            } else {
+                row.titleText.textContent = task.name;
+                row.toggle.setAttribute("aria-label", "运行任务：" + task.name);
+            }
+            if (current?.task?.id === task.id) {
+                targetHost = row.body;
+            }
+            ordered.push(row.card);
+        }
+        if (formHost !== targetHost) {
+            targetHost.append(form);
+            formHost = targetHost;
+        }
+        const sameOrder = list.children.length === ordered.length
+            && ordered.every((card, index) => list.children[index] === card);
+        if (!sameOrder) {
+            list.replaceChildren(...ordered);
+        }
+        controls();
+        renderNextTimes();
+        syncCount();
+    }
+
+    /** @param {object|null} task @returns {void} */
+    function fillForm(task) {
+        const draft = task ? settings(task.steps?.[0]?.parameters) : defaultDraft();
+        const schedule = task && schedules[task.id];
+        current.zone = schedule?.zoneId || browserZone;
+        selection = [...draft.targetRefs];
+        draftSources = draft.sources.length
+            ? draft.sources.map((s) => ({kind: s.kind, ref: s.ref}))
+            : [{kind: "ROBOT_WAREHOUSE", ref: ""}];
+        renderTargetOptions();
+        renderLocationSelects(draft);
+        workModeSelect.value = draft.workMode;
+        maxBoxesInput.value = String(draft.maxBoxes);
+        renderSourcesEditor();
+
+        mode.value = schedule?.mode || "MANUAL";
+        time.value = schedule?.time || "04:00";
+        const minutes = schedule?.intervalMinutes || 30;
+        unit.value = minutes % 60 === 0 ? "60" : "1";
+        interval.value = String(minutes / Number(unit.value));
+        id("craft-restock-zone").textContent = current.zone;
+        remove.hidden = !task;
+        showMessage(task ? "" : "填写目标、原料来源与工作区后自动保存");
+    }
+
+    /** @returns {void} */
+    function notifyCardOpen() {
+        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
+            detail: {source: "craft-restock"}
+        }));
+    }
+
+    /** @param {object|null} [task] @returns {void} */
+    function open(task = null) {
+        const row = task ? savedCards.get(task.id) : {button: draftToggle, body: draftBody};
+        if (busy || saving || switching || !ready || !S.isConnected() || !row) return;
+        if (current && current.task?.id === task?.id) {
+            current.expanded = !current.expanded;
+        } else {
+            if (current?.dirty && !window.confirm("当前修改尚未保存。仍要切换任务吗？")) return;
+            autosave.cancel();
+            current = {
+                task,
+                revision,
+                expanded: true,
+                dirty: false,
+                zone: browserZone,
+                schedule: task ? schedules[task.id] : undefined
+            };
+            row.body.append(form);
+            formHost = row.body;
+            fillForm(task);
+        }
+        if (current.expanded) notifyCardOpen();
+        controls();
+        syncCount();
+        row.button.focus();
+    }
+
+    /** @returns {void} */
+    function close() {
+        autosave.cancel();
+        current = null;
+        draftBody.append(form);
+        formHost = draftBody;
+        controls();
+        syncCount();
+    }
+
+    /** @param {object} response @param {boolean} [refill] @returns {void} */
+    function apply(response, refill = true) {
+        revision = response.revision;
+        tasks = response.tasks || [];
+        schedules = response.schedules || {};
+        enabledSchedules = new Set(response.enabledSchedules || []);
+        if (current) {
+            const taskId = current.task?.id;
+            const saved = taskId && tasks.find((task) => task.id === taskId && isRestockTask(task));
+            if (taskId && !saved) {
+                close();
+            } else if (!current.dirty) {
+                current.revision = revision;
+                if (saved) {
+                    current.task = saved;
+                    current.schedule = schedules[taskId];
+                    if (refill) fillForm(saved);
+                }
+            }
+        }
+        renderRows();
+    }
+
+    /** @returns {Promise<void>} */
+    async function loadResources() {
+        const [response, resources] = await Promise.all([
+            S.request(endpoint),
+            window.StowlingResourcePicker.load()
+        ]);
+        resourcesData = {
+            coordinates: resources.coordinates || [],
+            regions: resources.regions || [],
+            warehouses: resources.warehouses || [],
+            categoryZones: resources.categoryZones || []
+        };
+        categoryZoneNames = new Map();
+        for (const zone of resourcesData.categoryZones) {
+            categoryZoneNames.set("category-zone:" + zone.id, zone.name);
+            categoryZoneNames.set(zone.id, zone.name);
+        }
+        if (current) {
+            const draft = readDraftFromForm();
+            renderTargetOptions();
+            renderLocationSelects(draft);
+            renderSourcesEditor();
+        }
+        ready = true;
+        apply(response);
+    }
+
+    /** @returns {Promise<void>} */
+    async function load() {
+        if (!canView()) {
+            tasks = [];
+            ready = true;
+            list.hidden = true;
+            draftCard.hidden = true;
+            add.hidden = true;
+            renderRows();
+            controls();
+            return;
+        }
+        list.hidden = false;
+        if (busy || loading || saving || switching || !S.isConnected()) return;
+        loading = true;
+        if (!ready) {
+            busy = true;
+            controls();
+        }
+        try {
+            await loadResources();
+        } catch (error) {
+            S.handleError(error, "读取自动合成补货任务失败");
+        } finally {
+            loading = false;
+            busy = false;
+            controls();
+        }
+    }
+
+    /** @param {object|null} [detail] */
+    function changed(detail = null) {
+        document.dispatchEvent(detail
+            ? new CustomEvent("stowling:craft-restock-tasks-changed", {detail})
+            : new Event("stowling:craft-restock-tasks-changed"));
+        document.dispatchEvent(detail
+            ? new CustomEvent("stowling:tasks-changed", {detail})
+            : new Event("stowling:tasks-changed"));
+    }
+
+    /** @param {string} value @param {boolean} [error] */
+    function showMessage(value, error = false) {
+        message.hidden = !value;
+        message.textContent = value;
+        message.classList.toggle("error", error);
+    }
+
+    /** @returns {Promise<void>} */
+    async function save() {
+        if (!current?.dirty || busy || loading || saving || switching || !S.isConnected()) return;
+        const version = editVersion;
+        const previousRevision = revision;
+        try {
+            const taskId = current.task?.id;
+            const draft = readDraftFromForm();
+            const stepParameters = parameters(draft);
+            if (mode.value === "DAILY" && !time.value) throw new Error("请输入每天触发时间");
+            if (mode.value === "INTERVAL" && interval.validity?.valid === false) {
+                throw new Error("请输入有效的正整数时间间隔");
+            }
+            const payload = {
+                schedule: schedulePayload({
+                    mode: mode.value,
+                    time: time.value,
+                    zoneId: current.zone,
+                    intervalMinutes: Number(interval.value) * Number(unit.value)
+                }),
+                steps: [{
+                    ...(taskId ? {id: current.task.steps[0].id} : {}),
+                    kind: "ACTION",
+                    moduleId,
+                    parameters: stepParameters
+                }]
+            };
+            if (taskId) {
+                payload.revision = current.revision;
+                for (const key of ["name", "priority", "repeatWhenIdle", "interruptionMode",
+                        "interruptionTaskRef", "defaultInterruptionFlow",
+                        "requeueAfterInterruption", "folderId"]) {
+                    payload[key] = current.task[key];
+                }
+            }
+            saving = true;
+            showMessage("正在自动保存…");
+            const response = taskId
+                ? await Autosave.write(`${endpoint}/${taskId}`, "PUT", payload,
+                    () => Autosave.latestRevision(endpoint,
+                        {task: current.task, schedule: current.schedule},
+                        (latest) => ({
+                            task: latest.tasks.find((task) => task.id === taskId),
+                            schedule: latest.schedules[taskId]
+                        })))
+                : await Autosave.write(endpoint, "POST", payload);
+            const savedId = response.taskId || taskId;
+            current.task = response.tasks.find((task) => task.id === savedId);
+            if (editVersion === version) {
+                current.dirty = false;
+            }
+            remove.hidden = false;
+            apply(response, false);
+            changed(taskId ? {
+                source: "craft-restock",
+                action: "update",
+                previousRevision,
+                revision: response.revision
+            } : null);
+            showMessage(current.dirty ? "未保存修改" : "已自动保存");
+        } catch (error) {
+            showMessage(error.message, true);
+        } finally {
+            saving = false;
+            controls();
+            if (current?.dirty) autosave.schedule();
+        }
+    }
+
+    /** @param {string} taskId @param {boolean} enabled */
+    async function setRunning(taskId, enabled) {
+        if (busy || saving || switching || !S.isConnected()) {
+            controls();
+            return;
+        }
+        pendingSwitch = {id: taskId, enabled};
+        switching = true;
+        controls();
+        try {
+            const action = enabled ? "start" : "stop";
+            const path = `/v1/tasks/${encodeURIComponent(taskId)}/${action}`;
+            let previousRevision = revision;
+            const request = () => S.request(path, {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({revision: previousRevision})
+            });
+            const response = await request().catch(async (error) => {
+                if (enabled || error.status !== 409 || error.code !== "revision_conflict") {
+                    throw error;
+                }
+                await loadResources();
+                previousRevision = revision;
+                return savedCards.has(taskId) ? request() : null;
+            });
+            if (!response) return;
+            if (current?.revision === previousRevision) current.revision = response.revision;
+            revision = response.revision;
+            if (response.scheduleEnabled) enabledSchedules.add(taskId);
+            else enabledSchedules.delete(taskId);
+            if (response.runState) runStates.set(taskId, response.runState);
+            else runStates.delete(taskId);
+            if (response.nextAt) nextTimes.set(taskId, response.nextAt);
+            else nextTimes.delete(taskId);
+            renderNextTimes();
+            document.dispatchEvent(new CustomEvent("stowling:task-switch-changed", {
+                detail: {previousRevision, revision}
+            }));
+            S.showToast(enabled
+                ? response.scheduleEnabled ? "已开启定时自动合成补货" : "自动合成补货任务已入队"
+                : response.runState === "INTERRUPTING" ? "正在安全收尾并停止补货" : "自动合成补货已暂停");
+        } catch (error) {
+            S.handleError(error, "切换自动合成补货任务失败");
+        } finally {
+            switching = false;
+            pendingSwitch = null;
+            controls();
+            savedCards.get(taskId)?.toggle.focus({preventScroll: true});
+        }
+    }
+
+    /** @returns {Promise<void>} */
+    async function deleteTask() {
+        const task = current?.task;
+        if (!task || busy || saving || switching
+                || !window.confirm("删除自动合成补货任务「" + task.name + "」？")) return;
+        busy = true;
+        controls();
+        try {
+            const response = await S.request("/v1/tasks/" + task.id, {
+                method: "DELETE",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({revision: current.revision})
+            });
+            close();
+            apply(response);
+            changed();
+            S.showToast("自动合成补货任务已删除");
+        } catch (error) {
+            S.handleError(error, "删除自动合成补货任务失败");
+        } finally {
+            busy = false;
+            controls();
+        }
+    }
+
+    add.addEventListener("click", () => {
+        if (current?.task === null && current.expanded) {
+            draftToggle.focus();
+        } else {
+            open();
+        }
+    });
+    draftToggle.addEventListener("click", () => open());
+    remove.addEventListener("click", () => void deleteTask());
+    addSourceButton.addEventListener("click", () => {
+        draftSources.push({kind: "CHEST", ref: ""});
+        renderSourcesEditor();
+        markDirty();
+    });
+    targetsSelect.addEventListener("input", () => {
+        selection = selectionOrder(selection,
+            Array.from(targetsSelect.selectedOptions, (option) => option.value));
+    });
+    craftingTableSelect.addEventListener("change", () => {
+        if (!craftingTableSelect.value) craftingStandSelect.value = "";
+    });
+    stonecutterSelect.addEventListener("change", () => {
+        if (!stonecutterSelect.value) stonecutterStandSelect.value = "";
+    });
+    form.addEventListener("input", (event) => {
+        if (event.target?.closest?.("#craft-restock-sources-list")) return;
+        markDirty();
+    });
+    form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        void autosave.flush();
+    });
+    id("refresh-move-tasks").addEventListener("click", () => void load());
+    document.addEventListener("stowling:tasks-changed", (event) => {
+        const detail = event?.detail;
+        if (detail?.source === "craft-restock") return;
+        if (detail?.action === "update") {
+            if (revision === detail.previousRevision) revision = detail.revision;
+            if (current?.revision === detail.previousRevision) current.revision = detail.revision;
+            return;
+        }
+        void load();
+    });
+    document.addEventListener("stowling:task-switch-changed", ({detail}) => {
+        if (revision === detail.previousRevision) revision = detail.revision;
+        if (current?.revision === detail.previousRevision) current.revision = detail.revision;
+    });
+    document.addEventListener("stowling:refresh-task-status", (event) => {
+        nextTimes = new Map(event.detail.triggers
+            .filter((trigger) => trigger.type === "SCHEDULED")
+            .map((trigger) => [trigger.targetTaskId, trigger.nextAt]));
+        runStates = new Map(event.detail.pending.map((run) => [run.taskId, run.state]));
+        renderNextTimes();
+        controls();
+    });
+    document.addEventListener("stowling:task-card-open", (event) => {
+        if (event?.detail?.source === "craft-restock" || !current?.expanded) return;
+        current.expanded = false;
+        controls();
+    });
+    let lastTerminalRunKey = "";
+    document.addEventListener("stowling:task-runs-updated", ({detail}) => {
+        recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
+        const terminalKey = tasks.filter(isRestockTask).map((task) => {
+            const run = latestRunFor(task.id);
+            return run && !["RUNNING", "WAITING", "QUEUED", "INTERRUPTING"].includes(run.state)
+                ? `${task.id}:${run.runId}:${run.state}` : "";
+        }).filter(Boolean).join("|");
+        if (terminalKey && terminalKey !== lastTerminalRunKey) {
+            lastTerminalRunKey = terminalKey;
+            void load();
+            return;
+        }
+        controls();
+    });
+    S.onConnected(load);
+})();

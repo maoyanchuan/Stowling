@@ -28,7 +28,9 @@
         autoEatTaskCount: 0,
         materialTaskCount: 0,
         refreshTaskCount: 0,
+        craftRestockTaskCount: 0,
         refreshDraftActive: false,
+        craftRestockDraftActive: false,
         materialDraftActive: false,
         autoDraftActive: false,
         autoEatDraftActive: false,
@@ -324,10 +326,10 @@
         elements.moveDraftToggle.setAttribute("aria-label", state.moveFormOpen
             ? "收起移动到坐标设置" : "展开移动到坐标设置");
         const savedCount = state.moveTasks.length + state.autoTaskCount + state.autoEatTaskCount
-            + state.materialTaskCount + state.refreshTaskCount;
+            + state.materialTaskCount + state.refreshTaskCount + state.craftRestockTaskCount;
         elements.movePlaceholder.hidden = !state.moveResourcesReady || savedCount > 0 || newDraft
             || state.autoDraftActive || state.autoEatDraftActive || state.materialDraftActive
-            || state.refreshDraftActive;
+            || state.refreshDraftActive || state.craftRestockDraftActive;
         elements.moveCount.textContent = String(savedCount);
         for (const [id, row] of moveRows) {
             const selected = state.moveDraft.id === id;
@@ -1659,6 +1661,12 @@
         syncMoveDisclosure();
         syncTaskSelectionPanelVisibility();
     });
+    document.addEventListener("stowling:craft-restock-task-count", (event) => {
+        state.craftRestockTaskCount = event.detail.count;
+        state.craftRestockDraftActive = event.detail.draftActive;
+        syncMoveDisclosure();
+        syncTaskSelectionPanelVisibility();
+    });
     /** @param {Event} event @returns {void} */
     function handleRelatedTasksChanged(event) {
         const detail = event?.detail;
@@ -1676,6 +1684,7 @@
     }
 
     document.addEventListener("stowling:refresh-tasks-changed", handleRelatedTasksChanged);
+    document.addEventListener("stowling:craft-restock-tasks-changed", handleRelatedTasksChanged);
     document.addEventListener("stowling:material-tasks-changed", handleRelatedTasksChanged);
     document.addEventListener("stowling:auto-eat-tasks-changed", handleRelatedTasksChanged);
     document.addEventListener("stowling:auto-tasks-changed", handleRelatedTasksChanged);

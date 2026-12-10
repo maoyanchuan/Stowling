@@ -48,6 +48,8 @@ import java.util.UUID;
 import java.util.function.BiFunction;
 
 public final class TaskRunManager {
+    private enum QueueTier { FOOD, MANUAL, SCHEDULED_RESTOCK, PICKUP, BACKGROUND }
+
     private BiFunction<UUID, CategoryZoneDefinition, CategoryZoneDefinition> markerRefresh;
 
     public synchronized void configureMarkerRefresh(
@@ -145,15 +147,16 @@ public final class TaskRunManager {
                     @Override
                     public TaskRunSnapshot start(
                             TaskDefinition task,
-                            TaskPriority priority,
+                            TaskTriggerDefinition trigger,
                             AppConfig config
                     ) {
-                        return startFromConfig(
-                                task,
-                                config,
-                                priority,
-                                false
-                        );
+                        QueueTier tier = switch (trigger.type()) {
+                            case SCHEDULED -> task.isCraftRestock()
+                                    ? QueueTier.SCHEDULED_RESTOCK : QueueTier.BACKGROUND;
+                            case DROPPED_ITEMS -> QueueTier.PICKUP;
+                            default -> QueueTier.BACKGROUND;
+                        };
+                        return startFromConfig(task, config, trigger.priority(), false, tier);
                     }
 
                     @Override
@@ -233,7 +236,7 @@ public final class TaskRunManager {
                 List.of(),
                 priorityOverride,
                 true,
-                true
+                QueueTier.MANUAL
         );
     }
 
@@ -242,18 +245,19 @@ public final class TaskRunManager {
             AppConfig config,
             TaskPriority priorityOverride
     ) {
-        return startFromConfig(task, config, priorityOverride, true);
+        return startFromConfig(task, config, priorityOverride, true, QueueTier.MANUAL);
     }
 
     public synchronized TaskRunSnapshot startOnce(TaskDefinition task, AppConfig config) {
-        return startFromConfig(task, config, null, false);
+        return startFromConfig(task, config, null, false, QueueTier.MANUAL);
     }
 
     private TaskRunSnapshot startFromConfig(
             TaskDefinition task,
             AppConfig config,
             TaskPriority priorityOverride,
-            boolean allowRepeat
+            boolean allowRepeat,
+            QueueTier tier
     ) {
         Objects.requireNonNull(config, "config");
         return enqueueStart(
@@ -269,7 +273,7 @@ public final class TaskRunManager {
                 config.autoClassifyTasks(),
                 priorityOverride,
                 allowRepeat,
-                true
+                tier
         );
     }
 
@@ -284,7 +288,7 @@ public final class TaskRunManager {
             List<AutoClassifyDefinition> taskSettings,
             TaskPriority priorityOverride,
             boolean allowRepeat,
-            boolean deduplicate
+            QueueTier tier
     ) {
         PreparedRun prepared = prepare(
                 task,
@@ -298,25 +302,27 @@ public final class TaskRunManager {
                 priorityOverride,
                 allowRepeat
         );
-        if (deduplicate) {
-            if (foodPausedRun != null
-                    && foodPausedRun.prepared.task.id().equals(task.id())) {
-                return foodPausedRun.snapshot;
-            }
-            if (active != null && active.prepared.task.id().equals(task.id())) {
-                return active.snapshot;
-            }
-            Optional<QueuedRun> existing = queue.stream()
-                    .filter(run -> run.prepared.task.id().equals(task.id()))
-                    .findFirst();
-            if (existing.isPresent()) {
-                return existing.get().snapshot;
+        if (foodPausedRun != null && foodPausedRun.prepared.task.id().equals(task.id())) {
+            return foodPausedRun.snapshot;
+        }
+        if (active != null && active.prepared.task.id().equals(task.id())) {
+            return active.snapshot;
+        }
+        for (QueuedRun existing : queue) {
+            if (existing.prepared.task.id().equals(task.id())) {
+                if (tier == QueueTier.MANUAL && existing.tier.compareTo(tier) > 0) {
+                    existing.tier = tier;
+                    existing.sequence = nextSequence++;
+                    existing.readyAtTick = ticks;
+                    sync.changed(Domain.RUNTIME);
+                }
+                return existing.snapshot;
             }
         }
-        QueuedRun queued = newQueuedRun(prepared, ticks, "排队等待");
+        QueuedRun queued = newQueuedRun(prepared, tier, ticks, "排队等待");
         queue.add(queued);
         retain(queued.snapshot);
-        if (active == null) {
+        if (active == null && tier == QueueTier.MANUAL) {
             TaskRunSnapshot started = startNextQueued();
             return started != null
                     && started.runId().equals(queued.snapshot.runId())
@@ -661,7 +667,7 @@ public final class TaskRunManager {
                             TaskPriority.BACKGROUND, false, steps, task.interruptionMode(),
                             task.interruptionTaskRef(), false, false, task.folderId(),
                             task.cleanupPolicy());
-                    startFromConfig(recovery, inventoryConfig, TaskPriority.BACKGROUND, false);
+                    startFromConfig(recovery, inventoryConfig, TaskPriority.BACKGROUND, false, QueueTier.BACKGROUND);
                     return;
                 }
             }
@@ -680,7 +686,7 @@ public final class TaskRunManager {
             if (enabled && !isTaskPending(taskId)) {
                 TaskDefinition task = knownTasks.get(taskId);
                 if (task != null) {
-                    startFromConfig(task, inventoryConfig, TaskPriority.BACKGROUND, false);
+                    startFromConfig(task, inventoryConfig, TaskPriority.BACKGROUND, false, QueueTier.BACKGROUND);
                 }
             }
             pendingInventoryClassification.remove(taskId);
@@ -753,12 +759,14 @@ public final class TaskRunManager {
             TaskFlowExecutor currentFlow = flow();
             if (active.foodPauseRunId != null && queue.stream().noneMatch(
                     run -> run.runId.equals(active.foodPauseRunId))) {
-                if (currentFlow.pausedAtSafeNode()) {
-                    pauseRunForFood();
-                    return;
+                active.foodPauseRunId = nextMeal().map(run -> run.runId).orElse(null);
+                if (active.foodPauseRunId == null) {
+                    if (currentFlow.pausedAtSafeNode()) {
+                        pauseRunForFood();
+                        return;
+                    }
+                    currentFlow.resumeFromPause();
                 }
-                active.foodPauseRunId = null;
-                currentFlow.resumeFromPause();
             }
             TaskModuleResult result = currentFlow.tick();
             syncCompletedSteps();
@@ -771,7 +779,8 @@ public final class TaskRunManager {
             }
             if ((AutoEatOptions.isRound(active.prepared.steps) || AutoClassifyDefinition.isPickupRound(active.prepared.steps)
                     || AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
-                || ContainerCacheRefresh.isManualRefresh(active.prepared.steps))
+                    || ContainerCacheRefresh.isManualRefresh(active.prepared.steps)
+                    || active.prepared.task.isCraftRestock())
                     && (result.state() == TaskModuleState.SUCCEEDED || result.state() == TaskModuleState.FAILED)) {
                 active.unconfirmedStorage = result.unconfirmed();
                 finishRun(result.state() == TaskModuleState.SUCCEEDED ? TaskRunState.SUCCEEDED : TaskRunState.FAILED,
@@ -947,7 +956,8 @@ public final class TaskRunManager {
         }
         if (AutoClassifyDefinition.isPickupRound(active.prepared.steps)
                 || AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
-                || ContainerCacheRefresh.isManualRefresh(active.prepared.steps)) {
+                || ContainerCacheRefresh.isManualRefresh(active.prepared.steps)
+                || active.prepared.task.isCraftRestock()) {
             String message = active.terminalMessage;
             if (!active.stopWarning.isBlank()) message += "；" + active.stopWarning;
             finishRun(active.terminalState, message);
@@ -1216,6 +1226,7 @@ public final class TaskRunManager {
                 Instant.now(),
                 AutoClassifyDefinition.isPickupRound(completed.steps) || AutoClassifyDefinition.isClassificationRound(completed.steps)
                         || MaterialRequirements.isCollectionTask(completed.steps)
+                        || completed.task.isCraftRestock()
                         ? active.unconfirmedStorage : Map.of()
         );
         replaceRetained(finished);
@@ -1238,9 +1249,10 @@ public final class TaskRunManager {
                 && !hadManagedItems) {
             enqueuePrepared(
                     completed,
+                    QueueTier.BACKGROUND,
                     BACKGROUND_REPEAT_DELAY_TICKS,
                     "等待后台任务冷却",
-                    true
+                    null
             );
         }
         if (state == TaskRunState.PREEMPTED
@@ -1248,10 +1260,10 @@ public final class TaskRunManager {
                 && completed.task.requeueAfterInterruption()) {
             enqueuePrepared(
                     completed,
+                    finishedRun.tier,
                     0,
                     continuation == null ? "被中断，等待重新运行"
                             : "已保留交付进度，等待恢复当前阶段",
-                    true,
                     continuation
             );
         }
@@ -1394,7 +1406,9 @@ public final class TaskRunManager {
                 priority,
                 false
         );
-        QueuedRun created = newQueuedRun(prepared, ticks, "由任务创建，排队等待");
+        QueueTier tier = AutoClassifyDefinition.isPickupRound(prepared.steps)
+                ? QueueTier.PICKUP : QueueTier.BACKGROUND;
+        QueuedRun created = newQueuedRun(prepared, tier, ticks, "由任务创建，排队等待");
         queue.add(created);
         retain(created.snapshot);
         requestPreemptionIfNeeded(created);
@@ -1407,13 +1421,12 @@ public final class TaskRunManager {
         if (active.interruptionRunning || active.interruptionFailed) {
             return;
         }
-        if (!queued.prepared.priority.preempts(active.prepared.priority)) {
+        if (queued.tier != QueueTier.FOOD || active.tier == QueueTier.FOOD) {
             return;
         }
         if (!active.stopRequested && foodPausedRun == null
-                && supportsFoodPause(active.prepared)
-                && isAutomaticEating(queued.prepared)) {
-            active.foodPauseRunId = queued.runId;
+                && supportsFoodPause(active.prepared)) {
+            active.foodPauseRunId = nextMeal().orElseThrow().runId;
             if (active.flow != null) active.flow.requestPauseAtSafeNode();
             update(TaskRunState.WAITING, "等待安全节点进食");
             return;
@@ -1433,17 +1446,12 @@ public final class TaskRunManager {
     }
 
     private static boolean isAutomaticEating(PreparedRun run) {
-        return run.tasks.getOrDefault(run.task.id(), run.task).autoEatOptions() != null
-                || run.triggers.stream().anyMatch(trigger ->
+        return AutoEatOptions.isRound(run.steps) || run.steps.size() == 1
+                && ConfigValidator.EAT_FOOD.equals(run.steps.getFirst().moduleId())
+                && (run.task.autoEatOptions() != null || run.triggers.stream().anyMatch(trigger ->
                         trigger.targetTaskId().equals(run.task.id())
                         && trigger.type()
-                                == dev.stowling.v2.model.TaskTriggerType.FOOD_LEVEL_AT_OR_BELOW)
-                && containsEating(run.steps);
-    }
-
-    private static boolean containsEating(List<TaskStep> steps) {
-        return steps.stream().anyMatch(step -> ConfigValidator.EAT_FOOD.equals(step.moduleId())
-                || containsEating(step.steps()) || containsEating(step.otherwise()));
+                                == dev.stowling.v2.model.TaskTriggerType.FOOD_LEVEL_AT_OR_BELOW));
     }
 
     private void pauseRunForFood() {
@@ -1618,6 +1626,7 @@ public final class TaskRunManager {
         active = new ActiveRun(
                 running,
                 queued.prepared,
+                queued.tier,
                 workspace,
                 executionContext(prepared, workspace, prepared.categoryZones)
         );
@@ -1627,13 +1636,17 @@ public final class TaskRunManager {
         return running;
     }
 
+    private Optional<QueuedRun> nextMeal() {
+        return queue.stream().filter(run -> run.tier == QueueTier.FOOD && run.readyAtTick <= ticks)
+                .min(queueOrder());
+    }
+
     private TaskRunSnapshot startNextQueued() {
         if (active != null) {
             return null;
         }
         if (foodPausedRun != null) {
-            QueuedRun meal = queue.stream().filter(run -> run.runId.equals(
-                    foodPausedRun.foodPauseRunId)).findFirst().orElse(null);
+            QueuedRun meal = foodPausedRun.userCancelRequested ? null : nextMeal().orElse(null);
             if (meal != null) return startQueued(meal);
             if (!foodPausedRun.userCancelRequested
                     && registry.inventory().observe().isEmpty()) {
@@ -1662,34 +1675,12 @@ public final class TaskRunManager {
         return next == null ? null : startQueued(next);
     }
 
-    private void enqueuePrepared(
-            PreparedRun prepared,
-            int delayTicks,
-            String message,
-            boolean deduplicate
-    ) {
-        enqueuePrepared(prepared, delayTicks, message, deduplicate, null);
-    }
-
-    private void enqueuePrepared(PreparedRun prepared, int delayTicks, String message,
-            boolean deduplicate, Continuation continuation) {
-        if (deduplicate) {
-            if (foodPausedRun != null
-                    && foodPausedRun.prepared.task.id().equals(prepared.task.id())) {
-                return;
-            }
-            if (active != null
-                    && active.prepared.task.id().equals(prepared.task.id())) {
-                return;
-            }
-            if (queue.stream().anyMatch(
-                    run -> run.prepared.task.id().equals(prepared.task.id())
-            )) {
-                return;
-            }
-        }
+    private void enqueuePrepared(PreparedRun prepared, QueueTier tier, int delayTicks,
+            String message, Continuation continuation) {
+        if (isTaskPending(prepared.task.id())) return;
         QueuedRun queued = newQueuedRun(
                 prepared,
+                tier,
                 ticks + delayTicks,
                 message
         );
@@ -1706,6 +1697,7 @@ public final class TaskRunManager {
 
     private QueuedRun newQueuedRun(
             PreparedRun prepared,
+            QueueTier tier,
             long readyAtTick,
             String message
     ) {
@@ -1713,6 +1705,7 @@ public final class TaskRunManager {
         return new QueuedRun(
                 UUID.randomUUID(),
                 prepared,
+                isAutomaticEating(prepared) ? QueueTier.FOOD : tier,
                 now,
                 nextSequence++,
                 readyAtTick,
@@ -1815,8 +1808,7 @@ public final class TaskRunManager {
 
     private static Comparator<QueuedRun> queueOrder() {
         return Comparator
-                .comparingInt((QueuedRun run) -> run.prepared.priority.rank())
-                .reversed()
+                .comparing((QueuedRun run) -> run.tier)
                 .thenComparingLong(run -> run.sequence);
     }
 
@@ -1963,13 +1955,15 @@ public final class TaskRunManager {
         private Continuation continuation;
         private final UUID runId;
         private final PreparedRun prepared;
-        private final long sequence;
-        private final long readyAtTick;
+        private QueueTier tier;
+        private long sequence;
+        private long readyAtTick;
         private final TaskRunSnapshot snapshot;
 
         private QueuedRun(
                 UUID runId,
                 PreparedRun prepared,
+                QueueTier tier,
                 Instant requestedAt,
                 long sequence,
                 long readyAtTick,
@@ -1977,6 +1971,7 @@ public final class TaskRunManager {
         ) {
             this.runId = runId;
             this.prepared = prepared;
+            this.tier = tier;
             this.sequence = sequence;
             this.readyAtTick = readyAtTick;
             this.snapshot = new TaskRunSnapshot(
@@ -1996,6 +1991,7 @@ public final class TaskRunManager {
     }
 
     private static final class ActiveRun {
+        private final QueueTier tier;
         private UUID foodPauseRunId;
         private int startStep;
         private TaskRunSnapshot snapshot;
@@ -2026,11 +2022,13 @@ public final class TaskRunManager {
         private ActiveRun(
                 TaskRunSnapshot snapshot,
                 PreparedRun prepared,
+                QueueTier tier,
                 TaskRunWorkspace workspace,
                 TaskExecutionContext context
         ) {
             this.snapshot = snapshot;
             this.prepared = prepared;
+            this.tier = tier;
             this.workspace = workspace;
             this.context = context;
         }

@@ -25,7 +25,8 @@ record WebPermissions(Map<String, String> pages, Map<String, String> tasks) {
         AUTO_CLASSIFY("tasks", "auto_classify", "掉落物拾取与自动分类", null),
         AUTO_EAT("tasks", "auto_eat", "自动进食", null),
         MATERIAL("tasks", "material_collection", "自动收集材料", MaterialRequirements.MODULE),
-        REFRESH("tasks", "refresh_cache", "刷新缓存", ContainerCacheRefresh.MODULE);
+        REFRESH("tasks", "refresh_cache", "刷新缓存", ContainerCacheRefresh.MODULE),
+        RESTOCK("tasks", "auto_craft_restock", "自动合成补货", dev.stowling.v2.model.TaskDefinition.AUTO_CRAFT_RESTOCK);
 
         final String group;
         final String id;
@@ -77,7 +78,7 @@ record WebPermissions(Map<String, String> pages, Map<String, String> tasks) {
         if (module == null) return false;
         var grants = module.group.equals("pages") ? pages : tasks;
         int required = module.levels.indexOf(level);
-        return required >= 0 && module.levels.indexOf(grants.get(module.id)) >= required;
+        return required >= 0 && module.levels.indexOf(grants.getOrDefault(module.id, "none")) >= required;
     }
 
     boolean hasTasks() {

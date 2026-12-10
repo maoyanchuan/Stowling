@@ -753,7 +753,7 @@ public final class V2ControlServer implements AutoCloseable {
             }
             return;
         }
-        if (auth.enabled && method.equals("GET") && path.matches("/v1/task-runs/[^/]+")) {
+        if (method.equals("GET") && path.matches("/v1/task-runs/[^/]+")) {
             requireEmpty(body);
             UUID id = pathUuid(path, "/v1/task-runs/");
             var list = service.taskRuns();

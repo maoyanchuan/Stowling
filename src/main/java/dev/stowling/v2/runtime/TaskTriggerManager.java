@@ -13,7 +13,6 @@ import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskDefinition;
-import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskTriggerDefinition;
 import dev.stowling.v2.model.TaskTriggerType;
 import java.time.Clock;
@@ -33,7 +32,7 @@ final class TaskTriggerManager {
     interface Host {
         TaskRunSnapshot start(
                 TaskDefinition task,
-                TaskPriority priority,
+                TaskTriggerDefinition trigger,
                 AppConfig config
         );
 
@@ -281,7 +280,7 @@ final class TaskTriggerManager {
         if (runtime.waitingForRun && !host.taskPending(targetId)) {
             runtime.waitingForRun = false;
             runtime.state = TaskTriggerState.IDLE;
-            runtime.message = "等待下次定时刷新";
+            runtime.message = "等待下次定时触发";
         }
         if (now.isBefore(runtime.nextAt)) {
             return;
@@ -299,11 +298,11 @@ final class TaskTriggerManager {
             return;
         }
         try {
-            host.start(runtime.configuration.target, trigger.priority(),
+            host.start(runtime.configuration.target, trigger,
                     runtime.configuration.config);
             runtime.waitingForRun = true;
             runtime.state = TaskTriggerState.RUNNING;
-            runtime.message = "定时触发 · 已加入后台队列";
+            runtime.message = "定时触发 · 已加入队列";
         } catch (RuntimeException exception) {
             runtime.state = TaskTriggerState.ERROR;
             runtime.message = safeMessage(exception);
@@ -377,15 +376,13 @@ final class TaskTriggerManager {
             }
             host.start(
                     runtime.configuration.target,
-                    trigger.priority(),
+                    trigger,
                     runtime.configuration.config
             );
             runtime.cacheEventPending = false;
             runtime.waitingForRun = true;
             runtime.state = TaskTriggerState.RUNNING;
-            runtime.message = "缓存有新物品，已加入"
-                    + priorityLabel(trigger.priority())
-                    + "分类任务";
+            runtime.message = "缓存有新物品，分类任务已入队";
         } catch (RuntimeException exception) {
             runtime.state = TaskTriggerState.ERROR;
             runtime.message = safeMessage(exception);
@@ -413,17 +410,13 @@ final class TaskTriggerManager {
             }
             host.start(
                     runtime.configuration.target,
-                    trigger.priority(),
+                    trigger,
                     runtime.configuration.config
             );
             runtime.pickupReceiptPending = false;
             runtime.waitingForRun = true;
             runtime.state = TaskTriggerState.RUNNING;
-            runtime.message = "条件命中，已加入"
-                    + priorityLabel(trigger.priority())
-                    + "任务“"
-                    + runtime.configuration.target.name()
-                    + "”";
+            runtime.message = "条件命中，任务“" + runtime.configuration.target.name() + "”已入队";
         } catch (RuntimeException exception) {
             runtime.state = TaskTriggerState.ERROR;
             runtime.message = safeMessage(exception);
@@ -497,7 +490,7 @@ final class TaskTriggerManager {
 
     private static String idleMessage(TaskTriggerDefinition trigger) {
         if (trigger.type() == TaskTriggerType.SCHEDULED) {
-            return "等待下次定时刷新";
+            return "等待下次定时触发";
         }
         if (trigger.type() == TaskTriggerType.CACHE_UPDATED) {
             return "空闲 · 等待缓存区域收到物品";
@@ -510,14 +503,6 @@ final class TaskTriggerManager {
                 ? "全部物品"
                 : trigger.itemFilter();
         return "空闲 · 等待掉落物：" + filter;
-    }
-
-    private static String priorityLabel(TaskPriority priority) {
-        return switch (priority) {
-            case BACKGROUND -> "后台";
-            case NORMAL -> "普通";
-            case URGENT -> "紧急";
-        };
     }
 
     private static String safeMessage(RuntimeException exception) {

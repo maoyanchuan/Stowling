@@ -822,18 +822,74 @@ def test_queue_entries_mix_priority_fifo_and_run_deduplication() -> None:
     summary = result["summary"]
     assert [entry["key"] for entry in summary] == [
         "run:run-int",
-        "run:queue-a",
-        "trigger:task-urgent",
         "run:run-wait",
+        "run:queue-a",
         "run:queue-b",
         "run:queue-c",
+        "trigger:task-urgent",
         "trigger:task-b",
         "trigger:task-bg",
     ]
     assert summary[0]["state"] == "INTERRUPTION_FAILED"
-    assert summary[4]["message"] == "队列B"
+    assert summary[3]["message"] == "队列B"
     assert result["queueBCount"] == 1
     assert result["taskKinds"] == ["run", "trigger"]
+
+
+def test_queue_entries_preserve_backend_queue_order_over_legacy_priority() -> None:
+    result = _run_model(
+        """
+        (() => {
+            const model = window.StowlingTaskMonitorModel;
+            const entries = model.queueEntries(
+                [
+                    {
+                        runId: "active-restock",
+                        taskId: "t-restock",
+                        taskName: "自动合成补货",
+                        priority: "NORMAL",
+                        state: "RUNNING",
+                        message: "制作中"
+                    }
+                ],
+                [
+                    {
+                        runId: "queued-manual",
+                        taskId: "t-manual",
+                        taskName: "手动收集",
+                        priority: "NORMAL",
+                        state: "QUEUED",
+                        message: "排队"
+                    },
+                    {
+                        runId: "queued-restock",
+                        taskId: "t-sched-restock",
+                        taskName: "定时补货",
+                        priority: "BACKGROUND",
+                        state: "QUEUED",
+                        message: "排队"
+                    },
+                    {
+                        runId: "queued-pickup",
+                        taskId: "t-pickup",
+                        taskName: "掉落物拾取",
+                        priority: "URGENT",
+                        state: "QUEUED",
+                        message: "排队"
+                    }
+                ],
+                []
+            );
+            return entries.map((entry) => entry.key);
+        })()
+        """
+    )
+    assert result == [
+        "run:active-restock",
+        "run:queued-manual",
+        "run:queued-restock",
+        "run:queued-pickup",
+    ]
 
 
 def test_queue_entries_group_triggers_and_keep_trigger_messages() -> None:

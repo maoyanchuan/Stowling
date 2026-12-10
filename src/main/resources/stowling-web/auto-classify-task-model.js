@@ -108,7 +108,7 @@
                     )
                 }))
                 : [],
-            collectionPriority: String(item?.collectionPriority ?? ""),
+            collectionPriority: "NORMAL",
             enabled: item?.enabled === true,
             overflowEnabled: item?.overflowEnabled === true,
             overflowDestinationRef: String(item?.overflowDestinationRef || ""),
@@ -245,8 +245,8 @@
         }
         validateAreas(draft, resources, errors);
 
-        if (!COLLECTION_PRIORITIES.includes(draft?.collectionPriority)) {
-            errors.push("收集优先级只能为普通或紧急");
+        if (draft?.collectionPriority && !COLLECTION_PRIORITIES.includes(draft.collectionPriority)) {
+            errors.push("收集优先级设置无效");
         }
         if (typeof draft?.enabled !== "boolean") {
             errors.push("启用状态需为布尔值");
@@ -296,7 +296,7 @@
                     area.categoryZoneId
                 )
             })),
-            collectionPriority: draft.collectionPriority,
+            collectionPriority: "NORMAL",
             ...(draft.kind ? {kind: draft.kind} : {}),
             ...(draft.kind === "CLASSIFICATION" ? {
                 sourceBoxPreprocessingEnabled: draft.sourceBoxPreprocessingEnabled === true,

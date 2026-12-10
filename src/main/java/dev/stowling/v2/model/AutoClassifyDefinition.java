@@ -385,16 +385,7 @@ public record AutoClassifyDefinition(
                     "classificationAreas must use unique zones"
             );
         }
-        collectionPriority = Objects.requireNonNull(
-                collectionPriority,
-                "collectionPriority"
-        );
-        if (collectionPriority != TaskPriority.NORMAL
-                && collectionPriority != TaskPriority.URGENT) {
-            throw new IllegalArgumentException(
-                    "collectionPriority must be NORMAL or URGENT"
-            );
-        }
+        collectionPriority = TaskPriority.NORMAL;
     }
 
     public static final String CLASSIFICATION_MODULE = "CLASSIFY_ITEMS";

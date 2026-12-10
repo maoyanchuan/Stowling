@@ -34,7 +34,9 @@ public record TaskTriggerDefinition(
                 targetTaskId,
                 "targetTaskId"
         );
-        priority = priority == null ? TaskPriority.NORMAL : priority;
+        if (priority == null || type == TaskTriggerType.DROPPED_ITEMS) {
+            priority = TaskPriority.NORMAL;
+        }
         itemFilter = normalizeItemFilter(itemFilter);
         if (requiredProtectedFood != null && (type != TaskTriggerType.FOOD_LEVEL_AT_OR_BELOW
                 || !requiredProtectedFood.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))) {
@@ -228,6 +230,10 @@ public record TaskTriggerDefinition(
                 cacheRegionId,
                 null
         );
+    }
+
+    public static boolean supportsSchedule(TaskDefinition task) {
+        return ContainerCacheRefresh.isManualTask(task) || task.isCraftRestock();
     }
 
     public boolean matches(String itemId) {

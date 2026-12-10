@@ -13,7 +13,16 @@ public final class StandardTaskModuleFactories {
     }
 
     public static List<TaskModuleRuntimeFactory> create() {
+        return create((id, result) -> { throw new IllegalStateException("当前环境未配置补货结果保存"); });
+    }
+
+    public static List<TaskModuleRuntimeFactory> create(java.util.function.BiConsumer<java.util.UUID,
+            dev.stowling.v2.model.CraftRestockResult> saveRestock) {
         return List.of(
+                factory(dev.stowling.v2.model.TaskDefinition.AUTO_CRAFT_RESTOCK, (context, step) ->
+                        context.storageAutomation().craftRestock(context,
+                                dev.stowling.v2.model.CraftRestockConfig.from(step.parameters()),
+                                result -> saveRestock.accept(context.workspace().taskId(), result))),
                 factory(TaskModuleIds.CONTAINER_INTERACTION, (context, step) -> {
                     var request = ContainerInteraction.from(step);
                     var reference = request.target();

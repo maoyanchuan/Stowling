@@ -1,0 +1,35 @@
+package dev.stowling.client.automation;
+
+import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.CraftingRecipeSnapshot;
+import dev.stowling.automation.ShulkerOperationsPort.*;
+import dev.stowling.automation.WorkstationType;
+import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.runtime.modules.*;
+import java.util.*;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+
+/** Physical operations settle once, including confirmed partial quantities on failure. */
+interface RestockWork {
+    record Target(UUID zone, String item, int limit, List<RestockTargets.Candidate> candidates) {}
+    List<Target> targets();
+    int stackLimit(String key);
+    Set<WorkstationType> stations();
+    List<ContainerTarget> sources();
+    List<ContainerTarget> supplies();
+    List<ContainerTarget> robots();
+    List<ContainerTarget> overflow();
+    TaskModuleExecutor inspect(List<ContainerTarget> targets, Consumer<Map<BlockPosition, RestockStock>> done);
+    CraftingRecipeSnapshot recipes();
+    RestockPacking.Plan plan(RestockTargets.Gap gap, RestockSources.Ledger stock, CraftingRecipeSnapshot recipes);
+    TaskModuleExecutor borrow(ContainerTarget source, String key);
+    TaskModuleExecutor giveBack(ContainerTarget source, String key);
+    TaskModuleExecutor supply(List<ContainerTarget> sources, int n, Consumer<Map<String,Integer>> done);
+    TaskModuleExecutor place(String key, Consumer<PlacedBox> done);
+    TaskModuleExecutor recover(PlacedBox box, Consumer<RecoveredBox> done);
+    TaskModuleExecutor take(ContainerTarget source, String key, int n, IntConsumer done);
+    TaskModuleExecutor deposit(List<ContainerTarget> targets, String key, int n, IntConsumer done);
+    TaskModuleExecutor craft(CraftingRecipeSnapshot book, CraftingPlan plan, Consumer<CraftingExecutionResult> done);
+}
+

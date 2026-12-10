@@ -373,7 +373,7 @@ def test_draft_from_task_reads_only_flat_business_fields() -> None:
         }, {
             "categoryZoneId": "storage-zone",
         }],
-        "collectionPriority": "URGENT",
+        "collectionPriority": "NORMAL",
         "enabled": True,
         "collectionEnabled": False,
         "classificationEnabled": True,
@@ -546,7 +546,7 @@ def test_payload_serializes_only_post_fields_and_round_trips() -> None:
         }, {
             "categoryZoneRef": "category-zone:zone-2",
         }],
-        "collectionPriority": "URGENT",
+        "collectionPriority": "NORMAL",
     }
     assert result["bodyKeys"] == [
         "enabled",
@@ -580,7 +580,7 @@ def test_payload_serializes_only_post_fields_and_round_trips() -> None:
         }, {
             "categoryZoneId": "zone-2",
         }],
-        "collectionPriority": "URGENT",
+        "collectionPriority": "NORMAL",
         "enabled": False,
         "collectionEnabled": False,
         "classificationEnabled": True,
@@ -805,7 +805,7 @@ def test_collection_priority_and_enabled_are_strictly_validated() -> None:
     )
 
     assert result == [
-        "收集优先级只能为普通或紧急",
+        "收集优先级设置无效",
         "启用状态需为布尔值",
     ]
 

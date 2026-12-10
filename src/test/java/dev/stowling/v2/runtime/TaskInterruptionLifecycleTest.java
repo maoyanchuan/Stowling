@@ -1,6 +1,8 @@
 package dev.stowling.v2.runtime;
 
 import dev.stowling.v2.model.TaskStorageExperiments;
+import dev.stowling.v2.model.TaskFlowTemplates;
+import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.TaskCleanupPolicy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -57,7 +59,7 @@ class TaskInterruptionLifecycleTest {
         var navigation = new RecordingNavigation();
         var manager = new TaskRunManager(navigation, registry(navigation, factory("LOST_TEST_BOX")));
         var slow = task("Wait", TaskPriority.NORMAL, TaskInterruptionMode.NONE, actionStep(SLOW));
-        var urgent = task("Urgent", TaskPriority.URGENT, TaskInterruptionMode.NONE, actionStep(NOOP));
+        var urgent = meal(null);
         var skipped = task("Recover", TaskPriority.NORMAL, TaskInterruptionMode.NONE, actionStep("LOST_TEST_BOX"));
         var failed = task("Missing module", TaskPriority.NORMAL, TaskInterruptionMode.NONE, actionStep("UNKNOWN"));
 
@@ -167,8 +169,7 @@ class TaskInterruptionLifecycleTest {
                         TaskStep.action(UUID.randomUUID(), stage.moduleId(), Map.of("stage", "first")),
                         TaskStep.action(UUID.randomUUID(), stage.moduleId(), Map.of())),
                 TaskInterruptionMode.NONE, null, false, false, null, policy);
-        TaskDefinition urgent = task("Pickup", TaskPriority.URGENT,
-                TaskInterruptionMode.NONE, actionStep(NOOP));
+        TaskDefinition urgent = meal(null);
         AppConfig config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point),
                 List.of(background, urgent));
         TaskRunManager manager = new TaskRunManager(navigation, registry);
@@ -240,8 +241,7 @@ class TaskInterruptionLifecycleTest {
                 TaskDefinition background = task("Classify", TaskPriority.BACKGROUND,
                         TaskInterruptionMode.NONE, actionStep(ADD_MANAGED), actionStep(SLOW),
                         direct, robot);
-                TaskDefinition urgent = task("Pickup", TaskPriority.URGENT,
-                        TaskInterruptionMode.NONE, actionStep(NOOP));
+                TaskDefinition urgent = meal(null);
                 AppConfig config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
                         List.of(background, urgent), List.of(cache, overflow, warehouse), List.of(),
                         List.of());
@@ -308,8 +308,7 @@ class TaskInterruptionLifecycleTest {
             TaskDefinition background = task("Classify", TaskPriority.BACKGROUND,
                     TaskInterruptionMode.NONE, actionStep(ADD_MANAGED), actionStep(SLOW),
                     actionStep(enabled ? "PACK_OVERFLOW" : NOOP));
-            TaskDefinition urgent = task("Pickup", TaskPriority.URGENT,
-                    TaskInterruptionMode.NONE, actionStep(NOOP));
+            TaskDefinition urgent = meal(null);
             AppConfig config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                     List.of(), List.of(background, urgent));
             TaskRunManager manager = new TaskRunManager(navigation, registry);
@@ -323,7 +322,7 @@ class TaskInterruptionLifecycleTest {
     }
 
     @Test
-    void recoveringABoxDoesNotPreemptClassificationButForeignDropsStillDo() {
+    void foreignDropsQueueBehindClassificationAndRecoveringBoxesAreIgnored() {
         String box = "minecraft:shulker_box#recovering@minecraft:stone";
         BlockPosition site = new BlockPosition(10, 64, 10);
         DroppedItem ownedBox = new DroppedItem(UUID.randomUUID(), box, 1, site);
@@ -374,8 +373,7 @@ class TaskInterruptionLifecycleTest {
         });
         TaskDefinition classify = task("Classify", TaskPriority.BACKGROUND,
                 TaskInterruptionMode.NONE, actionStep(ADD_MANAGED), actionStep(SLOW));
-        TaskDefinition pickup = task("Pickup", TaskPriority.URGENT,
-                TaskInterruptionMode.NONE, actionStep(NOOP));
+        TaskDefinition pickup = task("Pickup", TaskPriority.URGENT, TaskInterruptionMode.NONE, actionStep(NOOP));
         UUID coordinateId = UUID.randomUUID();
         var trigger = TaskTriggerDefinition.droppedItems(UUID.randomUUID(), "Drops", pickup.id(),
                 TaskPriority.URGENT, 1, 0, coordinateId, null);
@@ -398,7 +396,9 @@ class TaskInterruptionLifecycleTest {
         observed.set(List.of(ownedBox,
                 new DroppedItem(UUID.randomUUID(), box, 1, site)));
         manager.tick();
-        assertTrue(manager.runs().stream().anyMatch(snapshot -> snapshot.taskId().equals(pickup.id())));
+        assertEquals(pickup.id(), manager.queued().getFirst().taskId());
+        assertEquals(TaskRunState.WAITING, runState(manager, run.runId()));
+        assertEquals(0, cleaned.get());
     }
 
     @Test
@@ -539,7 +539,7 @@ class TaskInterruptionLifecycleTest {
 
 
     @Test
-    void createdHighPriorityTaskRequestsInterruptionWithoutNesting() {
+    void createdHighPriorityTaskWaitsForItsParent() {
         UUID coordinateId = UUID.randomUUID();
         TaskDefinition child = task(
                 "Created urgent",
@@ -571,13 +571,14 @@ class TaskInterruptionLifecycleTest {
         manager.tick();
 
         assertEquals(
-                TaskRunState.INTERRUPTING,
+                TaskRunState.WAITING,
                 runState(manager, parentRun.runId())
         );
         assertEquals(
                 TaskPriority.URGENT,
                 manager.queued().getFirst().priority()
         );
+        manager.cancel(parentRun.runId());
         for (int tick = 0; tick < 5; tick++) {
             manager.tick();
         }
@@ -611,12 +612,7 @@ class TaskInterruptionLifecycleTest {
                 actionStep(SLOW)
         );
         background = withCleanup(background, cleanup, false);
-        TaskDefinition urgent = task(
-                "Urgent",
-                TaskPriority.URGENT,
-                TaskInterruptionMode.NONE,
-                moveStep(urgentPoint)
-        );
+        TaskDefinition urgent = meal(urgentPoint);
         AppConfig config = config(
                 List.of(
                         coordinate(cleanupPoint, 10),
@@ -644,7 +640,7 @@ class TaskInterruptionLifecycleTest {
                 runState(manager, backgroundRun.runId())
         );
         assertTrue(manager.runs().stream().anyMatch(
-                run -> run.taskName().equals("Urgent")
+                run -> run.taskName().equals("Meal")
                         && run.state() == TaskRunState.SUCCEEDED
         ));
     }
@@ -670,12 +666,7 @@ class TaskInterruptionLifecycleTest {
                 TaskInterruptionMode.NONE,
                 actionStep(SLOW)
         ), cleanup, false);
-        TaskDefinition urgent = task(
-                "Urgent",
-                TaskPriority.URGENT,
-                TaskInterruptionMode.NONE,
-                moveStep(urgentPoint)
-        );
+        TaskDefinition urgent = meal(urgentPoint);
         AppConfig config = config(
                 List.of(
                         coordinate(cleanupPoint, 10),
@@ -700,7 +691,7 @@ class TaskInterruptionLifecycleTest {
                 runState(manager, backgroundRun.runId())
         );
         assertTrue(manager.runs().stream().anyMatch(
-                run -> run.taskName().equals("Urgent")
+                run -> run.taskName().equals("Meal")
                         && run.state() == TaskRunState.SUCCEEDED
         ));
     }
@@ -727,12 +718,7 @@ class TaskInterruptionLifecycleTest {
                 actionStep(ADD_MANAGED),
                 actionStep(SLOW)
         ), cleanup, true);
-        TaskDefinition urgent = task(
-                "Collector",
-                TaskPriority.URGENT,
-                TaskInterruptionMode.NONE,
-                moveStep(urgentPoint)
-        );
+        TaskDefinition urgent = meal(urgentPoint);
         AppConfig config = config(
                 List.of(
                         coordinate(cleanupPoint),
@@ -956,12 +942,7 @@ class TaskInterruptionLifecycleTest {
                 actionStep(ADD_MANAGED),
                 actionStep(SLOW)
         ), cleanup, false);
-        TaskDefinition urgent = task(
-                "Urgent",
-                TaskPriority.URGENT,
-                TaskInterruptionMode.NONE,
-                moveStep(urgentPoint)
-        );
+        TaskDefinition urgent = meal(urgentPoint);
         AppConfig config = config(
                 List.of(coordinate(cleanupPoint), coordinate(urgentPoint)),
                 List.of(background, cleanup, urgent)
@@ -984,7 +965,7 @@ class TaskInterruptionLifecycleTest {
                 manager.queued().getFirst().runId()
         );
         assertTrue(manager.status().orElseThrow().message().contains("原任务停止原因"));
-        assertTrue(manager.status().orElseThrow().message().contains("Urgent"));
+        assertTrue(manager.status().orElseThrow().message().contains("Meal"));
         assertTrue(manager.anomalies().isEmpty());
     }
 
@@ -1017,12 +998,7 @@ class TaskInterruptionLifecycleTest {
                 actionStep(ADD_MANAGED),
                 actionStep(SLOW)
         ), cleanup, false);
-        TaskDefinition urgent = task(
-                "Urgent",
-                TaskPriority.URGENT,
-                TaskInterruptionMode.NONE,
-                moveStep(urgentPoint)
-        );
+        TaskDefinition urgent = meal(urgentPoint);
         AppConfig config = config(
                 List.of(
                         coordinate(cleanupPoint, 10),
@@ -1068,12 +1044,7 @@ class TaskInterruptionLifecycleTest {
                 actionStep(ADD_MANAGED),
                 actionStep(SLOW)
         ), cleanup, false);
-        TaskDefinition urgent = task(
-                "Urgent",
-                TaskPriority.URGENT,
-                TaskInterruptionMode.NONE,
-                moveStep(urgentPoint)
-        );
+        TaskDefinition urgent = meal(urgentPoint);
         AppConfig config = config(
                 List.of(coordinate(urgentPoint)),
                 List.of(background, cleanup, urgent)
@@ -1160,8 +1131,7 @@ class TaskInterruptionLifecycleTest {
         var background = withCleanup(task("Background", TaskPriority.BACKGROUND,
                 TaskInterruptionMode.NONE, actionStep(ADD_MANAGED), actionStep(SLOW)),
                 cleanup, true);
-        var urgent = task("Urgent", TaskPriority.URGENT, TaskInterruptionMode.NONE,
-                actionStep(NOOP));
+        var urgent = meal(null);
         AppConfig config = config(List.of(), List.of(background, cleanup, urgent));
         var run = manager.start(background, config, null);
         manager.tick();
@@ -1287,12 +1257,7 @@ class TaskInterruptionLifecycleTest {
                 actionStep(ADD_MANAGED),
                 actionStep(SLOW)
         ), cleanup, false);
-        TaskDefinition urgent = task(
-                "Urgent",
-                TaskPriority.URGENT,
-                TaskInterruptionMode.NONE,
-                moveStep(urgentPoint)
-        );
+        TaskDefinition urgent = meal(urgentPoint);
         AppConfig config = config(
                 List.of(coordinate(urgentPoint)),
                 List.of(background, cleanup, urgent)
@@ -1512,6 +1477,8 @@ class TaskInterruptionLifecycleTest {
         List<TaskModuleRuntimeFactory> factories = new ArrayList<>(
                 StandardTaskModuleFactories.create()
         );
+        factories.removeIf(factory -> factory.moduleId().equals(ConfigValidator.AUTO_EAT));
+        factories.add(factory(ConfigValidator.AUTO_EAT));
         factories.add(factory(ADD_MANAGED));
         factories.add(factory(CLEAR_MANAGED));
         factories.add(factory(SLOW));
@@ -1544,6 +1511,13 @@ class TaskInterruptionLifecycleTest {
                     TaskStep step,
                     TaskExecutionContext context
             ) {
+                if (moduleId.equals(ConfigValidator.AUTO_EAT) && step.parameters().containsKey("targetRef")) {
+                    var move = StandardTaskModuleFactories.create().stream()
+                            .filter(factory -> factory.moduleId().equals(ConfigValidator.MOVE_TO_COORDINATE))
+                            .findFirst().orElseThrow();
+                    return move.create(new TaskStep(step.id(), move.moduleId(),
+                            Map.of("targetRef", step.parameters().get("targetRef"))), context);
+                }
                 return switch (moduleId) {
                     case "UNCERTAIN_DEPOSIT" -> new TestAction(context) {
                         @Override
@@ -1628,6 +1602,12 @@ class TaskInterruptionLifecycleTest {
                 false,
                 requeue
         );
+    }
+
+    private static TaskDefinition meal(UUID refillPoint) {
+        var steps = TaskFlowTemplates.scheduledEating(refillPoint == null ? null : "coordinate:" + refillPoint,
+                "minecraft:bread", 12);
+        return new TaskDefinition(UUID.randomUUID(), "Meal", TaskPriority.NORMAL, steps);
     }
 
     private static TaskDefinition task(

@@ -345,14 +345,17 @@
      * @returns {number}
      */
     function compareCandidates(left, right) {
+        const kindDifference = left.kindOrder - right.kindOrder;
+        if (kindDifference !== 0) {
+            return kindDifference;
+        }
+        if (left.kindOrder === 0) {
+            return left.order - right.order;
+        }
         const priorityDifference = priorityRank(left.entry.priority)
             - priorityRank(right.entry.priority);
         if (priorityDifference !== 0) {
             return priorityDifference;
-        }
-        const kindDifference = left.kindOrder - right.kindOrder;
-        if (kindDifference !== 0) {
-            return kindDifference;
         }
         return left.order - right.order;
     }

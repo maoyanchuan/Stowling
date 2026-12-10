@@ -11,6 +11,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import dev.stowling.v2.category.CategoryMarkerSource;
 import dev.stowling.v2.model.AppConfig;
+import dev.stowling.v2.model.CraftRestockResult;
 import dev.stowling.v2.model.TaskFlowNormalizer;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -20,6 +21,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -197,7 +199,7 @@ public final class ConfigStore {
                                 "defaultInterruptionFlow",
                                 "requeueAfterInterruption",
                                 "folderId",
-                                "cleanupPolicy", "autoEatOptions"
+                                "cleanupPolicy", "autoEatOptions", "lastRestockResult"
                         ),
                         Set.of("id", "name", "steps")
                 );
@@ -754,6 +756,26 @@ public final class ConfigStore {
                 throw new V2ValidationException(
                         path + "." + entry.getKey() + " must be a string"
                 );
+            }
+        }
+    }
+
+    /** Called by the restock executor on settlement, using the current task configuration. */
+    public synchronized void recordRestockResult(UUID taskId, CraftRestockResult result) {
+        Objects.requireNonNull(result);
+        var snapshot = read();
+        var config = snapshot.config();
+        var tasks = new ArrayList<>(config.tasks());
+        for (int i = 0; i < tasks.size(); i++) {
+            var task = tasks.get(i);
+            if (task.id().equals(taskId) && task.isCraftRestock()) {
+                var previous = task.lastRestockResult();
+                if (previous != null && previous.finishedAtEpochMilli() > result.finishedAtEpochMilli()) return;
+                tasks.set(i, task.withRestockResult(result));
+                save(snapshot.revision(), new AppConfig(config.schemaVersion(), config.coordinates(),
+                        tasks, config.regions(), config.categoryZones(), config.triggers(), config.taskFolders(),
+                        config.autoClassifyTasks(), config.coordinateCatalog()));
+                return;
             }
         }
     }

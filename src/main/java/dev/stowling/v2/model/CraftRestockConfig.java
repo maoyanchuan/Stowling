@@ -1,0 +1,102 @@
+package dev.stowling.v2.model;
+
+import com.google.gson.JsonParser;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import static dev.stowling.v2.model.ResourceType.*;
+
+/** Decodes the string parameters of the AUTO_CRAFT_RESTOCK action. */
+public record CraftRestockConfig(List<ResourceReference> targets, List<Source> sources,
+        ResourceReference workArea, ResourceReference craftingTable, ResourceReference craftingStand,
+        ResourceReference stonecutter, ResourceReference stonecutterStand, ResourceReference boxPlacementArea,
+        int maxBoxes, ResourceReference emptyBoxSource, ResourceReference overflow) {
+    public static final Set<String> PARAMETERS = Set.of("targetRefs", "sources", "workAreaRef",
+            "craftingTableRef", "craftingStandRef", "stonecutterRef", "stonecutterStandRef",
+            "boxPlacementAreaRef", "maxBoxes", "emptyBoxSourceRef", "overflowRef");
+
+    public enum SourceKind { CHEST, ROBOT_WAREHOUSE, WAREHOUSE, REGION, CATEGORY_ZONE }
+
+    public record Source(SourceKind kind, ResourceReference ref) {
+        public Source {
+            boolean valid = switch (kind) {
+                case ROBOT_WAREHOUSE -> ref == null || Set.of(COORDINATE, REGION, WAREHOUSE).contains(ref.type());
+                case CHEST -> ref != null && ref.type() == COORDINATE;
+                case WAREHOUSE -> ref != null && ref.type() == ResourceType.WAREHOUSE;
+                case REGION -> ref != null && ref.type() == ResourceType.REGION;
+                case CATEGORY_ZONE -> ref != null && ref.type() == ResourceType.CATEGORY_ZONE;
+            };
+            if (!valid) throw new IllegalArgumentException("原材料来源类型与引用不匹配");
+        }
+    }
+
+    public static CraftRestockConfig from(Map<String, String> params) {
+        var targets = ContainerCacheRefresh.readTargets(params);
+        if (targets.isEmpty() || targets.stream().anyMatch(ref -> ref.type() != CATEGORY_ZONE)) {
+            throw new IllegalArgumentException("请选择至少一个补货目标分类区");
+        }
+        var sources = readSources(params.get("sources"));
+        var area = optional(params, "workAreaRef", REGION);
+        var table = optional(params, "craftingTableRef", COORDINATE);
+        var cutter = optional(params, "stonecutterRef", COORDINATE);
+        boolean hasStations = table != null || cutter != null;
+        if (area == null && !hasStations || area != null && hasStations) {
+            throw new IllegalArgumentException("请选择工作区范围，或单独指定工作台、切石机");
+        }
+        var tableStand = optional(params, "craftingStandRef", COORDINATE);
+        var cutterStand = optional(params, "stonecutterStandRef", COORDINATE);
+        if (tableStand != null && table == null || cutterStand != null && cutter == null) {
+            throw new IllegalArgumentException("工位站位需要对应的工作台或切石机");
+        }
+        int boxes;
+        try {
+            boxes = Integer.parseInt(params.getOrDefault("maxBoxes", "2"));
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("maxBoxes 必须是正整数", exception);
+        }
+        if (boxes < 1) throw new IllegalArgumentException("maxBoxes 必须是正整数");
+        return new CraftRestockConfig(targets, sources, area, table, tableStand, cutter, cutterStand,
+                optional(params, "boxPlacementAreaRef", REGION), boxes,
+                optional(params, "emptyBoxSourceRef", COORDINATE, REGION),
+                optional(params, "overflowRef", COORDINATE, REGION, WAREHOUSE));
+    }
+
+    private static List<Source> readSources(String encoded) {
+        var sources = new ArrayList<Source>();
+        if (encoded != null) {
+            try {
+                for (var value : JsonParser.parseString(encoded).getAsJsonArray()) {
+                    var object = value.getAsJsonObject();
+                    if (!Set.of("kind", "ref").containsAll(object.keySet()) || !object.has("kind")) {
+                        throw new IllegalArgumentException("原材料来源需要 kind 和可选的 ref");
+                    }
+                    SourceKind kind = SourceKind.valueOf(object.getAsJsonPrimitive("kind").getAsString());
+                    var ref = object.get("ref");
+                    sources.add(new Source(kind, ref == null ? null : ResourceReference.parse(
+                            ref.getAsJsonPrimitive().getAsString())));
+                }
+            } catch (RuntimeException exception) {
+                throw new IllegalArgumentException("原材料来源格式或引用类型无效", exception);
+            }
+        }
+        if (sources.isEmpty()) throw new IllegalArgumentException("请选择至少一个原材料来源");
+        return List.copyOf(sources);
+    }
+
+    private static ResourceReference optional(Map<String, String> params, String key, ResourceType... types) {
+        if (!params.containsKey(key)) return null;
+        var ref = ResourceReference.parse(params.get(key));
+        if (!List.of(types).contains(ref.type())) throw new IllegalArgumentException(key + " 引用类型无效");
+        return ref;
+    }
+
+    public Stream<ResourceReference> references() {
+        return Stream.concat(Stream.concat(targets.stream(), sources.stream().map(Source::ref)),
+                Stream.of(workArea, craftingTable, craftingStand, stonecutter, stonecutterStand,
+                        boxPlacementArea, emptyBoxSource, overflow)).filter(Objects::nonNull);
+    }
+}

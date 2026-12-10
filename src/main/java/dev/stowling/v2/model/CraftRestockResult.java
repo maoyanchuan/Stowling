@@ -1,0 +1,27 @@
+package dev.stowling.v2.model;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/** Confirmed box counts and item counts for the most recent completed run of a restock task. */
+public record CraftRestockResult(UUID runId, long finishedAtEpochMilli, String summary,
+        Map<String, Integer> restockedBoxes, boolean usedMultiLevelCrafting, boolean reachedBoxLimit,
+        int reusedSourceBoxes, Destinations surplus, Destinations byproducts, List<SkippedTarget> skippedTargets) {
+    public CraftRestockResult {
+        restockedBoxes = Map.copyOf(restockedBoxes);
+        skippedTargets = List.copyOf(skippedTargets);
+    }
+
+    public record Destinations(Map<String, Integer> target, Map<String, Integer> robotWarehouse,
+            Map<String, Integer> overflow, Map<String, Integer> inventory) {
+        public Destinations {
+            target = Map.copyOf(target);
+            robotWarehouse = Map.copyOf(robotWarehouse);
+            overflow = Map.copyOf(overflow);
+            inventory = Map.copyOf(inventory);
+        }
+    }
+
+    public record SkippedTarget(UUID categoryZoneId, String itemId, String reason) {}
+}

@@ -8,6 +8,7 @@ import dev.stowling.automation.ItemIdentity;
 import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.backpack.BackpackModule;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.v2.model.ContainerInteraction.Operation;
 import dev.stowling.v2.model.ResourceReference;
@@ -161,9 +162,54 @@ public final class WarehouseModule {
 
         private Stocktake(List<ContainerTarget> targets, boolean skipFailures) {
             this.skipFailures = skipFailures;
+            planRoute(targets);
+        }
+
+        private void planRoute(List<ContainerTarget> targets) {
+            record Stop(double x, double y, double z, List<ContainerTarget> chests) {
+                double distanceSquared(Stop other) {
+                    double dx = x - other.x;
+                    double dy = y - other.y;
+                    double dz = z - other.z;
+                    return dx * dx + dy * dy + dz * dz;
+                }
+            }
+
             var seen = new HashSet<BlockPosition>();
+            var stations = new LinkedHashMap<AreaBounds, Stop>();
+            var remaining = new ArrayList<Stop>();
             for (var target : ContainerTarget.distinct(targets)) {
-                if (seen.add(stock.position(target))) pending.add(target);
+                if (!seen.add(stock.position(target))) continue;
+                var area = target.standingArea();
+                if (area == null) {
+                    var pos = target.position();
+                    remaining.add(new Stop(pos.x(), pos.y(), pos.z(), List.of(target)));
+                    continue;
+                }
+                var bounds = new AreaBounds(area.minX(), area.minY(), area.minZ(),
+                        area.maxX(), area.maxY(), area.maxZ());
+                var station = stations.computeIfAbsent(bounds, b -> {
+                    var stop = new Stop(((double) b.minX() + b.maxX()) / 2, b.minY(),
+                            ((double) b.minZ() + b.maxZ()) / 2, new ArrayList<>());
+                    remaining.add(stop);
+                    return stop;
+                });
+                station.chests().add(target);
+            }
+
+            int next = 0;
+            while (!remaining.isEmpty()) {
+                var currentStop = remaining.remove(next);
+                pending.addAll(currentStop.chests());
+                double nearest = Double.POSITIVE_INFINITY;
+                // Scanning in first-seen order lets the earlier stop win every tie.
+                for (int i = 0; i < remaining.size(); i++) {
+                    double distance = currentStop.distanceSquared(remaining.get(i));
+                    if (distance < nearest) {
+                        nearest = distance;
+                        next = i;
+                    }
+                }
             }
         }
 

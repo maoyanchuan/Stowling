@@ -32,6 +32,7 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class WarehouseModuleTest {
     private static final String STONE = "minecraft:stone";
@@ -376,6 +377,92 @@ class WarehouseModuleTest {
         assertSame(empty, game.stock.lastSlotRead(C).orElseThrow());
         assertEquals(1, request.successfulCount());
         assertEquals(Map.of(), request.confirmedTotals());
+    }
+
+    private static List<ContainerTarget> stocktakeVisits(List<ContainerTarget> input) {
+        var game = new Game() {
+            AreaBounds currentArea;
+
+            @Override
+            public NavigationStatus startInteraction(BlockPosition position, AreaBounds area) {
+                currentArea = area;
+                return super.startInteraction(position, area);
+            }
+
+            @Override
+            public boolean isWithinInteractionRange(BlockPosition position, AreaBounds area) {
+                return area != null && area.equals(currentArea);
+            }
+        };
+        var snapshot = new Slots(27, 1, Map.of(STONE, 1));
+        input.forEach(target -> game.live.put(target, snapshot));
+        var request = game.warehouse().stocktakeBestEffort(input);
+        assertEquals(TaskModuleState.SUCCEEDED, finish(request).state());
+        return game.opens;
+    }
+
+    @Test
+    void stocktakeGroupsScatteredChestsAndKeepsTheirInputOrder() {
+        var station = new AreaBounds(1, 64, 0, 3, 64, 0);
+        var sameStation = new AreaBounds(3, 64, 0, 1, 64, 0);
+        var a = new ContainerTarget(C.position(), "chest", station);
+        var b = new ContainerTarget(A.position(), "chest", sameStation);
+        var c = new ContainerTarget(B.position(), "chest", station);
+        var start = chest(0);
+        var far = chest(7);
+        var input = List.of(start, far, a, b, chest(5), c, A);
+        assertEquals(List.of(start, a, b, c, chest(5), far), stocktakeVisits(input));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void stocktakeSnakesThroughThreeRowsOfFour(boolean withStations) {
+        var rows = new ArrayList<List<ContainerTarget>>();
+        for (int row = 0; row < 3; row++) {
+            var chests = new ArrayList<ContainerTarget>();
+            for (int x = 0; x < 4; x++) {
+                int y = withStations ? 64 + row : 64;
+                int z = withStations ? row : 2 * row;
+                var area = withStations ? new AreaBounds(x, y, z, x, y, z) : null;
+                chests.add(new ContainerTarget(new BlockPosition(x, y, z + 1), "chest", area));
+            }
+            rows.add(chests);
+        }
+        var input = new ArrayList<ContainerTarget>();
+        if (withStations) {
+            for (int x = 0; x < 4; x++) {
+                for (var row : rows) input.add(row.get(x));
+            }
+        } else {
+            rows.forEach(input::addAll);
+        }
+        var expected = new ArrayList<>(rows.get(0));
+        expected.addAll(rows.get(1).reversed());
+        expected.addAll(rows.get(2));
+        assertEquals(expected, stocktakeVisits(input));
+    }
+
+    @Test
+    void equalDistancesFromStandingAreaCenterFavorTheFirstGroupInInput() {
+        var start = new ContainerTarget(B.position(), "chest", new AreaBounds(0, 64, 0, 3, 65, 0));
+        var right = new ContainerTarget(chest(4).position(), "chest", new AreaBounds(3, 64, 0, 3, 64, 0));
+        var left = chest(0);
+        assertEquals(List.of(start, left, right), stocktakeVisits(List.of(start, left, right)));
+        assertEquals(List.of(start, right, left), stocktakeVisits(List.of(start, right, left)));
+    }
+
+    @Test
+    void strictStocktakeStopsAtTheNearerDiagonalChestAndKeepsTheFirstRead() {
+        var game = new Game();
+        var start = chest(0);
+        var farther = chest(3);
+        var diagonal = new ContainerTarget(new BlockPosition(2, 66, 0), "chest");
+        game.live.put(start, new Slots(27, 1, Map.of(STONE, 8)));
+        game.jammed = diagonal;
+        var request = game.warehouse().stocktake(List.of(start, farther, diagonal));
+        assertEquals(TaskModuleResult.failed("箱盖受阻"), finish(request));
+        assertEquals(List.of(start, diagonal), game.opens);
+        assertEquals(Map.of(STONE, 8), request.confirmedTotals());
     }
 
     @Test

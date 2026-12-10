@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.LongSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.DyeColor;
 
@@ -33,11 +34,14 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor {
     private record Section(AreaBounds area, CategoryBindingDefinition binding) {}
 
     private static final WorldScanModule.Targets TYPES = containerTypes();
+    private static final int MAX_SECTIONS_PER_TICK = 64;
+    private static final long SCAN_BUDGET_NANOS = 2_000_000L;
     private final TaskExecutionContext context;
     private final Iterator<ResourceReference> selections;
     private final String currentDimension;
     private final Scanner scanner;
     private final WarehouseModule warehouse;
+    private final LongSupplier nanoTime;
     private final Set<BlockPosition> visited = new HashSet<>();
     private final ArrayDeque<Section> sections = new ArrayDeque<>();
     private final Map<BlockPosition, ContainerTarget> candidates = new LinkedHashMap<>();
@@ -55,11 +59,17 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor {
 
     ContainerInventoryRefresh(TaskExecutionContext context, List<ResourceReference> selections,
             String currentDimension, Scanner scanner, WarehouseModule warehouse) {
+        this(context, selections, currentDimension, scanner, warehouse, System::nanoTime);
+    }
+
+    ContainerInventoryRefresh(TaskExecutionContext context, List<ResourceReference> selections,
+            String currentDimension, Scanner scanner, WarehouseModule warehouse, LongSupplier nanoTime) {
         this.context = context;
         this.selections = selections.iterator();
         this.currentDimension = currentDimension;
         this.scanner = scanner;
         this.warehouse = warehouse;
+        this.nanoTime = nanoTime;
     }
 
     private static WorldScanModule.Targets containerTypes() {
@@ -83,21 +93,29 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor {
             if (!selections.hasNext()) return finish();
             return select(selections.next());
         }
-        var section = sections.element();
-        WorldScanResult result;
-        try {
-            if (scan == null) scan = scanner.scan(dimension, section.area(), TYPES);
-            result = scan.getNow(null);
-        } catch (RuntimeException failure) {
-            var cause = failure instanceof CompletionException && failure.getCause() != null
-                    ? failure.getCause() : failure;
-            return skipArea(cause.getMessage() == null ? cause.toString() : cause.getMessage());
+        long started = nanoTime.getAsLong();
+        for (int i = 0; i < MAX_SECTIONS_PER_TICK; i++) {
+            var section = sections.element();
+            WorldScanResult result;
+            try {
+                if (scan == null) scan = scanner.scan(dimension, section.area(), TYPES);
+                if (stopping) {
+                    scan.cancel(false);
+                    return finish();
+                }
+                result = scan.getNow(null);
+            } catch (RuntimeException failure) {
+                var cause = failure instanceof CompletionException && failure.getCause() != null
+                        ? failure.getCause() : failure;
+                return skipArea(cause.getMessage() == null ? cause.toString() : cause.getMessage());
+            }
+            if (result == null) return TaskModuleResult.waiting("正在扫描「" + name + "」");
+            scan = null;
+            if (!result.succeeded()) return skipArea(result.error());
+            collect(result, section.binding());
+            sections.remove();
+            if (sections.isEmpty() || nanoTime.getAsLong() - started >= SCAN_BUDGET_NANOS) break;
         }
-        if (result == null) return TaskModuleResult.waiting("正在扫描「" + name + "」");
-        scan = null;
-        if (!result.succeeded()) return skipArea(result.error());
-        collect(result, section.binding());
-        sections.remove();
         if (sections.isEmpty()) {
             visited.addAll(candidates.keySet());
             stocktake = warehouse.stocktakeBestEffort(List.copyOf(candidates.values()));

@@ -43,6 +43,7 @@ import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ContainerInventoryRefreshTest {
@@ -50,6 +51,8 @@ class ContainerInventoryRefreshTest {
     private final List<RegionDefinition> regions = new ArrayList<>();
     private final List<CategoryZoneDefinition> zones = new ArrayList<>();
     private final Map<AreaBounds, WorldScanResult> observations = new HashMap<>();
+    private final Map<AreaBounds, CompletableFuture<WorldScanResult>> pendingScans = new HashMap<>();
+    private long nanosPerScan;
     private final List<AreaBounds> scanned = new ArrayList<>();
     private final List<String> dimensions = new ArrayList<>();
     private final List<ContainerTarget> opened = new ArrayList<>();
@@ -116,6 +119,7 @@ class ContainerInventoryRefreshTest {
         scanned.add(area);
         dimensions.add(dimension);
         events.add("scan " + area.firstX());
+        if (pendingScans.containsKey(area)) return pendingScans.get(area);
         return CompletableFuture.completedFuture(WORLD.equals(dimension)
                 ? observations.get(area) : WorldScanResult.failure("维度不符"));
     }
@@ -160,7 +164,7 @@ class ContainerInventoryRefreshTest {
                 var options = ContainerCacheRefresh.from(step.parameters());
                 var warehouse = WarehouseModule.forContext(ctx, (target, request, use) -> open(target));
                 return new ContainerInventoryRefresh(ctx, options.targets(), WORLD,
-                        ContainerInventoryRefreshTest.this::scan, warehouse);
+                        ContainerInventoryRefreshTest.this::scan, warehouse, () -> scanned.size() * nanosPerScan);
             }
             public TaskModuleExecutor deposit(TaskExecutionContext ctx, ContainerTarget target, Map<String, Integer> items) {
                 throw new AssertionError();
@@ -177,6 +181,65 @@ class ContainerInventoryRefreshTest {
         for (int i = 0; i < 100 && manager.busy(); i++) manager.tick();
         assertFalse(manager.busy());
         return manager.runs().stream().filter(r -> r.runId().equals(runId)).findFirst().orElseThrow();
+    }
+
+    private List<AreaBounds> startBindingScans(int count) {
+        var bindings = new ArrayList<CategoryBindingDefinition>();
+        for (int x = 1; x <= count; x++) {
+            var storage = area(x, x);
+            bindings.add(new CategoryBindingDefinition(UUID.randomUUID(), area(0, 0), storage, "DIRECT_BLOCK_ID"));
+            observe(storage, chest(x, null));
+        }
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "分类区", bindings);
+        zones.add(zone);
+        start(Map.of("targetRef", "category-zone:" + zone.id()));
+        for (int i = 0; i < 5 && scanned.isEmpty(); i++) manager.tick();
+        return bindings.stream().map(CategoryBindingDefinition::storageArea).toList();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"3, 0, 3", "65, 0, 64", "3, 1000000, 2"})
+    void batchesReadyBindingsWithinCountAndTimeLimits(int count, long scanCost, int firstBatch) {
+        nanosPerScan = scanCost;
+        var areas = startBindingScans(count);
+        assertEquals(areas.subList(0, firstBatch), scanned);
+        if (firstBatch < count) manager.tick();
+        assertEquals(areas, scanned);
+        assertTrue(opened.isEmpty());
+        manager.tick();
+        assertEquals(List.of(at(1)), opened.stream().map(ContainerTarget::position).toList());
+        assertEquals(TaskRunState.SUCCEEDED, finish().state());
+        assertEquals(areas, scanned);
+        assertEquals(areas.stream().map(a -> at(a.firstX())).toList(),
+                opened.stream().map(ContainerTarget::position).toList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void pendingBindingIsReusedUntilCompletedOrCancelled(boolean cancel) {
+        var pending = new CompletableFuture<WorldScanResult>();
+        pendingScans.put(area(2, 2), pending);
+        var areas = startBindingScans(3);
+        assertEquals(areas.subList(0, 2), scanned);
+        manager.tick();
+        assertEquals(areas.subList(0, 2), scanned);
+        assertTrue(opened.isEmpty());
+        if (cancel) {
+            manager.cancel(runId);
+            var result = finish();
+            assertTrue(pending.isCancelled());
+            assertEquals(TaskRunState.CANCELLED, result.state());
+            assertEquals("已取消，已刷新 0 个容器", result.message());
+            assertEquals(areas.subList(0, 2), scanned);
+            assertTrue(opened.isEmpty());
+        } else {
+            pending.complete(observations.get(area(2, 2)));
+            manager.tick();
+            assertEquals(areas, scanned);
+            assertTrue(opened.isEmpty());
+            assertEquals(TaskRunState.SUCCEEDED, finish().state());
+            assertEquals(List.of(at(1), at(2), at(3)), opened.stream().map(ContainerTarget::position).toList());
+        }
     }
 
     @Test
@@ -205,13 +268,13 @@ class ContainerInventoryRefreshTest {
         assertEquals(TaskRunState.SUCCEEDED, result.state());
         assertEquals("已刷新 6 个容器", result.message());
         assertEquals(List.of("scan 0", "open 1", "scan 2", "scan 13", "open 3", "open 6",
-                "open 8", "open 13", "scan 20", "open 20"), events);
+                "open 13", "open 8", "scan 20", "open 20"), events);
         assertEquals(List.of(WORLD, WORLD, WORLD, WORLD), dimensions);
         assertEquals(List.of(at(1), at(2)), opened.getFirst().entrances());
         assertEquals(List.of(at(3), at(4)), opened.get(1).entrances());
-        assertEquals(java.util.Arrays.asList(null, area(30, 30), area(32, 32), null, area(40, 42), null),
+        assertEquals(java.util.Arrays.asList(null, area(30, 30), area(32, 32), area(40, 42), null, null),
                 opened.stream().map(ContainerTarget::standingArea).toList());
-        assertEquals(List.of(false, true, true, false, true, false),
+        assertEquals(List.of(false, true, true, true, false, false),
                 opened.stream().map(ContainerTarget::classificationStanding).toList());
     }
 
@@ -223,7 +286,8 @@ class ContainerInventoryRefreshTest {
                 List.of(binding), List.of(), List.of());
         var wrong = new CategoryZoneDefinition(UUID.randomUUID(), "地狱", List.of(binding), null, null, null, saved);
         var second = new CategoryBindingDefinition(UUID.randomUUID(), area(8, 8), area(9, 9), "DIRECT_BLOCK_ID");
-        var partial = new CategoryZoneDefinition(UUID.randomUUID(), "未加载区", List.of(binding, second));
+        var third = new CategoryBindingDefinition(UUID.randomUUID(), area(10, 10), area(11, 11), "DIRECT_BLOCK_ID");
+        var partial = new CategoryZoneDefinition(UUID.randomUUID(), "未加载区", List.of(binding, second, third));
         zones.addAll(List.of(wrong, partial));
         var mixed = region("混合区", 1, 5);
         var last = region("后区", 6, 7);
@@ -245,6 +309,8 @@ class ContainerInventoryRefreshTest {
                 "「未加载区」区块 0, 0 尚未加载", "「混合区」(2, 64, 0) 打不开", "「混合区」(3, 64, 0) 无法到达",
                 "「混合区」(4, 64, 0) 未收到")) assertTrue(result.message().contains(detail), result.message());
         assertEquals("minecraft:the_nether", dimensions.getFirst());
+        assertEquals(List.of(binding.storageArea(), binding.storageArea(), second.storageArea(), area(1, 5), area(6, 7)),
+                scanned);
         assertEquals(List.of(1, 2, 4, 5, 6), opened.stream().map(t -> t.position().x()).toList());
         assertEquals(Map.of("minecraft:glass", 8), context.workspace().warehouse().contents(old).orElseThrow());
     }

@@ -558,13 +558,14 @@ def test_fill_stations_shares_reachable_floor_and_preserves_manual_plans(
     page.locator("#category-scan-start").click()
     board = page.locator("#category-scan-map")
     board.get_by_role("button", name="站位", exact=True).click()
-    fill = board.get_by_role("button", name="补齐缺少的站位")
+    fill = board.get_by_role("button", name="补齐未配站位", exact=True)
     fill.click()
     assert board.locator(".area-help").inner_text() == (
-        f"新增 {0 if reuse else 1} 个站位，已关联 2 个绑定组。请手动选点：空组。")
+        f"已补齐 2 个绑定组（新增 {0 if reuse else 1} 个站位）。点站位可逐个核对或微调。"
+        "以下组附近无合适站立格，请手动选点：空组。")
     fill.click()
     assert board.locator("[data-station]").count() == 2
-    assert "新增 0 个站位，已关联 0 个绑定组" in board.locator(".area-help").inner_text()
+    assert "没有找到可站立的方块" in board.locator(".area-help").inner_text()
     page.locator("#category-scan-apply").click()
     scan = page.evaluate("window.__scanRequests.at(-1).scan")
     left, right, manual, skipped = [g["standingPlan"] for g in scan["templates"]]
@@ -603,14 +604,15 @@ def test_fill_stations_skips_uncertain_or_unreachable_floor(editor_page: Any, ob
     page.locator("#category-scan-apply").click()
     board = page.locator("#category-scan-map")
     board.get_by_role("button", name="站位", exact=True).click()
-    board.get_by_role("button", name="补齐缺少的站位").click()
-    assert board.locator(".area-help").inner_text() == "新增 0 个站位，已关联 0 个绑定组。请手动选点：多数母版。"
+    board.get_by_role("button", name="补齐未配站位", exact=True).click()
+    assert board.locator(".area-help").inner_text() == (
+        "没有找到可站立的方块。以下组附近无合适站立格，请手动选点：多数母版。")
     assert board.locator("[data-station]").count() == 0
     assert page.locator('#coordinate-form button[type="submit"]').is_enabled()
 
 
 @pytest.mark.parametrize("surface,extreme", [("stairs", True), ("slab", True), ("stairs", False), ("slab", False)])
-def test_fill_stations_uses_steps_and_previews_marginal_reach(editor_page: Any, surface, extreme) -> None:
+def test_fill_stations_applies_steps_and_marginal_reach_directly(editor_page: Any, surface, extreme) -> None:
     page = editor_page
     install_scan_service(page)
     page.evaluate("""([surface, extreme]) => {
@@ -630,28 +632,21 @@ def test_fill_stations_uses_steps_and_previews_marginal_reach(editor_page: Any, 
     page.locator("#category-scan-start").click()
     board = page.locator("#category-scan-map")
     board.get_by_role("button", name="站位", exact=True).click()
-    fill = board.get_by_role("button", name="补齐缺少的站位")
+    fill = board.get_by_role("button", name="补齐未配站位", exact=True)
     fill.click()
-    if extreme:
-        assert board.get_by_text("极限站位 · 靠箱侧（偏北）").is_visible()
-        assert board.locator("[data-station]").count() == 0
-        accept = board.get_by_role("button", name="采用选中的 ")
-        assert accept.is_disabled()
-        board.get_by_role("button", name="关闭预览").click()
-        assert board.locator("[data-station]").count() == 0
-        fill.click()
-        board.locator(".station-review-list input").check()
-        board.get_by_role("button", name="推荐 ·", exact=False).click()
-        assert board.locator(".station-preview").count() == 1
-        accept.click()
     assert board.locator("[data-station]").count() == 1
+    if extreme:
+        assert "其中 1 个组距离较远需靠边站" in board.locator(".area-help").inner_text()
+        assert "需靠北侧边缘站立" in board.locator(".station-edge-note").inner_text()
+    else:
+        assert board.locator(".station-edge-note").count() == 0
     page.locator("#category-scan-apply").click()
     point = page.evaluate("window.__scanRequests.at(-1).scan.templates[0].standingPlan.points[0]")
     assert point["position"] == {"x": 1, "y": 64, "z": 6 if extreme else 4}
 
 
 @pytest.mark.parametrize("role", ["anchor", "attachment", "support", "direct"])
-def test_station_review_excludes_displays_and_replaces_only_checked_group(editor_page: Any, role) -> None:
+def test_reassign_all_stations_excludes_displays_and_preserves_subregions(editor_page: Any, role) -> None:
     page = editor_page
     install_scan_service(page)
     page.evaluate("""role => {
@@ -681,26 +676,15 @@ def test_station_review_excludes_displays_and_replaces_only_checked_group(editor
     page.locator("#category-scan-start").click()
     board = page.locator("#category-scan-map")
     board.get_by_role("button", name="站位", exact=True).click()
-    review = board.get_by_role("button", name="预览各组推荐站位", exact=True)
-    review.click()
-    assert board.get_by_text("原站位位于展示方块", exact=True).count() == 2
-    board.locator(".station-review-list > div").nth(1).get_by_role("button", name="推荐 ·").click()
-    assert board.locator(".station-review-list .is-previewed label").inner_text() == "第二组"
-    assert set(board.locator("[data-area] text").all_text_contents()) == {"2识", "2储"}
-    assert board.get_by_role("button", name="采用选中的 ").is_disabled()
-    board.locator(".station-review-list input").first.check()
-    assert board.get_by_role("button", name="采用选中的 1 项").is_enabled()
-    assert set(board.locator("[data-area] text").all_text_contents()) == {"1识", "1储"}
-    board.get_by_role("button", name="关闭预览").click()
+    reassign = board.get_by_role("button", name="重配全部站位", exact=True)
+    reassign.click()
     assert board.locator("[data-station]").count() == 1
-    review.click()
-    board.locator(".station-review-list input").first.check()
-    board.get_by_role("button", name="采用选中的 ").click()
-    assert board.locator("[data-station]").count() == 2
+    assert "已重配 2 个绑定组" in board.locator(".area-help").inner_text()
+    assert set(board.locator("[data-area] text").all_text_contents()) == {"1识", "1储", "2识", "2储"}
     page.locator("#category-scan-apply").click()
     first, second = page.evaluate("window.__scanRequests.at(-1).scan.templates.map(g => g.standingPlan.points[0])")
     assert first["position"]["z"] == 3 and first["standingId"] != "original"
-    assert second["position"]["z"] == 4 and second["standingId"] == "original"
+    assert second["position"]["z"] == 3 and second["standingId"] == first["standingId"]
     assert first["subregionsEnabled"] and first["storageArea"] == second["storageArea"]
 
 
@@ -724,9 +708,12 @@ def test_fill_stations_recounts_unassigned_groups_after_each_shared_floor(editor
     page.locator("#category-scan-start").click()
     board = page.locator("#category-scan-map")
     board.get_by_role("button", name="站位", exact=True).click()
-    board.get_by_role("button", name="补齐缺少的站位").click()
-    assert board.locator(".area-help").inner_text() == "新增 2 个站位，已关联 6 个绑定组。"
+    board.get_by_role("button", name="补齐未配站位", exact=True).click()
+    assert board.locator(".area-help").inner_text() == "已补齐 6 个绑定组（新增 2 个站位）。点站位可逐个核对或微调。"
     assert board.locator("[data-station]").count() == 2
+    assert "站位 1 / 2" in board.locator(".area-toolbar").inner_text()
+    board.get_by_role("button", name="下一个站位").click()
+    assert "站位 2 / 2" in board.locator(".area-toolbar").inner_text()
 
 
 def test_scan_storage_policy_stays_outside_details_and_saves_without_reapplying(

@@ -381,15 +381,19 @@
         function edgeLabel(dx, dz) {
             const side = (dx < 0.5 ? "西" : dx > 0.5 ? "东" : "")
                 + (dz < 0.5 ? "北" : dz > 0.5 ? "南" : "");
-            return side ? `靠箱侧（偏${side}）` : "靠格心，余量较小";
+            return side ? `靠${side}侧边缘站立` : "靠格心站立（余量较小）";
         }
 
         function stationRecommendations(replace) {
             const edited = helpers.readBindings();
-            if (!edited) return {rows: [], message: "请先补全绑定组的识别区和储存区坐标。"};
+            if (!edited) return {applied: 0, added: 0, extremeCount: 0, skipped: [],
+                edgeNotes: new Map(), firstPosition: null,
+                message: "请先补全绑定组的识别区和储存区坐标。"};
             groups = edited;
             if (!replace && groups.every(g => g.standingPlan?.points?.length)) {
-                return {rows: [], message: "各绑定组都已有站位。"};
+                return {applied: 0, added: 0, extremeCount: 0, skipped: [],
+                    edgeNotes: new Map(), firstPosition: null,
+                    message: "所有绑定组都已有站位；如需全部重新生成，请点「重配全部站位」。"};
             }
             const bounds = mother(), displays = displayCells();
             const occupied = new Map(), containers = [], columns = new Map();
@@ -483,21 +487,58 @@
                     existing.add(best.candidate.key);
                 }
             }
-            const changes = rows.filter(r => r.next && (!r.old || pointKey(r.old.position) !== pointKey(r.next)));
-            const automatic = replace ? [] : changes.filter(r => !r.extreme);
-            const added = applyStations(automatic);
+            const changes = rows.filter(r => r.next
+                && (!r.old || pointKey(r.old.position) !== pointKey(r.next)));
             const skipped = [...new Set(rows.filter(r => !r.next).map(r => r.name))];
-            const review = replace ? rows : changes.filter(r => r.extreme);
-            if (replace) for (const old of draft.unassignedStations || []) {
-                if (displays.has(pointKey(old.position))) {
-                    review.push({name: "未关联站位", old, onDisplay: true});
+            let removedDisplayUnassigned = 0;
+            if (replace && draft.unassignedStations?.length) {
+                const kept = draft.unassignedStations.filter(old => !displays.has(pointKey(old.position)));
+                removedDisplayUnassigned = draft.unassignedStations.length - kept.length;
+                if (removedDisplayUnassigned) draft.unassignedStations = kept;
+            }
+            const added = applyStations(changes);
+            if (!changes.length && removedDisplayUnassigned) {
+                writeGroups();
+                notifyChanged();
+            }
+            const edgeNotes = new Map();
+            for (const row of rows) {
+                if (row.next && row.extreme) {
+                    edgeNotes.set(row.groupId, {name: row.name, direction: row.direction});
                 }
             }
-            let message = replace ? "点坐标查看该组的箱子和站位，勾选后可采用。" : rows.length
-                ? `新增 ${added} 个站位，已关联 ${automatic.length} 个绑定组。` : "各绑定组都已有站位。";
-            if (!replace && review.length) message += `另有 ${review.length} 个极限站位待确认。`;
-            if (skipped.length) message += `请手动选点：${skipped.join("、")}。`;
-            return {rows: review, message};
+            const appliedExtreme = changes.filter(r => r.extreme).length;
+            const totalStations = new Set([
+                ...(draft.unassignedStations || []).map(p => pointKey(p.position)),
+                ...groups.flatMap(g => (g.standingPlan?.points || []).map(p => pointKey(p.position)))
+            ]).size;
+            let message;
+            if (replace) {
+                if (!changes.length && !removedDisplayUnassigned) {
+                    message = skipped.length
+                        ? "没有可自动替换的站位。"
+                        : "当前全部站位都已是推荐位置，无需调整。";
+                } else {
+                    const base = changes.length
+                        ? `已重配 ${changes.length} 个绑定组（当前共 ${totalStations} 个站位）`
+                        : `已清理 ${removedDisplayUnassigned} 个位于展示格的未关联站位`;
+                    const edge = appliedExtreme
+                        ? `，其中 ${appliedExtreme} 个组距离较远需靠边站` : "";
+                    message = `${base}${edge}。点站位可逐个核对或微调。`;
+                }
+            } else if (changes.length) {
+                const edge = appliedExtreme
+                    ? `，其中 ${appliedExtreme} 个组距离较远需靠边站` : "";
+                message = `已补齐 ${changes.length} 个绑定组（新增 ${added} 个站位）${edge}。点站位可逐个核对或微调。`;
+            } else {
+                message = "没有找到可站立的方块。";
+            }
+            if (skipped.length) {
+                message += `以下组附近无合适站立格，请手动选点：${skipped.join("、")}。`;
+            }
+            const firstPosition = changes[0]?.next || rows.find(r => r.next)?.next || null;
+            return {applied: changes.length, added, extremeCount: appliedExtreme,
+                skipped, edgeNotes, firstPosition, message};
         }
 
         function applyStations(rows) {
@@ -519,7 +560,7 @@
                 const target = known.get(key);
                 reused.add(target);
                 const plan = group.standingPlan ||= {points: []};
-                if (!row.old) plan.enabled = true;
+                plan.enabled = true;
                 plan.points[row.index] = {...(plan.points[row.index] || {subregionsEnabled: false}),
                     position: {...row.next}, standingId: target.standingId};
             }

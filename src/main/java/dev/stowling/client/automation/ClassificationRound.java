@@ -184,6 +184,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             for (var item : source.getValue().entrySet()) {
                 var entry = cargo.identity(item.getKey());
                 if (item.getValue() <= 0 || entry.kind() == EMPTY_BOX) continue;
+                if (entry.kind() != LOOSE && !hasClassifiableContents(entry)) continue;
                 pending = true;
                 if (entry.kind() == FULL_BOX && surveyQuota(itemRoute(entry).targets())) return;
                 if (unpackLimit(entry) > 0) {
@@ -311,9 +312,20 @@ final class ClassificationRound implements TaskModuleExecutor {
         return 0;
     }
 
+    /** Only take box contents that have a real classification destination in this run. */
+    private boolean hasClassifiableContents(ClassificationManifest.Entry entry) {
+        if (entry.kind() == LOOSE || entry.kind() == EMPTY_BOX) return true;
+        return entry.contents().entrySet().stream().anyMatch(part ->
+                !cargo.route(part.getKey(), entry.contentLimits().get(part.getKey())).targets().isEmpty());
+    }
+
     private boolean prepareCarriedBoxes(Map<String, Integer> carried, BackpackModule.Contents pack, String focus) {
         for (String item : carried.keySet()) {
             var entry = cargo.identity(item);
+            if (entry.kind() != LOOSE && !hasClassifiableContents(entry)) {
+                returnCargo(Map.of(entry.key(), 1), "潜影盒内没有对应分类区物品");
+                return true;
+            }
             if (entry.kind() == FULL_BOX && surveyQuota(itemRoute(entry).targets())) return true;
             int unpack = unpackLimit(entry);
             if (unpack > 0) {
@@ -334,6 +346,7 @@ final class ClassificationRound implements TaskModuleExecutor {
                         : free + (b.slot() >= 9 && reserve == 0 ? 1 : 0))
                 .min().orElse(-1);
         var parts = new ArrayList<>(entry.contents().entrySet());
+        parts.removeIf(part -> cargo.route(part.getKey(), entry.contentLimits().get(part.getKey())).targets().isEmpty());
         if (focus != null) parts.sort(Comparator.comparing(part -> !part.getKey().equals(focus)));
         for (var part : parts) {
             var material = cargo.identity(part.getKey());

@@ -277,6 +277,19 @@ class IndependentClassificationAcceptanceTest {
         assertTrue(stock(LEFT).isEmpty() && game.backpack.isEmpty());
     }
 
+    @Test void leavesUnclaimedMixedBoxContentsInTheSourceBox() {
+        glassBin(StoragePolicy.DEFAULT);
+        overflow();
+        game.chest(LEFT, box(glass(8), new ItemStack(Items.STONE, 4)));
+
+        var result = complete(false);
+
+        assertEquals(Map.of(GLASS, 8), stock(BIN), result::message);
+        assertEquals(List.of(Map.of(STONE, 4)), boxesAt(LEFT), result::message);
+        assertTrue(stock(OVERFLOW).isEmpty(), result::message);
+        assertTrue(game.backpack.isEmpty(), result::message);
+    }
+
     @Test void choosesTheNextBinFromTheLatestPlayerPosition() {
         // From the source at y=64, glass is closer than oak. From stone at y=70, oak is closer.
         var stone = new BlockPosition(LEFT.x(), 70, LEFT.z());
@@ -626,13 +639,13 @@ class IndependentClassificationAcceptanceTest {
         var placed = world.placements.stream().map(r -> r.boxes().getFirst()).toList();
         assertFalse(placed.contains(MinecraftItemIdentity.key(full)));
         assertTrue(placed.containsAll(List.of(MinecraftItemIdentity.key(half), MinecraftItemIdentity.key(mixed))));
-        assertEquals(List.of(Map.of(GLASS, 13 * 64), Map.of(GLASS, 14 * 64), Map.of(STONE, 3)), offers(SITE, true));
+        assertEquals(List.of(Map.of(GLASS, 13 * 64), Map.of(GLASS, 14 * 64)), offers(SITE, true));
         assertEquals(List.of(Map.of(GLASS, FULL)), offers(SITE, false));
-        assertEquals(4, placed.size());
+        assertEquals(3, placed.size());
         assertTrue(offers(EMPTY, true).isEmpty());
-        assertEquals(1, boxesAt(LEFT).size() + boxesAt(SECOND).size());
-        assertEquals(List.of(Map.of(), Map.of()), boxesAt(EMPTY));
-        assertEquals(Map.of(STONE, 3), stock(OVERFLOW));
+        assertEquals(2, boxesAt(LEFT).size() + boxesAt(SECOND).size());
+        assertEquals(List.of(Map.of()), boxesAt(EMPTY));
+        assertTrue(stock(OVERFLOW).isEmpty());
         assertTrue(game.backpack.isEmpty());
     }
 

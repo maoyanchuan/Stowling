@@ -62,7 +62,8 @@ public final class RestockTargets {
                 if (UnstackableCategoryRule.isLayoutCategory(claim.itemId())) continue;
                 int limit = stackLimit.applyAsInt(claim.itemId());
                 for (var target : claim.containers()) {
-                    local.add(new Candidate(claim.itemId(), limit, target, false));
+                    var storage = target.standingArea() == null ? target : target.forClassificationStanding();
+                    local.add(new Candidate(claim.itemId(), limit, storage, false));
                     var policy = target.storagePolicy();
                     if (policy.mode() != StorageMode.NORMAL && policy.partialBoxDestinationRef() != null) {
                         for (var t : partials.apply(policy.partialBoxDestinationRef()))

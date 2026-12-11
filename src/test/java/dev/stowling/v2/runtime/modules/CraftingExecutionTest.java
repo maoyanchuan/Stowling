@@ -294,6 +294,26 @@ class CraftingExecutionTest {
         assertEquals(1, requests.size());
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 9})
+    void givesStationOneContinuousRequestForTheWholeLoad(int yield) {
+        int stacks = 27 / yield;
+        int crafts = stacks * 64;
+        var slots = new ArrayList<>(IntStream.range(0, 36).mapToObj(PlayerInventorySlot::empty).toList());
+        for (int i = 9; i < 9 + stacks; i++)
+            slots.set(i, new PlayerInventorySlot(i, "stone", "stone", 64, 64, List.of(), 0, 0));
+        bag = new PlayerInventorySnapshot(Map.of("stone", crafts), Map.of(), Map.of(), slots);
+        var step = new Step(CRAFTING_TABLE, Map.of(0, "stone"), new Amount("product", yield), crafts, Map.of());
+        var single = new CraftingPlan(7, "product", crafts * yield, crafts * yield, List.of(step),
+                Map.of("stone", (long) crafts), Map.of(), Map.of(), List.of());
+        var crafting = new CraftingModule(() -> snapshot, nav, inventory, workstations, key -> 64);
+        var run = crafting.start(new CraftingExecutionRequest(snapshot, single, stations, account));
+        run.poll();
+        assertEquals(crafts, requests.getFirst().requestedCrafts());
+        assertEquals(SUCCEEDED, run.poll().state());
+        assertEquals(1, requests.size());
+    }
+
     private void invalidate() {
         current = new CraftingRecipeSnapshot(8, List.of(), List.of());
     }

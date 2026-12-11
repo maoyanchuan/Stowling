@@ -94,11 +94,47 @@ public final class CraftingExecution {
             upper = Math.min(upper, available.getOrDefault(input.getKey(), 0) / input.getValue());
             if (upper == 0) return stop(State.FAILED, "未锁定原料不足：" + input.getKey());
         }
-        int crafts = fittingCrafts(step, contents, observation.get().snapshot().slots(), upper);
+        var slots = observation.get().snapshot().slots();
+        int crafts = fittingCrafts(step, contents, slots, upper);
+        if (crafts < upper && step.returned().isEmpty() && !inputs.containsKey(step.resultPerCraft().itemKey())) {
+            crafts = continuousCrafts(step, inputs, contents, slots, crafts, upper);
+        }
         if (crafts == 0) return stop(State.FAILED, "主背包放不下本次成品和返还物");
         batch = workstations.start(new WorkstationInteractionRequest(station.dimension(), station.position(),
                 step.workstation(), step.inputs(), step.resultPerCraft().itemKey(), step.resultPerCraft().count(), crafts, step.displayId(), !step.returned().isEmpty()));
         return pending("等待工作站回执");
+    }
+
+    private int continuousCrafts(Step step, Map<String, Integer> inputs, Contents contents,
+            List<PlayerInventorySlot> slots, int alreadyFit, int upper) {
+        var locks = inventory.lockedSlots();
+        // Count hotbar ingredients first so consuming them can never earn a cargo slot.
+        var sources = slots.stream().filter(s -> inputs.containsKey(s.key()) && !locks.contains(s.index()))
+                .sorted(java.util.Comparator.comparingInt(PlayerInventorySlot::index)).toList();
+        int wave = sources.stream().mapToInt(PlayerInventorySlot::maxCount).min().orElse(1);
+        String product = step.resultPerCraft().itemKey();
+        int size = slots.stream().filter(s -> s.key().equals(product) && s.count() > 0)
+                .mapToInt(PlayerInventorySlot::maxCount).findFirst().orElseGet(() -> stackLimit.applyAsInt(product));
+        int room = contents.cargoRemainingCapacity(product, size);
+        int fitted = 0;
+        while (fitted < upper) {
+            int end = fitted + Math.min(wave, upper - fitted);
+            int count = end;
+            for (; count > fitted; count--) {
+                var used = new HashMap<String, Integer>();
+                for (var e : inputs.entrySet()) used.put(e.getKey(), count * e.getValue());
+                int freed = 0;
+                for (var slot : sources) {
+                    int left = used.get(slot.key());
+                    if (left >= slot.count() && slot.index() >= 9) freed++;
+                    used.put(slot.key(), Math.max(0, left - slot.count()));
+                }
+                if ((long) count * step.resultPerCraft().count() <= room + (long) freed * size) break;
+            }
+            if (count < end) return Math.max(alreadyFit, count);
+            fitted = end;
+        }
+        return fitted;
     }
 
     private record OutputSpace(long perCraft, int stackSize, int partialRoom) {

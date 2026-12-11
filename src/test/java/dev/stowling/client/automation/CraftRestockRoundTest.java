@@ -117,6 +117,90 @@ class CraftRestockRoundTest {
         assertTrue(result.skippedTargets().stream().allMatch(t -> t.reason().contains("原料不足 1 盒")));
     }
 
+    @Test void stoneStockOpensOnlyReachableFullBoxTargetsInConfigurationOrder() {
+        var stone = new Slot(Map.of("stone", Optional.empty()));
+        world.stations = Set.of(WorkstationType.CRAFTING_TABLE, WorkstationType.STONECUTTER);
+        world.book(new Recipe(Layout.STONECUTTING, 1, 1, Map.of(0, stone), new Amount("stone_slab", 2)),
+                recipe("planks", "wooden_button", 1, null),
+                new Recipe(Layout.SHAPED, 2, 1, Map.of(0, stone, 1, stone), new Amount("pressure_plate", 1)),
+                new Recipe(Layout.STONECUTTING, 1, 1, Map.of(0, stone), new Amount("stone_bricks", 1)));
+        world.at(SOURCE).put("stone", 27 * 64);
+        world.target("stone_slab", chest(10), 1);
+        world.target("pressure_plate", chest(11), 1);
+        world.target("wooden_button", chest(12), 1);
+        world.target("stone_bricks", chest(13), 1);
+
+        var result = finish(round(1), TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(List.of(SOURCE), List.of(chest(10)), List.of(chest(13))), world.inspections);
+        assertEquals(List.of("pressure_plate", "wooden_button"), result.skippedTargets().stream()
+                .filter(t -> t.reason().contains("原料不足")).map(CraftRestockResult.SkippedTarget::itemId).toList());
+    }
+
+    private CraftRestockRound startSlowFilter() {
+        world.target("old", chest(10), 1);
+        world.target("new", chest(11), 1);
+        world.target(PRODUCT, TARGET, 1);
+        world.book(recipe(RAW, "old", 64, null), recipe("missing", "new", 64, null),
+                recipe("mold", PRODUCT, 16, "mold"));
+        world.at(SOURCE).put(RAW, 27);
+        // A single returned mold can produce a full box only over successive crafts.
+        world.at(SOURCE).put("mold", 1);
+        var round = round(1);
+        awaitAction(round, "盘点原材料来源");
+        round.tick(); // Receive the source inventory.
+        for (int tick = 0; tick < 3; tick++) {
+            var result = round.tick();
+            assertEquals(TaskModuleState.RUNNING, result.state());
+            assertEquals("按一盒用料筛选目标", result.message());
+            assertEquals(List.of(List.of(SOURCE)), world.inspections);
+            assertTrue(saved.isEmpty());
+        }
+        return round;
+    }
+
+    @Test void pendingOneBoxQuerySurvivesMultipleTicksAndKeepsItsTarget() {
+        var result = finish(startSlowFilter(), TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(List.of(SOURCE), List.of(chest(10)), List.of(TARGET)), world.inspections);
+        assertEquals(List.of("new"), result.skippedTargets().stream().filter(t -> t.reason().contains("原料不足"))
+                .map(CraftRestockResult.SkippedTarget::itemId).toList());
+    }
+
+    @Test void stopDuringPendingQueryEndsOnTheNextTick() {
+        var round = startSlowFilter();
+        round.requestStop();
+        assertEquals(TaskModuleState.SUCCEEDED, round.tick().state());
+        assertTrue(round.safeToStop());
+        assertTrue(saved.getFirst().skippedTargets().isEmpty());
+        assertEquals(List.of(List.of(SOURCE)), world.inspections);
+    }
+
+    @Test void eatingDuringPendingQueryRescansEveryCandidateWithFreshMaterialsAndRecipes() {
+        var round = startSlowFilter();
+        round.requestFoodPause();
+        assertEquals(TaskModuleState.WAITING, round.tick().state());
+        assertTrue(round.pausedForFood());
+        world.at(SOURCE).clear();
+        world.at(SOURCE).put("fresh", 27);
+        world.book(recipe(RAW, "old", 64, null), recipe("fresh", "new", 64, null),
+                recipe("mold", PRODUCT, 16, "mold"));
+        round.resumeAfterFood();
+        var result = finish(round, TaskModuleState.SUCCEEDED);
+        assertEquals(2, world.stationChecks);
+        assertEquals(List.of(List.of(SOURCE), List.of(SOURCE), List.of(chest(11))), world.inspections);
+        assertEquals(List.of("old", PRODUCT), result.skippedTargets().stream().filter(t -> t.reason().contains("原料不足"))
+                .map(CraftRestockResult.SkippedTarget::itemId).toList());
+    }
+
+    @Test void changedRecipeSnapshotDuringPendingQueryStopsBeforeOpeningAnyTarget() {
+        var round = startSlowFilter();
+        world.book(recipe(RAW, PRODUCT, 16, null));
+        var result = round.tick();
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertTrue(result.message().contains("配方快照已失效"));
+        assertTrue(saved.getFirst().skippedTargets().isEmpty());
+        assertEquals(List.of(List.of(SOURCE)), world.inspections);
+    }
+
     @Test void missingRecipesAndMaterialsNeverOpenTargetsAndUnknownOrFullTargetsReuseTheLedger() {
         world.target("unknown",chest(11),27);
         world.unreadable.add(chest(11));

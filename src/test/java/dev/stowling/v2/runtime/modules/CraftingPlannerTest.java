@@ -200,4 +200,101 @@ class CraftingPlannerTest {
         assertTrue(result.obstacles().stream().anyMatch(o -> o.itemKey().equals("log")));
         assertEquals(OptionalLong.of(1728), planner.maximum(snapshot, req));
     }
+
+    private static CraftingPlanningContext prepare(CraftingRecipeSnapshot book, Map<String, Integer> stock) {
+        return new CraftingPlanningContext(book, stock, Set.of(STONECUTTER, CRAFTING_TABLE));
+    }
+
+    private static void resolves(CraftingPlanner.Query query, boolean enough, int stepLimit) {
+        var expected = enough ? CraftingPlanner.Status.ENOUGH : CraftingPlanner.Status.INSUFFICIENT;
+        for (int i = 0; i < stepLimit; i++) {
+            var status = query.advance(1);
+            if (status == CraftingPlanner.Status.COMPUTING) continue;
+            assertEquals(expected, status);
+            assertEquals(status, query.advance(2));
+            return;
+        }
+        fail("Query still computing after " + stepLimit + " transitions");
+    }
+
+    private static CraftingRecipeSnapshot stoneRecipes() {
+        var stone = slot("stone");
+        var brick = slot("brick");
+        var cobble = slot("cobble");
+        var slab = slot("slab");
+        var chiseled = slot("chiseled");
+        return book(recipe(SHAPED, "furnace", 1, cobble, cobble, cobble, cobble, cobble, cobble, cobble, cobble),
+                recipe(SHAPED, "lodestone", 1, chiseled, chiseled, chiseled, chiseled, chiseled, chiseled,
+                        chiseled, chiseled, slot("iron")),
+                recipe(STONECUTTING, "cobble", 1, stone), recipe(STONECUTTING, "brick", 1, stone),
+                recipe(SHAPED, "brick", 4, stone, stone, stone, stone),
+                recipe(STONECUTTING, "slab", 2, stone), recipe(SHAPED, "slab", 6, brick, brick, brick),
+                recipe(STONECUTTING, "chiseled", 1, brick), recipe(SHAPED, "chiseled", 1, slab, slab),
+                recipe(STONECUTTING, "stairs", 1, brick), recipe(SHAPED, "stairs", 4, brick, brick, brick, brick, brick, brick),
+                recipe(SHAPED, "plate", 1, stone, stone), recipe(SHAPED, "plank", 4, slot("log")),
+                recipe(SHAPED, "pick", 1, cobble, cobble, cobble, slot("stick"), slot("stick")));
+    }
+
+    @Test
+    void oneStoneBoxFiltersTargetsAndChecksWholeBoxThresholdsWithinFixedBudgets() {
+        var context = prepare(stoneRecipes(), Map.of("stone", 1728, "iron", 0));
+        assertEquals(Set.of("stone", "cobble", "furnace", "brick", "slab", "chiseled", "stairs", "plate"),
+                context.reachableItems());
+        for (String key : List.of("lodestone", "plank", "pick", "iron", "furnace", "plate", "stone"))
+            resolves(context.query(key, 1728), false, 1);
+        for (String key : List.of("brick", "slab", "chiseled", "stairs"))
+            resolves(context.query(key, 1728), true, 80);
+        resolves(context.query("furnace", 216), true, 200);
+        resolves(context.query("plate", 864), true, 40);
+        var tableOnly = new CraftingPlanningContext(stoneRecipes(), Map.of("stone", 1728), Set.of(CRAFTING_TABLE));
+        assertFalse(tableOnly.reachableItems().contains("cobble"));
+        assertFalse(tableOnly.reachableItems().contains("furnace"));
+    }
+
+    @Test
+    void equivalentIntermediateRoutesAreMergedEvenWhenTheMissingSlotIsIndividuallyReachable() {
+        var stone = slot("stone");
+        var brick = slot("brick");
+        var book = book(recipe(STONECUTTING, "brick", 1, stone), recipe(SHAPED, "brick", 1, stone),
+                recipe(Layout.SHAPELESS, "brick", 1, stone), recipe(SHAPED, "iron", 1, stone),
+                recipe(SHAPED, "target", 1, brick, brick, brick, brick, brick, brick, brick, brick, slot("iron")));
+        var stock = Map.of("stone", 8, "unrelated", 1);
+        var query = prepare(book, stock).query("target", 1);
+        assertEquals(CraftingPlanner.Status.COMPUTING, query.advance(1));
+        resolves(query, planner.plan(book, request("target", 1, stock)).complete(), 1800);
+        resolves(prepare(book, Map.of("stone", 9)).query("target", 1), true, 300);
+    }
+
+    @Test
+    void batchFailureLeavesOtherStationsAndMixedAllocationsAvailable() {
+        var stone = slot("stone");
+        var book = book(recipe(STONECUTTING, "part", 1, slot("offcut")), recipe(SHAPED, "part", 4, stone, stone));
+        resolves(prepare(book, Map.of("offcut", 1, "stone", 864)).query("part", 1728), true, 60);
+        resolves(prepare(book, Map.of("offcut", 864, "stone", 432)).query("part", 1728), true, 180);
+    }
+
+    @Test
+    void incrementalQueriesBacktrackAndAgreeWithSynchronousNetProduction() {
+        var family = slot("oak", "spruce");
+        var book = book(recipe(SHAPED, "part", 1, family), recipe(SHAPED, "kit", 1, slot("part"), slot("oak")));
+        var stock = Map.of("oak", 2, "spruce", 2, "kit", 1728);
+        var context = prepare(book, stock);
+        for (int count : List.of(2, 3)) {
+            var query = context.query("kit", count);
+            if (count == 2) assertEquals(CraftingPlanner.Status.COMPUTING, query.advance(1));
+            resolves(query, planner.plan(book, request("kit", count, stock)).complete(), 1000);
+        }
+    }
+
+    @Test
+    void forwardClosureOnlyAddsReturnsFromReachableChoicesAndRevisitsUnlockedSlots() {
+        var container = new Slot(Map.of("milk", Optional.of(new Amount("bucket", 1)),
+                "water", Optional.of(new Amount("bottle", 1)), "wheat", Optional.empty()));
+        var book = book(recipe(SHAPED, "dough", 1, container), recipe(SHAPED, "milk", 1, slot("cow")),
+                recipe(SHAPED, "kit", 1, slot("bucket"), slot("dough")));
+        var context = prepare(book, Map.of("cow", 2, "wheat", 1));
+        assertTrue(context.reachableItems().containsAll(Set.of("bucket", "kit")));
+        assertFalse(context.reachableItems().contains("bottle"));
+        resolves(context.query("kit", 2), true, 600);
+    }
 }

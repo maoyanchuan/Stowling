@@ -14,6 +14,7 @@ import static dev.stowling.client.automation.RestockCargo.add;
 /** Runs one confirmed operation at a time. A tick never restarts an in-flight request. */
 final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
     private enum FoodPause { NONE, REQUESTED, PAUSED }
+    private static final String MATERIAL_FILTER = "按一盒用料筛选目标";
     private record Step(String label, Supplier<TaskModuleExecutor> start) {}
     private final UUID runId;
     private final RestockWork game;
@@ -187,7 +188,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         action("盘点原材料来源", () -> game.inspect(sources, reads -> {
             if (foodPause == FoodPause.REQUESTED || stopping) return;
             stock = RestockSources.inventory(sources, t -> Optional.ofNullable(reads.get(t.physicalPosition())));
-            next("按一盒用料筛选目标", this::filterByMaterials);
+            next(MATERIAL_FILTER, this::filterByMaterials);
         }));
     }
 
@@ -199,14 +200,43 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             finish(reason, Map.of());
             return;
         }
-        targets.removeIf(t -> {
-            var request = new CraftingPlanRequest(t.item(), 27 * t.limit(), stock.available(), stations);
-            if (game.crafting().plan(book, request).complete()) return false;
-            note(t, "原料不足 1 盒" + (stock.unknown().isEmpty() ? "" : "（部分来源库存未知）"));
-            return true;
-        });
-        if (targets.isEmpty()) finish("剩余目标的已知原料均不足 1 盒", Map.of());
-        else nextTarget();
+        new MaterialFilter().advance();
+    }
+
+    // Only the queued continuation owns this scan. Pausing or stopping clears the queue.
+    private final class MaterialFilter {
+        private static final int QUERIES_PER_TICK = 4;
+        private static final int STEPS_PER_QUERY = 32;
+        private final CraftingPlanningContext context = game.crafting().prepare(book, stock.available(), stations);
+        private final List<RestockWork.Target> candidates = targets.stream()
+                .filter(t -> context.reachableItems().contains(t.item())).toList();
+        private final Set<RestockWork.Target> enough = new HashSet<>();
+        private int cursor;
+        private CraftingPlanner.Query query;
+
+        void advance() {
+            for (int i = 0; i < QUERIES_PER_TICK && cursor < candidates.size(); i++) {
+                var candidate = candidates.get(cursor);
+                if (query == null) query = context.query(candidate.item(), 27 * candidate.limit());
+                var status = query.advance(STEPS_PER_QUERY);
+                if (status == CraftingPlanner.Status.COMPUTING) break;
+                if (status == CraftingPlanner.Status.ENOUGH) enough.add(candidate);
+                query = null;
+                cursor++;
+            }
+            if (cursor < candidates.size()) {
+                next(MATERIAL_FILTER, this::advance);
+                return;
+            }
+            // Commit skips in configuration order only after the whole scan completes.
+            targets.removeIf(t -> {
+                if (enough.contains(t)) return false;
+                note(t, "原料不足 1 盒" + (stock.unknown().isEmpty() ? "" : "（部分来源库存未知）"));
+                return true;
+            });
+            if (targets.isEmpty()) finish("剩余目标的已知原料均不足 1 盒", Map.of());
+            else nextTarget();
+        }
     }
 
     private void nextTarget() {
@@ -598,6 +628,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
 
     private TaskModuleResult finish(String reason, Map<String,Integer> unknown) {
         if (terminal != null) return terminal;
+        steps.clear();
         credit();
         var ground = cargo.boxes.stream().filter(b -> b.placed!=null).map(b -> b.placed.target().position()).toList();
         int fullBoxes = restocked.values().stream().mapToInt(Integer::intValue).sum();

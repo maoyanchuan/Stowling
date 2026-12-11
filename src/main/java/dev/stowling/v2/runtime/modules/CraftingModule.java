@@ -4,7 +4,10 @@ import dev.stowling.automation.CraftingRecipePort;
 import dev.stowling.automation.CraftingRecipeSnapshot;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.WorkstationInteractionPort;
+import dev.stowling.automation.WorkstationType;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.OptionalLong;
 import java.util.function.ToIntFunction;
 
@@ -33,6 +36,11 @@ public final class CraftingModule {
 
     public CraftingRecipeSnapshot snapshot() {
         return recipes.snapshot();
+    }
+
+    public CraftingPlanningContext prepare(CraftingRecipeSnapshot snapshot, Map<String, Integer> available,
+            Set<WorkstationType> stations) {
+        return new CraftingPlanningContext(snapshot, available, stations);
     }
 
     public CraftingPlan plan(CraftingRecipeSnapshot snapshot, CraftingPlanRequest request) {

@@ -3,7 +3,6 @@ package dev.stowling.v2.runtime.modules;
 import dev.stowling.automation.CraftingRecipeSnapshot;
 import dev.stowling.automation.CraftingRecipeSnapshot.Recipe;
 import dev.stowling.automation.CraftingRecipeSnapshot.Slot;
-import dev.stowling.automation.WorkstationType;
 import dev.stowling.v2.runtime.modules.CraftingPlan.Obstacle;
 import dev.stowling.v2.runtime.modules.CraftingPlan.Step;
 import java.util.ArrayDeque;
@@ -12,6 +11,7 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -19,19 +19,44 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/** All search state belongs to one call. Neither entry point needs a player or a workstation. */
+/** Planning and threshold queries share the same resumable recipe search. */
 public final class CraftingPlanner {
+    public enum Status { COMPUTING, ENOUGH, INSUFFICIENT }
+
+    public static final class Query {
+        private final Search search;
+
+        Query(CraftingPlanningContext context, String key, int count) {
+            if (key.isBlank() || count < 1) throw new IllegalArgumentException("目标或数量无效");
+            search = new Search(context, key, count, CraftingPlanRequest.DEFAULT_MAX_DEPTH, Mode.THRESHOLD);
+        }
+
+        /** One unit executes one queued search transition. A terminal answer is stable. */
+        public Status advance(int budget) {
+            if (budget < 1) throw new IllegalArgumentException("步数必须为正");
+            search.advance(budget);
+            if (search.bestCount >= search.targetCount) return Status.ENOUGH;
+            return search.pending.isEmpty() ? Status.INSUFFICIENT : Status.COMPUTING;
+        }
+    }
+
+    private enum Mode { PLAN, THRESHOLD, CAPACITY }
+
     public CraftingPlan plan(CraftingRecipeSnapshot snapshot, CraftingPlanRequest request) {
-        var search = new Search(snapshot, request, false);
-        search.run();
-        return search.plan();
+        return solve(snapshot, request, Mode.PLAN).plan();
     }
 
     /** Independent of targetCount. Empty means a repeatable series of crafts replenishes its inputs. */
     public OptionalLong maximum(CraftingRecipeSnapshot snapshot, CraftingPlanRequest request) {
-        var search = new Search(snapshot, request, true);
-        search.run();
+        var search = solve(snapshot, request, Mode.CAPACITY);
         return search.unbounded ? OptionalLong.empty() : OptionalLong.of(search.bestCount);
+    }
+
+    private Search solve(CraftingRecipeSnapshot snapshot, CraftingPlanRequest request, Mode mode) {
+        var context = new CraftingPlanningContext(snapshot, request.available(), request.workstations());
+        var search = new Search(context, request.targetKey(), request.targetCount(), request.maxDepth(), mode);
+        while (!search.finished()) search.advance(1024);
+        return search;
     }
 
     private record History(History previous, Recipe recipe, Map<Integer, String> inputs, int crafts) {}
@@ -54,107 +79,52 @@ public final class CraftingPlanner {
     }
 
     private static final class Search {
-        final CraftingRecipeSnapshot snapshot;
-        final CraftingPlanRequest request;
-        final boolean capacity;
-        final Map<String, List<Recipe>> recipes = new HashMap<>();
-        final Set<String> returnKeys = new HashSet<>();
+        final CraftingPlanningContext context;
+        final String targetKey;
+        final int targetCount;
+        final int maxDepth;
+        final Mode mode;
         final Deque<Runnable> pending = new ArrayDeque<>();
         final Map<Map<String, Long>, Long> visited = new HashMap<>();
         final Set<Obstacle> obstacles = new LinkedHashSet<>();
         long bestCount;
-        long ceiling;
+        final long ceiling;
         History best;
         boolean unbounded;
 
-        Search(CraftingRecipeSnapshot snapshot, CraftingPlanRequest request, boolean capacity) {
-            this.snapshot = snapshot;
-            this.request = request;
-            this.capacity = capacity;
-            for (Recipe recipe : snapshot.recipes()) {
-                if (request.workstations().contains(recipe.layout().workstation())) {
-                    recipes.computeIfAbsent(recipe.result().itemKey(), key -> new ArrayList<>()).add(recipe);
-                    recipe.cells().values().forEach(slot -> slot.alternatives().values().forEach(
-                            returned -> returned.ifPresent(amount -> returnKeys.add(amount.itemKey()))));
-                }
-            }
-            recipes.values().forEach(list -> list.sort(Comparator.comparing(
-                    recipe -> recipe.layout().workstation() != WorkstationType.STONECUTTER)));
-        }
-
-        void run() {
-            Map<String, Long> stock = new HashMap<>();
-            request.available().forEach((key, value) -> {
-                if (value > 0 && !key.equals(request.targetKey())) stock.put(key, value.longValue());
+        Search(CraftingPlanningContext context, String targetKey, int targetCount, int maxDepth, Mode mode) {
+            this.context = context;
+            this.targetKey = targetKey;
+            this.targetCount = targetCount;
+            this.maxDepth = maxDepth;
+            this.mode = mode;
+            ceiling = context.ceiling(targetKey);
+            if (mode == Mode.THRESHOLD && ceiling < targetCount) return;
+            pending.push(() -> {
+                var stock = new HashMap<>(context.stock);
+                stock.remove(targetKey);
+                root(new State(stock, null), 0, null);
             });
-            if (directBatch(stock)) return;
-            ceiling = supplyCeiling(request.targetKey(), stock, new HashSet<>(), new HashMap<>());
-            root(new State(stock, null), 0, null);
-            while (!pending.isEmpty() && !unbounded && (capacity || bestCount < request.targetCount())) {
-                pending.pop().run();
-            }
         }
 
-        // Count each input family independently, so shared stock can only inflate this bound.
-        // A cycle or returned input is unconstrained here. Only a replayable plan proves attainability.
-        long supplyCeiling(String key, Map<String, Long> stock, Set<String> path, Map<String, Long> known) {
-            if (known.containsKey(key)) return known.get(key);
-            if (path.size() >= request.maxDepth() || !path.add(key)) return Long.MAX_VALUE;
-            long total = stock.getOrDefault(key, 0L);
-            for (Recipe recipe : recipes.getOrDefault(key, List.of())) {
-                Map<Set<String>, Integer> families = new HashMap<>();
-                recipe.cells().values().forEach(slot -> families.merge(slot.alternatives().keySet(), 1, Integer::sum));
-                long runs = Long.MAX_VALUE;
-                for (var family : families.entrySet()) {
-                    long supply = 0;
-                    for (String input : family.getKey()) {
-                        long amount = returnKeys.contains(input) ? Long.MAX_VALUE : supplyCeiling(input, stock, path, known);
-                        supply += Math.min(Long.MAX_VALUE - supply, amount);
-                    }
-                    runs = Math.min(runs, supply / family.getValue());
-                }
-                int yield = recipe.result().count();
-                if (runs > (Long.MAX_VALUE - total) / yield) {
-                    total = Long.MAX_VALUE;
-                    break;
-                }
-                total += runs * yield;
-            }
-            path.remove(key);
-            known.put(key, total);
-            return total;
+        boolean finished() {
+            return pending.isEmpty() || unbounded || (mode != Mode.CAPACITY && bestCount >= targetCount);
         }
 
-        // The common single fixed recipe from raw stock has a closed-form capacity.
-        boolean directBatch(Map<String, Long> stock) {
-            var choices = recipes.getOrDefault(request.targetKey(), List.of());
-            if (choices.size() != 1) return false;
-            var recipe = choices.getFirst();
-            Map<Integer, String> inputs = new HashMap<>();
-            Map<String, Long> perCraft = new HashMap<>();
-            for (var cell : recipe.cells().entrySet()) {
-                var alternatives = cell.getValue().alternatives();
-                if (alternatives.size() != 1) return false;
-                var input = alternatives.entrySet().iterator().next();
-                if (input.getValue().isPresent() || recipes.containsKey(input.getKey())) return false;
-                inputs.put(cell.getKey(), input.getKey());
-                add(perCraft, input.getKey(), 1);
-            }
-            long crafts = capacity ? Integer.MAX_VALUE
-                    : Math.ceilDiv((long) request.targetCount(), recipe.result().count());
-            for (var input : perCraft.entrySet()) {
-                crafts = Math.min(crafts, stock.getOrDefault(input.getKey(), 0L) / input.getValue());
-            }
-            bestCount = crafts * recipe.result().count();
-            if (crafts > 0) best = new History(null, recipe, inputs, Math.toIntExact(crafts));
-            if (!capacity && bestCount < request.targetCount()) {
-                for (var input : perCraft.entrySet()) {
-                    if (stock.getOrDefault(input.getKey(), 0L) / input.getValue() == crafts) {
-                        unavailable(bestCount, input.getKey(), true);
-                    }
+        void advance(int budget) {
+            for (int i = 0; i < budget && !finished(); i++) pending.pop().run();
+        }
+
+        // Keep sibling branches lazy, so a transition never expands a whole recipe subtree.
+        <T> void each(Iterator<T> choices, Consumer<T> visit) {
+            if (!choices.hasNext()) return;
+            pending.push(new Runnable() {
+                public void run() {
+                    T choice = choices.next();
+                    if (choices.hasNext()) pending.push(this);
+                    visit.accept(choice);
                 }
-            }
-            return true;
+            });
         }
 
         void root(State state, long produced, Trail trail) {
@@ -163,14 +133,14 @@ public final class CraftingPlanner {
                 best = state.history();
                 obstacles.clear();
             }
-            if (!capacity && produced >= request.targetCount()) return;
+            if (mode != Mode.CAPACITY && produced >= targetCount) return;
             if (produced == ceiling) {
                 pending.clear();
-                if (capacity) return;
+                if (mode == Mode.CAPACITY) return;
                 // Explore just the next craft to explain the shortage at this proven maximum.
             }
-            long size = capacity ? state.stock().values().stream().mapToLong(Long::longValue).sum() : 0;
-            if (capacity && trail != null && size >= trail.minimumSize()) {
+            long size = mode == Mode.CAPACITY ? state.stock().values().stream().mapToLong(Long::longValue).sum() : 0;
+            if (mode == Mode.CAPACITY && trail != null && size >= trail.minimumSize()) {
                 for (Trail prior = trail; prior != null && size >= prior.minimumSize(); prior = prior.previous()) {
                     if (prior.stock().entrySet().stream().allMatch(e ->
                             state.stock().getOrDefault(e.getKey(), 0L) >= e.getValue())) {
@@ -181,76 +151,125 @@ public final class CraftingPlanner {
             }
             if (visited.getOrDefault(state.stock(), -1L) >= produced) return;
             visited.put(state.stock(), produced);
-            Trail next = capacity ? new Trail(trail, state.stock(),
+            Trail next = mode == Mode.CAPACITY ? new Trail(trail, state.stock(),
                     trail == null ? size : Math.min(size, trail.minimumSize())) : null;
-            expand(request.targetKey(), state, Set.of(), produced, finished -> {
+            Consumer<State> done = finished -> {
                 var last = finished.history();
                 long count = produced + (long) last.crafts() * last.recipe().result().count();
                 pending.push(() -> root(finished, count, next));
-            });
+            };
+            expand(targetKey, state, Set.of(), produced, 1, done);
+            // A full batch is a constructive shortcut. Its failure leaves all single-craft
+            // alternatives queued, including routes mixing ingredients or workstations.
+            if (mode == Mode.THRESHOLD && targetCount - produced > 1) {
+                expand(targetKey, state, Set.of(), produced, targetCount - produced, done);
+            }
         }
 
         void fail(long produced, String key, String message) {
-            if (produced == bestCount && !capacity) obstacles.add(new Obstacle(key, message));
+            if (produced == bestCount && mode == Mode.PLAN) obstacles.add(new Obstacle(key, message));
         }
 
         void unavailable(long produced, String key, boolean ingredient) {
-            if (capacity || produced != bestCount) return;
-            var lookup = snapshot.find(key);
-            String reason = lookup.candidates().isEmpty() ? "当前无已知方案" : "可用工位不包含配方所需工位";
-            fail(produced, key, ingredient ? "缺少原料，" + reason : reason);
-            lookup.skipped().forEach(skip -> fail(produced, key, skip.reason()));
+            if (mode != Mode.PLAN || produced != bestCount) return;
+            var missing = context.missing(key);
+            for (String input : missing) fail(produced, input, "缺少可达原料");
+            if (missing.isEmpty()) {
+                String reason = context.known(key) ? "可用工位不包含配方所需工位" : "当前无已知方案";
+                fail(produced, key, ingredient ? "缺少原料，" + reason : reason);
+            }
+            context.skipped(key).forEach(reason -> fail(produced, key, reason));
         }
 
-        void expand(String key, State state, Set<String> ancestors, long produced, Consumer<State> done) {
-            var choices = recipes.getOrDefault(key, List.of());
+        void expand(String key, State state, Set<String> ancestors, long produced, long needed, Consumer<State> done) {
+            var choices = context.recipes(key);
             if (choices.isEmpty()) {
                 unavailable(produced, key, !ancestors.isEmpty());
                 return;
             }
-            if (ancestors.size() >= request.maxDepth()) {
+            if (ancestors.size() >= maxDepth) {
                 fail(produced, key, "超过最大配方展开深度");
                 return;
             }
             Set<String> path = new HashSet<>(ancestors);
             path.add(key);
-            for (Recipe recipe : choices.reversed()) {
+            each(choices.iterator(), recipe -> {
+                int runs = Math.toIntExact(Math.ceilDiv(needed, recipe.result().count()));
                 var cells = recipe.cells().keySet().stream().sorted().toList();
-                pending.push(() -> fill(recipe, cells, state, Map.of(), path, produced, done));
-            }
+                var attempt = new Attempt(recipe, runs, path, produced, done, new HashSet<>());
+                fill(attempt, cells, state, Map.of());
+                if (needed == 1 && ancestors.isEmpty()) offerStockBatch(recipe, state, produced, done);
+            });
         }
 
-        void fill(Recipe recipe, List<Integer> cells, State state, Map<Integer, String> inputs,
-                Set<String> path, long produced, Consumer<State> done) {
+        // Try the largest executable batch for this route before its single-craft branch.
+        // Do not commit the opening inventory: another route may need some of the same stock.
+        void offerStockBatch(Recipe recipe, State state, long produced, Consumer<State> done) {
+            long runs = mode == Mode.CAPACITY ? Integer.MAX_VALUE
+                    : Math.ceilDiv(targetCount - produced, recipe.result().count());
+            if (runs <= 1) return;
+            var inputs = new HashMap<Integer, String>();
+            var consumed = new HashMap<String, Long>();
+            for (var cell : recipe.cells().entrySet()) {
+                var options = context.inputs(cell.getValue());
+                if (options.size() != 1) return;
+                String key = options.getFirst();
+                if (targetKey.equals(key) || cell.getValue().alternatives().get(key).isPresent()) return;
+                inputs.put(cell.getKey(), key);
+                add(consumed, key, 1);
+            }
+            for (var input : consumed.entrySet()) {
+                runs = Math.min(runs, state.stock().getOrDefault(input.getKey(), 0L) / input.getValue());
+            }
+            if (runs <= 1) return;
+            int crafts = Math.toIntExact(runs);
+            var stock = new HashMap<>(state.stock());
+            consumed.forEach((key, count) -> add(stock, key, -count * crafts));
+            done.accept(new State(stock, new History(state.history(), recipe, inputs, crafts)));
+        }
+
+        // The memo belongs to this recipe invocation: parent continuation, path, outstanding
+        // quantity and root progress are fixed. Earlier slot selections affect feasibility
+        // only via reserved stock and returns due when the recipe completes.
+        private record Partial(Map<String, Long> stock, List<Integer> remaining, Map<String, Long> returnsDue) {}
+        private record Attempt(Recipe recipe, int runs, Set<String> path, long produced,
+                Consumer<State> done, Set<Partial> seen) {}
+
+        void fill(Attempt attempt, List<Integer> cells, State state, Map<Integer, String> inputs) {
+            var recipe = attempt.recipe();
+            int runs = attempt.runs();
+            var due = returns(recipe, inputs, runs);
+            if (!attempt.seen().add(new Partial(state.stock(), cells, due))) return;
             if (cells.isEmpty()) {
                 var stock = new HashMap<>(state.stock());
-                returns(recipe, inputs, 1).forEach((key, count) -> add(stock, key, count));
-                if (path.size() > 1) add(stock, recipe.result().itemKey(), recipe.result().count());
-                // Root production is held aside for delivery. It cannot finance another target craft.
-                stock.remove(request.targetKey());
-                done.accept(new State(stock, new History(state.history(), recipe, inputs, 1)));
+                due.forEach((key, count) -> add(stock, key, count));
+                if (attempt.path().size() > 1) add(stock, recipe.result().itemKey(), (long) runs * recipe.result().count());
+                stock.remove(targetKey);
+                attempt.done().accept(new State(stock, new History(state.history(), recipe, inputs, runs)));
                 return;
             }
-            // An upstream batch (including its returns) may supply a sibling. Try that sibling
-            // first on backtracking. Interchanging identical slots cannot unlock another supply.
-            for (int cell : cellOrder(recipe, cells, path).reversed()) {
-                var remaining = cells.stream().filter(other -> other != cell).toList();
+            each(cellOrder(recipe, cells, attempt.path()).iterator(), cell -> {
+                var remaining = cells.stream().filter(other -> !other.equals(cell)).toList();
                 var keys = inputOrder(recipe, cell, inputs, state.stock());
-                // Push in reverse preference: on-hand options run before upstream expansion.
-                for (String key : keys.reversed()) {
-                    if (path.contains(key)) {
-                        fail(produced, key, "配方路径循环拆合");
-                    } else if (!state.stock().containsKey(key) || recipes.containsKey(key)) {
-                        pending.push(() -> expand(key, state, path, produced, supplied ->
-                                take(recipe, cell, key, remaining, supplied, inputs, path, produced, done)));
+                // Supply through another recipe even when this key is stocked: its returns
+                // can fund a sibling. Consume on-hand options first (LIFO).
+                each(keys.iterator(), key -> {
+                    if (attempt.path().contains(key)) {
+                        fail(attempt.produced(), key, "配方路径循环拆合");
+                        return;
                     }
-                }
-                for (String key : keys.reversed()) {
-                    if (state.stock().containsKey(key) && !path.contains(key)) {
-                        pending.push(() -> take(recipe, cell, key, remaining, state, inputs, path, produced, done));
-                    }
-                }
-            }
+                    long have = state.stock().getOrDefault(key, 0L);
+                    if (have >= runs && context.recipes(key).isEmpty()) return;
+                    expand(key, state, attempt.path(), attempt.produced(), Math.max(1, runs - have), supplied -> {
+                        if (supplied.stock().getOrDefault(key, 0L) >= runs)
+                            take(attempt, cell, key, remaining, supplied, inputs);
+                    });
+                });
+                each(keys.iterator(), key -> {
+                    if (!attempt.path().contains(key) && state.stock().getOrDefault(key, 0L) >= runs)
+                        take(attempt, cell, key, remaining, state, inputs);
+                });
+            });
         }
 
         List<Integer> cellOrder(Recipe recipe, List<Integer> cells, Set<String> path) {
@@ -258,8 +277,8 @@ public final class CraftingPlanner {
             Set<Slot> tried = new HashSet<>();
             for (int cell : cells) {
                 Slot slot = recipe.cells().get(cell);
-                if (tried.add(slot) && (order.isEmpty() || slot.alternatives().keySet().stream()
-                        .anyMatch(key -> recipes.containsKey(key) && !path.contains(key)))) order.add(cell);
+                if (tried.add(slot) && (order.isEmpty() || context.inputs(slot).stream()
+                        .anyMatch(key -> !context.recipes(key).isEmpty() && !path.contains(key)))) order.add(cell);
             }
             return order;
         }
@@ -268,19 +287,19 @@ public final class CraftingPlanner {
             Slot slot = recipe.cells().get(cell);
             String previous = inputs.entrySet().stream().filter(e -> recipe.cells().get(e.getKey()).equals(slot))
                     .max(Map.Entry.comparingByKey()).map(Map.Entry::getValue).orElse("");
-            return slot.alternatives().keySet().stream().sorted(Comparator
+            return context.inputs(slot).stream().sorted(Comparator
                     .<String, Boolean>comparing(key -> !(key.equals(previous) && stock.containsKey(key)))
                     .thenComparing(Comparator.comparingLong((String key) -> stock.getOrDefault(key, 0L)).reversed())
                     .thenComparing(Comparator.naturalOrder())).toList();
         }
 
-        void take(Recipe recipe, int cell, String key, List<Integer> remaining, State supplied,
-                Map<Integer, String> inputs, Set<String> path, long produced, Consumer<State> done) {
+        void take(Attempt attempt, int cell, String key, List<Integer> remaining, State supplied,
+                Map<Integer, String> inputs) {
             var stock = new HashMap<>(supplied.stock());
-            add(stock, key, -1);
+            add(stock, key, -attempt.runs());
             var selected = new HashMap<>(inputs);
             selected.put(cell, key);
-            fill(recipe, remaining, new State(stock, supplied.history()), selected, path, produced, done);
+            pending.push(() -> fill(attempt, remaining, new State(stock, supplied.history()), selected));
         }
 
         CraftingPlan plan() {
@@ -315,8 +334,8 @@ public final class CraftingPlanner {
                 returned.forEach((key, count) -> add(allReturns, key, count));
                 steps.add(new Step(recipe.layout().workstation(), inputs, recipe.result(), crafts, returned));
             }
-            add(fresh, request.targetKey(), -Math.min(request.targetCount(), bestCount));
-            return new CraftingPlan(snapshot.generation(), request.targetKey(), request.targetCount(), bestCount,
+            add(fresh, targetKey, -Math.min(targetCount, bestCount));
+            return new CraftingPlan(context.snapshot.generation(), targetKey, targetCount, bestCount,
                     steps, base, fresh, allReturns, List.copyOf(obstacles));
         }
     }

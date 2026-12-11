@@ -7,9 +7,11 @@ import java.util.Set;
 /** targetCount is new production. The root recipe counts as the first level of maxDepth. */
 public record CraftingPlanRequest(String targetKey, int targetCount, Map<String, Integer> available,
         Set<WorkstationType> workstations, int maxDepth) {
+    static final int DEFAULT_MAX_DEPTH = 16;
+
     public CraftingPlanRequest(String targetKey, int targetCount, Map<String, Integer> available,
             Set<WorkstationType> workstations) {
-        this(targetKey, targetCount, available, workstations, 16);
+        this(targetKey, targetCount, available, workstations, DEFAULT_MAX_DEPTH);
     }
 
     public CraftingPlanRequest {

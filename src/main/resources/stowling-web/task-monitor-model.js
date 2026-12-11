@@ -802,44 +802,223 @@
             }).replace(/#([a-f0-9]{8})[a-f0-9]{56}/g, "#$1");
     }
 
-    /**
-     * @param {object} batch
-     * @param {string} runId
-     * @param {object} [run]
-     * @returns {string}
-     */
+    function duration(first, last) {
+        const ms = Date.parse(last) - Date.parse(first);
+        return Number.isFinite(ms) && ms >= 0 ? `${+(ms / 1000).toFixed(2)} 秒` : "";
+    }
+
+    function describeArea(area) {
+        if (!area || !["firstX", "firstY", "firstZ", "secondX", "secondY", "secondZ"]
+                .every(key => Number.isFinite(area[key]))) return "";
+        return `(${area.firstX}, ${area.firstY}, ${area.firstZ}) 至 (${area.secondX}, ${area.secondY}, ${area.secondZ})`;
+    }
+
+    // Only describe a configured binding when its storage area contains the opened chest.
+    function chestConfiguration(details, zones) {
+        const match = /BlockPosition\[x=(-?\d+), y=(-?\d+), z=(-?\d+)\]/.exec(details);
+        if (!match) return "";
+        const point = match.slice(1).map(Number);
+        const matches = [];
+        for (const zone of zones) {
+            for (const binding of asObjects(zone.bindings)) {
+                const area = binding.storageArea;
+                if (area && ["X", "Y", "Z"].every((axis, index) => {
+                    const ends = [area[`first${axis}`], area[`second${axis}`]];
+                    return point[index] >= Math.min(...ends) && point[index] <= Math.max(...ends);
+                })) {
+                    matches.push([zone.name, binding.name, binding.ruleId].filter(Boolean).join(" / "));
+                }
+            }
+        }
+        return matches.length ? `（对应配置：${matches.join("、")}）` : "";
+    }
+
+    const actionLabels = {
+        "game.useItemOn": "使用物品", "game.closeContainer": "关闭容器",
+        "NavigationPort.startInteraction": "接近目标",
+        "navigation.interaction": "前往目标", "navigation.path.start": "开始寻路",
+        "storage.confirm": "核对存取数量", "inventory.observe": "核对背包"
+    };
+
+    function displayDetails(details) {
+        return details.replace(/BlockPosition\[x=(-?\d+), y=(-?\d+), z=(-?\d+)\]/g, "($1, $2, $3)")
+            .replace(/AreaBounds\[firstX=(-?\d+), firstY=(-?\d+), firstZ=(-?\d+), secondX=(-?\d+), secondY=(-?\d+), secondZ=(-?\d+)\]/g,
+                (_, x, y, z, endX, endY, endZ) => x === endX && y === endY && z === endZ
+                    ? `(${x}, ${y}, ${z})` : `(${x}, ${y}, ${z}) 至 (${endX}, ${endY}, ${endZ})`)
+            .replace(/^(WAITING|RUNNING|SUCCEEDED|FAILED):/, "")
+            .replace(/^openContainer=/, "").replace(/; (collected|managed)=\{\}/g, "")
+            .replace(/; managed=\{/g, "；任务背包={").replace(/; collected=\{/g, "；已拾取={");
+    }
+
+    function compactTimeline(events, zones) {
+        const lines = [];
+        const checks = new Map();
+        const lastProgress = new Map();
+        let scope;
+        function write(event, message) {
+            const clock = asText(event.time).replace(/^.*T/, "").replace(/(\.\d{3})\d+Z$/, "$1Z");
+            lines.push(`${clock}  ${event.phase === "CLEANUP" ? "收尾" : "执行"} ${event.step || "—"}  ${message}`);
+        }
+        function flushChecks() {
+            for (const check of checks.values()) {
+                const span = duration(check.first.time, check.last.time);
+                write(check.first, `${check.label} · ${displayDetails(check.target)} · ${check.outcome}，记录 ${check.count} 次`
+                    + (check.count > 1 && span ? `，历时 ${span}` : "")
+                    + (check.position ? `，最后位置 ${check.position}` : ""));
+            }
+            checks.clear();
+        }
+        for (const event of events) {
+            const { kind, operation } = event;
+            const details = asText(event.details);
+            const step = [event.phase, event.step, event.module].join("/");
+            if (step !== scope) {
+                flushChecks();
+                lastProgress.clear();
+                scope = step;
+            }
+            const reach = operation === "navigation.reach";
+            if (kind === "DECISION" && (reach || operation === "navigation.standingRange")) {
+                const target = details.match(/(?:target|standingArea)=([^;]+)/)?.[1];
+                const outcome = details.match(reach ? /\binRange=(true|false)/ : /\bsettled=(true|false)/)?.[1];
+                if (target && outcome) {
+                    const label = reach ? "距离检查" : "站位检查";
+                    const key = label + target;
+                    if (checks.has(key) && checks.get(key).result !== outcome) flushChecks();
+                    // A double chest may alternate between its two halves during one approach.
+                    if (!checks.has(key) && checks.size) {
+                        const previous = checks.values().next().value;
+                        if (checks.size >= 2 || previous.label !== label
+                                || Date.parse(event.time) !== Date.parse(previous.last.time)) flushChecks();
+                    }
+                    const check = checks.get(key) || { first: event, count: 0, label, target, result: outcome,
+                        outcome: reach ? (outcome === "true" ? "可交互" : "尚未够到")
+                            : (outcome === "true" ? "已到位" : "尚未站定") };
+                    check.count++;
+                    check.last = event;
+                    check.position = details.match(/player=(\([^)]*\))/)?.[1];
+                    checks.set(key, check);
+                    continue;
+                }
+            }
+            if (kind === "CALL" || kind === "RETURN") {
+                if (!(operation in actionLabels) && !/fail|error|timeout|失败|异常|超时/i.test(details)) continue;
+            }
+            const progress = ["STATE", "WAIT", "RESULT", "INVENTORY"].includes(kind);
+            const key = kind === "STATE" ? kind : `${kind}/${operation}`;
+            const signature = `${operation}/${details}`;
+            if (progress && lastProgress.get(key) === signature) continue;
+            flushChecks();
+            if (progress) lastProgress.set(key, signature);
+            else lastProgress.clear();
+            const label = actionLabels[operation] || diagnosticLabel(kind) || operation || "记录";
+            const action = operation === "game.useItemOn" && details.startsWith("openContainer=")
+                ? "打开容器" : label;
+            const extra = action === "打开容器" ? chestConfiguration(details, zones) : "";
+            const elapsed = kind === "WAIT" && event.elapsedMillis > 0 ? `（已等待 ${event.elapsedMillis / 1000} 秒）` : "";
+            write(event, `${action}  ${displayDetails(details)}${extra}${elapsed}`);
+        }
+        flushChecks();
+        return lines;
+    }
+
     function exportCurrentRun(batch, runId, run = {}) {
         const context = batch.context;
-        const snapshot = { ...context?.run, ...run, runId };
-        const version = context?.versions?.stowling || "未记录";
-        const lines = ["Stowling 本次运行完整诊断 · 格式 3", `Stowling 版本：${version}`,
-            `导出时间：${new Date().toISOString()}`, `任务：${snapshot.taskName || "未命名任务"}`,
-            `运行编号：${runId}`,
-            `状态：${RUN_STATE_LABELS[snapshot.state] || snapshot.state || "未知"}`,
-            "包含本次运行的全部保留循环、接口调用、接口返回和收尾记录。",
-            "", "运行摘要", JSON.stringify(snapshot, null, 4), "", "任务启动时配置快照"];
-        if (context) {
-            lines.push(JSON.stringify(context, null, 4));
-        } else {
-            lines.push("该运行未记录启动配置快照（旧版或记录已轮换）。");
+        const snapshot = { ...context?.run, ...run };
+        const events = asObjects(batch.events).filter(event => event.runId === runId);
+        const zones = asObjects(context?.categoryZones);
+        const status = RUN_STATE_LABELS[snapshot.state] || snapshot.state || "未记录";
+        const end = [events.at(-1)?.time, snapshot.updatedAt].filter(Boolean).sort((a, b) =>
+            Date.parse(b) - Date.parse(a))[0];
+        const elapsed = duration(snapshot.startedAt, end);
+        const lines = ["Stowling 任务日志", "", "【任务摘要】",
+            `任务：${snapshot.taskName || "未命名任务"}`, `运行编号：${runId}`,
+            `Stowling 版本：${context?.versions?.stowling || "未记录"}`, `状态：${status}`];
+        if (snapshot.startedAt) lines.push(`开始时间：${snapshot.startedAt}`);
+        if (elapsed) lines.push(`已运行：${elapsed}`);
+        if (snapshot.message) lines.push(`最近状态：${snapshot.message}`);
+        lines.push("", "【相关配置】");
+        if (!context) lines.push("该运行未记录启动配置快照（旧版或记录已轮换）。");
+        else {
+            if (context.task?.name) lines.push(`启动任务：${context.task.name}`);
+            for (const zone of zones) lines.push([`分类区：${zone.name || zone.id || "未命名"}`,
+                describeArea(zone.overallArea), `${zone.bindings?.length || 0} 条绑定`].filter(Boolean).join(" · "));
+            if (context.lockedSlots?.length) lines.push(`锁定背包栏位：${context.lockedSlots.join("、")}`);
+            if (lines.at(-1) === "【相关配置】") lines.push("详见完整导出的启动配置。");
         }
-        const result = batch.restockResult;
-        if (result?.runId === runId) {
-            lines.push("", "本轮补货明细", JSON.stringify(result, null, 4));
+        lines.push("", "【运行经过】");
+        if (batch.truncated) lines.push("保留日志已轮换，较早记录可能缺失。");
+        const timeline = compactTimeline(events, zones);
+        if (!timeline.length) lines.push("暂无关键事件记录。");
+        for (const line of timeline) lines.push(line);
+        lines.push("", "【结果】", [status, snapshot.message].filter(Boolean).join(" · "));
+        if (snapshot.totalSteps != null) lines.push(`任务进度：${snapshot.completedSteps ?? 0}/${snapshot.totalSteps} 步`);
+        if (Object.keys(snapshot.storageToVerify || {}).length) {
+            lines.push(`待核对物品：${JSON.stringify(snapshot.storageToVerify)}`);
         }
-        lines.push("", "完整事件记录", exportDiagnostics(batch, runId, true));
+        if (batch.restockResult?.runId === runId) {
+            lines.push("本轮补货明细", JSON.stringify(batch.restockResult, null, 2));
+        }
         return lines.join("\n");
     }
 
-    /**
-     * @param {object} batch
-     * @param {string} runId
-     * @returns {Promise<Blob>}
-     */
-    async function compressRunDiagnostics(batch, runId) {
-        const text = exportCurrentRun(batch, runId);
-        const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
-        return new Response(stream).blob();
+    // ZIP32 with UTF-8 names. CompressionStream supplies raw DEFLATE when supported.
+    async function zipReports(files) {
+        const encoder = new TextEncoder();
+        const parts = [];
+        const directory = [];
+        let offset = 0;
+        const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
+            let crc = index;
+            for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+            return crc;
+        });
+        for (const [filename, text] of files) {
+            const name = encoder.encode(filename);
+            const bytes = encoder.encode(text);
+            let crc = 0xffffffff;
+            for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
+            let compressor;
+            try { compressor = new CompressionStream("deflate-raw"); }
+            catch { /* Older browsers can still open a ZIP with stored entries. */ }
+            const data = compressor
+                ? await new Response(new Blob([bytes]).stream().pipeThrough(compressor)).blob() : new Blob([bytes]);
+            const local = new DataView(new ArrayBuffer(30));
+            local.setUint32(0, 0x04034b50, true);
+            local.setUint16(4, 20, true);
+            local.setUint16(6, 0x0800, true);
+            local.setUint16(8, compressor ? 8 : 0, true);
+            local.setUint16(12, 0x21, true); // Earliest representable DOS date, 1980-01-01.
+            local.setUint32(14, ~crc, true);
+            local.setUint32(18, data.size, true);
+            local.setUint32(22, bytes.length, true);
+            local.setUint16(26, name.length, true);
+            parts.push(local, name, data);
+            const entry = new DataView(new ArrayBuffer(46));
+            entry.setUint32(0, 0x02014b50, true);
+            entry.setUint16(4, 20, true);
+            new Uint8Array(entry.buffer, 6, 26).set(new Uint8Array(local.buffer, 4));
+            entry.setUint32(42, offset, true);
+            directory.push(entry, name);
+            offset += local.byteLength + name.length + data.size;
+        }
+        const index = new Blob(directory);
+        const end = new DataView(new ArrayBuffer(22));
+        end.setUint32(0, 0x06054b50, true);
+        end.setUint16(8, files.length, true);
+        end.setUint16(10, files.length, true);
+        end.setUint32(12, index.size, true);
+        end.setUint32(16, offset, true);
+        return new Blob([...parts, index, end], { type: "application/zip" });
+    }
+
+    async function compressRunDiagnostics(batch, runId, run = {}) {
+        const rows = asObjects(batch.events).filter(event => event.runId === runId).map(diagnosticRow);
+        return zipReports([
+            ["任务摘要.txt", exportCurrentRun(batch, runId, run)],
+            ["启动配置.json", JSON.stringify(batch.context ?? null, null, 2)],
+            ["事件记录.tsv", [DIAGNOSTIC_HEADER, ...rows].join("\n")]
+        ]);
     }
 
     /**
@@ -850,6 +1029,16 @@
         return asObjects(runs).filter((run) => run.runId && run.state !== "QUEUED")
             .slice().sort((left, right) => asText(right.updatedAt || right.startedAt)
                 .localeCompare(asText(left.updatedAt || left.startedAt)));
+    }
+
+    const DIAGNOSTIC_HEADER = "序号\t时间\t运行ID\t阶段\t步骤\t模块\t类型\t接口/操作\t耗时毫秒\t合并次数\t详情";
+
+    function diagnosticRow(event) {
+        return [event.sequence, event.time, event.runId, event.phase, event.step, event.module,
+            event.kind, event.operation, event.elapsedMillis, event.repeated, event.details].map(value => {
+                const field = String(value ?? "");
+                return /["\t\r\n]/.test(field) ? '"' + field.replaceAll('"', '""') + '"' : field;
+            }).join("\t");
     }
 
     /**
@@ -864,7 +1053,7 @@
             `会话=${batch.session}; 首条=${batch.firstAvailable}; 最新=${batch.latestSequence}`,
             `运行=${runId || "全部"}; 模式=${detailed ? "完整接口日志" : "精简日志"}`,
             batch.truncated ? "保留日志已轮换，较早记录可能缺失。" : "",
-            "序号\t时间\t运行ID\t阶段\t步骤\t模块\t类型\t接口/操作\t耗时毫秒\t合并次数\t详情"];
+            DIAGNOSTIC_HEADER];
         const previous = new Map();
         for (const event of events) {
             if (!detailed && ["CALL", "RETURN"].includes(event.kind)) continue;
@@ -872,9 +1061,7 @@
             if (!detailed && ["WAIT", "STATE", "INVENTORY"].includes(event.kind)
                     && previous.get(key) === event.details) continue;
             previous.set(key, event.details);
-            lines.push([event.sequence, event.time, event.runId, event.phase, event.step,
-                event.module, event.kind, event.operation, event.elapsedMillis,
-                event.repeated, event.details].map(sanitizeCell).join("\t"));
+            lines.push(diagnosticRow(event));
         }
         return lines.join("\n");
     }

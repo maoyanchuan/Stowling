@@ -69,7 +69,7 @@ def test_monitor_uses_shared_model_and_static_task_names() -> None:
     assert 'QUEUED: "排队中"' in javascript
 
 
-def test_log_panel_has_only_export_and_clear_icon_buttons() -> None:
+def test_log_panel_has_summary_full_export_and_clear_buttons() -> None:
     html = read("tasks.html")
     panel = between(html, 'class="panel task-log-panel"', "</section>")
     assert 'id="task-log-title">任务进度</h2>' in panel
@@ -79,9 +79,10 @@ def test_log_panel_has_only_export_and_clear_icon_buttons() -> None:
     segments = between(panel, 'id="task-progress-segments"', "</div>")
     assert segments.count("<i></i>") == 8
     assert panel.index('id="task-progress-meter"') < panel.index('id="task-log-list"')
-    assert panel.count("<button ") == 2
+    assert panel.count("<button ") == 3
     for button_id, label, title in (
         ("export-task-logs", "导出日志", "导出最近一次任务或扫描日志"),
+        ("export-full-task-logs", "完整导出", "完整导出最近一次任务（ZIP）"),
         ("clear-task-logs", "清空日志", "清空日志"),
     ):
         button = between(panel, f'<button id="{button_id}"', "</button>")
@@ -94,14 +95,14 @@ def test_log_panel_has_only_export_and_clear_icon_buttons() -> None:
 
 def test_log_icons_download_one_current_run_file_and_clear_the_buffer() -> None:
     javascript = read("tasks.js")
-    export = between(javascript, "async function exportMonitorLogs()", "function downloadLog")
+    export = between(javascript, "async function exportMonitorLogs(", "function downloadLog")
     clear = between(javascript, "async function clearMonitorLogs()", "async function exportMonitorLogs")
     render = between(javascript, "function renderMonitorLogs()", "async function clearMonitorLogs")
     assert "Monitor.createLogBuffer(300)" in javascript
     assert "taskLogs.ingest(state.runs, state.queue)" in javascript
     assert "ingestDiagnostics" not in javascript
     assert "/v1/task-diagnostics/since/" not in javascript
-    assert 'elements.exportLogs.addEventListener("click", exportMonitorLogs)' in javascript
+    assert 'elements.exportLogs.addEventListener("click", () => exportMonitorLogs())' in javascript
     assert "const [run] = Monitor.exportRuns(state.runs)" in export
     assert "/v1/task-diagnostics/run/${encodeURIComponent(runId)}" in export
     assert "Monitor.exportCurrentRun(batch, runId, run)" in export

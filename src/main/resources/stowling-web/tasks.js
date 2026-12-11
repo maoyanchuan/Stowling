@@ -75,6 +75,7 @@
         progressDetail: document.querySelector("#task-progress-detail"),
         logList: document.querySelector("#task-log-list"),
         exportLogs: document.querySelector("#export-task-logs"),
+        fullExportLogs: document.querySelector("#export-full-task-logs"),
         clearLogs: document.querySelector("#clear-task-logs"),
         showRunDetails: document.querySelector("#show-run-details"),
         closeRunDetails: document.querySelector("#close-run-details"),
@@ -1360,6 +1361,8 @@
         elements.clearLogs.hidden = !admin;
         elements.exportLogs.disabled = !admin || (Monitor.exportRuns(state.runs).length === 0
             && state.scans.length === 0);
+        elements.fullExportLogs.hidden = !admin;
+        elements.fullExportLogs.disabled = !admin || Monitor.exportRuns(state.runs).length === 0;
         const added = taskLogs.ingest(state.runs, state.queue);
         const scansAdded = taskLogs.ingestScans({session: state.scanSession, scans: state.scans});
         const revision = `${state.scanSession}:${state.scans.map(scan => scan.id).join(",")}`;
@@ -1479,6 +1482,7 @@
             notifyTaskRuns();
             elements.exportLogs.disabled = Monitor.exportRuns(state.runs).length === 0
                 && state.scans.length === 0;
+            elements.fullExportLogs.disabled = Monitor.exportRuns(state.runs).length === 0;
             renderMonitorLogs();
             updateMoveControls();
         } catch (error) {
@@ -1496,10 +1500,10 @@
     /**
      * @returns {Promise<void>}
      */
-    async function exportMonitorLogs() {
+    async function exportMonitorLogs(full = false) {
         const [run] = Monitor.exportRuns(state.runs);
         const [scan] = state.scans || [];
-        if (scan && (!run || (Date.parse(scan.finishedAt) || 0)
+        if (!full && scan && (!run || (Date.parse(scan.finishedAt) || 0)
                 > (Date.parse(run.updatedAt || run.startedAt) || 0))) {
             try { await window.StowlingScanDiagnostics.download(scan.id); }
             catch (error) { Stowling.handleError(error, "导出扫描日志失败"); }
@@ -1509,20 +1513,18 @@
             return;
         }
         const { runId } = run;
-        let batch;
         try {
-            batch = await Stowling.request(
+            const batch = await Stowling.request(
                 `/v1/task-diagnostics/run/${encodeURIComponent(runId)}`);
+            const blob = full ? await Monitor.compressRunDiagnostics(batch, runId, run)
+                : new Blob([Monitor.exportCurrentRun(batch, runId, run)], { type: "text/plain;charset=utf-8" });
+            const date = new Date().toISOString().replace(/[:.]/g, "-");
+            const version = String(batch.context?.versions?.stowling || "unknown")
+                .replace(/[^a-zA-Z0-9._-]/g, "_");
+            downloadLog(blob, `stowling-task-log-${runId}-${version}-${date}.${full ? "zip" : "txt"}`);
         } catch (error) {
             Stowling.handleError(error, "导出日志失败，请重试");
-            return;
         }
-        const output = Monitor.exportCurrentRun(batch, runId, run);
-        const date = new Date().toISOString().replace(/[:.]/g, "-");
-        const version = String(batch.context?.versions?.stowling || "unknown")
-            .replace(/[^a-zA-Z0-9._-]/g, "_");
-        const name = `stowling-task-log-${runId}-${version}-${date}`;
-        downloadLog(new Blob([output], { type: "text/plain;charset=utf-8" }), `${name}.txt`);
     }
 
     /**
@@ -1719,7 +1721,8 @@
         void moveSave.flush();
     });
     elements.refreshRuns.addEventListener("click", () => void loadRuns());
-    elements.exportLogs.addEventListener("click", exportMonitorLogs);
+    elements.exportLogs.addEventListener("click", () => exportMonitorLogs());
+    elements.fullExportLogs.addEventListener("click", () => exportMonitorLogs(true));
     elements.clearLogs.addEventListener("click", () => void clearMonitorLogs());
     if (typeof Stowling.watchSync === "function") {
         syncHandle = Stowling.watchSync({

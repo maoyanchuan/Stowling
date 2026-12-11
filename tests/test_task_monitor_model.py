@@ -1,8 +1,9 @@
 import base64
-import gzip
+import io
 import json
 import shutil
 import subprocess
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -92,7 +93,7 @@ def test_restock_export_keeps_target_results_after_events_rotate() -> None:
     assert "stone_button" not in result[1]
 
 
-def test_default_export_keeps_all_cycles_and_raw_quantities_for_the_selected_run() -> None:
+def test_summary_keeps_decisions_quantities_and_failures_for_the_selected_run() -> None:
     result = _run_model(
         """
         (() => {
@@ -119,35 +120,41 @@ def test_default_export_keeps_all_cycles_and_raw_quantities_for_the_selected_run
     assert "OTHER_RUN" not in result
     assert "boxItems=979; nextLoad=0" in result
     assert "收尾失败" in result
-    assert "managed={minecraft:shulker_box#" in result
+    assert "任务背包={minecraft:shulker_box#" in result
     assert "全物品" in result
 
 
-def test_full_diagnostics_are_gzip_and_only_contain_the_requested_run() -> None:
+def test_full_zip_contains_the_summary_snapshot_and_only_the_selected_run_events() -> None:
     result = _run_model(
         """
         (async () => {
-            if (typeof CompressionStream === "undefined") return { unsupported: true };
+            const context = {versions: {stowling: "test"}, categoryZones: [{bindings: [{id: "raw-binding"}]}]};
             const batch = { session: "s", events: [
                 { runId: "selected", sequence: 1, details: "PREVIOUS_CYCLE_DIAGNOSTICS" },
                 { runId: "other", sequence: 2, details: "OTHER_RUN" }
             ] };
             const archive = await window.StowlingTaskMonitorModel.compressRunDiagnostics(
-                batch, "selected");
-            return { data: Buffer.from(await archive.arrayBuffer()).toString("base64") };
+                {...batch, context}, "selected", {state: "FAILED", message: "失败原因"});
+            return { data: Buffer.from(await archive.arrayBuffer()).toString("base64"), context };
         })()
         """
     )
-    if result.get("unsupported"):
-        pytest.skip("CompressionStream requires a newer Node.js runtime")
-    text = gzip.decompress(base64.b64decode(result["data"])).decode("utf-8")
-    assert "PREVIOUS_CYCLE_DIAGNOSTICS" in text
-    assert "OTHER_RUN" not in text
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(result["data"]))) as archive:
+        assert archive.namelist() == ["任务摘要.txt", "启动配置.json", "事件记录.tsv"]
+        assert archive.testzip() is None
+        assert archive.getinfo("事件记录.tsv").compress_type == zipfile.ZIP_DEFLATED
+        assert json.loads(archive.read("启动配置.json")) == result["context"]
+        summary = archive.read("任务摘要.txt").decode()
+        assert "失败原因" in summary and "raw-binding" not in summary
+        rows = archive.read("事件记录.tsv").decode().splitlines()
+        assert len(rows) == 2 and rows[0].startswith("序号\t")
+        assert rows[1].endswith("PREVIOUS_CYCLE_DIAGNOSTICS")
+        assert "OTHER_RUN" not in summary + rows[1]
 
 
 def test_task_progress_stays_cleared_when_older_poll_responses_arrive() -> None:
     tasks = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
-    load_start = tasks.index("    async function loadRuns()")
+    load_start = tasks.index("    async function loadRuns(")
     load_end = tasks.index("\n    }", load_start) + len("\n    }")
     clear_start = tasks.index("    async function clearMonitorLogs()")
     clear_end = tasks.index("\n    }", clear_start) + len("\n    }")
@@ -166,6 +173,7 @@ def test_task_progress_stays_cleared_when_older_poll_responses_arrive() -> None:
             const elements = {{
                 clearLogs: {{ disabled: false }},
                 exportLogs: {{ disabled: false }},
+                fullExportLogs: {{ disabled: false }},
                 monitorMessage: {{ textContent: "", classList: {{ add() {{}}, remove() {{}} }} }}
             }};
             const pendingGets = [];
@@ -566,14 +574,14 @@ def test_single_run_download_includes_diagnostics_after_clearing_progress() -> N
         """
     )
     assert result["entries"] == []
-    assert "deposit.confirm" in result["exported"]
+    assert "等待确认" in result["exported"]
     assert "planned=64; pickedUp=64" in result["exported"]
-    assert "8000\t19\tplanned=64" in result["exported"]
+    assert "已等待 8 秒" in result["exported"]
     assert "物品数量变化" in result["exported"]
     assert "nextLoad=64" in result["exported"]
 
 
-def test_export_includes_start_configuration_versions_and_full_navigation_calls() -> None:
+def test_summary_describes_configuration_without_dumping_the_snapshot_or_calls() -> None:
     result = _run_model(
         """
         (() => {
@@ -611,24 +619,41 @@ def test_export_includes_start_configuration_versions_and_full_navigation_calls(
     )
     text = result["text"]
     assert "Stowling 版本：0.1.0-alpha.302" in text
-    assert "NavigationPort.startInteraction" in text
-    assert "ARRIVED" in text
+    assert "NavigationPort.startInteraction" not in text
     assert "player=(5.5,-45,34.5)" in text
     assert "OTHER_RUN" not in text
-    snapshot = text.split("任务启动时配置快照\n", 1)[1].split("\n\n完整事件记录", 1)[0]
-    context = json.loads(snapshot)
-    assert context["capturedAt"] == "2026-11-24T23:59:00Z"
-    assert context["coordinates"][0]["y"] == -43
-    assert context["taskSettings"]["pickupRadius"] == 8
-    assert context["warehouses"][0]["members"] == ["region:cache"]
-    assert context["lockedSlots"] == [0, 8, 12]
+    assert "1 条绑定" in text
+    assert "锁定背包栏位：0、8、12" in text
+    assert "cachePolicy" not in text
     assert "NavigationPort" not in result["visible"]
     assert "cacheLocationRef" not in result["visible"]
 
 
-def test_download_fetches_complete_run_data_and_names_the_file_with_the_mod_version() -> None:
+def test_summary_groups_checks_until_target_result_or_action_changes() -> None:
+    text = _run_model("""
+        (() => {
+            const check = (second, target, outcome) => ({
+                time: `2026-12-11T10:00:0${second}Z`, runId: "r", step: "1", kind: "DECISION",
+                operation: "navigation.reach",
+                details: `target=${target}; player=(${second},0,0); inRange=${outcome}`
+            });
+            return window.StowlingTaskMonitorModel.exportCurrentRun({events: [
+                check(0, "箱一", false), check(1, "箱一", false), check(2, "箱一", true),
+                check(3, "箱二", false), {runId: "r", kind: "ERROR", details: "打开失败"},
+                check(5, "箱二", false)
+            ]}, "r");
+        })()
+    """)
+    assert "箱一 · 尚未够到，记录 2 次，历时 1 秒，最后位置 (1,0,0)" in text
+    assert "箱一 · 可交互，记录 1 次" in text
+    before, after = text.split("打开失败")
+    assert "箱二 · 尚未够到，记录 1 次" in before and "箱二 · 尚未够到，记录 1 次" in after
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_download_fetches_complete_run_data_and_names_the_file_with_the_mod_version(full: bool) -> None:
     source = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
-    start = source.index("    async function exportMonitorLogs()")
+    start = source.index("    async function exportMonitorLogs(")
     end = source.index("\n    }", start) + len("\n    }")
     handler = source[start:end]
     result = _run_model(
@@ -645,14 +670,19 @@ def test_download_fetches_complete_run_data_and_names_the_file_with_the_mod_vers
             }}, handleError: error => {{ throw error; }} }};
             const downloadLog = (blob, name) => {{ download = {{ blob, name }}; }};
             {handler}
-            await exportMonitorLogs();
-            return {{ requests, name: download.name, text: await download.blob.text() }};
+            if ({json.dumps(full)}) state.scans = [{{ id: "recent", finishedAt: "2026-12-11T11:44:00Z" }}];
+            await exportMonitorLogs({json.dumps(full)});
+            return {{ requests, name: download.name, type: download.blob.type,
+                text: {json.dumps(full)} ? "" : await download.blob.text() }};
         }})()
         """
     )
     assert result["requests"] == ["/v1/task-diagnostics/run/selected"]
     assert "0.1.0-alpha.302" in result["name"]
-    assert "Stowling 版本：0.1.0-alpha.302" in result["text"]
+    if full:
+        assert result["name"].endswith(".zip") and result["type"] == "application/zip"
+    else:
+        assert result["name"].endswith(".txt") and "Stowling 版本：0.1.0-alpha.302" in result["text"]
 
 
 def test_old_runs_report_missing_metadata_without_using_current_configuration() -> None:
@@ -668,7 +698,7 @@ def test_old_runs_report_missing_metadata_without_using_current_configuration() 
 @pytest.mark.parametrize("has_run", [False, True])
 def test_monitor_export_downloads_latest_scan_without_fetching_task_data(has_run: bool) -> None:
     source = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
-    start = source.index("    async function exportMonitorLogs()")
+    start = source.index("    async function exportMonitorLogs(")
     end = source.index("\n    }", start) + len("\n    }")
     handler = source[start:end]
     runs = [{"runId": "old", "state": "SUCCEEDED", "updatedAt": "2026-11-28T09:00:00Z"}]

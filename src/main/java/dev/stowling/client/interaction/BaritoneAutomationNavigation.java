@@ -36,7 +36,6 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
     private AreaBounds standingArea;
     private boolean avoidPickups = true;
     private boolean classificationStanding;
-    private boolean tightApproach;
 
     public BaritoneAutomationNavigation(
             NavigationService navigationService,
@@ -56,7 +55,6 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
         nearNavigation = false;
         standingArea = null;
         classificationStanding = false;
-        tightApproach = false;
         nearPathRetries = 0;
         retryDelayTicks = 0;
         prepareNavigation();
@@ -71,7 +69,6 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
         nearNavigation = false;
         standingArea = null;
         classificationStanding = false;
-        tightApproach = false;
         nearPathRetries = 0;
         retryDelayTicks = 0;
         prepareNavigation();
@@ -90,7 +87,6 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
         nearNavigation = false;
         standingArea = null;
         classificationStanding = false;
-        tightApproach = false;
         nearPathRetries = 0;
         retryDelayTicks = 0;
         prepareNavigation();
@@ -104,7 +100,7 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
             throw new IllegalArgumentException("radius must not be negative");
         }
         avoidPickups = true;
-        return beginNear(target, radius, null);
+        return beginNear(target, radius, null, false);
     }
 
     @Override
@@ -121,38 +117,26 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
     @Override
     public NavigationStatus startInteraction(BlockPosition target, AreaBounds standingArea,
             boolean avoidPickups, boolean classificationStanding) {
-        return startInteraction(target, standingArea, avoidPickups, classificationStanding, false);
-    }
-
-    @Override
-    public NavigationStatus startInteraction(BlockPosition target, AreaBounds standingArea,
-            boolean avoidPickups, boolean classificationStanding, boolean tightApproach) {
         boolean inRange = isWithinInteractionRange(target, standingArea, avoidPickups,
                 classificationStanding);
         TaskTrace.event("DECISION", "navigation.interaction", "target=" + target
                 + "; standingArea=" + standingArea + "; avoidPickups=" + avoidPickups
-                + "; tightApproach=" + (tightApproach && standingArea == null
-                        && !classificationStanding)
+                + "; tightApproach=" + (standingArea == null)
                 + "; inRange=" + inRange + "; active=" + active
                 + "; action=" + (inRange ? "arrive" : "start-path"));
         if (inRange) {
             return arrive();
         }
         this.avoidPickups = avoidPickups;
-        return beginNear(target, null, standingArea, classificationStanding, tightApproach);
-    }
-
-    private NavigationStatus beginNear(BlockPosition target, Integer radius, AreaBounds area) {
-        return beginNear(target, radius, area, false, false);
+        return beginNear(target, null, standingArea, classificationStanding);
     }
 
     private NavigationStatus beginNear(BlockPosition target, Integer radius, AreaBounds area,
-            boolean classificationStanding, boolean tightApproach) {
+            boolean classificationStanding) {
         Objects.requireNonNull(target, "target");
         nearNavigation = true;
         standingArea = area;
         this.classificationStanding = classificationStanding && area != null;
-        this.tightApproach = tightApproach && area == null && !this.classificationStanding;
         nearPathRetries = 0;
         nearRadius = radius;
         retryDelayTicks = 0;
@@ -169,7 +153,7 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
                 return NavigationStatus.NAVIGATING;
             }
             navigationService.interactionFeet().ifPresent(rejectedStances::add);
-            boolean started = tightApproach && nearPathRetries == 0
+            boolean started = standingArea == null && nearPathRetries == 0
                     ? navigationService.navigateToTightInteractionRange(target, standingArea,
                             rejectedStances, avoidPickups)
                     : navigationService.navigateToInteractionRange(target, standingArea,
@@ -246,7 +230,6 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
             navigationService.cancel();
         }
         nearNavigation = false;
-        tightApproach = false;
         nearPathRetries = 0;
         retryDelayTicks = 0;
         return NavigationStatus.ARRIVED;
@@ -308,7 +291,6 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
         nearNavigation = false;
         standingArea = null;
         classificationStanding = false;
-        tightApproach = false;
         nearPathRetries = 0;
         retryDelayTicks = 0;
     }
@@ -352,7 +334,6 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
     private NavigationStatus failNavigation() {
         active = false;
         nearNavigation = false;
-        tightApproach = false;
         nearPathRetries = 0;
         retryDelayTicks = 0;
         navigationService.cancel();

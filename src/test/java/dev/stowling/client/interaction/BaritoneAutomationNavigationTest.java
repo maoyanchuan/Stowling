@@ -113,7 +113,7 @@ class BaritoneAutomationNavigationTest {
         BlockPosition chest = new BlockPosition(5, -43, 32);
 
         assertEquals(NavigationStatus.NAVIGATING, navigation.startInteraction(chest, null));
-        assertEquals(1, service.interactionCalls);
+        assertEquals(1, service.tightInteractionCalls);
         assertEquals(0, service.nearCalls);
         assertEquals(NavigationStatus.NAVIGATING, navigation.status(chest));
         service.withinInteractionRange = true;
@@ -130,6 +130,7 @@ class BaritoneAutomationNavigationTest {
         assertEquals(NavigationStatus.ARRIVED,
                 navigation.startInteraction(new BlockPosition(5, -43, 32), null));
         assertEquals(0, service.interactionCalls);
+        assertEquals(0, service.tightInteractionCalls);
     }
 
     @Test
@@ -154,7 +155,8 @@ class BaritoneAutomationNavigationTest {
             navigation.status(chest);
         }
 
-        assertEquals(2, service.interactionCalls);
+        assertEquals(1, service.tightInteractionCalls);
+        assertEquals(1, service.interactionCalls);
         assertEquals(Set.of(start, stalled), service.rejectedStances);
         navigation.startInteraction(new BlockPosition(6, -43, 32), null);
         assertEquals(Set.of(stalled), service.rejectedStances);
@@ -416,7 +418,7 @@ class BaritoneAutomationNavigationTest {
     }
 
     @Test
-    void tightContainerApproachUsesStrictGoalFirstAndFallsBackToBaselineOnRetry() {
+    void unspecifiedStancePrefersFullBlockReachAndAllowsEdgeStancesOnRetry() {
         BlockPosition chest = new BlockPosition(5, -43, 32);
         BlockPosition start = new BlockPosition(10, -45, 32);
         RecordingNavigationService service = new RecordingNavigationService();
@@ -424,18 +426,10 @@ class BaritoneAutomationNavigationTest {
         service.feet = start;
         var navigation = navigationAt(service, new AtomicReference<>(start));
 
-        // Default off stays on baseline interaction pathing.
         assertEquals(NavigationStatus.NAVIGATING,
                 navigation.startInteraction(chest, null, true, false, false));
-        assertEquals(0, service.tightInteractionCalls);
-        assertEquals(1, service.interactionCalls);
-        navigation.cancel();
-
-        // Enabled without standing area uses tight pathing first.
-        assertEquals(NavigationStatus.NAVIGATING,
-                navigation.startInteraction(chest, null, true, false, true));
         assertEquals(1, service.tightInteractionCalls);
-        assertEquals(1, service.interactionCalls);
+        assertEquals(0, service.interactionCalls);
         assertEquals(NavigationStatus.NAVIGATING, navigation.status(chest));
 
         // When strict inner goal is unreachable, retry falls back to baseline interaction goal.
@@ -445,14 +439,14 @@ class BaritoneAutomationNavigationTest {
             navigation.status(chest);
         }
         assertEquals(1, service.tightInteractionCalls);
-        assertEquals(2, service.interactionCalls);
+        assertEquals(1, service.interactionCalls);
 
         // Configured standing area is not altered by tightApproach.
         AreaBounds standing = new AreaBounds(6, -45, 34, 6, -45, 34);
         assertEquals(NavigationStatus.NAVIGATING,
                 navigation.startInteraction(chest, standing, true, false, true));
         assertEquals(1, service.tightInteractionCalls);
-        assertEquals(3, service.interactionCalls);
+        assertEquals(2, service.interactionCalls);
     }
 
     private static BaritoneAutomationNavigation navigationAt(

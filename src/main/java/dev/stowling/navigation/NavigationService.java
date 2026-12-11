@@ -63,6 +63,8 @@ public interface NavigationService {
         return requestedRadius;
     }
 
+    default void refreshRoute() {}
+
     void cancel();
 
     boolean isNavigatingOrCalculating();

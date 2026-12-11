@@ -25,6 +25,8 @@ import net.minecraft.world.phys.AABB;
 
 public final class BaritoneNavigationService implements NavigationService {
     private final IBaritoneProvider provider;
+    private Goal activeGoal;
+    private Set<BlockPos> surfaces = Set.of();
 
     public BaritoneNavigationService(IBaritoneProvider provider) {
         this.provider = Objects.requireNonNull(provider, "provider");
@@ -41,14 +43,14 @@ public final class BaritoneNavigationService implements NavigationService {
         if (radius < 0) {
             throw new IllegalArgumentException("radius must not be negative");
         }
-        primaryBaritone().getCustomGoalProcess().setGoalAndPath(
+        startGoal(
                 coordinateGoal(target, radius)
         );
     }
 
     @Override
     public void navigateToHorizontal(BlockPosition target) {
-        primaryBaritone().getCustomGoalProcess().setGoalAndPath(
+        startGoal(
                 new GoalXZ(target.x(), target.z()));
     }
 
@@ -58,7 +60,7 @@ public final class BaritoneNavigationService implements NavigationService {
         if (radius < 0) {
             throw new IllegalArgumentException("radius must not be negative");
         }
-        primaryBaritone().getCustomGoalProcess().setGoalAndPath(
+        startGoal(
                 nearContainerGoal(target, nearGoalRadius(radius))
         );
     }
@@ -115,7 +117,7 @@ public final class BaritoneNavigationService implements NavigationService {
                 + "; player=" + playerPosition(player) + "; standingArea=" + standingArea
                 + "; avoidPickups=" + avoidPickups + "; goalAvailable=" + goal.isPresent()
                 + "; rejectedStances=" + rejectedStances);
-        goal.ifPresent(baritone.getCustomGoalProcess()::setGoalAndPath);
+        goal.ifPresent(this::startGoal);
         return goal.isPresent();
     }
 
@@ -145,7 +147,7 @@ public final class BaritoneNavigationService implements NavigationService {
                 + "; avoidPickups=" + avoidPickups + "; tightApproach=true"
                 + "; strictGoal=" + strictGoal.isPresent() + "; goalAvailable=" + goal.isPresent()
                 + "; rejectedStances=" + rejectedStances);
-        goal.ifPresent(baritone.getCustomGoalProcess()::setGoalAndPath);
+        goal.ifPresent(this::startGoal);
         return goal.isPresent();
     }
 
@@ -186,7 +188,7 @@ public final class BaritoneNavigationService implements NavigationService {
                                 hazards));
         TaskTrace.event("DECISION", "navigation.standingRange.path", "target=" + target
                 + "; standingArea=" + area + "; goalAvailable=" + goal.isPresent());
-        goal.ifPresent(baritone.getCustomGoalProcess()::setGoalAndPath);
+        goal.ifPresent(this::startGoal);
         return goal.isPresent();
     }
 
@@ -316,8 +318,38 @@ public final class BaritoneNavigationService implements NavigationService {
                 : nearGoalRadius(requestedRadius, player.blockInteractionRange());
     }
 
+    private void startGoal(Goal goal) {
+        var baritone = primaryBaritone();
+        activeGoal = goal;
+        surfaces = ShulkerWalkSurface.capture(baritone.getPlayerContext().player());
+        ShulkerWalkSurface.publish(surfaces);
+        baritone.getCustomGoalProcess().setGoalAndPath(goal);
+    }
+
+    @Override
+    public void refreshRoute() {
+        if (activeGoal == null) return;
+        var baritone = primaryBaritone();
+        var latest = ShulkerWalkSurface.capture(baritone.getPlayerContext().player());
+        if (surfaces.equals(latest)) return;
+        var previous = surfaces;
+        surfaces = latest;
+        ShulkerWalkSurface.publish(latest);
+        var pathing = baritone.getPathingBehavior();
+        var current = pathing.getCurrent();
+        boolean blocked = current != null && current.getPath().positions().stream().skip(current.getPosition())
+                .map(BlockPos::below).anyMatch(p -> previous.contains(p) && !latest.contains(p));
+        if (blocked || current == null) {
+            pathing.cancelEverything();
+            baritone.getCustomGoalProcess().setGoalAndPath(activeGoal);
+        }
+    }
+
     @Override
     public void cancel() {
+        activeGoal = null;
+        surfaces = Set.of();
+        ShulkerWalkSurface.publish(surfaces);
         if (TaskTrace.active()) {
             TaskTrace.event("CALL", "navigation.cancelEverything", "player="
                     + playerPosition(primaryBaritone().getPlayerContext().player())

@@ -184,8 +184,10 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
         Objects.requireNonNull(target, "target");
         WorldObservation world = worldObserver.observeWorld();
         if (!world.connected() || !world.alive() || world.playerPosition().isEmpty()) {
+            if (active) cancel();
             return NavigationStatus.FAILED;
         }
+        if (active) navigationService.refreshRoute();
         if (nearNavigation
                 && isWithinInteractionRange(target, standingArea, avoidPickups,
                         classificationStanding)) {

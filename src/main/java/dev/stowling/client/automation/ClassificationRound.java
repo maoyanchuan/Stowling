@@ -842,10 +842,17 @@ final class ClassificationRound implements TaskModuleExecutor {
     }
 
     private void deposit(List<ContainerTarget> bins, String item, int count, boolean delivery, Consumer<Integer> done) {
-        var range = moves.deposit(bins, Map.of(item, count), (request, result) -> {
-            status = "存入 " + item + "，位置 " + request.target().position();
-            int n = request.transferred().getOrDefault(item, 0);
-            if (delivery && n > 0) delivered += units(item) * n;
+        var range = depositRange(bins, Map.of(item, count), delivery);
+        run(range, false, result -> done.accept(range.confirmed().getOrDefault(item, 0)));
+    }
+
+    private WarehouseDepositRange<MinecraftContainerModule.StorageRequest> depositRange(
+            List<ContainerTarget> bins, Map<String, Integer> items, boolean delivery) {
+        return moves.deposit(bins, items, (request, result) -> {
+            status = "存入 " + items + "，位置 " + request.target().position();
+            if (delivery) request.transferred().forEach((item, n) -> {
+                if (n > 0) delivered += units(item) * n;
+            });
             if (result.state() == TaskModuleState.FAILED) {
                 accessFailed = true;
                 if (result.unconfirmed().isEmpty()) {
@@ -854,9 +861,10 @@ final class ClassificationRound implements TaskModuleExecutor {
                 }
             } else {
                 reachable = true;
-                if (delivery && request.remaining().getOrDefault(item, 0) > 0) {
+                var remaining = request.remaining();
+                if (delivery && remaining.values().stream().anyMatch(n -> n > 0)) {
                     boolean stillFits = !request.hasFinalObservation() || request.contents().stream()
-                            .anyMatch(stack -> stack.isEmpty() || MinecraftItemIdentity.key(stack).equals(item)
+                            .anyMatch(stack -> stack.isEmpty() || remaining.getOrDefault(MinecraftItemIdentity.key(stack), 0) > 0
                                     && stack.getCount() < stack.getMaxStackSize());
                     if (stillFits) {
                         unverifiedSpace = true;
@@ -865,7 +873,6 @@ final class ClassificationRound implements TaskModuleExecutor {
                 }
             }
         });
-        run(range, false, result -> done.accept(range.confirmed().getOrDefault(item, 0)));
     }
 
     private long units(String item) {
@@ -900,28 +907,49 @@ final class ClassificationRound implements TaskModuleExecutor {
 
     private void settleEmpty(Map<String, Integer> carried) {
         var policy = context.workspace().cleanupPolicy().emptyBoxWarehouse();
+        boolean useWarehouse = policy != null && policy.enabled();
+        var pack = context.inventory().backpackContents().orElseThrow();
+        int freeSlots = pack.freeSlots();
+        boolean pending = false;
         for (var source : cargo.sources.entrySet()) {
+            var batch = new LinkedHashMap<String, Integer>();
+            int slots = freeSlots;
             for (var entry : source.getValue().entrySet()) {
                 if (entry.getValue() <= 0) continue;
-                if (policy != null && policy.enabled()) {
+                if (useWarehouse) {
                     int keep = Math.min(entry.getValue(), Math.max(0, policy.retainedLimit() - retainedEmpty));
                     retainedEmpty += keep;
                     if (keep > 0) leaveInPlace(source.getKey(), entry.getKey(), keep);
                     entry.setValue(entry.getValue() - keep);
                 }
-                if (entry.getValue() > 0 && carried.isEmpty()) {
-                    if (context.inventory().backpackContents().orElseThrow().freeSlots() == 0) {
-                        finish("背包没有可用空间取出剩余空盒", Map.of(), true);
-                    } else fetch(source.getKey(), Map.of(entry.getKey(), 1), WithdrawalPlacement.HOTBAR_FIRST);
+                if (entry.getValue() == 0) continue;
+                pending = true;
+                if (useWarehouse) {
+                    int size = cargo.identity(entry.getKey()).stackLimit();
+                    int slack = pack.remainingCapacity(entry.getKey(), size) - freeSlots * size;
+                    int amount = Math.min(entry.getValue(), slack + slots * size);
+                    if (amount > 0) {
+                        batch.put(entry.getKey(), amount);
+                        slots -= Math.ceilDiv(Math.max(0, amount - slack), size);
+                    }
+                } else if (carried.isEmpty() && freeSlots > 0) {
+                    fetch(source.getKey(), Map.of(entry.getKey(), 1), WithdrawalPlacement.HOTBAR_FIRST);
                     return;
                 }
             }
+            if (!batch.isEmpty()) {
+                fetch(source.getKey(), batch, WithdrawalPlacement.HOTBAR_FIRST);
+                return;
+            }
         }
-        if (carried.isEmpty()) { finish("分类结束", Map.of(), !stranded.isEmpty()); return; }
+        if (carried.isEmpty()) {
+            finish(pending ? "背包没有可用空间取出剩余空盒" : "分类结束", Map.of(), pending || !stranded.isEmpty());
+            return;
+        }
         key = carried.keySet().iterator().next();
         skippedPlacementForDelivery = false;
         int held = carried.get(key);
-        if (policy == null || !policy.enabled()) {
+        if (!useWarehouse) {
             route = cargo.route(key, 1);
             if (route.targets().isEmpty()) enter(Stage.OVERFLOW, facility(routing.overflowDestination()));
             else enter(Stage.CATEGORY, route.targets());
@@ -940,8 +968,9 @@ final class ClassificationRound implements TaskModuleExecutor {
             });
         } else {
             var bins = facility(ResourceReference.parse(policy.warehouseRef()));
-            deposit(bins, key, held, true, accepted -> {
-                if (accepted < held) returnCargo(Map.of(key, held - accepted), "空盒仓库未能收下空盒");
+            var range = depositRange(bins, carried, true);
+            run(range, false, result -> {
+                if (!range.remaining().isEmpty()) returnCargo(range.remaining(), "空盒仓库未能收下空盒");
             });
         }
     }

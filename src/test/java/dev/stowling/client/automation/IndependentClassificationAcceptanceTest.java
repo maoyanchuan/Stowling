@@ -721,6 +721,51 @@ class IndependentClassificationAcceptanceTest {
         assertTrue(result.message().contains("已退回待分类区 {minecraft:stone=74}"), result::message);
     }
 
+    @ParameterizedTest @ValueSource(ints = {4, 9})
+    void batchesNineEmptyShellsWithinUnlockedSpace(int slots) {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, Collections.nCopies(9, box()).toArray(ItemStack[]::new));
+        game.chest(EMPTY);
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
+        lockAllBut(slots - 2, 2);
+        complete(false);
+        String shell = MinecraftItemIdentity.key(box());
+        var expected = new ArrayList<MaterialCollectionWorld.Visit>();
+        for (int left = 9; left > 0; left -= slots) {
+            int count = Math.min(slots, left);
+            expected.add(take(LEFT, Map.of(shell, count)));
+            expected.add(send(EMPTY, shell, count));
+        }
+        assertEquals(expected, game.visits);
+        assertEquals(Map.of(shell, 9), stock(EMPTY));
+    }
+
+    @Test void deliversMixedEmptyShellsTogetherAfterRetainingAcrossSources() {
+        glassBin(StoragePolicy.DEFAULT);
+        var blue = new ItemStack(Items.DYED_SHULKER_BOX.blue());
+        String shell = MinecraftItemIdentity.key(box());
+        String blueShell = MinecraftItemIdentity.key(blue);
+        game.chest(LEFT, box());
+        game.chest(SECOND, box(), box(), blue, blue);
+        game.backpack.setItem(0, blue.copy());
+        game.chest(EMPTY);
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), true, 2));
+        complete(false);
+        assertEquals(1, boxesAt(LEFT).size());
+        assertEquals(1, boxesAt(SECOND).size());
+        var taken = offers(SECOND, true);
+        assertEquals(1, taken.size());
+        assertEquals(3, taken.getFirst().values().stream().mapToInt(Integer::intValue).sum());
+        var delivered = new HashMap<>(taken.getFirst());
+        delivered.merge(blueShell, 1, Integer::sum);
+        assertTrue(delivered.containsKey(shell));
+        assertEquals(List.of(delivered), offers(EMPTY, false));
+        assertEquals(delivered, stock(EMPTY));
+        assertTrue(game.backpack.isEmpty());
+    }
+
     @Test void zeroReceiptExcludesTheEmptyShellKeptUnderTheLimit() {
         glassBin(StoragePolicy.DEFAULT);
         game.chest(LEFT, box(), box(), box());
@@ -730,7 +775,7 @@ class IndependentClassificationAcceptanceTest {
         game.fault = new MaterialCollectionWorld.Fault(LEFT, true, 0, 0, false);
         var result = finish(world.classification(false), TaskModuleState.FAILED);
         String shell = MinecraftItemIdentity.key(box());
-        assertEquals(List.of(Map.of(shell, 1)), offers(LEFT, true));
+        assertEquals(List.of(Map.of(shell, 2)), offers(LEFT, true));
         assertEquals(Map.of(shell, 3), stock(LEFT));
         assertTrue(result.message().contains("按上限保留空盒 1 个"), result::message);
         assertTrue(result.message().contains("未处理来源物品") && result.message().contains(shell + "=2"), result::message);

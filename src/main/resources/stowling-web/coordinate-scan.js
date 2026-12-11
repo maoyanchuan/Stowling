@@ -105,7 +105,7 @@
         () => helpers.validStations(), viewPoint, stationRecommendations, applyStations, point => {
             plane = viewPoint(point).x;
             update(false);
-        });
+        }, region);
         const syncSelect = helpers.bindMode(modeRow, () => {
             generation++;
             pending = false;
@@ -493,7 +493,7 @@
                     review.push({name: "未关联站位", old, onDisplay: true});
                 }
             }
-            let message = replace ? "勾选要采用的推荐站位。" : rows.length
+            let message = replace ? "点坐标查看该组的箱子和站位，勾选后可采用。" : rows.length
                 ? `新增 ${added} 个站位，已关联 ${automatic.length} 个绑定组。` : "各绑定组都已有站位。";
             if (!replace && review.length) message += `另有 ${review.length} 个极限站位待确认。`;
             if (skipped.length) message += `请手动选点：${skipped.join("、")}。`;

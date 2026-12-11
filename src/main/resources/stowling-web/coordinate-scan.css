@@ -589,6 +589,27 @@ body[data-page="coordinates"] .classic-slice .slice-modes [aria-pressed="true"],
     font-size: 11px;
 }
 .station-links label { min-height: 32px; }
+[data-canvas-mode="stations"] .area-list button {
+    display: grid;
+    gap: 2px;
+    padding-block: 6px;
+}
+[data-canvas-mode="stations"] .area-list small {
+    color: var(--muted);
+    font-weight: 400;
+}
+[data-canvas-mode="stations"] .area-help {
+    border: 0;
+    padding: 2px 0;
+}
+.station-area-legend {
+    margin-inline-start: auto;
+    color: var(--muted);
+}
+[data-canvas-mode="stations"] .area-layer [data-area] > rect {
+    fill-opacity: .22;
+    stroke-width: 2.3;
+}
 .station-review-list {
     display: grid;
     gap: 8px;
@@ -603,6 +624,10 @@ body[data-page="coordinates"] .classic-slice .slice-modes [aria-pressed="true"],
     border-radius: 8px;
 }
 .station-review-list button { text-align: left; font-size: .85em; }
+.station-review-list > .is-previewed {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
 .station-preview rect { fill: none; stroke: #24796c; stroke-width: 2; stroke-dasharray: 3 2; }
 .station-preview text { font-size: 10px; fill: #164d43; stroke: white; stroke-width: 2; paint-order: stroke; }
 .station-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
@@ -709,6 +734,7 @@ body[data-page="coordinates"] .classic-slice .slice-modes [aria-pressed="true"],
         grid-template-columns: 1fr;
     }
     .area-sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
+    [data-canvas-mode="stations"] .classic-board { grid-row: 1; }
     [data-canvas-mode="areas"] .area-list {
         flex: none;
         contain: none;

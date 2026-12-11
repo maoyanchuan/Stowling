@@ -69,7 +69,7 @@ class CraftRestockRoundTest {
         assertEquals(TaskModuleState.RUNNING,round.start().state());
         var inspecting = round.tick();
         assertEquals(TaskModuleState.WAITING,inspecting.state());
-        assertTrue(inspecting.message().contains("盘点目标箱"));
+        assertTrue(inspecting.message().contains("盘点原材料来源"));
         assertTrue(saved.isEmpty());
         var result = finish(round,TaskModuleState.SUCCEEDED);
         assertEquals(List.of(1),world.plannedGaps);
@@ -84,12 +84,12 @@ class CraftRestockRoundTest {
         assertTrue(world.bag.isEmpty());
     }
 
-    @Test void emptySourcesEndAfterCheckingTheCurrentTarget() {
+    @Test void emptySourcesEndBeforeCheckingAnyTarget() {
         multilevel();
         world.at(SOURCE).clear();
         var result = finish(round(1),TaskModuleState.SUCCEEDED);
         assertTrue(result.summary().contains("全部原料来源已确认无可用材料"));
-        assertEquals(List.of(List.of(BOX_TARGET), List.of(SOURCE)),world.inspections);
+        assertEquals(List.of(List.of(SOURCE)),world.inspections);
     }
 
     @Test void stonecutterEmptiesEachSourceBoxBeforePackingTheStairsIntoIt() {
@@ -147,7 +147,7 @@ class CraftRestockRoundTest {
         world.unreadable.add(blocked);
         var result = finish(round(1),TaskModuleState.SUCCEEDED);
         assertTrue(result.summary().contains("已知原料来源无可用材料，部分来源无法打开核实"));
-        assertEquals(List.of(List.of(BOX_TARGET),List.of(SOURCE,blocked)),world.inspections);
+        assertEquals(List.of(List.of(SOURCE,blocked)),world.inspections);
     }
 
     @Test void partialOutputFitsTheTwentySixFreeBoxSlotsOfAMixedDoubleChest() {
@@ -182,7 +182,7 @@ class CraftRestockRoundTest {
         world.at(SOURCE).put("stone", 60);
         world.book(recipe("stone", "button", 1, null), recipe("stone", "slab", 2, null));
         var result = finish(round(1), TaskModuleState.SUCCEEDED);
-        assertEquals(List.of(List.of(chest(10)), List.of(SOURCE), List.of(chest(11)), List.of(SOURCE)), world.inspections);
+        assertEquals(List.of(List.of(SOURCE), List.of(chest(10)), List.of(SOURCE), List.of(chest(11))), world.inspections);
         assertEquals(Map.of("button", 40, "slab", 40), result.restockedItems());
         assertTrue(world.bag.isEmpty());
         assertEquals(64, world.at(chest(10)).get("button"));
@@ -208,7 +208,7 @@ class CraftRestockRoundTest {
         assertTrue(skips.get(1).reason().contains("已满"));
         assertTrue(skips.get(2).reason().contains("配方"));
         assertTrue(skips.get(3).reason().contains("原料不足"));
-        assertEquals(List.of(List.of(chest(11)),List.of(chest(12)),List.of(chest(14)),List.of(SOURCE),List.of(BOX_TARGET)),
+        assertEquals(List.of(List.of(SOURCE),List.of(chest(11)),List.of(chest(12)),List.of(BOX_TARGET)),
                 world.inspections);
         assertEquals(Map.of(PRODUCT,1),result.restockedBoxes());
     }
@@ -226,7 +226,7 @@ class CraftRestockRoundTest {
         assertEquals(Map.of(PRODUCT,1),result.restockedBoxes());
         assertFalse(result.reachedBoxLimit());
         assertTrue(result.summary().contains("全部原料来源已确认无可用材料"));
-        assertEquals(List.of(List.of(BOX_TARGET),List.of(SOURCE),List.of(chest(12)),List.of(SOURCE)),world.inspections);
+        assertEquals(List.of(List.of(SOURCE),List.of(BOX_TARGET),List.of(SOURCE)),world.inspections);
     }
 
     @Test void remainingUnrelatedMaterialsDoNotQualifyTheSecondTarget() {
@@ -236,7 +236,7 @@ class CraftRestockRoundTest {
         assertEquals(Map.of(PRODUCT,1),result.restockedBoxes());
         assertEquals("second",result.skippedTargets().getFirst().itemId());
         assertTrue(result.skippedTargets().getFirst().reason().contains("原料不足"));
-        assertEquals(List.of(List.of(BOX_TARGET),List.of(SOURCE),List.of(chest(12)),List.of(SOURCE)),world.inspections);
+        assertEquals(List.of(List.of(SOURCE),List.of(BOX_TARGET),List.of(SOURCE)),world.inspections);
     }
 
     @Test void noStationEndsBeforeAnyInspection() {
@@ -247,25 +247,67 @@ class CraftRestockRoundTest {
         assertTrue(world.events.isEmpty());
     }
 
-    @Test void recipesForMissingStationsEndBeforeAnyInspection() {
+    @Test void recipesForMissingStationsNeverVisitATarget() {
         multilevel();
         world.stations = Set.of(WorkstationType.STONECUTTER);
         var result = finish(round(1),TaskModuleState.SUCCEEDED);
         assertTrue(result.skippedTargets().getFirst().reason().contains("没有可用工位配方"));
-        assertTrue(world.events.isEmpty());
+        assertEquals(List.of(List.of(SOURCE)), world.inspections);
     }
 
-    @Test void cachedFullTargetIsVerifiedInPerson() {
-        var history = new WarehouseStock();
+    @Test void cachedFullTargetIsSkippedWithoutAVisit() {
+        var history = world.history;
         history.observe(TARGET,new RestockStock(1,List.of(new RestockStock.Stack(PRODUCT,16,16,Map.of()))));
         var layout = CategoryZoneResult.success(Map.of(PRODUCT,List.of(TARGET)));
         for (var c : RestockTargets.shortlist(List.of(layout),history,CraftRestockRoundTest::limit,ref -> List.of()))
             world.target(c.item(),c.target(),1);
         world.book(recipe(RAW,PRODUCT,1,null));
-        world.at(TARGET).put(PRODUCT,16);
+        world.at(SOURCE).put(RAW,16);
         var result = finish(round(1),TaskModuleState.SUCCEEDED);
         assertTrue(result.skippedTargets().stream().anyMatch(t -> t.reason().contains("已满")));
-        assertEquals(List.of(List.of(TARGET)), world.inspections);
+        assertEquals(List.of(List.of(SOURCE)), world.inspections);
+    }
+
+    @Test void onlyTheRecordedChestNeededForTheAffordableProductIsVisited() {
+        world.target("stone_button", chest(10), 1);
+        var candidates = List.of(chest(11), chest(12), chest(13), chest(14)).stream()
+                .map(t -> new RestockTargets.Candidate("redstone_torch", 64, t, false)).toList();
+        world.targets.add(new RestockWork.Target(UUID.randomUUID(), "redstone_torch", 64, candidates));
+        world.history.observe(chest(12), new RestockStock(1,
+                List.of(new RestockStock.Stack("redstone_torch", 64, 64, Map.of()))));
+        for (var t : List.of(chest(13), chest(14))) world.history.observe(t, new RestockStock(1, List.of()));
+        world.slots.put(chest(13), 1);
+        world.at(chest(13)).put("redstone_torch", 61);
+        world.at(SOURCE).put("redstone", 5);
+        world.at(SOURCE).put("stick", 64);
+        world.book(recipe("stone", "stone_button", 1, null), new Recipe(Layout.SHAPED, 1, 2,
+                Map.of(0, new Slot(Map.of("redstone", Optional.empty())), 1, new Slot(Map.of("stick", Optional.empty()))),
+                new Amount("redstone_torch", 1)));
+        var result = finish(round(1), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of("redstone_torch", 5), result.restockedItems());
+        assertEquals(List.of(List.of(SOURCE), List.of(chest(13)), List.of(SOURCE), List.of(chest(14))), world.inspections);
+        assertEquals(64, world.at(chest(13)).get("redstone_torch"));
+        assertEquals(2, world.at(chest(14)).get("redstone_torch"));
+    }
+
+    @Test void verifiesOnlyTheRequiredExternalPartialBoxDestinationAndRetriesAStaleRecord() {
+        var store = TARGET.withStandingArea(null, new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null,
+                false, null, "region:" + UUID.randomUUID()));
+        var destinations = List.of(chest(20), chest(21), chest(22));
+        world.targets.add(new RestockWork.Target(UUID.randomUUID(), PRODUCT, limit(PRODUCT), List.of(
+                new RestockTargets.Candidate(PRODUCT, limit(PRODUCT), store, false, destinations))));
+        world.history.observe(store, new RestockStock(1, List.of()));
+        for (var t : destinations) {
+            world.history.observe(t, new RestockStock(1, List.of()));
+            world.slots.put(t, 1);
+        }
+        world.at(chest(20)).put("other", 64);
+        world.box(SOURCE, Map.of(RAW, 5));
+        world.book(recipe(RAW, PRODUCT, 1, null));
+        var result = finish(round(1), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(PRODUCT, 5), result.restockedItems());
+        assertEquals(List.of(Map.of(PRODUCT, 5)), world.boxesAt(chest(21)));
+        assertEquals(List.of(List.of(SOURCE), List.of(store), List.of(chest(20)), List.of(chest(21))), world.inspections);
     }
 
     @Test void partialTopUpPreservesBothTargetsOriginalStock() {
@@ -402,11 +444,11 @@ class CraftRestockRoundTest {
         assertEquals(List.of("inspect"), world.stops);
         assertFalse(round.pausedForFood());
         awaitPause(round);
-        assertEquals(List.of(List.of(BOX_TARGET), List.of(SOURCE)), world.inspections);
+        assertEquals(List.of(List.of(SOURCE)), world.inspections);
         world.book(recipe(RAW, PRODUCT, 27, null), recipe("missing", "other", 64, null));
         round.resumeAfterFood();
         var result = finish(round, TaskModuleState.SUCCEEDED);
-        assertEquals(List.of(List.of(BOX_TARGET), List.of(SOURCE), List.of(BOX_TARGET), List.of(SOURCE)), world.inspections);
+        assertEquals(List.of(List.of(SOURCE), List.of(SOURCE), List.of(BOX_TARGET)), world.inspections);
         assertEquals(Map.of(PRODUCT, 1), result.restockedBoxes());
         assertTrue(result.targetNotes().stream().anyMatch(n -> n.itemId().equals("other") && n.message().contains("未轮到")));
         assertEquals(2, world.stationChecks);
@@ -421,7 +463,7 @@ class CraftRestockRoundTest {
         awaitPause(round);
         round.resumeAfterFood();
         var result = finish(round, TaskModuleState.SUCCEEDED);
-        assertEquals(List.of(List.of(BOX_TARGET), List.of(BOX_TARGET), List.of(SOURCE)), world.inspections);
+        assertEquals(List.of(List.of(SOURCE), List.of(BOX_TARGET), List.of(SOURCE), List.of(BOX_TARGET)), world.inspections);
         assertEquals(List.of(1), world.plannedGaps);
         assertEquals(Map.of(PRODUCT, 1), result.restockedBoxes());
         assertTrue(result.reachedBoxLimit());
@@ -608,6 +650,7 @@ class CraftRestockRoundTest {
 
     /** Each game action changes physical stock on its final tick, independently of the round's ownership ledger. */
     static final class World implements RestockWork {
+        final WarehouseStock history = new WarehouseStock();
         final List<Target> targets = new ArrayList<>();
         final List<String> events = new ArrayList<>();
         final List<String> stops = new ArrayList<>();
@@ -633,6 +676,7 @@ class CraftRestockRoundTest {
         void target(String key, ContainerTarget t, int size) {
             targets.add(new Target(UUID.randomUUID(),key,limit(key),List.of(new RestockTargets.Candidate(key,limit(key),t,false))));
             slots.put(t,size);
+            if (history.lastSlotRead(t).isEmpty()) history.observe(t, new RestockStock(size, List.of()));
         }
         void book(Recipe... recipes) { book = new CraftingRecipeSnapshot(book==null ? 1 : book.generation()+1,List.of(recipes),List.of()); }
         String identity(Map<String,Integer> items) {
@@ -645,6 +689,7 @@ class CraftRestockRoundTest {
         List<Map<String,Integer>> boxesAt(ContainerTarget t) {
             return at(t).keySet().stream().filter(ItemIdentity::isBox).map(contents::get).toList();
         }
+        public Optional<RestockStock> recorded(ContainerTarget target) { return RestockStock.recorded(history, target); }
         public List<Target> targets() { return targets; }
         public int stackLimit(String key) { return limit(key); }
         public Set<WorkstationType> stations() { stationChecks++; return stations; }

@@ -3,6 +3,7 @@ package dev.stowling.client.automation;
 import dev.stowling.automation.*;
 import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.inventory.RecordedContainerCapacity;
 import dev.stowling.v2.model.*;
 import dev.stowling.v2.runtime.modules.*;
 import dev.stowling.v2.runtime.modules.CraftingExecutionRequest.Station;
@@ -10,6 +11,9 @@ import java.util.*;
 import java.util.concurrent.CompletionStage;
 import java.util.function.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import red.jackf.chesttracker.api.memory.MemoryBankAccess;
 
 final class MinecraftRestockWork implements RestockWork {
     private final Minecraft client;
@@ -144,6 +148,24 @@ final class MinecraftRestockWork implements RestockWork {
     private List<ContainerTarget> routeDestinations(ResourceReference ref) {
         var read = CacheLocations.scan(context, ref, TemporaryContainerResolver.TYPES, 1_000_000, true);
         return read.succeeded() ? read.containers() : List.of();
+    }
+
+    public Optional<RestockStock> recorded(ContainerTarget target) {
+        // The active bank also remembers chests opened by the player or in a previous session.
+        var bank = MemoryBankAccess.INSTANCE.getLoaded();
+        if (client.level != null && bank.isPresent()) {
+            for (var p : target.entrances()) {
+                var memory = bank.get().getMemory(client.level.dimension().identifier(), new BlockPos(p.x(), p.y(), p.z()));
+                if (memory.isEmpty() || memory.get().entityUuid() != null) continue;
+                var read = memory.get();
+                var type = read.container().map(b -> BuiltInRegistries.BLOCK.getKey(b).toString()).orElse("");
+                int slots = RecordedContainerCapacity.slots(type, 1 + read.otherPositions().size());
+                var stacks = read.fullItems().stream().filter(s -> !s.isEmpty()).toList();
+                if (slots > 0 && stacks.size() <= slots)
+                    return RestockStock.from(CacheSnapshot.from(slots, stacks));
+            }
+        }
+        return RestockStock.recorded(context.workspace().warehouse(), target);
     }
 
     public TaskModuleExecutor inspect(List<ContainerTarget> targets, Consumer<Map<BlockPosition,RestockStock>> done) {

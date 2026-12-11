@@ -57,32 +57,6 @@ public final class RestockPacking {
         int boxes = Math.ceilDiv(goal, size);
         if (whole.produced() > goal && whole.requested() != goal) whole = recipe.apply(goal, stock.available());
 
-        // Crafting normally uses stocked intermediates first. Try leaving boxed intermediates
-        // behind when the same recipe book can expand a denser raw material instead.
-        var compressed = new HashMap<>(stock.available());
-        var looseCounts = new HashMap<String, Integer>();
-        stock.loose().forEach(l -> looseCounts.merge(l.key(), l.count(), Math::addExact));
-        for (var r : book.recipes()) {
-            String key = r.result().itemKey();
-            if (!stations.contains(r.layout().workstation()) || r.cells().size() != 1 || r.result().count() <= 1
-                    || !whole.baseMaterials().containsKey(key)) continue;
-            var inputs = r.cells().values().iterator().next().alternatives();
-            long compact = 0;
-            for (var input : inputs.keySet()) {
-                compact += Math.max(0L, stock.available().getOrDefault(input, 0)
-                        - whole.baseMaterials().getOrDefault(input, 0L));
-            }
-            if (compact > 0) {
-                long stillNeeded = whole.baseMaterials().get(key) - compact * r.result().count();
-                int keep = Math.toIntExact(Math.max(looseCounts.getOrDefault(key, 0), stillNeeded));
-                compressed.merge(key, keep, Math::min);
-            }
-        }
-        if (!compressed.equals(stock.available())) {
-            var alternative = recipe.apply(goal, compressed);
-            if (alternative.complete() && select(stock, alternative.baseMaterials()).loans().size()
-                    < select(stock, whole.baseMaterials()).loans().size()) whole = alternative;
-        }
         var batches = RestockCraftBatches.split(whole, goal, space.workspace(), stackLimit, recipe);
         if (batches.isEmpty()) throw new IllegalStateException("工作区无法完成一小批合成");
         if (batches.size() == 1 && delivery.allocations().stream()
@@ -140,7 +114,9 @@ public final class RestockPacking {
                 for (var e : box.contents().entrySet()) useful += Math.min(e.getValue(), need.getOrDefault(e.getKey(), 0));
                 boolean empties = useful > 0 && box.contents().entrySet().stream()
                         .allMatch(e -> e.getValue() <= need.getOrDefault(e.getKey(), 0));
-                if (useful > high || useful == high && empties && !bestEmpties) {
+                if (useful > 0 && (best == null || box.ordinal() < 0 && best.ordinal() >= 0
+                        || (box.ordinal() < 0) == (best.ordinal() < 0)
+                                && (useful > high || useful == high && empties && !bestEmpties))) {
                     high = useful;
                     best = box;
                     bestEmpties = empties;
@@ -290,12 +266,12 @@ public final class RestockPacking {
     // Loose ingredients stay in their source until the corresponding crafting cycle.
     private static List<Trip> trips(Load load, int extra, Space space) {
         var trips = new ArrayList<Trip>();
-        int capacity = space.hotbarFree() + space.mainFree() - space.workspace();
+        int capacity = space.hotbarFree() + space.mainFree();
         for (int index = 0; index < load.loans().size() || extra > 0;) {
             if (capacity == 0) throw new IllegalStateException("没有可搬运潜影盒的空格");
-            int end = Math.min(load.loans().size(), index + capacity);
+            int empties = Math.min(extra, capacity);
+            int end = Math.min(load.loans().size(), index + capacity - empties);
             var loans = List.copyOf(load.loans().subList(index, end));
-            int empties = Math.min(extra, capacity - loans.size());
             trips.add(new Trip(loans, empties));
             extra -= empties;
             index = end;

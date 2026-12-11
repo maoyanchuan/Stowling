@@ -216,8 +216,12 @@ final class MinecraftRestockWork implements RestockWork {
     }
 
     public TaskModuleExecutor place(String key, Consumer<PlacedBox> done) {
+        return place(key, done, null);
+    }
+
+    public TaskModuleExecutor place(String key, Consumer<PlacedBox> done, Runnable noSite) {
         var anchor = new ContainerTarget(stations.values().iterator().next().position(), "station");
-        return place(key, anchor, area(config.boxPlacementArea() != null ? config.boxPlacementArea() : config.workArea()), done, null);
+        return place(key, anchor, area(config.boxPlacementArea() != null ? config.boxPlacementArea() : config.workArea()), done, noSite);
     }
 
     public TaskModuleExecutor placeForMerge(String key, ContainerTarget storage, Consumer<PlacedBox> done, Runnable noSite) {
@@ -227,6 +231,11 @@ final class MinecraftRestockWork implements RestockWork {
         var allowed = area(config.boxPlacementArea() != null ? config.boxPlacementArea() : config.workArea());
         if (allowed == null) allowed = PackingStandSearch.bounds(station.standing() == null ? station.position() : station.standing(), 4, 2);
         return place(key, anchor, allowed, done, null);
+    }
+
+    public int freeBoxSlots() {
+        context.inventory().observe();
+        return context.inventory().backpackContents().orElseThrow(() -> new IllegalStateException("无法读取背包")).freeSlots();
     }
 
     public int pickupRoom(String key, int limit, int reserveBoxSlots) {
@@ -252,7 +261,7 @@ final class MinecraftRestockWork implements RestockWork {
             if (noSite != null && r.status() == PlaceStatus.FAILED && r.placed().isEmpty()
                     && (r.reason() == PlacementFailure.NO_VALID_SITE || r.reason() == PlacementFailure.NO_REACHABLE_STAND)) {
                 noSite.run();
-                return TaskModuleResult.succeeded("储存区没有可用盒位，转到工作区合盒");
+                return TaskModuleResult.succeeded("当前位置没有可用盒位");
             }
             return r.status() == PlaceStatus.PLACED ? TaskModuleResult.succeeded("已放盒")
                     : TaskModuleResult.failed("放盒失败 " + r.reason());

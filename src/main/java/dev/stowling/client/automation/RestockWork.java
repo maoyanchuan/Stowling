@@ -28,7 +28,11 @@ interface RestockWork {
     TaskModuleExecutor giveBack(ContainerTarget source, String key);
     TaskModuleExecutor supply(List<ContainerTarget> sources, int n, Consumer<Map<String,Integer>> done);
     TaskModuleExecutor place(String key, Consumer<PlacedBox> done);
+    default TaskModuleExecutor place(String key, Consumer<PlacedBox> done, Runnable noSite) {
+        return place(key, done);
+    }
     TaskModuleExecutor placeForMerge(String key, ContainerTarget storage, Consumer<PlacedBox> done, Runnable noSite);
+    int freeBoxSlots();
     int pickupRoom(String key, int limit, int reserveBoxSlots);
     TaskModuleExecutor recover(PlacedBox box, Consumer<RecoveredBox> done);
     TaskModuleExecutor take(ContainerTarget source, String key, int n, IntConsumer done);

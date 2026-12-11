@@ -103,22 +103,22 @@ class RestockPackingTest {
         var space = new RestockPacking.Space(20, 1, 20);
         var many = plan("product", 4, inventory(box(Map.of("raw", 1728))), space, recipe("product", 4, "raw"));
         assertEquals(4, many.extraBoxes());
-        assertEquals(5, many.trips().size());
-        assertTrue(many.trips().stream().allMatch(t -> t.loans().size() + t.extraBoxes() == 1));
+        assertEquals(1, many.trips().size());
+        assertEquals(5, many.extraBoxes() + many.trips().getFirst().loans().size());
         verifyPhysicalDraws(many, space);
     }
 
-    @Test void compressedIngredientCanReplaceSeveralBoxesOfIntermediates() {
+    @Test void usesBoxedIntermediatesBeforeExpandingBlocks() {
         var plan = plan("product", 1, inventory(box(Map.of("iron", 864)), box(Map.of("iron", 864)),
                 box(Map.of("iron_block", 192))), SPACE, recipe("iron", 9, "iron_block"), recipe("product", 1, "iron"));
         var loans = plan.trips().stream().flatMap(t -> t.loans().stream()).toList();
-        assertEquals(1, loans.size());
-        assertEquals(Map.of("iron_block", 192), loans.getFirst().take());
+        assertEquals(2, loans.size());
+        assertTrue(loans.stream().allMatch(loan -> loan.take().equals(Map.of("iron", 864))));
 
         var mixed = plan("product", 1, inventory(box(Map.of("iron", 576)), box(Map.of("iron", 576)),
                 box(Map.of("iron", 576)), box(Map.of("iron_block", 128))), SPACE,
                 recipe("iron", 9, "iron_block"), recipe("product", 1, "iron"));
-        assertEquals(List.of(Map.of("iron_block", 128), Map.of("iron", 576)),
+        assertEquals(Collections.nCopies(3, Map.of("iron", 576)),
                 mixed.trips().stream().flatMap(t -> t.loans().stream()).map(RestockPacking.Loan::take).toList());
     }
 

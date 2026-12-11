@@ -46,12 +46,15 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
     private Set<WorkstationType> stations;
     private RestockSources.Ledger stock;
     private CraftingPlanningContext craftable;
+    private final Map<RestockSources.Box, RestockCargo.Box> staged = new HashMap<>();
     private RestockCargo cargo = new RestockCargo();
     private TaskModuleExecutor active;
     private String label, stopReason = "";
     private TaskModuleResult terminal;
     private FoodPause foodPause = FoodPause.NONE;
     private boolean retryTarget, stopping, settling, unsafe, multiLevel;
+    private RestockCargo.Box recovering;
+    private boolean cleaningAfterFailure;
     private int reused, delivered, plannedItems;
     private List<ContainerTarget> supplies = List.of();
     private Map<BlockPosition,RestockStock> targetReads = Map.of();
@@ -109,7 +112,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             else {
                 if (stopping && !settling) beginSettlement();
                 else if (foodPause == FoodPause.REQUESTED && !settling && book != null) {
-                    if (target == null || plannedItems == 0) {
+                    if (target == null || plannedItems == 0 && cargo.boxes.isEmpty()) {
                         if (target != null) targets.addFirst(target);
                         return suspendOrFinish();
                     }
@@ -140,7 +143,18 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
 
     private TaskModuleResult failure(String why) {
         if (terminal != null) return terminal;
-        if (unsafe || settling) return finish("收尾需现场核对：" + why, Map.of());
+        if (unsafe) return finish("收尾需现场核对：" + why, Map.of());
+        if (settling) {
+            if (!cleaningAfterFailure) {
+                cleaningAfterFailure = true;
+                stopping = true;
+                stopReason = why;
+                steps.clear();
+                for (var b : cargo.boxes) if (b.placed != null && b != recovering) recover(b);
+                next("记录未完成的交付和归还", () -> finish(stopReason, Map.of()));
+            } else stopReason += "；" + why;
+            return TaskModuleResult.running("核对并回收其余地面盒");
+        }
         stopReason = why;
         stopping = true;
         beginSettlement();
@@ -202,10 +216,23 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         action("盘点原材料来源", () -> game.inspect(sources, reads -> {
             if (foodPause == FoodPause.REQUESTED || stopping) return;
             stock = RestockSources.inventory(sources, t -> Optional.ofNullable(reads.get(t.physicalPosition())));
+            staged.clear();
+            var boxes = new ArrayList<>(stock.boxes());
+            var available = new HashMap<>(stock.available());
+            for (var b : cargo.boxes) {
+                if (b.placed == null || !b.loan || b.contents.isEmpty()) continue;
+                var entry = new RestockSources.Box(b.origin, -1 - staged.size(), b.key, b.contents);
+                staged.put(entry, b);
+                boxes.add(entry);
+                b.contents.forEach((k,n) -> {
+                    if (WarehouseModule.ItemUse.MATERIAL.stockId(k) != null) available.merge(k,n,Math::addExact);
+                });
+            }
+            stock = new RestockSources.Ledger(boxes, stock.loose(), available, stock.unknown());
             if (stock.available().isEmpty()) {
                 String reason = stock.unknown().isEmpty() ? "全部原料来源已确认无可用材料"
                         : "已知原料来源无可用材料，部分来源无法打开核实";
-                finish(reason, Map.of());
+                clearStaged(() -> finish(reason, Map.of()));
             } else {
                 craftable = game.crafting().prepare(book, stock.available(), stations);
                 next("按原料筛选补货目标", this::nextTarget);
@@ -234,7 +261,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             return;
         }
         target = targets.removeFirst();
-        cargo = new RestockCargo();
+        cargo.loans.clear();
         delivered = 0;
         plannedItems = 0;
         retryTarget = false;
@@ -315,40 +342,34 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         target = null;
         next("检查下一补货目标",this::nextTarget);
     }
-    private void skip(String reason) { note(reason); advanceTarget(); }
+    private void skip(String reason) { note(reason); clearStaged(this::advanceTarget); }
+
+    private void clearStaged(Runnable done) {
+        if (cargo.boxes.isEmpty()) { done.run(); return; }
+        settling = true;
+        for (var b : List.copyOf(cargo.boxes)) retire(b);
+        next("确认工作区已清空", () -> {
+            cargo = new RestockCargo();
+            staged.clear();
+            settling = false;
+            done.run();
+        });
+    }
 
     private void plan() {
         RestockPacking.Plan plan;
-        try { plan = game.plan(gap,stock,book); }
+        int wanted = size();
+        var room = gap.rooms().getFirst();
+        if (room.loose() > 0) wanted = Math.min(wanted, room.loose());
+        else if (!room.topUps().isEmpty()) wanted = room.topUps().getFirst().capacity();
+        try { plan = game.plan(gap.withItemLimit(wanted),stock,book); }
         catch (IllegalStateException e) { skip(e.getMessage()); return; }
         if (plan.productBoxes() == 0) { skip(plan.reason() + (stock.unknown().isEmpty() ? "" : "（部分来源库存未知）")); return; }
-        if (plan.extraBoxes() == 0) { schedule(plan); return; }
-        action("盘点周转空盒", () -> game.inspect(supplies, boxes -> {
-            if (foodPause == FoodPause.REQUESTED || stopping) return;
-            long count = boxes.values().stream().flatMap(s -> s.stacks().stream())
-                    .filter(s -> ItemIdentity.isEmptyBox(s.key())).mapToLong(RestockStock.Stack::count).sum();
-            if (count >= plan.extraBoxes()) { schedule(plan); return; }
-            if (plan.productBoxes() > 1) {
-                // One delivery can free a packing box for the next visit to this target.
-                var oneBox = gap.withItemLimit(size());
-                var smaller = game.plan(oneBox,stock,book);
-                if (smaller.productBoxes() == 1 && smaller.extraBoxes() <= count) { retryTarget = true; schedule(smaller); return; }
-            }
-            int carry = (int) Math.min(plan.cycles().getFirst().batch().pack(),
-                    gap.rooms().stream().mapToLong(RestockTargets.Room::unpackedSpace).sum());
-            if (carry > 0 && carry < plan.items()) {
-                var smaller = game.plan(gap.withItemLimit(carry), stock, book);
-                if (smaller.carryLoose()) {
-                    retryTarget = true;
-                    schedule(smaller);
-                    return;
-                }
-            }
-            skip("缺周转空盒，需要 " + plan.extraBoxes() + " 只，确认可领 " + count + " 只");
-        }));
+        retryTarget = gap.wantedItems() > plan.items() && plan.items() >= Math.min(gap.wantedItems(), wanted);
+        verifyDestination(plan);
     }
 
-    private void schedule(RestockPacking.Plan plan) {
+    private void verifyDestination(RestockPacking.Plan plan) {
         var primary = RestockTargets.deliver(gap, plan.items(), Map.of(), Map.of());
         var external = primary.allocations().stream()
                 .filter(a -> a.partialBoxItems() > 0).map(RestockTargets.Allocation::partialDestination)
@@ -363,13 +384,46 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
                 destinationEstimates.remove(destination.physicalPosition());
                 destinationEstimates.putAll(reads);
                 gap = assess(destinationEstimates);
-                var actual = reads.get(destination.physicalPosition());
-                if (actual != null && actual.occupiedSlots() < actual.slots())
-                    next("按实测容量制作", () -> schedule(plan));
-                else next("重新选择未满盒交付位置", this::plan);
+                next("按交付位置实测容量制作", this::plan);
             }));
             return;
         }
+        int empties = (int)cargo.boxes.stream().filter(b -> b.placed != null && b.contents.isEmpty()).count();
+        int missing = Math.max(0, plan.extraBoxes() - empties);
+        if (missing == 0) { schedule(plan); return; }
+        action("盘点周转空盒", () -> game.inspect(supplies, reads -> {
+            if (foodPause == FoodPause.REQUESTED || stopping) return;
+            var stocked = supplies.stream().filter(source -> {
+                var read = reads.get(source.physicalPosition());
+                return read != null && read.stacks().stream().anyMatch(s -> ItemIdentity.isEmptyBox(s.key()));
+            }).toList();
+            if (stocked.isEmpty()) {
+                int carry = (int)Math.min(plan.cycles().getFirst().batch().pack(), gap.rooms().getFirst().unpackedSpace());
+                if (carry > 0 && carry < plan.items()) {
+                    var smaller = game.plan(gap.withItemLimit(carry), stock, book);
+                    if (smaller.carryLoose()) { retryTarget = true; schedule(smaller); return; }
+                }
+                skip("缺周转空盒，需要 " + missing + " 只");
+                return;
+            }
+            plannedItems = plan.items();
+            action("领取周转空盒 " + missing, () -> exact(missing, counted ->
+                    game.supply(stocked.reversed(), missing, keys -> {
+                        keys.forEach((key,n) -> {
+                            for (int i = 0; i < n; i++) {
+                                var box = new RestockCargo.Box(null,key,Map.of(),false);
+                                box.held = true;
+                                cargo.boxes.add(box);
+                            }
+                        });
+                        counted.accept(keys.values().stream().mapToInt(Integer::intValue).sum());
+                    }), ignored -> {}));
+            next("安排本盒搬运", () -> schedule(plan));
+        }));
+    }
+
+    private void schedule(RestockPacking.Plan plan) {
+        var primary = RestockTargets.deliver(gap, plan.items(), Map.of(), Map.of());
         plannedItems = plan.items();
         log("计划制作 " + plannedItems + " 件");
         var reserved = new HashMap<ContainerTarget,Integer>();
@@ -380,23 +434,17 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         }
         // Stage the box cargo from each trip at the workstation. Loose cargo stays in its source
         // until its cycle needs it, so multiple trips never accumulate loose stacks in the backpack.
-        for (var trip : plan.trips()) {
-            for (var loan : trip.loans()) {
-                var b = new RestockCargo.Box(loan.box().source(),loan.box().key(),loan.box().contents(),true);
-                cargo.loans.put(loan,b);
-                borrow(b);
-            }
-            if (trip.extraBoxes() > 0) action("领取周转空盒 " + trip.extraBoxes(), () ->
-                    game.supply(supplies,trip.extraBoxes(),keys -> expand(() -> keys.forEach((key,n) -> {
-                        for (int i=0; i<n; i++) {
-                            var b = new RestockCargo.Box(null,key,Map.of(),false);
-                            b.held = true;
-                            cargo.boxes.add(b);
-                            place(b);
-                        }
-                    }))));
-            for (var loan : trip.loans()) place(cargo.loans.get(loan));
+        var packing = cargo.boxes.stream().filter(b -> b.contents.isEmpty()).limit(plan.extraBoxes()).toList();
+        var used = new HashSet<>(packing);
+        for (var trip : plan.trips()) for (var loan : trip.loans()) {
+            var b = staged.get(loan.box());
+            if (b == null) b = new RestockCargo.Box(loan.box().source(),loan.box().key(),loan.box().contents(),true);
+            used.add(b);
+            cargo.loans.put(loan,b);
         }
+        for (var b : List.copyOf(cargo.boxes)) if (!used.contains(b)) retire(b);
+        var toBorrow = new ArrayDeque<>(cargo.loans.values().stream().filter(b -> b.placed == null).toList());
+        next("按可用背包格搬盒", () -> expand(() -> haul(toBorrow, packing)));
         for (var c : plan.cycles()) {
             for (var l : c.loose()) {
                 var origin = new RestockCargo.Origin(l.source(),l.key());
@@ -452,7 +500,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
     private void borrow(RestockCargo.Box b) {
         action("借出指定潜影盒", () -> after(game.borrow(b.origin,b.key), () -> {
             b.held = true;
-            cargo.boxes.add(b);
+            if (!cargo.boxes.contains(b)) cargo.boxes.add(b);
         }));
     }
 
@@ -460,22 +508,82 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         action("放置工作区临时盒", () -> game.place(b.key,placed -> { b.placed=placed; b.held=false; }));
     }
 
+    private void haul(Deque<RestockCargo.Box> remaining, List<RestockCargo.Box> packing) {
+        var load = new ArrayList<RestockCargo.Box>();
+        packing.stream().filter(b -> b.held).forEach(load::add);
+        int free = game.freeBoxSlots();
+        while (free-- > 0 && !remaining.isEmpty()) {
+            var b = remaining.removeFirst();
+            borrow(b);
+            load.add(b);
+        }
+        if (!remaining.isEmpty() && load.isEmpty()) throw new IllegalStateException("没有可搬盒的空格");
+        for (var b : load) stageBox(b,false);
+        if (!remaining.isEmpty()) next("核对下一趟搬盒空间", () -> expand(() -> haul(remaining,List.of())));
+    }
+
+    private void stageBox(RestockCargo.Box box, boolean needed) {
+        action("放置工作区临时盒", () -> {
+            if (box.placed != null) return null;
+            if (!box.held) {
+                expand(() -> { borrow(box); stageBox(box, needed); });
+                return null;
+            }
+            return game.place(box.key, placed -> { box.placed = placed; box.held = false; }, () -> expand(() -> {
+                if (!needed && box.loan && !box.contents.isEmpty()) {
+                    returnBox(box);
+                    return;
+                }
+                var other = cargo.boxes.stream().filter(b -> b.placed != null && b != box)
+                        .min(Comparator.comparingInt(b -> b.contents.isEmpty() || b.packed > 0 ? 1 : 0))
+                        .orElseThrow(() -> new IllegalStateException("工作区没有可用盒位"));
+                recover(other);
+                if (other.loan && other.packed == 0 && !other.contents.isEmpty()) returnBox(other);
+                // Try the newly vacated site once. A changed or unreachable site goes to settlement.
+                place(box);
+            }));
+        });
+    }
+
+    private void returnBox(RestockCargo.Box b) {
+        action("归还来源盒或多余空盒", () -> {
+            if (!b.held) return null;
+            if (!b.contents.isEmpty()) return after(game.giveBack(b.origin,b.key), () -> b.held=false);
+            if (supplies.isEmpty()) throw new IllegalStateException("没有可归还的空盒仓库，空盒仍在背包");
+            return exact(1,cb -> game.deposit(supplies,b.key,1,cb),n -> { if (n==1) b.held=false; });
+        });
+    }
+
+    private void retire(RestockCargo.Box b) {
+        recover(b);
+        returnBox(b);
+        next("核对已归还的盒子", () -> {
+            if (b.held || b.placed != null) throw new IllegalStateException("盒子仍待核对");
+            cargo.boxes.remove(b);
+        });
+    }
+
     private void recover(RestockCargo.Box b) {
         recover(b, "回收工作区临时盒");
     }
 
     private void recover(RestockCargo.Box b, String message) {
-        action(message, () -> b.placed == null ? null : after(game.recover(b.placed,r -> {
-            b.key=r.actualBoxItemKey();
-            b.placed=null;
-            b.held=true;
-            if (!b.contents.equals(r.contents())) {
-                unsafe=true;
-                throw new IllegalStateException("回收盒内容与已确认的进出数量不符");
-            }
-        }), () -> {
-            if (b.placed != null) throw new IllegalStateException("缺少临时盒的回收回执");
-        }));
+        action(message, () -> {
+            if (b.placed == null) return null;
+            recovering = b;
+            return after(game.recover(b.placed, r -> {
+                b.key = r.actualBoxItemKey();
+                b.placed = null;
+                b.held = true;
+                if (!b.contents.equals(r.contents())) {
+                    unsafe = true;
+                    throw new IllegalStateException("回收盒内容与已确认的进出数量不符");
+                }
+            }), () -> {
+                if (b.placed != null) throw new IllegalStateException("缺少临时盒的回收回执");
+                recovering = null;
+            });
+        });
     }
 
     private TaskModuleExecutor after(TaskModuleExecutor job, Runnable done) {
@@ -500,6 +608,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
 
     private void draw(RestockPacking.Draw d) {
         var b = cargo.loans.get(d.loan());
+        stageBox(b, true);
         action("从原料盒取出 " + d.key(), () -> exact(d.count(), cb ->
                 game.take(b.placed.target(),d.key(),d.count(),cb), n -> {
             add(b.contents,d.key(),-n);
@@ -514,10 +623,11 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
                 (RestockCargo.Box b) -> b.packed).reversed()).toList();
         for (var b : packingOrder) {
             if (left == 0) break;
-            if (b.placed == null || b.packed == 0 && !b.contents.isEmpty()) continue;
+            if (b.placed == null && !b.held || b.packed == 0 && !b.contents.isEmpty()) continue;
             int n = Math.min(left,size()-b.packed);
             if (n == 0) continue;
             left -= n;
+            if (b.placed == null) stageBox(b,true);
             action("装盒 " + target.item(), () -> exact(n, cb ->
                     game.deposit(List.of(b.placed.target()),target.item(),n,cb), moved -> {
                 if (moved > 0 && b.loan && !b.reused) { b.reused=true; reused++; }
@@ -541,7 +651,11 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             int remaining = Math.max(0, plannedItems - packed);
             pack(Math.min(remaining, Math.min(space, cargo.products.getOrDefault(target.item(), 0))));
         }
-        for (var b : cargo.boxes) if (b.placed != null) recover(b);
+        next("核对待收成品盒", () -> expand(() -> {
+            for (var b : cargo.boxes) {
+                if (b.placed != null && (b.packed > 0 || stopping || foodPause == FoodPause.REQUESTED)) recover(b);
+            }
+        }));
         next("按目标箱规则交付",this::deliver);
     }
 
@@ -720,32 +834,33 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             action("归还剩余散料", () -> exact(e.getValue(),cb ->
                     game.deposit(List.of(origin.source()),origin.key(),e.getValue(),cb),n -> add(cargo.raw,origin,-n)));
         }
-        for (var b : cargo.boxes) action("归还来源盒或多余空盒", () -> {
-            if (!b.held) return null;
-            if (!b.contents.isEmpty()) return after(game.giveBack(b.origin,b.key), () -> b.held=false);
-            if (supplies.isEmpty()) throw new IllegalStateException("没有可归还的空盒仓库，空盒仍在背包");
-            return exact(1,cb -> game.deposit(supplies,b.key,1,cb),n -> { if (n==1) b.held=false; });
-        });
-        next("结算本目标", () -> {
-            if (cargo.boxes.stream().anyMatch(b -> b.placed != null || b.held)) {
-                finish("收尾需现场核对：仍有未回收或未归还的盒子", Map.of());
-                return;
+        boolean another = retryTarget && delivered > 0 && delivered == plannedItems
+                && !stopping && foodPause == FoodPause.NONE;
+        boolean keepEmpty = another;
+        for (var b : List.copyOf(cargo.boxes)) {
+            if (another && b.placed != null && b.loan && !b.contents.isEmpty()) continue;
+            if (keepEmpty && b.placed != null && b.contents.isEmpty()) {
+                keepEmpty = false;
+                continue;
             }
+            retire(b);
+        }
+        next("结算本目标", () -> {
             boolean remainingGap = gap != null && gap.capacity() > delivered;
             boolean completed = plannedItems > 0 && delivered == plannedItems;
             if (plannedItems > 0 && !completed)
                 note("计划 " + plannedItems + " 件，实际交付 " + delivered + " 件");
             credit();
-            if (stopping) { finish(stopReason.isEmpty() ? "已取消并完成收尾" : stopReason,Map.of()); return; }
-            settling = false;
+            if (stopping) { clearStaged(() -> finish(stopReason.isEmpty() ? "已取消并完成收尾" : stopReason,Map.of())); return; }
             stock = null;
             if (foodPause == FoodPause.REQUESTED) {
-                if (remainingGap && budget.signum() > 0) targets.addFirst(target);
-                suspendOrFinish();
+                if (remainingGap && budget.signum() > 0 && targets.peekFirst() != target) targets.addFirst(target);
+                clearStaged(this::suspendOrFinish);
                 return;
             }
+            settling = false;
             if (completed && retryTarget && budget.signum() > 0) targets.addFirst(target);
-            target = null;
+            if (cargo.boxes.isEmpty()) target = null;
             nextTarget();
         });
     }
@@ -816,7 +931,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         if (terminal != null) return terminal;
         steps.clear();
         credit();
-        var ground = cargo.boxes.stream().filter(b -> b.placed!=null).map(b -> b.placed.target().position()).toList();
+        var ground = cargo.boxes.stream().filter(b -> b.placed!=null).map(b -> b.placed.target().position() + " " + b.contents).toList();
         long totalItems = itemCounts.values().stream().mapToLong(Integer::longValue).sum();
         if (target != null) log(reason);
         // A failed recovery can add a second reason while settling a failed craft.

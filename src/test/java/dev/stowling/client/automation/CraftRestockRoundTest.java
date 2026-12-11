@@ -18,6 +18,7 @@ class CraftRestockRoundTest {
             OVERFLOW = chest(4), TARGET = chest(5);
     private static final ContainerTarget BOX_TARGET = TARGET.withStandingArea(null,
             new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+    private static final ContainerTarget OTHER_SOURCE = chest(40);
     private static final int BOX_SIZE = 27 * 16;
     private final World world = new World();
     private final UUID runId = UUID.randomUUID();
@@ -45,7 +46,7 @@ class CraftRestockRoundTest {
     }
 
     private CraftRestockResult finish(TaskModuleExecutor round, TaskModuleState expected) {
-        for (int i=0; i<3000; i++) {
+        for (int i=0; i<20000; i++) {
             var r = round.tick();
             if (ClassificationTransfers.pending(r)) continue;
             assertEquals(expected,r.state(),r.message());
@@ -342,8 +343,8 @@ class CraftRestockRoundTest {
         var result = finish(round(7), TaskModuleState.SUCCEEDED);
         assertEquals(Map.of("redstone", 6 * 1728 + 1417), result.restockedItems());
         assertEquals(Collections.nCopies(7, Map.of("redstone", 1728)), world.boxesAt(BOX_TARGET));
-        assertEquals(1, world.boxShipments.size());
-        assertEquals(List.of(6), List.copyOf(world.boxShipments.getFirst().values()));
+        assertEquals(6, world.boxShipments.size());
+        assertTrue(world.boxShipments.stream().allMatch(shipment -> List.copyOf(shipment.values()).equals(List.of(1))));
         assertEquals(Map.of("redstone", 5), result.surplus().robotWarehouse());
         assertEquals(List.of(Map.of("redstone_block", 418)), world.boxesAt(SOURCE));
         assertEquals(Map.of(EMPTY, 1), world.at(SUPPLY));
@@ -351,11 +352,11 @@ class CraftRestockRoundTest {
         assertTrue(world.bag.isEmpty());
     }
 
-    @Test void mergesRedstoneAtStorageAndDeliversSixBoxesTogether() {
+    @Test void mergesRedstoneAtStorageThenDeliversOneBoxAtATime() {
         redstoneMerge();
         verifyRedstoneMerge();
-        assertEquals(List.of(BOX_TARGET, BOX_TARGET), world.mergeSites);
-        assertEquals(List.of(1417), world.mergeDraws);
+        assertEquals(List.of(BOX_TARGET), world.mergeSites);
+        assertEquals(List.of(), world.mergeDraws);
     }
 
     @Test void movesBothBoxesToWorkshopWhenOnlyOneFitsAndKeepsThemDownAcrossTrips() {
@@ -363,20 +364,59 @@ class CraftRestockRoundTest {
         world.storageBoxSlots = 1;
         world.mergeCapacity = 320;
         verifyRedstoneMerge();
-        assertEquals(Arrays.asList(BOX_TARGET, BOX_TARGET, null, null), world.mergeSites);
-        assertEquals(List.of(320, 320, 320, 320, 137), world.mergeDraws);
+        assertEquals(Arrays.asList(BOX_TARGET, null), world.mergeSites);
+        assertEquals(List.of(), world.mergeDraws);
     }
 
     @Test void creditsOnlyConfirmedBoxesWhenABatchReceiptIsUncertain() {
         redstoneMerge();
         world.uncertainDelivery = true;
-        world.boxesBeforeUncertainty = 3;
+        world.boxesBeforeUncertainty = 0;
         var round = round(7);
         var result = finish(round, TaskModuleState.FAILED);
-        assertEquals(Map.of("redstone", 3 * 1728), result.restockedItems());
-        assertEquals(List.of(3), List.copyOf(round.tick().unconfirmed().values()));
+        assertEquals(Map.of("redstone", 1417), result.restockedItems());
+        assertEquals(List.of(1), List.copyOf(round.tick().unconfirmed().values()));
         assertEquals(1, world.boxShipments.size());
-        assertTrue(world.mergeSites.isEmpty());
+        assertEquals(List.of(BOX_TARGET), world.mergeSites);
+    }
+
+    @Test void nineComparatorBoxesReuseThePlacedBlockBoxForThreeDeliveries() {
+        String torch = "torch", product = "comparator";
+        world.target(product, BOX_TARGET, 9);
+        var ingredients = List.of(torch, torch, torch, "quartz", "stone", "stone", "stone");
+        var cells = new HashMap<Integer, Slot>();
+        for (var key : ingredients) cells.put(cells.size(), new Slot(Map.of(key, Optional.empty())));
+        world.book(recipe("block", "dust", 9, null), new Recipe(Layout.SHAPED,1,2,
+                Map.of(0,new Slot(Map.of("dust",Optional.empty())),1,new Slot(Map.of("stick",Optional.empty()))),
+                new Amount(torch,1)), new Recipe(Layout.SHAPED,3,3,cells,new Amount(product,1)));
+        for (var entry : Map.of("stone",27,"stick",27,"quartz",9,"block",3).entrySet()) {
+            for (int i=0; i<entry.getValue(); i++) world.box(entry.getKey().equals("stone") ? OTHER_SOURCE : SOURCE, Map.of(entry.getKey(),1728));
+        }
+        world.sources = List.of(SOURCE, OTHER_SOURCE);
+        world.at(SUPPLY).put(EMPTY, 1);
+        world.space = new RestockPacking.Space(27, 8, 27);
+        var result = finish(round(9),TaskModuleState.SUCCEEDED);
+        assertEquals(Collections.nCopies(9, Map.of(product,1728)),world.boxesAt(BOX_TARGET));
+        assertEquals(List.of(0,3,6), world.blockLoansAfterShipments);
+        assertEquals(Map.of(product,15552), result.restockedItems());
+        assertTrue(world.bag.isEmpty());
+        assertTrue(world.ground.isEmpty());
+    }
+
+    @Test void singleWorkshopSiteRotatesLoansAndClaimsPackingBoxOnTheSupplyVisit() {
+        world.workshopSites = 1;
+        world.target(PRODUCT, BOX_TARGET, 1);
+        var cells = Map.of(0, new Slot(Map.of(RAW,Optional.empty())), 1, new Slot(Map.of("second",Optional.empty())));
+        world.book(new Recipe(Layout.SHAPED,2,1,cells,new Amount(PRODUCT,1)));
+        world.box(SOURCE,Map.of(RAW,1000));
+        world.box(SOURCE,Map.of("second",1000));
+        world.at(SUPPLY).put(EMPTY,1);
+        var result = finish(round(1),TaskModuleState.SUCCEEDED);
+        assertTrue(world.events.indexOf("supply") < world.events.indexOf("borrow"));
+        assertTrue(world.events.contains("no workshop site"));
+        assertEquals(Map.of(PRODUCT,BOX_SIZE),result.restockedItems());
+        assertTrue(world.ground.isEmpty());
+        assertTrue(world.bag.isEmpty());
     }
 
     private void mixedSource() {
@@ -395,7 +435,7 @@ class CraftRestockRoundTest {
         var result = finish(round(2),TaskModuleState.SUCCEEDED);
         assertEquals(Map.of(PRODUCT,2),result.restockedBoxes());
         assertTrue(result.reachedBoxLimit());
-        assertEquals(List.of(2,1,1),world.plannedGaps);
+        assertEquals(List.of(1,1),world.plannedGaps);
         assertEquals(Map.of(PRODUCT,2*BOX_SIZE),world.at(TARGET));
         assertEquals(Map.of(EMPTY,1),world.at(SUPPLY));
         assertTrue(world.bag.isEmpty());
@@ -553,7 +593,7 @@ class CraftRestockRoundTest {
         world.box(SOURCE, Map.of(RAW, 27));
         round.resumeAfterFood();
         var result = finish(round, TaskModuleState.SUCCEEDED);
-        assertEquals(List.of(2, 1), world.plannedGaps);
+        assertEquals(List.of(1, 1), world.plannedGaps);
         assertEquals(Map.of(PRODUCT, 2), result.restockedBoxes());
         assertEquals(2, world.boxesAt(BOX_TARGET).size());
         assertEquals(2, result.reusedSourceBoxes());
@@ -574,7 +614,7 @@ class CraftRestockRoundTest {
         assertTrue(partial > 0 && partial < BOX_SIZE);
         round.resumeAfterFood();
         var result = finish(round, TaskModuleState.SUCCEEDED);
-        assertEquals(List.of(2, 2), world.plannedGaps);
+        assertEquals(List.of(1, 1, 1), world.plannedGaps);
         assertEquals(2 * BOX_SIZE, world.at(TARGET).get(PRODUCT));
         assertEquals(Map.of(PRODUCT, 2), result.restockedBoxes());
     }
@@ -738,8 +778,10 @@ class CraftRestockRoundTest {
         final List<Integer> mergeDraws = new ArrayList<>();
         final List<Map<String,Integer>> boxShipments = new ArrayList<>();
         int storageBoxSlots = 2, mergeCapacity = 1728, boxesBeforeUncertainty;
+        int workshopSites = Integer.MAX_VALUE;
         boolean sharedIdentities;
         final Map<String,Integer> stackQueries = new HashMap<>();
+        final List<Integer> blockLoansAfterShipments = new ArrayList<>();
         final List<Integer> plannedGaps = new ArrayList<>();
         final List<List<ContainerTarget>> inspections = new ArrayList<>();
         List<ContainerTarget> sources = List.of(SOURCE);
@@ -832,6 +874,7 @@ class CraftRestockRoundTest {
             if (n==0) items.remove(key); else items.put(key,n);
         }
         public TaskModuleExecutor borrow(ContainerTarget from, String key) {
+            if (contents.getOrDefault(key,Map.of()).containsKey("block")) blockLoansAfterShipments.add(boxShipments.size());
             return action("borrow",() -> { change(at(from),key,-1); change(bag,key,1); });
         }
         public TaskModuleExecutor giveBack(ContainerTarget to, String key) {
@@ -852,10 +895,17 @@ class CraftRestockRoundTest {
                 done.accept(new PlacedBox(key,t,"world",null));
             });
         }
+        public TaskModuleExecutor place(String key, Consumer<PlacedBox> done, Runnable noSite) {
+            if (ground.size() >= workshopSites) return action("no workshop site", noSite);
+            return place(key, done);
+        }
         public TaskModuleExecutor placeForMerge(String key, ContainerTarget storage, Consumer<PlacedBox> done, Runnable noSite) {
             mergeSites.add(storage);
             if (storage != null && ground.size() >= storageBoxSlots) return action("no storage site", noSite);
             return place(key, done);
+        }
+        public int freeBoxSlots() {
+            return space.mainFree() + space.hotbarFree() - RestockCraftBatches.slots(bag, CraftRestockRoundTest::limit);
         }
         public int pickupRoom(String key, int limit, int reserveBoxSlots) { return mergeCapacity; }
         public TaskModuleExecutor recover(PlacedBox box, Consumer<RecoveredBox> done) {
@@ -870,7 +920,7 @@ class CraftRestockRoundTest {
         }
         public TaskModuleExecutor take(ContainerTarget from, String key, int n, IntConsumer done) {
             return action("take",() -> {
-                if (!mergeSites.isEmpty() && ground.containsKey(from)) mergeDraws.add(n);
+                if (!mergeSites.isEmpty() && ground.containsKey(from) && key.equals("redstone")) mergeDraws.add(n);
                 change(ground.getOrDefault(from,at(from)),key,-n);
                 change(bag,key,n);
                 done.accept(n);

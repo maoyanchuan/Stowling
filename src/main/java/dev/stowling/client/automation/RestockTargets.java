@@ -119,6 +119,7 @@ public final class RestockTargets {
                 slack += s.limit() - s.count();
             } else other++;
         }
+        topUps.sort(Comparator.comparingInt(TopUp::capacity));
         if (c.partialOnly()) return new Room(c.target(), 0, List.copyOf(topUps), 0);
         int empty = read.slots() - read.stacks().size();
         int looseRoom = (int) StoragePackingPlanner.looseSpace(policy, read.slots(), c.limit(), loose,

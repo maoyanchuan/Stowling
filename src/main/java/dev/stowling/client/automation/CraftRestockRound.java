@@ -350,9 +350,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
                 if (!key.equals(target.item())) release(key,n);
             })));
             if (plan.carryLoose()) continue;
-            next("装入已腾空的盒子", () -> expand(() -> pack(c.packingPrefix())));
-            for (var d : c.advance()) draw(d);
-            next("装入本批成品", () -> expand(() -> pack(c.batch().pack()-c.packingPrefix())));
+            next("装入本批成品", () -> expand(() -> pack(c.batch().pack())));
         }
         next("回收工作区临时盒",this::beginSettlement);
     }

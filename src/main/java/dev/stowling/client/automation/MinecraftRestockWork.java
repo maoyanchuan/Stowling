@@ -168,7 +168,7 @@ final class MinecraftRestockWork implements RestockWork {
     public RestockPacking.Plan plan(RestockTargets.Gap gap, RestockSources.Ledger stock, CraftingRecipeSnapshot book) {
         context.inventory().observe();
         var pack = context.inventory().backpackContents().orElseThrow(() -> new IllegalStateException("无法读取背包"));
-        int workspace = Math.min(26, pack.cargoFreeSlots() - 1);
+        int workspace = pack.cargoFreeSlots() - (pack.hotbarFreeSlots() == 0 ? 1 : 0);
         if (workspace < 1) throw new IllegalStateException("主背包没有足够的制作和周转空间");
         return RestockPacking.plan(context.crafting(), book, stations.keySet(), gap, stock,
                 RestockPacking.Space.from(pack, workspace), this::stackLimit);

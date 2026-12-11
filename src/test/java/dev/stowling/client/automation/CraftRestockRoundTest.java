@@ -94,7 +94,7 @@ class CraftRestockRoundTest {
 
     @Test void stonecutterEmptiesEachSourceBoxBeforePackingTheStairsIntoIt() {
         String stone = "minecraft:cobblestone", stairs = "minecraft:cobblestone_stairs";
-        world.space = new RestockPacking.Space(27, 0, 26);
+        world.space = new RestockPacking.Space(27, 2, 27);
         world.stations = Set.of(WorkstationType.STONECUTTER);
         world.book(new Recipe(Layout.STONECUTTING, 1, 1, Map.of(0, new Slot(Map.of(stone, Optional.empty()))),
                 new Amount(stairs, 1)));
@@ -105,17 +105,10 @@ class CraftRestockRoundTest {
         var round = round(2);
         for (int i = 0; i < 2; i++) {
             awaitAction(round, "小批制作");
-            assertEquals(Map.of(stone, 1600), world.bag);
-            var original = world.ground.values().stream().filter(box -> box.equals(Map.of(stone, 128)))
-                    .findFirst().orElseThrow();
+            assertEquals(Map.of(stone, 1728), world.bag);
+            var original = world.ground.values().stream().filter(Map::isEmpty).findFirst().orElseThrow();
             awaitAction(round, "装盒 " + stairs);
-            assertEquals(Map.of(stone, 128, stairs, 1600), world.bag);
-            assertTrue(original.isEmpty());
-            awaitAction(round, "小批制作");
-            assertEquals(Map.of(stone, 128), world.bag);
-            assertEquals(Map.of(stairs, 1600), original);
-            awaitAction(round, "装盒 " + stairs);
-            assertEquals(Map.of(stairs, 128), world.bag);
+            assertEquals(Map.of(stairs, 1728), world.bag);
             round.tick();
             assertEquals(Map.of(stairs, 1728), original);
         }
@@ -126,6 +119,24 @@ class CraftRestockRoundTest {
         assertFalse(world.inspections.contains(List.of(SUPPLY)));
         assertTrue(world.bag.isEmpty());
         assertTrue(world.ground.isEmpty());
+    }
+
+    @Test void doubleYieldPacksTwentySixStacksBeforeTakingTheLastHalfStack() {
+        String slabs = "slab";
+        world.space = new RestockPacking.Space(27, 2, 27);
+        world.target(slabs, BOX_TARGET, 1);
+        world.book(recipe(RAW, slabs, 2, null));
+        world.box(SOURCE, Map.of(RAW, 864));
+        world.at(SUPPLY).put(EMPTY, 1);
+        var round = round(1);
+        awaitAction(round, "小批制作");
+        assertEquals(Map.of(RAW, 832), world.bag);
+        awaitAction(round, "装盒 " + slabs);
+        assertEquals(Map.of(slabs, 1664), world.bag);
+        awaitAction(round, "小批制作");
+        assertEquals(Map.of(RAW, 32), world.bag);
+        assertTrue(world.ground.containsValue(Map.of(slabs, 1664)));
+        assertEquals(Map.of(slabs, 1728), finish(round, TaskModuleState.SUCCEEDED).restockedItems());
     }
 
     @Test void emptyAndUnreadableSourcesExplainWhyTheSelectedTargetStops() {
@@ -427,8 +438,8 @@ class CraftRestockRoundTest {
         // Pause with the final craft receipt for the first box still in flight.
         do {
             awaitAction(round, "小批制作");
-            if (world.bag.getOrDefault(RAW, 0) + world.ground.values().stream()
-                    .mapToInt(items -> items.getOrDefault(PRODUCT, 0) / 16).sum() == 27) break;
+            if (world.currentCraft.produced() + world.ground.values().stream()
+                    .mapToInt(items -> items.getOrDefault(PRODUCT, 0)).sum() == BOX_SIZE) break;
             round.tick();
         } while (world.crafts < 30);
         round.requestFoodPause();
@@ -742,8 +753,10 @@ class CraftRestockRoundTest {
                 done.accept(n-left);
             });
         }
+        CraftingPlan currentCraft;
         public TaskModuleExecutor craft(CraftingRecipeSnapshot snapshot, CraftingPlan plan, Consumer<CraftingExecutionResult> done) {
             assertSame(book,snapshot);
+            currentCraft = plan;
             return action("craft",() -> {
                 crafts++;
                 if (uncertain || residue) {

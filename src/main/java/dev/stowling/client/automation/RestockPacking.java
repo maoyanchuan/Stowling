@@ -30,11 +30,9 @@ public final class RestockPacking {
     public record Loan(Box box, Map<String, Integer> take, Map<String, Integer> returnContents) {
         public boolean reusable() { return returnContents.isEmpty(); }
     }
-    public record Trip(List<Loan> loans, List<Loose> loose, int extraBoxes) {}
+    public record Trip(List<Loan> loans, int extraBoxes) {}
     public record Draw(Loan loan, String key, int count) {}
-    /** Craft, unload release, pack prefix into open boxes, pull advance, then pack the balance. */
-    public record Cycle(RestockCraftBatches.Batch batch, List<Draw> draws, List<Loose> loose,
-            int packingPrefix, List<Draw> advance, int peakSlots) {}
+    public record Cycle(RestockCraftBatches.Batch batch, List<Draw> draws, List<Loose> loose) {}
     public record Plan(int productBoxes, int extraBoxes, List<Trip> trips, List<Cycle> cycles, boolean carryLoose, String reason) {
         int items() { return cycles.stream().mapToInt(c -> c.batch().pack()).sum(); }
     }
@@ -85,33 +83,38 @@ public final class RestockPacking {
             if (alternative.complete() && select(stock, alternative.baseMaterials()).loans().size()
                     < select(stock, whole.baseMaterials()).loans().size()) whole = alternative;
         }
-        var batches = RestockCraftBatches.split(whole, goal, size, space.workspace(), size, stackLimit, recipe);
+        var batches = RestockCraftBatches.split(whole, goal, space.workspace(), stackLimit, recipe);
+        if (batches.isEmpty()) throw new IllegalStateException("工作区无法完成一小批合成");
         if (batches.size() == 1 && delivery.allocations().stream()
                 .allMatch(a -> a.fullBoxes() == 0 && a.partialBoxItems() == 0)) {
             var batch = batches.getFirst();
             var load = select(stock, batch.craft().baseMaterials());
             var draws = new ArrayList<Draw>();
             for (var loan : load.loans()) loan.take().forEach((k, n) -> draws.add(new Draw(loan, k, n)));
-            var direct = new Cycle(batch, draws, load.loose(), 0, List.of(), batch.peakSlots());
-            return new Plan(boxes, 0, trips(load, 0, space, stackLimit), List.of(direct), true, "");
+            var direct = new Cycle(batch, List.copyOf(draws), load.loose());
+            return new Plan(boxes, 0, trips(load, 0, space), List.of(direct), true, "");
         }
-        var chosen = arrange(stock, batches, boxes, size, space, stackLimit);
-        // A large first batch can crowd out the last stack in a reusable source box.
-        long reusable = chosen.trips().stream().flatMap(t -> t.loans().stream()).filter(Loan::reusable).count();
-        if (chosen.extraBoxes() > Math.max(0, boxes - reusable) && batches.getFirst().pack() > size / 27) {
-            var smaller = RestockCraftBatches.split(whole, goal, size, space.workspace(), size / 27, stackLimit, recipe);
-            var alternate = arrange(stock, smaller, boxes, size, space, stackLimit);
+        var first = whole.steps().getFirst();
+        boolean stageTail = whole.steps().size() > 1 || !first.returned().isEmpty() || first.inputs().size() != 1
+                || (long) stackLimit.applyAsInt(first.inputs().values().iterator().next())
+                        * first.resultPerCraft().count() > (long) space.workspace() * gap.stackLimit();
+        var chosen = arrange(stock, batches, boxes, size, space, stackLimit, stageTail);
+        if (stageTail && chosen.extraBoxes() > 0 && space.workspace() > 1) {
+            // One slot for the tail of a source can make that very box available for packing.
+            var smaller = RestockCraftBatches.split(whole, goal, space.workspace() - 1, stackLimit, recipe);
+            if (smaller.isEmpty()) return chosen;
+            var alternate = arrange(stock, smaller, boxes, size, space, stackLimit, true);
             if (alternate.extraBoxes() < chosen.extraBoxes()) return alternate;
         }
         return chosen;
     }
 
     private static Plan arrange(Ledger stock, List<RestockCraftBatches.Batch> batches, int boxes, int size,
-            Space space, ToIntFunction<String> stackLimit) {
+            Space space, ToIntFunction<String> limit, boolean stageTail) {
         var demand = new HashMap<String, Long>();
         batches.forEach(b -> b.withdraw().forEach((k, n) -> demand.merge(k, n.longValue(), Math::addExact)));
         var load = select(stock, demand);
-        return schedule(load, batches, boxes, size, space, stackLimit);
+        return schedule(load, batches, boxes, size, space, limit, stageTail);
     }
 
     private static Plan empty(String reason) { return new Plan(0, 0, List.of(), List.of(), false, reason); }
@@ -187,7 +190,7 @@ public final class RestockPacking {
     }
 
     private static Plan schedule(Load load, List<RestockCraftBatches.Batch> batches, int boxes, int size,
-            Space space, ToIntFunction<String> stackLimit) {
+            Space space, ToIntFunction<String> limit, boolean stageTail) {
         var stock = new ArrayList<Map<String, Integer>>();
         load.loans().forEach(l -> stock.add(new HashMap<>(l.take())));
         int[] looseLeft = load.loose().stream().mapToInt(Loose::count).toArray();
@@ -216,113 +219,87 @@ public final class RestockPacking {
                     loose.add(new Loose(l.source(), l.key(), n));
                 }
             }
-            cycles.add(new Cycle(batch, draws, List.copyOf(loose), 0, List.of(), batch.peakSlots()));
+            cycles.add(new Cycle(batch, List.copyOf(draws), List.copyOf(loose)));
         }
-        int extra = recycle(load.loans(), cycles, size, space, stackLimit);
-        return new Plan(boxes, extra, trips(load, extra, space, stackLimit), List.copyOf(cycles), false, "");
-    }
-
-    private static int recycle(List<Loan> loans, List<Cycle> cycles, int size, Space space,
-            ToIntFunction<String> limit) {
-        var remaining = new LinkedHashMap<Loan, Map<String, Integer>>();
-        loans.stream().filter(Loan::reusable).forEach(l -> remaining.put(l, new HashMap<>(l.take())));
-        int reusable = remaining.size();
-        var extraHeld = new ArrayList<Map<String, Integer>>();
-        cycles.forEach(c -> extraHeld.add(new HashMap<>()));
-        int packed = 0, extra = 0;
+        var remaining = new HashMap<Loan, Integer>();
+        for (var loan : load.loans()) {
+            if (loan.reusable()) remaining.put(loan, loan.take().values().stream().mapToInt(Integer::intValue).sum());
+        }
+        int empty = 0, extra = 0, packed = 0;
         for (int i = 0; i < cycles.size(); i++) {
+            var cycle = cycles.get(i);
+            int required = Math.ceilDiv(packed + cycle.batch().pack(), size);
+            if (stageTail && empty + extra < required) {
+                for (var draw : cycle.draws()) {
+                    if (remaining.getOrDefault(draw.loan(), 0) > draw.count())
+                        stageSource(cycles, i, draw.loan(), space.workspace(), limit);
+                }
+                cycle = cycles.get(i);
+            }
+            for (var draw : cycle.draws()) {
+                var left = remaining.computeIfPresent(draw.loan(), (loan, count) -> count - draw.count());
+                if (left != null && left == 0) empty++;
+            }
+            packed += cycle.batch().pack();
+            extra = Math.max(extra, Math.ceilDiv(packed, size) - empty);
+        }
+        return new Plan(boxes, extra, trips(load, extra, space), List.copyOf(cycles), false, "");
+    }
+
+    // Empty a reusable source before crafting when its tail and all intermediate products fit.
+    private static void stageSource(List<Cycle> cycles, int start, Loan loan, int workspace,
+            ToIntFunction<String> limit) {
+        var staged = new LinkedHashMap<String, Integer>();
+        int last = start;
+        for (int i = start + 1; i < cycles.size(); i++) {
+            for (var draw : cycles.get(i).draws()) if (draw.loan().equals(loan)) {
+                staged.merge(draw.key(), draw.count(), Math::addExact);
+                last = i;
+            }
+        }
+        if (staged.isEmpty()) return;
+        var held = new HashMap<String, Integer>();
+        // Include earlier staged materials when checking physical backpack occupancy.
+        for (int i = 0; i <= last; i++) {
             var c = cycles.get(i);
-            for (var d : c.draws()) {
-                var left = remaining.get(d.loan());
-                if (left != null) {
-                    take(left, d.key(), d.count());
-                    if (left.isEmpty()) remaining.remove(d.loan());
-                }
+            if (i == start) staged.forEach((k, n) -> held.merge(k, n, Math::addExact));
+            for (var draw : c.draws()) {
+                if (i > start && draw.loan().equals(loan)) continue;
+                held.merge(draw.key(), draw.count(), Math::addExact);
             }
-            int available = extra + reusable - remaining.size();
-            int prefix = (int) Math.min(c.batch().pack(), (long) available * size - packed);
-            packed += c.batch().pack();
-            int required = Math.ceilDiv(packed, size);
-            var advance = new ArrayList<Draw>();
-            var held = new HashMap<>(c.batch().carry());
-            for (var e : extraHeld.get(i).entrySet()) held.merge(e.getKey(), e.getValue(), Integer::sum);
-            held.merge(c.batch().craft().targetKey(), c.batch().pack() - prefix, Integer::sum);
-            for (var it = remaining.entrySet().iterator(); available < required && it.hasNext();) {
-                var entry = it.next();
-                var trial = new HashMap<>(held);
-                entry.getValue().forEach((k, n) -> trial.merge(k, n, Integer::sum));
-                // The output is already in the backpack. Only later crafts still need their buffer.
-                if (RestockCraftBatches.slots(trial, limit) > space.mainFree()
-                        || !canAdvance(cycles, extraHeld, i, entry.getKey(), entry.getValue(), space.workspace(), limit)) continue;
-                held = trial;
-                entry.getValue().forEach((k, n) -> advance.add(new Draw(entry.getKey(), k, n)));
-                it.remove();
-                available++;
-            }
-            int peak = Math.max(c.peakSlots(), RestockCraftBatches.slots(held, limit));
-            cycles.set(i, new Cycle(c.batch(), List.copyOf(c.draws()), c.loose(), prefix, List.copyOf(advance), peak));
-            extra += Math.max(0, required - available);
+            c.loose().forEach(l -> held.merge(l.key(), l.count(), Math::addExact));
+            if (RestockCraftBatches.replay(c.batch().craft(), held, limit) > workspace) return;
+            c.batch().release().forEach((k, n) -> held.merge(k, -n, Integer::sum));
+            held.merge(c.batch().craft().targetKey(), -c.batch().pack(), Integer::sum);
         }
-        return extra;
+        for (int i = start; i <= last; i++) {
+            var c = cycles.get(i);
+            var draws = new ArrayList<>(c.draws());
+            if (i == start) {
+                draws.removeIf(d -> {
+                    if (!d.loan().equals(loan)) return false;
+                    staged.merge(d.key(), d.count(), Math::addExact);
+                    return true;
+                });
+                staged.forEach((k, n) -> draws.add(new Draw(loan, k, n)));
+            } else draws.removeIf(d -> d.loan().equals(loan));
+            cycles.set(i, new Cycle(c.batch(), List.copyOf(draws), c.loose()));
+        }
     }
 
-    /** Move later withdrawals forward only if their raw stacks fit throughout every intervening craft. */
-    private static boolean canAdvance(List<Cycle> cycles, List<Map<String, Integer>> extraHeld, int start,
-            Loan loan, Map<String, Integer> early, int workspace, ToIntFunction<String> limit) {
-        var unused = new HashMap<>(early);
-        var peaks = new ArrayList<Integer>();
-        var padding = new ArrayList<Map<String, Integer>>();
-        for (int j = start + 1; !unused.isEmpty(); j++) {
-            var c = cycles.get(j);
-            c.draws().stream().filter(d -> loan.equals(d.loan())).forEach(d -> take(unused, d.key(), d.count()));
-            var more = new HashMap<>(extraHeld.get(j));
-            unused.forEach((k, n) -> more.merge(k, n, Integer::sum));
-            var held = new HashMap<>(cycles.get(j - 1).batch().carry());
-            c.batch().withdraw().forEach((k, n) -> held.merge(k, n, Integer::sum));
-            more.forEach((k, n) -> held.merge(k, n, Integer::sum));
-            int peak = RestockCraftBatches.replay(c.batch().craft(), held, limit);
-            if (peak > workspace) return false;
-            peaks.add(peak);
-            padding.add(more);
-        }
-        for (int offset = 0; offset < peaks.size(); offset++) {
-            int j = start + 1 + offset;
-            var c = cycles.get(j);
-            c.draws().removeIf(d -> loan.equals(d.loan()));
-            extraHeld.set(j, padding.get(offset));
-            cycles.set(j, new Cycle(c.batch(), c.draws(), c.loose(), 0, List.of(), peaks.get(offset)));
-        }
-        return true;
-    }
-
-    private static List<Trip> trips(Load load, int extra, Space space, ToIntFunction<String> limit) {
+    // Loose ingredients stay in their source until the corresponding crafting cycle.
+    private static List<Trip> trips(Load load, int extra, Space space) {
         var trips = new ArrayList<Trip>();
-        int loanIndex = 0, looseIndex = 0, carriedFromStack = 0;
-        int cargo = space.mainFree() - space.workspace();
-        while (loanIndex < load.loans().size() || looseIndex < load.loose().size() || extra > 0) {
-            var loose = new ArrayList<Loose>();
-            int slots = 0;
-            while (slots < cargo && looseIndex < load.loose().size()) {
-                var l = load.loose().get(looseIndex);
-                int n = Math.min(l.count() - carriedFromStack, limit.applyAsInt(l.key()));
-                loose.add(new Loose(l.source(), l.key(), n));
-                slots++;
-                carriedFromStack += n;
-                if (carriedFromStack == l.count()) {
-                    looseIndex++;
-                    carriedFromStack = 0;
-                }
-            }
-            int free = space.hotbarFree() + cargo - slots;
-            int end = Math.min(load.loans().size(), loanIndex + free);
-            var loans = List.copyOf(load.loans().subList(loanIndex, end));
-            loanIndex = end;
-            int empties = Math.min(extra, free - loans.size());
+        int capacity = space.hotbarFree() + space.mainFree() - space.workspace();
+        for (int index = 0; index < load.loans().size() || extra > 0;) {
+            if (capacity == 0) throw new IllegalStateException("没有可搬运潜影盒的空格");
+            int end = Math.min(load.loans().size(), index + capacity);
+            var loans = List.copyOf(load.loans().subList(index, end));
+            int empties = Math.min(extra, capacity - loans.size());
+            trips.add(new Trip(loans, empties));
             extra -= empties;
-            if (slots + loans.size() + empties == 0) throw new IllegalStateException("预留工作区后没有搬运空格");
-            trips.add(new Trip(loans, List.copyOf(loose), empties));
+            index = end;
         }
         return List.copyOf(trips);
     }
 }
-

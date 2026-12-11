@@ -59,28 +59,38 @@ class RestockPackingTest {
         var space = new RestockPacking.Space(27, 2, 27);
         var plan = plan("product", 1, inventory(box(Map.of("raw", 60)), box(Map.of("raw", 64))),
                 space, recipe("product", 27, "raw"));
-        // One stack of raw makes 27 stacks. The first small batch may be a little under a box.
+        // This entire source fits as one expanded load.
         assertEquals(1, plan.trips().getFirst().loans().size());
         var loan = plan.trips().getFirst().loans().getFirst();
         assertEquals(1, loan.box().ordinal());
         assertTrue(loan.reusable());
         assertEquals(0, plan.extraBoxes());
-        assertTrue(plan.cycles().stream().anyMatch(c -> !c.advance().isEmpty()));
+        assertEquals(1, plan.cycles().size());
         verifyPhysicalDraws(plan, space);
     }
 
-    @Test void twoFullOneToOneBoxesCanAdvanceTheTailOnlyWithAll27CargoSlots() {
+    @Test void boxCapacityAndCraftRatiosDetermineEveryLoad() {
+        var space = new RestockPacking.Space(27, 3, 27);
+        for (int yield : List.of(1, 2, 9)) {
+            int total = 3456 / yield;
+            var stock = inventory(box(Map.of("raw", Math.min(total, 1728))),
+                    box(Map.of("raw", Math.max(total - 1728, 1))));
+            var plan = plan("product", 2, stock, space, recipe("product", yield, "raw"));
+            int left = total;
+            for (var cycle : plan.cycles()) {
+                int input = Math.min(left, (27 / yield) * 64);
+                assertEquals(Map.of("raw", input), cycle.batch().withdraw());
+                assertEquals(input * yield, cycle.batch().pack());
+                left -= input;
+            }
+            assertEquals(0, left);
+            verifyPhysicalDraws(plan, space);
+        }
+    }
+
+    @Test void restrictedWorkspaceBringsOneExtraBoxToPackBeforeTheNextDraw() {
         var stock = inventory(box(Map.of("raw", 1728)), box(Map.of("raw", 1728)));
         var recipe = recipe("product", 1, "raw");
-        var space = new RestockPacking.Space(27, 0, 26);
-        var plan = plan("product", 2, stock, space, recipe);
-        assertEquals(0, plan.extraBoxes());
-        assertEquals(List.of(1600, 128, 1600, 128), plan.cycles().stream().map(c -> c.batch().pack()).toList());
-        var first = plan.cycles().getFirst();
-        assertEquals(List.of(new RestockPacking.Draw(first.draws().getFirst().loan(), "raw", 128)), first.advance());
-        assertEquals(27, first.peakSlots());
-        verifyPhysicalDraws(plan, space);
-
         var restricted = new RestockPacking.Space(26, 0, 25);
         var fallback = plan("product", 2, stock, restricted, recipe);
         assertEquals(2, fallback.productBoxes());
@@ -89,11 +99,11 @@ class RestockPackingTest {
         verifyPhysicalDraws(fallback, restricted);
     }
 
-    @Test void multipleOutputsNeedOnlyTheDifference() {
+    @Test void packsEveryExpansionBatchBeforeTakingMoreFromTheSource() {
         var space = new RestockPacking.Space(20, 1, 20);
         var many = plan("product", 4, inventory(box(Map.of("raw", 1728))), space, recipe("product", 4, "raw"));
-        assertEquals(3, many.extraBoxes());
-        assertEquals(4, many.trips().size());
+        assertEquals(4, many.extraBoxes());
+        assertEquals(5, many.trips().size());
         assertTrue(many.trips().stream().allMatch(t -> t.loans().size() + t.extraBoxes() == 1));
         verifyPhysicalDraws(many, space);
     }
@@ -153,19 +163,19 @@ class RestockPackingTest {
             c.draws().forEach(draw);
             c.loose().forEach(l -> held.merge(l.key(), l.count(), Integer::sum));
             for (var step : batch.craft().steps()) {
-                for (int i = 0; i < step.crafts(); i++) {
-                    step.returned().forEach((k, n) -> held.merge(k, (int)(n / step.crafts()), Integer::sum));
-                    held.merge(step.resultPerCraft().itemKey(), step.resultPerCraft().count(), Integer::sum);
-                    assertTrue(held.entrySet().stream().mapToInt(e -> Math.ceilDiv(e.getValue(), limit(e.getKey()))).sum()
-                            <= space.workspace());
-                    step.inputs().values().forEach(k -> assertTrue(held.merge(k, -1, Integer::sum) >= 0));
+                int wave = step.returned().isEmpty()
+                        ? step.inputs().values().stream().mapToInt(RestockPackingTest::limit).min().orElseThrow() : 1;
+                for (int left = step.crafts(); left > 0;) {
+                    int n = Math.min(left, wave);
+                    step.inputs().values().forEach(k -> assertTrue(held.merge(k, -n, Integer::sum) >= 0));
+                    step.returned().forEach((k, count) -> held.merge(k, (int)(count / step.crafts()) * n, Integer::sum));
+                    held.merge(step.resultPerCraft().itemKey(), step.resultPerCraft().count() * n, Integer::sum);
+                    assertTrue(RestockCraftBatches.slots(held, RestockPackingTest::limit) <= space.workspace());
+                    left -= n;
                 }
             }
             batch.release().forEach((k, n) -> held.merge(k, -n, Integer::sum));
-            held.merge(batch.craft().targetKey(), -c.packingPrefix(), Integer::sum);
-            c.advance().forEach(draw);
-            assertTrue(RestockCraftBatches.slots(held, RestockPackingTest::limit) <= space.mainFree());
-            held.merge(batch.craft().targetKey(), c.packingPrefix() - batch.pack(), Integer::sum);
+            held.merge(batch.craft().targetKey(), -batch.pack(), Integer::sum);
             packed += batch.pack();
             long empties = boxContents.values().stream().filter(m -> m.values().stream().allMatch(n -> n == 0)).count();
             assertTrue(Math.ceilDiv(packed, 1728) <= plan.extraBoxes() + empties);

@@ -13,7 +13,7 @@ public final class RestockCraftBatches {
             Map<String, Integer> release, int pack, int peakSlots) {}
 
     /** carry is retained in the workspace; release is unloaded before the next cycle. */
-    static List<Batch> split(CraftingPlan whole, int goal, int boxSize, int workspace, int productCap,
+    static List<Batch> split(CraftingPlan whole, int goal, int workspace,
             ToIntFunction<String> limit, BiFunction<Integer, Map<String, Integer>, CraftingPlan> plan) {
         var raw = new LinkedHashMap<String, Integer>();
         whole.baseMaterials().forEach((k, n) -> raw.put(k, Math.toIntExact(n)));
@@ -21,12 +21,25 @@ public final class RestockCraftBatches {
         whole.steps().forEach(s -> reusable.addAll(s.inputs().values()));
         Map<String, Integer> carry = Map.of();
         var batches = new ArrayList<Batch>();
+        int productCap = Math.multiplyExact(workspace, limit.applyAsInt(whole.targetKey()));
+        if (whole.steps().size() == 1) {
+            var step = whole.steps().getFirst();
+            if (step.inputs().size() == 1 && step.returned().isEmpty()) {
+                int inputStack = limit.applyAsInt(step.inputs().values().iterator().next());
+                int perStack = Math.multiplyExact(inputStack, step.resultPerCraft().count());
+                int fullInputs = Math.min(workspace, productCap / perStack);
+                if (fullInputs > 0) productCap = fullInputs * perStack;
+            }
+        }
         int remaining = goal;
         while (remaining > 0) {
             var available = new HashMap<>(raw);
             carry.forEach((k, n) -> available.merge(k, n, Math::addExact));
-            int toBoxBoundary = boxSize - (goal - remaining) % boxSize;
-            int upper = Math.min(remaining, Math.min(toBoxBoundary, productCap));
+            int upper = Math.min(remaining, productCap);
+            if (whole.steps().size() > 1 || !whole.returned().isEmpty()) {
+                int boxSize = 27 * limit.applyAsInt(whole.targetKey());
+                upper = Math.min(upper, boxSize - (goal - remaining) % boxSize);
+            }
             int lower = 1;
             int mid = upper;
             Batch best = null;
@@ -40,7 +53,7 @@ public final class RestockCraftBatches {
                 } else upper = mid - 1;
                 mid = lower + (upper - lower) / 2;
             }
-            if (best == null) throw new IllegalStateException("工作区无法完成一小批合成");
+            if (best == null) return List.of();
             best.withdraw().forEach((k, n) -> raw.compute(k, (key, before) -> before - n));
             carry = best.carry();
             remaining -= best.pack();
@@ -75,6 +88,17 @@ public final class RestockCraftBatches {
     static int replay(CraftingPlan plan, Map<String, Integer> held, ToIntFunction<String> limit) {
         int peak = slots(held, limit);
         for (var step : plan.steps()) {
+            if (step.returned().isEmpty()) {
+                int wave = step.inputs().values().stream().mapToInt(limit).min().orElseThrow();
+                for (int remaining = step.crafts(); remaining > 0;) {
+                    int n = Math.min(remaining, wave);
+                    step.inputs().values().forEach(k -> held.compute(k, (key, count) -> count == n ? null : count - n));
+                    held.merge(step.resultPerCraft().itemKey(), n * step.resultPerCraft().count(), Math::addExact);
+                    peak = Math.max(peak, slots(held, limit));
+                    remaining -= n;
+                }
+                continue;
+            }
             var outputs = new HashMap<String, Integer>();
             step.returned().forEach((k, n) -> outputs.put(k, Math.toIntExact(n / step.crafts())));
             outputs.merge(step.resultPerCraft().itemKey(), step.resultPerCraft().count(), Math::addExact);

@@ -132,6 +132,74 @@ class IndependentClassificationAcceptanceTest {
         game.chest(NEXT);
     }
 
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void skipsConfirmedFullBinsAcrossSourceBatches(boolean packed) {
+        glassBin(packed ? new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null) : StoragePolicy.DEFAULT);
+        var filled = stacks(27);
+        if (!packed) filled[0] = glass(62);
+        game.chest(BIN, filled);
+        game.chest(LEFT, glass(64), glass(5));
+        lockAllBut(1, 1);
+        overflow();
+        var task = world.classification(false);
+        until(task, () -> !offers(OVERFLOW, false).isEmpty());
+        long reads = game.reads.stream().filter(BIN::equals).count();
+        int deposits = offers(BIN, false).size();
+        finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(reads, game.reads.stream().filter(BIN::equals).count());
+        assertEquals(deposits, offers(BIN, false).size());
+        assertEquals(Map.of(GLASS, packed ? 69 : 67), stock(OVERFLOW));
+        assertTrue(stock(LEFT).isEmpty());
+    }
+
+    @Test void unpacksLaterSourceBoxesAwayFromTheConfirmedFullBin() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(BIN, stacks(27));
+        game.chest(LEFT, glass(64));
+        game.chest(SECOND, box(glass(12)));
+        lockAllBut(1, 2);
+        overflow();
+        complete(false);
+        assertEquals(List.of(SECOND), world.placements.stream().map(p -> p.constraints().anchor()).toList());
+        assertEquals(1, offers(BIN, false).size());
+        assertEquals(76, stock(OVERFLOW).get(GLASS));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void mergesIncomingHalvesBeforeStoringAnotherBox(boolean outside) {
+        glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null, false, null,
+                outside ? world.point(PARTIAL) : null));
+        overflow();
+        game.chest(BIN);
+        if (outside) game.chest(PARTIAL, box(stacks(26)));
+        game.chest(LEFT, box(glass(40)), box(glass(40)));
+        var result = complete(false);
+        if (outside) {
+            assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(BIN));
+            assertEquals(List.of(Map.of(GLASS, 16)), boxesAt(PARTIAL));
+        } else {
+            assertEquals(List.of(Map.of(GLASS, 80)), boxesAt(BIN));
+        }
+        assertEquals(List.of(Map.of()), boxesAt(OVERFLOW));
+        assertTrue(stock(LEFT).isEmpty() && game.backpack.isEmpty(), result::message);
+        assertTrue(result.message().contains("已分 81 件"), result::message);
+    }
+
+    @Test void mergesIntoAnotherCategoryBinWithNoSpareCargoSlot() {
+        var policy = new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null);
+        glassBin(policy);
+        world.bind(NEXT, Blocks.GLASS.defaultBlockState(), policy);
+        game.chest(BIN);
+        game.chest(NEXT, box(glass(44)));
+        game.chest(LEFT, box(glass(32)));
+        overflow();
+        lockAllBut(1, 2);
+        complete(false);
+        assertTrue(stock(BIN).isEmpty());
+        assertEquals(List.of(Map.of(GLASS, 76)), boxesAt(NEXT));
+        assertEquals(List.of(Map.of()), boxesAt(OVERFLOW));
+    }
+
     private void lockAllBut(int cargoSlots, int hotbarSlots) {
         var inventory = world.registry.inventory();
         for (int i = 0; i < 36; i++) {

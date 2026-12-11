@@ -217,7 +217,29 @@ final class MinecraftRestockWork implements RestockWork {
 
     public TaskModuleExecutor place(String key, Consumer<PlacedBox> done) {
         var anchor = new ContainerTarget(stations.values().iterator().next().position(), "station");
-        var c = placement.apply(anchor, area(config.boxPlacementArea() != null ? config.boxPlacementArea() : config.workArea()));
+        return place(key, anchor, area(config.boxPlacementArea() != null ? config.boxPlacementArea() : config.workArea()), done, null);
+    }
+
+    public TaskModuleExecutor placeForMerge(String key, ContainerTarget storage, Consumer<PlacedBox> done, Runnable noSite) {
+        if (storage != null) return place(key, storage, storage.storagePolicy().packingArea(), done, noSite);
+        var station = stations.values().iterator().next();
+        var anchor = new ContainerTarget(station.position(), "station");
+        var allowed = area(config.boxPlacementArea() != null ? config.boxPlacementArea() : config.workArea());
+        if (allowed == null) allowed = PackingStandSearch.bounds(station.standing() == null ? station.position() : station.standing(), 4, 2);
+        return place(key, anchor, allowed, done, null);
+    }
+
+    public int pickupRoom(String key, int limit, int reserveBoxSlots) {
+        context.inventory().observe();
+        var pack = context.inventory().backpackContents().orElseThrow(() -> new IllegalStateException("无法读取背包"));
+        int reserved = Math.max(0, reserveBoxSlots - pack.hotbarFreeSlots());
+        if (reserved > pack.cargoFreeSlots()) return 0;
+        return pack.cargoRemainingCapacity(key, limit) - reserved * limit;
+    }
+
+    private TaskModuleExecutor place(String key, ContainerTarget anchor, AreaBounds allowed,
+            Consumer<PlacedBox> done, Runnable noSite) {
+        var c = placement.apply(anchor, allowed);
         var reserved = new HashSet<>(c.forbiddenPositions());
         stations.values().forEach(s -> { reserved.add(s.position()); if (s.standing() != null) reserved.add(s.standing()); });
         var constraints = new PlacementConstraints(c.dimensionId(), c.anchor(), c.siteSearchScope(), c.area(),
@@ -227,8 +249,13 @@ final class MinecraftRestockWork implements RestockWork {
                 List.of(key), constraints)), r -> {
             r.placed().forEach(done);
             if (r.unconfirmed() != null) return TaskModuleResult.unconfirmed("放盒位置待核对 " + r.unconfirmed().target().position(), Map.of(key,1));
+            if (noSite != null && r.status() == PlaceStatus.FAILED && r.placed().isEmpty()
+                    && (r.reason() == PlacementFailure.NO_VALID_SITE || r.reason() == PlacementFailure.NO_REACHABLE_STAND)) {
+                noSite.run();
+                return TaskModuleResult.succeeded("储存区没有可用盒位，转到工作区合盒");
+            }
             return r.status() == PlaceStatus.PLACED ? TaskModuleResult.succeeded("已放盒")
-                    : TaskModuleResult.failed("工作区放盒失败 " + r.reason());
+                    : TaskModuleResult.failed("放盒失败 " + r.reason());
         });
     }
 
@@ -252,6 +279,11 @@ final class MinecraftRestockWork implements RestockWork {
     public TaskModuleExecutor deposit(List<ContainerTarget> targets, String key, int n, IntConsumer done) {
         var transfer = transfers.deposit(targets, Map.of(key,n), (req,r) -> {});
         return settled(transfer, r -> { done.accept(transfer.confirmed().getOrDefault(key,0)); return r; });
+    }
+
+    public TaskModuleExecutor depositBoxes(ContainerTarget target, Map<String,Integer> counts, Consumer<Map<String,Integer>> done) {
+        var transfer = transfers.deposit(List.of(target), counts, (req,r) -> {});
+        return settled(transfer, r -> { done.accept(transfer.confirmed()); return r; });
     }
 
     public TaskModuleExecutor craft(CraftingRecipeSnapshot book, CraftingPlan plan, Consumer<CraftingExecutionResult> done) {

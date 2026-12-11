@@ -28,9 +28,12 @@ interface RestockWork {
     TaskModuleExecutor giveBack(ContainerTarget source, String key);
     TaskModuleExecutor supply(List<ContainerTarget> sources, int n, Consumer<Map<String,Integer>> done);
     TaskModuleExecutor place(String key, Consumer<PlacedBox> done);
+    TaskModuleExecutor placeForMerge(String key, ContainerTarget storage, Consumer<PlacedBox> done, Runnable noSite);
+    int pickupRoom(String key, int limit, int reserveBoxSlots);
     TaskModuleExecutor recover(PlacedBox box, Consumer<RecoveredBox> done);
     TaskModuleExecutor take(ContainerTarget source, String key, int n, IntConsumer done);
     TaskModuleExecutor deposit(List<ContainerTarget> targets, String key, int n, IntConsumer done);
+    TaskModuleExecutor depositBoxes(ContainerTarget target, Map<String,Integer> counts, Consumer<Map<String,Integer>> done);
     TaskModuleExecutor craft(CraftingRecipeSnapshot book, CraftingPlan plan, Consumer<CraftingExecutionResult> done);
 }
 

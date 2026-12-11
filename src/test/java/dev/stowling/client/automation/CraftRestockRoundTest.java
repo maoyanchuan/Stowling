@@ -328,6 +328,57 @@ class CraftRestockRoundTest {
         assertEquals(Map.of(EMPTY,1),world.at(SUPPLY));
     }
 
+    private void redstoneMerge() {
+        world.sharedIdentities = true;
+        world.target("redstone", BOX_TARGET, 7);
+        world.box(BOX_TARGET, Map.of("redstone", 311));
+        world.box(SOURCE, Map.of("redstone_block", 1728));
+        world.at(SUPPLY).put(EMPTY, 7);
+        world.book(recipe("redstone_block", "redstone", 9, null));
+        world.space = new RestockPacking.Space(27, 2, 27);
+    }
+
+    private void verifyRedstoneMerge() {
+        var result = finish(round(7), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of("redstone", 6 * 1728 + 1417), result.restockedItems());
+        assertEquals(Collections.nCopies(7, Map.of("redstone", 1728)), world.boxesAt(BOX_TARGET));
+        assertEquals(1, world.boxShipments.size());
+        assertEquals(List.of(6), List.copyOf(world.boxShipments.getFirst().values()));
+        assertEquals(Map.of("redstone", 5), result.surplus().robotWarehouse());
+        assertEquals(List.of(Map.of("redstone_block", 418)), world.boxesAt(SOURCE));
+        assertEquals(Map.of(EMPTY, 1), world.at(SUPPLY));
+        assertTrue(world.ground.isEmpty());
+        assertTrue(world.bag.isEmpty());
+    }
+
+    @Test void mergesRedstoneAtStorageAndDeliversSixBoxesTogether() {
+        redstoneMerge();
+        verifyRedstoneMerge();
+        assertEquals(List.of(BOX_TARGET, BOX_TARGET), world.mergeSites);
+        assertEquals(List.of(1417), world.mergeDraws);
+    }
+
+    @Test void movesBothBoxesToWorkshopWhenOnlyOneFitsAndKeepsThemDownAcrossTrips() {
+        redstoneMerge();
+        world.storageBoxSlots = 1;
+        world.mergeCapacity = 320;
+        verifyRedstoneMerge();
+        assertEquals(Arrays.asList(BOX_TARGET, BOX_TARGET, null, null), world.mergeSites);
+        assertEquals(List.of(320, 320, 320, 320, 137), world.mergeDraws);
+    }
+
+    @Test void creditsOnlyConfirmedBoxesWhenABatchReceiptIsUncertain() {
+        redstoneMerge();
+        world.uncertainDelivery = true;
+        world.boxesBeforeUncertainty = 3;
+        var round = round(7);
+        var result = finish(round, TaskModuleState.FAILED);
+        assertEquals(Map.of("redstone", 3 * 1728), result.restockedItems());
+        assertEquals(List.of(3), List.copyOf(round.tick().unconfirmed().values()));
+        assertEquals(1, world.boxShipments.size());
+        assertTrue(world.mergeSites.isEmpty());
+    }
+
     private void mixedSource() {
         world.target(PRODUCT,TARGET,54);
         world.book(recipe(RAW,PRODUCT,10,"bucket"));
@@ -683,6 +734,11 @@ class CraftRestockRoundTest {
         final List<Target> targets = new ArrayList<>();
         final List<String> events = new ArrayList<>();
         final List<String> stops = new ArrayList<>();
+        final List<ContainerTarget> mergeSites = new ArrayList<>();
+        final List<Integer> mergeDraws = new ArrayList<>();
+        final List<Map<String,Integer>> boxShipments = new ArrayList<>();
+        int storageBoxSlots = 2, mergeCapacity = 1728, boxesBeforeUncertainty;
+        boolean sharedIdentities;
         final Map<String,Integer> stackQueries = new HashMap<>();
         final List<Integer> plannedGaps = new ArrayList<>();
         final List<List<ContainerTarget>> inspections = new ArrayList<>();
@@ -710,13 +766,17 @@ class CraftRestockRoundTest {
         void book(Recipe... recipes) { book = new CraftingRecipeSnapshot(book==null ? 1 : book.generation()+1,List.of(recipes),List.of()); }
         String identity(Map<String,Integer> items) {
             if (items.isEmpty()) return EMPTY;
+            if (sharedIdentities) {
+                for (var e : contents.entrySet()) if (e.getValue().equals(items)) return e.getKey();
+            }
             String key = EMPTY + "#s" + (++nextBox) + "@" + ItemIdentity.boxContentsCategory(items.keySet());
             contents.put(key,Map.copyOf(items));
             return key;
         }
         void box(ContainerTarget t, Map<String,Integer> items) { at(t).put(identity(items),1); }
         List<Map<String,Integer>> boxesAt(ContainerTarget t) {
-            return at(t).keySet().stream().filter(ItemIdentity::isBox).map(contents::get).toList();
+            return at(t).entrySet().stream().filter(e -> ItemIdentity.isBox(e.getKey()))
+                    .flatMap(e -> Collections.nCopies(e.getValue(), contents.get(e.getKey())).stream()).toList();
         }
         public Optional<RestockStock> recorded(ContainerTarget target) { return RestockStock.recorded(history, target); }
         public List<Target> targets() { return targets; }
@@ -792,6 +852,12 @@ class CraftRestockRoundTest {
                 done.accept(new PlacedBox(key,t,"world",null));
             });
         }
+        public TaskModuleExecutor placeForMerge(String key, ContainerTarget storage, Consumer<PlacedBox> done, Runnable noSite) {
+            mergeSites.add(storage);
+            if (storage != null && ground.size() >= storageBoxSlots) return action("no storage site", noSite);
+            return place(key, done);
+        }
+        public int pickupRoom(String key, int limit, int reserveBoxSlots) { return mergeCapacity; }
         public TaskModuleExecutor recover(PlacedBox box, Consumer<RecoveredBox> done) {
             return action("recover",() -> {
                 if (missingRecovery) return;
@@ -804,6 +870,7 @@ class CraftRestockRoundTest {
         }
         public TaskModuleExecutor take(ContainerTarget from, String key, int n, IntConsumer done) {
             return action("take",() -> {
+                if (!mergeSites.isEmpty() && ground.containsKey(from)) mergeDraws.add(n);
                 change(ground.getOrDefault(from,at(from)),key,-n);
                 change(bag,key,n);
                 done.accept(n);
@@ -825,6 +892,24 @@ class CraftRestockRoundTest {
                     left-=moved;
                 }
                 done.accept(n-left);
+            });
+        }
+        public TaskModuleExecutor depositBoxes(ContainerTarget target, Map<String,Integer> counts, Consumer<Map<String,Integer>> done) {
+            boxShipments.add(Map.copyOf(counts));
+            if (uncertainDelivery) {
+                var key = counts.keySet().iterator().next();
+                return MinecraftRestockWork.settled(action("unconfirmed delivery", () -> {
+                    change(bag, key, -boxesBeforeUncertainty);
+                    change(at(target), key, boxesBeforeUncertainty);
+                    done.accept(Map.of(key, boxesBeforeUncertainty));
+                }), r -> TaskModuleResult.unconfirmed("箱内数量待核对", Map.of(key, counts.get(key) - boxesBeforeUncertainty)));
+            }
+            return action("deposit", () -> {
+                counts.forEach((key,n) -> {
+                    change(bag,key,-n);
+                    change(at(target),key,n);
+                });
+                done.accept(counts);
             });
         }
         CraftingPlan currentCraft;

@@ -13,6 +13,23 @@ import org.junit.jupiter.api.Test;
 
 class TaskDiagnosticLogTest {
     @Test
+    void restockResultSurvivesEventRotationAndIsRemovedWithItsRun() {
+        var log = new TaskDiagnosticLog(1, Clock.systemUTC());
+        var run = UUID.randomUUID();
+        var other = UUID.randomUUID();
+        var result = new dev.stowling.v2.model.CraftRestockResult(run, 1, "完成", java.util.Map.of(), false,
+                false, 0, null, null, java.util.List.of());
+        log.recordRestockResult(result);
+        append(log, run, "石按钮");
+        append(log, other, "另一次运行");
+        assertTrue(log.readRun(run).events().isEmpty());
+        assertEquals(result, log.readRun(run).restockResult());
+        org.junit.jupiter.api.Assertions.assertNull(log.readRun(other).restockResult());
+        log.removeRuns(java.util.Set.of(run));
+        org.junit.jupiter.api.Assertions.assertNull(log.readRun(run).restockResult());
+    }
+
+    @Test
     void runExportIncludesItsCleanupButNeverAnotherExecution() {
         TaskDiagnosticLog log = new TaskDiagnosticLog();
         UUID selected = UUID.randomUUID();

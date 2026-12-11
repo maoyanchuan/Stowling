@@ -7,8 +7,19 @@ import java.util.UUID;
 /** Confirmed box counts and item counts for the most recent completed run of a restock task. */
 public record CraftRestockResult(UUID runId, long finishedAtEpochMilli, String summary,
         Map<String, Integer> restockedBoxes, boolean usedMultiLevelCrafting, boolean reachedBoxLimit,
-        int reusedSourceBoxes, Destinations surplus, Destinations byproducts, List<SkippedTarget> skippedTargets) {
+        int reusedSourceBoxes, Destinations surplus, Destinations byproducts, List<SkippedTarget> skippedTargets,
+        Map<String, Integer> restockedItems, List<TargetNote> targetNotes) {
+    public CraftRestockResult(UUID runId, long finishedAtEpochMilli, String summary, Map<String, Integer> restockedBoxes,
+            boolean usedMultiLevelCrafting, boolean reachedBoxLimit, int reusedSourceBoxes, Destinations surplus,
+            Destinations byproducts, List<SkippedTarget> skippedTargets) {
+        this(runId, finishedAtEpochMilli, summary, restockedBoxes, usedMultiLevelCrafting, reachedBoxLimit,
+                reusedSourceBoxes, surplus, byproducts, skippedTargets, Map.of(), List.of());
+    }
+    public record TargetNote(UUID categoryZoneId, String itemId, String message) {}
+
     public CraftRestockResult {
+        restockedItems = restockedItems == null ? Map.of() : Map.copyOf(restockedItems);
+        targetNotes = targetNotes == null ? List.of() : List.copyOf(targetNotes);
         restockedBoxes = Map.copyOf(restockedBoxes);
         skippedTargets = List.copyOf(skippedTargets);
     }

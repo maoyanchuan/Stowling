@@ -823,6 +823,10 @@
         } else {
             lines.push("该运行未记录启动配置快照（旧版或记录已轮换）。");
         }
+        const result = batch.restockResult;
+        if (result?.runId === runId) {
+            lines.push("", "本轮补货明细", JSON.stringify(result, null, 4));
+        }
         lines.push("", "完整事件记录", exportDiagnostics(batch, runId, true));
         return lines.join("\n");
     }

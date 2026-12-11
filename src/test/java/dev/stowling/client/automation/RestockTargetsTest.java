@@ -26,7 +26,7 @@ class RestockTargetsTest {
         return new RestockStock.Stack(BOX, 1, 1, Map.of(ITEM, n));
     }
 
-    @Test void shortlistUsesOnlyHistoryAndKeepsZoneOrderAndConcreteClaims() {
+    @Test void shortlistKeepsCachedFullChestsAndPreservesZoneOrder() {
         var full = target(1, StoragePolicy.DEFAULT);
         var partial = target(2, StoragePolicy.DEFAULT);
         var missing = target(3, StoragePolicy.DEFAULT);
@@ -40,7 +40,7 @@ class RestockTargetsTest {
             assertEquals(ITEM, key);
             return 64;
         }, ref -> List.of());
-        assertEquals(List.of(partial, missing), shortlist.stream().map(RestockTargets.Candidate::target).toList());
+        assertEquals(List.of(full, partial, missing), shortlist.stream().map(RestockTargets.Candidate::target).toList());
         assertTrue(history.contents(missing).isEmpty());
     }
 
@@ -62,7 +62,7 @@ class RestockTargetsTest {
                 int looseRoom = Math.max(0, looseSlots * size - size / 2);
                 int topUp = mode == StorageMode.NORMAL ? 0 : size;
                 assertEquals(looseRoom + boxes * 27L * size + topUp, gap.capacity(), mode.name());
-                assertEquals(Math.min(2, gap.capacity() / (27 * size)), gap.boxes());
+                assertEquals(2, gap.wantedItems());
                 var delivery = RestockTargets.deliver(gap, gap.capacity() + 7, Map.of("planks", 3L), Map.of("bucket", 1L));
                 var move = delivery.allocations().getFirst();
                 assertEquals(looseRoom, move.loose());
@@ -85,12 +85,12 @@ class RestockTargetsTest {
         history.observe(a, occupied);
         var claims = RestockTargets.shortlist(List.of(CategoryZoneResult.success(Map.of(ITEM, List.of(a, b, failed)))),
                 history, k -> 16, key -> List.of(ext, ext, a));
-        assertEquals(List.of(b, failed, ext), claims.stream().map(RestockTargets.Candidate::target).toList());
+        assertEquals(List.of(a, b, failed, ext), claims.stream().map(RestockTargets.Candidate::target).toList());
         var observed = Map.of(a.position(), occupied, b.position(), occupied, ext.position(), read(54, box(1)));
         var gap = RestockTargets.assess(ITEM, 16, claims, 8, observed);
         assertEquals(431, gap.capacity());
-        assertEquals(0, gap.boxes());
-        assertEquals("缺口不足 1 盒", gap.reason());
+        assertEquals(8, gap.wantedItems());
+        assertEquals("", gap.reason());
         assertEquals(List.of(failed), gap.unknown());
         assertEquals("库存未知", RestockTargets.assess(ITEM, 16, claims, 8, Map.of()).reason());
     }

@@ -1,5 +1,6 @@
 package dev.stowling.v2.runtime;
 
+import dev.stowling.v2.model.CraftRestockResult;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -25,6 +26,7 @@ public final class TaskDiagnosticLog {
     private final Deque<Event> events = new ArrayDeque<>();
     private final Map<RepetitionKey, Repetition> repetitions = new LinkedHashMap<>();
     private final Map<UUID, TaskDiagnosticContext> contexts = new LinkedHashMap<>();
+    private final Map<UUID, CraftRestockResult> restockResults = new LinkedHashMap<>();
     private final Clock clock;
     private final int capacity;
     private long sequence;
@@ -47,6 +49,12 @@ public final class TaskDiagnosticLog {
     public synchronized void captureContext(UUID runId, TaskDiagnosticContext context) {
         if (contexts.putIfAbsent(runId, context) == null) changed.run();
         while (contexts.size() > 50) contexts.remove(contexts.keySet().iterator().next());
+    }
+
+    public synchronized void recordRestockResult(CraftRestockResult result) {
+        restockResults.put(result.runId(), result);
+        while (restockResults.size() > 50) restockResults.remove(restockResults.keySet().iterator().next());
+        changed.run();
     }
 
     public synchronized void append(UUID runId, String phase, String step, String module,
@@ -74,7 +82,8 @@ public final class TaskDiagnosticLog {
     }
 
     synchronized void removeRuns(Set<UUID> runIds) {
-        boolean removed = events.removeIf(event -> runIds.contains(event.runId()));
+        boolean removed = restockResults.keySet().removeAll(runIds);
+        removed |= events.removeIf(event -> runIds.contains(event.runId()));
         if (contexts.keySet().removeAll(runIds) || removed) changed.run();
         repetitions.keySet().removeIf(key -> runIds.contains(key.runId()));
     }
@@ -98,7 +107,7 @@ public final class TaskDiagnosticLog {
         long first = selected.isEmpty() ? sequence + 1 : selected.getFirst().sequence();
         long last = selected.isEmpty() ? sequence : selected.getLast().sequence();
         boolean truncated = !events.isEmpty() && events.getFirst().sequence() > 1;
-        return new Batch(session, first, last, last, truncated, selected, contexts.get(runId));
+        return new Batch(session, first, last, last, truncated, selected, contexts.get(runId), restockResults.get(runId));
     }
 
     public record Event(long sequence, Instant time, UUID runId, String phase, String step,
@@ -107,10 +116,10 @@ public final class TaskDiagnosticLog {
     }
 
     public record Batch(String session, long firstAvailable, long nextSequence, long latestSequence,
-            boolean truncated, List<Event> events, TaskDiagnosticContext context) {
+            boolean truncated, List<Event> events, TaskDiagnosticContext context, CraftRestockResult restockResult) {
         public Batch(String session, long firstAvailable, long nextSequence, long latestSequence,
                 boolean truncated, List<Event> events) {
-            this(session, firstAvailable, nextSequence, latestSequence, truncated, events, null);
+            this(session, firstAvailable, nextSequence, latestSequence, truncated, events, null, null);
         }
 
         public Batch {

@@ -22,7 +22,11 @@ public final class StandardTaskModuleFactories {
                 factory(dev.stowling.v2.model.TaskDefinition.AUTO_CRAFT_RESTOCK, (context, step) ->
                         context.storageAutomation().craftRestock(context,
                                 dev.stowling.v2.model.CraftRestockConfig.from(step.parameters()),
-                                result -> saveRestock.accept(context.workspace().taskId(), result))),
+                                result -> {
+                                    var diagnostics = context.workspace().diagnostics();
+                                    if (diagnostics != null) diagnostics.recordRestockResult(result);
+                                    saveRestock.accept(context.workspace().taskId(), result);
+                                })),
                 factory(TaskModuleIds.CONTAINER_INTERACTION, (context, step) -> {
                     var request = ContainerInteraction.from(step);
                     var reference = request.target();

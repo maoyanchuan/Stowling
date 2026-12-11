@@ -28,15 +28,17 @@ public final class RestockCraftBatches {
             int toBoxBoundary = boxSize - (goal - remaining) % boxSize;
             int upper = Math.min(remaining, Math.min(toBoxBoundary, productCap));
             int lower = 1;
+            int mid = upper;
             Batch best = null;
             while (lower <= upper) {
-                int mid = lower + (upper - lower) / 2;
-                var candidate = plan.apply(mid, available);
+                var candidate = batches.isEmpty() && mid == whole.requested() && whole.complete()
+                        ? whole : plan.apply(mid, available);
                 var batch = candidate.complete() ? measure(candidate, carry, reusable, remaining, limit) : null;
                 if (batch != null && batch.peakSlots() <= workspace) {
                     best = batch;
                     lower = mid + 1;
                 } else upper = mid - 1;
+                mid = lower + (upper - lower) / 2;
             }
             if (best == null) throw new IllegalStateException("工作区无法完成一小批合成");
             best.withdraw().forEach((k, n) -> raw.compute(k, (key, before) -> before - n));
@@ -76,13 +78,28 @@ public final class RestockCraftBatches {
             var outputs = new HashMap<String, Integer>();
             step.returned().forEach((k, n) -> outputs.put(k, Math.toIntExact(n / step.crafts())));
             outputs.merge(step.resultPerCraft().itemKey(), step.resultPerCraft().count(), Math::addExact);
-            // The workstation checks room for its outputs before consuming inputs. Replayed one
-            // craft at a time, returns from this operation can finance the next operation.
-            for (int run = 0; run < step.crafts(); run++) {
-                outputs.forEach((k, n) -> held.merge(k, n, Math::addExact));
+            var change = new HashMap<>(outputs);
+            step.inputs().values().forEach(key -> change.merge(key, -1, Math::addExact));
+            // Immediately before the first input is consumed. Later peaks can only occur
+            // when a growing item crosses a stack boundary. All other stacks shrink or stay put.
+            outputs.forEach((key, count) -> held.merge(key, count, Math::addExact));
+            int remaining = step.crafts() - 1;
+            while (true) {
                 peak = Math.max(peak, slots(held, limit));
-                step.inputs().values().forEach(k -> held.compute(k, (key, n) -> n == 1 ? null : n - 1));
+                if (remaining == 0) break;
+                int jump = remaining;
+                for (var e : change.entrySet()) {
+                    if (e.getValue() <= 0) continue;
+                    int count = held.get(e.getKey());
+                    int stack = limit.applyAsInt(e.getKey());
+                    int slack = (stack - count % stack) % stack;
+                    jump = Math.min(jump, slack / e.getValue() + 1);
+                }
+                int runs = jump;
+                change.forEach((key, delta) -> held.merge(key, Math.multiplyExact(runs, delta), Math::addExact));
+                remaining -= runs;
             }
+            step.inputs().values().forEach(key -> held.compute(key, (k, n) -> n == 1 ? null : n - 1));
         }
         return peak;
     }

@@ -35,20 +35,29 @@ public final class RestockPacking {
     /** Craft, unload release, pack prefix into open boxes, pull advance, then pack the balance. */
     public record Cycle(RestockCraftBatches.Batch batch, List<Draw> draws, List<Loose> loose,
             int packingPrefix, List<Draw> advance, int peakSlots) {}
-    public record Plan(int productBoxes, int extraBoxes, List<Trip> trips, List<Cycle> cycles, String reason) {}
+    public record Plan(int productBoxes, int extraBoxes, List<Trip> trips, List<Cycle> cycles, boolean carryLoose, String reason) {
+        int items() { return cycles.stream().mapToInt(c -> c.batch().pack()).sum(); }
+    }
 
     public static Plan plan(CraftingModule crafting, CraftingRecipeSnapshot book, Set<WorkstationType> stations,
-            String product, int wantedBoxes, Ledger stock, Space space, ToIntFunction<String> stackLimit) {
+            RestockTargets.Gap gap, Ledger stock, Space space, ToIntFunction<String> lookup) {
+        String product = gap.item();
+        var limits = new HashMap<String, Integer>();
+        limits.put(product, gap.stackLimit());
+        ToIntFunction<String> stackLimit = key -> limits.computeIfAbsent(key, lookup::applyAsInt);
         BiFunction<Integer, Map<String, Integer>, CraftingPlan> recipe = (amount, available) ->
                 crafting.plan(book, new CraftingPlanRequest(product, amount, available, stations));
         int size = Math.multiplyExact(27, stackLimit.applyAsInt(product));
-        if (wantedBoxes <= 0) return empty("没有整盒缺口");
-        int goal = Math.multiplyExact(wantedBoxes, size);
-        var whole = recipe.apply(goal, stock.available());
-        int boxes = (int) Math.min(wantedBoxes, whole.produced() / size);
-        if (boxes == 0) return empty("原料不足 1 盒");
-        goal = boxes * size;
-        if (whole.requested() != goal) whole = recipe.apply(goal, stock.available());
+        int wanted = gap.wantedItems();
+        if (wanted <= 0) return empty(gap.reason());
+        var whole = recipe.apply(wanted, stock.available());
+        int available = (int) Math.min(wanted, whole.produced());
+        if (available == 0) return empty("原料不足，无法制作一次");
+        var delivery = RestockTargets.deliver(gap, available, Map.of(), Map.of());
+        int goal = available - Math.toIntExact(delivery.remainder().getOrDefault(product, 0L));
+        if (goal == 0) return empty("成品不足整盒，目标箱没有可收散货或半盒的位置");
+        int boxes = Math.ceilDiv(goal, size);
+        if (whole.produced() > goal && whole.requested() != goal) whole = recipe.apply(goal, stock.available());
 
         // Crafting normally uses stocked intermediates first. Try leaving boxed intermediates
         // behind when the same recipe book can expand a denser raw material instead.
@@ -77,6 +86,15 @@ public final class RestockPacking {
                     < select(stock, whole.baseMaterials()).loans().size()) whole = alternative;
         }
         var batches = RestockCraftBatches.split(whole, goal, size, space.workspace(), size, stackLimit, recipe);
+        if (batches.size() == 1 && delivery.allocations().stream()
+                .allMatch(a -> a.fullBoxes() == 0 && a.partialBoxItems() == 0)) {
+            var batch = batches.getFirst();
+            var load = select(stock, batch.craft().baseMaterials());
+            var draws = new ArrayList<Draw>();
+            for (var loan : load.loans()) loan.take().forEach((k, n) -> draws.add(new Draw(loan, k, n)));
+            var direct = new Cycle(batch, draws, load.loose(), 0, List.of(), batch.peakSlots());
+            return new Plan(boxes, 0, trips(load, 0, space, stackLimit), List.of(direct), true, "");
+        }
         var chosen = arrange(stock, batches, boxes, size, space, stackLimit);
         // A large first batch can crowd out the last stack in a reusable source box.
         long reusable = chosen.trips().stream().flatMap(t -> t.loans().stream()).filter(Loan::reusable).count();
@@ -96,7 +114,7 @@ public final class RestockPacking {
         return schedule(load, batches, boxes, size, space, stackLimit);
     }
 
-    private static Plan empty(String reason) { return new Plan(0, 0, List.of(), List.of(), reason); }
+    private static Plan empty(String reason) { return new Plan(0, 0, List.of(), List.of(), false, reason); }
 
     private record Load(List<Loan> loans, List<Loose> loose) {}
 
@@ -201,7 +219,7 @@ public final class RestockPacking {
             cycles.add(new Cycle(batch, draws, List.copyOf(loose), 0, List.of(), batch.peakSlots()));
         }
         int extra = recycle(load.loans(), cycles, size, space, stackLimit);
-        return new Plan(boxes, extra, trips(load, extra, space, stackLimit), List.copyOf(cycles), "");
+        return new Plan(boxes, extra, trips(load, extra, space, stackLimit), List.copyOf(cycles), false, "");
     }
 
     private static int recycle(List<Loan> loans, List<Cycle> cycles, int size, Space space,

@@ -277,7 +277,8 @@
             const failed = latestRun?.state === "FAILED"
                 || /待回收|核对|失败/.test(String(saved.summary || ""));
             const chips = [];
-            const restockedText = formatItemCounts(saved.restockedBoxes, "盒");
+            const restockedText = formatItemCounts(saved.restockedItems, "件")
+                || formatItemCounts(saved.restockedBoxes, "盒");
             if (restockedText) chips.push(`已补：${restockedText}`);
             if (saved.usedMultiLevelCrafting) chips.push("已触发多级合成");
             if (Number(saved.reusedSourceBoxes) > 0) {

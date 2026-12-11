@@ -78,6 +78,20 @@ def test_scan_history_is_deduplicated_sorted_and_stays_cleared_until_new_scan() 
     assert result["fresh"][0]["scanId"] == "scan-b"
 
 
+def test_restock_export_keeps_target_results_after_events_rotate() -> None:
+    result = _run_model("""
+        (() => {
+            const batch = {events: [], truncated: true, restockResult: {runId: "selected",
+                targetNotes: [{itemId: "stone_button", message: "可放盒 26 格"}],
+                skippedTargets: [{itemId: "stone_slab", reason: "目标箱已满"}]}};
+            const model = window.StowlingTaskMonitorModel;
+            return [model.exportCurrentRun(batch, "selected"), model.exportCurrentRun(batch, "other")];
+        })()
+    """)
+    assert "可放盒 26 格" in result[0] and "目标箱已满" in result[0]
+    assert "stone_button" not in result[1]
+
+
 def test_default_export_keeps_all_cycles_and_raw_quantities_for_the_selected_run() -> None:
     result = _run_model(
         """

@@ -36,19 +36,23 @@ class RestockPackingTest {
         var module = new CraftingModule(() -> book, nav, new PlayerInventoryManager(Optional::empty),
                 request -> { throw new AssertionError(); }, RestockPackingTest::limit);
         return RestockPacking.plan(module, book, Set.of(WorkstationType.CRAFTING_TABLE),
-                target, count, stock, space, RestockPackingTest::limit);
+                new RestockTargets.Gap(target, limit(target), (long)count * 27 * limit(target),
+                        count * 27 * limit(target), "", List.of(new RestockTargets.Room(
+                            CHEST.withStandingArea(null, new dev.stowling.v2.model.StoragePolicy(
+                                dev.stowling.v2.model.StorageMode.BOX_ONLY, 0, true, null)), 0, List.of(), count)),
+                        List.of()), stock, space, RestockPackingTest::limit);
     }
 
     private static int limit(String key) { return key.equals("bucket") ? 16 : 64; }
 
-    @Test void shortageAndPartialSecondBoxDoNotScheduleFractionalBoxes() {
+    @Test void shortageAndPartialSecondBoxPackAllAvailableItems() {
         var recipe = recipe("product", 9, "block");
         var fail = plan("product", 1, inventory(box(Map.of("block", 191))), SPACE, recipe);
-        assertEquals("原料不足 1 盒", fail.reason());
-        assertTrue(fail.trips().isEmpty());
+        assertEquals(191 * 9, fail.items());
         var partial = plan("product", 2, inventory(box(Map.of("block", 193))), SPACE, recipe);
-        assertEquals(1, partial.productBoxes());
-        assertEquals(Map.of("block", 1), partial.trips().getFirst().loans().getFirst().returnContents());
+        assertEquals(2, partial.productBoxes());
+        assertEquals(193 * 9, partial.items());
+        assertEquals(Map.of(), partial.trips().getFirst().loans().getFirst().returnContents());
     }
 
     @Test void earlyEmptyCanPackFirstBatchAndDenseBoxBeatsSparseBox() {

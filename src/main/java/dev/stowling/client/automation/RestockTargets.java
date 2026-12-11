@@ -37,7 +37,12 @@ public final class RestockTargets {
         return List.copyOf(results);
     }
 
-    public record Candidate(String item, int limit, ContainerTarget target, boolean partialOnly) {}
+    public record Candidate(String item, int limit, ContainerTarget target, boolean partialOnly,
+            List<ContainerTarget> partialDestinations) {
+        Candidate(String item, int limit, ContainerTarget target, boolean partialOnly) {
+            this(item, limit, target, partialOnly, List.of());
+        }
+    }
 
     public static List<Candidate> shortlist(TaskExecutionContext context, List<CategoryZoneDefinition> zones,
             ToIntFunction<String> stackLimit) {
@@ -63,36 +68,27 @@ public final class RestockTargets {
                 int limit = stackLimit.applyAsInt(claim.itemId());
                 for (var target : claim.containers()) {
                     var storage = target.standingArea() == null ? target : target.forClassificationStanding();
-                    local.add(new Candidate(claim.itemId(), limit, storage, false));
                     var policy = target.storagePolicy();
-                    if (policy.mode() != StorageMode.NORMAL && policy.partialBoxDestinationRef() != null) {
-                        for (var t : partials.apply(policy.partialBoxDestinationRef()))
-                            external.add(new Candidate(claim.itemId(), limit, t, true));
-                    }
+                    var destinations = policy.mode() != StorageMode.NORMAL && policy.partialBoxDestinationRef() != null
+                            ? partials.apply(policy.partialBoxDestinationRef()) : List.<ContainerTarget>of();
+                    local.add(new Candidate(claim.itemId(), limit, storage, false, destinations));
+                    for (var t : destinations) external.add(new Candidate(claim.itemId(), limit, t, true));
                 }
             }
         }
         local.addAll(external);
         return local.stream().filter(c -> seen.computeIfAbsent(c.item(), k -> new HashSet<>())
                         .add(history.position(c.target())))
-                .filter(c -> !knownFull(c, history)).toList();
-    }
-
-    private static boolean knownFull(Candidate c, WarehouseStock history) {
-        var read = RestockStock.recorded(history, c.target());
-        if (read.isPresent()) return room(c, read.get()).capacity(c.limit()) == 0;
-        var counts = history.contents(c.target());
-        if (c.partialOnly()) return counts.isPresent() && counts.get().keySet().stream().noneMatch(ItemIdentity::isBox);
-        var size = history.capacity(c.target());
-        if (size.isEmpty() || size.get().slots() != size.get().occupied()) return false;
-        var mode = c.target().storagePolicy().mode();
-        // Slot occupancy alone cannot rule out a matching short stack or a refillable box.
-        return counts.isPresent() && (mode == StorageMode.BOX_ONLY || !counts.get().containsKey(c.item()))
-                && (mode == StorageMode.NORMAL || counts.get().keySet().stream().noneMatch(ItemIdentity::isBox));
+                .toList();
     }
 
     public record TopUp(String boxKey, int capacity) {}
-    public record Room(ContainerTarget target, int loose, List<TopUp> topUps, int fullBoxes) {
+    public record Room(ContainerTarget target, int loose, List<TopUp> topUps, int fullBoxes,
+            ContainerTarget partialDestination) {
+        Room(ContainerTarget target, int loose, List<TopUp> topUps, int fullBoxes) {
+            this(target, loose, topUps, fullBoxes, target.storagePolicy().allowPartialBoxes()
+                    && target.storagePolicy().partialBoxDestinationRef() == null ? target : null);
+        }
         long unpackedSpace() {
             return loose + topUps.stream().mapToLong(TopUp::capacity).sum();
         }
@@ -106,7 +102,7 @@ public final class RestockTargets {
         return Math.multiplyExact(StoragePackingPlanner.BOX_SLOTS, limit);
     }
 
-    private static Room room(Candidate c, RestockStock read) {
+    private static Room room(Candidate c, RestockStock read, Map<BlockPosition, RestockStock> fresh) {
         var policy = c.target().storagePolicy();
         int loose = 0, slack = 0, other = 0;
         var topUps = new ArrayList<TopUp>();
@@ -129,14 +125,25 @@ public final class RestockTargets {
                 other, read.stacks().size(), slack);
         int boxSlots = policy.mode() == StorageMode.NORMAL ? 0
                 : empty - Math.ceilDiv(Math.max(0, looseRoom - slack), c.limit());
+        if (policy.allowPartialBoxes() && policy.partialBoxDestinationRef() != null) {
+            var destination = c.partialDestinations().stream().filter(t -> {
+                var stock = fresh.get(t.physicalPosition());
+                return stock != null && stock.occupiedSlots() < stock.slots();
+            }).findFirst().orElse(null);
+            return new Room(c.target(), looseRoom, List.copyOf(topUps), boxSlots, destination);
+        }
         return new Room(c.target(), looseRoom, List.copyOf(topUps), boxSlots);
     }
 
-    public record Gap(String item, int stackLimit, long capacity, int boxes, String reason,
-            List<Room> rooms, List<ContainerTarget> unknown) {}
+    public record Gap(String item, int stackLimit, long capacity, int wantedItems, String reason,
+            List<Room> rooms, List<ContainerTarget> unknown) {
+        Gap withItemLimit(int limit) {
+            return new Gap(item, stackLimit, capacity, Math.min(wantedItems, limit), reason, rooms, unknown);
+        }
+    }
 
     /** fresh contains only successful reads from this visit, keyed by physical position. */
-    public static Gap assess(String item, int limit, List<Candidate> candidates, int allowance,
+    public static Gap assess(String item, int limit, List<Candidate> candidates, int itemAllowance,
             Map<BlockPosition, RestockStock> fresh) {
         var rooms = new ArrayList<Room>();
         var unknown = new LinkedHashMap<BlockPosition, ContainerTarget>();
@@ -148,16 +155,17 @@ public final class RestockTargets {
                 unknown.put(c.target().physicalPosition(), c.target());
                 continue;
             }
-            rooms.add(room(c, read));
+            rooms.add(room(c, read, fresh));
         }
         long capacity = rooms.stream().mapToLong(r -> r.capacity(limit)).sum();
-        int boxes = (int) Math.min(Math.max(0, allowance), capacity / boxSize(limit));
-        String reason = boxes > 0 ? "" : rooms.isEmpty() && !unknown.isEmpty() ? "库存未知"
-                : capacity < boxSize(limit) ? "缺口不足 1 盒" : "本轮盒数额度已用完";
-        return new Gap(item, limit, capacity, boxes, reason, List.copyOf(rooms), List.copyOf(unknown.values()));
+        int wanted = (int) Math.min(itemAllowance, capacity);
+        String reason = rooms.isEmpty() && !unknown.isEmpty() ? "库存未知"
+                : capacity == 0 ? "目标箱已满" : wanted == 0 ? "本轮剩余额度不足一件" : "";
+        return new Gap(item, limit, capacity, wanted, reason, List.copyOf(rooms), List.copyOf(unknown.values()));
     }
 
-    public record Allocation(ContainerTarget target, int loose, List<TopUp> topUps, int fullBoxes) {}
+    public record Allocation(ContainerTarget target, int loose, List<TopUp> topUps, int fullBoxes, int partialBoxItems,
+            ContainerTarget partialDestination) {}
     public record Delivery(List<Allocation> allocations, Map<String, Long> remainder) {}
 
     /** Inputs are distinct confirmed quantities: product, unused intermediate output and unused returns. */
@@ -167,9 +175,16 @@ public final class RestockTargets {
         long overflow = confirmed - left;
         long unpackedSpace = gap.rooms().stream().mapToLong(Room::unpackedSpace).sum();
         int size = boxSize(gap.stackLimit());
+        int tail = (int) (left % size);
+        Room partialRoom = tail > unpackedSpace ? gap.rooms().stream()
+                .filter(r -> r.fullBoxes() > 0 && r.partialDestination() != null)
+                .findFirst().orElse(null) : null;
+        if (partialRoom != null) left -= tail;
         for (var room : gap.rooms()) {
+            int partial = room == partialRoom ? tail : 0;
+            int boxSlots = room.fullBoxes() - (partial > 0 ? 1 : 0);
             int boxes = room.target().storagePolicy().mode() == StorageMode.BOX_ONLY
-                    ? (int) Math.min(left / size, room.fullBoxes()) : 0;
+                    ? (int) Math.min(left / size, boxSlots) : 0;
             left -= (long) boxes * size;
             // Top up loose quotas first, keeping whole boxes intact when their remainder
             // would have nowhere to go after unpacking.
@@ -186,12 +201,12 @@ public final class RestockTargets {
                 left -= n;
                 unpack -= n;
             }
-            int additional = (int) Math.min(left / size, room.fullBoxes() - boxes);
+            int additional = (int) Math.min(left / size, boxSlots - boxes);
             boxes += additional;
             left -= (long) additional * size;
             unpackedSpace -= room.unpackedSpace();
-            if (loose + boxes > 0 || !fills.isEmpty()) {
-                moves.add(new Allocation(room.target(), loose, List.copyOf(fills), boxes));
+            if (loose + boxes > 0 || !fills.isEmpty() || partial > 0) {
+                moves.add(new Allocation(room.target(), loose, List.copyOf(fills), boxes, partial, room.partialDestination()));
             }
         }
         var remainder = new LinkedHashMap<>(spare);

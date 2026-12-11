@@ -3,6 +3,7 @@ package dev.stowling.client.automation;
 import static net.minecraft.world.inventory.StonecutterMenu.INPUT_SLOT;
 import static net.minecraft.world.inventory.StonecutterMenu.RESULT_SLOT;
 
+import dev.stowling.automation.ContainerClickPlan;
 import dev.stowling.automation.WorkstationInteractionPort;
 import dev.stowling.automation.WorkstationInteractionRequest;
 import dev.stowling.automation.WorkstationInteractionResult;
@@ -18,12 +19,19 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.inventory.StonecutterMenu;
 import net.minecraft.world.item.ItemStack;
 
 final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
-    private enum Step { SOURCE, PLACE_ONE, RETURN_SOURCE, SELECT, TAKE_RESULT, STORE_RESULT }
+    interface Click {
+        void send(int slot, int button, ContainerInput input);
+    }
+
+    private record Pickup(int slot, int button) {}
+    private enum Step { LOAD, SELECT, TAKE }
+    private static final int MAX_CLICKS = 64;
     private static final int CLICK_INTERVAL = 4;
     private final WorkstationInteractionRequest request;
     private final StonecutterMenu menu;
@@ -31,22 +39,25 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
     private final Supplier<Set<Integer>> locks;
     private final ContextMap displayContext;
     private final LongSupplier tick;
-    private final WorkbenchInteraction.Click click;
+    private final Click click;
     private final IntConsumer buttonClick;
     private final WorkstationSyncObserver sync;
-    private Step step = Step.SOURCE;
+    private Step step = Step.LOAD;
     private Snapshot settled;
     private boolean waiting;
-    private Slot source;
     private long nextClick;
     private long deadline;
     private int confirmed;
     private int deposited;
+    // Counts in the current output wave, always relative to its pre-click snapshot.
+    private int inFlightMaxCrafts;
+    private int proved;
+    private int stored;
     private WorkstationInteractionResult terminal;
 
     StonecutterInteraction(WorkstationInteractionRequest request, StonecutterMenu menu, Inventory inventory,
             Supplier<Set<Integer>> locks, ContextMap displayContext, LongSupplier tick,
-            WorkbenchInteraction.Click click, IntConsumer buttonClick) {
+            Click click, IntConsumer buttonClick) {
         this.request = request;
         this.menu = menu;
         this.inventory = inventory;
@@ -75,55 +86,65 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
                 || menu.slots.stream().anyMatch(s -> !ItemStack.matches(s.getItem(), current.slots().get(s.index)))) {
             return stop(State.FAILED, "切石机、背包或鼠标内容发生变化");
         }
-        if (now >= nextClick) advance();
+        if (now >= nextClick) {
+            switch (step) {
+                case LOAD -> load(locks.get());
+                case SELECT -> selectRecipe();
+                case TAKE -> take(locks.get());
+            }
+        }
         return terminal == null ? receipt(State.PENDING, "正在切石") : terminal;
     }
 
-    private void advance() {
-        var locked = locks.get();
-        var cursor = settled.cursor();
-        switch (step) {
-            case SOURCE -> {
-                for (var slot : menu.slots) {
-                    if (available(slot, locked, 0) && matches(item(slot.index), request.inputs().get(0))) {
-                        source = slot;
-                        pickup(slot.index, 0, item(slot.index).getCount());
-                        return;
-                    }
-                }
-                stop(State.FAILED, "未锁定背包格中缺少切石原料 " + request.inputs().get(0));
-            }
-            case PLACE_ONE -> pickup(INPUT_SLOT, cursor.getCount() == 1 ? 0 : 1, 1);
-            case RETURN_SOURCE -> {
-                if (available(source, locked, 0)) pickup(source.index, 0, cursor.getCount());
-                else stop(State.FAILED, "原料来源格已锁定");
-            }
-            case SELECT -> selectRecipe();
-            case TAKE_RESULT -> {
-                var result = item(RESULT_SLOT);
-                if (!expectedResult(result)) {
-                    stop(State.FAILED, "切石机结果格与预期成品或数量不符");
-                    return;
-                }
-                int room = menu.slots.stream().filter(s -> available(s, locked, 9))
-                        .mapToInt(s -> capacity(s, result)).sum();
-                if (room < result.getCount()) stop(State.FAILED, "主背包放不下切石成品");
-                else pickup(RESULT_SLOT, 0, result.getCount());
-            }
-            case STORE_RESULT -> {
-                Slot empty = null;
-                for (var slot : menu.slots) {
-                    if (!available(slot, locked, 9) || capacity(slot, cursor) == 0) continue;
-                    if (!item(slot.index).isEmpty()) {
-                        pickup(slot.index, 0, Math.min(cursor.getCount(), capacity(slot, cursor)));
-                        return;
-                    }
-                    if (empty == null) empty = slot;
-                }
-                if (empty == null) stop(State.FAILED, "未锁定主背包空间不足");
-                else pickup(empty.index, 0, Math.min(cursor.getCount(), capacity(empty, cursor)));
-            }
+    private void load(Set<Integer> locked) {
+        var sources = menu.slots.stream().filter(s -> WorkstationCargo.available(s, inventory, locked, 0)
+                && matches(item(s.index), request.inputs().get(0))).toList();
+        var input = item(INPUT_SLOT);
+        if (sources.isEmpty() && input.isEmpty()) {
+            stop(State.FAILED, "未锁定背包格中缺少切石原料");
+            return;
         }
+        var material = input.isEmpty() ? item(sources.getFirst().index) : input;
+        // Resolve the output stack limit before loading, then re-query the visible button after the reply.
+        var options = inventory.player.level().recipeAccess().stonecutterRecipes().selectByInput(material);
+        var product = options.entries().stream()
+                .map(e -> e.recipe().optionDisplay().resolveForFirstStack(displayContext))
+                .filter(this::expectedResult).findFirst().orElse(ItemStack.EMPTY);
+        if (product.isEmpty()) {
+            stop(State.FAILED, "切石选项中没有匹配的成品和单次产量");
+            return;
+        }
+        int capacity = new WorkstationCargo(menu, inventory, locked, settled, product).capacity();
+        int available = input.getCount();
+        for (Slot source : sources) {
+            if (ItemStack.isSameItemSameComponents(material, item(source.index))) available += item(source.index).getCount();
+        }
+        int goal = Math.min(Math.min(remaining(), menu.getSlot(INPUT_SLOT).getMaxStackSize(material)),
+                Math.min(available, capacity / request.resultPerCraft()));
+        if (goal == 0 || goal < input.getCount()) {
+            stop(State.FAILED, "未锁定主背包空间不足");
+            return;
+        }
+        var clicks = new ArrayList<Pickup>();
+        var slots = new ArrayList<>(settled.slots());
+        int loaded = input.getCount();
+        for (Slot source : sources) {
+            if (loaded == goal) break;
+            var stack = item(source.index);
+            if (!ItemStack.isSameItemSameComponents(material, stack)) continue;
+            int move = Math.min(stack.getCount(), goal - loaded);
+            var plan = ContainerClickPlan.exact(stack.getCount(), move);
+            if (clicks.size() + plan.size() > MAX_CLICKS) break;
+            for (var part : plan) clicks.add(new Pickup(part.source() ? source.index : INPUT_SLOT, part.button()));
+            loaded += move;
+            slots.set(source.index, stack.copyWithCount(stack.getCount() - move));
+        }
+        if (clicks.isEmpty()) {
+            selectRecipe();
+            return;
+        }
+        slots.set(INPUT_SLOT, material.copyWithCount(loaded));
+        sendWave(clicks, false, new Snapshot(slots, ItemStack.EMPTY), loaded == goal ? Step.SELECT : Step.LOAD, null);
     }
 
     private void selectRecipe() {
@@ -131,8 +152,18 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         for (int i = 0; i < entries.size(); i++) {
             var option = entries.get(i).recipe().optionDisplay().resolveForFirstStack(displayContext);
             if (expectedResult(option)) {
-                beginClick();
-                sync.nextResult = this::selectionAnswered;
+                beginWave();
+                sync.nextResult = after -> {
+                    if (timedOut()) return;
+                    var result = after.slots().get(RESULT_SLOT);
+                    if (!expectedResult(result)) {
+                        stop(State.FAILED, "切石机结果格与预期成品或数量不符");
+                        return;
+                    }
+                    var slots = new ArrayList<>(settled.slots());
+                    slots.set(RESULT_SLOT, result);
+                    acknowledge(new Snapshot(slots, settled.cursor()), after, Step.TAKE);
+                };
                 buttonClick.accept(i);
                 return;
             }
@@ -140,57 +171,105 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         stop(State.FAILED, "现场切石选项中没有匹配的成品和单次产量");
     }
 
-    private void selectionAnswered(Snapshot after) {
-        if (timedOut()) return;
-        var result = after.slots().get(RESULT_SLOT);
-        if (!expectedResult(result)) {
+    private void take(Set<Integer> locked) {
+        var product = item(RESULT_SLOT);
+        if (!expectedResult(product)) {
             stop(State.FAILED, "切石机结果格与预期成品或数量不符");
             return;
         }
-        var slots = new ArrayList<>(settled.slots());
-        slots.set(RESULT_SLOT, result);
-        if (acknowledge(new Snapshot(slots, settled.cursor()), after)) step = Step.TAKE_RESULT;
-    }
-
-    private void pickup(int slot, int button, int amount) {
-        // Predict only for comparison with the full server reply. Never mutate the displayed menu.
-        var slots = new ArrayList<>(settled.slots());
-        var cursor = settled.cursor();
-        ItemStack carriedAfter;
-        if (cursor.isEmpty()) {
-            carriedAfter = item(slot);
-            slots.set(slot, ItemStack.EMPTY);
-            if (step == Step.TAKE_RESULT) slots.set(INPUT_SLOT, ItemStack.EMPTY);
-        } else {
-            carriedAfter = cursor.copyWithCount(cursor.getCount() - amount);
-            slots.set(slot, cursor.copyWithCount(item(slot).getCount() + amount));
+        int inputs = item(INPUT_SLOT).getCount();
+        int yield = product.getCount();
+        var cargo = new WorkstationCargo(menu, inventory, locked, settled, product);
+        int possible = Math.min(Math.min(inputs, remaining()), cargo.capacity() / yield);
+        if (possible == 0) {
+            stop(State.FAILED, "未锁定主背包空间不足或输入格缺料");
+            return;
         }
-        var expected = new Snapshot(slots, carriedAfter);
-        beginClick();
-        sync.nextFull = after -> {
-            if (timedOut() || !acknowledge(expected, after)) return;
-            switch (step) {
-                case SOURCE -> step = Step.PLACE_ONE;
-                case PLACE_ONE -> step = after.cursor().isEmpty() ? Step.SELECT : Step.RETURN_SOURCE;
-                case RETURN_SOURCE -> step = Step.SELECT;
-                case TAKE_RESULT -> {
-                    confirmed++;
-                    step = Step.STORE_RESULT;
-                }
-                case STORE_RESULT -> {
-                    deposited = Math.addExact(deposited, amount);
-                    if (after.cursor().isEmpty()) {
-                        if (confirmed == request.requestedCrafts()) stop(State.SUCCEEDED, "切石完成，成品已入包");
-                        else step = Step.SOURCE;
-                    }
-                }
-                default -> throw new IllegalStateException(step.name());
+        var slots = new ArrayList<>(settled.slots());
+        boolean quick = possible == inputs && simulateQuickMove(slots, product, inputs, locked);
+        var clicks = new ArrayList<Pickup>();
+        int crafts = inputs;
+        if (quick) {
+            clicks.add(new Pickup(RESULT_SLOT, 0));
+        } else {
+            slots = new ArrayList<>(settled.slots());
+            crafts = Math.min(possible, product.getMaxStackSize() / yield);
+            var placements = cargo.placements(crafts * yield);
+            while (crafts + placements.size() > MAX_CLICKS) placements = cargo.placements(--crafts * yield);
+            for (int i = 0; i < crafts; i++) clicks.add(new Pickup(RESULT_SLOT, 0));
+            for (var to : placements) {
+                clicks.add(new Pickup(to.slot(), 0));
+                slots.set(to.slot(), product.copyWithCount(item(to.slot()).getCount() + to.amount()));
             }
-        };
-        click.pickup(slot, button);
+        }
+        slots.set(INPUT_SLOT, item(INPUT_SLOT).copyWithCount(inputs - crafts));
+        if (inputs == crafts) slots.set(RESULT_SLOT, ItemStack.EMPTY);
+        sendWave(clicks, quick, new Snapshot(slots, ItemStack.EMPTY), inputs == crafts ? Step.LOAD : Step.TAKE, cargo);
     }
 
-    private void beginClick() {
+    // StonecutterMenu moves each yield to [2,38) in reverse, merging first, then filling ONE empty slot.
+    private boolean simulateQuickMove(List<ItemStack> slots, ItemStack product, int crafts, Set<Integer> locked) {
+        for (int i = 2; i < 38; i++) {
+            int index = menu.getSlot(i).getContainerSlot();
+            var stack = slots.get(i);
+            if (index < 9 && stack.isEmpty() || locked.contains(index)
+                    && ItemStack.isSameItemSameComponents(stack, product)
+                    && stack.getCount() < menu.getSlot(i).getMaxStackSize(product)) return false;
+        }
+        for (int craft = 0; craft < crafts; craft++) {
+            int left = product.getCount();
+            for (int pass = 0; pass < 2 && left > 0; pass++) {
+                for (int i = 37; i >= 2 && left > 0; i--) {
+                    var slot = menu.getSlot(i);
+                    var stack = slots.get(i);
+                    if (pass == 0) {
+                        if (!product.isStackable() || stack.isEmpty()
+                                || !ItemStack.isSameItemSameComponents(stack, product)) continue;
+                    } else if (!stack.isEmpty() || !slot.mayPlace(product)) continue;
+                    int moved = Math.min(left, slot.getMaxStackSize(product) - stack.getCount());
+                    if (moved <= 0) continue;
+                    if (!WorkstationCargo.available(slot, inventory, locked, 9)) return false;
+                    slots.set(i, product.copyWithCount(stack.getCount() + moved));
+                    left -= moved;
+                    if (pass == 1) break;
+                }
+            }
+            if (left != 0) return false;
+        }
+        return true;
+    }
+
+    private void sendWave(List<Pickup> clicks, boolean quick, Snapshot expected, Step next, WorkstationCargo cargo) {
+        beginWave();
+        sync.awaitFullBatch(clicks.size(), (after, last) -> {
+            if (cargo != null && !recordOutput(after, cargo)) {
+                stop(State.FAILED, "切石实耗与成品回包不符");
+                return;
+            }
+            if (!timedOut() && last) acknowledge(expected, after, next);
+        });
+        for (var action : clicks) {
+            if (terminal != null) return;
+            if (action.slot() == RESULT_SLOT) inFlightMaxCrafts += quick ? item(INPUT_SLOT).getCount() : 1;
+            click.send(action.slot(), action.button(), quick ? ContainerInput.QUICK_MOVE : ContainerInput.PICKUP);
+        }
+    }
+
+    private boolean recordOutput(Snapshot after, WorkstationCargo cargo) {
+        var input = after.slots().get(INPUT_SLOT);
+        var product = item(RESULT_SLOT);
+        if (!input.isEmpty() && !ItemStack.isSameItemSameComponents(item(INPUT_SLOT), input)
+                || !after.cursor().isEmpty() && !ItemStack.isSameItemSameComponents(product, after.cursor())) return false;
+        int used = item(INPUT_SLOT).getCount() - input.getCount();
+        int gained = cargo.count(after) - cargo.count(settled);
+        if (used < proved || used > inFlightMaxCrafts || gained < stored
+                || gained + after.cursor().getCount() != used * product.getCount()) return false;
+        proved = used;
+        stored = gained;
+        return true;
+    }
+
+    private void beginWave() {
         waiting = true;
         long now = tick.getAsLong();
         deadline = now + WorkbenchInteraction.TIMEOUT_TICKS;
@@ -203,14 +282,18 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         return true;
     }
 
-    private boolean acknowledge(Snapshot expected, Snapshot after) {
+    private void acknowledge(Snapshot expected, Snapshot after, Step next) {
         if (!sameContents(expected, after)) {
-            stop(State.FAILED, "切石机回包与点击不符");
-            return false;
+            stop(State.FAILED, "切石机回包与整批点击不符");
+            return;
         }
+        confirmed += proved;
+        deposited += stored;
+        inFlightMaxCrafts = proved = stored = 0;
         settled = after;
         waiting = false;
-        return true;
+        step = next;
+        if (remaining() == 0) stop(State.SUCCEEDED, "切石完成，成品已入包");
     }
 
     private static boolean sameContents(Snapshot a, Snapshot b) {
@@ -225,19 +308,12 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         return !stack.isEmpty() && MinecraftItemIdentity.key(stack).equals(key);
     }
 
+    private int remaining() {
+        return request.requestedCrafts() - confirmed;
+    }
+
     private ItemStack item(int slot) {
         return settled.slots().get(slot);
-    }
-
-    private boolean available(Slot slot, Set<Integer> locked, int lower) {
-        int index = slot.getContainerSlot();
-        return slot.container == inventory && index >= lower && index < 36 && !locked.contains(index);
-    }
-
-    private int capacity(Slot slot, ItemStack stack) {
-        var target = item(slot.index);
-        if (!slot.mayPlace(stack) || !target.isEmpty() && !ItemStack.isSameItemSameComponents(target, stack)) return 0;
-        return Math.max(0, slot.getMaxStackSize(stack) - target.getCount());
     }
 
     @Override
@@ -260,12 +336,12 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
             addResidue(residues, 0, sync.latest.slots().get(INPUT_SLOT));
             addResidue(residues, Residue.CURSOR, sync.latest.cursor());
         }
-        int uncertain = waiting && step == Step.TAKE_RESULT ? 1 : 0;
-        int requested = request.requestedCrafts();
-        return new WorkstationInteractionResult(state, reason, requested, confirmed,
-                requested - confirmed - uncertain, uncertain,
-                confirmed == 0 ? Map.of() : Map.of(request.inputs().get(0), confirmed),
-                deposited == 0 ? Map.of() : Map.of(request.resultKey(), deposited), Map.of(), residues);
+        int counted = confirmed + proved;
+        int packed = deposited + stored;
+        return new WorkstationInteractionResult(state, reason, request.requestedCrafts(), counted,
+                remaining() - inFlightMaxCrafts, inFlightMaxCrafts - proved,
+                counted == 0 ? Map.of() : Map.of(request.inputs().get(0), counted),
+                packed == 0 ? Map.of() : Map.of(request.resultKey(), packed), Map.of(), residues);
     }
 
     private static void addResidue(List<Residue> residues, int cell, ItemStack item) {

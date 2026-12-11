@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.CraftingMenu;
@@ -23,6 +24,20 @@ public final class WorkstationSyncObserver {
 
     static WorkstationSyncObserver forMenu(AbstractContainerMenu menu) {
         return MENUS.computeIfAbsent(menu, ignored -> new WorkstationSyncObserver());
+    }
+
+    // Each stale-state click produces one ordered full reply. Slot deltas never drain the batch.
+    void awaitFullBatch(int clicks, BiConsumer<Snapshot, Boolean> listener) {
+        nextFull = new Consumer<>() {
+            int remaining = clicks;
+
+            @Override
+            public void accept(Snapshot snapshot) {
+                boolean last = --remaining == 0;
+                if (!last) nextFull = this;
+                listener.accept(snapshot, last);
+            }
+        };
     }
 
     public static void contents(AbstractContainerMenu menu, List<ItemStack> slots, ItemStack cursor) {

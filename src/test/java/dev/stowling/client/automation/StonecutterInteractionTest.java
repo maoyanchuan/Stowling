@@ -10,6 +10,7 @@ import dev.stowling.automation.WorkstationInteractionResult.Residue;
 import dev.stowling.automation.WorkstationInteractionResult.State;
 import dev.stowling.automation.WorkstationType;
 import dev.stowling.domain.BlockPosition;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -19,10 +20,17 @@ import java.util.Set;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientRecipeContainer;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityEquipment;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.flag.FeatureFlagSet;
+import net.minecraft.world.flag.FeatureFlags;
+import net.minecraft.world.inventory.ClickAction;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.inventory.StonecutterMenu;
 import net.minecraft.world.item.Item;
@@ -30,7 +38,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeAccess;
+import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.SelectableRecipe;
 import net.minecraft.world.item.crafting.SelectableRecipe.SingleInputEntry;
 import net.minecraft.world.item.crafting.SelectableRecipe.SingleInputSet;
@@ -48,14 +58,13 @@ import sun.misc.Unsafe;
 class StonecutterInteractionTest {
     private static final String STONE = "minecraft:stone";
     private static final String SLAB = "minecraft:stone_slab";
-    private static final Residue INPUT_STONE = new Residue(0, STONE, 1);
     private static final ContextMap DISPLAY = new ContextMap.Builder().create(SlotDisplayContext.CONTEXT);
     private final Set<Integer> locks = new HashSet<>();
+    private record Click(int slot, int button, ContainerInput input) {}
+    private final ArrayDeque<Click> pending = new ArrayDeque<>();
     private final List<Integer> selections = new ArrayList<>();
-    private final List<Integer> pickups = new ArrayList<>();
     private long tick;
-    private long lastClick = -4;
-    private int mouseButton;
+    private int sent;
     private Inventory bag;
     private StonecutterMenu menu;
     private StonecutterInteraction work;
@@ -65,11 +74,16 @@ class StonecutterInteractionTest {
         MinecraftTestBootstrap.initialize();
     }
 
-    // Supply the vanilla menu with the recipe set a client receives, without launching a world.
     private static class RecipeLevel extends ClientLevel {
         RecipeAccess recipes;
         private RecipeLevel() { super(null, null, Level.OVERWORLD, null, 0, 0, null, false, 0L, 0); }
         @Override public RecipeAccess recipeAccess() { return recipes; }
+        @Override public FeatureFlagSet enabledFeatures() { return FeatureFlags.DEFAULT_FLAGS; }
+    }
+
+    private static class MenuPlayer extends LocalPlayer {
+        private MenuPlayer() { super(null, null, null, null, null, null, false, null); }
+        @Override public void updateTutorialInventoryAction(ItemStack carried, ItemStack stack, ClickAction action) {}
     }
 
     @BeforeEach
@@ -82,7 +96,7 @@ class StonecutterInteractionTest {
                 entry(Items.GRANITE, Items.GRANITE_SLAB, 2),
                 entry(Items.STONE, Items.STONE_SLAB, 1),
                 entry(Items.STONE, Items.STONE_SLAB, 2))));
-        var player = (LocalPlayer) allocator.allocateInstance(LocalPlayer.class);
+        var player = (MenuPlayer) allocator.allocateInstance(MenuPlayer.class);
         var world = Entity.class.getDeclaredField("level");
         world.setAccessible(true);
         world.set(player, level);
@@ -93,31 +107,37 @@ class StonecutterInteractionTest {
     }
 
     private static SingleInputEntry<StonecutterRecipe> entry(Item input, Item output, int amount) {
-        var display = new ItemStackSlotDisplay(new ItemStackTemplate(output, amount));
-        return new SingleInputEntry<>(Ingredient.of(input), new SelectableRecipe<>(display, Optional.empty()));
+        var template = new ItemStackTemplate(output, amount);
+        var ingredient = Ingredient.of(input);
+        var recipe = new StonecutterRecipe(new Recipe.CommonInfo(true), ingredient, template);
+        var key = ResourceKey.create(Registries.RECIPE, BuiltInRegistries.ITEM.getKey(output).withSuffix("_" + amount));
+        var option = new SelectableRecipe<>(new ItemStackSlotDisplay(template), Optional.of(new RecipeHolder<>(key, recipe)));
+        return new SingleInputEntry<>(ingredient, option);
     }
 
-    private void start(int perCraft, int crafts) {
-        var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
-                WorkstationType.STONECUTTER, Map.of(0, STONE), SLAB, perCraft, crafts);
+    private void start(int yield, int crafts) {
         publish();
-        work = new StonecutterInteraction(request, menu, bag, () -> locks, DISPLAY, () -> tick, (slot, button) -> {
-            recordTime();
-            pickups.add(slot);
-            mouseButton = button;
-        }, index -> {
-            recordTime();
-            selections.add(index);
-        });
-    }
-
-    private void recordTime() {
-        assertTrue(tick >= lastClick + 4);
-        lastClick = tick;
+        var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
+                WorkstationType.STONECUTTER, Map.of(0, STONE), SLAB, yield, crafts);
+        work = new StonecutterInteraction(request, menu, bag, () -> locks, DISPLAY, () -> tick, (slot, button, input) -> {
+            assertTrue(pending.size() < 64);
+            pending.add(new Click(slot, button, input));
+            sent++;
+        }, selections::add);
     }
 
     private void publish() {
         WorkstationSyncObserver.contents(menu, menu.slots.stream().map(Slot::getItem).toList(), menu.getCarried());
+    }
+
+    private void answerClick() {
+        var action = pending.remove();
+        menu.clicked(action.slot(), action.button(), action.input(), bag.player);
+        publish();
+    }
+
+    private void drain() {
+        while (!pending.isEmpty()) answerClick();
     }
 
     private WorkstationInteractionResult poll() {
@@ -131,116 +151,228 @@ class StonecutterInteractionTest {
         return poll();
     }
 
-    private void answerPickup() {
-        var target = menu.getSlot(pickups.getLast());
-        if (menu.getCarried().isEmpty()) {
-            assertEquals(0, mouseButton);
-            menu.setCarried(target.remove(target.getItem().getCount()));
-            if (target.index == RESULT_SLOT) {
-                assertEquals(1, menu.getSlot(INPUT_SLOT).getItem().getCount());
-                menu.getSlot(INPUT_SLOT).set(ItemStack.EMPTY);
-            }
-        } else {
-            var carried = menu.getCarried();
-            menu.setCarried(target.safeInsert(carried, mouseButton == 1 ? 1 : carried.getCount()));
-        }
-        publish();
-    }
-
-    private void answerButton(ItemStack actual) {
-        menu.getSlot(RESULT_SLOT).set(actual);
-        WorkstationSyncObserver.slot(menu, RESULT_SLOT, actual);
-    }
-
-    private void placeOne() {
-        int sent = pickups.size();
+    private void loadAndSelect(int amount, int yield) {
         assertEquals(State.PENDING, next().state());
-        answerPickup();
-        next();
-        assertEquals(INPUT_SLOT, pickups.getLast());
-        answerPickup();
-        assertEquals(sent + 2, pickups.size());
+        drain();
+        assertEquals(amount, menu.getSlot(INPUT_SLOT).getItem().getCount());
+        assertEquals(State.PENDING, next().state());
+        assertEquals(List.of(yield - 1), selections);
+        assertTrue(menu.clickMenuButton(bag.player, selections.getLast()));
+        WorkstationSyncObserver.slot(menu, RESULT_SLOT, menu.getSlot(RESULT_SLOT).getItem());
     }
 
-    private void selectWithOneStone(int crafts) {
-        bag.setItem(0, new ItemStack(Items.STONE));
-        start(2, crafts);
-        placeOne();
-        next();
-        assertEquals(List.of(1), selections);
-    }
-
-    private void takeWithOneStone(int crafts) {
-        selectWithOneStone(crafts);
-        answerButton(new ItemStack(Items.STONE_SLAB, 2));
-        assertEquals(1, next().unconfirmedCrafts());
-        assertEquals(RESULT_SLOT, pickups.getLast());
+    private void assertReceipt(int crafts, int yield) {
+        var r = next();
+        assertEquals(State.SUCCEEDED, r.state(), r.reason());
+        assertEquals(crafts, r.confirmedCrafts());
+        assertEquals(Map.of(STONE, crafts), r.consumed());
+        assertEquals(Map.of(SLAB, crafts * yield), r.products());
+        assertTrue(r.residues().isEmpty());
+        assertTrue(r.byproducts().isEmpty());
+        assertEquals(1, selections.size());
     }
 
     @ParameterizedTest
     @ValueSource(ints = {1, 2})
-    void usesVisibleButtonForExactYieldAndDepositsOnlyInUnlockedCargo(int yield) {
-        locks.addAll(Set.of(9, 10));
-        bag.setItem(9, new ItemStack(Items.STONE, 5));
-        bag.setItem(10, new ItemStack(Items.STONE_SLAB, 63));
-        bag.setItem(0, new ItemStack(Items.STONE, 2));
-        bag.setItem(1, new ItemStack(Items.STONE_SLAB, 60));
-        bag.setItem(35, new ItemStack(Items.STONE_SLAB, 63));
-        start(yield, 2);
-        for (int i = 0; i < 32; i++) {
-            int clicks = pickups.size();
-            int buttons = selections.size();
-            var r = next();
-            if (r.state() != State.PENDING) {
-                assertEquals(State.SUCCEEDED, r.state(), r.reason());
-                assertEquals(2, r.confirmedCrafts());
-                assertEquals(Map.of(STONE, 2), r.consumed());
-                assertEquals(Map.of(SLAB, yield * 2), r.products());
-                assertTrue(r.residues().isEmpty());
-                assertTrue(r.byproducts().isEmpty());
-                assertEquals(List.of(yield - 1, yield - 1), selections);
-                assertEquals(64, bag.getItem(35).getCount());
-                assertEquals(yield * 2 - 1, bag.getItem(11).getCount());
-                assertEquals(60, bag.getItem(1).getCount());
-                assertEquals(63, bag.getItem(10).getCount());
-                assertEquals(5, bag.getItem(9).getCount());
-                return;
+    void oneLoadOneSelectionAndTwoBoundedCursorWaves(int yield) {
+        bag.setItem(0, new ItemStack(Items.STONE, 64));
+        start(yield, 64);
+        loadAndSelect(64, yield);
+        assertEquals(2, sent);
+        assertTrue(pending.isEmpty());
+        assertEquals(0, poll().unconfirmedCrafts());
+        int first = yield == 1 ? 63 : 32;
+        for (int takes : List.of(first, 64 - first)) {
+            assertEquals(takes, next().unconfirmedCrafts());
+            assertEquals(takes + 1, pending.size());
+            for (int i = 1; i <= takes; i++) {
+                assertEquals(new Click(RESULT_SLOT, 0, ContainerInput.PICKUP), pending.element());
+                answerClick();
+                assertEquals(i * yield, menu.getCarried().getCount());
             }
-            if (pickups.size() > clicks) answerPickup();
-            else if (selections.size() > buttons) {
-                // Granite precedes both stone candidates globally and is absent from the live menu.
-                var chosen = menu.getVisibleRecipes().entries().get(selections.getLast());
-                answerButton(chosen.recipe().optionDisplay().resolveForFirstStack(DISPLAY));
-            }
+            int before = sent;
+            assertEquals(State.PENDING, poll().state());
+            assertEquals(before, sent);
+            answerClick();
+            assertTrue(menu.getCarried().isEmpty());
         }
-        fail("切石批次没有完成");
+        assertReceipt(64, yield);
+        assertEquals(68, sent);
+        assertEquals(64, bag.getItem(9).getCount());
+        assertEquals(64 * (yield - 1), bag.getItem(10).getCount());
+    }
+
+    private void fillHotbar() {
+        for (int i = 0; i < 9; i++) bag.setItem(i, new ItemStack(Items.DIRT, 64));
     }
 
     @Test
-    void missingVisibleYieldStopsWithInputAndNoSelection() {
-        bag.setItem(0, new ItemStack(Items.STONE));
-        start(3, 1);
-        placeOne();
+    void quickMoveUsesOneActualVanillaClickAcrossStacks() {
+        fillHotbar();
+        bag.setItem(9, new ItemStack(Items.STONE, 64));
+        bag.setItem(12, new ItemStack(Items.STONE_SLAB, 61));
+        bag.setItem(34, new ItemStack(Items.STONE_SLAB, 60));
+        start(2, 64);
+        loadAndSelect(64, 2);
+        assertEquals(64, next().unconfirmedCrafts());
+        assertEquals(List.of(new Click(RESULT_SLOT, 0, ContainerInput.QUICK_MOVE)), List.copyOf(pending));
+        answerClick();
+        assertReceipt(64, 2);
+        assertEquals(3, sent);
+        assertEquals(64, bag.getItem(12).getCount());
+        assertEquals(64, bag.getItem(34).getCount());
+        assertEquals(64, bag.getItem(35).getCount());
+        assertEquals(57, bag.getItem(33).getCount());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3})
+    void unsafeVanillaDestinationForcesExplicitUnlockedPlacements(int hazard) {
+        fillHotbar();
+        locks.add(10);
+        bag.setItem(9, new ItemStack(Items.STONE, 11));
+        bag.setItem(11, new ItemStack(Items.STONE_SLAB, 62));
+        if (hazard == 0) bag.setItem(8, ItemStack.EMPTY);
+        if (hazard == 1) bag.setItem(10, new ItemStack(Items.STONE_SLAB, 60));
+        if (hazard == 2) bag.setItem(8, new ItemStack(Items.STONE_SLAB, 60));
+        if (hazard == 3) locks.add(35);
+        var protectedSlots = List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 35);
+        var before = protectedSlots.stream().map(i -> bag.getItem(i).copy()).toList();
+        start(2, 6);
+        loadAndSelect(6, 2);
+        assertEquals(2, sent); // right-click picks the larger half of eleven
+        assertEquals(5, bag.getItem(9).getCount());
+        next();
+        assertEquals(8, pending.size());
+        assertTrue(pending.stream().allMatch(c -> c.input() == ContainerInput.PICKUP));
+        drain();
+        assertReceipt(6, 2);
+        assertEquals(64, bag.getItem(11).getCount());
+        assertEquals(10, bag.getItem(12).getCount());
+        assertTrue(ItemStack.listMatches(before, protectedSlots.stream().map(bag::getItem).toList()));
+    }
+
+    @Test
+    void availableCargoBoundsMultiSourceLoadBeforeSelecting() {
+        for (int i = 9; i < 35; i++) bag.setItem(i, new ItemStack(Items.DIRT, 64));
+        bag.setItem(35, new ItemStack(Items.STONE_SLAB, 55));
+        bag.setItem(0, new ItemStack(Items.STONE, 2));
+        bag.setItem(1, new ItemStack(Items.STONE, 3));
+        bag.setItem(2, new ItemStack(Items.STONE, 12));
+        locks.add(2);
+        start(2, 16);
+        loadAndSelect(4, 2);
+        assertEquals(1, bag.getItem(1).getCount());
+        assertEquals(12, bag.getItem(2).getCount());
+        next();
+        drain();
         var r = next();
         assertEquals(State.FAILED, r.state());
-        assertTrue(r.reason().contains("选项"));
-        assertEquals(List.of(INPUT_STONE), r.residues());
-        assertTrue(selections.isEmpty());
-        assertFalse(pickups.contains(RESULT_SLOT));
+        assertEquals(4, r.confirmedCrafts());
+        assertEquals(12, r.remainingCrafts());
+        assertTrue(r.residues().isEmpty());
+        assertEquals(63, bag.getItem(35).getCount());
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void wrongServerItemOrYieldStopsBeforePickup(boolean wrongItem) {
-        selectWithOneStone(2);
-        answerButton(wrongItem ? new ItemStack(Items.GRANITE_SLAB, 2) : new ItemStack(Items.STONE_SLAB));
+    void cancelledOrTimedOutWaveKeepsOnlyProvedCutsAndBothResidues(boolean cancel) {
+        bag.setItem(0, new ItemStack(Items.STONE, 64));
+        start(2, 70);
+        loadAndSelect(64, 2);
+        next();
+        drain();
+        next();
+        for (int i = 0; i < 5; i++) answerClick();
+        int before = sent;
+        tick += WorkbenchInteraction.TIMEOUT_TICKS;
+        var r = cancel ? work.cancel() : poll();
+        assertEquals(cancel ? State.CANCELLED : State.FAILED, r.state());
+        assertEquals(37, r.confirmedCrafts());
+        assertEquals(27, r.unconfirmedCrafts());
+        assertEquals(6, r.remainingCrafts());
+        assertEquals(Map.of(STONE, 37), r.consumed());
+        assertEquals(Map.of(SLAB, 64), r.products());
+        assertEquals(List.of(new Residue(0, STONE, 27), new Residue(Residue.CURSOR, SLAB, 10)), r.residues());
+        drain();
+        assertSame(r, next());
+        assertEquals(before, sent);
+    }
+
+    @Test
+    void closeAfterPartialDepositCountsOnlyProductsAlreadyInBag() {
+        bag.setItem(0, new ItemStack(Items.STONE, 3));
+        bag.setItem(35, new ItemStack(Items.STONE_SLAB, 63));
+        start(2, 5);
+        loadAndSelect(3, 2);
+        next();
+        for (int i = 0; i < 4; i++) answerClick();
+        var r = work.stop(State.FAILED, "切石机界面已关闭");
+        assertEquals(3, r.confirmedCrafts());
+        assertEquals(2, r.remainingCrafts());
+        assertEquals(0, r.unconfirmedCrafts());
+        assertEquals(Map.of(SLAB, 1), r.products());
+        assertEquals(List.of(new Residue(Residue.CURSOR, SLAB, 5)), r.residues());
+    }
+
+    @Test
+    void cursorWithoutConsumptionIsNeverCounted() {
+        bag.setItem(0, new ItemStack(Items.STONE, 3));
+        start(2, 5);
+        loadAndSelect(3, 2);
+        next();
+        menu.setCarried(new ItemStack(Items.STONE_SLAB, 2));
+        publish();
         var r = next();
         assertEquals(State.FAILED, r.state());
-        assertTrue(r.reason().contains("结果格"));
-        assertEquals(List.of(INPUT_STONE), r.residues());
+        assertEquals(3, r.unconfirmedCrafts());
         assertEquals(2, r.remainingCrafts());
         assertTrue(r.consumed().isEmpty());
-        assertFalse(pickups.contains(RESULT_SLOT));
+        assertTrue(r.products().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void wrongServerItemOrYieldStopsBeforeTaking(boolean wrongItem) {
+        bag.setItem(0, new ItemStack(Items.STONE));
+        start(2, 1);
+        next();
+        drain();
+        next();
+        var result = new ItemStack(wrongItem ? Items.GRANITE_SLAB : Items.STONE_SLAB, wrongItem ? 2 : 1);
+        menu.getSlot(RESULT_SLOT).set(result);
+        WorkstationSyncObserver.slot(menu, RESULT_SLOT, result);
+        var r = poll();
+        assertEquals(State.FAILED, r.state());
+        assertEquals(List.of(new Residue(0, STONE, 1)), r.residues());
+        assertEquals(1, r.remainingCrafts());
+        assertEquals(2, sent);
+    }
+
+    @Test
+    void localPreviewAndUnrelatedSlotDoNotAnswerRecipeButton() {
+        bag.setItem(0, new ItemStack(Items.STONE));
+        start(2, 1);
+        next();
+        drain();
+        next();
+        menu.clickMenuButton(bag.player, selections.getLast());
+        WorkstationSyncObserver.slot(menu, INPUT_SLOT, menu.getSlot(INPUT_SLOT).getItem());
+        assertEquals(State.PENDING, next().state());
+        assertEquals(2, sent);
+        tick += WorkbenchInteraction.TIMEOUT_TICKS;
+        WorkstationSyncObserver.slot(menu, RESULT_SLOT, menu.getSlot(RESULT_SLOT).getItem());
+        assertEquals(State.FAILED, poll().state());
+        assertEquals(2, sent);
+    }
+
+    @Test
+    void unavailableYieldStopsBeforeLoading() {
+        bag.setItem(0, new ItemStack(Items.STONE));
+        start(3, 1);
+        assertEquals(State.FAILED, next().state());
+        assertEquals(0, sent);
+        assertTrue(selections.isEmpty());
     }
 
     @Test
@@ -249,7 +381,7 @@ class StonecutterInteractionTest {
         for (int i : List.of(0, 36, 40)) bag.setItem(i, new ItemStack(Items.STONE));
         start(2, 1);
         assertEquals(State.FAILED, next().state());
-        assertTrue(pickups.isEmpty());
+        assertEquals(0, sent);
     }
 
     @ParameterizedTest
@@ -262,107 +394,6 @@ class StonecutterInteractionTest {
         var r = next();
         assertEquals(State.FAILED, r.state());
         assertEquals(List.of(new Residue(cursor ? Residue.CURSOR : 0, STONE, 1)), r.residues());
-        assertTrue(pickups.isEmpty());
-    }
-
-    @Test
-    void otherSlotPacketsAndLocalPreviewCannotAnswerButton() {
-        selectWithOneStone(1);
-        var preview = new ItemStack(Items.STONE_SLAB, 2);
-        menu.getSlot(RESULT_SLOT).set(preview);
-        WorkstationSyncObserver.slot(menu, INPUT_SLOT, menu.getSlot(INPUT_SLOT).getItem());
-        assertEquals(State.PENDING, next().state());
-        assertEquals(2, pickups.size());
-        assertEquals(1, selections.size());
-        publish();
-        next();
-        assertEquals(RESULT_SLOT, pickups.getLast());
-    }
-
-    @Test
-    void acknowledgedButtonStillWaitsFourTicksBeforeTaking() {
-        selectWithOneStone(1);
-        answerButton(new ItemStack(Items.STONE_SLAB, 2));
-        for (int i = 0; i < 4; i++, tick++) {
-            assertEquals(State.PENDING, poll().state());
-            assertEquals(2, pickups.size());
-        }
-        assertEquals(1, poll().unconfirmedCrafts());
-        assertEquals(RESULT_SLOT, pickups.getLast());
-    }
-
-    @Test
-    void insufficientUnlockedCargoLeavesWholeYieldInPreview() {
-        for (int i = 9; i < 35; i++) bag.setItem(i, new ItemStack(Items.DIRT, 64));
-        bag.setItem(35, new ItemStack(Items.STONE_SLAB, 63));
-        selectWithOneStone(1);
-        answerButton(new ItemStack(Items.STONE_SLAB, 2));
-        var r = next();
-        assertEquals(State.FAILED, r.state());
-        assertEquals(1, r.remainingCrafts());
-        assertTrue(r.products().isEmpty());
-        assertEquals(List.of(INPUT_STONE), r.residues());
-        assertFalse(pickups.contains(RESULT_SLOT));
-    }
-
-    @Test
-    void resultSlotReplyArrivingAtDeadlineBeforePollCannotAuthorizePickup() {
-        selectWithOneStone(1);
-        tick += WorkbenchInteraction.TIMEOUT_TICKS;
-        answerButton(new ItemStack(Items.STONE_SLAB, 2));
-        var r = poll();
-        assertEquals(State.FAILED, r.state());
-        assertEquals(1, r.remainingCrafts());
-        assertEquals(List.of(INPUT_STONE), r.residues());
-        assertFalse(pickups.contains(RESULT_SLOT));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void latePickupReplyAfterTimeoutOrCancelCannotRestart(boolean cancel) {
-        takeWithOneStone(3);
-        int sent = pickups.size();
-        assertEquals(State.PENDING, next().state());
-        assertEquals(sent, pickups.size());
-        tick += WorkbenchInteraction.TIMEOUT_TICKS;
-        var r = cancel ? work.cancel() : poll();
-        assertEquals(cancel ? State.CANCELLED : State.FAILED, r.state());
-        assertEquals(1, r.unconfirmedCrafts());
-        assertEquals(2, r.remainingCrafts());
-        assertEquals(0, r.confirmedCrafts());
-        assertEquals(List.of(INPUT_STONE), r.residues());
-        answerPickup();
-        assertSame(r, next());
-        assertEquals(sent, pickups.size());
-    }
-
-    @Test
-    void receiptAfterCloseSeparatesConfirmedCutPartialDepositAndCursor() {
-        bag.setItem(35, new ItemStack(Items.STONE_SLAB, 63));
-        takeWithOneStone(3);
-        answerPickup();
-        next();
-        answerPickup();
-        var r = work.stop(State.FAILED, "切石机已关闭或被替换");
-        assertEquals(1, r.confirmedCrafts());
-        assertEquals(0, r.unconfirmedCrafts());
-        assertEquals(2, r.remainingCrafts());
-        assertEquals(Map.of(STONE, 1), r.consumed());
-        assertEquals(Map.of(SLAB, 1), r.products());
-        assertEquals(List.of(new Residue(Residue.CURSOR, SLAB, 1)), r.residues());
-        assertSame(r, next());
-    }
-
-    @Test
-    void matchingResultOnCursorWithoutInputConsumptionIsUnconfirmed() {
-        takeWithOneStone(2);
-        menu.setCarried(menu.getSlot(RESULT_SLOT).remove(2));
-        publish();
-        var r = poll();
-        assertEquals(State.FAILED, r.state());
-        assertEquals(1, r.unconfirmedCrafts());
-        assertEquals(1, r.remainingCrafts());
-        assertTrue(r.products().isEmpty());
-        assertTrue(r.consumed().isEmpty());
+        assertEquals(0, sent);
     }
 }

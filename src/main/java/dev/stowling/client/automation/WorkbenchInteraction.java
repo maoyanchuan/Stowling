@@ -1,5 +1,6 @@
 package dev.stowling.client.automation;
 
+import dev.stowling.automation.ContainerClickPlan;
 import dev.stowling.automation.WorkstationInteractionPort;
 import dev.stowling.automation.WorkstationInteractionRequest;
 import dev.stowling.automation.WorkstationInteractionResult;
@@ -13,18 +14,22 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
-/** One acknowledged PICKUP at a time. Each occupied input cell holds exactly one ingredient
- * when the result is taken, so vanilla leaves its crafting remainder in that cell. */
+/** Batch-load plain ingredients. Recipes with crafting remainders keep one item per cell. */
 final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
     static final int TIMEOUT_TICKS = 100;
     private static final int CLICK_INTERVAL = 4;
-    private enum Step { SOURCE, PLACE_ONE, RETURN_SOURCE, TAKE_RESULT, STORE_RESULT, LIFT_REMAINDER, STORE_REMAINDER }
-    interface Click { void pickup(int slot, int button); }
+    private static final int MAX_BATCH_CLICKS = 64;
+    private enum Step { START, LOAD, SOURCE, PLACE_ONE, RETURN_SOURCE, TAKE_RESULT, STORE_RESULT, LIFT_REMAINDER, STORE_REMAINDER }
+    private record Pickup(int slot, int button) {}
+    interface Click { void send(int slot, int button, ContainerInput input); }
 
     private final WorkstationInteractionRequest request;
     private final CraftingMenu menu;
@@ -38,7 +43,13 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
     private final Map<String, Integer> products = new LinkedHashMap<>();
     private final Map<String, Integer> byproducts = new LinkedHashMap<>();
     private Snapshot settled;
-    private Step step = Step.SOURCE;
+    private Step step = Step.START;
+    private int batchLeft;
+    private boolean loading;
+    private int inFlightMaxCrafts;
+    private int proved;
+    private int deposited;
+    private ItemStack observedProduct = ItemStack.EMPTY;
     private int source;
     private int cell;
     private int confirmed;
@@ -64,10 +75,11 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
     public WorkstationInteractionResult poll() {
         if (terminal != null) return terminal;
         long now = tick.getAsLong();
-        if ((pendingSlot >= 0 || settled == null) && now >= deadline) {
+        boolean waiting = pendingSlot >= 0 || loading || inFlightMaxCrafts > 0;
+        if ((waiting || settled == null) && now >= deadline) {
             return stop(State.FAILED, "工作台服务端同步超时");
         }
-        if (pendingSlot >= 0 || sync.latest == null) {
+        if (waiting || sync.latest == null) {
             return receipt(State.PENDING, "等待工作台回包");
         }
         var current = sync.latest;
@@ -94,11 +106,20 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
                 return;
             }
             cell = 0;
-            step = Step.SOURCE;
+            step = Step.START;
             if (confirmed == request.requestedCrafts()) {
                 stop(State.SUCCEEDED, "合成完成，成品与返还物已入包");
                 return;
             }
+        }
+        if (step == Step.START) {
+            batchLeft = batchSize(current, locked);
+            if (terminal != null) return;
+            step = batchLeft > 0 ? Step.LOAD : Step.SOURCE;
+        }
+        if (step == Step.LOAD) {
+            load(current, locked);
+            return;
         }
         if (step == Step.SOURCE) {
             while (cell < grid.size() && !request.inputs().containsKey(cell)) cell++;
@@ -126,9 +147,14 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
             case TAKE_RESULT -> {
                 int slot = menu.getResultSlot().index;
                 var result = current.slots().get(slot);
-                if (!matches(result, request.resultKey())) stop(State.FAILED, "工作台结果与请求不符");
+                if (!matches(result, request.resultKey()) || batchLeft > 0 && request.resultPerCraft() > 0
+                        && result.getCount() != request.resultPerCraft()) stop(State.FAILED, "工作台结果与请求不符");
+                else if (batchLeft > 0) takeBatch(current, result, locked);
                 else if (room(current, result, locked) < result.getCount()) stop(State.FAILED, "主背包放不下成品");
-                else send(slot, 0);
+                else {
+                    observedProduct = result;
+                    send(slot, 0);
+                }
             }
             case STORE_RESULT, STORE_REMAINDER -> {
                 Slot empty = null;
@@ -148,8 +174,258 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
     }
 
     private boolean available(Slot slot, Set<Integer> locked, int lower) {
-        int index = slot.getContainerSlot();
-        return slot.container == inventory && index >= lower && index < 36 && !locked.contains(index);
+        return WorkstationCargo.available(slot, inventory, locked, lower);
+    }
+
+    // Zero selects the one-at-a-time path when any ingredient's remainder is present or unknown.
+    private int batchSize(Snapshot current, Set<Integer> locked) {
+        Map<String, Integer> demand = new LinkedHashMap<>();
+        request.inputs().values().forEach(key -> demand.merge(key, 1, Integer::sum));
+        Map<String, Integer> stock = new LinkedHashMap<>();
+        int crafts = request.requestedCrafts() - confirmed;
+        for (Slot slot : menu.slots) {
+            if (!available(slot, locked, 0)) continue;
+            var stack = current.slots().get(slot.index);
+            if (stack.isEmpty()) continue;
+            String key = MinecraftItemIdentity.key(stack);
+            if (!demand.containsKey(key)) continue;
+            if (stack.getItem().getCraftingRemainder() != null) return 0;
+            stock.merge(key, stack.getCount(), Integer::sum);
+            crafts = Math.min(crafts, stack.getMaxStackSize());
+        }
+        for (var entry : demand.entrySet()) {
+            if (!stock.containsKey(entry.getKey())) return 0;
+            crafts = Math.min(crafts, stock.get(entry.getKey()) / entry.getValue());
+        }
+        if (crafts == 0) {
+            stop(State.FAILED, "未锁定的原料不足一份配方");
+            return 0;
+        }
+        int room = productCraftCapacity(current, locked);
+        if (room == 0) stop(State.FAILED, "未锁定的主背包空间不足");
+        return Math.min(crafts, room);
+    }
+
+    private int productCraftCapacity(Snapshot current, Set<Integer> locked) {
+        var product = observedProduct;
+        if (product.isEmpty()) {
+            product = current.slots().stream().filter(s -> matches(s, request.resultKey()))
+                    .findFirst().orElse(ItemStack.EMPTY);
+        }
+        if (product.isEmpty()) {
+            var id = Identifier.tryParse(request.resultKey());
+            if (id != null) product = BuiltInRegistries.ITEM.getOptional(id)
+                    .map(item -> item.getDefaultInstance()).orElse(ItemStack.EMPTY);
+        }
+        if (!matches(product, request.resultKey())) {
+            // A component-specific product with no sample can always fit one craft per empty cargo slot.
+            return (int) menu.slots.stream().filter(s -> available(s, locked, 9)
+                    && current.slots().get(s.index).isEmpty()).count();
+        }
+        int capacity = new WorkstationCargo(menu, inventory, locked, current, product).capacity();
+        int yield = observedProduct.isEmpty() ? request.resultPerCraft() : observedProduct.getCount();
+        if (yield > 0) return capacity / yield;
+        // Reserve room for a full result stack until the server shows the actual yield.
+        return Math.min(64, capacity / product.getMaxStackSize());
+    }
+
+    private void load(Snapshot current, Set<Integer> locked) {
+        var expected = new ArrayList<>(current.slots());
+        var clicks = new ArrayList<Pickup>();
+        boolean complete = true;
+        cells:
+        for (int i = 0; i < grid.size(); i++) {
+            String key = request.inputs().get(i);
+            if (key == null) continue;
+            int target = grid.get(i).index;
+            int loaded = expected.get(target).getCount();
+            for (Slot slot : menu.slots) {
+                if (loaded == batchLeft) break;
+                if (!available(slot, locked, 0)) continue;
+                var stack = expected.get(slot.index);
+                if (!matches(stack, key)) continue;
+                int move = Math.min(stack.getCount(), batchLeft - loaded);
+                var plan = ContainerClickPlan.exact(stack.getCount(), move);
+                if (clicks.size() + plan.size() > MAX_BATCH_CLICKS) {
+                    complete = false;
+                    break cells;
+                }
+                for (var part : plan) clicks.add(new Pickup(part.source() ? slot.index : target, part.button()));
+                loaded += move;
+                expected.set(slot.index, stack.copyWithCount(stack.getCount() - move));
+                expected.set(target, stack.copyWithCount(loaded));
+            }
+            if (loaded != batchLeft) {
+                stop(State.FAILED, "未锁定背包格中缺少原料 " + key);
+                return;
+            }
+        }
+        if (clicks.isEmpty()) {
+            stop(State.FAILED, "工作台摆料点击计划为空");
+            return;
+        }
+        Step next = complete ? Step.TAKE_RESULT : Step.LOAD;
+        loading = true;
+        deadline = tick.getAsLong() + TIMEOUT_TICKS;
+        nextClick = tick.getAsLong() + CLICK_INTERVAL;
+        sync.awaitFullBatch(clicks.size(), (after, last) -> {
+            if (terminal != null) return;
+            if (tick.getAsLong() >= deadline) {
+                stop(State.FAILED, "工作台摆料回包超时");
+            } else if (last) {
+                // The preview can change after each placement. Check it just before taking the result.
+                int result = menu.getResultSlot().index;
+                expected.set(result, after.slots().get(result));
+                if (!after.cursor().isEmpty() || !ItemStack.listMatches(expected, after.slots())) {
+                    stop(State.FAILED, "工作台批量摆料与回包不符");
+                    return;
+                }
+                settled = after;
+                loading = false;
+                step = next;
+            }
+        });
+        for (var action : clicks) {
+            if (terminal != null) break;
+            click.send(action.slot(), action.button(), ContainerInput.PICKUP);
+        }
+    }
+
+    private void takeBatch(Snapshot before, ItemStack product, Set<Integer> locked) {
+        // A successful load (or previous take) verified exactly batchLeft items in every recipe cell.
+        int gridCrafts = batchLeft;
+        int yield = product.getCount();
+        var cargo = new WorkstationCargo(menu, inventory, locked, before, product);
+        int possible = Math.min(gridCrafts, Math.min(request.requestedCrafts() - confirmed, cargo.capacity() / yield));
+        if (possible == 0) {
+            stop(State.FAILED, "未锁定的主背包空间不足");
+            return;
+        }
+        var expected = new ArrayList<>(before.slots());
+        boolean quick = possible == gridCrafts && simulateQuickMove(expected, product, gridCrafts, locked);
+        var clicks = new ArrayList<Integer>();
+        int resultSlot = menu.getResultSlot().index;
+        int crafts = gridCrafts;
+        if (quick) {
+            clicks.add(resultSlot);
+        } else {
+            // The simulation may have found an unsafe destination partway through the grid.
+            java.util.Collections.copy(expected, before.slots());
+            crafts = Math.min(possible, product.getMaxStackSize() / yield);
+            var placements = cargo.placements(crafts * yield);
+            while (crafts + placements.size() > MAX_BATCH_CLICKS) placements = cargo.placements(--crafts * yield);
+            for (int i = 0; i < crafts; i++) clicks.add(resultSlot);
+            for (var placement : placements) clicks.add(placement.slot());
+        }
+        int left = gridCrafts - crafts;
+        var replies = clicks.iterator();
+        observedProduct = product;
+        deadline = tick.getAsLong() + TIMEOUT_TICKS;
+        nextClick = tick.getAsLong() + CLICK_INTERVAL;
+        sync.awaitFullBatch(clicks.size(), (after, last) -> {
+            if (terminal != null) return;
+            if (!recordOutput(before, after, product, cargo)) {
+                stop(State.FAILED, "工作台实耗与成品回包不符");
+            } else if (tick.getAsLong() >= deadline) {
+                stop(State.FAILED, "工作台取货回包超时");
+            } else if (!matchesOutputClick(expected, after, replies.next(), quick, product)) {
+                stop(State.FAILED, "工作台批量取货与回包不符");
+            } else {
+                settled = after;
+                if (!last) return;
+                inFlightMaxCrafts = proved = deposited = 0;
+                batchLeft = left;
+                step = left == 0 ? Step.START : Step.TAKE_RESULT;
+                if (confirmed == request.requestedCrafts()) stop(State.SUCCEEDED, "合成完成，成品已入包");
+            }
+        });
+        for (int slot : clicks) {
+            if (terminal != null) break;
+            if (slot == resultSlot) inFlightMaxCrafts += quick ? gridCrafts : 1;
+            click.send(slot, 0, quick ? ContainerInput.QUICK_MOVE : ContainerInput.PICKUP);
+        }
+    }
+
+    private boolean matchesOutputClick(List<ItemStack> expected, Snapshot after, int slot, boolean quick, ItemStack product) {
+        int carried = settled.cursor().getCount();
+        if (slot == menu.getResultSlot().index) {
+            int takes = quick ? batchLeft : 1;
+            for (int cell : request.inputs().keySet()) {
+                int index = grid.get(cell).index;
+                var ingredient = expected.get(index);
+                expected.set(index, ingredient.copyWithCount(ingredient.getCount() - takes));
+            }
+            if (proved == batchLeft) expected.set(slot, ItemStack.EMPTY);
+            if (!quick) carried += product.getCount();
+        } else {
+            int amount = Math.min(carried, capacity(settled, menu.getSlot(slot), product));
+            expected.set(slot, product.copyWithCount(expected.get(slot).getCount() + amount));
+            carried -= amount;
+        }
+        return ItemStack.matches(product.copyWithCount(carried), after.cursor())
+                && ItemStack.listMatches(expected, after.slots());
+    }
+
+    // CraftingMenu moves each result through [10, 46) backwards, merges first, then uses one empty slot.
+    private boolean simulateQuickMove(List<ItemStack> slots, ItemStack product, int crafts, Set<Integer> locked) {
+        for (int i = 10; i < 46; i++) {
+            var slot = menu.getSlot(i);
+            int index = slot.getContainerSlot();
+            var stack = slots.get(i);
+            if (index < 9 && stack.isEmpty() || locked.contains(index)
+                    && ItemStack.isSameItemSameComponents(stack, product)
+                    && stack.getCount() < slot.getMaxStackSize(product)) return false;
+        }
+        for (int craft = 0; craft < crafts; craft++) {
+            int left = product.getCount();
+            for (int pass = 0; pass < 2 && left > 0; pass++) {
+                for (int i = 45; i >= 10 && left > 0; i--) {
+                    var slot = menu.getSlot(i);
+                    var stack = slots.get(i);
+                    if (pass == 0) {
+                        if (!product.isStackable() || !ItemStack.isSameItemSameComponents(stack, product)) continue;
+                    } else if (!stack.isEmpty() || !slot.mayPlace(product)) continue;
+                    int moved = Math.min(left, slot.getMaxStackSize(product) - stack.getCount());
+                    if (moved <= 0) continue;
+                    if (!available(slot, locked, 9)) return false;
+                    slots.set(i, product.copyWithCount(stack.getCount() + moved));
+                    left -= moved;
+                    if (pass == 1) break;
+                }
+            }
+            if (left != 0) return false;
+        }
+        return true;
+    }
+
+    private boolean recordOutput(Snapshot before, Snapshot after, ItemStack product, WorkstationCargo cargo) {
+        int used = -1;
+        for (Slot slot : grid) {
+            var stack = before.slots().get(slot.index);
+            var actual = after.slots().get(slot.index);
+            if (stack.isEmpty()) {
+                if (!actual.isEmpty()) return false;
+                continue;
+            }
+            int delta = stack.getCount() - actual.getCount();
+            if (used >= 0 && used != delta || delta < proved || delta > inFlightMaxCrafts
+                    || !actual.isEmpty() && !ItemStack.isSameItemSameComponents(stack, actual)) return false;
+            used = delta;
+        }
+        var cursor = after.cursor();
+        if (!cursor.isEmpty() && !ItemStack.isSameItemSameComponents(cursor, product)) return false;
+        int gained = cargo.count(after) - cargo.count(before);
+        if (gained < deposited || gained + cursor.getCount() != used * product.getCount()) return false;
+        if (used > proved) {
+            for (String key : request.inputs().values()) consumed.merge(key, used - proved, Math::addExact);
+            confirmed += used - proved;
+            proved = used;
+        }
+        if (gained > deposited) {
+            products.merge(request.resultKey(), gained - deposited, Math::addExact);
+            deposited = gained;
+        }
+        return true;
     }
 
     private int room(Snapshot current, ItemStack item, Set<Integer> locked) {
@@ -169,7 +445,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         deadline = now + TIMEOUT_TICKS;
         nextClick = now + CLICK_INTERVAL;
         sync.nextFull = this::answered;
-        click.pickup(slot, button);
+        click.send(slot, button, ContainerInput.PICKUP);
     }
 
     private void answered(Snapshot after) {
@@ -214,7 +490,8 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
                 // A matching cursor alone does not prove that the server used the inputs.
                 boolean gridChanged = grid.stream().anyMatch(slot -> !ItemStack.matches(
                         before.slots().get(slot.index), after.slots().get(slot.index)));
-                verified = gridChanged && ItemStack.matches(after.cursor(), from)
+                verified = gridChanged
+                        && ItemStack.matches(after.cursor(), from)
                         && (firstOccupied(after) != null || after.slots().get(pendingSlot).isEmpty());
                 if (verified) {
                     for (var input : grid) {
@@ -284,7 +561,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
             }
             addResidue(residues, Residue.CURSOR, sync.latest.cursor());
         }
-        int uncertain = pendingSlot >= 0 && step == Step.TAKE_RESULT ? 1 : 0;
+        int uncertain = inFlightMaxCrafts - proved + (pendingSlot >= 0 && step == Step.TAKE_RESULT ? 1 : 0);
         int requested = request.requestedCrafts();
         return new WorkstationInteractionResult(state, reason, requested, confirmed,
                 requested - confirmed - uncertain, uncertain, consumed, products, byproducts, residues);

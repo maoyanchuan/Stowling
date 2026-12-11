@@ -9,6 +9,7 @@ import dev.stowling.automation.WorkstationInteractionResult.State;
 import dev.stowling.automation.WorkstationType;
 import dev.stowling.domain.BlockPosition;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +18,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EntityEquipment;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -35,30 +37,55 @@ class WorkbenchInteractionTest {
     }
 
     private final Inventory bag = new Inventory(null, new EntityEquipment());
-    private final CraftingMenu menu = new CraftingMenu(1, bag) {{
-        for (int i = 36; i <= 40; i++) addSlot(new Slot(bag, i, 0, 0));
-    }};
+    private static class TestMenu extends CraftingMenu {
+        TestMenu(Inventory bag) {
+            super(1, bag);
+            for (int i = 36; i <= 40; i++) addSlot(new Slot(bag, i, 0, 0));
+        }
+
+        void shiftResult(ItemStack stack) {
+            assertTrue(moveItemStackTo(stack, 10, 46, true));
+            assertTrue(stack.isEmpty());
+        }
+    }
+
+    private final TestMenu menu = new TestMenu(bag);
     private final Set<Integer> locks = new HashSet<>();
     private final List<Integer> clicks = new ArrayList<>();
+    private final List<Integer> buttons = new ArrayList<>();
+    private final List<ContainerInput> actions = new ArrayList<>();
     private final List<Long> clickTicks = new ArrayList<>();
     private final ItemStack honey = new ItemStack(Items.HONEY_BOTTLE, 2);
     private int slot;
-    private int button;
     private long tick;
     private WorkbenchInteraction work;
+    private int answeredClicks;
+    private Map<Integer, String> recipe;
+    private ItemStack output;
 
     private String key() {
         return MinecraftItemIdentity.key(honey);
     }
 
     private void start(int count) {
-        publish();
+        start(count, Map.of(INPUT, key()), new ItemStack(Items.SUGAR, 3));
+    }
+
+    private void start(int count, Map<Integer, String> inputs, ItemStack product) {
         var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
-                WorkstationType.CRAFTING_TABLE, Map.of(INPUT, key()), SUGAR, count);
-        work = new WorkbenchInteraction(request, menu, bag, () -> locks, () -> tick, (s, b) -> {
+                WorkstationType.CRAFTING_TABLE, inputs, MinecraftItemIdentity.key(product), count);
+        start(request, product);
+    }
+
+    private void start(WorkstationInteractionRequest request, ItemStack product) {
+        recipe = request.inputs();
+        output = product;
+        publish();
+        work = new WorkbenchInteraction(request, menu, bag, () -> locks, () -> tick, (s, b, action) -> {
             slot = s;
-            button = b;
             clicks.add(s);
+            buttons.add(b);
+            actions.add(action);
             clickTicks.add(tick);
         });
     }
@@ -71,26 +98,52 @@ class WorkbenchInteractionTest {
         WorkstationSyncObserver.contents(menu, menu.slots.stream().map(Slot::getItem).toList(), menu.getCarried());
     }
 
-    // Server-side effects for the vanilla honey bottle -> 3 sugar + glass bottle recipe.
-    // The click transport above records intent only. Tests choose when/if to deliver it.
+    // Apply one recorded click and deliver its snapshot. Several clicks may already be in flight.
     private void answer() {
-        Slot target = menu.getSlot(slot);
+        Slot target = menu.getSlot(clicks.get(answeredClicks));
+        var action = actions.get(answeredClicks);
+        int button = buttons.get(answeredClicks++);
         var carried = menu.getCarried();
         if (target == menu.getResultSlot()) {
-            assertTrue(carried.isEmpty());
             assertEquals(0, button);
-            assertEquals(1, input().getItem().getCount());
-            menu.setCarried(target.remove(3));
-            input().set(new ItemStack(Items.GLASS_BOTTLE));
+            do {
+                var result = target.remove(output.getCount());
+                assertTrue(ItemStack.matches(output, result));
+                if (action == ContainerInput.QUICK_MOVE) {
+                    assertTrue(carried.isEmpty());
+                    menu.shiftResult(result);
+                } else {
+                    assertTrue(carried.isEmpty() || ItemStack.isSameItemSameComponents(carried, result));
+                    assertTrue(carried.getCount() + result.getCount() <= result.getMaxStackSize());
+                    menu.setCarried(result.copyWithCount(carried.getCount() + result.getCount()));
+                }
+                for (int i : recipe.keySet()) {
+                    Slot cell = menu.getInputGridSlots().get(i);
+                    if (cell.getItem().is(Items.HONEY_BOTTLE)) {
+                        assertEquals(1, cell.getItem().getCount());
+                        cell.set(new ItemStack(Items.GLASS_BOTTLE));
+                    } else {
+                        assertEquals(1, cell.remove(1).getCount());
+                    }
+                }
+                refreshResult();
+            } while (action == ContainerInput.QUICK_MOVE && !target.getItem().isEmpty());
         } else if (carried.isEmpty()) {
-            assertEquals(0, button);
-            menu.setCarried(target.remove(target.getItem().getCount()));
+            int count = target.getItem().getCount();
+            menu.setCarried(target.remove(button == 0 ? count : (count + 1) / 2));
         } else {
             menu.setCarried(target.safeInsert(carried, button == 1 ? 1 : carried.getCount()));
         }
-        menu.getResultSlot().set(input().getItem().is(Items.HONEY_BOTTLE)
-                ? new ItemStack(Items.SUGAR, 3) : ItemStack.EMPTY);
+        refreshResult();
         publish();
+    }
+
+    private void refreshResult() {
+        boolean ready = recipe.entrySet().stream().allMatch(entry -> {
+            var ingredient = menu.getInputGridSlots().get(entry.getKey()).getItem();
+            return !ingredient.isEmpty() && MinecraftItemIdentity.key(ingredient).equals(entry.getValue());
+        });
+        menu.getResultSlot().set(ready ? output.copy() : ItemStack.EMPTY);
     }
 
     private WorkstationInteractionResult poll() {
@@ -115,6 +168,407 @@ class WorkbenchInteractionTest {
             nextClick();
             if (slot != menu.getResultSlot().index) answer();
         } while (slot != menu.getResultSlot().index);
+    }
+
+    private void answerWave() {
+        while (answeredClicks < clicks.size()) answer();
+    }
+
+    private WorkstationInteractionResult finish() {
+        for (int i = 0; i < 200; i++) {
+            tick += 4;
+            var result = poll();
+            if (result.state() != State.PENDING) return result;
+            answerWave();
+        }
+        throw new AssertionError("工作台未结束");
+    }
+
+    @Test
+    void singleCellLoadsOnceThenDepositsTheCombinedResult() {
+        bag.setItem(0, new ItemStack(Items.SUGAR_CANE, 12));
+        start(12, Map.of(INPUT, "minecraft:sugar_cane"), new ItemStack(Items.SUGAR));
+        poll();
+        assertEquals(2, clicks.size());
+        answer();
+        tick += 4;
+        poll();
+        assertEquals(2, clicks.size());
+        answer();
+        assertEquals(12, input().getItem().getCount());
+        var r = finish();
+        assertEquals(State.SUCCEEDED, r.state(), r.reason());
+        assertEquals(12, r.confirmedCrafts());
+        assertEquals(Map.of("minecraft:sugar_cane", 12), r.consumed());
+        assertEquals(Map.of(SUGAR, 12), r.products());
+        assertEquals(2 + 12 + 1, clicks.size());
+        assertTrue(r.byproducts().isEmpty());
+        assertTrue(r.residues().isEmpty());
+    }
+
+    private static final String PLANKS = "minecraft:oak_planks";
+    private static final Map<Integer, String> TABLE = Map.of(0, PLANKS, 1, PLANKS, 3, PLANKS, 4, PLANKS);
+    private static final String LOG = "minecraft:oak_log";
+
+    private void startLogs(int count) {
+        bag.setItem(9, new ItemStack(Items.OAK_LOG, count));
+        var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
+                WorkstationType.CRAFTING_TABLE, Map.of(INPUT, LOG), PLANKS, 4, count);
+        start(request, new ItemStack(Items.OAK_PLANKS, 4));
+        poll();
+        assertEquals(2, clicks.size());
+        answerWave();
+        tick += 4;
+        poll();
+    }
+
+    private void fillHotbar() {
+        for (int i = 0; i < 9; i++) bag.setItem(i, new ItemStack(Items.DIRT, 64));
+    }
+
+    @Test
+    void sixteenLogsUseOneLoadAndOneCursorWaveWithoutTouchingTheHotbar() {
+        startLogs(16);
+        assertEquals(16, clicks.subList(2, 18).stream().filter(s -> s == menu.getResultSlot().index).count());
+        assertEquals(19, clicks.size());
+        var r = finish();
+        assertEquals(State.SUCCEEDED, r.state(), r.reason());
+        assertEquals(2, clickTicks.stream().distinct().count());
+        assertTrue(actions.stream().allMatch(action -> action == ContainerInput.PICKUP));
+        assertEquals(16, r.confirmedCrafts());
+        assertEquals(Map.of(LOG, 16), r.consumed());
+        assertEquals(Map.of(PLANKS, 64), r.products());
+        assertEquals(64, bag.getItem(9).getCount());
+        for (int i = 0; i < 9; i++) assertTrue(bag.getItem(i).isEmpty());
+    }
+
+    @Test
+    void oneQuickMoveMergesInReverseThenFillsEmptyCargoAcrossStacks() {
+        fillHotbar();
+        bag.setItem(33, new ItemStack(Items.OAK_PLANKS, 62));
+        bag.setItem(34, new ItemStack(Items.OAK_PLANKS, 63));
+        startLogs(32);
+        assertEquals(List.of(ContainerInput.PICKUP, ContainerInput.PICKUP, ContainerInput.QUICK_MOVE), actions);
+        var r = finish();
+        assertEquals(State.SUCCEEDED, r.state(), r.reason());
+        assertEquals(3, clicks.size());
+        assertEquals(32, r.confirmedCrafts());
+        assertEquals(Map.of(LOG, 32), r.consumed());
+        assertEquals(Map.of(PLANKS, 128), r.products());
+        assertEquals(64, bag.getItem(34).getCount());
+        assertEquals(64, bag.getItem(33).getCount());
+        assertEquals(64, bag.getItem(35).getCount());
+        assertEquals(61, bag.getItem(32).getCount());
+        for (int i = 0; i < 9; i++) assertTrue(ItemStack.matches(new ItemStack(Items.DIRT, 64), bag.getItem(i)));
+    }
+
+    private void checkLockedPartial(int locked) {
+        fillHotbar();
+        locks.add(locked);
+        bag.setItem(locked, new ItemStack(Items.OAK_PLANKS, 63));
+        startLogs(16);
+        var r = finish();
+        assertEquals(State.SUCCEEDED, r.state(), r.reason());
+        assertTrue(actions.stream().allMatch(action -> action == ContainerInput.PICKUP));
+        assertEquals(63, bag.getItem(locked).getCount());
+        assertEquals(64, bag.getItem(9).getCount());
+        assertEquals(Map.of(PLANKS, 64), r.products());
+    }
+
+    @Test
+    void lockedHotbarPartialForcesCursorWave() {
+        checkLockedPartial(8);
+    }
+
+    @Test
+    void lockedMainPartialForcesCursorWave() {
+        checkLockedPartial(35);
+    }
+
+    @Test
+    void lockedEmptySlotRulesOutQuickMoveUntilTheRemainingGridFits() {
+        fillHotbar();
+        locks.add(34);
+        startLogs(32);
+        assertFalse(actions.contains(ContainerInput.QUICK_MOVE));
+        assertEquals(2 + 17, clicks.size());
+        var r = finish();
+        assertEquals(State.SUCCEEDED, r.state(), r.reason());
+        assertTrue(bag.getItem(34).isEmpty());
+        assertEquals(ContainerInput.QUICK_MOVE, actions.getLast());
+        assertEquals(3, clickTicks.stream().distinct().count());
+        assertEquals(2 + 17 + 1, clicks.size());
+        assertEquals(Map.of(LOG, 32), r.consumed());
+        assertEquals(Map.of(PLANKS, 128), r.products());
+    }
+
+    @Test
+    void thirtyTwoLogsSplitIntoTwoFullCursorStacks() {
+        startLogs(32);
+        assertEquals(2 + 17, clicks.size());
+        answerWave();
+        assertEquals(16, input().getItem().getCount());
+        assertEquals(64, bag.getItem(9).getCount());
+        assertTrue(menu.getCarried().isEmpty());
+        var r = finish();
+        assertEquals(State.SUCCEEDED, r.state(), r.reason());
+        assertEquals(2 + 2 * 17, clicks.size());
+        assertEquals(3, clickTicks.stream().distinct().count());
+        assertFalse(actions.contains(ContainerInput.QUICK_MOVE));
+        assertEquals(Map.of(LOG, 32), r.consumed());
+        assertEquals(Map.of(PLANKS, 128), r.products());
+    }
+
+    @Test
+    void unchangedFirstTakeReplyStopsTheWaveImmediately() {
+        startLogs(16);
+        publish();
+        var r = poll();
+        assertEquals(State.FAILED, r.state());
+        assertEquals(16, r.unconfirmedCrafts());
+        assertTrue(r.consumed().isEmpty());
+        assertTrue(r.products().isEmpty());
+        assertEquals(List.of(new Residue(INPUT, LOG, 16)), r.residues());
+    }
+
+    @Test
+    void singleYieldSplitsAtTheClickBudgetIncludingBothPlacements() {
+        bag.setItem(9, new ItemStack(Items.SUGAR_CANE, 64));
+        bag.setItem(10, new ItemStack(Items.SUGAR, 63));
+        var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
+                WorkstationType.CRAFTING_TABLE, Map.of(INPUT, "minecraft:sugar_cane"), SUGAR, 1, 64);
+        start(request, new ItemStack(Items.SUGAR));
+        poll();
+        answerWave();
+        tick += 4;
+        poll();
+        assertEquals(2 + 64, clicks.size());
+        answerWave();
+        assertEquals(2, input().getItem().getCount());
+        var r = finish();
+        assertEquals(State.SUCCEEDED, r.state(), r.reason());
+        assertEquals(Map.of(SUGAR, 64), r.products());
+        assertEquals(3, clickTicks.stream().distinct().count());
+    }
+
+    @Test
+    void closingDuringDepositSeparatesPackedPlanksCursorAndUnusedLogs() {
+        bag.setItem(10, new ItemStack(Items.OAK_PLANKS, 61));
+        startLogs(32);
+        for (int i = 0; i < 17; i++) answer(); // Sixteen takes, then three planks into the partial stack.
+        var r = work.stop(State.FAILED, "工作台已关闭");
+        assertConserved(r);
+        assertEquals(16, r.confirmedCrafts());
+        assertEquals(16, r.remainingCrafts());
+        assertEquals(0, r.unconfirmedCrafts());
+        assertEquals(Map.of(LOG, 16), r.consumed());
+        assertEquals(Map.of(PLANKS, 3), r.products());
+        assertEquals(List.of(new Residue(INPUT, LOG, 16), new Residue(Residue.CURSOR, PLANKS, 61)), r.residues());
+        int sent = clicks.size();
+        answerWave();
+        tick += 4;
+        assertSame(r, poll());
+        assertEquals(sent, clicks.size());
+    }
+
+    @Test
+    void unansweredQuickMoveLeavesTheEntireGridInFlight() {
+        fillHotbar();
+        startLogs(16);
+        assertEquals(ContainerInput.QUICK_MOVE, actions.getLast());
+        var r = work.cancel();
+        assertConserved(r);
+        assertEquals(0, r.confirmedCrafts());
+        assertEquals(16, r.unconfirmedCrafts());
+        assertEquals(0, r.remainingCrafts());
+        assertTrue(r.products().isEmpty());
+        assertTrue(r.consumed().isEmpty());
+        assertEquals(List.of(new Residue(INPUT, LOG, 16)), r.residues());
+        answerWave();
+        assertSame(r, poll());
+    }
+
+    @Test
+    void unequalCellConsumptionCannotConfirmAnotherCraft() {
+        bag.setItem(9, new ItemStack(Items.OAK_PLANKS, 16));
+        start(4, TABLE, new ItemStack(Items.CRAFTING_TABLE));
+        poll();
+        answerWave();
+        tick += 4;
+        poll();
+        answer();
+        input().remove(1);
+        menu.setCarried(output.copyWithCount(2));
+        publish();
+        var r = poll();
+        assertEquals(State.FAILED, r.state());
+        assertEquals(1, r.confirmedCrafts());
+        assertEquals(3, r.unconfirmedCrafts());
+        assertEquals(Map.of(PLANKS, 4), r.consumed());
+        assertTrue(r.products().isEmpty());
+    }
+
+    @Test
+    void nineCellsSplitLongLoadAtTransferBoundariesBeforeTakingAnyResult() {
+        var cells = new HashMap<Integer, String>();
+        for (int i = 0; i < 9; i++) cells.put(i, "minecraft:iron_ingot");
+        for (int i = 0; i < 32; i++) bag.setItem(i, new ItemStack(Items.IRON_INGOT, 2));
+        var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
+                WorkstationType.CRAFTING_TABLE, cells, "minecraft:iron_block", 1, 7);
+        start(request, new ItemStack(Items.IRON_BLOCK));
+        poll();
+        int first = clicks.size();
+        assertTrue(first > 0 && first <= 64);
+        answerWave();
+        assertTrue(menu.getCarried().isEmpty());
+        tick += 4;
+        poll();
+        int second = clicks.size() - first;
+        assertTrue(second > 0 && second <= 64);
+        assertFalse(clicks.contains(menu.getResultSlot().index));
+        answerWave();
+        for (var cell : menu.getInputGridSlots()) assertEquals(7, cell.getItem().getCount());
+        var r = finish();
+        assertEquals(State.SUCCEEDED, r.state(), r.reason());
+        assertEquals(7, r.confirmedCrafts());
+        assertEquals(Map.of("minecraft:iron_ingot", 63), r.consumed());
+        assertEquals(Map.of("minecraft:iron_block", 7), r.products());
+    }
+
+    @Test
+    void knownFourPlankYieldLimitsTheLoadToUnlockedCargoRoom() {
+        locks.add(10);
+        for (int i = 11; i < 36; i++) bag.setItem(i, new ItemStack(Items.DIRT, 64));
+        bag.setItem(9, new ItemStack(Items.OAK_PLANKS, 55));
+        bag.setItem(0, new ItemStack(Items.OAK_LOG, 8));
+        var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
+                WorkstationType.CRAFTING_TABLE, Map.of(INPUT, "minecraft:oak_log"), PLANKS, 4, 8);
+        start(request, new ItemStack(Items.OAK_PLANKS, 4));
+        poll();
+        answerWave();
+        assertEquals(2, input().getItem().getCount());
+        var r = finish();
+        assertEquals(State.FAILED, r.state());
+        assertEquals(2, r.confirmedCrafts());
+        assertEquals(6, r.remainingCrafts());
+        assertEquals(Map.of(PLANKS, 8), r.products());
+        assertTrue(r.residues().isEmpty());
+    }
+
+    @Test
+    void unexpectedResultSizeStopsBeforePickupWithTheWholeBatchInTheGrid() {
+        bag.setItem(0, new ItemStack(Items.OAK_LOG, 3));
+        var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
+                WorkstationType.CRAFTING_TABLE, Map.of(INPUT, "minecraft:oak_log"), PLANKS, 4, 3);
+        start(request, new ItemStack(Items.OAK_PLANKS, 2));
+        var r = finish();
+        assertEquals(State.FAILED, r.state());
+        assertEquals(3, r.remainingCrafts());
+        assertTrue(r.consumed().isEmpty());
+        assertFalse(clicks.contains(menu.getResultSlot().index));
+        assertEquals(List.of(new Residue(INPUT, "minecraft:oak_log", 3)), r.residues());
+    }
+
+    @Test
+    void anotherBatchUsesTheObservedFourPlankYieldAfterFirstGridEmpties() {
+        bag.setItem(0, new ItemStack(Items.OAK_LOG, 64));
+        bag.setItem(1, new ItemStack(Items.OAK_LOG, 3));
+        start(67, Map.of(INPUT, "minecraft:oak_log"), new ItemStack(Items.OAK_PLANKS, 4));
+        var r = finish();
+        assertEquals(State.SUCCEEDED, r.state(), r.reason());
+        assertEquals(67, r.confirmedCrafts());
+        assertEquals(Map.of("minecraft:oak_log", 67), r.consumed());
+        assertEquals(Map.of(PLANKS, 268), r.products());
+        assertTrue(r.residues().isEmpty());
+    }
+
+    @Test
+    void aBottleInAMixedRecipeKeepsEveryCellOnTheSingleCraftPath() {
+        bag.setItem(0, honey.copy());
+        bag.setItem(1, new ItemStack(Items.SUGAR_CANE, 2));
+        start(2, Map.of(0, "minecraft:sugar_cane", INPUT, key()), new ItemStack(Items.SUGAR, 3));
+        untilResultClick();
+        assertEquals(1, menu.getInputGridSlots().getFirst().getItem().getCount());
+        assertEquals(1, input().getItem().getCount());
+        answer();
+        var r = finish();
+        assertEquals(State.SUCCEEDED, r.state(), r.reason());
+        assertEquals(Map.of(key(), 2, "minecraft:sugar_cane", 2), r.consumed());
+        assertEquals(Map.of(BOTTLE, 2), r.byproducts());
+        assertEquals(Map.of(SUGAR, 6), r.products());
+        assertTrue(r.residues().isEmpty());
+    }
+
+    @Test
+    void fourCellsShareUnlockedStacksAndConfirmTheWholeLayoutInOneWave() {
+        locks.add(9);
+        for (int i : List.of(9, 36, 40)) bag.setItem(i, new ItemStack(Items.OAK_PLANKS, 64));
+        bag.setItem(10, new ItemStack(Items.OAK_PLANKS, 3));
+        bag.setItem(11, new ItemStack(Items.OAK_PLANKS, 18));
+        start(6, TABLE, new ItemStack(Items.CRAFTING_TABLE));
+        poll();
+        int loadClicks = clicks.size();
+        assertTrue(loadClicks >= 8 && loadClicks <= 64);
+        answerWave();
+        for (int i : TABLE.keySet()) assertEquals(5, menu.getInputGridSlots().get(i).getItem().getCount());
+        var r = finish();
+        assertEquals(State.FAILED, r.state()); // Only 21 of the requested 24 planks were available.
+        assertEquals(5, r.confirmedCrafts());
+        assertEquals(1, r.remainingCrafts());
+        assertEquals(Map.of(PLANKS, 20), r.consumed());
+        assertEquals(Map.of("minecraft:crafting_table", 5), r.products());
+        assertTrue(r.residues().isEmpty());
+        assertTrue(r.byproducts().isEmpty());
+        assertEquals(loadClicks + 5 + 1, clicks.size());
+        assertTrue(clicks.stream().map(menu::getSlot).filter(s -> s.container == bag)
+                .noneMatch(s -> s.getContainerSlot() >= 36 || locks.contains(s.getContainerSlot())));
+    }
+
+    @Test
+    void cancelAfterFirstBatchedPickupReportsTheThreeUnusedSetsAndCarriedResult() {
+        bag.setItem(0, new ItemStack(Items.OAK_PLANKS, 16));
+        start(4, TABLE, new ItemStack(Items.CRAFTING_TABLE));
+        poll();
+        answerWave();
+        tick += 4;
+        poll();
+        answer();
+        var r = work.cancel();
+        assertConserved(r);
+        assertEquals(State.CANCELLED, r.state());
+        assertEquals(1, r.confirmedCrafts());
+        assertEquals(0, r.remainingCrafts());
+        assertEquals(3, r.unconfirmedCrafts());
+        assertEquals(Map.of(PLANKS, 4), r.consumed());
+        assertTrue(r.products().isEmpty());
+        assertEquals(List.of(new Residue(0, PLANKS, 3), new Residue(1, PLANKS, 3),
+                new Residue(3, PLANKS, 3), new Residue(4, PLANKS, 3),
+                new Residue(Residue.CURSOR, "minecraft:crafting_table", 1)), r.residues());
+        assertSame(r, poll());
+    }
+
+    @Test
+    void timeoutDuringPickupKeepsGridAndOnlyTheUnansweredTakesUnconfirmed() {
+        bag.setItem(0, new ItemStack(Items.SUGAR_CANE, 5));
+        start(5, Map.of(INPUT, "minecraft:sugar_cane"), new ItemStack(Items.SUGAR));
+        poll();
+        answerWave();
+        tick += 4;
+        poll();
+        answer();
+        int sent = clicks.size();
+        tick += WorkbenchInteraction.TIMEOUT_TICKS;
+        var r = poll();
+        assertEquals(State.FAILED, r.state());
+        assertEquals(1, r.confirmedCrafts());
+        assertEquals(4, r.unconfirmedCrafts());
+        assertEquals(0, r.remainingCrafts());
+        assertEquals(Map.of("minecraft:sugar_cane", 1), r.consumed());
+        assertTrue(r.products().isEmpty());
+        assertEquals(List.of(new Residue(INPUT, "minecraft:sugar_cane", 4), new Residue(Residue.CURSOR, SUGAR, 1)), r.residues());
+        answer();
+        assertSame(r, poll());
+        assertEquals(sent, clicks.size());
     }
 
     @Test

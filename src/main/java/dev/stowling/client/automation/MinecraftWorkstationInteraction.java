@@ -118,20 +118,20 @@ public final class MinecraftWorkstationInteraction implements WorkstationInterac
             if (menu == null && stonecutting && opened instanceof StonecutterMenu stone) {
                 menu = stone;
                 cutter = new StonecutterInteraction(request, stone, player.getInventory(), locks,
-                        SlotDisplayContext.fromLevel(level), () -> player.tickCount, this::pickup,
+                        SlotDisplayContext.fromLevel(level), () -> player.tickCount, this::click,
                         index -> player.connection.send(new ServerboundContainerButtonClickPacket(stone.containerId, index)));
             } else if (menu == null && !stonecutting && opened instanceof CraftingMenu table) {
                 menu = table;
                 work = new WorkbenchInteraction(request, table, player.getInventory(), locks,
-                        () -> player.tickCount, this::pickup);
+                        () -> player.tickCount, this::click);
             } else finish(State.FAILED, station + "界面已被替换");
         }
 
-        private void pickup(int slot, int button) {
+        private void click(int slot, int button, ContainerInput input) {
             // A stale state ID asks vanilla to send the complete authoritative menu after the
             // click. No local prediction: only the observed server response advances the batch.
             player.connection.send(new ServerboundContainerClickPacket(menu.containerId, -1,
-                    (short) slot, (byte) button, ContainerInput.PICKUP, new Int2ObjectOpenHashMap<>(),
+                    (short) slot, (byte) button, input, new Int2ObjectOpenHashMap<>(),
                     HashedStack.EMPTY));
         }
 

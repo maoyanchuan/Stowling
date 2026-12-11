@@ -3,6 +3,8 @@ package dev.stowling.client.automation;
 import dev.stowling.client.automation.WorkstationSyncObserver.Snapshot;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -40,6 +42,25 @@ final class WorkstationCargo {
     static boolean available(Slot slot, Inventory inventory, Set<Integer> locks, int first) {
         int index = slot.getContainerSlot();
         return slot.container == inventory && index >= first && index < 36 && !locks.contains(index);
+    }
+
+    // Manual loading drains matching sources in menu order. Only emptied main slots
+    // become new destinations, and only after the server acknowledges the load.
+    static int releasedSlots(AbstractContainerMenu menu, Inventory inventory, Set<Integer> locks,
+            Snapshot before, Map<String, Integer> needed) {
+        var left = new HashMap<>(needed);
+        int freed = 0;
+        for (Slot slot : menu.slots) {
+            if (!available(slot, inventory, locks, 0)) continue;
+            var stack = before.slots().get(slot.index);
+            if (stack.isEmpty()) continue;
+            String key = MinecraftItemIdentity.key(stack);
+            int need = left.getOrDefault(key, 0);
+            if (need <= 0) continue;
+            if (need >= stack.getCount() && slot.getContainerSlot() >= 9) freed++;
+            left.put(key, need - Math.min(need, stack.getCount()));
+        }
+        return freed;
     }
 
     int capacity() {

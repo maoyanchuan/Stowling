@@ -48,6 +48,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
     private WorkstationBurst.Sender sender;
     private WorkbenchBookFill book;
     private boolean fillingFromBook;
+    private boolean needsFreedSlot;
     private WorkstationBurst burst;
     private long nextRound;
     private int batchLeft;
@@ -156,7 +157,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
             if (tick.getAsLong() < nextRound) return;
             batchLeft = batchSize(current, locked);
             if (terminal != null) return;
-            if (batchLeft > 0 && book != null && book.start(current, locked, batchLeft)) {
+            if (batchLeft > 0 && !needsFreedSlot && book != null && book.start(current, locked, batchLeft)) {
                 fillingFromBook = true;
                 deadline = tick.getAsLong() + TIMEOUT_TICKS;
                 return;
@@ -248,12 +249,24 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
             stop(State.FAILED, "未锁定的原料不足一份配方");
             return 0;
         }
-        int room = productCraftCapacity(current, locked);
+        int room = productCraftCapacity(current, locked, 0);
+        needsFreedSlot = false;
+        if (crafts > room && !demand.containsKey(request.resultKey())) {
+            for (int count = crafts; count > room; count--) {
+                var needed = new LinkedHashMap<String, Integer>();
+                for (var entry : demand.entrySet()) needed.put(entry.getKey(), count * entry.getValue());
+                int freed = WorkstationCargo.releasedSlots(menu, inventory, locked, current, needed);
+                if (freed > 0 && count <= productCraftCapacity(current, locked, freed)) {
+                    needsFreedSlot = true;
+                    return count;
+                }
+            }
+        }
         if (room == 0) stop(State.FAILED, "未锁定的主背包空间不足");
         return Math.min(crafts, room);
     }
 
-    private int productCraftCapacity(Snapshot current, Set<Integer> locked) {
+    private int productCraftCapacity(Snapshot current, Set<Integer> locked, int freed) {
         var product = observedProduct;
         if (product.isEmpty()) {
             product = current.slots().stream().filter(s -> matches(s, request.resultKey()))
@@ -266,10 +279,11 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         }
         if (!matches(product, request.resultKey())) {
             // A component-specific product with no sample can always fit one craft per empty cargo slot.
-            return (int) menu.slots.stream().filter(s -> available(s, locked, 9)
+            return freed + (int) menu.slots.stream().filter(s -> available(s, locked, 9)
                     && current.slots().get(s.index).isEmpty()).count();
         }
-        int capacity = new WorkstationCargo(menu, inventory, locked, current, product).capacity();
+        int capacity = new WorkstationCargo(menu, inventory, locked, current, product).capacity()
+                + freed * product.getMaxStackSize();
         int yield = observedProduct.isEmpty() ? request.resultPerCraft() : observedProduct.getCount();
         if (yield > 0) return capacity / yield;
         // Reserve room for a full result stack until the server shows the actual yield.

@@ -142,8 +142,14 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         for (Slot source : sources) {
             if (ItemStack.isSameItemSameComponents(material, item(source.index))) available += item(source.index).getCount();
         }
-        int goal = Math.min(Math.min(remaining(), menu.getSlot(INPUT_SLOT).getMaxStackSize(material)),
-                Math.min(available, capacity / request.resultPerCraft()));
+        int goal = Math.min(Math.min(remaining(), menu.getSlot(INPUT_SLOT).getMaxStackSize(material)), available);
+        while (goal > capacity / request.resultPerCraft() && goal >= input.getCount()) {
+            int freed = WorkstationCargo.releasedSlots(menu, inventory, locked, settled,
+                    Map.of(request.inputs().get(0), goal - input.getCount()));
+            if (!request.inputs().get(0).equals(request.resultKey())
+                    && goal * request.resultPerCraft() <= capacity + freed * product.getMaxStackSize()) break;
+            goal--;
+        }
         if (goal == 0 || goal < input.getCount()) {
             stop(State.FAILED, "未锁定主背包空间不足");
             return;

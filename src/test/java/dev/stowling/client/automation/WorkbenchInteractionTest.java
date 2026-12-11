@@ -237,6 +237,19 @@ class WorkbenchInteractionTest {
         assertTrue(done.residues().isEmpty());
     }
 
+    @Test
+    void fullMainInventoryCraftsAllButtonStacksInOneVisit() {
+        for (int i = 9; i < 36; i++) bag.setItem(i, new ItemStack(Items.STONE, 64));
+        var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
+                WorkstationType.CRAFTING_TABLE, Map.of(0, "minecraft:stone"), "minecraft:stone_button", 1, 1728);
+        start(request, new ItemStack(Items.STONE_BUTTON));
+        work.production(burstSender(new ArrayList<>()), null);
+        var done = finish();
+        assertEquals(State.SUCCEEDED, done.state(), done.reason());
+        assertEquals(1728, done.confirmedCrafts());
+        for (int i = 0; i < 9; i++) assertTrue(bag.getItem(i).isEmpty());
+    }
+
     private WorkstationBurst.Sender burstSender(List<Boolean> fences) {
         return new WorkstationBurst.Sender() {
             public void click(int index, int button, ContainerInput action, boolean finalClick) {

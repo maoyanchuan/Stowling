@@ -393,15 +393,27 @@
             let index = 0;
             for (const [key, station] of points) {
                 const name = "站位 " + (++index);
-                const b = button(name, () => {
+                const linkedGroups = groups.filter(g => station.ids.has(g.id));
+                const summaryText = linkedGroups.map(g => g.name || "未命名绑定组").join("、")
+                    || "未关联绑定组";
+                const b = button("", () => {
                     placing = false; focusedGroup = ""; stationKey = key;
                     showPlane(worldPoint(station.point.position));
                 }, key === stationKey);
-                const summary = html("small", groups.filter(g => station.ids.has(g.id))
-                    .map(g => g.name || "未命名绑定组").join("、") || "未关联绑定组");
-                b.append(summary);
+                b.className = "station-item-button";
+                const head = html("span");
+                head.className = "station-item-head";
+                const label = html("span", name);
+                label.className = "station-item-title";
+                const count = html("span", linkedGroups.length ? `${linkedGroups.length} 组` : "未关联");
+                count.className = "station-item-count";
+                head.append(label, count);
+                const summary = html("small", summaryText);
+                summary.className = "station-item-groups";
+                b.append(head, summary);
+                b.title = `${name}：${summaryText}`;
                 b.setAttribute("aria-label", name);
-                b.setAttribute("aria-description", summary.textContent);
+                b.setAttribute("aria-description", summaryText);
                 b.dataset.focusKey = "station-" + key;
                 list.append(b);
             }
@@ -509,13 +521,7 @@
                 if (activeEdge.length) {
                     const note = html("p");
                     note.className = "station-edge-note";
-                    const details = activeEdge.map(g => {
-                        const info = edgeNotes.get(g.id);
-                        return `${g.name || "未命名绑定组"}（需${info.direction}）`;
-                    });
-                    note.textContent = details.length <= 2
-                        ? `偏远提示：${details.join("、")}。`
-                        : `偏远提示：当前有 ${details.length} 个关联组距离较远，开箱时需贴近边缘站立。`;
+                    note.textContent = "提示：本站位位于箱子顶部（周围无可用地板），请确认上方留空且未踩展示物。";
                     side.append(note);
                 }
                 side.append(move);

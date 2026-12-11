@@ -611,21 +611,21 @@ def test_fill_stations_skips_uncertain_or_unreachable_floor(editor_page: Any, ob
     assert page.locator('#coordinate-form button[type="submit"]').is_enabled()
 
 
-@pytest.mark.parametrize("surface,extreme", [("stairs", True), ("slab", True), ("stairs", False), ("slab", False)])
-def test_fill_stations_applies_steps_and_marginal_reach_directly(editor_page: Any, surface, extreme) -> None:
+@pytest.mark.parametrize("surface,reachable", [("stairs", False), ("slab", False), ("stairs", True), ("slab", True)])
+def test_fill_stations_checks_center_reach_and_rejects_marginal_edge_only(editor_page: Any, surface, reachable) -> None:
     page = editor_page
     install_scan_service(page)
-    page.evaluate("""([surface, extreme]) => {
+    page.evaluate("""([surface, reachable]) => {
         const scan = window.__scanResult.scan;
         scan.area.secondZ = 8;
         scan.area.secondY = 70;
         const chest = scan.blocks[0];
-        chest.position.y = chest.partner.y = extreme ? 69 : 65;
+        chest.position.y = chest.partner.y = reachable ? 65 : 69;
         const bin = scan.templates[0].storageArea;
         bin.firstY = bin.secondY = chest.position.y;
-        scan.blocks.push({position: {x: 1, y: 64, z: extreme ? 6 : 4}, kind: surface,
+        scan.blocks.push({position: {x: 1, y: 64, z: reachable ? 4 : 7}, kind: surface,
             blockId: 'minecraft:quartz_' + surface, upper: false, facing: 'north', turns: 0});
-    }""", [surface, extreme])
+    }""", [surface, reachable])
     page.locator("#category-overall-second-z").fill("8")
     page.locator("#category-overall-second-y").fill("70")
     scan_mode(page)
@@ -634,15 +634,66 @@ def test_fill_stations_applies_steps_and_marginal_reach_directly(editor_page: An
     board.get_by_role("button", name="站位", exact=True).click()
     fill = board.get_by_role("button", name="补齐未配站位", exact=True)
     fill.click()
-    assert board.locator("[data-station]").count() == 1
-    if extreme:
-        assert "其中 1 个组距离较远需靠边站" in board.locator(".area-help").inner_text()
-        assert "需靠北侧边缘站立" in board.locator(".station-edge-note").inner_text()
-    else:
+    if reachable:
+        assert board.locator("[data-station]").count() == 1
         assert board.locator(".station-edge-note").count() == 0
+        page.locator("#category-scan-apply").click()
+        point = page.evaluate("window.__scanRequests.at(-1).scan.templates[0].standingPlan.points[0]")
+        assert point["position"] == {"x": 1, "y": 64, "z": 4}
+    else:
+        assert board.locator("[data-station]").count() == 0
+        assert "没有找到可站立的方块" in board.locator(".area-help").inner_text()
+
+
+def test_fill_stations_merges_stairs_with_floor_and_uses_non_display_chest_top_fallback(editor_page: Any) -> None:
+    page = editor_page
+    install_scan_service(page)
+    page.evaluate("""() => {
+        const scan = window.__scanResult.scan, template = scan.templates[0];
+        scan.area.secondZ = 10;
+        scan.area.secondY = 71;
+        const area = (z0, z1, y) => ({firstX: 1, secondX: 1, firstY: y, secondY: y, firstZ: z0, secondZ: z1});
+        const gFar = {...structuredClone(template), id: crypto.randomUUID(), name: '远箱',
+            storageArea: area(0, 1, 66), markerArea: area(1, 1, 65)};
+        const gMid = {...structuredClone(template), id: crypto.randomUUID(), name: '中箱',
+            storageArea: area(2, 3, 70), markerArea: area(2, 2, 69)};
+        const gTop = {...structuredClone(template), id: crypto.randomUUID(), name: '顶箱',
+            storageArea: area(7, 8, 71), markerArea: area(6, 6, 70)};
+        scan.templates = [gFar, gMid, gTop];
+        scan.blocks = [
+            {position: {x: 1, y: 66, z: 0}, partner: {x: 1, y: 66, z: 1}, kind: 'chest',
+                blockId: 'minecraft:chest', upper: false, facing: 'north', turns: 0},
+            {position: {x: 1, y: 70, z: 2}, partner: {x: 1, y: 70, z: 3}, kind: 'chest',
+                blockId: 'minecraft:chest', upper: false, facing: 'north', turns: 0},
+            {position: {x: 1, y: 71, z: 7}, partner: {x: 1, y: 71, z: 8}, kind: 'chest',
+                blockId: 'minecraft:chest', upper: false, facing: 'north', turns: 0},
+            {position: {x: 1, y: 64, z: 5}, partner: {x: 1, y: 64, z: 6}, kind: 'chest',
+                blockId: 'minecraft:chest', upper: false, facing: 'north', turns: 0},
+            {position: {x: 1, y: 65, z: 6}, kind: 'stairs',
+                blockId: 'minecraft:quartz_stairs', upper: false, facing: 'east', turns: 0},
+            {position: {x: 1, y: 65, z: 7}, kind: 'checker',
+                blockId: 'minecraft:item_frame', upper: false, facing: 'north', turns: 0},
+            {position: {x: 1, y: 65, z: 8}, kind: 'quartz',
+                blockId: 'minecraft:quartz_block', upper: false, facing: 'north', turns: 0},
+        ];
+    }""")
+    page.locator("#category-overall-second-z").fill("10")
+    page.locator("#category-overall-second-y").fill("71")
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    board = page.locator("#category-scan-map")
+    board.get_by_role("button", name="站位", exact=True).click()
+    board.get_by_role("button", name="补齐未配站位", exact=True).click()
+    # Stairs at z=6 covers both 中箱 and 顶箱 (no redundant quartz station at z=8);
+    # chest top at z=5 (y=64) covers 远箱 where z=6 center is > 4.5 blocks away.
+    assert board.locator("[data-station]").count() == 2
+    assert "落位在箱子顶部" in board.locator(".area-help").inner_text()
     page.locator("#category-scan-apply").click()
-    point = page.evaluate("window.__scanRequests.at(-1).scan.templates[0].standingPlan.points[0]")
-    assert point["position"] == {"x": 1, "y": 64, "z": 6 if extreme else 4}
+    plans = {g["name"]: g["standingPlan"]["points"][0]["position"]
+             for g in page.evaluate("window.__scanRequests.at(-1).scan.templates")}
+    assert plans["中箱"] == {"x": 1, "y": 65, "z": 6}
+    assert plans["顶箱"] == {"x": 1, "y": 65, "z": 6}
+    assert plans["远箱"] == {"x": 1, "y": 64, "z": 5}
 
 
 @pytest.mark.parametrize("role", ["anchor", "attachment", "support", "direct"])

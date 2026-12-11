@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -60,6 +61,41 @@ public final class CraftingPlanner {
     }
 
     private record History(History previous, Recipe recipe, Map<Integer, String> inputs, int crafts) {}
+    private record Operation(Recipe recipe, Map<Integer, String> inputs) {
+        Step step(int crafts) {
+            return new Step(recipe.layout().workstation(), inputs, recipe.result(), crafts,
+                    returns(recipe, inputs, crafts), recipe.displayId());
+        }
+    }
+
+    /** Only combine runs if all their inputs can be reserved together. Keep the proven
+     * history when byproducts or shared ingredients require an interleaved sequence. */
+    private static List<Step> grouped(Map<Operation, Long> runs, Map<String, Long> base, List<Step> original) {
+        if (runs.size() == original.size()) return original;
+        var stock = new HashMap<>(base);
+        var grouped = new ArrayList<Step>();
+        while (!runs.isEmpty()) {
+            int before = runs.size();
+            for (var it = runs.entrySet().iterator(); it.hasNext();) {
+                var entry = it.next();
+                if (entry.getValue() > Integer.MAX_VALUE) return original;
+                int count = entry.getValue().intValue();
+                var op = entry.getKey();
+                var needed = new HashMap<String, Long>();
+                op.inputs().values().forEach(key -> add(needed, key, count));
+                if (needed.entrySet().stream().anyMatch(e -> stock.getOrDefault(e.getKey(), 0L) < e.getValue())) continue;
+                needed.forEach((key,n) -> add(stock, key, -n));
+                var step = op.step(count);
+                add(stock, step.resultPerCraft().itemKey(), step.produced());
+                step.returned().forEach((key,n) -> add(stock, key, n));
+                grouped.add(step);
+                it.remove();
+            }
+            if (runs.size() == before) return original;
+        }
+        return grouped;
+    }
+
     private record State(Map<String, Long> stock, History history) {}
 
     // Only capacity queries need to detect a repeatable sequence on the current route.
@@ -306,6 +342,7 @@ public final class CraftingPlanner {
             Deque<History> history = new ArrayDeque<>();
             for (History h = best; h != null; h = h.previous()) history.push(h);
             List<Step> steps = new ArrayList<>();
+            var runsByRecipe = new LinkedHashMap<Operation, Long>();
             Map<String, Long> base = new HashMap<>();
             Map<String, Long> fresh = new HashMap<>();
             Map<String, Long> allReturns = new HashMap<>();
@@ -332,11 +369,12 @@ public final class CraftingPlanner {
                 }
                 var returned = returns(recipe, inputs, crafts);
                 returned.forEach((key, count) -> add(allReturns, key, count));
+                runsByRecipe.merge(new Operation(recipe, inputs), (long)crafts, Long::sum);
                 steps.add(new Step(recipe.layout().workstation(), inputs, recipe.result(), crafts, returned, recipe.displayId()));
             }
             add(fresh, targetKey, -Math.min(targetCount, bestCount));
             return new CraftingPlan(context.snapshot.generation(), targetKey, targetCount, bestCount,
-                    steps, base, fresh, allReturns, List.copyOf(obstacles));
+                    grouped(runsByRecipe, base, steps), base, fresh, allReturns, List.copyOf(obstacles));
         }
     }
 }

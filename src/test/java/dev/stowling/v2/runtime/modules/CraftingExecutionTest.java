@@ -234,6 +234,19 @@ class CraftingExecutionTest {
     }
 
     @Test
+    void wrongConfirmedReturnsStopBeforeStartingAnotherOperation() {
+        responder = req -> repeated(new WorkstationInteractionResult(State.SUCCEEDED, "已入包",4,2,2,0,
+                Map.of("raw",4),Map.of("part",2),Map.of(),List.of()));
+        var run = start();
+        run.poll();
+        var result = run.poll();
+        assertEquals(FAILED,result.state());
+        assertEquals(Map.of("part",2L),result.products());
+        assertSame(result,run.poll());
+        assertEquals(1,requests.size());
+    }
+
+    @Test
     void aCleanPartialReceiptAdvancesOnlyByConfirmedProduction() {
         var before = new WorkstationInteractionResult(State.SUCCEEDED, "部分已确认", 4, 1, 3, 0,
                 Map.of("raw", 2), Map.of("part", 1), Map.of("shell", 1), List.of());
@@ -335,7 +348,7 @@ class CraftingExecutionTest {
         request.inputs().values().forEach(key -> consumed.merge(key, count, Integer::sum));
         return new WorkstationInteractionResult(State.SUCCEEDED, "已完成", count, count, 0, 0, consumed,
                 Map.of(request.resultKey(), count * request.resultPerCraft()),
-                request.type() == CRAFTING_TABLE ? Map.of("shell", count) : Map.of(), List.of());
+                request.hasReturns() ? Map.of("shell", count) : Map.of(), List.of());
     }
 
     private static int size(String key) {

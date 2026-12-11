@@ -32,6 +32,7 @@ public final class CraftingExecution {
     private final Map<String, Long> byproducts = new HashMap<>();
     private MovementRequest movement;
     private WorkstationInteractionPort.Batch batch;
+    private int requestedCrafts;
     private boolean atStation;
     private boolean cancelling;
     private int stepIndex;
@@ -100,6 +101,7 @@ public final class CraftingExecution {
             crafts = continuousCrafts(step, inputs, contents, slots, crafts, upper);
         }
         if (crafts == 0) return stop(State.FAILED, "主背包放不下本次成品和返还物");
+        requestedCrafts = crafts;
         batch = workstations.start(new WorkstationInteractionRequest(station.dimension(), station.position(),
                 step.workstation(), step.inputs(), step.resultPerCraft().itemKey(), step.resultPerCraft().count(), crafts, step.displayId(), !step.returned().isEmpty()));
         return pending("等待工作站回执");
@@ -190,9 +192,16 @@ public final class CraftingExecution {
             return terminal;
         }
         Step step = request.plan().steps().get(stepIndex);
-        long expected = (long) receipt.confirmedCrafts() * step.resultPerCraft().count();
-        if (expected == 0 || receipt.products().getOrDefault(step.resultPerCraft().itemKey(), 0) != expected) {
-            return stop(State.FAILED, "实际入包产量与计划不符");
+        int n = receipt.confirmedCrafts();
+        var expectedInputs = new HashMap<String,Integer>();
+        step.inputs().values().forEach(key -> expectedInputs.merge(key,n,Math::addExact));
+        var expectedReturns = new HashMap<String,Integer>();
+        step.returned().forEach((key,total) -> expectedReturns.put(key, Math.toIntExact(total / step.crafts() * n)));
+        if (n <= 0 || n > requestedCrafts || !receipt.consumed().equals(expectedInputs)
+                || !receipt.byproducts().equals(expectedReturns)
+                || !receipt.products().equals(Map.of(step.resultPerCraft().itemKey(),
+                        Math.multiplyExact(n,step.resultPerCraft().count())))) {
+            return stop(State.FAILED, "本步实耗、产出或返还与确认制作次数不符");
         }
         if (craftsInStep == step.crafts()) {
             stepIndex++;

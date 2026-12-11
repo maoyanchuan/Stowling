@@ -55,12 +55,32 @@ class CraftingPlannerTest {
         assertTrue(result.complete());
         assertEquals(47, result.generation());
         assertEquals(2, result.produced());
-        assertEquals(List.of("piston", "plank", "iron", "dust", "piston"),
+        assertEquals(List.of("plank", "iron", "dust", "piston"),
                 result.steps().stream().map(s -> s.resultPerCraft().itemKey()).toList());
         assertEquals(Map.of("plank", 3L, "iron", 1L, "dust", 1L, "stone", 8L, "log", 1L, "iron_block", 1L,
                 "redstone_block", 1L), result.baseMaterials());
         assertEquals(Map.of("plank", 1L, "iron", 8L, "dust", 8L), result.leftovers());
         assertTrue(result.obstacles().isEmpty());
+    }
+
+    @Test
+    void groupsComparatorStagesAndOffsetsExistingTorches() {
+        var torch = slot("torch");
+        var stone = slot("stone");
+        var book = book(recipe(SHAPED, "dust", 9, slot("block")),
+                recipe(SHAPED, "torch", 1, slot("stick"), slot("dust")),
+                recipe(SHAPED, "comparator", 1, torch, torch, torch, slot("quartz"), stone, stone, stone));
+        for (int existing : List.of(0, 96)) {
+            var plan = planner.plan(book, request("comparator",64,
+                    Map.of("block",128, "torch",existing, "stick",192, "stone",192, "quartz",64)));
+            int torches = 192 - existing;
+            int blocks = Math.ceilDiv(torches,9);
+            assertEquals(List.of("dust","torch","comparator"),
+                    plan.steps().stream().map(s -> s.resultPerCraft().itemKey()).toList());
+            assertEquals(List.of(blocks,torches,64),plan.steps().stream().map(CraftingPlan.Step::crafts).toList());
+            assertEquals(Map.of("dust",(long)blocks * 9 - torches),plan.leftovers());
+            assertEquals((long)existing, plan.baseMaterials().getOrDefault("torch",0L));
+        }
     }
 
     @Test
@@ -129,7 +149,7 @@ class CraftingPlannerTest {
         assertTrue(result.complete());
         assertEquals(Map.of("milk", 2L), result.baseMaterials());
         assertEquals(Map.of("bucket", 2L), result.returned());
-        assertEquals(Map.of("bucket", 1L), result.steps().getFirst().returned());
+        assertEquals(Map.of("bucket", 2L), result.steps().getFirst().returned());
         assertTrue(result.leftovers().isEmpty());
         var stocked = planner.plan(snapshot, request("kit", 1, Map.of("filling", 1, "milk", 1)));
         assertTrue(stocked.complete());

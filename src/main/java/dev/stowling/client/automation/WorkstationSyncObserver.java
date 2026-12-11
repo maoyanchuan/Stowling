@@ -55,9 +55,10 @@ public final class WorkstationSyncObserver {
         var observer = MENUS.get(menu);
         if (observer == null || observer.latest == null) return;
         var slots = new ArrayList<>(observer.latest.slots());
-        slots.set(slot, item.copy());
+        var previous = slots.set(slot, item.copy());
         observer.latest = new Snapshot(List.copyOf(slots), observer.latest.cursor());
-        if (menu instanceof StonecutterMenu && slot == StonecutterMenu.RESULT_SLOT) observer.resultUpdated();
+        if (menu instanceof StonecutterMenu && (slot == StonecutterMenu.RESULT_SLOT
+                || slot == StonecutterMenu.INPUT_SLOT && !ItemStack.matches(previous, item))) observer.resultUpdated();
     }
 
     private void resultUpdated() {
@@ -69,7 +70,9 @@ public final class WorkstationSyncObserver {
     public static void cursor(AbstractContainerMenu menu, ItemStack item) {
         var observer = MENUS.get(menu);
         if (observer != null && observer.latest != null) {
+            var previous = observer.latest.cursor();
             observer.latest = new Snapshot(observer.latest.slots(), item.copy());
+            if (menu instanceof StonecutterMenu && !ItemStack.matches(previous, item)) observer.resultUpdated();
         }
     }
 }

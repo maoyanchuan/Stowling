@@ -344,8 +344,80 @@ class StonecutterInteractionTest {
         WorkstationSyncObserver.slot(menu, RESULT_SLOT, result);
         var r = poll();
         assertEquals(State.FAILED, r.state());
+        assertTrue(r.reason().contains("期望格1=" + SLAB + " ×2"), r.reason());
+        assertTrue(r.reason().contains("、格1=" + (wrongItem ? "minecraft:granite_slab ×2" : SLAB + " ×1")), r.reason());
         assertEquals(List.of(new Residue(0, STONE, 1)), r.residues());
         assertEquals(1, r.remainingCrafts());
+        assertEquals(2, sent);
+    }
+
+    @Test
+    void emptySlotAndFullReplyAfterSelectionStillAllowTheWholeBatch() {
+        fillHotbar();
+        bag.setItem(9, new ItemStack(Items.STONE, 64));
+        start(2, 64);
+        next();
+        // Apply the two server snapshots to the client menu without predicting a local click.
+        var slots = new ArrayList<>(menu.slots.stream().map(s -> s.getItem().copy()).toList());
+        int source = pending.remove().slot();
+        var stone = slots.set(source, ItemStack.EMPTY);
+        menu.initializeContents(1, slots, stone);
+        publish();
+        assertEquals(INPUT_SLOT, pending.remove().slot());
+        slots.set(INPUT_SLOT, stone);
+        menu.initializeContents(2, slots, ItemStack.EMPTY);
+        publish();
+        assertTrue(poll().reason().contains("放料确认"));
+        var selected = next();
+        assertEquals(List.of(1), selections);
+        assertTrue(selected.reason().contains("按钮号=1，可见选项数=2"));
+        WorkstationSyncObserver.slot(menu, RESULT_SLOT, ItemStack.EMPTY);
+        assertEquals(State.PENDING, next().state());
+        publish();
+        assertEquals(State.PENDING, next().state());
+        assertEquals(2, sent);
+        assertTrue(menu.clickMenuButton(bag.player, 1));
+        WorkstationSyncObserver.slot(menu, RESULT_SLOT, menu.getSlot(RESULT_SLOT).getItem());
+        assertEquals(64, next().unconfirmedCrafts());
+        drain();
+        assertReceipt(64, 2);
+    }
+
+    @Test
+    void repeatedEmptyRepliesTimeOutAtOriginalDeadlineWithAllInputs() {
+        bag.setItem(0, new ItemStack(Items.STONE, 64));
+        start(2, 64);
+        next();
+        drain();
+        next();
+        tick += WorkbenchInteraction.TIMEOUT_TICKS - 1;
+        WorkstationSyncObserver.slot(menu, RESULT_SLOT, ItemStack.EMPTY);
+        publish();
+        assertEquals(State.PENDING, poll().state());
+        tick++;
+        var r = poll();
+        assertEquals(State.FAILED, r.state());
+        assertTrue(r.reason().contains("超时"), r.reason());
+        assertTrue(r.reason().contains("实际格0=" + STONE + " ×64、格1=空、光标=空"), r.reason());
+        assertEquals(List.of(new Residue(0, STONE, 64)), r.residues());
+        assertEquals(0, r.unconfirmedCrafts());
+        assertEquals(2, sent);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void inputOrCursorDeltaDuringSelectionFailsImmediately(boolean cursor) {
+        bag.setItem(0, new ItemStack(Items.STONE, 64));
+        start(2, 64);
+        next();
+        drain();
+        next();
+        if (cursor) WorkstationSyncObserver.cursor(menu, new ItemStack(Items.DIRT));
+        else WorkstationSyncObserver.slot(menu, INPUT_SLOT, new ItemStack(Items.STONE, 63));
+        var r = poll();
+        assertEquals(State.FAILED, r.state());
+        assertTrue(r.reason().contains("期望格0=" + STONE + " ×64、光标=空"), r.reason());
+        assertTrue(r.reason().contains(cursor ? "光标=minecraft:dirt ×1" : "实际格0=" + STONE + " ×63"), r.reason());
         assertEquals(2, sent);
     }
 

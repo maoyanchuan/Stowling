@@ -3,6 +3,7 @@ package dev.stowling.client.automation;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.CraftingRecipeSnapshot;
 import dev.stowling.automation.ItemIdentity;
+import dev.stowling.automation.WorkstationInteractionResult.Residue;
 import dev.stowling.automation.WorkstationType;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.*;
@@ -107,7 +108,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             if (ClassificationTransfers.pending(r)) return new TaskModuleResult(r.state(), label + " · " + r.message());
             active = null;
             if (!r.unconfirmed().isEmpty() || unsafe)
-                return finish("待现场核对：" + (stopReason.isEmpty() ? r.message() : stopReason), r.unconfirmed());
+                return finish(stopReason.isEmpty() ? "待现场核对：" + r.message() : stopReason, r.unconfirmed());
             if (r.state() != TaskModuleState.SUCCEEDED) return failure(r.message());
             return terminal != null ? terminal : TaskModuleResult.running(label);
         } catch (RuntimeException ex) {
@@ -330,9 +331,17 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             }
             for (var d : c.draws()) draw(d);
             action("小批制作", () -> game.craft(book,c.batch().craft(),receipt -> {
-                unsafe |= receipt.unconfirmedCrafts() != 0 || !receipt.residues().isEmpty();
-                if (receipt.unconfirmedCrafts() != 0 || !receipt.residues().isEmpty())
-                    stopReason = "制作次数未确认 " + receipt.unconfirmedCrafts() + "，工位残留 " + receipt.residues();
+                if (receipt.unconfirmedCrafts() != 0 || !receipt.residues().isEmpty()) {
+                    unsafe = true;
+                    var details = new StringJoiner("；");
+                    if (receipt.reason() != null && !receipt.reason().isBlank()) details.add(receipt.reason());
+                    details.add("制作次数未确认 " + receipt.unconfirmedCrafts());
+                    for (var residue : receipt.residues()) {
+                        String location = residue.cell() == Residue.CURSOR ? "光标残留" : "工位残留（格 " + (residue.cell() + 1) + "）";
+                        details.add(location + " " + residue.itemKey() + " × " + residue.count());
+                    }
+                    stopReason = details.toString();
+                }
                 try {
                     cargo.settleCraft(c.batch(),receipt);
                 } catch (ArithmeticException | IllegalStateException mismatch) {
@@ -632,7 +641,9 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         credit();
         var ground = cargo.boxes.stream().filter(b -> b.placed!=null).map(b -> b.placed.target().position()).toList();
         int fullBoxes = restocked.values().stream().mapToInt(Integer::intValue).sum();
-        String summary = reason + "；已补 " + fullBoxes + " 整盒，复用 " + reused + " 只原料盒"
+        // A failed recovery can add a second reason while settling a failed craft.
+        String summary = (stopReason.isEmpty() || stopReason.equals(reason) ? "" : stopReason + "；")
+                + reason + "；已补 " + fullBoxes + " 整盒，复用 " + reused + " 只原料盒"
                 + (ground.isEmpty() ? "" : "；待回收盒 " + ground);
         boolean failed = unsafe || !unknown.isEmpty() || !ground.isEmpty() || !stopReason.isEmpty() || reason.contains("核对");
         var result = new CraftRestockResult(runId,System.currentTimeMillis(),summary,restocked,multiLevel,allowance==0,

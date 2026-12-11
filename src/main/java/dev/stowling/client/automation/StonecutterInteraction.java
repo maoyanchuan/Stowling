@@ -53,6 +53,7 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
     private int inFlightMaxCrafts;
     private int proved;
     private int stored;
+    private String activity = "等待切石机初始同步";
     private WorkstationInteractionResult terminal;
 
     StonecutterInteraction(WorkstationInteractionRequest request, StonecutterMenu menu, Inventory inventory,
@@ -76,7 +77,7 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         long now = tick.getAsLong();
         if ((waiting || settled == null) && now >= deadline) return stop(State.FAILED, "切石机服务端同步超时");
         var current = sync.latest;
-        if (waiting || current == null) return receipt(State.PENDING, "等待切石机回包");
+        if (waiting || current == null) return receipt(State.PENDING, activity);
         if (settled == null) {
             if (!current.cursor().isEmpty()) return stop(State.FAILED, "鼠标上已有物品");
             if (!current.slots().get(INPUT_SLOT).isEmpty()) return stop(State.FAILED, "切石机输入格已有物品");
@@ -93,7 +94,7 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
                 case TAKE -> take(locks.get());
             }
         }
-        return terminal == null ? receipt(State.PENDING, "正在切石") : terminal;
+        return terminal == null ? receipt(State.PENDING, activity) : terminal;
     }
 
     private void load(Set<Integer> locked) {
@@ -144,6 +145,7 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
             return;
         }
         slots.set(INPUT_SLOT, material.copyWithCount(loaded));
+        activity = "放料，等待格0=" + describe(slots.get(INPUT_SLOT));
         sendWave(clicks, false, new Snapshot(slots, ItemStack.EMPTY), loaded == goal ? Step.SELECT : Step.LOAD, null);
     }
 
@@ -152,23 +154,35 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         for (int i = 0; i < entries.size(); i++) {
             var option = entries.get(i).recipe().optionDisplay().resolveForFirstStack(displayContext);
             if (expectedResult(option)) {
+                activity = "选配方，按钮号=" + i + "，可见选项数=" + entries.size() + "，期望格1=" + describe(option);
                 beginWave();
-                sync.nextResult = after -> {
-                    if (timedOut()) return;
-                    var result = after.slots().get(RESULT_SLOT);
-                    if (!expectedResult(result)) {
-                        stop(State.FAILED, "切石机结果格与预期成品或数量不符");
-                        return;
-                    }
-                    var slots = new ArrayList<>(settled.slots());
-                    slots.set(RESULT_SLOT, result);
-                    acknowledge(new Snapshot(slots, settled.cursor()), after, Step.TAKE);
-                };
+                sync.nextResult = this::recipeReply;
                 buttonClick.accept(i);
                 return;
             }
         }
-        stop(State.FAILED, "现场切石选项中没有匹配的成品和单次产量");
+        stop(State.FAILED, "选配方，可见选项数=" + entries.size() + "，找不到 " + request.resultKey() + " ×" + request.resultPerCraft());
+    }
+
+    private void recipeReply(Snapshot after) {
+        if (timedOut()) return;
+        if (!ItemStack.matches(item(INPUT_SLOT), after.slots().get(INPUT_SLOT)) || !after.cursor().isEmpty()) {
+            stop(State.FAILED, "选方期间原料或光标变化，期望格0=" + describe(item(INPUT_SLOT)) + "、光标=空");
+            return;
+        }
+        var result = after.slots().get(RESULT_SLOT);
+        if (result.isEmpty()) {
+            // Loading the input can clear the result. Keep the original button deadline.
+            sync.nextResult = this::recipeReply;
+            return;
+        }
+        if (!expectedResult(result)) {
+            stop(State.FAILED, "结果物品或单次产量不符");
+            return;
+        }
+        var slots = new ArrayList<>(settled.slots());
+        slots.set(RESULT_SLOT, result);
+        acknowledge(new Snapshot(slots, settled.cursor()), after, Step.TAKE);
     }
 
     private void take(Set<Integer> locked) {
@@ -204,6 +218,7 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         }
         slots.set(INPUT_SLOT, item(INPUT_SLOT).copyWithCount(inputs - crafts));
         if (inputs == crafts) slots.set(RESULT_SLOT, ItemStack.EMPTY);
+        activity = quick ? "取成品，快取1次，共" + crafts + "份" : "取成品，连取" + crafts + "次";
         sendWave(clicks, quick, new Snapshot(slots, ItemStack.EMPTY), inputs == crafts ? Step.LOAD : Step.TAKE, cargo);
     }
 
@@ -292,6 +307,7 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         inFlightMaxCrafts = proved = stored = 0;
         settled = after;
         waiting = false;
+        if (step == Step.LOAD) activity = "放料确认，格0=" + describe(item(INPUT_SLOT));
         step = next;
         if (remaining() == 0) stop(State.SUCCEEDED, "切石完成，成品已入包");
     }
@@ -325,9 +341,19 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         if (terminal == null) {
             sync.nextFull = null;
             sync.nextResult = null;
+            if (state == State.FAILED) {
+                reason = activity + "；" + reason;
+                var actual = sync.latest;
+                if (actual != null) reason += "，实际格0=" + describe(actual.slots().get(INPUT_SLOT))
+                        + "、格1=" + describe(actual.slots().get(RESULT_SLOT)) + "、光标=" + describe(actual.cursor());
+            }
             terminal = receipt(state, reason);
         }
         return terminal;
+    }
+
+    private static String describe(ItemStack stack) {
+        return stack.isEmpty() ? "空" : MinecraftItemIdentity.key(stack) + " ×" + stack.getCount();
     }
 
     private WorkstationInteractionResult receipt(State state, String reason) {

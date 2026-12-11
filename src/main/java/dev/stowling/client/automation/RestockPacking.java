@@ -200,11 +200,11 @@ public final class RestockPacking {
             }
             cycles.add(new Cycle(batch, draws, List.copyOf(loose), 0, List.of(), batch.peakSlots()));
         }
-        int extra = recycle(load.loans(), cycles, size, space.workspace(), stackLimit);
+        int extra = recycle(load.loans(), cycles, size, space, stackLimit);
         return new Plan(boxes, extra, trips(load, extra, space, stackLimit), List.copyOf(cycles), "");
     }
 
-    private static int recycle(List<Loan> loans, List<Cycle> cycles, int size, int workspace,
+    private static int recycle(List<Loan> loans, List<Cycle> cycles, int size, Space space,
             ToIntFunction<String> limit) {
         var remaining = new LinkedHashMap<Loan, Map<String, Integer>>();
         loans.stream().filter(Loan::reusable).forEach(l -> remaining.put(l, new HashMap<>(l.take())));
@@ -233,8 +233,9 @@ public final class RestockPacking {
                 var entry = it.next();
                 var trial = new HashMap<>(held);
                 entry.getValue().forEach((k, n) -> trial.merge(k, n, Integer::sum));
-                if (RestockCraftBatches.slots(trial, limit) > workspace
-                        || !canAdvance(cycles, extraHeld, i, entry.getKey(), entry.getValue(), workspace, limit)) continue;
+                // The output is already in the backpack. Only later crafts still need their buffer.
+                if (RestockCraftBatches.slots(trial, limit) > space.mainFree()
+                        || !canAdvance(cycles, extraHeld, i, entry.getKey(), entry.getValue(), space.workspace(), limit)) continue;
                 held = trial;
                 entry.getValue().forEach((k, n) -> advance.add(new Draw(entry.getKey(), k, n)));
                 it.remove();

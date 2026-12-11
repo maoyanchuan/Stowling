@@ -92,6 +92,42 @@ class CraftRestockRoundTest {
         assertEquals(List.of(List.of(SOURCE)),world.inspections);
     }
 
+    @Test void stonecutterEmptiesEachSourceBoxBeforePackingTheStairsIntoIt() {
+        String stone = "minecraft:cobblestone", stairs = "minecraft:cobblestone_stairs";
+        world.space = new RestockPacking.Space(27, 0, 26);
+        world.stations = Set.of(WorkstationType.STONECUTTER);
+        world.book(new Recipe(Layout.STONECUTTING, 1, 1, Map.of(0, new Slot(Map.of(stone, Optional.empty()))),
+                new Amount(stairs, 1)));
+        world.target(stairs, BOX_TARGET, 2);
+        world.box(SOURCE, Map.of(stone, 1728));
+        world.box(SOURCE, Map.of(stone, 1728));
+
+        var round = round(2);
+        for (int i = 0; i < 2; i++) {
+            awaitAction(round, "小批制作");
+            assertEquals(Map.of(stone, 1600), world.bag);
+            var original = world.ground.values().stream().filter(box -> box.equals(Map.of(stone, 128)))
+                    .findFirst().orElseThrow();
+            awaitAction(round, "装盒 " + stairs);
+            assertEquals(Map.of(stone, 128, stairs, 1600), world.bag);
+            assertTrue(original.isEmpty());
+            awaitAction(round, "小批制作");
+            assertEquals(Map.of(stone, 128), world.bag);
+            assertEquals(Map.of(stairs, 1600), original);
+            awaitAction(round, "装盒 " + stairs);
+            assertEquals(Map.of(stairs, 128), world.bag);
+            round.tick();
+            assertEquals(Map.of(stairs, 1728), original);
+        }
+        var result = finish(round, TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(stairs, 2), result.restockedBoxes());
+        assertEquals(2, result.reusedSourceBoxes());
+        assertEquals(List.of(Map.of(stairs, 1728), Map.of(stairs, 1728)), world.boxesAt(BOX_TARGET));
+        assertFalse(world.inspections.contains(List.of(SUPPLY)));
+        assertTrue(world.bag.isEmpty());
+        assertTrue(world.ground.isEmpty());
+    }
+
     @Test void emptyKnownSourceAndUnreadableSourceEndWithoutOpeningTargets() {
         multilevel();
         world.at(SOURCE).clear();
@@ -370,11 +406,15 @@ class CraftRestockRoundTest {
     @Test void uncertainCraftStopsWithGroundLocationAndNeverRepeatsTheBatch() {
         multilevel();
         world.uncertain = true;
-        var result = finish(round(1),TaskModuleState.FAILED);
+        world.residue = true;
+        var round = round(1);
+        var result = finish(round,TaskModuleState.FAILED);
         assertEquals(1,world.crafts);
         assertEquals("craft",world.events.getLast());
-        assertTrue(result.summary().contains("未确认 1"));
-        assertTrue(result.summary().contains("待回收盒"));
+        assertEquals(result.summary(), round.tick().message());
+        assertTrue(result.summary().startsWith("工作站未收到服务端回执；制作次数未确认 1；工位残留（格 1） raw × 1；光标残留 raw × 2"));
+        var position = world.ground.keySet().iterator().next().position();
+        assertTrue(result.summary().contains("待回收盒 [" + position));
         assertTrue(result.restockedBoxes().isEmpty());
     }
 
@@ -627,6 +667,7 @@ class CraftRestockRoundTest {
         final Map<String,Map<String,Integer>> contents = new HashMap<>();
         final Map<String,Integer> bag = new LinkedHashMap<>();
         final Set<ContainerTarget> unreadable = new HashSet<>();
+        RestockPacking.Space space = new RestockPacking.Space(27,2,18);
         CraftingRecipeSnapshot book;
         final CraftingModule crafting = new CraftingModule(() -> book,NAV,new PlayerInventoryManager(Optional::empty),
                 req -> { throw new AssertionError(); },CraftRestockRoundTest::limit);
@@ -691,7 +732,7 @@ class CraftRestockRoundTest {
         public RestockPacking.Plan plan(RestockTargets.Gap gap, RestockSources.Ledger stock, CraftingRecipeSnapshot book) {
             plannedGaps.add(gap.boxes());
             return RestockPacking.plan(crafting,book,stations,gap.item(),gap.boxes(),stock,
-                    new RestockPacking.Space(27,2,18),CraftRestockRoundTest::limit);
+                    space,CraftRestockRoundTest::limit);
         }
         static void change(Map<String,Integer> items, String key, int delta) {
             int n = items.getOrDefault(key,0)+delta;
@@ -759,9 +800,10 @@ class CraftRestockRoundTest {
             return action("craft",() -> {
                 crafts++;
                 if (uncertain || residue) {
-                    var residues = residue ? List.of(new WorkstationInteractionResult.Residue(0,RAW,1))
+                    var residues = residue ? List.of(new WorkstationInteractionResult.Residue(0,RAW,1),
+                            new WorkstationInteractionResult.Residue(WorkstationInteractionResult.Residue.CURSOR,RAW,2))
                             : List.<WorkstationInteractionResult.Residue>of();
-                    done.accept(new CraftingExecutionResult(CraftingExecutionResult.State.FAILED,"待核对",0,0,
+                    done.accept(new CraftingExecutionResult(CraftingExecutionResult.State.FAILED,"工作站未收到服务端回执",0,0,
                             uncertain ? 1 : 0,Map.of(),Map.of(),Map.of(),residues));
                     return;
                 }

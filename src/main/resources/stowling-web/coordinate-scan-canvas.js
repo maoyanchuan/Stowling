@@ -130,24 +130,35 @@
             if (w > 0) svg.style.setProperty("--board-width", Math.round(w * 1.5 * zoom) + "px");
             if (zoomReset) zoomReset.textContent = `${Math.round(zoom * 100)}%`;
             if (zoomOut) zoomOut.disabled = zoom <= 0.5;
-            if (zoomIn) zoomIn.disabled = zoom >= 2.5;
+            if (zoomIn) zoomIn.disabled = zoom >= 3;
         }
 
         /** @param {number} nextZoom @returns {void} */
         function setZoom(nextZoom) {
-            zoom = Math.max(0.5, Math.min(2.5, Math.round(nextZoom * 20) / 20));
+            zoom = Math.max(0.5, Math.min(3, Math.round(nextZoom * 20) / 20));
             applyZoom();
+        }
+
+        /** @returns {void} */
+        function fit() {
+            if (!columns || !rows) return;
+            const availW = Math.max(160, board.clientWidth - 32);
+            const availH = Math.max(160, board.clientHeight - 32);
+            const baseW = columns * unit * 1.5;
+            const baseH = rows * unit * 1.5;
+            const target = Math.min(availW / baseW, availH / baseH);
+            setZoom(Math.max(0.75, Math.min(2.5, target)));
         }
 
         zoomOut?.addEventListener("click", () => setZoom(zoom - 0.25));
         zoomIn?.addEventListener("click", () => setZoom(zoom + 0.25));
         zoomReset?.addEventListener("click", () => setZoom(1));
-        zoomFit?.addEventListener("click", () => {
-            if (!columns) return;
-            const available = Math.max(160, board.clientWidth - 28);
-            const baseWidth = columns * unit * 1.5;
-            setZoom(available / baseWidth);
-        });
+        zoomFit?.addEventListener("click", fit);
+        board.addEventListener("wheel", event => {
+            if (!event.ctrlKey || !columns) return;
+            event.preventDefault();
+            setZoom(zoom + (event.deltaY < 0 ? 0.15 : -0.15));
+        }, {passive: false});
 
         /** @param {string} id @returns {object} */
         function makePiece(id) {
@@ -886,7 +897,7 @@
             if (drawer) drawer(blocksOverlay, unit);
         }
 
-        return {render, reset, setOverlay};
+        return {render, reset, setOverlay, fit};
     }
     window.StowlingScanCanvas = {create};
 })();

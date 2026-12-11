@@ -86,6 +86,7 @@
         pointOptions: document.querySelector("#point-options"),
         regionFields: document.querySelector("#region-fields"),
         categoryFields: document.querySelector("#category-zone-fields"),
+        categorySetupRow: document.querySelector("#category-setup-row"),
         categoryBindings: document.querySelector("#category-bindings"),
         addCategoryBinding: document.querySelector("#add-category-binding"),
         form: document.querySelector("#coordinate-form"),
@@ -1455,6 +1456,9 @@
         setFieldGroupEnabled(nodes.pointOptions, kind === "point");
         setFieldGroupEnabled(nodes.regionFields, kind === "region");
         setFieldGroupEnabled(nodes.categoryFields, kind === "category-zone");
+        if (nodes.categorySetupRow) {
+            setFieldGroupEnabled(nodes.categorySetupRow, kind === "category-zone");
+        }
         if (kind === "category-zone") {
             updateCategoryOptionState();
             for (const card of nodes.categoryBindings.children) {
@@ -2133,8 +2137,10 @@
             : `${coordinates.length} 个资源 · ${folders.length} 个文件夹`;
     }
 
-    /** @param {boolean} collapsed @returns {void} */
-    function setLibraryCollapsed(collapsed) {
+    let libraryAutoCollapsed = false;
+
+    /** @param {boolean} collapsed @param {{auto?: boolean}} [options] @returns {void} */
+    function setLibraryCollapsed(collapsed, {auto = false} = {}) {
         if (!shell) return;
         shell.dataset.libraryCollapsed = String(Boolean(collapsed));
         if (nodes.wideToggle) {
@@ -2143,9 +2149,12 @@
             if (label) label.textContent = collapsed ? "展开位置库" : "宽屏编辑";
             else nodes.wideToggle.textContent = collapsed ? "展开位置库" : "宽屏编辑";
         }
-        try {
-            window.sessionStorage?.setItem("stowling:coordinates-library-collapsed", collapsed ? "1" : "0");
-        } catch (_) {}
+        if (!auto) {
+            libraryAutoCollapsed = false;
+            try {
+                window.sessionStorage?.setItem("stowling:coordinates-library-collapsed", collapsed ? "1" : "0");
+            } catch (_) {}
+        }
     }
 
     try {
@@ -2175,6 +2184,7 @@
             const kind = state.editorKind || selectedCoordinate()?.kind || "point";
             nodes.title.textContent = nodes.name.value.trim() || `${kindLabel(kind)}编辑`;
         }
+        scanEditor?.syncTitle?.();
     });
 
     /** @returns {void} */
@@ -2716,6 +2726,20 @@
 
     bindCategoryOptions(globalCategoryContext);
     scanEditor = window.StowlingCoordinateScan.create(nodes.categoryFields, {
+        setupRow: nodes.categorySetupRow,
+        getTitle: () => nodes.name.value.trim() || selectedCoordinate()?.name || "母版画布",
+        triggerSave: () => nodes.form.requestSubmit(),
+        onCanvasVisibilityChange: inCanvas => {
+            if (inCanvas) {
+                if (shell?.dataset.libraryCollapsed !== "true") {
+                    libraryAutoCollapsed = true;
+                    setLibraryCollapsed(true, {auto: true});
+                }
+            } else if (libraryAutoCollapsed) {
+                libraryAutoCollapsed = false;
+                setLibraryCollapsed(false, {auto: true});
+            }
+        },
         readRegion: () => readRegionFields(nodes.categoryOverall),
         readBindings: readCategoryBindings,
         writeBindings: renderCategoryBindings,

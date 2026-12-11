@@ -30,8 +30,9 @@
 
     /** @param {HTMLElement} root @param {object} helpers @returns {object} */
     function create(root, helpers) {
-        const modeRow = root.querySelector("#category-setup-row");
-        const mode = root.querySelector("#category-setup-mode");
+        const modeRow = helpers.setupRow || root.querySelector("#category-setup-row")
+            || document.querySelector("#category-setup-row");
+        const mode = modeRow.querySelector("#category-setup-mode");
         const panel = root.querySelector("#category-scan-panel");
         const status = root.querySelector("#category-scan-status");
         const start = root.querySelector("#category-scan-start");
@@ -55,6 +56,10 @@
         const rulesPanel = root.querySelector("#category-scan-rules-panel");
         const rescanBtn = root.querySelector("#category-scan-rescan");
         const openCanvasBtn = root.querySelector("#category-scan-open-canvas");
+        const fullscreenBtn = root.querySelector("#category-scan-fullscreen");
+        const fullscreenExitBtn = root.querySelector("#category-scan-fullscreen-exit");
+        const fullscreenTitle = root.querySelector("#category-scan-fullscreen-title");
+        const fullscreenSaveBtn = root.querySelector("#category-scan-fullscreen-save");
         const optionsRoot = root.querySelector(".category-options");
         const recognitionAnchor = optionsRoot.querySelector("#category-recognition-expand");
         const storageRows = [
@@ -96,6 +101,8 @@
         let lastRefreshSummary = null;
         let lastStationPreservation = null;
         let scanTab = "setup";
+        let fullscreen = false;
+        let lastCanvasVisible = null;
         const overlayToggle = root.querySelector(".classic-show-overlay");
         const inspectorCoord = root.querySelector(".inspector-coord");
         const inspectorBlock = root.querySelector(".inspector-block");
@@ -834,10 +841,49 @@
             });
         }
 
+        /** @returns {void} */
+        function syncFullscreenUi() {
+            if (canvasStage) canvasStage.dataset.fullscreen = String(fullscreen);
+            document.body.dataset.canvasFullscreen = String(fullscreen);
+            if (fullscreenBtn) {
+                fullscreenBtn.setAttribute("aria-pressed", String(fullscreen));
+                const label = fullscreenBtn.querySelector("span");
+                if (label) label.textContent = fullscreen ? "退出全屏" : "全屏画布";
+                else fullscreenBtn.textContent = fullscreen ? "退出全屏" : "全屏画布";
+            }
+            if (fullscreenExitBtn) fullscreenExitBtn.hidden = !fullscreen;
+            if (fullscreenTitle) {
+                fullscreenTitle.hidden = !fullscreen;
+                fullscreenTitle.textContent = helpers.getTitle?.() || "母版画布";
+            }
+            if (fullscreenSaveBtn) fullscreenSaveBtn.hidden = !fullscreen;
+        }
+
+        /** @param {boolean} next @param {boolean} [autoFit] @returns {void} */
+        function setFullscreen(next, autoFit = false) {
+            const allowed = active && mode.value === "scan" && Boolean(draft) && scanTab === "canvas";
+            const target = Boolean(next && allowed);
+            if (fullscreen === target) {
+                syncFullscreenUi();
+                return;
+            }
+            fullscreen = target;
+            syncFullscreenUi();
+            if (fullscreen && autoFit) {
+                window.requestAnimationFrame(() => canvas.fit?.());
+            }
+        }
+
         /** @param {boolean} [animate] @returns {void} */
         function update(animate = true) {
             const scanning = active && mode.value === "scan";
             if (scanning && scanTab === "canvas" && !draft) scanTab = "setup";
+            const canvasVisible = scanning && Boolean(draft) && scanTab === "canvas";
+            if (!canvasVisible && fullscreen) setFullscreen(false);
+            if (lastCanvasVisible !== canvasVisible) {
+                lastCanvasVisible = canvasVisible;
+                helpers.onCanvasVisibilityChange?.(canvasVisible);
+            }
             const valid = fresh();
             if (tabsBar) {
                 tabsBar.hidden = !scanning;
@@ -1057,6 +1103,14 @@
                     stageTone: "applied", jumpToCanvas: false}
                 : {stageText: "母版待确认", stageTone: "pending", jumpToCanvas: !pending};
             helpers.setSaveEnabled(canSave(), blocked.reason, blocked.tone, stageMeta);
+            if (fullscreenSaveBtn) {
+                fullscreenSaveBtn.disabled = !canSave();
+                if (!canSave() && blocked.reason) fullscreenSaveBtn.title = blocked.reason;
+                else fullscreenSaveBtn.removeAttribute("title");
+            }
+            if (fullscreenTitle) {
+                fullscreenTitle.textContent = helpers.getTitle?.() || "母版画布";
+            }
         }
 
         /** @returns {void} */
@@ -1273,6 +1327,7 @@
             mode.value = value.setupMode || (value.scan ? "scan" : "manual");
             previousMode = mode.value;
             scanTab = active && mode.value === "scan" && Boolean(draft) ? "canvas" : "setup";
+            if (fullscreen) setFullscreen(false);
             syncSelect();
             update(false);
             if (applied) appliedFingerprint = verificationFingerprint();
@@ -1298,6 +1353,15 @@
             if (!draft) return;
             scanTab = "canvas";
             update(false);
+        });
+        fullscreenBtn?.addEventListener("click", () => setFullscreen(!fullscreen, !fullscreen));
+        fullscreenExitBtn?.addEventListener("click", () => setFullscreen(false));
+        fullscreenSaveBtn?.addEventListener("click", () => helpers.triggerSave?.());
+        document.addEventListener("keydown", event => {
+            if (event.key === "Escape" && fullscreen && !event.defaultPrevented) {
+                event.preventDefault();
+                setFullscreen(false);
+            }
         });
         for (const tabBtn of tabButtons) {
             tabBtn.addEventListener("click", () => {
@@ -1377,6 +1441,11 @@
             }
         });
         return {load, snapshot, canSave, refresh: () => update(false),
+            syncTitle: () => {
+                if (fullscreenTitle) {
+                    fullscreenTitle.textContent = helpers.getTitle?.() || "母版画布";
+                }
+            },
             focusApply: () => {
                 if (!active || mode.value !== "scan" || !draft) return;
                 scanTab = "canvas";

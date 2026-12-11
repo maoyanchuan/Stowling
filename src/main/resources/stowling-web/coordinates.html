@@ -257,7 +257,7 @@
                         </div>
 
                         <form id="coordinate-form" class="editor-form">
-                            <div class="coord-section-card editor-basic-card">
+                            <div class="editor-basic-card">
                                 <div class="editor-basic-row">
                                     <div class="editor-fields">
                                         <label class="field-label" for="coordinate-name">
@@ -276,6 +276,61 @@
                                             Z
                                             <input id="coordinate-z" name="z" type="number" step="1" required>
                                         </label>
+                                    </div>
+                                    <div id="category-setup-row" class="editor-setup-picker" hidden>
+                                        <div class="field-label">
+                                            <span id="category-setup-label">配置方式</span>
+                                            <div class="category-select-wrap"
+                                                 data-category-select="setupMode">
+                                                <select id="category-setup-mode" hidden
+                                                        aria-hidden="true" tabindex="-1">
+                                                    <option value="manual">手动配置</option>
+                                                    <option value="scan">扫描生成</option>
+                                                </select>
+                                                <button id="category-setup-trigger" type="button"
+                                                        class="category-select-trigger" role="combobox"
+                                                        aria-label="配置方式" aria-haspopup="listbox"
+                                                        aria-expanded="false"
+                                                        aria-controls="category-setup-menu">
+                                                    <span class="category-select-current">手动配置</span>
+                                                    <svg aria-hidden="true" width="18" height="18"
+                                                         viewBox="0 0 24 24" fill="none"
+                                                         stroke="currentColor" stroke-width="1.8">
+                                                        <path d="m6 9 6 6 6-6"/>
+                                                    </svg>
+                                                </button>
+                                                <div id="category-setup-menu" role="listbox"
+                                                     class="category-select-menu" aria-label="配置方式"
+                                                     hidden>
+                                                    <button type="button" role="option" tabindex="-1"
+                                                            class="category-select-option"
+                                                            data-category-value="manual"
+                                                            aria-selected="true">
+                                                        <span>手动配置
+                                                            <small>自行设置区域与绑定</small>
+                                                        </span>
+                                                        <svg aria-hidden="true" width="18" height="18"
+                                                             viewBox="0 0 24 24" fill="none"
+                                                             stroke="currentColor" stroke-width="2">
+                                                            <path d="m5 12 4 4L19 6"/>
+                                                        </svg>
+                                                    </button>
+                                                    <button type="button" role="option" tabindex="-1"
+                                                            class="category-select-option"
+                                                            data-category-value="scan"
+                                                            aria-selected="false">
+                                                        <span>扫描生成
+                                                            <small>只填总选区，自动生成配置</small>
+                                                        </span>
+                                                        <svg aria-hidden="true" width="18" height="18"
+                                                             viewBox="0 0 24 24" fill="none"
+                                                             stroke="currentColor" stroke-width="2">
+                                                            <path d="m5 12 4 4L19 6"/>
+                                                        </svg>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
                                     </div>
                                     <div id="coordinate-kind-picker" class="coordinate-kind-picker editor-kind-picker"
                                          hidden>
@@ -391,64 +446,6 @@
 
                             <div id="category-zone-fields" class="coordinate-kind-fields" hidden>
                                 <div class="coordinate-region-stack">
-                                    <div class="coord-section-card category-mode-card">
-                                    <div id="category-setup-row" class="category-option-row">
-                                        <span class="category-option-label">配置方式
-                                            <small>手动填写，或通过总选区扫描生成。</small>
-                                        </span>
-                                        <div class="category-select-wrap"
-                                             data-category-select="setupMode">
-                                            <select id="category-setup-mode" hidden
-                                                    aria-hidden="true" tabindex="-1">
-                                                <option value="manual">手动配置</option>
-                                                <option value="scan">扫描生成</option>
-                                            </select>
-                                            <button id="category-setup-trigger" type="button"
-                                                    class="category-select-trigger" role="combobox"
-                                                    aria-label="配置方式" aria-haspopup="listbox"
-                                                    aria-expanded="false"
-                                                    aria-controls="category-setup-menu">
-                                                <span class="category-select-current">手动配置</span>
-                                                <svg aria-hidden="true" width="18" height="18"
-                                                     viewBox="0 0 24 24" fill="none"
-                                                     stroke="currentColor" stroke-width="1.8">
-                                                    <path d="m6 9 6 6 6-6"/>
-                                                </svg>
-                                            </button>
-                                            <div id="category-setup-menu" role="listbox"
-                                                 class="category-select-menu" aria-label="配置方式"
-                                                 hidden>
-                                                <button type="button" role="option" tabindex="-1"
-                                                        class="category-select-option"
-                                                        data-category-value="manual"
-                                                        aria-selected="true">
-                                                    <span>手动配置
-                                                        <small>自行设置区域与绑定</small>
-                                                    </span>
-                                                    <svg aria-hidden="true" width="18" height="18"
-                                                         viewBox="0 0 24 24" fill="none"
-                                                         stroke="currentColor" stroke-width="2">
-                                                        <path d="m5 12 4 4L19 6"/>
-                                                    </svg>
-                                                </button>
-                                                <button type="button" role="option" tabindex="-1"
-                                                        class="category-select-option"
-                                                        data-category-value="scan"
-                                                        aria-selected="false">
-                                                    <span>扫描生成
-                                                        <small>只填总选区，自动生成配置</small>
-                                                    </span>
-                                                    <svg aria-hidden="true" width="18" height="18"
-                                                         viewBox="0 0 24 24" fill="none"
-                                                         stroke="currentColor" stroke-width="2">
-                                                        <path d="m5 12 4 4L19 6"/>
-                                                    </svg>
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    </div>
-
                                     <div id="category-scan-tabs" class="coord-workspace-tabs" role="tablist"
                                          aria-label="分类区扫描分区" hidden>
                                         <button type="button" role="tab" id="scan-tab-setup"
@@ -583,12 +580,22 @@
     <div id="category-scan-canvas-stage" class="category-scan-canvas-stage">
         <div class="actions category-scan-actions" hidden>
             <div class="category-scan-actions-left">
+                <button id="category-scan-fullscreen-exit" class="fullscreen-exit-btn" type="button" hidden>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15"
+                         fill="none" stroke="currentColor" stroke-width="1.9"
+                         stroke-linecap="round" stroke-linejoin="round">
+                        <path d="m15 18-6-6 6-6"/>
+                    </svg>
+                    <span>退出全屏</span>
+                </button>
+                <strong id="category-scan-fullscreen-title" class="fullscreen-title" hidden></strong>
                 <label class="field-label scan-layer-label" hidden>母版切面
                     <input id="category-scan-layer" type="number" step="1">
                 </label>
             </div>
             <div class="category-scan-actions-right">
                 <button id="category-scan-apply" type="button" class="primary">确认母版并应用</button>
+                <button id="category-scan-fullscreen-save" type="button" class="primary" hidden>保存分类区</button>
                 <button id="category-scan-refresh" type="button" hidden>展示物更新</button>
                 <button id="category-scan-rescan" type="button">重新扫描</button>
                 <button id="category-scan-discard" class="ghost" type="button">放弃本次修改</button>
@@ -621,7 +628,7 @@
                     <button type="button" class="classic-zoom-out" aria-label="缩小画布" title="缩小画布">−</button>
                     <button type="button" class="classic-zoom-reset" aria-label="重置缩放" title="重置为 100%">100%</button>
                     <button type="button" class="classic-zoom-in" aria-label="放大画布" title="放大画布">＋</button>
-                    <button type="button" class="classic-zoom-fit" title="缩放画布以适应当前宽度">适应</button>
+                    <button type="button" class="classic-zoom-fit" title="缩放画布以适应当前视口">适应</button>
                 </div>
                 <div class="classic-size" role="group"
                      aria-label="画布尺寸">
@@ -637,6 +644,15 @@
                         调整画布
                     </button>
                 </div>
+                <button id="category-scan-fullscreen" class="classic-fullscreen-btn" type="button"
+                        aria-pressed="false" title="铺满整个浏览器窗口以获得最大画布操作区">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14"
+                         fill="none" stroke="currentColor" stroke-width="1.9"
+                         stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3"/>
+                    </svg>
+                    <span>全屏画布</span>
+                </button>
             </div>
         </div>
         <div class="area-toolbar" hidden></div>
@@ -647,6 +663,8 @@
             <aside class="area-sidebar" hidden
                    aria-label="区域与站位"></aside>
             <div class="classic-board"></div>
+            <aside class="station-inspector" hidden
+                   aria-label="当前站位编辑"></aside>
         </div>
         <div class="classic-inspector" aria-live="polite">
             <span class="inspector-coord">悬停或点选画布查看坐标与真实方块</span>

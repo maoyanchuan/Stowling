@@ -6,7 +6,13 @@ import java.util.Objects;
 
 /** One item per occupied cell. Stonecutting uses cell 0 and an exact result count per cut. */
 public record WorkstationInteractionRequest(String dimension, BlockPosition position,
-        WorkstationType type, Map<Integer, String> inputs, String resultKey, int resultPerCraft, int requestedCrafts) {
+        WorkstationType type, Map<Integer, String> inputs, String resultKey, int resultPerCraft, int requestedCrafts,
+        Integer displayId, boolean hasReturns) {
+    public WorkstationInteractionRequest(String dimension, BlockPosition position, WorkstationType type,
+            Map<Integer, String> inputs, String resultKey, int resultPerCraft, int requestedCrafts) {
+        this(dimension, position, type, inputs, resultKey, resultPerCraft, requestedCrafts, null, false);
+    }
+
     /** Workbench requests use the recipe's observed yield. Cutting requests must specify resultPerCraft. */
     public WorkstationInteractionRequest(String dimension, BlockPosition position, WorkstationType type,
             Map<Integer, String> inputs, String resultKey, int requestedCrafts) {

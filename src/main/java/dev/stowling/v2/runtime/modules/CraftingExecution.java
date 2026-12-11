@@ -97,7 +97,7 @@ public final class CraftingExecution {
         int crafts = fittingCrafts(step, contents, observation.get().snapshot().slots(), upper);
         if (crafts == 0) return stop(State.FAILED, "主背包放不下本次成品和返还物");
         batch = workstations.start(new WorkstationInteractionRequest(station.dimension(), station.position(),
-                step.workstation(), step.inputs(), step.resultPerCraft().itemKey(), step.resultPerCraft().count(), crafts));
+                step.workstation(), step.inputs(), step.resultPerCraft().itemKey(), step.resultPerCraft().count(), crafts, step.displayId(), !step.returned().isEmpty()));
         return pending("等待工作站回执");
     }
 

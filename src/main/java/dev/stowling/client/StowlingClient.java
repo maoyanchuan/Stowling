@@ -12,6 +12,7 @@ public final class StowlingClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        dev.stowling.client.automation.WorkstationSpeed.register();
         try {
             runtime = StowlingRuntime.start(Minecraft.getInstance());
         } catch (IOException | RuntimeException exception) {

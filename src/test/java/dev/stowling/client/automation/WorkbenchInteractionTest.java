@@ -210,6 +210,109 @@ class WorkbenchInteractionTest {
     private static final Map<Integer, String> TABLE = Map.of(0, PLANKS, 1, PLANKS, 3, PLANKS, 4, PLANKS);
     private static final String LOG = "minecraft:oak_log";
 
+    @Test
+    void delayedPreviewDoesNotStopTwoFullButtonStacksQueuedTogether() {
+        bag.setItem(9, new ItemStack(Items.STONE, 64));
+        bag.setItem(10, new ItemStack(Items.STONE, 64));
+        var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
+                WorkstationType.CRAFTING_TABLE, Map.of(0, "minecraft:stone"), "minecraft:stone_button", 1, 128);
+        start(request, new ItemStack(Items.STONE_BUTTON));
+        var fences = new ArrayList<Boolean>();
+        work.production(burstSender(fences), null);
+        poll();
+        answerWave();
+        assertEquals(128, poll().unconfirmedCrafts());
+        assertEquals(8, fences.size()); // seed, deposit, quick move; refill and repeat.
+        assertEquals(1, fences.stream().filter(Boolean::booleanValue).count());
+        answer();
+        menu.getResultSlot().set(ItemStack.EMPTY);
+        publish();
+        assertEquals(State.PENDING, poll().state());
+        refreshResult();
+        answerWave();
+        var done = poll();
+        assertEquals(State.SUCCEEDED, done.state(), done.reason());
+        assertEquals(128, done.confirmedCrafts());
+        assertEquals(Map.of("minecraft:stone_button", 128), done.products());
+        assertTrue(done.residues().isEmpty());
+    }
+
+    private WorkstationBurst.Sender burstSender(List<Boolean> fences) {
+        return new WorkstationBurst.Sender() {
+            public void click(int index, int button, ContainerInput action, boolean finalClick) {
+                clicks.add(index);
+                buttons.add(button);
+                actions.add(action);
+                fences.add(finalClick);
+            }
+            public void select(int option) { fail("工作台不应选切石配方"); }
+        };
+    }
+
+    @Test
+    void configuredRoundPipelinesSixteenStacksAndWaitsFourTicksBeforeStartingTheNext() {
+        var previous = WorkstationSpeed.current;
+        try {
+            WorkstationSpeed.current = new WorkstationSpeed(4, 16);
+            for (int i = 9; i < 26; i++) bag.setItem(i, new ItemStack(Items.STONE, 64));
+            var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
+                    WorkstationType.CRAFTING_TABLE, Map.of(0, "minecraft:stone"), "minecraft:stone_button", 1, 17 * 64);
+            start(request, new ItemStack(Items.STONE_BUTTON));
+            var fences = new ArrayList<Boolean>();
+            work.production(burstSender(fences), null);
+            poll();
+            answerWave();
+            assertEquals(16 * 64, poll().unconfirmedCrafts());
+            assertEquals(1, fences.stream().filter(Boolean::booleanValue).count());
+            answerWave();
+            int sent = clicks.size();
+            assertEquals(16 * 64, poll().confirmedCrafts());
+            tick += 3;
+            poll();
+            assertEquals(sent, clicks.size());
+            tick++;
+            poll();
+            answerWave();
+            poll();
+            answerWave();
+            var r = poll();
+            assertEquals(State.SUCCEEDED, r.state(), r.reason());
+            assertEquals(17 * 64, r.products().get("minecraft:stone_button"));
+        } finally {
+            WorkstationSpeed.current = previous;
+        }
+    }
+
+    @Test
+    void recipeBookRespectsLocksAndPartialRequestsAndAcceptsServerAlignedGrid() {
+        var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
+                WorkstationType.CRAFTING_TABLE, Map.of(0, "minecraft:stone"), "minecraft:stone_button", 1, 64, 12, false);
+        var display = new net.minecraft.world.item.crafting.display.SlotDisplay.ItemSlotDisplay(Items.STONE_BUTTON);
+        var entry = new net.minecraft.world.item.crafting.display.RecipeDisplayEntry(
+                new net.minecraft.world.item.crafting.display.RecipeDisplayId(12),
+                new net.minecraft.world.item.crafting.display.ShapelessCraftingRecipeDisplay(List.of(
+                        new net.minecraft.world.item.crafting.display.SlotDisplay.ItemSlotDisplay(Items.STONE)), display,
+                        new net.minecraft.world.item.crafting.display.SlotDisplay.ItemSlotDisplay(Items.CRAFTING_TABLE)),
+                java.util.OptionalInt.empty(), net.minecraft.world.item.crafting.RecipeBookCategories.CRAFTING_MISC,
+                java.util.Optional.of(List.of(net.minecraft.world.item.crafting.Ingredient.of(Items.STONE))));
+        var sent = new java.util.concurrent.atomic.AtomicInteger();
+        var fill = new WorkbenchBookFill(bag, menu, request, entry, sent::incrementAndGet);
+        bag.setItem(9, new ItemStack(Items.STONE, 64));
+        publish();
+        var initial = WorkstationSyncObserver.forMenu(menu).latest;
+        assertFalse(fill.start(initial, Set.of(9), 64));
+        assertFalse(fill.start(initial, Set.of(), 12));
+        assertTrue(fill.start(initial, Set.of(), 64));
+        assertEquals(1, sent.get());
+        bag.setItem(9, ItemStack.EMPTY);
+        menu.getInputGridSlots().get(4).set(new ItemStack(Items.STONE, 64));
+        publish();
+        assertNull(fill.confirmed(WorkstationSyncObserver.forMenu(menu).latest));
+        menu.getResultSlot().set(new ItemStack(Items.STONE_BUTTON));
+        publish();
+        assertEquals(Map.of(4, "minecraft:stone"), fill.confirmed(WorkstationSyncObserver.forMenu(menu).latest));
+    }
+
     private void startLogs(int count) {
         bag.setItem(9, new ItemStack(Items.OAK_LOG, count));
         var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),

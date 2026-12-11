@@ -202,6 +202,32 @@ class StonecutterInteractionTest {
         assertEquals(64 * (yield - 1), bag.getItem(10).getCount());
     }
 
+    @Test
+    void queuesTwoCuttingBatchesAndAcceptsOneFinalInventoryReply() {
+        bag.setItem(9, new ItemStack(Items.STONE, 64));
+        bag.setItem(10, new ItemStack(Items.STONE, 64));
+        start(2, 128);
+        var steps = new ArrayList<Runnable>();
+        work.production(new WorkstationBurst.Sender() {
+            public void click(int slot, int button, ContainerInput input, boolean finalClick) {
+                steps.add(() -> menu.clicked(slot, button, input, bag.player));
+            }
+            public void select(int option) {
+                steps.add(() -> assertTrue(menu.clickMenuButton(bag.player, option)));
+            }
+        });
+        loadAndSelect(64, 2);
+        assertEquals(128, next().unconfirmedCrafts());
+        assertEquals(State.PENDING, poll().state());
+        steps.forEach(Runnable::run);
+        publish();
+        var result = poll();
+        assertEquals(State.SUCCEEDED, result.state(), result.reason());
+        assertEquals(Map.of(SLAB, 256), result.products());
+        assertTrue(result.residues().isEmpty());
+        for (int i = 0; i < 9; i++) assertTrue(bag.getItem(i).isEmpty());
+    }
+
     private void fillHotbar() {
         for (int i = 0; i < 9; i++) bag.setItem(i, new ItemStack(Items.DIRT, 64));
     }

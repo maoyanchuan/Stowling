@@ -332,7 +332,7 @@ public final class CraftingPlanner {
                 }
                 var returned = returns(recipe, inputs, crafts);
                 returned.forEach((key, count) -> add(allReturns, key, count));
-                steps.add(new Step(recipe.layout().workstation(), inputs, recipe.result(), crafts, returned));
+                steps.add(new Step(recipe.layout().workstation(), inputs, recipe.result(), crafts, returned, recipe.displayId()));
             }
             add(fresh, targetKey, -Math.min(targetCount, bestCount));
             return new CraftingPlan(context.snapshot.generation(), targetKey, targetCount, bestCount,

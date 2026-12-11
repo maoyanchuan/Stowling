@@ -44,6 +44,12 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
     private final Map<String, Integer> byproducts = new LinkedHashMap<>();
     private Snapshot settled;
     private Step step = Step.START;
+    private Map<Integer, String> inputs;
+    private WorkstationBurst.Sender sender;
+    private WorkbenchBookFill book;
+    private boolean fillingFromBook;
+    private WorkstationBurst burst;
+    private long nextRound;
     private int batchLeft;
     private boolean loading;
     private int inFlightMaxCrafts;
@@ -61,6 +67,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
     WorkbenchInteraction(WorkstationInteractionRequest request, CraftingMenu menu, Inventory inventory,
             Supplier<Set<Integer>> locks, LongSupplier tick, Click click) {
         this.request = request;
+        inputs = request.inputs();
         this.menu = menu;
         this.inventory = inventory;
         this.locks = locks;
@@ -71,10 +78,43 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         deadline = tick.getAsLong() + TIMEOUT_TICKS;
     }
 
+    void production(WorkstationBurst.Sender sender, WorkbenchBookFill book) {
+        this.sender = sender;
+        this.book = book;
+    }
+
     @Override
     public WorkstationInteractionResult poll() {
         if (terminal != null) return terminal;
         long now = tick.getAsLong();
+        if (burst != null) {
+            if (!burst.complete) {
+                if (now >= deadline) return stop(State.FAILED, "工作台批量取货未确认：" + burst.difference);
+                return receipt(State.PENDING, "工作台整批制作中");
+            }
+            int made = burst.confirmed;
+            confirmed += made;
+            inputs.values().forEach(key -> consumed.merge(key, made, Math::addExact));
+            products.merge(request.resultKey(), burst.packed, Math::addExact);
+            String changed = burst.mismatch(sync.latest);
+            burst = null;
+            if (!changed.isEmpty()) return stop(State.FAILED, "入包确认后内容变化：" + changed);
+            settled = sync.latest;
+            batchLeft = 0;
+            step = Step.START;
+            if (confirmed == request.requestedCrafts()) return stop(State.SUCCEEDED, "合成完成，成品已入包");
+        }
+        if (fillingFromBook) {
+            var layout = book.confirmed(sync.latest);
+            if (layout == null) {
+                if (now >= deadline) return stop(State.FAILED, "配方书摆料未确认，请核对工位");
+                return receipt(State.PENDING, "正在用配方书整批摆料");
+            }
+            inputs = layout;
+            settled = sync.latest;
+            fillingFromBook = false;
+            step = Step.TAKE_RESULT;
+        }
         boolean waiting = pendingSlot >= 0 || loading || inFlightMaxCrafts > 0;
         if ((waiting || settled == null) && now >= deadline) {
             return stop(State.FAILED, "工作台服务端同步超时");
@@ -113,8 +153,14 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
             }
         }
         if (step == Step.START) {
+            if (tick.getAsLong() < nextRound) return;
             batchLeft = batchSize(current, locked);
             if (terminal != null) return;
+            if (batchLeft > 0 && book != null && book.start(current, locked, batchLeft)) {
+                fillingFromBook = true;
+                deadline = tick.getAsLong() + TIMEOUT_TICKS;
+                return;
+            }
             step = batchLeft > 0 ? Step.LOAD : Step.SOURCE;
         }
         if (step == Step.LOAD) {
@@ -122,11 +168,11 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
             return;
         }
         if (step == Step.SOURCE) {
-            while (cell < grid.size() && !request.inputs().containsKey(cell)) cell++;
+            while (cell < grid.size() && !inputs.containsKey(cell)) cell++;
             if (cell == grid.size()) {
                 step = Step.TAKE_RESULT;
             } else {
-                String key = request.inputs().get(cell);
+                String key = inputs.get(cell);
                 for (Slot slot : menu.slots) {
                     if (available(slot, locked, 0) && matches(current.slots().get(slot.index), key)) {
                         source = slot.index;
@@ -179,8 +225,9 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
 
     // Zero selects the one-at-a-time path when any ingredient's remainder is present or unknown.
     private int batchSize(Snapshot current, Set<Integer> locked) {
+        if (request.hasReturns()) return 0;
         Map<String, Integer> demand = new LinkedHashMap<>();
-        request.inputs().values().forEach(key -> demand.merge(key, 1, Integer::sum));
+        inputs.values().forEach(key -> demand.merge(key, 1, Integer::sum));
         Map<String, Integer> stock = new LinkedHashMap<>();
         int crafts = request.requestedCrafts() - confirmed;
         for (Slot slot : menu.slots) {
@@ -235,7 +282,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         boolean complete = true;
         cells:
         for (int i = 0; i < grid.size(); i++) {
-            String key = request.inputs().get(i);
+            String key = inputs.get(i);
             if (key == null) continue;
             int target = grid.get(i).index;
             int loaded = expected.get(target).getCount();
@@ -267,7 +314,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         Step next = complete ? Step.TAKE_RESULT : Step.LOAD;
         loading = true;
         deadline = tick.getAsLong() + TIMEOUT_TICKS;
-        nextClick = tick.getAsLong() + CLICK_INTERVAL;
+        nextClick = tick.getAsLong() + (sender == null ? CLICK_INTERVAL : 0);
         sync.awaitFullBatch(clicks.size(), (after, last) -> {
             if (terminal != null) return;
             if (tick.getAsLong() >= deadline) {
@@ -292,6 +339,20 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
     }
 
     private void takeBatch(Snapshot before, ItemStack product, Set<Integer> locked) {
+        if (sender != null) {
+            var cells = new LinkedHashMap<Integer, String>();
+            inputs.forEach((cell, key) -> cells.put(grid.get(cell).index, key));
+            var speed = WorkstationSpeed.current;
+            burst = WorkstationBurst.plan(menu, inventory, locked, before, cells, menu.getResultSlot().index,
+                    10, -1, request.requestedCrafts() - confirmed, speed.batches());
+            if (burst != null) {
+                observedProduct = product;
+                nextRound = tick.getAsLong() + speed.interval();
+                deadline = tick.getAsLong() + TIMEOUT_TICKS;
+                burst.send(sender, sync);
+                return;
+            }
+        }
         // A successful load (or previous take) verified exactly batchLeft items in every recipe cell.
         int gridCrafts = batchLeft;
         int yield = product.getCount();
@@ -321,7 +382,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         var replies = clicks.iterator();
         observedProduct = product;
         deadline = tick.getAsLong() + TIMEOUT_TICKS;
-        nextClick = tick.getAsLong() + CLICK_INTERVAL;
+        nextClick = tick.getAsLong() + (sender == null ? CLICK_INTERVAL : 0);
         sync.awaitFullBatch(clicks.size(), (after, last) -> {
             if (terminal != null) return;
             if (!recordOutput(before, after, product, cargo)) {
@@ -350,7 +411,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         int carried = settled.cursor().getCount();
         if (slot == menu.getResultSlot().index) {
             int takes = quick ? batchLeft : 1;
-            for (int cell : request.inputs().keySet()) {
+            for (int cell : inputs.keySet()) {
                 int index = grid.get(cell).index;
                 var ingredient = expected.get(index);
                 expected.set(index, ingredient.copyWithCount(ingredient.getCount() - takes));
@@ -417,7 +478,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         int gained = cargo.count(after) - cargo.count(before);
         if (gained < deposited || gained + cursor.getCount() != used * product.getCount()) return false;
         if (used > proved) {
-            for (String key : request.inputs().values()) consumed.merge(key, used - proved, Math::addExact);
+            for (String key : inputs.values()) consumed.merge(key, used - proved, Math::addExact);
             confirmed += used - proved;
             proved = used;
         }
@@ -443,7 +504,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         pendingSlot = slot;
         long now = tick.getAsLong();
         deadline = now + TIMEOUT_TICKS;
-        nextClick = now + CLICK_INTERVAL;
+        nextClick = now + (sender == null ? CLICK_INTERVAL : 0);
         sync.nextFull = this::answered;
         click.send(slot, button, ContainerInput.PICKUP);
     }
@@ -563,8 +624,9 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         }
         int uncertain = inFlightMaxCrafts - proved + (pendingSlot >= 0 && step == Step.TAKE_RESULT ? 1 : 0);
         int requested = request.requestedCrafts();
-        return new WorkstationInteractionResult(state, reason, requested, confirmed,
+        var result = new WorkstationInteractionResult(state, reason, requested, confirmed,
                 requested - confirmed - uncertain, uncertain, consumed, products, byproducts, residues);
+        return burst == null ? result : burst.include(result);
     }
 
     private static void addResidue(List<Residue> residues, int cell, ItemStack item) {

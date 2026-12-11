@@ -54,7 +54,15 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
     private int proved;
     private int stored;
     private String activity = "等待切石机初始同步";
+    private WorkstationBurst.Sender sender;
+    private WorkstationBurst burst;
+    private long nextRound;
+    private int selectedOption;
     private WorkstationInteractionResult terminal;
+
+    void production(WorkstationBurst.Sender sender) {
+        this.sender = sender;
+    }
 
     StonecutterInteraction(WorkstationInteractionRequest request, StonecutterMenu menu, Inventory inventory,
             Supplier<Set<Integer>> locks, ContextMap displayContext, LongSupplier tick,
@@ -75,6 +83,20 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
     public WorkstationInteractionResult poll() {
         if (terminal != null) return terminal;
         long now = tick.getAsLong();
+        if (burst != null) {
+            if (!burst.complete) {
+                if (now >= deadline) return stop(State.FAILED, "切石批量取货未确认：" + burst.difference);
+                return receipt(State.PENDING, "切石机整批制作中");
+            }
+            confirmed += burst.confirmed;
+            deposited += burst.packed;
+            String changed = burst.mismatch(sync.latest);
+            burst = null;
+            if (!changed.isEmpty()) return stop(State.FAILED, "入包确认后内容变化：" + changed);
+            settled = sync.latest;
+            step = Step.LOAD;
+            if (remaining() == 0) return stop(State.SUCCEEDED, "切石完成，成品已入包");
+        }
         if ((waiting || settled == null) && now >= deadline) return stop(State.FAILED, "切石机服务端同步超时");
         var current = sync.latest;
         if (waiting || current == null) return receipt(State.PENDING, activity);
@@ -89,7 +111,7 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         }
         if (now >= nextClick) {
             switch (step) {
-                case LOAD -> load(locks.get());
+                case LOAD -> { if (now >= nextRound) load(locks.get()); }
                 case SELECT -> selectRecipe();
                 case TAKE -> take(locks.get());
             }
@@ -157,6 +179,7 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
                 activity = "选配方，按钮号=" + i + "，可见选项数=" + entries.size() + "，期望格1=" + describe(option);
                 beginWave();
                 sync.nextResult = this::recipeReply;
+                selectedOption = i;
                 buttonClick.accept(i);
                 return;
             }
@@ -190,6 +213,18 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         if (!expectedResult(product)) {
             stop(State.FAILED, "切石机结果格与预期成品或数量不符");
             return;
+        }
+        if (sender != null) {
+            var speed = WorkstationSpeed.current;
+            burst = WorkstationBurst.plan(menu, inventory, locked, settled, request.inputs(), RESULT_SLOT, 2,
+                    selectedOption, remaining(), speed.batches());
+            if (burst != null) {
+                activity = "整批切石";
+                nextRound = tick.getAsLong() + speed.interval();
+                deadline = tick.getAsLong() + WorkbenchInteraction.TIMEOUT_TICKS;
+                burst.send(sender, sync);
+                return;
+            }
         }
         int inputs = item(INPUT_SLOT).getCount();
         int yield = product.getCount();
@@ -288,7 +323,7 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         waiting = true;
         long now = tick.getAsLong();
         deadline = now + WorkbenchInteraction.TIMEOUT_TICKS;
-        nextClick = now + CLICK_INTERVAL;
+        nextClick = now + (sender == null ? CLICK_INTERVAL : 0);
     }
 
     private boolean timedOut() {
@@ -364,10 +399,11 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         }
         int counted = confirmed + proved;
         int packed = deposited + stored;
-        return new WorkstationInteractionResult(state, reason, request.requestedCrafts(), counted,
+        var result = new WorkstationInteractionResult(state, reason, request.requestedCrafts(), counted,
                 remaining() - inFlightMaxCrafts, inFlightMaxCrafts - proved,
                 counted == 0 ? Map.of() : Map.of(request.inputs().get(0), counted),
                 packed == 0 ? Map.of() : Map.of(request.resultKey(), packed), Map.of(), residues);
+        return burst == null ? result : burst.include(result);
     }
 
     private static void addResidue(List<Residue> residues, int cell, ItemStack item) {

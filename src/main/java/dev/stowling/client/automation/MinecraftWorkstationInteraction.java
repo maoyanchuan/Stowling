@@ -54,13 +54,15 @@ public final class MinecraftWorkstationInteraction implements WorkstationInterac
         else active.bind(menu);
     }
 
-    private final class Visit implements Batch {
+    private final class Visit implements Batch, WorkstationBurst.Sender {
         private final WorkstationInteractionRequest request;
         private final BlockPos pos;
         private final LocalPlayer player = client.player;
         private final ClientLevel level = client.level;
         private final boolean stonecutting;
         private final String station;
+        private final Object recipes = player == null ? null : player.getRecipeBook().getCollections();
+        private final Object cuttingRecipes = level == null ? null : level.recipeAccess();
         private AbstractContainerMenu menu;
         private WorkbenchInteraction work;
         private StonecutterInteraction cutter;
@@ -78,6 +80,8 @@ public final class MinecraftWorkstationInteraction implements WorkstationInterac
         private String siteFailure() {
             if (player == null || level == null || player != client.player || level != client.level
                     || client.gameMode == null) return "工作站所在世界或玩家已切换";
+            if (recipes != player.getRecipeBook().getCollections() || cuttingRecipes != level.recipeAccess())
+                return "制作期间配方已刷新";
             if (!request.dimension().equals(level.dimension().identifier().toString())) return "目标维度不匹配";
             if (!player.isWithinBlockInteractionRange(pos, 0)) return "当前位置够不到" + station;
             if (!level.getBlockState(pos).is(stonecutting ? Blocks.STONECUTTER : Blocks.CRAFTING_TABLE)) {
@@ -119,20 +123,31 @@ public final class MinecraftWorkstationInteraction implements WorkstationInterac
                 menu = stone;
                 cutter = new StonecutterInteraction(request, stone, player.getInventory(), locks,
                         SlotDisplayContext.fromLevel(level), () -> player.tickCount, this::click,
-                        index -> player.connection.send(new ServerboundContainerButtonClickPacket(stone.containerId, index)));
+                        this::select);
+                cutter.production(this);
             } else if (menu == null && !stonecutting && opened instanceof CraftingMenu table) {
                 menu = table;
                 work = new WorkbenchInteraction(request, table, player.getInventory(), locks,
                         () -> player.tickCount, this::click);
+                work.production(this, WorkbenchBookFill.forPlayer(player, table, request));
             } else finish(State.FAILED, station + "界面已被替换");
+        }
+
+        @Override
+        public void select(int option) {
+            player.connection.send(new ServerboundContainerButtonClickPacket(menu.containerId, option));
+        }
+
+        @Override
+        public void click(int slot, int button, ContainerInput input, boolean finalClick) {
+            player.connection.send(new ServerboundContainerClickPacket(menu.containerId, finalClick ? -1 : menu.getStateId(),
+                    (short) slot, (byte) button, input, new Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
         }
 
         private void click(int slot, int button, ContainerInput input) {
             // A stale state ID asks vanilla to send the complete authoritative menu after the
             // click. No local prediction: only the observed server response advances the batch.
-            player.connection.send(new ServerboundContainerClickPacket(menu.containerId, -1,
-                    (short) slot, (byte) button, input, new Int2ObjectOpenHashMap<>(),
-                    HashedStack.EMPTY));
+            click(slot, button, input, true);
         }
 
         @Override

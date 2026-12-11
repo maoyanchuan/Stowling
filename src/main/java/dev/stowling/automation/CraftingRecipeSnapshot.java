@@ -36,7 +36,11 @@ public record CraftingRecipeSnapshot(long generation, List<Recipe> recipes, List
     }
 
     /** Occupied cells use workstation numbering (0..8 with row stride 3, or cell 0 for a cut). */
-    public record Recipe(Layout layout, int width, int height, Map<Integer, Slot> cells, Amount result) {
+    public record Recipe(Layout layout, int width, int height, Map<Integer, Slot> cells, Amount result, Integer displayId) {
+        public Recipe(Layout layout, int width, int height, Map<Integer, Slot> cells, Amount result) {
+            this(layout, width, height, cells, result, null);
+        }
+
         public Recipe {
             cells = Map.copyOf(cells);
         }

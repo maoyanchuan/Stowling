@@ -34,17 +34,17 @@ final class CraftingRecipeReader {
             for (var entry : collection.getRecipes()) {
                 if (entry.display() instanceof ShapedCraftingRecipeDisplay shaped) {
                     read(Layout.SHAPED, shaped.width(), shaped.height(), shaped.ingredients(),
-                            entry.craftingRequirements(), shaped.result(), isTable(shaped.craftingStation(), context), context);
+                            entry.craftingRequirements(), shaped.result(), isTable(shaped.craftingStation(), context), context, entry.id().index());
                 } else if (entry.display() instanceof ShapelessCraftingRecipeDisplay shapeless) {
                     int size = shapeless.ingredients().size();
                     read(Layout.SHAPELESS, Math.min(3, size), (size + 2) / 3, shapeless.ingredients(),
-                            entry.craftingRequirements(), shapeless.result(), isTable(shapeless.craftingStation(), context), context);
+                            entry.craftingRequirements(), shapeless.result(), isTable(shapeless.craftingStation(), context), context, entry.id().index());
                 }
             }
         }
         for (var cut : synced.stonecutterRecipes().entries()) {
             read(Layout.STONECUTTING, 1, 1, List.of(cut.input().display()), Optional.of(List.of(cut.input())),
-                    cut.recipe().optionDisplay(), true, context);
+                    cut.recipe().optionDisplay(), true, context, null);
         }
     }
 
@@ -54,7 +54,7 @@ final class CraftingRecipeReader {
     }
 
     private void read(Layout layout, int width, int height, List<SlotDisplay> displays,
-            Optional<List<Ingredient>> requirements, SlotDisplay output, boolean knownStation, ContextMap context) {
+            Optional<List<Ingredient>> requirements, SlotDisplay output, boolean knownStation, ContextMap context, Integer displayId) {
         Optional<String> resultKey = Optional.empty();
         try {
             ItemStack product = fixedStack(output, context);
@@ -82,7 +82,7 @@ final class CraftingRecipeReader {
                     && displays.subList(1, displays.size()).stream().allMatch(displays.get(1)::equals)) {
                 throw new Unavailable("无序配方展示无法确认成品是否继承原料组件");
             }
-            recipes.add(new Recipe(layout, width, height, cells, result));
+            recipes.add(new Recipe(layout, width, height, cells, result, displayId));
         } catch (Unavailable unavailable) {
             skipped.add(new Skipped(layout, resultKey, unavailable.getMessage()));
         }

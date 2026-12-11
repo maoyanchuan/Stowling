@@ -28,7 +28,12 @@ public record CraftingPlan(long generation, String targetKey, int requested, lon
     }
 
     public record Step(WorkstationType workstation, Map<Integer, String> inputs, Amount resultPerCraft,
-            int crafts, Map<String, Long> returned) {
+            int crafts, Map<String, Long> returned, Integer displayId) {
+        public Step(WorkstationType workstation, Map<Integer, String> inputs, Amount resultPerCraft,
+                int crafts, Map<String, Long> returned) {
+            this(workstation, inputs, resultPerCraft, crafts, returned, null);
+        }
+
         public Step {
             inputs = Map.copyOf(inputs);
             returned = Map.copyOf(returned);

@@ -51,10 +51,20 @@
     let categoryMenuOpen = null;
     let renamingFolderId = "";
     let folderMenuState = null;
+    let libraryQuery = "";
+    let libraryKindFilter = "all";
     const reveals = new WeakMap();
     const workspace = document.querySelector("#workspace") || document.body;
+    const shell = document.querySelector(".coordinate-shell");
     const nodes = {
         list: document.querySelector("#coordinate-list"),
+        search: document.querySelector("#coordinate-search"),
+        kindFilterButtons: Array.from(document.querySelectorAll("#coordinate-kind-filter [data-filter-kind]")),
+        collapseLibrary: document.querySelector("#library-collapse-toggle"),
+        wideToggle: document.querySelector("#editor-wide-toggle"),
+        kindBadge: document.querySelector("#editor-kind-badge"),
+        stageBadge: document.querySelector("#editor-stage-badge"),
+        jumpApply: document.querySelector("#editor-jump-apply"),
         add: document.querySelector("#add-coordinate"),
         kind: document.querySelector("#coordinate-kind"),
         kindWrap: document.querySelector(".coordinate-kind-select"),
@@ -1402,7 +1412,9 @@
         syncKindMenu(kind);
         if (coordinate) {
             if (!coordinate.saved) {
+                coordinate.kind = kind;
                 setStatus(`已创建${kindLabel(kind)}草稿，请保存${kindLabel(kind)}。`, "success");
+                renderLibrary();
             }
             populateEditor(coordinate);
         }
@@ -1412,8 +1424,20 @@
     /** @param {Coordinate} coordinate @returns {void} */
     function populateEditor(coordinate) {
         const kind = state.editorKind || coordinate.kind || "point";
+        nodes.form.dataset.editorKind = kind;
         nodes.kindPicker.hidden = !state.showKindPicker;
-        nodes.title.textContent = `${kindLabel(kind)}编辑`;
+        nodes.title.textContent = coordinate.name?.trim() || `${kindLabel(kind)}编辑`;
+        if (nodes.kindBadge) {
+            nodes.kindBadge.textContent = kindLabel(kind);
+            nodes.kindBadge.dataset.kind = kind;
+        }
+        if (nodes.stageBadge && kind !== "category-zone") {
+            nodes.stageBadge.hidden = true;
+            nodes.stageBadge.textContent = "";
+        }
+        if (nodes.jumpApply && kind !== "category-zone") {
+            nodes.jumpApply.hidden = true;
+        }
         syncKindMenu(kind);
         nodes.subtitle.textContent = kind === coordinate.kind
             ? coordinateSummary(coordinate)
@@ -1509,7 +1533,9 @@
             + `stroke-linejoin="round">${iconPath}</svg>`
             + `<span class="coordinate-item-copy"><strong></strong><span class="coordinate-item-meta"></span></span>`;
         item.querySelector("strong").textContent = coordinate.name;
-        item.querySelector(".coordinate-item-meta").textContent = kindLabel(coordinate.kind);
+        const meta = item.querySelector(".coordinate-item-meta");
+        meta.textContent = kindLabel(coordinate.kind);
+        meta.dataset.kind = coordinate.kind;
         item.addEventListener("click", () => {
             if (coordinate.id === state.selectedId || !leaveEditor()) return;
             state.selectedId = coordinate.id;
@@ -1792,14 +1818,30 @@
         items[index]?.focus();
     });
 
+    /** @param {Coordinate} coordinate @returns {boolean} */
+    function matchesLibraryFilter(coordinate) {
+        if (libraryKindFilter !== "all" && coordinate.kind !== libraryKindFilter) return false;
+        if (!libraryQuery) return true;
+        return String(coordinate.name || "").toLowerCase().includes(libraryQuery);
+    }
+
+    /** @returns {boolean} */
+    function isLibraryFiltered() {
+        return Boolean(libraryQuery) || libraryKindFilter !== "all";
+    }
+
     /** @param {object} folder @returns {void} */
     function renderFolder(folder) {
-        const items = coordinates.filter(value => value.folderId === folder.id);
+        const filtered = isLibraryFiltered();
+        const allItems = coordinates.filter(value => value.folderId === folder.id);
+        const items = filtered ? allItems.filter(matchesLibraryFilter) : allItems;
+        if (filtered && !items.length) return;
         const isRenaming = renamingFolderId === folder.id;
+        const collapsed = filtered ? false : Boolean(folder.collapsed);
         const section = document.createElement("section");
         section.className = "coordinate-folder";
         section.dataset.folderId = folder.id;
-        section.dataset.collapsed = String(folder.collapsed);
+        section.dataset.collapsed = String(collapsed);
         section.dataset.hasActive = String(items.some(value => value.id === state.selectedId));
 
         const row = document.createElement("div");
@@ -2049,21 +2091,91 @@
             nodes.footer.textContent = "";
             return;
         }
+        const filtered = isLibraryFiltered();
         folders.forEach(renderFolder);
         const root = document.createElement("div");
         root.className = "coordinate-root-list";
         bindRootDrop(root);
-        coordinates.filter(coordinate => !coordinate.folderId)
-            .forEach(coordinate => renderItem(coordinate, root));
-        if (!root.children.length) {
-            root.append(document.createElement("div"));
-            root.firstElementChild.className = "coordinate-root-empty";
-            root.firstElementChild.textContent = "根目录暂无坐标";
+        const rootItems = coordinates.filter(coordinate => !coordinate.folderId
+            && (!filtered || matchesLibraryFilter(coordinate)));
+        rootItems.forEach(coordinate => renderItem(coordinate, root));
+        if (!filtered && !root.children.length) {
+            const empty = document.createElement("div");
+            empty.className = "coordinate-root-empty";
+            empty.textContent = "根目录暂无坐标";
+            root.append(empty);
         }
-        nodes.list.append(root);
-        nodes.footer.textContent = `${coordinates.length} 个资源 · ${folders.length} 个文件夹`;
-
+        if (root.children.length || !filtered) nodes.list.append(root);
+        const matched = filtered ? coordinates.filter(matchesLibraryFilter).length : coordinates.length;
+        if (filtered && matched === 0) {
+            const empty = document.createElement("div");
+            empty.className = "coordinate-filter-empty";
+            const copy = document.createElement("p");
+            copy.textContent = "没有符合筛选条件的位置";
+            const reset = document.createElement("button");
+            reset.type = "button";
+            reset.className = "ghost";
+            reset.textContent = "清除筛选";
+            reset.addEventListener("click", () => {
+                libraryQuery = "";
+                libraryKindFilter = "all";
+                if (nodes.search) nodes.search.value = "";
+                nodes.kindFilterButtons.forEach(btn => {
+                    btn.setAttribute("aria-pressed", String(btn.dataset.filterKind === "all"));
+                });
+                renderLibrary();
+            });
+            empty.append(copy, reset);
+            nodes.list.append(empty);
+        }
+        nodes.footer.textContent = filtered
+            ? `显示 ${matched} / ${coordinates.length} 个资源 · ${folders.length} 个文件夹`
+            : `${coordinates.length} 个资源 · ${folders.length} 个文件夹`;
     }
+
+    /** @param {boolean} collapsed @returns {void} */
+    function setLibraryCollapsed(collapsed) {
+        if (!shell) return;
+        shell.dataset.libraryCollapsed = String(Boolean(collapsed));
+        if (nodes.wideToggle) {
+            nodes.wideToggle.setAttribute("aria-pressed", String(Boolean(collapsed)));
+            const label = nodes.wideToggle.querySelector("span");
+            if (label) label.textContent = collapsed ? "展开位置库" : "宽屏编辑";
+            else nodes.wideToggle.textContent = collapsed ? "展开位置库" : "宽屏编辑";
+        }
+        try {
+            window.sessionStorage?.setItem("stowling:coordinates-library-collapsed", collapsed ? "1" : "0");
+        } catch (_) {}
+    }
+
+    try {
+        if (window.sessionStorage?.getItem("stowling:coordinates-library-collapsed") === "1") {
+            setLibraryCollapsed(true);
+        }
+    } catch (_) {}
+    nodes.collapseLibrary?.addEventListener("click", () => setLibraryCollapsed(true));
+    nodes.wideToggle?.addEventListener("click", () => {
+        setLibraryCollapsed(shell?.dataset.libraryCollapsed !== "true");
+    });
+    nodes.search?.addEventListener("input", () => {
+        libraryQuery = nodes.search.value.trim().toLowerCase();
+        renderLibrary();
+    });
+    nodes.kindFilterButtons.forEach(btn => {
+        btn.addEventListener("click", () => {
+            libraryKindFilter = btn.dataset.filterKind || "all";
+            nodes.kindFilterButtons.forEach(other => {
+                other.setAttribute("aria-pressed", String(other === btn));
+            });
+            renderLibrary();
+        });
+    });
+    nodes.name.addEventListener("input", () => {
+        if (nodes.title) {
+            const kind = state.editorKind || selectedCoordinate()?.kind || "point";
+            nodes.title.textContent = nodes.name.value.trim() || `${kindLabel(kind)}编辑`;
+        }
+    });
 
     /** @returns {void} */
     function render() {
@@ -2631,7 +2743,7 @@
             }
         },
         reveal,
-        setSaveEnabled: (enabled, reason = "", tone = "") => {
+        setSaveEnabled: (enabled, reason = "", tone = "", meta = {}) => {
             const submit = nodes.form.querySelector("button[type=submit]");
             submit.disabled = !enabled;
             if (!enabled && reason) {
@@ -2641,7 +2753,24 @@
                 submit.removeAttribute("title");
                 if (nodes.status.dataset.scanBlocked === "true") setStatus("");
             }
+            if (nodes.jumpApply) {
+                nodes.jumpApply.hidden = !meta?.jumpToCanvas;
+            }
+            if (nodes.stageBadge) {
+                if (meta?.stageText) {
+                    nodes.stageBadge.hidden = false;
+                    nodes.stageBadge.textContent = meta.stageText;
+                    nodes.stageBadge.dataset.stage = meta.stageTone || "";
+                } else {
+                    nodes.stageBadge.hidden = true;
+                    nodes.stageBadge.textContent = "";
+                    delete nodes.stageBadge.dataset.stage;
+                }
+            }
         }
+    });
+    nodes.jumpApply?.addEventListener("click", () => {
+        scanEditor?.focusApply?.();
     });
     document.addEventListener("pointerdown", event => {
         if (kindMenuOpen && !nodes.kindWrap.contains(event.target)) setKindMenuOpen(false);

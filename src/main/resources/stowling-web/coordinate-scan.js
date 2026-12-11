@@ -46,6 +46,15 @@
         const layer = root.querySelector("#category-scan-layer");
         const results = root.querySelector("#category-scan-results");
         const scanStorage = root.querySelector("#category-scan-storage");
+        const tabsBar = root.querySelector("#category-scan-tabs");
+        const tabButtons = Array.from(root.querySelectorAll("#category-scan-tabs [data-scan-tab]"));
+        const canvasTabBadge = root.querySelector("#scan-tab-canvas-badge");
+        const overallCard = root.querySelector("#category-region-overall-card");
+        const setupCard = root.querySelector("#category-scan-setup-card");
+        const canvasStage = root.querySelector("#category-scan-canvas-stage");
+        const rulesPanel = root.querySelector("#category-scan-rules-panel");
+        const rescanBtn = root.querySelector("#category-scan-rescan");
+        const openCanvasBtn = root.querySelector("#category-scan-open-canvas");
         const optionsRoot = root.querySelector(".category-options");
         const recognitionAnchor = optionsRoot.querySelector("#category-recognition-expand");
         const storageRows = [
@@ -86,6 +95,7 @@
         let pendingRefreshSave = false;
         let lastRefreshSummary = null;
         let lastStationPreservation = null;
+        let scanTab = "setup";
         const overlayToggle = root.querySelector(".classic-show-overlay");
         const inspectorCoord = root.querySelector(".inspector-coord");
         const inspectorBlock = root.querySelector(".inspector-block");
@@ -123,6 +133,7 @@
             }
             helpers.changed();
             previousMode = mode.value;
+            if (mode.value === "scan") scanTab = draft ? "canvas" : "setup";
             update();
         });
         const syncMarkerRefreshMode = markerRefreshRow ? helpers.bindMode(markerRefreshRow, () => {
@@ -135,7 +146,7 @@
 
         /** @returns {object|null} */
         function currentRegion() {
-            const fields = [...root.querySelectorAll('[id^="category-overall-"]')];
+            const fields = [...root.querySelectorAll('input[id^="category-overall-"]')];
             if (fields.some(field => !field.value.trim() || !field.validity.valid)) return null;
             return helpers.readRegion();
         }
@@ -758,8 +769,9 @@
                     recognitionAnchor.before(host);
                 }
             }
-            scanStorage.hidden = !scanning;
-            scanStorage.inert = !scanning;
+            const showStorage = scanning && scanTab === "rules";
+            scanStorage.hidden = !showStorage;
+            scanStorage.inert = !showStorage;
             if (placedForScan !== scanning) {
                 placedForScan = scanning;
                 helpers.syncOptionState?.();
@@ -825,16 +837,53 @@
         /** @param {boolean} [animate] @returns {void} */
         function update(animate = true) {
             const scanning = active && mode.value === "scan";
+            if (scanning && scanTab === "canvas" && !draft) scanTab = "setup";
+            const valid = fresh();
+            if (tabsBar) {
+                tabsBar.hidden = !scanning;
+                for (const tabBtn of tabButtons) {
+                    const key = tabBtn.dataset.scanTab;
+                    tabBtn.setAttribute("aria-selected", String(key === scanTab));
+                    tabBtn.disabled = key === "canvas" && !draft;
+                }
+            }
+            if (canvasTabBadge) {
+                if (!scanning || !draft) {
+                    canvasTabBadge.hidden = true;
+                    canvasTabBadge.textContent = "";
+                    delete canvasTabBadge.dataset.tone;
+                } else if (!valid) {
+                    canvasTabBadge.hidden = false;
+                    canvasTabBadge.textContent = "已过期";
+                    canvasTabBadge.dataset.tone = "stale";
+                } else if (applied) {
+                    canvasTabBadge.hidden = false;
+                    canvasTabBadge.textContent = "已应用";
+                    canvasTabBadge.dataset.tone = "applied";
+                } else {
+                    canvasTabBadge.hidden = false;
+                    canvasTabBadge.textContent = "待确认";
+                    canvasTabBadge.dataset.tone = "pending";
+                }
+            }
+            if (overallCard) overallCard.hidden = scanning && scanTab !== "setup";
+            if (setupCard) setupCard.hidden = !scanning || scanTab !== "setup";
+            if (canvasStage) canvasStage.hidden = !scanning || !draft || scanTab !== "canvas";
+            if (rulesPanel) rulesPanel.hidden = scanning && scanTab !== "rules";
+            if (openCanvasBtn) openCanvasBtn.hidden = !scanning || !draft || scanTab !== "setup";
             syncStoragePlacement(scanning);
-            const showDetails = active && (!scanning || Boolean(draft && expanded));
-            helpers.reveal(panel, scanning, animate);
+            const showDetails = active && (!scanning || Boolean(draft && expanded && scanTab === "rules"));
+            helpers.reveal(panel, scanning && scanTab !== "rules", false);
             helpers.reveal(details, showDetails, animate);
             configuration.disabled = !showDetails;
-            toggle.hidden = !scanning || !draft;
+            toggle.hidden = !scanning || !draft || scanTab !== "rules";
             toggle.setAttribute("aria-expanded", String(showDetails));
-            const valid = fresh();
             start.disabled = pending || !currentRegion();
             start.textContent = pending ? "正在读取游戏选区…" : draft ? "重新扫描" : "开始扫描";
+            if (rescanBtn) {
+                rescanBtn.disabled = pending || !currentRegion();
+                rescanBtn.textContent = pending ? "正在读取…" : "重新扫描";
+            }
             apply.disabled = pending || !valid || groups.some(group =>
                 !group.markerRegion || !group.storageRegion);
             apply.textContent = applied ? "已应用当前母版" : "确认母版并应用";
@@ -1000,7 +1049,14 @@
                 }
             }
             const blocked = saveBlockReason();
-            helpers.setSaveEnabled(canSave(), blocked.reason, blocked.tone);
+            const goodCount = draft?.slices?.filter(slice => !slice.reason).length || 0;
+            const stageMeta = !scanning ? {stageText: "", stageTone: "", jumpToCanvas: false}
+                : !draft ? {stageText: "待扫描", stageTone: "idle", jumpToCanvas: false}
+                : !valid ? {stageText: "选区已变更", stageTone: "stale", jumpToCanvas: false}
+                : applied ? {stageText: `已应用 · ${goodCount}/${draft.sliceCount} 片`,
+                    stageTone: "applied", jumpToCanvas: false}
+                : {stageText: "母版待确认", stageTone: "pending", jumpToCanvas: !pending};
+            helpers.setSaveEnabled(canSave(), blocked.reason, blocked.tone, stageMeta);
         }
 
         /** @returns {void} */
@@ -1145,6 +1201,7 @@
                 if (requestId !== generation || mode.value !== "scan"
                         || key !== regionKey(currentRegion())) return;
                 acceptScan(result.scan);
+                if (!confirming) scanTab = "canvas";
                 let nextOptions = copy(request.categoryOptions);
                 const detectedSupports = !confirming && Array.isArray(result.detectedSupportBlockIds)
                     ? result.detectedSupportBlockIds.map(id => String(id).trim()).filter(Boolean)
@@ -1215,6 +1272,7 @@
             }
             mode.value = value.setupMode || (value.scan ? "scan" : "manual");
             previousMode = mode.value;
+            scanTab = active && mode.value === "scan" && Boolean(draft) ? "canvas" : "setup";
             syncSelect();
             update(false);
             if (applied) appliedFingerprint = verificationFingerprint();
@@ -1235,6 +1293,20 @@
         }
 
         start.addEventListener("click", () => requestScan("preview"));
+        rescanBtn?.addEventListener("click", () => requestScan("preview"));
+        openCanvasBtn?.addEventListener("click", () => {
+            if (!draft) return;
+            scanTab = "canvas";
+            update(false);
+        });
+        for (const tabBtn of tabButtons) {
+            tabBtn.addEventListener("click", () => {
+                const nextTab = tabBtn.dataset.scanTab;
+                if (!nextTab || (nextTab === "canvas" && !draft)) return;
+                scanTab = nextTab;
+                update(false);
+            });
+        }
         apply.addEventListener("click", () => requestScan("confirm"));
         refreshBtn?.addEventListener("click", () => requestScan("refresh"));
         discard.addEventListener("click", () => {
@@ -1250,6 +1322,7 @@
             helpers.writeOptions(restore.categoryOptions || manual.options);
             load(restore, "category-zone");
             mode.value = "scan";
+            scanTab = draft ? "canvas" : "setup";
             syncSelect();
             update(false);
             start.focus();
@@ -1287,7 +1360,7 @@
                 notifyChanged();
             });
         }
-        root.querySelectorAll('[id^="category-overall-"]').forEach(input => {
+        root.querySelectorAll('input[id^="category-overall-"]').forEach(input => {
             input.addEventListener("input", () => { generation++; pending = false; update(false); });
         });
         // Library selection and new-resource creation invalidate outstanding reads before load().
@@ -1304,6 +1377,13 @@
             }
         });
         return {load, snapshot, canSave, refresh: () => update(false),
+            focusApply: () => {
+                if (!active || mode.value !== "scan" || !draft) return;
+                scanTab = "canvas";
+                update(false);
+                apply.scrollIntoView?.({behavior: "smooth", block: "center"});
+                apply.focus?.();
+            },
             markChanged: () => {
                 if (active && draft && mode.value === "scan" && !synchronizing) {
                     syncGroups();

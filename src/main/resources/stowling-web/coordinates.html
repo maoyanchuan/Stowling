@@ -167,21 +167,42 @@
                     <div id="workspace" class="workspace page-workspace" aria-hidden="false">
 
             <section class="coordinate-shell" aria-label="坐标管理与编辑">
-                <aside class="coordinate-column coordinate-library" aria-labelledby="library-title">
-                    <div class="column-heading">
-                        <div>
-                            <div class="column-heading-title">
-                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.3"/></svg>
-                                <h2 id="library-title">坐标管理</h2>
-                            </div>
-                            <p>选择一个坐标点、区域或分类区开始编辑</p>
-                        </div>
-                        <div class="column-actions">
-                            <button id="add-coordinate" class="primary" type="button">添加位置</button>
+                <aside class="coordinate-column coordinate-library" aria-label="位置库">
+                    <div class="library-top">
+                        <div class="library-top-actions">
+                            <button id="add-coordinate" class="primary" type="button">＋ 添加位置</button>
                             <button id="add-folder" type="button">新建文件夹</button>
+                            <button id="library-collapse-toggle" class="library-collapse-btn" type="button"
+                                    aria-label="收起位置库" title="收起位置库，留出更大编辑空间">
+                                <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"
+                                     fill="none" stroke="currentColor" stroke-width="1.8"
+                                     stroke-linecap="round" stroke-linejoin="round">
+                                    <rect x="3" y="4" width="18" height="16" rx="2"/>
+                                    <path d="M9 4v16m6-11-3 3 3 3"/>
+                                </svg>
+                            </button>
+                        </div>
+                        <div class="library-controls">
+                            <label class="library-search">
+                                <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15"
+                                     fill="none" stroke="currentColor" stroke-width="1.8"
+                                     stroke-linecap="round" stroke-linejoin="round">
+                                    <circle cx="11" cy="11" r="7"/>
+                                    <path d="m20 20-3.5-3.5"/>
+                                </svg>
+                                <input id="coordinate-search" type="search" placeholder="搜索位置名称…"
+                                       aria-label="搜索位置名称" autocomplete="off">
+                            </label>
+                            <div id="coordinate-kind-filter" class="library-kind-filter" role="group"
+                                 aria-label="按类型筛选">
+                                <button type="button" data-filter-kind="all" aria-pressed="true">全部</button>
+                                <button type="button" data-filter-kind="point" aria-pressed="false">点</button>
+                                <button type="button" data-filter-kind="region" aria-pressed="false">区域</button>
+                                <button type="button" data-filter-kind="category-zone" aria-pressed="false">分类区</button>
+                            </div>
                         </div>
                     </div>
-    
+
                     <form id="folder-form" class="folder-create-form" hidden>
                         <label class="field-label" for="folder-name">
                             文件夹名称
@@ -192,12 +213,12 @@
                             <button id="cancel-folder" class="ghost" type="button">取消</button>
                         </div>
                     </form>
-    
+
                     <div id="coordinate-list" class="coordinate-list" role="listbox"
                          aria-label="坐标列表"></div>
                     <p id="library-footer" class="library-footer" role="status"></p>
                 </aside>
-    
+
                 <section class="coordinate-column coordinate-editor" aria-labelledby="editor-title">
                     <div id="editor-empty" class="empty-state" hidden>
                         <div>
@@ -207,141 +228,170 @@
                                 <path d="M12 21s7-6.1 7-12a7 7 0 1 0-14 0c0 5.9 7 12 7 12Z"/>
                                 <circle cx="12" cy="9" r="2.2"/>
                             </svg>
-                            <p>还没有位置资源，点击左侧“添加”创建一个。</p>
+                            <p>还没有位置资源，点击左侧「添加位置」创建一个。</p>
                         </div>
                     </div>
-    
+
                     <div id="editor-content">
-                        <div class="column-heading">
-                            <div>
-                                <h2 id="editor-title">坐标编辑</h2>
-                                <p id="editor-subtitle">编辑当前坐标的基本信息</p>
-                            </div>
-                        </div>
-    
-                        <div id="coordinate-kind-picker" class="coordinate-kind-picker editor-kind-picker"
-                             hidden>
-                            <div class="field-label">
-                                <span id="coordinate-kind-label">新增类型</span>
-                                <div class="coordinate-kind-select">
-                                    <select id="coordinate-kind" hidden aria-hidden="true">
-                                        <option value="point">坐标点</option>
-                                        <option value="region">区域</option>
-                                        <option value="category-zone">分类区</option>
-                                    </select>
-                                    <button id="coordinate-kind-trigger" class="coordinate-kind-trigger"
-                                            type="button" role="combobox" aria-haspopup="listbox"
-                                            aria-expanded="false" aria-controls="coordinate-kind-menu"
-                                            aria-labelledby="coordinate-kind-label
-                                                coordinate-kind-current">
-                                        <span id="coordinate-kind-current"
-                                              class="coordinate-kind-current">坐标点</span>
-                                        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
-                                             fill="none" stroke="currentColor" stroke-width="1.8">
-                                            <path d="m6 9 6 6 6-6"/>
-                                        </svg>
-                                    </button>
-                                    <div id="coordinate-kind-menu" class="coordinate-kind-menu"
-                                         role="listbox" aria-labelledby="coordinate-kind-label" hidden>
-                                        <button class="coordinate-kind-option" type="button" role="option"
-                                                data-coordinate-kind="point" aria-selected="true"
-                                                tabindex="-1">
-                                            <span>坐标点<small>单个三维位置和半径</small></span>
-                                            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
-                                                 fill="none" stroke="currentColor" stroke-width="2">
-                                                <path d="m5 12 4 4L19 6"/>
-                                            </svg>
-                                        </button>
-                                        <button class="coordinate-kind-option" type="button" role="option"
-                                                data-coordinate-kind="region" aria-selected="false"
-                                                tabindex="-1">
-                                            <span>区域<small>用两个三维角点定义范围</small></span>
-                                            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
-                                                 fill="none" stroke="currentColor" stroke-width="2">
-                                                <path d="m5 12 4 4L19 6"/>
-                                            </svg>
-                                        </button>
-                                        <button class="coordinate-kind-option" type="button" role="option"
-                                                data-coordinate-kind="category-zone" aria-selected="false"
-                                                tabindex="-1">
-                                            <span>分类区<small>配置标识物识别区域和储存区</small>
-                                            </span>
-                                            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
-                                                 fill="none" stroke="currentColor" stroke-width="2">
-                                                <path d="m5 12 4 4L19 6"/>
-                                            </svg>
-                                        </button>
+                        <div class="editor-header-bar">
+                            <div class="editor-header-main">
+                                <div class="editor-heading-copy">
+                                    <div class="editor-heading-title-row">
+                                        <span id="editor-kind-badge" class="editor-kind-badge">坐标点</span>
+                                        <h2 id="editor-title">坐标编辑</h2>
+                                        <span id="editor-stage-badge" class="editor-stage-badge" hidden></span>
                                     </div>
+                                    <p id="editor-subtitle">编辑当前坐标的基本信息</p>
                                 </div>
                             </div>
+                            <button id="editor-wide-toggle" class="editor-wide-btn" type="button"
+                                    aria-pressed="false" title="收起左侧位置库，展开宽屏编辑">
+                                <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15"
+                                     fill="none" stroke="currentColor" stroke-width="1.8"
+                                     stroke-linecap="round" stroke-linejoin="round">
+                                    <rect x="3" y="4" width="18" height="16" rx="2"/>
+                                    <path d="M9 4v16"/>
+                                </svg>
+                                <span>宽屏编辑</span>
+                            </button>
                         </div>
-    
+
                         <form id="coordinate-form" class="editor-form">
-                            <div class="editor-fields">
-                                <label class="field-label" for="coordinate-name">
-                                    名称
-                                    <input id="coordinate-name" name="name" maxlength="80" required>
-                                </label>
-                                <label class="field-label" data-point-field for="coordinate-x">
-                                    X
-                                    <input id="coordinate-x" name="x" type="number" step="1" required>
-                                </label>
-                                <label class="field-label" data-point-field for="coordinate-y">
-                                    Y
-                                    <input id="coordinate-y" name="y" type="number" step="1" required>
-                                </label>
-                                <label class="field-label" data-point-field for="coordinate-z">
-                                    Z
-                                    <input id="coordinate-z" name="z" type="number" step="1" required>
-                                </label>
-    
-                                <div id="region-fields" class="coordinate-kind-fields" hidden>
-                                    <div class="coordinate-region-grid">
-                                        <fieldset class="coordinate-region-card">
-                                            <legend>角点 1</legend>
-                                            <div class="coordinate-corner-fields">
-                                                <label class="field-label" for="region-first-x">
-                                                    X
-                                                    <input id="region-first-x" type="number" step="1"
-                                                           required>
-                                                </label>
-                                                <label class="field-label" for="region-first-y">
-                                                    Y
-                                                    <input id="region-first-y" type="number" step="1"
-                                                           required>
-                                                </label>
-                                                <label class="field-label" for="region-first-z">
-                                                    Z
-                                                    <input id="region-first-z" type="number" step="1"
-                                                           required>
-                                                </label>
+                            <div class="coord-section-card editor-basic-card">
+                                <div class="editor-basic-row">
+                                    <div class="editor-fields">
+                                        <label class="field-label" for="coordinate-name">
+                                            名称
+                                            <input id="coordinate-name" name="name" maxlength="80" required>
+                                        </label>
+                                        <label class="field-label" data-point-field for="coordinate-x">
+                                            X
+                                            <input id="coordinate-x" name="x" type="number" step="1" required>
+                                        </label>
+                                        <label class="field-label" data-point-field for="coordinate-y">
+                                            Y
+                                            <input id="coordinate-y" name="y" type="number" step="1" required>
+                                        </label>
+                                        <label class="field-label" data-point-field for="coordinate-z">
+                                            Z
+                                            <input id="coordinate-z" name="z" type="number" step="1" required>
+                                        </label>
+                                    </div>
+                                    <div id="coordinate-kind-picker" class="coordinate-kind-picker editor-kind-picker"
+                                         hidden>
+                                        <div class="field-label">
+                                            <span id="coordinate-kind-label">新增类型</span>
+                                            <div class="coordinate-kind-select">
+                                                <select id="coordinate-kind" hidden aria-hidden="true">
+                                                    <option value="point">坐标点</option>
+                                                    <option value="region">区域</option>
+                                                    <option value="category-zone">分类区</option>
+                                                </select>
+                                                <button id="coordinate-kind-trigger" class="coordinate-kind-trigger"
+                                                        type="button" role="combobox" aria-haspopup="listbox"
+                                                        aria-expanded="false" aria-controls="coordinate-kind-menu"
+                                                        aria-labelledby="coordinate-kind-label
+                                                            coordinate-kind-current">
+                                                    <span id="coordinate-kind-current"
+                                                          class="coordinate-kind-current">坐标点</span>
+                                                    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor" stroke-width="1.8">
+                                                        <path d="m6 9 6 6 6-6"/>
+                                                    </svg>
+                                                </button>
+                                                <div id="coordinate-kind-menu" class="coordinate-kind-menu"
+                                                     role="listbox" aria-labelledby="coordinate-kind-label" hidden>
+                                                    <button class="coordinate-kind-option" type="button" role="option"
+                                                            data-coordinate-kind="point" aria-selected="true"
+                                                            tabindex="-1">
+                                                        <span>坐标点<small>单个三维位置和半径</small></span>
+                                                        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
+                                                             fill="none" stroke="currentColor" stroke-width="2">
+                                                            <path d="m5 12 4 4L19 6"/>
+                                                        </svg>
+                                                    </button>
+                                                    <button class="coordinate-kind-option" type="button" role="option"
+                                                            data-coordinate-kind="region" aria-selected="false"
+                                                            tabindex="-1">
+                                                        <span>区域<small>用两个三维角点定义范围</small></span>
+                                                        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
+                                                             fill="none" stroke="currentColor" stroke-width="2">
+                                                            <path d="m5 12 4 4L19 6"/>
+                                                        </svg>
+                                                    </button>
+                                                    <button class="coordinate-kind-option" type="button" role="option"
+                                                            data-coordinate-kind="category-zone" aria-selected="false"
+                                                            tabindex="-1">
+                                                        <span>分类区<small>配置标识物识别区域和储存区</small>
+                                                        </span>
+                                                        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
+                                                             fill="none" stroke="currentColor" stroke-width="2">
+                                                            <path d="m5 12 4 4L19 6"/>
+                                                        </svg>
+                                                    </button>
+                                                </div>
                                             </div>
-                                        </fieldset>
-                                        <fieldset class="coordinate-region-card">
-                                            <legend>角点 2</legend>
-                                            <div class="coordinate-corner-fields">
-                                                <label class="field-label" for="region-second-x">
-                                                    X
-                                                    <input id="region-second-x" type="number" step="1"
-                                                           required>
-                                                </label>
-                                                <label class="field-label" for="region-second-y">
-                                                    Y
-                                                    <input id="region-second-y" type="number" step="1"
-                                                           required>
-                                                </label>
-                                                <label class="field-label" for="region-second-z">
-                                                    Z
-                                                    <input id="region-second-z" type="number" step="1"
-                                                           required>
-                                                </label>
-                                            </div>
-                                        </fieldset>
+                                        </div>
                                     </div>
                                 </div>
-    
-                                <div id="category-zone-fields" class="coordinate-kind-fields" hidden>
-                                    <div class="coordinate-region-stack">
+
+                                <div id="point-options" class="editor-options">
+                                    <label class="field-label" for="coordinate-radius">
+                                        半径
+                                        <input id="coordinate-radius" name="radius" type="number" min="0"
+                                               max="128" step="1" required>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div id="region-fields" class="coordinate-kind-fields" hidden>
+                                <div class="coordinate-region-grid">
+                                    <fieldset class="coordinate-region-card">
+                                        <legend>角点 1</legend>
+                                        <div class="coordinate-corner-fields">
+                                            <label class="field-label" for="region-first-x">
+                                                X
+                                                <input id="region-first-x" type="number" step="1"
+                                                       required>
+                                            </label>
+                                            <label class="field-label" for="region-first-y">
+                                                Y
+                                                <input id="region-first-y" type="number" step="1"
+                                                       required>
+                                            </label>
+                                            <label class="field-label" for="region-first-z">
+                                                Z
+                                                <input id="region-first-z" type="number" step="1"
+                                                       required>
+                                            </label>
+                                        </div>
+                                    </fieldset>
+                                    <fieldset class="coordinate-region-card">
+                                        <legend>角点 2</legend>
+                                        <div class="coordinate-corner-fields">
+                                            <label class="field-label" for="region-second-x">
+                                                X
+                                                <input id="region-second-x" type="number" step="1"
+                                                       required>
+                                            </label>
+                                            <label class="field-label" for="region-second-y">
+                                                Y
+                                                <input id="region-second-y" type="number" step="1"
+                                                       required>
+                                            </label>
+                                            <label class="field-label" for="region-second-z">
+                                                Z
+                                                <input id="region-second-z" type="number" step="1"
+                                                       required>
+                                            </label>
+                                        </div>
+                                    </fieldset>
+                                </div>
+                            </div>
+
+                            <div id="category-zone-fields" class="coordinate-kind-fields" hidden>
+                                <div class="coordinate-region-stack">
+                                    <div class="coord-section-card category-mode-card">
                                     <div id="category-setup-row" class="category-option-row">
                                         <span class="category-option-label">配置方式
                                             <small>手动填写，或通过总选区扫描生成。</small>
@@ -397,8 +447,29 @@
                                             </div>
                                         </div>
                                     </div>
+                                    </div>
 
-                                        <fieldset class="coordinate-region-card">
+                                    <div id="category-scan-tabs" class="coord-workspace-tabs" role="tablist"
+                                         aria-label="分类区扫描分区" hidden>
+                                        <button type="button" role="tab" id="scan-tab-setup"
+                                                data-scan-tab="setup" aria-selected="true">
+                                            <span class="tab-step">1</span>
+                                            <span>选区与扫描</span>
+                                        </button>
+                                        <button type="button" role="tab" id="scan-tab-canvas"
+                                                data-scan-tab="canvas" aria-selected="false">
+                                            <span class="tab-step">2</span>
+                                            <span>母版画布</span>
+                                            <span id="scan-tab-canvas-badge" class="tab-pill" hidden></span>
+                                        </button>
+                                        <button type="button" role="tab" id="scan-tab-rules"
+                                                data-scan-tab="rules" aria-selected="false">
+                                            <span class="tab-step">3</span>
+                                            <span>储存与规则</span>
+                                        </button>
+                                    </div>
+
+                                        <fieldset id="category-region-overall-card" class="coordinate-region-card">
                                             <legend>总选区</legend>
                                             <div class="coordinate-corner-fields">
                                                 <label class="field-label" for="category-overall-first-x">
@@ -439,70 +510,91 @@
                                                 </label>
                                             </div>
                                         </fieldset>
-                                        <div id="category-scan-storage" class="category-scan-storage" hidden></div>
+                                        <div id="category-scan-storage" class="coord-section-card category-scan-storage" hidden>
+                                            <div class="coord-section-head">
+                                                <strong>储存策略</strong>
+                                                <small>调整储存方式或拆盒规则后可直接保存，无需重新核对母版。</small>
+                                            </div>
+                                        </div>
     <section id="category-scan-panel" class="category-scan-panel" hidden>
-    <div id="category-scan-marker-refresh-row" class="category-option-row" hidden inert>
-        <span class="category-option-label">展示物更新
-            <small>默认手动点击更新；也可设为每次分类任务前自动按当前母版更新并保存。</small>
-        </span>
-        <div class="category-select-wrap" data-category-select="markerRefreshMode">
-            <select id="category-scan-marker-refresh-mode" hidden
-                    aria-hidden="true" tabindex="-1">
-                <option value="manual">手动更新</option>
-                <option value="before-task">每次任务前自动更新</option>
-            </select>
-            <button id="category-scan-marker-refresh-trigger" type="button"
-                    class="category-select-trigger" role="combobox"
-                    aria-label="展示物更新" aria-haspopup="listbox"
-                    aria-expanded="false"
-                    aria-controls="category-scan-marker-refresh-menu">
-                <span class="category-select-current">手动更新</span>
-                <svg aria-hidden="true" width="18" height="18"
-                     viewBox="0 0 24 24" fill="none"
-                     stroke="currentColor" stroke-width="1.8">
-                    <path d="m6 9 6 6 6-6"/>
-                </svg>
-            </button>
-            <div id="category-scan-marker-refresh-menu" role="listbox"
-                 class="category-select-menu" aria-label="展示物更新" hidden>
-                <button type="button" role="option" tabindex="-1"
-                        class="category-select-option"
-                        data-category-value="manual"
-                        aria-selected="true">
-                    <span>手动更新
-                        <small>点击下方「展示物更新」按钮后按当前母版重读现场</small>
-                    </span>
+    <div id="category-scan-setup-card" class="coord-section-card category-scan-setup-card">
+        <div id="category-scan-marker-refresh-row" class="category-option-row" hidden inert>
+            <span class="category-option-label">展示物更新
+                <small>默认手动点击更新；也可设为每次分类任务前自动按当前母版更新并保存。</small>
+            </span>
+            <div class="category-select-wrap" data-category-select="markerRefreshMode">
+                <select id="category-scan-marker-refresh-mode" hidden
+                        aria-hidden="true" tabindex="-1">
+                    <option value="manual">手动更新</option>
+                    <option value="before-task">每次任务前自动更新</option>
+                </select>
+                <button id="category-scan-marker-refresh-trigger" type="button"
+                        class="category-select-trigger" role="combobox"
+                        aria-label="展示物更新" aria-haspopup="listbox"
+                        aria-expanded="false"
+                        aria-controls="category-scan-marker-refresh-menu">
+                    <span class="category-select-current">手动更新</span>
                     <svg aria-hidden="true" width="18" height="18"
                          viewBox="0 0 24 24" fill="none"
-                         stroke="currentColor" stroke-width="2">
-                        <path d="m5 12 4 4L19 6"/>
+                         stroke="currentColor" stroke-width="1.8">
+                        <path d="m6 9 6 6 6-6"/>
                     </svg>
                 </button>
-                <button type="button" role="option" tabindex="-1"
-                        class="category-select-option"
-                        data-category-value="before-task"
-                        aria-selected="false">
-                    <span>每次任务前自动更新
-                        <small>分类任务开始前在选区完整加载时自动重读并保存落盘</small>
-                    </span>
-                    <svg aria-hidden="true" width="18" height="18"
-                         viewBox="0 0 24 24" fill="none"
-                         stroke="currentColor" stroke-width="2">
-                        <path d="m5 12 4 4L19 6"/>
-                    </svg>
-                </button>
+                <div id="category-scan-marker-refresh-menu" role="listbox"
+                     class="category-select-menu" aria-label="展示物更新" hidden>
+                    <button type="button" role="option" tabindex="-1"
+                            class="category-select-option"
+                            data-category-value="manual"
+                            aria-selected="true">
+                        <span>手动更新
+                            <small>点击「展示物更新」按钮后按当前母版重读现场</small>
+                        </span>
+                        <svg aria-hidden="true" width="18" height="18"
+                             viewBox="0 0 24 24" fill="none"
+                             stroke="currentColor" stroke-width="2">
+                            <path d="m5 12 4 4L19 6"/>
+                        </svg>
+                    </button>
+                    <button type="button" role="option" tabindex="-1"
+                            class="category-select-option"
+                            data-category-value="before-task"
+                            aria-selected="false">
+                        <span>每次任务前自动更新
+                            <small>分类任务开始前在选区完整加载时自动重读并保存落盘</small>
+                        </span>
+                        <svg aria-hidden="true" width="18" height="18"
+                             viewBox="0 0 24 24" fill="none"
+                             stroke="currentColor" stroke-width="2">
+                            <path d="m5 12 4 4L19 6"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </div>
+        <div class="category-scan-intro">
+            <p>读取当前游戏选区，以重复储存布局生成一张母版。校正后逐片核对，异常片留空。</p>
+            <div class="category-scan-intro-actions">
+                <button id="category-scan-start" class="primary" type="button">开始扫描</button>
+                <button id="category-scan-open-canvas" type="button" hidden>前往母版画布</button>
             </div>
         </div>
     </div>
-    <div class="category-scan-intro">
-        <p>读取当前游戏选区，以重复储存布局生成一张母版。校正后逐片核对，异常片留空。</p>
-        <button id="category-scan-start" type="button">开始扫描</button>
-    </div>
     <p id="category-scan-status" role="status" aria-live="polite"></p>
-    <label class="field-label scan-layer-label" hidden>母版切面
-        <input id="category-scan-layer" type="number" step="1">
-    </label>
-    <figure id="category-scan-map" class="classic-slice" hidden>
+    <div id="category-scan-canvas-stage" class="category-scan-canvas-stage">
+        <div class="actions category-scan-actions" hidden>
+            <div class="category-scan-actions-left">
+                <label class="field-label scan-layer-label" hidden>母版切面
+                    <input id="category-scan-layer" type="number" step="1">
+                </label>
+            </div>
+            <div class="category-scan-actions-right">
+                <button id="category-scan-apply" type="button" class="primary">确认母版并应用</button>
+                <button id="category-scan-refresh" type="button" hidden>展示物更新</button>
+                <button id="category-scan-rescan" type="button">重新扫描</button>
+                <button id="category-scan-discard" class="ghost" type="button">放弃本次修改</button>
+            </div>
+        </div>
+        <figure id="category-scan-map" class="classic-slice" hidden>
         <figcaption>
             <div class="classic-title-group">
                 <strong>扫描坐标结果</strong>
@@ -574,11 +666,6 @@
             </div>
         </div>
     </figure>
-    <div class="actions category-scan-actions" hidden>
-        <button id="category-scan-apply" type="button" class="primary">确认母版并应用</button>
-        <button id="category-scan-refresh" type="button" hidden>展示物更新</button>
-        <button id="category-scan-discard" type="button">放弃本次修改</button>
-    </div>
     <ol id="category-scan-results" aria-label="逐片核对结果"></ol>
     <section class="scan-log" aria-label="扫描诊断日志">
         <button id="scan-log-toggle" type="button"
@@ -595,12 +682,14 @@
             <div id="scan-log-history" aria-label="最近扫描记录"></div>
         </div>
     </section>
+    </div>
 </section>
+<div id="category-scan-rules-panel" class="category-scan-rules-panel">
 <button id="category-generated-toggle" type="button"
         class="category-group-trigger category-option-row" aria-expanded="false"
         aria-controls="category-details" hidden>
-    <span class="category-option-label">生成内容与手动调整
-        <small>查看或微调识别规则、站位和绑定组。</small></span>
+    <span class="category-option-label">识别规则与手动微调
+        <small>查看或微调识别规则、多物品绑定、站位和绑定组。</small></span>
     <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
          stroke="currentColor" stroke-width="1.8"><path d="m6 9 6 6 6-6"/></svg>
 </button>
@@ -1156,15 +1245,7 @@
                                     </div>
                                 </div>
                             </div>
-    
-                            <div id="point-options" class="editor-options">
-                                <label class="field-label" for="coordinate-radius">
-                                    半径
-                                    <input id="coordinate-radius" name="radius" type="number" min="0"
-                                           max="128" step="1" required>
-                                </label>
-                            </div>
-    
+
                             <div class="editor-footer">
                                 <div class="editor-actions">
                                     <div class="editor-actions-main">
@@ -1175,8 +1256,12 @@
                                         删除坐标
                                     </button>
                                 </div>
-                                <p id="editor-status" class="editor-status" role="status" aria-live="polite">
-                                </p>
+                                <div class="editor-status-row">
+                                    <p id="editor-status" class="editor-status" role="status" aria-live="polite">
+                                    </p>
+                                    <button id="editor-jump-apply" class="ghost editor-jump-apply"
+                                            type="button" hidden>去确认母版 →</button>
+                                </div>
                             </div>
                         </form>
                     </div>

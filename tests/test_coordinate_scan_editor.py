@@ -207,14 +207,17 @@ def test_live_scan_is_corrected_confirmed_saved_and_reopened_with_one_mother(
     assert page.locator(".classic-board [data-piece]").count() == 1
     assert page.locator("#category-scan-results li").count() == 2
     assert save.is_disabled()
+    page.locator("#scan-tab-rules").click()
     page.locator("#category-generated-toggle").click()
     page.locator(".category-binding-toggle").click()
     for field in page.locator('[data-binding-region="marker"][data-binding-axis="z"]').all():
         field.fill("4")
+    page.locator("#editor-jump-apply").click()
     page.locator("#category-scan-apply").click()
     assert save.is_enabled()
     request = page.evaluate("window.__scanRequests.at(-1)")
     assert request["scan"]["templates"][0]["markerArea"]["firstZ"] == 4
+    page.locator("#scan-tab-rules").click()
     page.locator("#category-generated-toggle").click()
     page.locator("#coordinate-name").fill("扫描分类区")
     save.click()
@@ -777,16 +780,19 @@ def test_scan_storage_policy_stays_outside_details_and_saves_without_reapplying(
     page.locator("#category-scan-apply").click()
     save = page.locator('#coordinate-form button[type="submit"]')
     assert save.is_enabled()
+    page.locator("#scan-tab-rules").click()
     assert page.locator("#category-details").is_hidden()
     storage_panel = page.locator("#category-scan-storage")
     assert storage_panel.is_visible()
-    assert storage_panel.bounding_box()["y"] < page.locator("#category-scan-panel").bounding_box()["y"]
+    assert storage_panel.bounding_box()["y"] < page.locator("#category-generated-toggle").bounding_box()["y"]
     assert page.locator(".editor-footer").evaluate("el => getComputedStyle(el).position") == "sticky"
     scan_count = page.evaluate("window.__scanRequests.length")
     page.locator("#category-storage-method-trigger").click()
     page.locator('#category-storage-method-menu [data-category-value="mixed"]').click()
     page.locator("#category-bulk-stacks").fill("18")
     page.locator("#category-refill-loose").check()
+    assert save.is_enabled()
+    page.locator("#scan-tab-canvas").click()
     assert page.locator("#category-scan-apply").is_disabled()
     assert page.locator("#category-scan-results li").count() == 2
     assert save.is_enabled()
@@ -798,12 +804,14 @@ def test_scan_storage_policy_stays_outside_details_and_saves_without_reapplying(
     assert page.evaluate("window.__savedScan.categoryOptions.bulkStacks") == 18
     assert page.evaluate("window.__savedScan.categoryOptions.refillLoose") is True
     assert page.evaluate("window.__savedScan.scan.slices.length") == 10
+    page.locator("#scan-tab-rules").click()
     page.locator("#category-generated-toggle").click()
     assert page.locator("#category-scope-mode-trigger").is_hidden()
     assert page.locator("#category-recognition-mode-trigger").is_hidden()
     page.locator("#category-recognition-expand").click()
     page.locator("#category-ignore-repeated").check()
     assert save.is_disabled()
+    page.locator("#editor-jump-apply").click()
     assert page.locator("#category-scan-apply").is_enabled()
     page.locator("#category-setup-trigger").click()
     page.locator('#category-setup-menu [data-category-value="manual"]').click()
@@ -1244,9 +1252,11 @@ def test_scan_marker_refresh_and_station_preservation_main_flow(
     page.locator("#category-scan-start").click()
     first_scan_req = page.evaluate("window.__scanRequests.at(-1)")
     assert "previousScan" not in first_scan_req
+    page.locator("#scan-tab-setup").click()
     assert page.locator("#category-scan-marker-refresh-row").is_visible()
     assert page.locator("#category-scan-marker-refresh-trigger").inner_text().strip() == "手动更新"
 
+    page.locator("#scan-tab-canvas").click()
     page.locator("#category-scan-apply").click()
     # Main flow: "展示物更新" button is visible without turning on Experimental Mode
     refresh_btn = page.locator("#category-scan-refresh")
@@ -1254,12 +1264,14 @@ def test_scan_marker_refresh_and_station_preservation_main_flow(
     assert refresh_btn.inner_text().strip() == "展示物更新"
 
     # Switch "展示物更新" dropdown to "每次任务前自动更新" without invalidating applied state
+    page.locator("#scan-tab-setup").click()
     page.locator("#category-scan-marker-refresh-trigger").click()
     page.locator('#category-scan-marker-refresh-menu [data-category-value="before-task"]').click()
     assert save.is_enabled()
     assert page.locator("#category-scan-marker-refresh-trigger").inner_text().strip() == "每次任务前自动更新"
 
     # Manual "展示物更新" click works in main flow and sets reverifyScanOnSave
+    page.locator("#scan-tab-canvas").click()
     refresh_btn.click()
     refresh_req = page.evaluate("window.__scanRequests.at(-1)")
     assert refresh_req["refreshMarkers"] is True
@@ -1283,7 +1295,7 @@ def test_scan_marker_refresh_and_station_preservation_main_flow(
     mark_cell(page, 2.5, 1.5)
     board.get_by_role("button", name="全选").click()
 
-    page.locator("#category-scan-start").click()
+    page.locator("#category-scan-rescan").click()
 
     rescan_req = page.evaluate("window.__scanRequests.at(-1)")
     assert "scan" not in rescan_req
@@ -1292,3 +1304,40 @@ def test_scan_marker_refresh_and_station_preservation_main_flow(
     assert rescan_req["previousScan"]["templates"][0]["standingPlan"]["enabled"] is True
     assert "已保留 1 个绑定组的站位" in page.locator("#category-scan-status").inner_text()
     assert "另有 1 个站位转入未关联站位" in page.locator("#category-scan-status").inner_text()
+
+
+@pytest.mark.parametrize("width,theme", [(1440, "green"), (390, "gray")])
+def test_rewritten_coordinates_page_library_collapse_search_filter_and_tabs(
+    editor_page: Any, width: int, theme: str,
+) -> None:
+    page = editor_page
+    page.set_viewport_size({"width": width, "height": 1000})
+    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+    install_scan_service(page)
+
+    # Search and kind filters narrow the coordinate library cleanly
+    page.locator('#coordinate-kind-filter [data-filter-kind="region"]').click()
+    assert page.locator(".coordinate-filter-empty").is_visible()
+    page.get_by_role("button", name="清除筛选").click()
+    assert page.locator(".coordinate-item").count() >= 1
+
+    page.locator("#coordinate-search").fill("不存在的位置名称")
+    assert page.locator(".coordinate-filter-empty").is_visible()
+    page.locator("#coordinate-search").fill("")
+
+    # Library collapses cleanly to maximize editor / canvas width
+    page.locator("#library-collapse-toggle").click()
+    assert page.locator(".coordinate-library").is_hidden()
+    assert page.locator("#editor-wide-toggle").get_attribute("aria-pressed") == "true"
+    page.locator("#editor-wide-toggle").click()
+    assert page.locator(".coordinate-library").is_visible()
+
+    # Scan workflow switches cleanly between 3 workspace tabs
+    scan_mode(page)
+    assert page.locator("#category-scan-tabs").is_visible()
+    assert page.locator("#scan-tab-canvas").is_disabled()
+    page.locator("#category-scan-start").click()
+    assert page.locator("#scan-tab-canvas").get_attribute("aria-selected") == "true"
+    assert page.locator("#category-scan-map").is_visible()
+    assert page.locator("#editor-jump-apply").is_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

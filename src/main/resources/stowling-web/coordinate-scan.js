@@ -3,6 +3,10 @@
 
     const Model = window.StowlingCoordinateEditorModel;
     const copy = Model.copy;
+    const fullFloors = new Set(("stone smooth_stone granite andesite diorite cobblestone "
+        + "deepslate cobbled_deepslate dirt grass_block sandstone obsidian bricks quartz_block "
+        + "smooth_quartz iron_block gold_block diamond_block emerald_block netherite_block "
+        + "glass tinted_glass terracotta barrel shulker_box").split(" "));
 
     /** @param {object} point @returns {string} */
     function pointKey(point) {
@@ -98,7 +102,7 @@
             writeGroups();
             notifyChanged();
         }, () => (draft.unassignedStations || []).map(viewStation),
-        () => helpers.validStations(), viewPoint);
+        () => helpers.validStations(), viewPoint, fillStations);
         const syncSelect = helpers.bindMode(modeRow, () => {
             generation++;
             pending = false;
@@ -236,6 +240,144 @@
                 const hi = Math.max(box.first[axis], box.second[axis]);
                 return point[axis] >= lo && point[axis] <= hi;
             });
+        }
+
+        // The scan's "quartz" artwork also represents water, fences and other unknown shapes.
+        // Only place a player on surfaces whose height is known from the saved block data.
+        function standingSurface(block) {
+            const id = block.blockId;
+            if (!id.startsWith("minecraft:")) return false;
+            if (block.kind === "slab") return block.upper;
+            const name = id.slice("minecraft:".length);
+            return fullFloors.has(name)
+                || /_(?:planks|log|wood|wool|concrete|terracotta|stained_glass|bricks|shulker_box)$/.test(name);
+        }
+
+        // Walk the cells between the player's eye and a container half in crossing order.
+        function reachCost(floor, target, occupied) {
+            const cell = [floor.x, floor.y + 2, floor.z];
+            const offset = [0.5, 0.62, 0.5];
+            const end = [target.x, target.y, target.z];
+            const delta = end.map((v, i) => v - cell[i] + 0.5 - offset[i]);
+            const distance = delta.reduce((sum, d) => sum + d * d, 0);
+            if (distance > 4.5 ** 2) return Infinity;
+            const step = delta.map(Math.sign);
+            const stride = delta.map(d => 1 / Math.abs(d));
+            const crossing = stride.map((n, i) => n * (step[i] > 0 ? 1 - offset[i] : offset[i]));
+            while (cell.some((v, i) => v !== end[i])) {
+                const axis = crossing.indexOf(Math.min(...crossing));
+                cell[axis] += step[axis];
+                crossing[axis] += stride[axis];
+                if (cell.some((v, i) => v !== end[i]) && occupied.has(cell.join(","))) {
+                    return Infinity;
+                }
+            }
+            return distance;
+        }
+
+        function* nearbyFloors(columns, halves) {
+            const first = halves[0];
+            const last = halves.at(-1);
+            // The player must reach at least one half of this container.
+            for (let x = Math.min(first.x, last.x) - 4; x <= Math.max(first.x, last.x) + 4; x++) {
+                for (let z = Math.min(first.z, last.z) - 4; z <= Math.max(first.z, last.z) + 4; z++) {
+                    yield* columns.get(`${x},${z}`) || [];
+                }
+            }
+        }
+
+        function groupReachCost(position, targets, occupied) {
+            let farthest = 0;
+            for (const halves of targets) {
+                const nearest = Math.min(...halves.map(p => reachCost(position, p, occupied)));
+                if (!Number.isFinite(nearest)) return Infinity;
+                farthest = Math.max(farthest, nearest);
+            }
+            return farthest;
+        }
+
+        /** Fill missing group plans in world coordinates, then publish a single draft edit. */
+        function fillStations() {
+            const edited = helpers.readBindings();
+            if (!edited) return "请先补全绑定组的识别区和储存区坐标。";
+            groups = edited;
+            const missing = groups.filter(g => !g.standingPlan?.points?.length);
+            if (!missing.length) return "各绑定组都已有站位。";
+            const bounds = mother();
+            const occupied = new Map();
+            const containers = [];
+            for (const block of blocks.values()) {
+                const halves = block.partner ? [block.position, block.partner] : [block.position];
+                for (const p of halves) occupied.set(pointKey(p), block);
+                if (["chest", "single", "barrel"].includes(block.kind)
+                        || ["minecraft:hopper", "minecraft:shulker_box"].includes(block.blockId)) {
+                    containers.push(halves);
+                }
+            }
+            const existing = new Map();
+            for (const p of [...(draft.unassignedStations || []),
+                ...groups.flatMap(g => g.standingPlan?.points || [])]) {
+                existing.set(pointKey(p.position), p);
+            }
+            const floors = new Map();
+            for (const block of blocks.values()) {
+                if (!standingSurface(block)) continue;
+                const p = block.position;
+                if (p.y + 2 > bounds.second.y || occupied.has(`${p.x},${p.y + 1},${p.z}`)
+                        || occupied.has(`${p.x},${p.y + 2},${p.z}`)) continue;
+                const column = `${p.x},${p.z}`;
+                if (!floors.has(column)) floors.set(column, []);
+                floors.get(column).push(p);
+            }
+            const candidates = new Map();
+            for (const group of missing) {
+                const {markerRegion, storageRegion} = group;
+                if (![markerRegion, storageRegion].every(r => r && pointInRegion(r.first, bounds)
+                        && pointInRegion(r.second, bounds))) continue;
+                const storage = containers.filter(halves => halves.every(p => pointInRegion(p, storageRegion)));
+                if (!storage.length) continue;
+                const targets = storage.concat(containers.filter(halves =>
+                    halves.some(p => pointInRegion(p, markerRegion)) && !storage.includes(halves)));
+                for (const position of nearbyFloors(floors, storage[0])) {
+                    const cost = groupReachCost(position, targets, occupied);
+                    if (!Number.isFinite(cost)) continue;
+                    const key = pointKey(position);
+                    if (!candidates.has(key)) candidates.set(key, {key, position, groups: [], cost: 0});
+                    const candidate = candidates.get(key);
+                    candidate.groups.push(group);
+                    candidate.cost = Math.max(candidate.cost, cost);
+                }
+            }
+            const pendingGroups = new Set(missing);
+            const reused = new Set();
+            let added = 0;
+            const ranked = [...candidates.values()].sort((a, b) => b.groups.length - a.groups.length
+                || Number(existing.has(b.key)) - Number(existing.has(a.key)) || a.cost - b.cost);
+            for (const candidate of ranked) {
+                const needing = candidate.groups.filter(g => pendingGroups.has(g));
+                if (!needing.length) continue;
+                const prior = existing.get(candidate.key);
+                const standingId = prior?.standingId || crypto.randomUUID();
+                if (prior) reused.add(prior);
+                else added++;
+                if (pendingGroups.size === missing.length && plane !== viewPoint(candidate.position).x) {
+                    plane = viewPoint(candidate.position).x;
+                    canvas.reset();
+                }
+                for (const group of needing) {
+                    group.standingPlan = {enabled: true, points: [{standingId,
+                        position: {...candidate.position}, subregionsEnabled: false}]};
+                    pendingGroups.delete(group);
+                }
+            }
+            if (pendingGroups.size < missing.length) {
+                draft.unassignedStations = (draft.unassignedStations || []).filter(p => !reused.has(p));
+                writeGroups();
+                notifyChanged();
+            }
+            const skipped = [...pendingGroups].map(g => g.name || "未命名绑定组");
+            return `新增 ${added} 个站位，已关联 ${missing.length - skipped.length} 个绑定组。`
+                + (skipped.length ? `请手动选点：${skipped.join("、")}。` : "");
         }
 
         /** @param {object|null} info @returns {void} */

@@ -517,6 +517,88 @@ def test_shared_station_moves_in_world_coordinates_and_round_trips(
     assert board.get_by_text("关联绑定组（1）").is_visible()
 
 
+@pytest.mark.parametrize("axis,reuse", [("X", False), ("Z", True)])
+def test_fill_stations_shares_reachable_floor_and_preserves_manual_plans(
+    editor_page: Any, axis: str, reuse: bool,
+) -> None:
+    page = editor_page
+    install_scan_service(page)
+    page.evaluate("""([axis, reuse]) => {
+        const scan = window.__scanResult.scan;
+        scan.axis = axis;
+        const point = (z, y) => axis === 'X' ? {x: 1, y, z} : {x: z, y, z: 1};
+        const area = p => ({firstX: p.x, secondX: p.x, firstY: p.y,
+            secondY: p.y, firstZ: p.z, secondZ: p.z});
+        if (axis === 'Z') [scan.area.secondX, scan.area.secondZ] = [5, 9];
+        const template = scan.templates[0];
+        const group = (name, z, y) => ({...structuredClone(template), id: crypto.randomUUID(),
+            name, storageArea: area(point(z, y)), markerArea: area(point(z, 66))});
+        const manual = group('手动组', 5, 65);
+        manual.standingPlan = {enabled: true, points: [{standingId: 'manual',
+            position: point(0, 64), subregionsEnabled: false}]};
+        scan.templates = [group('左排', 0, 65), group('右排', 4, 65), manual, group('空组', 3, 64)];
+        const block = (z, y, kind, id) => ({position: point(z, y), kind,
+            blockId: 'minecraft:' + id, turns: 0, upper: false, facing: 'east'});
+        scan.blocks = [block(0, 65, 'single', 'chest'), block(4, 65, 'single', 'chest'),
+            block(2, 64, 'quartz', 'stone'), block(1, 64, 'quartz', 'water'),
+            block(5, 64, 'quartz', 'stone'), block(5, 66, 'quartz', 'stone')];
+        scan.unassignedStations = reuse ? [{standingId: 'spare', position: point(2, 64)}] : [];
+    }""", [axis, reuse])
+    if axis == "Z":
+        page.locator("#category-overall-second-x").fill("5")
+        page.locator("#category-overall-second-z").fill("9")
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    board = page.locator("#category-scan-map")
+    board.get_by_role("button", name="站位", exact=True).click()
+    fill = board.get_by_role("button", name="一键补全站位")
+    fill.click()
+    assert board.locator(".area-help").inner_text() == (
+        f"新增 {0 if reuse else 1} 个站位，已关联 2 个绑定组。请手动选点：空组。")
+    fill.click()
+    assert board.locator("[data-station]").count() == 2
+    assert "新增 0 个站位，已关联 0 个绑定组" in board.locator(".area-help").inner_text()
+    page.locator("#category-scan-apply").click()
+    scan = page.evaluate("window.__scanRequests.at(-1).scan")
+    left, right, manual, skipped = [g["standingPlan"] for g in scan["templates"]]
+    assert left == right and left["enabled"] and len(left["points"]) == 1
+    floor = {"x": 1, "y": 64, "z": 2} if axis == "X" else {"x": 2, "y": 64, "z": 1}
+    assert left["points"][0]["position"] == floor
+    if reuse:
+        assert left["points"][0]["standingId"] == "spare"
+    assert scan.get("unassignedStations", []) == []
+    assert manual["enabled"] and manual["points"][0]["standingId"] == "manual"
+    assert not skipped["points"]
+
+
+@pytest.mark.parametrize("obstacle", ["wall", "headroom", "unknown-floor", "marker-chest"])
+def test_fill_stations_skips_uncertain_or_unreachable_floor(editor_page: Any, obstacle: str) -> None:
+    page = editor_page
+    install_scan_service(page)
+    page.evaluate("""obstacle => {
+        const scan = window.__scanResult.scan;
+        const block = (z, y, id) => ({position: {x: 1, y, z}, kind: 'quartz',
+            blockId: 'minecraft:' + id, turns: 0, upper: false, facing: 'east'});
+        const z = obstacle === 'marker-chest' ? 0 : 4;
+        scan.blocks.push(block(z, 64, obstacle === 'unknown-floor' ? 'water' : 'stone'));
+        if (obstacle === 'wall') scan.blocks.push(block(3, 65, 'stone'), block(3, 66, 'stone'));
+        if (obstacle === 'headroom') scan.blocks.push(block(z, 66, 'stone'));
+        if (obstacle === 'marker-chest') {
+            scan.templates[0].markerArea.firstZ = scan.templates[0].markerArea.secondZ = 5;
+            scan.blocks.push({...block(5, 65, 'chest'), kind: 'single'});
+        }
+    }""", obstacle)
+    scan_mode(page)
+    page.locator("#category-scan-start").click()
+    page.locator("#category-scan-apply").click()
+    board = page.locator("#category-scan-map")
+    board.get_by_role("button", name="站位", exact=True).click()
+    board.get_by_role("button", name="一键补全站位").click()
+    assert board.locator(".area-help").inner_text() == "新增 0 个站位，已关联 0 个绑定组。请手动选点：多数母版。"
+    assert board.locator("[data-station]").count() == 0
+    assert page.locator('#coordinate-form button[type="submit"]').is_enabled()
+
+
 def test_scan_storage_policy_stays_outside_details_and_saves_without_reapplying(
     editor_page: Any,
 ) -> None:

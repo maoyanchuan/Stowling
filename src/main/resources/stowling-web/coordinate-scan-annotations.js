@@ -27,8 +27,9 @@
     /** @param {HTMLElement} root @param {Function} read @param {Function} write
      * @param {() => object[]} readUnassigned @param {Function} validStations
      * @param {(point: object) => object} worldPoint
+     * @param {() => string} fillStations
      * @returns {object} */
-    function create(root, read, write, readUnassigned, validStations, worldPoint) {
+    function create(root, read, write, readUnassigned, validStations, worldPoint, fillStations) {
         const figure = root.querySelector(".classic-slice");
         const svg = figure.querySelector(".classic-board svg");
         const palette = figure.querySelector(".classic-palette");
@@ -378,7 +379,13 @@
                 refresh();
             }, adding);
             add.dataset.focusKey = "add-station";
-            side.append(add);
+            const fill = button("一键补全站位", () => {
+                placing = false;
+                refresh();
+                status.textContent = fillStations();
+            });
+            fill.disabled = locked || !validStations();
+            side.append(add, fill);
             const chosen = points.get(stationKey);
             if (chosen) {
                 const pos = chosen.point.position;

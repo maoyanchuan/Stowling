@@ -374,13 +374,24 @@
                                                 <div class="task-settings-inner">
                                                     <label class="move-field" for="craft-restock-max-boxes">
                                                         <span class="settings-copy">
-                                                            <span>单次任务上限（盒）</span>
+                                                            <span>每轮补货上限（盒）</span>
                                                             <span class="settings-description">
-                                                                单轮最多补货的成品盒数。
+                                                                按实际交付的成品数量折算。
                                                             </span>
                                                         </span>
                                                         <input id="craft-restock-max-boxes" type="number"
                                                                min="1" max="1000" step="1" value="2" required>
+                                                    </label>
+
+                                                    <label class="move-field" for="craft-restock-continuous">
+                                                        <span class="settings-copy">
+                                                            <span>连续补货</span>
+                                                            <span class="settings-description">
+                                                                默认只补一轮。开启后每轮重新盘点，直到没有能继续补货的目标。
+                                                            </span>
+                                                        </span>
+                                                        <input id="craft-restock-continuous" class="settings-switch"
+                                                               type="checkbox" role="switch">
                                                     </label>
 
                                                     <label class="move-field" for="craft-restock-empty-box-source">

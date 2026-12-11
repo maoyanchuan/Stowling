@@ -36,8 +36,12 @@ class CraftRestockRoundTest {
     };
 
     private CraftRestockRound round(int max) {
+        return round(max, false);
+    }
+
+    private CraftRestockRound round(int max, boolean continuous) {
         return new CraftRestockRound(runId,new CraftRestockConfig(List.of(),List.of(),null,null,null,null,null,null,
-                max,null,null),world,saved::add);
+                max,continuous,null,null),world,saved::add);
     }
 
     private CraftRestockResult finish(TaskModuleExecutor round, TaskModuleState expected) {
@@ -243,7 +247,8 @@ class CraftRestockRoundTest {
         multilevel();
         world.stations = Set.of();
         var result = finish(round(1),TaskModuleState.SUCCEEDED);
-        assertTrue(result.skippedTargets().getFirst().reason().contains("没有可用工作台或切石机"));
+        assertTrue(result.summary().contains("没有可用工作台或切石机"));
+        assertTrue(result.skippedTargets().isEmpty());
         assertTrue(world.events.isEmpty());
     }
 
@@ -450,7 +455,8 @@ class CraftRestockRoundTest {
         var result = finish(round, TaskModuleState.SUCCEEDED);
         assertEquals(List.of(List.of(SOURCE), List.of(SOURCE), List.of(BOX_TARGET)), world.inspections);
         assertEquals(Map.of(PRODUCT, 1), result.restockedBoxes());
-        assertTrue(result.targetNotes().stream().anyMatch(n -> n.itemId().equals("other") && n.message().contains("未轮到")));
+        assertTrue(result.summary().contains("剩余 1 个目标未检查"));
+        assertFalse(result.targetNotes().stream().anyMatch(n -> n.itemId().equals("other")));
         assertEquals(2, world.stationChecks);
     }
 
@@ -571,6 +577,29 @@ class CraftRestockRoundTest {
         round.requestFoodPause();
         assertTrue(finish(round, TaskModuleState.SUCCEEDED).reachedBoxLimit());
         assertFalse(round.pausedForFood());
+    }
+
+    @Test void continuousRestockPausesAtBoxLimitThenUsesRemainingMaterial() {
+        multilevel();
+        var round = round(1, true);
+        awaitAction(round, "交付整盒成品");
+        round.requestFoodPause();
+        awaitPause(round);
+        round.resumeAfterFood();
+        var result = finish(round, TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(1, 1), world.plannedGaps);
+        assertEquals(Map.of(PRODUCT, 2), result.restockedBoxes());
+        assertFalse(result.reachedBoxLimit());
+        assertTrue(world.ground.isEmpty());
+    }
+
+    @Test void continuousRestockStopsWithMaterialLeftWhenTargetIsFull() {
+        multilevel();
+        world.slots.put(BOX_TARGET, 1);
+        var result = finish(round(3, true), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(PRODUCT, 1), result.restockedBoxes());
+        assertEquals(List.of(Map.of(RAW, 16)), world.boxesAt(SOURCE));
+        assertTrue(result.summary().contains("已检查全部补货目标"));
     }
 
     @Test void foodDuringLastDeliveryFinishesWhenNoTargetRemains() {

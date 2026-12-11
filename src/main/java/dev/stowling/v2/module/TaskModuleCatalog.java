@@ -312,7 +312,8 @@ public final class TaskModuleCatalog {
                             reference("stonecutterRef", "切石机", "coordinate-reference", false),
                             reference("stonecutterStandRef", "切石机站位", "coordinate-reference", false),
                             reference("boxPlacementAreaRef", "放盒空地", "region-reference", false),
-                            integer("maxBoxes", "单次任务盒数上限", false, 1, Integer.MAX_VALUE, "2"),
+                            integer("maxBoxes", "每轮盒数上限", false, 1, Integer.MAX_VALUE, "2"),
+                            booleanParameter("continuous", "连续补货", false),
                             reference("emptyBoxSourceRef", "打包空盒来源", "area-reference", false),
                             reference("overflowRef", "超产溢出点", "resource-reference", false)
                     )

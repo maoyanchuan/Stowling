@@ -117,6 +117,7 @@ class CraftRestockApiTest {
             var decoded = CraftRestockConfig.from(service.task(id).steps().getFirst().parameters());
             assertEquals(List.of(second.id(), first.id()), decoded.targets().stream().map(ResourceReference::uuid).toList());
             assertEquals(2, decoded.maxBoxes());
+            assertFalse(decoded.continuous());
             assertNull(decoded.emptyBoxSource());
             assertNull(decoded.sources().getFirst().ref());
             assertEquals(6, decoded.sources().size());
@@ -140,12 +141,14 @@ class CraftRestockApiTest {
                 params.addProperty(key, coordinateRef);
             params.addProperty("boxPlacementAreaRef", regionRef);
             params.addProperty("maxBoxes", "5");
+            params.addProperty("continuous", "true");
             params.addProperty("emptyBoxSourceRef", coordinateRef);
             params.addProperty("overflowRef", warehouseRef);
             body.add("revision", listed.get("revision"));
             var edited = send(http, "PUT", path, body, 200);
             var task = new ConfigStore(directory.resolve("config.json")).read().config().tasks().getFirst();
             assertEquals(5, CraftRestockConfig.from(task.steps().getFirst().parameters()).maxBoxes());
+            assertTrue(CraftRestockConfig.from(task.steps().getFirst().parameters()).continuous());
             assertEquals(result, task.lastRestockResult());
             assertEquals(params, params(send(http, "GET", path, null, 200)));
             send(http, "DELETE", path, revision(edited), 200);

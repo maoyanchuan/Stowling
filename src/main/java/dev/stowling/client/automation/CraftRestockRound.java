@@ -29,9 +29,13 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
     private final UUID runId;
     private final RestockWork game;
     private final Consumer<CraftRestockResult> save;
+    private final int boxesPerRound;
+    private final boolean continuous;
+    private List<RestockWork.Target> configuredTargets = List.of();
+    private boolean deliveredThisRound;
     private final Deque<Step> steps = new ArrayDeque<>();
     private final Deque<RestockWork.Target> targets = new ArrayDeque<>();
-    private final List<CraftRestockResult.SkippedTarget> skipped = new ArrayList<>();
+    private final Set<CraftRestockResult.SkippedTarget> skipped = new LinkedHashSet<>();
     private final List<CraftRestockResult.TargetNote> notes = new ArrayList<>();
     private final Map<String,Integer> itemCounts = new LinkedHashMap<>();
     private final Map<String,Integer> restocked = new LinkedHashMap<>();
@@ -58,9 +62,12 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         this.runId = runId;
         this.game = game;
         this.save = save;
-        budget = BigInteger.valueOf(config.maxBoxes());
+        boxesPerRound = config.maxBoxes();
+        continuous = config.continuous();
+        budget = BigInteger.valueOf(boxesPerRound);
         next("筛选目标分类箱", () -> {
-            targets.addAll(game.targets());
+            configuredTargets = List.copyOf(game.targets());
+            targets.addAll(configuredTargets);
             if (targets.isEmpty()) finish("没有可现场查看的补货目标箱", Map.of());
             else prepare();
         });
@@ -163,7 +170,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         target = null;
         book = null;
         settling = false;
-        if (budget.signum() == 0 || targets.isEmpty()) {
+        if (!hasMoreTargets()) {
             nextTarget();
             return terminal;
         }
@@ -181,7 +188,6 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         stations = game.stations();
         if (stations.isEmpty()) {
             String reason = "没有可用工作台或切石机";
-            while (!targets.isEmpty()) note(targets.removeFirst(), reason);
             finish(reason, Map.of());
             return;
         }
@@ -207,8 +213,19 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         }));
     }
 
+    private boolean hasMoreTargets() {
+        if (budget.signum() > 0 && !targets.isEmpty()) return true;
+        if (!continuous || !deliveredThisRound || stopping) return false;
+        targets.clear();
+        targets.addAll(configuredTargets);
+        budget = unitsPerBox.multiply(BigInteger.valueOf(boxesPerRound));
+        stock = null;
+        deliveredThisRound = false;
+        return true;
+    }
+
     private void nextTarget() {
-        if (budget.signum() == 0 || targets.isEmpty() || stopping) {
+        if (stopping || !hasMoreTargets()) {
             finish(budget.signum() == 0 ? "本轮盒数额度已用完" : stopping ? "已停止补货" : "已检查全部补货目标", Map.of());
             return;
         }
@@ -696,6 +713,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
     private void credit() {
         if (target == null || plannedItems == 0) return;
         int main = Math.min(delivered, plannedItems);
+        if (main > 0) deliveredThisRound = true;
         log("实际交付 " + main + " 件");
         add(itemCounts, target.item(), main);
         int boxes = itemCounts.getOrDefault(target.item(), 0) / size();
@@ -713,15 +731,14 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         var ground = cargo.boxes.stream().filter(b -> b.placed!=null).map(b -> b.placed.target().position()).toList();
         long totalItems = itemCounts.values().stream().mapToLong(Integer::longValue).sum();
         if (target != null) log(reason);
-        for (var pending : targets) notes.add(new CraftRestockResult.TargetNote(pending.zone(), pending.item(),
-                "未轮到：" + reason));
         // A failed recovery can add a second reason while settling a failed craft.
         String summary = (stopReason.isEmpty() || stopReason.equals(reason) ? "" : stopReason + "；")
                 + reason + "；已补 " + totalItems + " 件，复用 " + reused + " 只原料盒"
+                + (targets.isEmpty() ? "" : "；剩余 " + targets.size() + " 个目标未检查")
                 + (ground.isEmpty() ? "" : "；待回收盒 " + ground);
         boolean failed = unsafe || !unknown.isEmpty() || !ground.isEmpty() || !stopReason.isEmpty() || reason.contains("核对");
-        var result = new CraftRestockResult(runId,System.currentTimeMillis(),summary,restocked,multiLevel,budget.signum()==0,
-                reused,surplus.result(),byproducts.result(),skipped,itemCounts,notes);
+        var result = new CraftRestockResult(runId,System.currentTimeMillis(),summary,restocked,multiLevel,!continuous && budget.signum()==0,
+                reused,surplus.result(),byproducts.result(),List.copyOf(skipped),itemCounts,notes);
         terminal = new TaskModuleResult(failed ? TaskModuleState.FAILED : TaskModuleState.SUCCEEDED,summary,unknown);
         try { save.accept(result); }
         catch (RuntimeException e) { terminal = TaskModuleResult.failed(summary + "；结果保存失败：" + e.getMessage()); }

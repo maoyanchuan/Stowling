@@ -48,7 +48,7 @@ class CraftRestockFoodPauseTest {
                     var runId = context.workspace().runId();
                     startedRounds.add(runId);
                     var options = new CraftRestockConfig(List.of(), List.of(), null, null, null, null, null,
-                            null, 1, null, null);
+                            null, 1, false, null, null);
                     return new CraftRestockRound(runId, options, world, saved::add);
                 }),
                 factory("EAT_FOOD", context -> new TaskModuleExecutor() {

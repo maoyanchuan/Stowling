@@ -43,6 +43,7 @@
             stonecutterStandRef: "",
             boxPlacementAreaRef: "",
             maxBoxes: 2,
+            continuous: false,
             emptyBoxSourceRef: "",
             overflowRef: ""
         };
@@ -102,6 +103,7 @@
             stonecutterStandRef,
             boxPlacementAreaRef: String(parameters.boxPlacementAreaRef || "").trim(),
             maxBoxes: Number.isSafeInteger(parsedMax) && parsedMax >= 1 ? parsedMax : 2,
+            continuous: parameters.continuous === "true",
             emptyBoxSourceRef: String(parameters.emptyBoxSourceRef || "").trim(),
             overflowRef: String(parameters.overflowRef || "").trim()
         };
@@ -136,7 +138,7 @@
         });
         const maxBoxes = Number(draft?.maxBoxes);
         if (!Number.isSafeInteger(maxBoxes) || maxBoxes < 1 || maxBoxes > 2147483647) {
-            throw new Error("单次任务盒数上限需为正整数");
+            throw new Error("每轮盒数上限需为正整数");
         }
         const workMode = draft?.workMode === "STATIONS" ? "STATIONS" : "AREA";
         const out = {
@@ -144,6 +146,7 @@
             sources: JSON.stringify(sources),
             maxBoxes: String(maxBoxes)
         };
+        if (draft.continuous) out.continuous = "true";
         if (workMode === "AREA") {
             const areaRef = String(draft?.workAreaRef || "").trim();
             if (!areaRef) {
@@ -411,7 +414,7 @@
         return {
             supply: `${targetText} · ${sourceText}`,
             work: workText,
-            limits: `${maxText} · ${emptyText} · ${overflowText}`,
+            limits: `${draft?.continuous ? "连续补货 · 每轮" : ""}${maxText} · ${emptyText} · ${overflowText}`,
             schedule: scheduleText
         };
     }
@@ -498,6 +501,7 @@
     const stonecutterStandSelect = id("craft-restock-stonecutter-stand");
     const boxPlacementSelect = id("craft-restock-box-area");
     const maxBoxesInput = id("craft-restock-max-boxes");
+    const continuousInput = id("craft-restock-continuous");
     const emptyBoxSelect = id("craft-restock-empty-box-source");
     const overflowSelect = id("craft-restock-overflow");
     const mode = id("craft-restock-schedule-mode");
@@ -836,6 +840,7 @@
             stonecutterStandRef: stonecutterStandSelect.value,
             boxPlacementAreaRef: boxPlacementSelect.value,
             maxBoxes: Number(maxBoxesInput.value),
+            continuous: continuousInput.checked,
             emptyBoxSourceRef: emptyBoxSelect.value,
             overflowRef: overflowSelect.value
         };
@@ -1092,6 +1097,7 @@
         renderLocationSelects(draft);
         workModeSelect.value = draft.workMode;
         maxBoxesInput.value = String(draft.maxBoxes);
+        continuousInput.checked = draft.continuous;
         renderSourcesEditor();
 
         mode.value = schedule?.mode || "MANUAL";

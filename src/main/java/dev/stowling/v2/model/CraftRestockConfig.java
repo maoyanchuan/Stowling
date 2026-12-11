@@ -14,10 +14,10 @@ import static dev.stowling.v2.model.ResourceType.*;
 public record CraftRestockConfig(List<ResourceReference> targets, List<Source> sources,
         ResourceReference workArea, ResourceReference craftingTable, ResourceReference craftingStand,
         ResourceReference stonecutter, ResourceReference stonecutterStand, ResourceReference boxPlacementArea,
-        int maxBoxes, ResourceReference emptyBoxSource, ResourceReference overflow) {
+        int maxBoxes, boolean continuous, ResourceReference emptyBoxSource, ResourceReference overflow) {
     public static final Set<String> PARAMETERS = Set.of("targetRefs", "sources", "workAreaRef",
             "craftingTableRef", "craftingStandRef", "stonecutterRef", "stonecutterStandRef",
-            "boxPlacementAreaRef", "maxBoxes", "emptyBoxSourceRef", "overflowRef");
+            "boxPlacementAreaRef", "maxBoxes", "continuous", "emptyBoxSourceRef", "overflowRef");
 
     public enum SourceKind { CHEST, ROBOT_WAREHOUSE, WAREHOUSE, REGION, CATEGORY_ZONE }
 
@@ -59,8 +59,13 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
             throw new IllegalArgumentException("maxBoxes 必须是正整数", exception);
         }
         if (boxes < 1) throw new IllegalArgumentException("maxBoxes 必须是正整数");
+        boolean continuous = switch (params.getOrDefault("continuous", "false")) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw new IllegalArgumentException("continuous 必须是 true 或 false");
+        };
         return new CraftRestockConfig(targets, sources, area, table, tableStand, cutter, cutterStand,
-                optional(params, "boxPlacementAreaRef", REGION), boxes,
+                optional(params, "boxPlacementAreaRef", REGION), boxes, continuous,
                 optional(params, "emptyBoxSourceRef", COORDINATE, REGION),
                 optional(params, "overflowRef", COORDINATE, REGION, WAREHOUSE));
     }

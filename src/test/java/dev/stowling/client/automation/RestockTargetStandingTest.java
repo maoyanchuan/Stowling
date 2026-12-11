@@ -47,7 +47,7 @@ class RestockTargetStandingTest {
         world.at(world.sources().getFirst()).put(stone, 27 * 32);
         world.at(world.supplies().getFirst()).put("minecraft:shulker_box", 1);
         var config = new CraftRestockConfig(List.of(), List.of(), null, null, null, null,
-                null, null, 1, null, null);
+                null, null, 1, false, null, null);
         var results = new ArrayList<CraftRestockResult>();
         var round = new CraftRestockRound(UUID.randomUUID(), config, world, results::add);
         for (int tick = 0; tick < 3000 && results.isEmpty(); tick++) round.tick();

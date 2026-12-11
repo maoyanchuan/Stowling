@@ -26,6 +26,7 @@ def test_craft_restock_controls_and_fixed_pickup_priority_exist_in_tasks_html() 
     assert 'id="craft-restock-sources-list"' in html
     assert 'id="craft-restock-work-mode"' in html
     assert 'id="craft-restock-max-boxes"' in html
+    assert 'id="craft-restock-continuous"' in html
     assert 'id="craft-restock-empty-box-source"' in html
     assert 'id="craft-restock-overflow"' in html
     assert 'id="craft-restock-schedule-mode"' in html
@@ -74,6 +75,10 @@ const parsedArea = model.settings(areaParams);
 assert.equal(parsedArea.workMode, "AREA");
 assert.deepEqual(parsedArea.targetRefs, ["category-zone:z1", "category-zone:z2"]);
 assert.equal(parsedArea.maxBoxes, 3);
+assert.equal(parsedArea.continuous, false);
+const continuousDraft = {...areaDraft, continuous: true};
+assert.equal(model.settings(model.parameters(continuousDraft)).continuous, true);
+assert.match(model.summarizeSections(continuousDraft).limits, /连续补货 · 每轮上限 3 盒/);
 
 // 2. 单独工位模式往返与校验
 const stationDraft = {

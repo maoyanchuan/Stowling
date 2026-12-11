@@ -7,6 +7,7 @@ import dev.stowling.v2.model.AutoEatOptions;
 import dev.stowling.v2.model.ContainerCacheRefresh;
 import dev.stowling.v2.model.MaterialRequirements;
 import dev.stowling.v2.model.TaskCondition;
+import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.model.TaskStepKind;
@@ -156,6 +157,7 @@ public final class TaskFlowExecutor {
         ActionState stopping = action;
         action = null;
         if (stopping.frame.isRoot() && (AutoClassifyDefinition.isPickupRound(stopping.frame.steps)
+                || TaskDefinition.AUTO_CRAFT_RESTOCK.equals(stopping.step.moduleId()) && stopping.frame.steps.size() == 1
                 || AutoClassifyDefinition.isClassificationRound(stopping.frame.steps)
                 || ContainerCacheRefresh.isManualRefresh(stopping.frame.steps))) return result;
         return result.state() == TaskModuleState.FAILED
@@ -239,12 +241,19 @@ public final class TaskFlowExecutor {
                 return host.createAction(step);
             }));
         }
-        if (pauseRequested) pausedAtSafeNode = false;
+        var pausable = action.executor instanceof TaskModuleExecutor.FoodPausable executor ? executor : null;
+        if (pausable != null) {
+            if (pauseRequested) pausable.requestFoodPause();
+            else if (pausable.pausedForFood()) pausable.resumeAfterFood();
+        }
         TaskModuleResult result = invokeAction();
+        pausedAtSafeNode = pauseRequested && pausable != null && pausable.pausedForFood()
+                && result.state() == TaskModuleState.WAITING;
         if (result.state() == TaskModuleState.FAILED) {
             ActionState failed = action;
             action = null;
             return frame.isRoot() && (AutoEatOptions.isRound(frame.steps)
+                    || TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId()) && frame.steps.size() == 1
                     || AutoClassifyDefinition.isClassificationRound(frame.steps)
                 || ContainerCacheRefresh.isManualRefresh(frame.steps)
                     || AutoClassifyDefinition.isPickupRound(frame.steps)) ? result : failAt(failed, result);
@@ -266,6 +275,7 @@ public final class TaskFlowExecutor {
             if (frame.isRoot() && AutoClassifyDefinition.isPickupRound(frame.steps)) return result;
         }
         return frame.isRoot() && (AutoEatOptions.isRound(frame.steps)
+                || TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId()) && frame.steps.size() == 1
                 || AutoClassifyDefinition.isClassificationRound(frame.steps)
                 || ContainerCacheRefresh.isManualRefresh(frame.steps)
                 || MaterialRequirements.isCollectionTask(frame.steps)) ? result : null;

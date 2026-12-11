@@ -76,7 +76,7 @@ final class MinecraftRestockWork implements RestockWork {
     }
 
     public Set<WorkstationType> stations() {
-        if (!stations.isEmpty()) return stations.keySet();
+        stations.clear();
         if (config.workArea() != null) {
             var types = new WorldScanModule.Targets(Set.of("minecraft:crafting_table","minecraft:stonecutter"), Set.of(), false);
             var scan = new WorldScanModule(client).scan(dimension, area(config.workArea()), types).join();
@@ -87,12 +87,19 @@ final class MinecraftRestockWork implements RestockWork {
                         : WorkstationType.STONECUTTER, new Station(dimension, new BlockPosition(p.getX(), p.getY(), p.getZ())));
             }
         } else {
-            if (config.craftingTable() != null) stations.put(WorkstationType.CRAFTING_TABLE,
-                    new Station(dimension, point(config.craftingTable()), point(config.craftingStand())));
-            if (config.stonecutter() != null) stations.put(WorkstationType.STONECUTTER,
-                    new Station(dimension, point(config.stonecutter()), point(config.stonecutterStand())));
+            findStation(WorkstationType.CRAFTING_TABLE, "minecraft:crafting_table", config.craftingTable(), config.craftingStand());
+            findStation(WorkstationType.STONECUTTER, "minecraft:stonecutter", config.stonecutter(), config.stonecutterStand());
         }
         return stations.keySet();
+    }
+
+    private void findStation(WorkstationType type, String block, ResourceReference ref, ResourceReference stand) {
+        if (ref == null) return;
+        var position = point(ref);
+        var scan = new WorldScanModule(client).scan(dimension, position, 0,
+                new WorldScanModule.Targets(Set.of(block), Set.of(), false)).join();
+        if (scan.succeeded() && !scan.blocks().isEmpty())
+            stations.put(type, new Station(dimension, position, point(stand)));
     }
 
     private List<ContainerTarget> scan(ResourceReference ref) {
@@ -156,7 +163,7 @@ final class MinecraftRestockWork implements RestockWork {
         });
     }
 
-    public CraftingRecipeSnapshot recipes() { return context.crafting().snapshot(); }
+    public CraftingModule crafting() { return context.crafting(); }
 
     public RestockPacking.Plan plan(RestockTargets.Gap gap, RestockSources.Ledger stock, CraftingRecipeSnapshot book) {
         context.inventory().observe();

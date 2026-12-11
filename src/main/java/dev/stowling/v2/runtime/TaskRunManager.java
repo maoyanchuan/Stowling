@@ -342,6 +342,17 @@ public final class TaskRunManager {
             }
         }
         createDueCompletionTasks();
+        if (foodPausedRun != null && foodPausedRun.userCancelRequested && foodPausedRun.prepared.task.isCraftRestock()) {
+            // This round has already returned all loans. Its final tick only saves the result.
+            var paused = foodPausedRun;
+            paused.flow.requestStop();
+            var result = paused.flow.tickWhileStopping();
+            if (result.state() != TaskModuleState.RUNNING && result.state() != TaskModuleState.WAITING) {
+                paused.unconfirmedStorage = result.unconfirmed();
+                finishRun(paused, result.state() == TaskModuleState.FAILED
+                        ? TaskRunState.FAILED : TaskRunState.CANCELLED, result.message());
+            }
+        }
         boolean inventoryAvailable = registry.inventory().observe().isPresent();
         if (inventoryAvailable && active == null && foodPausedRun == null) {
             registry.inventory().reconcileUnassignedItems();
@@ -375,7 +386,8 @@ public final class TaskRunManager {
         if (foodPausedRun != null
                 && foodPausedRun.snapshot.runId().equals(runId)) {
             foodPausedRun.userCancelRequested = true;
-            updateFoodPausedSnapshot("分类已取消，等待进食释放槽位后收尾");
+            updateFoodPausedSnapshot(foodPausedRun.prepared.task.isCraftRestock()
+                    ? "正在结束已暂停的补货" : "分类已取消，等待进食释放槽位后收尾");
             return;
         }
         if (active != null && active.snapshot.runId().equals(runId)) {
@@ -448,6 +460,10 @@ public final class TaskRunManager {
     public synchronized void forceStop(UUID runId) {
         if (foodPausedRun != null
                 && foodPausedRun.snapshot.runId().equals(runId)) {
+            if (foodPausedRun.prepared.task.isCraftRestock()) {
+                cancel(runId);
+                return;
+            }
             foodPausedRun.forceStopRequested = true;
             foodPausedRun.userCancelRequested = true;
             updateFoodPausedSnapshot("分类等待进食释放槽位后强制停止");
@@ -455,6 +471,10 @@ public final class TaskRunManager {
         }
         if (active == null || !active.snapshot.runId().equals(runId)) {
             throw new TaskRunNotFoundException();
+        }
+        if (active.foodPauseRunId != null && active.prepared.task.isCraftRestock() && !active.interruptionFailed) {
+            cancel(runId);
+            return;
         }
         if (active.forceStopRequested) {
             return;
@@ -757,7 +777,7 @@ public final class TaskRunManager {
     private void tickFlow() {
         try {
             TaskFlowExecutor currentFlow = flow();
-            if (active.foodPauseRunId != null && queue.stream().noneMatch(
+            if (active.foodPauseRunId != null && !active.prepared.task.isCraftRestock() && queue.stream().noneMatch(
                     run -> run.runId.equals(active.foodPauseRunId))) {
                 active.foodPauseRunId = nextMeal().map(run -> run.runId).orElse(null);
                 if (active.foodPauseRunId == null) {
@@ -938,7 +958,8 @@ public final class TaskRunManager {
                     return;
                 }
                 if ((AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
-                        || ContainerCacheRefresh.isManualRefresh(active.prepared.steps))
+                    || ContainerCacheRefresh.isManualRefresh(active.prepared.steps)
+                    || active.prepared.task.isCraftRestock())
                         && active.terminalState == TaskRunState.CANCELLED && result.state() == TaskModuleState.SUCCEEDED) {
                     active.terminalMessage = result.message();
                 } else if (result.state() == TaskModuleState.FAILED) {
@@ -953,6 +974,18 @@ public final class TaskRunManager {
         if (active.flow != null && !active.flow.safeToStop()) {
             update(TaskRunState.INTERRUPTING, "等待在途操作确认");
             return;
+        }
+        if (active.prepared.task.isCraftRestock() && active.navigationStopRequested) {
+            var outcome = requestOrPollNavigationStop();
+            if (outcome == StopOutcome.PENDING) {
+                update(TaskRunState.INTERRUPTING, "等待补货寻路停稳");
+                return;
+            }
+            active.navigationStopRequested = false;
+            if (outcome == StopOutcome.UNSAFE) {
+                markInterruptionFailed("无法确认补货寻路已停止", true);
+                return;
+            }
         }
         if (AutoClassifyDefinition.isPickupRound(active.prepared.steps)
                 || AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
@@ -1197,21 +1230,25 @@ public final class TaskRunManager {
     }
 
     private void finishRun(TaskRunState state, String message) {
-        diagnostics.append(active.snapshot.runId(), "TASK", "", "RUN", "STATE", state.name(),
-                message + "; managed=" + active.workspace.managedItems(), 0, false);
+        finishRun(active, state, message);
+    }
+
+    private void finishRun(ActiveRun run, TaskRunState state, String message) {
+        diagnostics.append(run.snapshot.runId(), "TASK", "", "RUN", "STATE", state.name(),
+                message + "; managed=" + run.workspace.managedItems(), 0, false);
         if (state == TaskRunState.FAILED) {
-            active.workspace.recordAnomaly(null, "任务执行", message);
+            run.workspace.recordAnomaly(null, "任务执行", message);
         }
-        publishWorkspaceEvents();
-        PreparedRun completed = active.prepared;
+        publishWorkspaceEvents(run.workspace);
+        PreparedRun completed = run.prepared;
         Continuation continuation = completed.task.cleanupPolicy().resumeMode()
                 == dev.stowling.v2.model.TaskResumeMode.CONTINUE
-                ? new Continuation(active.workspace, active.completedSteps) : null;
-        boolean hadManagedItems = active.workspace.hasManagedItems();
-        TaskRunSnapshot old = active.snapshot;
+                ? new Continuation(run.workspace, run.completedSteps) : null;
+        boolean hadManagedItems = run.workspace.hasManagedItems();
+        TaskRunSnapshot old = run.snapshot;
         int completedSteps = state == TaskRunState.SUCCEEDED
                 ? old.totalSteps()
-                : active.completedSteps;
+                : run.completedSteps;
         TaskRunSnapshot finished = new TaskRunSnapshot(
                 old.runId(),
                 old.taskId(),
@@ -1227,19 +1264,19 @@ public final class TaskRunManager {
                 AutoClassifyDefinition.isPickupRound(completed.steps) || AutoClassifyDefinition.isClassificationRound(completed.steps)
                         || MaterialRequirements.isCollectionTask(completed.steps)
                         || completed.task.isCraftRestock()
-                        ? active.unconfirmedStorage : Map.of()
+                        ? run.unconfirmedStorage : Map.of()
         );
         replaceRetained(finished);
-        registry.inventory().closeAccount(active.workspace.inventoryAccount());
-        ActiveRun finishedRun = active;
-        active = null;
+        registry.inventory().closeAccount(run.workspace.inventoryAccount());
+        if (run == foodPausedRun) foodPausedRun = null;
+        else active = null;
         updateActivity();
         if (state == TaskRunState.SUCCEEDED && !hadManagedItems) {
-            for (CompletionTask followUp : finishedRun.completionTasks) {
+            for (CompletionTask followUp : run.completionTasks) {
                 if (followUp.delaySeconds() == 0) {
-                    createIndependentTask(finishedRun, followUp.ref(), followUp.priority());
+                    createIndependentTask(run, followUp.ref(), followUp.priority());
                 } else {
-                    pendingCompletions.add(new PendingCompletion(finishedRun.prepared, followUp,
+                    pendingCompletions.add(new PendingCompletion(completed, followUp,
                             clock.instant().plusSeconds(followUp.delaySeconds())));
                 }
             }
@@ -1260,7 +1297,7 @@ public final class TaskRunManager {
                 && completed.task.requeueAfterInterruption()) {
             enqueuePrepared(
                     completed,
-                    finishedRun.tier,
+                    run.tier,
                     0,
                     continuation == null ? "被中断，等待重新运行"
                             : "已保留交付进度，等待恢复当前阶段",
@@ -1440,7 +1477,7 @@ public final class TaskRunManager {
     }
 
     private static boolean supportsFoodPause(PreparedRun run) {
-        return run.taskSettings != null
+        return run.task.isCraftRestock() || run.taskSettings != null
                 && run.taskSettings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION
                 && run.taskSettings.classificationTaskId().equals(run.task.id());
     }
@@ -1458,7 +1495,7 @@ public final class TaskRunManager {
         StopOutcome outcome = requestOrPollNavigationStop();
         if (outcome == StopOutcome.PENDING) {
             active.navigationStopRequested = true;
-            update(TaskRunState.WAITING, "分类已到安全节点，等待导航停止后进食");
+            update(TaskRunState.WAITING, "已到安全节点，等待导航停止后进食");
             return;
         }
         if (outcome == StopOutcome.UNSAFE) {
@@ -1466,7 +1503,7 @@ public final class TaskRunManager {
             markInterruptionFailed("导航停止状态未知，已保留执行槽位", true);
             return;
         }
-        update(TaskRunState.WAITING, "分类已暂停：正在进食");
+        update(TaskRunState.WAITING, active.prepared.task.name() + "已暂停：正在进食");
         foodPausedRun = active;
         active = null;
         updateActivity();
@@ -1650,7 +1687,7 @@ public final class TaskRunManager {
             if (meal != null) return startQueued(meal);
             if (!foodPausedRun.userCancelRequested
                     && registry.inventory().observe().isEmpty()) {
-                updateFoodPausedSnapshot("进食已结束，等待背包可用后恢复分类");
+                updateFoodPausedSnapshot("进食已结束，等待背包可用后恢复" + foodPausedRun.prepared.task.name());
                 return null;
             }
             active = foodPausedRun;
@@ -1662,7 +1699,7 @@ public final class TaskRunManager {
             if (active.userCancelRequested) {
                 startTermination(TaskRunState.CANCELLED, "任务已取消");
             } else {
-                update(TaskRunState.RUNNING, "进食已结束，从安全节点恢复分类");
+                update(TaskRunState.RUNNING, "进食已结束，从安全节点恢复" + active.prepared.task.name());
                 queue.stream().filter(run -> run.readyAtTick <= ticks).min(queueOrder())
                         .ifPresent(this::requestPreemptionIfNeeded);
             }
@@ -1775,11 +1812,8 @@ public final class TaskRunManager {
         replaceRetained(active.snapshot);
     }
 
-    private void publishWorkspaceEvents() {
-        if (active == null) {
-            return;
-        }
-        Map<UUID, Integer> updates = active.workspace.consumeCacheUpdates();
+    private void publishWorkspaceEvents(TaskRunWorkspace workspace) {
+        Map<UUID, Integer> updates = workspace.consumeCacheUpdates();
         for (Map.Entry<UUID, Integer> update : updates.entrySet()) {
             triggers.cacheUpdated(update.getKey());
             if (inventoryConfig != null) {

@@ -21,7 +21,7 @@ interface RestockWork {
     List<ContainerTarget> robots();
     List<ContainerTarget> overflow();
     TaskModuleExecutor inspect(List<ContainerTarget> targets, Consumer<Map<BlockPosition, RestockStock>> done);
-    CraftingRecipeSnapshot recipes();
+    CraftingModule crafting();
     RestockPacking.Plan plan(RestockTargets.Gap gap, RestockSources.Ledger stock, CraftingRecipeSnapshot recipes);
     TaskModuleExecutor borrow(ContainerTarget source, String key);
     TaskModuleExecutor giveBack(ContainerTarget source, String key);

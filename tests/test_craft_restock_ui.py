@@ -14,6 +14,14 @@ def test_craft_restock_controls_and_fixed_pickup_priority_exist_in_tasks_html() 
     assert 'id="new-craft-restock-task"' in html
     assert 'id="craft-restock-list"' in html
     assert 'id="craft-restock-editor"' in html
+    assert 'id="craft-restock-supply-settings"' in html
+    assert 'id="craft-restock-supply-description"' in html
+    assert 'id="craft-restock-work-settings"' in html
+    assert 'id="craft-restock-work-description"' in html
+    assert 'id="craft-restock-limits-settings"' in html
+    assert 'id="craft-restock-limits-description"' in html
+    assert 'id="craft-restock-schedule-settings"' in html
+    assert 'id="craft-restock-schedule-description"' in html
     assert 'id="craft-restock-targets"' in html
     assert 'id="craft-restock-sources-list"' in html
     assert 'id="craft-restock-work-mode"' in html
@@ -158,5 +166,261 @@ const failCard = model.formatResultCard(
 );
 assert.equal(failCard.tone, "error");
 assert.ok(failCard.headline.includes("待回收盒"));
+
+// 5. 分组汇总与必填项定位
+const names = new Map([
+    ["category-zone:z1", "建材区"],
+    ["category-zone:z2", "装饰区"],
+    ["category-zone:z3", "红石区"],
+    ["coordinate:c1", "原木箱"],
+    ["coordinate:ct", "合成台A"],
+    ["coordinate:sc", "切石机A"],
+    ["region:work", "合成间"],
+    ["region:boxes", "空地A"],
+    ["region:empty", "空盒区"],
+    ["warehouse:ov", "杂物仓"]
+]);
+const defaultSummary = model.summarizeSections(model.defaultDraft(), {mode: "MANUAL"}, names);
+assert.equal(defaultSummary.supply, "未选择目标 · 默认全局机器人仓库");
+assert.equal(defaultSummary.work, "未选择工作区范围");
+assert.equal(defaultSummary.limits, "上限 2 盒 · 沿用全局空盒 · 无额外溢出点");
+assert.equal(defaultSummary.schedule, "仅手动");
+
+const areaSummary = model.summarizeSections(areaDraft, {mode: "DAILY", time: "04:00"}, names);
+assert.equal(areaSummary.supply, "建材区、装饰区 · 默认全局机器人仓库 等 3 个来源");
+assert.equal(areaSummary.work, "工作区：合成间 · 放盒：空地A");
+assert.equal(areaSummary.limits, "上限 3 盒 · 空盒：空盒区 · 溢出：杂物仓");
+assert.equal(areaSummary.schedule, "每天 04:00");
+
+const stationSummary = model.summarizeSections(
+    {...stationDraft, targetRefs: ["category-zone:z1", "category-zone:z2", "category-zone:z3"]},
+    {mode: "INTERVAL", intervalMinutes: 120},
+    names
+);
+assert.equal(stationSummary.supply, "建材区、装饰区 等 3 个分类区 · 机器人仓库（已失效位置）");
+assert.equal(stationSummary.work, "工作台：合成台A · 切石机：切石机A · 自动找空地放盒");
+assert.equal(stationSummary.schedule, "每隔 2 小时");
+
+assert.equal(model.invalidSection({...areaDraft, targetRefs: []}, {mode: "MANUAL"}), "supply");
+assert.equal(model.invalidSection({...areaDraft, sources: [{kind: "CHEST", ref: ""}]}, {mode: "MANUAL"}), "supply");
+assert.equal(model.invalidSection({...areaDraft, workAreaRef: ""}, {mode: "MANUAL"}), "work");
+assert.equal(model.invalidSection({...stationDraft, craftingTableRef: "", stonecutterRef: ""}, {mode: "MANUAL"}), "work");
+assert.equal(model.invalidSection({...areaDraft, maxBoxes: 0}, {mode: "MANUAL"}), "limits");
+assert.equal(model.invalidSection(areaDraft, {mode: "DAILY", time: ""}), "schedule");
+assert.equal(model.invalidSection(areaDraft, {mode: "INTERVAL", intervalMinutes: 0}), "schedule");
+assert.equal(model.invalidSection(areaDraft, {mode: "MANUAL"}), null);
 '''
     subprocess.run([node, "-e", script, str(WEB / "craft-restock-ui.js")], check=True)
+
+
+def test_craft_restock_disclosures_summary_and_auto_expand() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is needed to exercise the UI disclosures")
+    script = r'''
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+class Element {
+    constructor(tag = "div", text = "") {
+        this.tagName = tag.toUpperCase();
+        this.textContent = text;
+        this.children = [];
+        this.listeners = {};
+        this.attributes = {};
+        this.dataset = {};
+        this.style = {};
+        this.className = "";
+        this.value = "";
+        this.checked = false;
+        this.disabled = false;
+        this.hidden = false;
+        this.open = false;
+        this.validity = {valid: true};
+        this.classList = {
+            add: (...names) => { this.className += " " + names.join(" "); },
+            contains: (name) => this.className.split(/\s+/).includes(name),
+            toggle: () => {}
+        };
+    }
+    get options() {
+        return this.children.filter((c) => c.tagName === "OPTION");
+    }
+    get selectedOptions() {
+        return this.options.filter((o) => o.selected);
+    }
+    append(...children) {
+        for (const child of children) {
+            child.parentElement = this;
+            this.children.push(child);
+        }
+    }
+    replaceChildren(...children) {
+        this.children = [];
+        this.append(...children);
+    }
+    setAttribute(k, v) { this.attributes[k] = v; }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+    emit(type, extra = {}) {
+        for (const fn of this.listeners[type] || []) {
+            fn({target: this, preventDefault() {}, ...extra});
+        }
+    }
+    querySelector(sel) {
+        if (sel === "fieldset") return element("craft-restock-fieldset");
+        return null;
+    }
+    querySelectorAll() { return []; }
+    closest() { return null; }
+    focus() {}
+}
+
+const elements = new Map();
+function element(id) {
+    if (!elements.has(id)) {
+        const tag = id.endsWith("-settings") ? "details" : "div";
+        const el = new Element(tag);
+        el.id = id;
+        elements.set(id, el);
+    }
+    return elements.get(id);
+}
+
+globalThis.Option = class extends Element {
+    constructor(text, value) {
+        super("option", text);
+        this.value = value;
+        this.selected = false;
+    }
+};
+globalThis.CustomEvent = class {
+    constructor(type, opts) { this.type = type; this.detail = opts?.detail; }
+};
+globalThis.Event = class {
+    constructor(type) { this.type = type; }
+};
+globalThis.document = {
+    getElementById: element,
+    createElement: (tag) => new Element(tag),
+    createElementNS: (_ns, tag) => new Element(tag),
+    addEventListener() {},
+    dispatchEvent() {}
+};
+
+const groupedSelects = [];
+const savedTask = {
+    id: "t-saved",
+    name: "补货一号",
+    steps: [{
+        id: "s1",
+        moduleId: "AUTO_CRAFT_RESTOCK",
+        parameters: {
+            targetRefs: JSON.stringify(["category-zone:z1"]),
+            sources: JSON.stringify([{kind: "ROBOT_WAREHOUSE"}]),
+            workAreaRef: "region:work",
+            maxBoxes: "4"
+        }
+    }]
+};
+let connected;
+globalThis.window = {
+    confirm: () => true,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    Stowling: {
+        isConnected: () => true,
+        onConnected: (cb) => { connected = cb; },
+        element: (tag, css, text) => {
+            const el = new Element(tag, text || "");
+            el.className = css || "";
+            return el;
+        },
+        showToast: () => {},
+        handleError: (err) => { throw err; },
+        request: async () => ({
+            revision: "rev-1",
+            tasks: [savedTask],
+            schedules: {"t-saved": {mode: "DAILY", time: "05:30", zoneId: "UTC"}},
+            enabledSchedules: []
+        })
+    },
+    StowlingResourcePicker: {
+        load: async () => ({
+            coordinates: [{id: "ct1", name: "工作台A", x: 1, y: 64, z: 2}],
+            regions: [{id: "work", name: "合成间"}],
+            warehouses: [{id: "w1", name: "主仓"}],
+            categoryZones: [{id: "z1", name: "建材区"}],
+            catalog: {
+                folders: [{id: "f1", name: "工坊"}],
+                placements: {"coordinate:ct1": "f1", "region:work": "f1"}
+            }
+        }),
+        folderLabel: (catalog, ref) => {
+            const fid = catalog.placements?.[ref];
+            return catalog.folders?.find((f) => f.id === fid)?.name || "未分组";
+        },
+        group: (select, _type, panel) => { groupedSelects.push({id: select.id || select.className, panel}); }
+    },
+    StowlingTaskSelect: {create: () => ({refresh: () => {}})},
+    StowlingTaskAutosave: {
+        create: (_form, saveFn) => ({
+            schedule: () => {},
+            cancel: () => {},
+            flush: () => saveFn()
+        }),
+        write: async () => { throw new Error("unexpected write"); }
+    }
+};
+
+vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
+
+(async () => {
+    await connected();
+    // 1. 打开已保存任务：4 个分组默认全收起，汇总文案准确
+    const savedCard = element("craft-restock-list").children[0];
+    const editBtn = savedCard.children[0].children[1];
+    editBtn.emit("click");
+    assert.equal(element("craft-restock-supply-settings").open, false);
+    assert.equal(element("craft-restock-work-settings").open, false);
+    assert.equal(element("craft-restock-limits-settings").open, false);
+    assert.equal(element("craft-restock-schedule-settings").open, false);
+    assert.equal(element("craft-restock-supply-description").textContent, "建材区 · 默认全局机器人仓库");
+    assert.equal(element("craft-restock-work-description").textContent, "工作区：合成间 · 自动找空地放盒");
+    assert.equal(element("craft-restock-limits-description").textContent, "上限 4 盒 · 沿用全局空盒 · 无额外溢出点");
+    assert.equal(element("craft-restock-schedule-description").textContent, "每天 05:30");
+
+    // 验证位置下拉框均接入资源分组，且点位描述含文件夹与坐标
+    assert.ok(groupedSelects.some((g) => g.id === "craft-restock-work-area"));
+    assert.ok(groupedSelects.some((g) => g.id === "craft-restock-crafting-table"));
+    assert.ok(groupedSelects.some((g) => g.id === "craft-restock-empty-box-source"));
+    assert.ok(groupedSelects.some((g) => g.id === "craft-restock-overflow"));
+    const ctOption = element("craft-restock-crafting-table").options.find((o) => o.value === "coordinate:ct1");
+    assert.equal(ctOption.textContent, "工作台A");
+    assert.equal(ctOption.dataset.description, "工坊 · 1, 64, 2");
+
+    // 2. 新建草稿：仅「目标与原料」默认展开，其余 3 组收起
+    element("new-craft-restock-task").emit("click");
+    assert.equal(element("craft-restock-supply-settings").open, true);
+    assert.equal(element("craft-restock-work-settings").open, false);
+    assert.equal(element("craft-restock-limits-settings").open, false);
+    assert.equal(element("craft-restock-schedule-settings").open, false);
+
+    // 3. 选好目标后保存但未选工作区：自动展开「工作区与工位」
+    const targetOption = element("craft-restock-targets").options.find((o) => o.value === "category-zone:z1");
+    targetOption.selected = true;
+    element("craft-restock-targets").emit("input");
+    element("craft-restock-form").emit("input");
+    await element("craft-restock-form").emit("submit");
+    assert.equal(element("craft-restock-work-settings").open, true);
+    assert.equal(element("craft-restock-message").textContent, "请选择工作区范围");
+})().catch((err) => {
+    console.error(err);
+    process.exit(1);
+});
+'''
+    subprocess.run(
+        [node, "-e", script, str(WEB / "settings-ui.js"), str(WEB / "craft-restock-ui.js")],
+        check=True,
+    )

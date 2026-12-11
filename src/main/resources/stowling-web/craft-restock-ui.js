@@ -329,6 +329,132 @@
         return null;
     }
 
+    /** @param {number} minutes @returns {string} */
+    function intervalLabel(minutes) {
+        return minutes % 60 === 0 ? "每隔 " + minutes / 60 + " 小时"
+            : "每隔 " + minutes + " 分钟";
+    }
+
+    /**
+     * @param {object} draft
+     * @param {object|null|undefined} schedule
+     * @param {Map<string, string>} [names]
+     * @returns {{supply: string, work: string, limits: string, schedule: string}}
+     */
+    function summarizeSections(draft, schedule, names = new Map()) {
+        const nameOf = (ref) => names.get(ref) || "已失效位置";
+        const targets = Array.isArray(draft?.targetRefs)
+            ? draft.targetRefs.map((v) => String(v || "").trim()).filter(Boolean)
+            : [];
+        const targetText = !targets.length
+            ? "未选择目标"
+            : targets.length === 1
+                ? nameOf(targets[0])
+                : targets.length === 2
+                    ? `${nameOf(targets[0])}、${nameOf(targets[1])}`
+                    : `${nameOf(targets[0])}、${nameOf(targets[1])} 等 ${targets.length} 个分类区`;
+
+        const sources = Array.isArray(draft?.sources) ? draft.sources : [];
+        const sourceLabel = (entry) => {
+            const kind = String(entry?.kind || "").trim();
+            const ref = String(entry?.ref || "").trim();
+            if (kind === "ROBOT_WAREHOUSE") {
+                return ref ? `机器人仓库（${nameOf(ref)}）` : "默认全局机器人仓库";
+            }
+            const meta = SOURCE_KINDS.find((item) => item.kind === kind);
+            return ref ? nameOf(ref) : `未选${meta?.label || "来源"}`;
+        };
+        const hasMissingSource = sources.some((entry) => entry?.kind !== "ROBOT_WAREHOUSE"
+            && !String(entry?.ref || "").trim());
+        const sourceText = !sources.length
+            ? "未添加原料来源"
+            : sources.length === 1
+                ? sourceLabel(sources[0])
+                : `${sourceLabel(sources[0])} 等 ${sources.length} 个来源${hasMissingSource ? "（待补全）" : ""}`;
+
+        const workMode = draft?.workMode === "STATIONS" ? "STATIONS" : "AREA";
+        let workMain = "";
+        let workReady = false;
+        if (workMode === "STATIONS") {
+            const stations = [];
+            if (draft?.craftingTableRef) stations.push(`工作台：${nameOf(draft.craftingTableRef)}`);
+            if (draft?.stonecutterRef) stations.push(`切石机：${nameOf(draft.stonecutterRef)}`);
+            workReady = stations.length > 0;
+            workMain = workReady ? stations.join(" · ") : "未指定工位";
+        } else {
+            workReady = Boolean(String(draft?.workAreaRef || "").trim());
+            workMain = workReady ? `工作区：${nameOf(draft.workAreaRef)}` : "未选择工作区范围";
+        }
+        const boxRef = String(draft?.boxPlacementAreaRef || "").trim();
+        const boxText = boxRef ? `放盒：${nameOf(boxRef)}` : "自动找空地放盒";
+        const workText = workReady
+            ? `${workMain} · ${boxText}`
+            : (boxRef ? `${workMain} · ${boxText}` : workMain);
+
+        const max = Number(draft?.maxBoxes);
+        const maxText = Number.isSafeInteger(max) && max >= 1 ? `上限 ${max} 盒` : "上限未设置";
+        const emptyRef = String(draft?.emptyBoxSourceRef || "").trim();
+        const emptyText = emptyRef ? `空盒：${nameOf(emptyRef)}` : "沿用全局空盒";
+        const overflowRef = String(draft?.overflowRef || "").trim();
+        const overflowText = overflowRef ? `溢出：${nameOf(overflowRef)}` : "无额外溢出点";
+
+        const scheduleMode = schedule?.mode || "MANUAL";
+        let scheduleText = "仅手动";
+        if (scheduleMode === "DAILY") {
+            scheduleText = schedule?.time ? `每天 ${schedule.time}` : "每天固定时间（未设时间）";
+        } else if (scheduleMode === "INTERVAL") {
+            const minutes = Number(schedule?.intervalMinutes);
+            scheduleText = Number.isSafeInteger(minutes) && minutes >= 1
+                ? intervalLabel(minutes) : "每隔指定时长（未设间隔）";
+        }
+
+        return {
+            supply: `${targetText} · ${sourceText}`,
+            work: workText,
+            limits: `${maxText} · ${emptyText} · ${overflowText}`,
+            schedule: scheduleText
+        };
+    }
+
+    /**
+     * @param {object} draft
+     * @param {object|null|undefined} schedule
+     * @returns {"supply" | "work" | "limits" | "schedule" | null}
+     */
+    function invalidSection(draft, schedule) {
+        const targets = Array.isArray(draft?.targetRefs)
+            ? draft.targetRefs.map((v) => String(v || "").trim()).filter(Boolean)
+            : [];
+        const sources = Array.isArray(draft?.sources) ? draft.sources : [];
+        if (!targets.length || !sources.length) return "supply";
+        for (const entry of sources) {
+            const kind = String(entry?.kind || "").trim();
+            const ref = String(entry?.ref || "").trim();
+            if (!VALID_SOURCE_KINDS.has(kind)) return "supply";
+            if (kind !== "ROBOT_WAREHOUSE" && !ref) return "supply";
+        }
+        const workMode = draft?.workMode === "STATIONS" ? "STATIONS" : "AREA";
+        if (workMode === "AREA") {
+            if (!String(draft?.workAreaRef || "").trim()) return "work";
+        } else {
+            const ct = String(draft?.craftingTableRef || "").trim();
+            const sc = String(draft?.stonecutterRef || "").trim();
+            const ctStand = String(draft?.craftingStandRef || "").trim();
+            const scStand = String(draft?.stonecutterStandRef || "").trim();
+            if ((!ct && !sc) || (ctStand && !ct) || (scStand && !sc)) return "work";
+        }
+        const max = Number(draft?.maxBoxes);
+        if (!Number.isSafeInteger(max) || max < 1 || max > 2147483647) return "limits";
+        if (schedule?.mode === "DAILY" && !String(schedule?.time || "").trim()) return "schedule";
+        if (schedule?.mode === "INTERVAL") {
+            const minutes = Number(schedule?.intervalMinutes);
+            if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 2147483647) {
+                return "schedule";
+            }
+        }
+        return null;
+    }
+
     globalThis.StowlingCraftRestockModel = Object.freeze({
         moduleId,
         SOURCE_KINDS,
@@ -339,7 +465,9 @@
         selectionOrder,
         schedulePayload,
         taskSwitch,
-        formatResultCard
+        formatResultCard,
+        summarizeSections,
+        invalidSection
     });
     if (typeof document === "undefined") return;
 
@@ -378,6 +506,36 @@
     const unit = id("craft-restock-interval-unit");
     const remove = id("delete-craft-restock-task");
     const message = id("craft-restock-message");
+    const supplyDescription = id("craft-restock-supply-description");
+    const workDescription = id("craft-restock-work-description");
+    const limitsDescription = id("craft-restock-limits-description");
+    const scheduleDescription = id("craft-restock-schedule-description");
+    const supplySettings = Settings.bindDisclosure(
+        id("craft-restock-supply-settings"),
+        id("craft-restock-supply-summary"),
+        id("craft-restock-supply-options")
+    );
+    const workSettings = Settings.bindDisclosure(
+        id("craft-restock-work-settings"),
+        id("craft-restock-work-summary"),
+        id("craft-restock-work-options")
+    );
+    const limitsSettings = Settings.bindDisclosure(
+        id("craft-restock-limits-settings"),
+        id("craft-restock-limits-summary"),
+        id("craft-restock-limits-options")
+    );
+    const scheduleSettings = Settings.bindDisclosure(
+        id("craft-restock-schedule-settings"),
+        id("craft-restock-schedule-summary"),
+        id("craft-restock-schedule-options")
+    );
+    const sectionDisclosures = {
+        supply: supplySettings,
+        work: workSettings,
+        limits: limitsSettings,
+        schedule: scheduleSettings
+    };
     const selects = window.StowlingTaskSelect?.create(form);
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     const savedCards = new Map();
@@ -385,8 +543,9 @@
     let formHost = draftBody;
     let selection = [];
     let draftSources = [{kind: "ROBOT_WAREHOUSE", ref: ""}];
-    let resourcesData = {coordinates: [], regions: [], warehouses: [], categoryZones: []};
+    let resourcesData = {coordinates: [], regions: [], warehouses: [], categoryZones: [], catalog: {}};
     let categoryZoneNames = new Map();
+    let resourceNames = new Map();
     let nextTimes = new Map();
     let runStates = new Map();
     let recentRuns = [];
@@ -442,23 +601,48 @@
         return best;
     }
 
-    /** @param {string} kind @returns {Array<{value: string, label: string}>} */
+    /** @param {object} coord @returns {string} */
+    function coordDescription(coord) {
+        const ref = "coordinate:" + coord.id;
+        const folder = window.StowlingResourcePicker?.folderLabel?.(resourcesData.catalog || {}, ref) || "";
+        const pos = `${coord.x}, ${coord.y}, ${coord.z}`;
+        return folder ? `${folder} · ${pos}` : pos;
+    }
+
+    /** @param {string} kind @returns {string} */
+    function sourcePanelFor(kind) {
+        switch (kind) {
+            case "CATEGORY_ZONE":
+                return "category-zones";
+            case "REGION":
+                return "coordinate-regions";
+            case "WAREHOUSE":
+                return "warehouses";
+            case "CHEST":
+            case "ROBOT_WAREHOUSE":
+            default:
+                return "coordinate-points";
+        }
+    }
+
+    /** @param {string} kind @returns {Array<{value: string, label: string, description?: string}>} */
     function sourceOptionsFor(kind) {
         const coords = (resourcesData.coordinates || []).map((c) => ({
             value: "coordinate:" + c.id,
-            label: `点位 · ${c.name}`
+            label: c.name,
+            description: coordDescription(c)
         }));
         const regions = (resourcesData.regions || []).map((r) => ({
             value: "region:" + r.id,
-            label: `区域 · ${r.name}`
+            label: r.name
         }));
         const warehouses = (resourcesData.warehouses || []).map((w) => ({
             value: "warehouse:" + w.id,
-            label: `仓库 · ${w.name}`
+            label: w.name
         }));
         const zones = (resourcesData.categoryZones || []).map((z) => ({
             value: "category-zone:" + z.id,
-            label: `分类区 · ${z.name}`
+            label: z.name
         }));
         switch (kind) {
             case "CHEST":
@@ -473,14 +657,14 @@
             default:
                 return [
                     {value: "", label: "默认使用全局机器人仓库"},
-                    ...warehouses,
-                    ...regions,
-                    ...coords
+                    ...warehouses.map((w) => ({...w, label: `仓库 · ${w.label}`})),
+                    ...regions.map((r) => ({...r, label: `区域 · ${r.label}`})),
+                    ...coords.map((c) => ({...c, label: `点位 · ${c.label}`}))
                 ];
         }
     }
 
-    /** @param {HTMLSelectElement} select @param {Array<{value: string, label: string}>} options
+    /** @param {HTMLSelectElement} select @param {Array<{value: string, label: string, description?: string}>} options
      * @param {string} selected @param {string} [placeholder] */
     function fillSelect(select, options, selected, placeholder = "") {
         select.replaceChildren();
@@ -490,7 +674,9 @@
         const known = new Set();
         for (const item of options) {
             known.add(item.value);
-            select.append(new Option(item.label, item.value));
+            const option = new Option(item.label, item.value);
+            if (item.description) option.dataset.description = item.description;
+            select.append(option);
         }
         if (selected && !known.has(selected)) {
             select.append(new Option("已失效引用：" + selected, selected));
@@ -502,7 +688,7 @@
     function renderTargetOptions() {
         targetsSelect.replaceChildren();
         for (const zone of resourcesData.categoryZones || []) {
-            targetsSelect.append(new Option(`分类区 · ${zone.name}`, "category-zone:" + zone.id));
+            targetsSelect.append(new Option(zone.name, "category-zone:" + zone.id));
         }
         for (const value of selection) {
             if (!categoryZoneNames.has(value)) {
@@ -520,21 +706,25 @@
     function renderLocationSelects(draft) {
         const coords = (resourcesData.coordinates || []).map((c) => ({
             value: "coordinate:" + c.id,
-            label: `${c.name} · ${c.x}, ${c.y}, ${c.z}`
+            label: c.name,
+            description: coordDescription(c)
         }));
         const regions = (resourcesData.regions || []).map((r) => ({
             value: "region:" + r.id,
-            label: `区域 · ${r.name}`
+            label: r.name
         }));
         const warehouses = (resourcesData.warehouses || []).map((w) => ({
             value: "warehouse:" + w.id,
-            label: `仓库 · ${w.name}`
+            label: w.name
         }));
         const coordsAndRegions = [
-            ...coords.map((c) => ({value: c.value, label: "点位 · " + c.label})),
-            ...regions
+            ...coords.map((c) => ({...c, label: `点位 · ${c.label}`})),
+            ...regions.map((r) => ({...r, label: `区域 · ${r.label}`}))
         ];
-        const overflowOptions = [...coordsAndRegions, ...warehouses];
+        const overflowOptions = [
+            ...coordsAndRegions,
+            ...warehouses.map((w) => ({...w, label: `仓库 · ${w.label}`}))
+        ];
 
         fillSelect(workAreaSelect, regions, draft.workAreaRef, "请选择工作区区域");
         fillSelect(craftingTableSelect, coords, draft.craftingTableRef, "不指定工作台");
@@ -544,6 +734,16 @@
         fillSelect(boxPlacementSelect, regions, draft.boxPlacementAreaRef, "自动在工作区附近放盒");
         fillSelect(emptyBoxSelect, coordsAndRegions, draft.emptyBoxSourceRef, "沿用全局空盒仓库");
         fillSelect(overflowSelect, overflowOptions, draft.overflowRef, "不指定额外溢出点");
+
+        const Picker = window.StowlingResourcePicker;
+        Picker?.group(workAreaSelect, undefined, "coordinate-regions", false);
+        Picker?.group(craftingTableSelect, undefined, "coordinate-points", false);
+        Picker?.group(craftingStandSelect, undefined, "coordinate-points", false);
+        Picker?.group(stonecutterSelect, undefined, "coordinate-points", false);
+        Picker?.group(stonecutterStandSelect, undefined, "coordinate-points", false);
+        Picker?.group(boxPlacementSelect, undefined, "coordinate-regions", false);
+        Picker?.group(emptyBoxSelect, undefined, "coordinate-points", false);
+        Picker?.group(overflowSelect, undefined, "coordinate-points", false);
     }
 
     /** @returns {void} */
@@ -599,7 +799,28 @@
 
             row.append(kindSelect, refSelect, removeBtn);
             sourcesContainer.append(row);
+            window.StowlingResourcePicker?.group(refSelect, undefined,
+                sourcePanelFor(source.kind), false);
         });
+    }
+
+    /** @returns {object} */
+    function readScheduleDraft() {
+        return {
+            mode: mode.value || "MANUAL",
+            time: time.value,
+            zoneId: current?.zone || browserZone,
+            intervalMinutes: Number(interval.value) * Number(unit.value)
+        };
+    }
+
+    /** @returns {void} */
+    function renderSummaries() {
+        const summary = summarizeSections(readDraftFromForm(), readScheduleDraft(), resourceNames);
+        if (supplyDescription) supplyDescription.textContent = summary.supply;
+        if (workDescription) workDescription.textContent = summary.work;
+        if (limitsDescription) limitsDescription.textContent = summary.limits;
+        if (scheduleDescription) scheduleDescription.textContent = summary.schedule;
     }
 
     /** @returns {object} */
@@ -690,6 +911,7 @@
         }
         remove.hidden = !selectedTaskId || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
+        renderSummaries();
         selects?.refresh(true);
 
         const isDraft = current?.task === null;
@@ -726,12 +948,6 @@
         document.dispatchEvent(new CustomEvent("stowling:craft-restock-task-count", {
             detail: {count: tasks.filter(isRestockTask).length, draftActive: current?.task === null}
         }));
-    }
-
-    /** @param {number} minutes @returns {string} */
-    function intervalLabel(minutes) {
-        return minutes % 60 === 0 ? "每隔 " + minutes / 60 + " 小时"
-            : "每隔 " + minutes + " 分钟";
     }
 
     /** @returns {void} */
@@ -914,6 +1130,10 @@
             };
             row.body.append(form);
             formHost = row.body;
+            supplySettings.setExpanded(!task);
+            workSettings.setExpanded(false);
+            limitsSettings.setExpanded(false);
+            scheduleSettings.setExpanded(false);
             fillForm(task);
         }
         if (current.expanded) notifyCardOpen();
@@ -965,12 +1185,24 @@
             coordinates: resources.coordinates || [],
             regions: resources.regions || [],
             warehouses: resources.warehouses || [],
-            categoryZones: resources.categoryZones || []
+            categoryZones: resources.categoryZones || [],
+            catalog: resources.catalog || {}
         };
         categoryZoneNames = new Map();
+        resourceNames = new Map();
+        for (const coord of resourcesData.coordinates) {
+            resourceNames.set("coordinate:" + coord.id, coord.name);
+        }
+        for (const region of resourcesData.regions) {
+            resourceNames.set("region:" + region.id, region.name);
+        }
+        for (const warehouse of resourcesData.warehouses) {
+            resourceNames.set("warehouse:" + warehouse.id, warehouse.name);
+        }
         for (const zone of resourcesData.categoryZones) {
             categoryZoneNames.set("category-zone:" + zone.id, zone.name);
             categoryZoneNames.set(zone.id, zone.name);
+            resourceNames.set("category-zone:" + zone.id, zone.name);
         }
         if (current) {
             const draft = readDraftFromForm();
@@ -1034,21 +1266,17 @@
         if (!current?.dirty || busy || loading || saving || switching || !S.isConnected()) return;
         const version = editVersion;
         const previousRevision = revision;
+        const draft = readDraftFromForm();
+        const scheduleDraft = readScheduleDraft();
         try {
             const taskId = current.task?.id;
-            const draft = readDraftFromForm();
             const stepParameters = parameters(draft);
             if (mode.value === "DAILY" && !time.value) throw new Error("请输入每天触发时间");
             if (mode.value === "INTERVAL" && interval.validity?.valid === false) {
                 throw new Error("请输入有效的正整数时间间隔");
             }
             const payload = {
-                schedule: schedulePayload({
-                    mode: mode.value,
-                    time: time.value,
-                    zoneId: current.zone,
-                    intervalMinutes: Number(interval.value) * Number(unit.value)
-                }),
+                schedule: schedulePayload(scheduleDraft),
                 steps: [{
                     ...(taskId ? {id: current.task.steps[0].id} : {}),
                     kind: "ACTION",
@@ -1090,6 +1318,8 @@
             } : null);
             showMessage(current.dirty ? "未保存修改" : "已自动保存");
         } catch (error) {
+            const bad = invalidSection(draft, scheduleDraft);
+            if (bad) sectionDisclosures[bad]?.setExpanded(true);
             showMessage(error.message, true);
         } finally {
             saving = false;

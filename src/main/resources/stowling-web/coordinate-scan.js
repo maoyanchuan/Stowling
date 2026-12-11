@@ -102,7 +102,10 @@
             writeGroups();
             notifyChanged();
         }, () => (draft.unassignedStations || []).map(viewStation),
-        () => helpers.validStations(), viewPoint, fillStations);
+        () => helpers.validStations(), viewPoint, stationRecommendations, applyStations, point => {
+            plane = viewPoint(point).x;
+            update(false);
+        });
         const syncSelect = helpers.bindMode(modeRow, () => {
             generation++;
             pending = false;
@@ -242,142 +245,289 @@
             });
         }
 
-        // The scan's "quartz" artwork also represents water, fences and other unknown shapes.
-        // Only place a player on surfaces whose height is known from the saved block data.
+        function displayCells() {
+            const cells = new Set();
+            const {markerAnchors, attachmentSlots} = effectiveDisplayMaps();
+            for (const group of groups) {
+                const prior = draft.templates.find(t => t.id === group.id);
+                if (prior && regionKey(group.markerRegion) === regionKey(region(prior.markerArea))) {
+                    for (const p of markerAnchors[group.id] || []) cells.add(pointKey(p));
+                    if (attachmentSlots[group.id]) cells.add(pointKey(attachmentSlots[group.id]));
+                }
+            }
+            for (const [id, block] of blocks) {
+                if (isManualNonDisplay(id, block)) continue;
+                if (block.displaySupport) cells.add(pointKey(block.displaySupport));
+                if (block.displaySupport || ["direct", "checker"].includes(block.kind)) {
+                    cells.add(pointKey(block.position));
+                }
+                // Legacy mothers can identify a single display solely by its marker area.
+                if (groups.some(g => g.markerRegion && pointKey(g.markerRegion.first) ===
+                        pointKey(g.markerRegion.second) && pointInRegion(block.position, g.markerRegion))) {
+                    cells.add(pointKey(block.position));
+                }
+            }
+            return cells;
+        }
+
         function standingSurface(block) {
-            const id = block.blockId;
-            if (!id.startsWith("minecraft:")) return false;
-            if (block.kind === "slab") return block.upper;
-            const name = id.slice("minecraft:".length);
+            if (!block.blockId.startsWith("minecraft:")) return false;
+            if (["slab", "stairs"].includes(block.kind)) return true;
+            const name = block.blockId.slice("minecraft:".length);
             return fullFloors.has(name)
                 || /_(?:planks|log|wood|wool|concrete|terracotta|stained_glass|bricks|shulker_box)$/.test(name);
         }
 
-        // Walk the cells between the player's eye and a container half in crossing order.
-        function reachCost(floor, target, occupied) {
-            const cell = [floor.x, floor.y + 2, floor.z];
-            const offset = [0.5, 0.62, 0.5];
-            const end = [target.x, target.y, target.z];
-            const delta = end.map((v, i) => v - cell[i] + 0.5 - offset[i]);
-            const distance = delta.reduce((sum, d) => sum + d * d, 0);
-            if (distance > 4.5 ** 2) return Infinity;
-            const step = delta.map(Math.sign);
+        function surfaceHeight(block, dx, dz) {
+            if (block.upper) return 1;
+            if (block.kind === "slab") return 0.5;
+            if (block.kind !== "stairs") return 1;
+            // The player is 0.6 blocks wide. Any overlap with the high tread lifts both feet.
+            const uphill = {east: dx, west: 1 - dx, south: dz, north: 1 - dz}[block.facing];
+            return uphill + 0.3 > 0.5 ? 1 : 0.5;
+        }
+
+        function clearRay(eye, hit, occupied) {
+            const cell = eye.map(Math.floor);
+            const end = hit.map(Math.floor);
+            const delta = hit.map((v, i) => v - eye[i]);
             const stride = delta.map(d => 1 / Math.abs(d));
-            const crossing = stride.map((n, i) => n * (step[i] > 0 ? 1 - offset[i] : offset[i]));
+            const crossing = delta.map((d, i) => d === 0 ? Infinity :
+                (cell[i] + Number(d > 0) - eye[i]) / d);
             while (cell.some((v, i) => v !== end[i])) {
                 const axis = crossing.indexOf(Math.min(...crossing));
-                cell[axis] += step[axis];
+                cell[axis] += Math.sign(delta[axis]);
                 crossing[axis] += stride[axis];
-                if (cell.some((v, i) => v !== end[i]) && occupied.has(cell.join(","))) {
-                    return Infinity;
-                }
+                if (cell.some((v, i) => v !== end[i]) && occupied.has(cell.join(","))) return false;
             }
-            return distance;
+            return true;
         }
 
-        function* nearbyFloors(columns, halves) {
-            const first = halves[0];
-            const last = halves.at(-1);
-            // The player must reach at least one half of this container.
-            for (let x = Math.min(first.x, last.x) - 4; x <= Math.max(first.x, last.x) + 4; x++) {
-                for (let z = Math.min(first.z, last.z) - 4; z <= Math.max(first.z, last.z) + 4; z++) {
-                    yield* columns.get(`${x},${z}`) || [];
+        function halfCost(eye, p, occupied) {
+            const chest = ["chest", "single"].includes(occupied.get(pointKey(p)).kind);
+            const origin = [p.x, p.y, p.z];
+            const inset = chest ? 1 / 16 : 0;
+            const lo = [inset, 0, inset].map((n, i) => origin[i] + n + 0.001);
+            const hi = [1 - inset, chest ? 0.875 : 1, 1 - inset].map((n, i) => origin[i] + n - 0.001);
+            const closest = eye.map((v, i) => Math.max(lo[i], Math.min(hi[i], v)));
+            const distance = hit => hit.reduce((sum, v, i) => sum + (v - eye[i]) ** 2, 0);
+            const nearest = distance(closest);
+            if (nearest > 4.5 ** 2) return Infinity;
+            if (clearRay(eye, closest, occupied)) return nearest;
+            // A blocked nearest corner can still leave part of a facing surface exposed.
+            let best = Infinity;
+            for (let axis = 0; axis < 3; axis++) {
+                if (eye[axis] >= lo[axis] && eye[axis] <= hi[axis]) continue;
+                const u = (axis + 1) % 3, v = (axis + 2) % 3;
+                for (const a of [0.02, 0.5, 0.98]) for (const b of [0.02, 0.5, 0.98]) {
+                    const hit = [...closest];
+                    hit[u] = lo[u] + a * (hi[u] - lo[u]);
+                    hit[v] = lo[v] + b * (hi[v] - lo[v]);
+                    const cost = distance(hit);
+                    if (cost <= 4.5 ** 2 && cost < best && clearRay(eye, hit, occupied)) best = cost;
                 }
             }
+            return best;
         }
 
-        function groupReachCost(position, targets, occupied) {
-            let farthest = 0;
+        function reachFrom(block, dx, dz, targets, occupied, displays, bounds) {
+            const {x, y, z} = block.position;
+            const height = surfaceHeight(block, dx, dz);
+            // At an edge the player's body can protrude into the next column.
+            for (let bx = Math.floor(x + dx - 0.3); bx <= Math.floor(x + dx + 0.3); bx++) {
+                for (let bz = Math.floor(z + dz - 0.3); bz <= Math.floor(z + dz + 0.3); bz++) {
+                    if (!pointInRegion({x: bx, y, z: bz}, bounds)) return Infinity;
+                    if (bx === x && bz === z) continue;
+                    for (let by = Math.floor(y + height); by <= Math.floor(y + height + 1.8); by++) {
+                        const key = `${bx},${by},${bz}`;
+                        if (occupied.has(key) || displays.has(key)) return Infinity;
+                    }
+                }
+            }
+            const eye = [x + dx, y + height + 1.62, z + dz];
+            let worst = 0;
             for (const halves of targets) {
-                const nearest = Math.min(...halves.map(p => reachCost(position, p, occupied)));
-                if (!Number.isFinite(nearest)) return Infinity;
-                farthest = Math.max(farthest, nearest);
+                const cost = Math.min(...halves.map(p => halfCost(eye, p, occupied)));
+                if (!Number.isFinite(cost)) return Infinity;
+                worst = Math.max(worst, cost);
             }
-            return farthest;
+            return worst;
         }
 
-        /** Fill missing group plans in world coordinates, then publish a single draft edit. */
-        function fillStations() {
+        function evaluateFloor(block, targets, occupied, displays, bounds) {
+            const costAt = (x, z) => reachFrom(block, x, z, targets, occupied, displays, bounds);
+            let best = Infinity, direction = "";
+            let stableCost = 0;
+            for (const [dx, dz] of [[0.5, 0.5], [0.31, 0.31], [0.69, 0.31], [0.31, 0.69], [0.69, 0.69]]) {
+                const cost = costAt(dx, dz);
+                stableCost = Math.max(stableCost, cost);
+                if (cost < best) { best = cost; direction = edgeLabel(dx, dz); }
+            }
+            const step = block.kind === "stairs" || (block.kind === "slab" && !block.upper);
+            if (block.kind === "stairs" && !block.upper) {
+                // The low tread of a straight stair is only accessible near its downhill edge.
+                const low = {north: [0.5, 0.82], south: [0.5, 0.18],
+                    west: [0.82, 0.5], east: [0.18, 0.5]}[block.facing];
+                if (low) stableCost = Math.max(stableCost, costAt(...low));
+            }
+            if (stableCost <= 4.25 ** 2) return {tier: step ? 1 : 0, cost: stableCost, direction: ""};
+            for (const dx of [0.06, 0.18, 0.5, 0.82, 0.94]) for (const dz of [0.06, 0.18, 0.5, 0.82, 0.94]) {
+                const cost = costAt(dx, dz);
+                if (cost < best) { best = cost; direction = edgeLabel(dx, dz); }
+            }
+            return Number.isFinite(best) ? {tier: 2, cost: best, direction} : null;
+        }
+
+        function edgeLabel(dx, dz) {
+            const side = (dx < 0.5 ? "西" : dx > 0.5 ? "东" : "")
+                + (dz < 0.5 ? "北" : dz > 0.5 ? "南" : "");
+            return side ? `靠箱侧（偏${side}）` : "靠格心，余量较小";
+        }
+
+        function stationRecommendations(replace) {
             const edited = helpers.readBindings();
-            if (!edited) return "请先补全绑定组的识别区和储存区坐标。";
+            if (!edited) return {rows: [], message: "请先补全绑定组的识别区和储存区坐标。"};
             groups = edited;
-            const missing = groups.filter(g => !g.standingPlan?.points?.length);
-            if (!missing.length) return "各绑定组都已有站位。";
-            const bounds = mother();
-            const occupied = new Map();
-            const containers = [];
+            if (!replace && groups.every(g => g.standingPlan?.points?.length)) {
+                return {rows: [], message: "各绑定组都已有站位。"};
+            }
+            const bounds = mother(), displays = displayCells();
+            const occupied = new Map(), containers = [], columns = new Map();
             for (const block of blocks.values()) {
                 const halves = block.partner ? [block.position, block.partner] : [block.position];
-                for (const p of halves) occupied.set(pointKey(p), block);
+                halves.forEach(p => occupied.set(pointKey(p), block));
                 if (["chest", "single", "barrel"].includes(block.kind)
                         || ["minecraft:hopper", "minecraft:shulker_box"].includes(block.blockId)) {
                     containers.push(halves);
                 }
             }
-            const existing = new Map();
-            for (const p of [...(draft.unassignedStations || []),
-                ...groups.flatMap(g => g.standingPlan?.points || [])]) {
-                existing.set(pointKey(p.position), p);
-            }
-            const floors = new Map();
             for (const block of blocks.values()) {
-                if (!standingSurface(block)) continue;
                 const p = block.position;
-                if (p.y + 2 > bounds.second.y || occupied.has(`${p.x},${p.y + 1},${p.z}`)
-                        || occupied.has(`${p.x},${p.y + 2},${p.z}`)) continue;
-                const column = `${p.x},${p.z}`;
-                if (!floors.has(column)) floors.set(column, []);
-                floors.get(column).push(p);
+                if (!standingSurface(block) || p.y + 2 > bounds.second.y) continue;
+                if ([0, 1, 2].some(dy => displays.has(pointKey({...p, y: p.y + dy})))) continue;
+                if ([1, 2].some(dy => occupied.has(pointKey({...p, y: p.y + dy})))) continue;
+                const key = `${p.x},${p.z}`;
+                if (!columns.has(key)) columns.set(key, []);
+                columns.get(key).push(block);
             }
-            const candidates = new Map();
-            for (const group of missing) {
-                const {markerRegion, storageRegion} = group;
-                if (![markerRegion, storageRegion].every(r => r && pointInRegion(r.first, bounds)
-                        && pointInRegion(r.second, bounds))) continue;
-                const storage = containers.filter(halves => halves.every(p => pointInRegion(p, storageRegion)));
-                if (!storage.length) continue;
-                const targets = storage.concat(containers.filter(halves =>
-                    halves.some(p => pointInRegion(p, markerRegion)) && !storage.includes(halves)));
-                for (const position of nearbyFloors(floors, storage[0])) {
-                    const cost = groupReachCost(position, targets, occupied);
-                    if (!Number.isFinite(cost)) continue;
-                    const key = pointKey(position);
-                    if (!candidates.has(key)) candidates.set(key, {key, position, groups: [], cost: 0});
-                    const candidate = candidates.get(key);
-                    candidate.groups.push(group);
-                    candidate.cost = Math.max(candidate.cost, cost);
+            const existing = new Set((draft.unassignedStations || []).map(p => pointKey(p.position)));
+            const rows = [], candidates = new Map();
+            for (const group of groups) {
+                const points = group.standingPlan?.points || [];
+                points.forEach(p => existing.add(pointKey(p.position)));
+                if (points.length && !replace) continue;
+                for (const [index, old] of (points.length ? points : [null]).entries()) {
+                    const row = {groupId: group.id, name: group.name, index, old,
+                        onDisplay: old && displays.has(pointKey(old.position))};
+                    rows.push(row);
+                    const sub = old && (old.subregionsEnabled ?? Boolean(old.storageArea || old.markerArea));
+                    const storage = sub && old.storageArea ? region(old.storageArea) : group.storageRegion;
+                    const markers = sub && old.markerArea ? region(old.markerArea) : group.markerRegion;
+                    if (![storage, markers].every(r => r && pointInRegion(r.first, bounds)
+                            && pointInRegion(r.second, bounds))) continue;
+                    const bins = containers.filter(halves => halves.every(p => pointInRegion(p, storage)));
+                    if (!bins.length) continue;
+                    const targets = bins.concat(containers.filter(h =>
+                        !bins.includes(h) && h.some(p => pointInRegion(p, markers))));
+                    const first = bins[0][0], last = bins[0].at(-1);
+                    for (let x = Math.min(first.x, last.x) - 5; x <= Math.max(first.x, last.x) + 5; x++) {
+                        for (let z = Math.min(first.z, last.z) - 5; z <= Math.max(first.z, last.z) + 5; z++) {
+                            for (const block of columns.get(`${x},${z}`) || []) {
+                                if (block.position.y < first.y - 7 || block.position.y > first.y + 3) continue;
+                                const key = pointKey(block.position);
+                                if (points.some((p, i) => i !== index && pointKey(p.position) === key)) continue;
+                                const match = evaluateFloor(block, targets, occupied, displays, bounds);
+                                if (!match) continue;
+                                if (!candidates.has(key)) candidates.set(key, {key, block, matches: []});
+                                candidates.get(key).matches.push({row, ...match});
+                            }
+                        }
+                    }
                 }
             }
-            const pendingGroups = new Set(missing);
+            // Recompute coverage after each choice. Each subregion of a group keeps its own point.
+            const assigned = new Set();
+            for (const tier of [0, 1, 2]) {
+                for (;;) {
+                    let best = null;
+                    for (const candidate of candidates.values()) {
+                        const owners = new Set();
+                        const matches = candidate.matches.filter(m => {
+                            if (m.tier !== tier || m.row.next || owners.has(m.row.groupId)
+                                    || assigned.has(m.row.groupId + ":" + candidate.key)) return false;
+                            owners.add(m.row.groupId);
+                            return true;
+                        });
+                        if (!matches.length) continue;
+                        const cost = Math.max(...matches.map(m => m.cost));
+                        const p = candidate.block.position;
+                        const move = matches.reduce((sum, m) => {
+                            if (!m.row.old) return sum;
+                            const old = m.row.old.position;
+                            return sum + (p.x - old.x) ** 2 + (p.y - old.y) ** 2 + (p.z - old.z) ** 2;
+                        }, 0);
+                        const rank = matches.length;
+                        const reuse = Number(existing.has(candidate.key));
+                        if (!best || rank > best.rank || rank === best.rank &&
+                                (move < best.move || move === best.move &&
+                                (reuse > best.reuse || reuse === best.reuse && cost < best.cost))) {
+                            best = {candidate, matches, rank, reuse, move, cost};
+                        }
+                    }
+                    if (!best) break;
+                    for (const m of best.matches) {
+                        Object.assign(m.row, {next: best.candidate.block.position,
+                            extreme: tier === 2, direction: m.direction});
+                        assigned.add(m.row.groupId + ":" + best.candidate.key);
+                    }
+                    existing.add(best.candidate.key);
+                }
+            }
+            const changes = rows.filter(r => r.next && (!r.old || pointKey(r.old.position) !== pointKey(r.next)));
+            const automatic = replace ? [] : changes.filter(r => !r.extreme);
+            const added = applyStations(automatic);
+            const skipped = [...new Set(rows.filter(r => !r.next).map(r => r.name))];
+            const review = replace ? rows : changes.filter(r => r.extreme);
+            if (replace) for (const old of draft.unassignedStations || []) {
+                if (displays.has(pointKey(old.position))) {
+                    review.push({name: "未关联站位", old, onDisplay: true});
+                }
+            }
+            let message = replace ? "勾选要采用的推荐站位。" : rows.length
+                ? `新增 ${added} 个站位，已关联 ${automatic.length} 个绑定组。` : "各绑定组都已有站位。";
+            if (!replace && review.length) message += `另有 ${review.length} 个极限站位待确认。`;
+            if (skipped.length) message += `请手动选点：${skipped.join("、")}。`;
+            return {rows: review, message};
+        }
+
+        function applyStations(rows) {
+            if (!rows.length) return 0;
+            // Read again: previewing or changing the displayed slice can refresh the editor.
+            groups = helpers.readBindings();
+            const known = new Map();
+            for (const p of [...(draft.unassignedStations || []),
+                ...groups.flatMap(g => g.standingPlan?.points || [])]) known.set(pointKey(p.position), p);
             const reused = new Set();
             let added = 0;
-            const ranked = [...candidates.values()].sort((a, b) => b.groups.length - a.groups.length
-                || Number(existing.has(b.key)) - Number(existing.has(a.key)) || a.cost - b.cost);
-            for (const candidate of ranked) {
-                const needing = candidate.groups.filter(g => pendingGroups.has(g));
-                if (!needing.length) continue;
-                const prior = existing.get(candidate.key);
-                const standingId = prior?.standingId || crypto.randomUUID();
-                if (prior) reused.add(prior);
-                else added++;
-                if (pendingGroups.size === missing.length && plane !== viewPoint(candidate.position).x) {
-                    plane = viewPoint(candidate.position).x;
-                    canvas.reset();
+            for (const row of rows) {
+                const group = groups.find(g => g.id === row.groupId);
+                const key = pointKey(row.next);
+                if (!known.has(key)) {
+                    known.set(key, {standingId: crypto.randomUUID()});
+                    added++;
                 }
-                for (const group of needing) {
-                    group.standingPlan = {enabled: true, points: [{standingId,
-                        position: {...candidate.position}, subregionsEnabled: false}]};
-                    pendingGroups.delete(group);
-                }
+                const target = known.get(key);
+                reused.add(target);
+                const plan = group.standingPlan ||= {points: []};
+                if (!row.old) plan.enabled = true;
+                plan.points[row.index] = {...(plan.points[row.index] || {subregionsEnabled: false}),
+                    position: {...row.next}, standingId: target.standingId};
             }
-            if (pendingGroups.size < missing.length) {
-                draft.unassignedStations = (draft.unassignedStations || []).filter(p => !reused.has(p));
-                writeGroups();
-                notifyChanged();
-            }
-            const skipped = [...pendingGroups].map(g => g.name || "未命名绑定组");
-            return `新增 ${added} 个站位，已关联 ${missing.length - skipped.length} 个绑定组。`
-                + (skipped.length ? `请手动选点：${skipped.join("、")}。` : "");
+            draft.unassignedStations = (draft.unassignedStations || []).filter(p => !reused.has(p));
+            plane = viewPoint(rows[0].next).x;
+            writeGroups();
+            notifyChanged();
+            return added;
         }
 
         /** @param {object|null} info @returns {void} */

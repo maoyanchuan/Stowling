@@ -589,6 +589,22 @@ body[data-page="coordinates"] .classic-slice .slice-modes [aria-pressed="true"],
     font-size: 11px;
 }
 .station-links label { min-height: 32px; }
+.station-review-list {
+    display: grid;
+    gap: 8px;
+    max-height: 22rem;
+    overflow: auto;
+}
+.station-review-list > div {
+    display: grid;
+    gap: 4px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+}
+.station-review-list button { text-align: left; font-size: .85em; }
+.station-preview rect { fill: none; stroke: #24796c; stroke-width: 2; stroke-dasharray: 3 2; }
+.station-preview text { font-size: 10px; fill: #164d43; stroke: white; stroke-width: 2; paint-order: stroke; }
 .station-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .station-position { color: var(--text); font-variant-numeric: tabular-nums; }
 .area-toolbar {

@@ -13,6 +13,18 @@ import org.junit.jupiter.api.Test;
 
 class MaterialRequirementsTest {
     @Test
+    void manualListCanStandAloneAndIsAddedAfterProjectionFilters() {
+        var manual = "{\"minecraft:stone\":4,\"minecraft:water_bucket\":1}";
+        assertEquals(Map.of("minecraft:stone", 4, "minecraft:water_bucket", 1),
+                MaterialRequirements.forCollection(Map.of("materials", "{}", "manualMaterials", manual)));
+        assertEquals(Map.of("minecraft:stone", 6, "minecraft:water_bucket", 1),
+                MaterialRequirements.forCollection(Map.of("materials", "{\"minecraft:stone\":2,\"minecraft:water_bucket\":3}",
+                        "skipWaterBuckets", "true", "manualMaterials", manual)));
+        assertThrows(IllegalArgumentException.class, () -> MaterialRequirements.forCollection(Map.of(
+                "materials", "{\"minecraft:stone\":2147483647}", "manualMaterials", manual)));
+    }
+
+    @Test
     void collectsAllBoxColorsAndMinecartVariantsByDefaultForExistingTasks() {
         var materials = unstackableMaterials();
 

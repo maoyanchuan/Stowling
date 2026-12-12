@@ -384,6 +384,12 @@ public final class V2ControlServer implements AutoCloseable {
             }
             return;
         }
+        if ("/v1/material-catalog".equals(path)) {
+            requireMethod(method, "GET");
+            requireEmpty(body);
+            sendJson(exchange, 200, dev.stowling.client.automation.MaterialCatalog.entries());
+            return;
+        }
         if ("/v1/warehouse-inventory".equals(path)) {
             requireMethod(method, "GET");
             requireEmpty(body);

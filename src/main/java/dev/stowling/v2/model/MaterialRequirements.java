@@ -24,6 +24,7 @@ public final class MaterialRequirements {
         return refs;
     }
 
+    public static final String MANUAL = "manualMaterials";
     public static final String PARAMETER = "materials";
     public static final String BOXED_DELIVERY = "boxedDelivery";
     public static final String SINGLE_MATERIAL_BOXES = "singleMaterialBoxes";
@@ -44,7 +45,25 @@ public final class MaterialRequirements {
     }
 
     public static Map<String, Integer> forCollection(Map<String, String> parameters) {
-        Map<String, Integer> original = parse(parameters.get(PARAMETER));
+        String manual = parameters.get(MANUAL);
+        String projection = parameters.get(PARAMETER);
+        if (manual == null) return filtered(parameters, parse(projection));
+        var items = new LinkedHashMap<>(filtered(parameters,
+                "{}".equals(projection) ? Map.of() : parse(projection)));
+        try {
+            parse(manual).forEach((id, count) -> {
+                if (id.equals(WATER_BOTTLE) || dev.stowling.automation.ItemIdentity.isBox(id)) {
+                    throw new IllegalArgumentException("手动清单不支持投影水瓶或潜影盒");
+                }
+                items.merge(id, count, Math::addExact);
+            });
+        } catch (ArithmeticException e) {
+            throw new IllegalArgumentException("材料合计数量过大", e);
+        }
+        return java.util.Collections.unmodifiableMap(items);
+    }
+
+    private static Map<String, Integer> filtered(Map<String, String> parameters, Map<String, Integer> original) {
         boolean ice = Boolean.parseBoolean(parameters.get(ICE_INSTEAD_OF_WATER));
         boolean skipWater = Boolean.parseBoolean(parameters.get(SKIP_WATER_BUCKETS));
         // Older tasks used a single setting for the ice substitution and the lava exclusion.

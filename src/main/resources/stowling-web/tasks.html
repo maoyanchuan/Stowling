@@ -659,7 +659,7 @@
                                 </button>
                                 <input class="settings-switch" type="checkbox" role="switch"
                                        disabled aria-label="运行自动收集材料任务"
-                                       title="上传投影、选择取货来源与交付位置并自动保存后可运行">
+                                       title="添加材料、选择取货来源与交付位置并自动保存后可运行">
                             </div>
                             <div id="material-draft-body" class="pickup-task-body" hidden>
                                 <form id="material-task-form" class="material-task-form" novalidate>
@@ -669,10 +669,10 @@
                                             <summary id="material-source-summary"
                                                      class="settings-row">
                                                 <span class="settings-copy">
-                                                    <strong>投影与取货</strong>
+                                                    <strong>材料清单与取货</strong>
                                                     <span id="material-source-description"
                                                           class="settings-description">
-                                                        未选择投影
+                                                        尚未添加材料
                                                     </span>
                                                 </span>
                                                 <span class="settings-chevron"
@@ -695,6 +695,18 @@
                                                         <input id="material-file" type="file"
                                                                accept=".litematic">
                                                     </div>
+                                                    <div id="material-add-fields">
+                                                        <input id="material-query" aria-label="搜索材料" placeholder="输入物品名称或 ID" list="material-suggestions" autocomplete="off">
+                                                        <datalist id="material-suggestions"></datalist>
+                                                        <input type="number" min="1" step="1" value="1" id="material-quantity" aria-label="添加数量">
+                                                        <select id="material-unit" aria-label="数量单位">
+                                                            <option value="one">个</option>
+                                                            <option value="stack">组</option>
+                                                            <option value="box">盒</option>
+                                                        </select>
+                                                        <button type="button" id="material-add">添加</button>
+                                                    </div>
+                                                    <small id="material-add-note" class="muted" role="status"></small>
                                                     <div id="material-preview"
                                                          class="material-preview-panel" hidden>
                                                         <div class="material-preview-head">
@@ -705,6 +717,13 @@
                                                                   class="settings-description"
                                                                   hidden></span>
                                                         </div>
+                                                        <div class="material-preview-head">
+                                                            <label><input type="checkbox" id="material-missing"> 只看缺料</label>
+                                                            <button type="button" id="material-refresh">刷新库存</button>
+                                                            <button type="button" id="material-clear">清空清单</button>
+                                                        </div>
+                                                        <p class="muted" id="material-stock-note" role="status"></p>
+                                                        <div class="material-line muted"><span>材料</span><span>需求</span><span>库存</span><span>预计缺少</span></div>
                                                         <ul id="material-preview-items"></ul>
                                                     </div>
                                                     <div class="move-field">
@@ -1468,7 +1487,7 @@
                             <button id="new-material-task" class="move-task-option is-new"
                                     type="button" disabled>
                                 <strong>＋ 自动收集材料</strong>
-                                <span>上传投影，自动从仓库取料并交付</span>
+                                <span>手动选料或导入投影，从仓库取料并交付</span>
                             </button>
                             <button id="new-refresh-cache-task" class="move-task-option is-new"
                                     type="button" disabled>

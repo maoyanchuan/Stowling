@@ -483,8 +483,9 @@ body[data-page] .material-task-form input[type="file"] {
 
 body[data-page] .material-task-form #material-preview-items {
     margin: 0;
-    padding-left: 18px;
-    font-family: var(--mono);
+    padding-left: 0;
+    list-style: none;
+    font-family: inherit;
     font-size: 13px;
     line-height: 1.7;
     color: var(--text);
@@ -878,4 +879,61 @@ body[data-page] .task-select-option:focus-visible {
     .craft-restock-source-row {
         grid-template-columns: minmax(0, 1fr);
     }
+}
+
+#material-add-fields {
+    display: grid;
+    grid-template-columns: minmax(100px, 1fr) 84px 80px auto;
+    align-items: center;
+    gap: 8px;
+}
+
+body[data-page] #material-add-fields > :is(input, select, div, span) {
+    width: 100%;
+    min-width: 0;
+}
+
+.material-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(3, minmax(50px, 16%)) 32px;
+    gap: 6px;
+    align-items: center;
+    padding: 8px 0;
+    font-variant-numeric: tabular-nums;
+    font-size: 13px;
+}
+
+li.material-line {
+    border-top: 1px solid var(--line);
+}
+
+.material-line > span:not(:first-child) {
+    text-align: right;
+}
+
+body[data-page] .material-line button {
+    min-height: 30px;
+    padding: 3px;
+    font-size: 13px;
+}
+
+.material-line .short {
+    color: var(--danger, #b65037);
+    font-weight: 600;
+}
+
+#material-stock-note, #material-add-note {
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+#material-add-note:empty {
+    display: none;
+}
+
+@media (max-width: 600px) {
+    #material-add-fields { grid-template-columns: 1fr 1fr auto; }
+    #material-query { grid-column: 1 / -1; }
+    .material-preview-panel { padding: 10px; }
+    .material-line { grid-template-columns: minmax(0, 1fr) repeat(3, minmax(38px, 17%)) 26px; gap: 3px; }
 }

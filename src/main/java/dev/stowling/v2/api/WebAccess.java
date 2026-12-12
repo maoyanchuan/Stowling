@@ -88,6 +88,7 @@ final class WebAccess {
                 case "/v1/tasks", "/v1/task-modules", "/v1/task-folders", "/v1/task-triggers",
                      "/v1/task-diagnostics" -> grants.hasTasks();
                 case "/v1/auto-classify-tasks" -> grants.allows(AUTO_CLASSIFY, "view");
+                case "/v1/material-catalog" -> grants.allows(MATERIAL, "view");
                 case "/v1/auto-eat-tasks" -> grants.allows(AUTO_EAT, "view");
                 default -> path.startsWith("/v1/player-inventory/icons/")
                         || path.matches("/v1/category-zones/scan-diagnostics/[^/]+")

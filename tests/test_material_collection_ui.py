@@ -127,7 +127,9 @@ globalThis.window = {
         load: async () => ({
             coordinates: [],
             regions: [{id: "delivery", name: "自动收材料"}, {id: "stock", name: "普通仓库"}],
-            categoryZones: [{id: "source", name: "主分类区"}]
+            categoryZones: [{id: "source", name: "主分类区", bindings:[{
+                storageArea:{firstX:2,secondX:1,firstY:1,secondY:1,firstZ:1,secondZ:1},
+                markerArea:{firstX:0,secondX:0,firstY:0,secondY:0,firstZ:0,secondZ:0}}]}]
         }),
         folderOptions: () => [{value: "folder:main", label: "文件夹 · 材料库"}],
         group: () => {}
@@ -145,6 +147,14 @@ globalThis.window = {
         /** @param {Error} error @returns {void} */ handleError(error) {throw error;},
         /** @param {string} path @param {object} options @returns {Promise<object>} */
         async request(path, options) {
+            if (path === "/v1/material-catalog") return [{id:"minecraft:pearl", name:"珍珠", stackSize:16}];
+            if (path === "/v1/schematic-materials") return {items:{"minecraft:pearl":2}, unsupported:{}};
+            if (path.startsWith("/v1/warehouse-inventory")) return {
+                state:"READY", currentDimension:"world", containers:[
+                    {dimension:"world",positions:[{x:1,y:1,z:1},{x:2,y:1,z:1}],items:[
+                        {itemId:"minecraft:pearl",loose:5,boxed:10},
+                        {itemId:"minecraft:pearl",loose:4,boxed:0,key:"custom@stowling:named_item"}]},
+                    {dimension:"other",positions:[{x:1,y:1,z:1}],items:[{itemId:"minecraft:pearl",loose:64,boxed:0}]}]};
             if (options) {
                 const payload = options.body ? JSON.parse(options.body) : {};
                 posts.push({path, method: options.method, payload});
@@ -165,7 +175,7 @@ function boxedHeader() {
     return element('material-boxed-settings').children[0].children[0].children[0];
 }
 /** @returns {Array<string>} */
-function preview() {return element('material-preview-items').children.map(row => row.textContent);}
+function preview() {return element('material-preview-items').children.map(row => row.dataset.item ? `${row.dataset.item} × ${row.dataset.count}` : row.textContent);}
 /** @param {string} id @param {boolean} checked @returns {void} */
 function toggle(id, checked) {
     element(id).checked = checked;
@@ -183,6 +193,7 @@ async function waitForAutosave() {
     vm.runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));
     await connected();
     element('material-task-list').children[0].children[0].children[1].emit('click');
+    await new Promise(resolve => setImmediate(resolve));
     return await eval(process.argv[2]);
 })().then(result => process.stdout.write(JSON.stringify(result))).catch(error => {
     process.stderr.write(error.stack); process.exitCode = 1;
@@ -373,3 +384,27 @@ def test_material_source_preserves_mixed_folder_order() -> None:
     })()""", {"materials": json.dumps({"minecraft:glass": 10})})
     assert "sourceZoneRef" not in result
     assert json.loads(result["sourceZoneRefs"]) == ["category-zone:source", "folder:main"]
+
+
+def test_manual_boxes_survive_replacing_projection_and_count_stock_once() -> None:
+    result = run_ui("""(async () => {
+        element("material-clear").emit("click");
+        element("material-query").value = "珍珠";
+        element("material-quantity").value = "2";
+        element("material-unit").value = "box";
+        element("material-add").emit("click");
+        await waitForAutosave();
+        const manual = posts.at(-1).payload.steps[0].parameters;
+        element("material-file").files = [{name:"test.litematic",size:1}];
+        element("material-file").emit("change");
+        await new Promise(resolve => setImmediate(resolve));
+        await waitForAutosave();
+        const row = element("material-preview-items").children[0];
+        return {manual, rows:preview(), stock: row.children[2].textContent, gap:row.children[3].textContent,
+            combined:posts.at(-1).payload.steps[0].parameters};
+    })()""")
+    assert result["manual"]["materials"] == "{}"
+    assert json.loads(result["manual"]["manualMaterials"]) == {"minecraft:pearl": 864}
+    assert result["combined"]["manualMaterials"] == result["manual"]["manualMaterials"]
+    assert result["rows"] == ["minecraft:pearl × 866"]
+    assert (result["stock"], result["gap"]) == ("15", "851")

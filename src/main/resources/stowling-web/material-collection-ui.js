@@ -61,6 +61,18 @@
     let current = null;
     let materials = {};
     let unsupported = {};
+    let manual = {};
+    let directory = {};
+    let inventory;
+    let inventoryError = "";
+    let stockRequest = 0;
+    const catalog = new Map();
+    const query = byId("material-query");
+    const quantity = byId("material-quantity");
+    const unit = byId("material-unit");
+    const addNote = byId("material-add-note");
+    const missingOnly = byId("material-missing");
+    const hasList = () => Object.keys(materials).length + Object.keys(manual).length > 0;
     let ready = false;
     let loading = false;
     let busy = false;
@@ -283,6 +295,7 @@
                 }
             }
         }
+        for (const [id, count] of Object.entries(manual)) requested[id] = (requested[id] || 0) + count;
         return {requested, skippedShulkers};
     }
 
@@ -303,10 +316,10 @@
         const warnings = Object.keys(unsupported).length;
         const sourceName = sourceSelection.map(ref => sourceLocations.get(ref) || "已失效来源").join("、");
         const sourcePart = sourceName ? ` · ${sourceName}` : "";
-        byId("material-source-description").textContent = Object.keys(materials).length
+        byId("material-source-description").textContent = hasList()
             ? `${count} 种材料${warnings ? ` · ${warnings} 种需人工处理` : ""}${sourcePart}`
             : warnings ? `${warnings} 种需人工处理${sourcePart}`
-                : sourceName || "未选择投影";
+                : sourceName || "尚未添加材料";
         const target = locations.get(destination.value) || "选择交付位置";
         const method = deliveryMethod(boxedDelivery.checked, pureBoxes.checked);
         byId("material-delivery-description").textContent = `${target} · ${method}`;
@@ -318,24 +331,188 @@
         byId("material-unstackable-description").textContent = rules.join(" · ") || "默认过滤（自动跳过潜影盒）";
     }
 
-    /** @returns {void} */
+    async function loadCatalog() {
+        try {
+            const entries = await S.request("/v1/material-catalog");
+            for (const entry of entries) catalog.set(entry.id, entry);
+            suggest();
+            if (current) renderPreview();
+        } catch {
+            addNote.textContent = "物品目录暂不可用，可按完整物品 ID 添加单件数量";
+        }
+    }
+
+    function suggest() {
+        const text = query.value.trim().toLowerCase();
+        const choices = [];
+        for (const {id, name} of catalog.values()) {
+            if (text && !name.toLowerCase().includes(text) && !id.includes(text)) continue;
+            choices.push(new Option(name, id));
+            if (choices.length >= 40) break;
+        }
+        byId("material-suggestions").replaceChildren(...choices);
+    }
+
+    function addMaterial() {
+        const text = query.value.trim().toLowerCase();
+        const id = catalog.get(text)?.id || catalog.get("minecraft:" + text)?.id
+            || [...catalog.values()].find(entry => entry.name.toLowerCase() === text)?.id
+            || (!catalog.size && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(text) ? text : "");
+        if (!id || isShulkerBoxId(id) || id === "minecraft:air") {
+            addNote.textContent = "请选择一种可收集的材料";
+            return;
+        }
+        const size = catalog.get(id)?.stackSize;
+        const factor = unit.value === "box" ? size * 27 : unit.value === "stack" ? size : 1;
+        const count = Number(quantity.value);
+        const amount = count * factor;
+        if (!Number.isInteger(count) || count <= 0 || !Number.isSafeInteger(amount)
+                || amount + (requestedMaterials()[id] || 0) > 2147483647) {
+            addNote.textContent = "请填写有效的正整数，按组或盒添加需先读取物品目录";
+            return;
+        }
+        manual[id] = (manual[id] || 0) + amount;
+        addNote.textContent = `已添加 ${catalog.get(id)?.name || id} × ${amount}`;
+        query.value = "";
+        suggest();
+        markDirty();
+        renderPreview();
+        query.focus();
+    }
+
+    function contains(area, p) {
+        return ["X", "Y", "Z"].every(axis => {
+            const a = area["first" + axis], b = area["second" + axis];
+            const value = p[axis.toLowerCase()];
+            return Math.min(a, b) <= value && value <= Math.max(a, b);
+        });
+    }
+
+    function stockTotals() {
+        if (inventory?.state !== "READY") return null;
+        const selected = new Set(sourceSelection);
+        for (const [ref, folder] of Object.entries(directory.catalog?.placements || {})) {
+            if (selected.has("folder:" + folder)) selected.add(ref);
+        }
+        const areas = [], excluded = [];
+        const cleanup = facilities.read();
+        const blocked = new Set([destination.value, ...(cleanup.emptyBoxRefs || []),
+            cleanup.emptyBoxWarehouse?.warehouseRef]);
+        for (const region of directory.regions || []) {
+            const ref = "region:" + region.id;
+            if (selected.has(ref)) areas.push(region);
+            if (blocked.has(ref)) excluded.push(region);
+        }
+        for (const zone of directory.categoryZones || []) {
+            const include = selected.has("category-zone:" + zone.id);
+            for (const binding of zone.bindings || []) {
+                if (include) areas.push(binding.storageArea);
+                if (include || !sourceSelection.length || binding.ruleId === "MARKER_CONTAINER_CONTENTS") {
+                    excluded.push(binding.markerArea);
+                }
+            }
+        }
+        const points = (directory.coordinates || []).filter(p => blocked.has("coordinate:" + p.id)
+            && (!p.dimension || p.dimension === inventory.currentDimension));
+        const totals = new Map();
+        let known = 0;
+        for (const box of inventory.containers) {
+            if (box.dimension !== inventory.currentDimension) continue;
+            if (sourceSelection.length && !box.positions.some(p => areas.some(area => contains(area, p)))) continue;
+            if (box.positions.some(p => excluded.some(area => contains(area, p))
+                    || points.some(q => p.x === q.x && p.y === q.y && p.z === q.z))) continue;
+            known++;
+            for (const entry of box.items) {
+                if (entry.key?.endsWith("@stowling:named_item")) continue;
+                totals.set(entry.itemId, (totals.get(entry.itemId) || 0) + entry.loose + entry.boxed);
+            }
+        }
+        return known ? {totals, known} : null;
+    }
+
+    async function refreshStock(force = false) {
+        const serial = ++stockRequest;
+        inventory = null;
+        inventoryError = "正在读取库存记录…";
+        renderPreview();
+        try {
+            const response = await S.request("/v1/warehouse-inventory" + (force ? "?force=true" : ""));
+            if (serial !== stockRequest) return;
+            inventory = response;
+            inventoryError = response.state === "READY" ? "" : response.message || "暂时无法读取库存";
+        } catch (error) {
+            if (serial !== stockRequest) return;
+            inventoryError = "库存未知 · " + error.message;
+        }
+        if (current) renderPreview();
+    }
+
+    // Edit the total while retaining the projection portion up to its current amount.
+    function setCount(id, count) {
+        const raw = [id];
+        if (id === "minecraft:potion") raw.push("minecraft:potion[water]");
+        if (id === "minecraft:ice" && iceInsteadOfWater.checked) raw.push("minecraft:water_bucket");
+        for (const key of raw) {
+            const keep = Math.min(count, materials[key] || 0);
+            if (keep) materials[key] = keep;
+            else delete materials[key];
+            count -= keep;
+        }
+        if (count) manual[id] = count;
+        else delete manual[id];
+        markDirty();
+        renderPreview();
+    }
+
     function renderPreview() {
         const {requested, skippedShulkers} = computeMaterials();
-        const counts = Object.entries(requested);
-        const hasMaterials = Object.keys(materials).length > 0;
-        preview.hidden = !hasMaterials && !Object.keys(unsupported).length;
-        byId("material-preview-title").textContent = `材料清单 · ${counts.length} 种`;
+        const stock = hasList() ? stockTotals() : null;
+        const gap = id => Math.max(0, requested[id] - (stock?.totals.get(id) || 0));
+        const counts = Object.entries(requested).sort(([a], [b]) => stock ? gap(b) - gap(a) : 0);
+        const missing = counts.filter(([id]) => gap(id)).length;
+        preview.hidden = !hasList() && !Object.keys(unsupported).length;
+        byId("material-preview-title").textContent = `材料清单 · ${counts.length} 种`
+            + (stock ? ` · 预计缺 ${missing} 种` : " · 库存未知");
+        const scope = sourceSelection.length ? "所选来源" : "当前维度";
+        byId("material-stock-note").textContent = stock
+            ? `${scope} · 已记录 ${stock.known} 个容器，含盒内材料。未记录的箱子和后续变动未计入，刷新只重读记录。`
+            : inventoryError || scope + "暂无可用记录，库存和缺口未知";
+        missingOnly.disabled = !stock;
         if (previewNote) {
             previewNote.textContent = skippedShulkers
                 ? `已自动跳过 ${skippedShulkers} 种潜影盒` : "";
             previewNote.hidden = !skippedShulkers;
         }
         items.replaceChildren();
-        if (hasMaterials && counts.length === 0) {
-            items.append(S.element("li", "muted", "按当前设置无需收集材料"));
+        if (hasList() && !counts.length) items.append(S.element("li", "muted", "按当前设置无需收集材料"));
+        if (stock && missingOnly.checked && counts.length && !missing) {
+            items.append(S.element("li", "muted", "按库存记录，材料已充足"));
         }
         for (const [id, count] of counts) {
-            items.append(S.element("li", "", `${id} × ${count}`));
+            if (missingOnly.checked && stock && !gap(id)) continue;
+            const name = catalog.get(id)?.name || id;
+            const row = S.element("li", "material-line");
+            row.dataset.item = id;
+            row.dataset.count = String(count);
+            const label = S.element("span", "", name);
+            label.title = id + (manual[id] ? ` · 手动 ${manual[id]} 个` : "");
+            const edit = S.element("button", "", String(count));
+            edit.type = "button";
+            edit.setAttribute("aria-label", `修改${name}的需求数量，当前 ${count} 个`);
+            edit.addEventListener("click", () => {
+                const answer = window.prompt(`${name} · 需求总数（个）`, String(count));
+                if (answer === null) return;
+                const value = Number(answer);
+                if (Number.isInteger(value) && value > 0 && value <= 2147483647) setCount(id, value);
+                else S.showToast("请输入有效的正整数");
+            });
+            const del = S.element("button", "", "×");
+            del.type = "button";
+            del.setAttribute("aria-label", "删除" + name);
+            del.addEventListener("click", () => setCount(id, 0));
+            row.append(label, edit, S.element("span", "", stock ? String(stock.totals.get(id) || 0) : "—"),
+                S.element("span", stock && gap(id) ? "short" : "", stock ? String(gap(id) || "充足") : "—"), del);
+            items.append(row);
         }
         for (const [id, count] of Object.entries(unsupported)) {
             items.append(S.element("li", "muted", `需人工处理 · ${id} × ${count}`));
@@ -343,6 +520,28 @@
         renderSummaries();
         controls();
     }
+
+    query.addEventListener("input", suggest);
+    for (const input of [query, quantity]) input.addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
+            addMaterial();
+        }
+    });
+    byId("material-add").addEventListener("click", addMaterial);
+    byId("material-refresh").addEventListener("click", () => void refreshStock(true));
+    missingOnly.addEventListener("change", renderPreview);
+    byId("material-clear").addEventListener("click", () => {
+        if (!window.confirm("清空投影和手动材料？重新添加材料后才会保存。")) return;
+        materials = {};
+        manual = {};
+        unsupported = {};
+        file.value = "";
+        previewStatus.textContent = "可选，支持单独手动添加";
+        addNote.textContent = "";
+        markDirty();
+        renderPreview();
+    });
 
     /** @param {boolean} pure @returns {void} */
     function selectBoxedMode(pure) {
@@ -355,6 +554,12 @@
     function fillForm(task) {
         const params = task?.steps[0].parameters;
         materials = params ? JSON.parse(params.materials) : {};
+        manual = JSON.parse(params?.manualMaterials || "{}");
+        query.value = "";
+        quantity.value = "1";
+        unit.value = "one";
+        missingOnly.checked = false;
+        addNote.textContent = "";
         unsupported = {};
         file.value = "";
         renderDestinations(params?.targetRef || "");
@@ -372,10 +577,11 @@
             ? iceInsteadOfWater.checked : params.skipLava.toLowerCase() === "true";
         skipMinecarts.checked = params?.collectMinecarts?.toLowerCase() === "false";
         boxedSettings.refresh();
-        previewStatus.textContent = task ? "可上传新投影替换材料清单"
-            : "选择投影文件后自动解析材料";
-        showStatus(task ? "" : "上传投影、选择取货来源和交付位置后自动保存");
-        renderPreview();
+        previewStatus.textContent = task ? "换投影会保留手动添加的材料"
+            : "可选，支持单独手动添加";
+        showStatus(task ? "" : "添加材料、选择取货来源和交付位置后自动保存");
+        void refreshStock();
+        if (!catalog.size) void loadCatalog();
     }
 
     /** @returns {void} */
@@ -570,6 +776,7 @@
         try {
             const [tasks, resources] = await Promise.all([S.request(endpoint), Picker.load()]);
             const {coordinates = [], regions = [], categoryZones = []} = resources;
+            directory = resources;
             locations = new Map();
             for (const point of coordinates) {
                 locations.set(`coordinate:${point.id}`, `容器坐标 · ${point.name}`);
@@ -605,7 +812,7 @@
     async function parseFile() {
         const selected = file.files[0];
         if (!selected || busy || !current) return;
-        const retained = Object.keys(materials).length ? "。已保留原材料清单" : "";
+        const retained = hasList() ? "。已保留原材料清单" : "";
         if (!selected.name.toLowerCase().endsWith(".litematic")
                 || selected.size > 8 * 1024 * 1024) {
             previewStatus.textContent = "请选择 8 MiB 以内的 .litematic 文件" + retained;
@@ -622,6 +829,7 @@
                 body: selected
             });
             materials = result.items;
+            void refreshStock();
             unsupported = result.unsupported;
             markDirty();
             const warnings = Object.keys(unsupported).length;
@@ -656,8 +864,8 @@
     /** @returns {Promise<void>} */
     async function save() {
         if (busy || loading || saving || !current?.dirty || !S.isConnected()) return;
-        if (!Object.keys(materials).length) {
-            showStatus("请先上传投影文件", true);
+        if (!hasList()) {
+            showStatus("请添加材料或上传投影，空清单不会覆盖已保存任务", true);
             return;
         }
         const hasRequested = Object.keys(requestedMaterials()).length > 0;
@@ -683,6 +891,7 @@
                     ...(sourceSelection.length > 1 ? {sourceZoneRefs: JSON.stringify(sourceSelection)}
                         : sourceSelection.length ? {sourceZoneRef: sourceSelection[0]} : {}),
                     materials: JSON.stringify(materials),
+                    ...(Object.keys(manual).length ? {manualMaterials: JSON.stringify(manual)} : {}),
                     boxedDelivery: String(boxedDelivery.checked),
                     singleMaterialBoxes: String(pureBoxes.checked),
                     iceInsteadOfWater: String(iceInsteadOfWater.checked),
@@ -720,7 +929,7 @@
         } finally {
             saving = false;
             controls();
-            if (current?.dirty) autosave.schedule();
+            if (current?.dirty && editVersion !== version) autosave.schedule();
         }
     }
 
@@ -836,7 +1045,9 @@
     skipMinecarts.addEventListener("change", renderPreview);
     sourceZone.addEventListener("input", updateSources);
     form.addEventListener("input", (event) => {
-        renderSummaries();
+        if ([query, quantity, unit, missingOnly, file].includes(event.target)
+                || event.target.closest?.("#material-preview-items")) return;
+        renderPreview();
         if (current && event.target !== file) markDirty();
     });
     form.addEventListener("submit", (event) => {

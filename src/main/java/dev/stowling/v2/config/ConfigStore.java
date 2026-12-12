@@ -377,7 +377,7 @@ public final class ConfigStore {
         removeRetiredErrorSettings(options);
         options.remove("preferInventory");
         options.remove("storageExperiments");
-        requireFields(options, "autoEatOptions", Set.of("autoRefill", "coordinateId", "refillCount"),
+        requireFields(options, "autoEatOptions", Set.of("autoRefill", "coordinateId", "refillCount", "categoryZoneId"),
                 Set.of("autoRefill", "refillCount"));
         requireOptionalBoolean(options, "autoRefill", "autoEatOptions");
         JsonElement count = options.get("refillCount");

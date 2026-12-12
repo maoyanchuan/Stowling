@@ -957,15 +957,16 @@
                                         </label>
                                         <div class="move-field">
                                             <span class="settings-copy">
-                                                <label for="auto-eat-food">食物 ID</label>
-                                                <span class="settings-description">
-                                                    仅食用此物品，例如 minecraft:bread。
+                                                <label for="auto-eat-food">食物</label>
+                                                <span id="auto-eat-food-note" class="settings-description">
+                                                    输入中文名称或物品 ID 搜索。
                                                 </span>
                                             </span>
                                             <input id="auto-eat-food" type="text"
-                                                   placeholder="minecraft:bread"
-                                                   pattern="[a-z0-9_.\-]+:[a-z0-9_.\/\-]+"
+                                                   placeholder="面包 / minecraft:bread"
+                                                   list="auto-eat-suggestions" aria-describedby="auto-eat-food-note"
                                                    spellcheck="false" autocomplete="off" required>
+                                            <datalist id="auto-eat-suggestions"></datalist>
                                         </div>
                                         <label class="move-field" for="auto-eat-priority">
                                             <span>任务优先级</span>
@@ -1013,6 +1014,27 @@
                                         <div id="auto-eat-chest-settings" class="settings-detail"
                                              hidden inert>
                                             <div class="task-settings-inner">
+                                                <div class="move-field">
+                                                    <span class="settings-copy">
+                                                        <label for="auto-eat-source">食物来源</label>
+                                                        <span class="settings-description">随身食物吃完后再补给。</span>
+                                                    </span>
+                                                    <select id="auto-eat-source" disabled>
+                                                        <option value="coordinate">指定箱子</option>
+                                                        <option value="zone">分类区</option>
+                                                    </select>
+                                                </div>
+                                                <div id="auto-eat-zone-field" class="move-field" hidden>
+                                                    <span><label for="auto-eat-zone">选择分类区</label></span>
+                                                    <select id="auto-eat-zone" disabled
+                                                            data-empty-message="请先创建分类区"
+                                                            aria-describedby="auto-eat-zone-note"></select>
+                                                    <small id="auto-eat-zone-note">
+                                                        从储存区跨箱取食，请在主背包留出空位。
+                                                        <a href="/coordinates.html#category-zones"
+                                                           class="text-link">管理分类区 →</a>
+                                                    </small>
+                                                </div>
                                                 <div id="auto-eat-coordinate-field"
                                                      class="move-field">
                                                     <span>

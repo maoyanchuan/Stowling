@@ -1072,7 +1072,14 @@ public final class ConfigValidator {
                 requireFoodItemId(step);
                 requireOptionalInteger(step, FOOD_LEVEL_THRESHOLD, 0, 19);
                 requireOptionalInteger(step, REFILL_COUNT, 1, dev.stowling.v2.model.AutoEatOptions.MAX_REFILL_COUNT);
-                if (step.parameters().containsKey(TARGET_REF)) requireCoordinateReference(step, coordinates);
+                if (step.parameters().containsKey(TARGET_REF)) {
+                    var target = ResourceReference.parse(step.parameters().get(TARGET_REF));
+                    if (target.type() == ResourceType.CATEGORY_ZONE) {
+                        if (!categoryZones.containsKey(target.uuid())) throw new V2ValidationException("食物分类区不存在");
+                    } else {
+                        requireCoordinateReference(step, coordinates);
+                    }
+                }
             }
             case EAT_FOOD -> requireEatFoodStep(step);
             case SCAN_CATEGORY_MARKERS, SAVE_CATEGORY_MARKER_CACHE ->

@@ -67,6 +67,13 @@ def eat_page() -> Iterator[Any]:
                     const method = options.method || 'GET';
                     const body = options.body ? JSON.parse(options.body) : null;
                     backend.requests.push({path, method, body});
+                    if (path === '/v1/auto-eat-foods') return [
+                        {id: 'minecraft:bread', name: '面包'},
+                        {id: 'minecraft:golden_carrot', name: '金胡萝卜'},
+                        {id: 'minecraft:baked_potato', name: '烤马铃薯'},
+                        {id: 'one:pie', name: '馅饼'}, {id: 'two:pie', name: '馅饼'}
+                    ];
+                    if (path === '/v1/category-zones') return {categoryZones: [{id: 'zone1', name: '农场'}]};
                     if (path === '/v1/coordinates') return {coordinates: [
                         {id: 'food', name: '主仓食物箱', x: 10, y: 64, z: -20},
                         {id: 'reserve', name: '备用食物箱', x: 90, y: 70, z: 30}
@@ -78,6 +85,7 @@ def eat_page() -> Iterator[Any]:
                     } else if (method === 'PUT') {
                         Object.assign(backend.tasks[0].settings, {
                             foodItemId: body.foodItemId, coordinateId: body.coordinateId,
+                            categoryZoneId: body.categoryZoneId,
                             foodLevelThreshold: body.foodLevelThreshold,
                             intervalSeconds: body.intervalSeconds, priority: body.priority,
                             autoRefill: body.autoRefill, refillCount: body.refillCount
@@ -169,6 +177,44 @@ def test_paused_task_remains_editable_and_autosaves_without_starting(eat_page: A
     assert writes and all(item["method"] == "PUT" for item in writes)
     assert all("enabled" not in item["body"] for item in writes)
     assert writes[-1]["body"]["coordinateId"] is None
+
+
+def test_chinese_food_and_zone_persist_without_mixing_sources(eat_page: Any) -> None:
+    page = eat_page
+    open_settings(page)
+    food = page.locator("#auto-eat-food")
+    food.fill("馅饼")
+    food.press("Enter")
+    page.wait_for_function("document.querySelector('#auto-eat-message').textContent.includes('从列表选择')")
+    assert page.evaluate("backend.tasks[0].settings.foodItemId") == "minecraft:bread"
+    food.fill("萝卜")
+    match = page.locator("#auto-eat-suggestions option")
+    assert match.count() == 1
+    assert match.get_attribute("value") == "minecraft:golden_carrot"
+    food.fill("金胡萝卜")
+    page.wait_for_function("backend.tasks[0].settings.foodItemId === 'minecraft:golden_carrot'")
+    assert "金胡萝卜" in page.locator("#auto-eat-food-note").inner_text()
+    page.locator("#auto-eat-refill").check()
+    settle(page)
+    page.locator("#auto-eat-source + button").click()
+    page.locator(".task-select-menu:not([hidden])").get_by_text("分类区", exact=True).click()
+    assert page.locator("#auto-eat-coordinate-field").is_hidden()
+    page.locator("#auto-eat-zone + button").click()
+    page.locator(".task-select-menu:not([hidden])").get_by_text("农场").click()
+    page.wait_for_function("backend.tasks[0].settings.categoryZoneId === 'zone1'")
+    assert page.evaluate("backend.tasks[0].settings.coordinateId") is None
+    page.locator("#auto-eat-refill").uncheck()
+    page.wait_for_function("!backend.tasks[0].settings.autoRefill")
+    page.locator("#refresh-move-tasks").click()
+    page.locator("#auto-eat-refill").check()
+    settle(page)
+    assert page.locator("#auto-eat-zone").input_value() == "zone1"
+    page.locator("#auto-eat-source + button").click()
+    page.locator(".task-select-menu:not([hidden])").get_by_text("指定箱子").click()
+    page.locator("#auto-eat-coordinate + button").click()
+    page.locator(".task-select-menu:not([hidden])").get_by_text("主仓食物箱").click()
+    page.wait_for_function("backend.tasks[0].settings.coordinateId === 'food'")
+    assert page.evaluate("backend.tasks[0].settings.categoryZoneId") is None
 
 
 def test_refill_submenu_preserves_saved_options_when_disabled(eat_page: Any) -> None:

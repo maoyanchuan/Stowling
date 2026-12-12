@@ -35,6 +35,13 @@ public final class MinecraftFoodConsumptionPort
     }
 
     @Override
+    public boolean isFood(String itemId) {
+        return net.minecraft.core.registries.BuiltInRegistries.ITEM
+                .getOptional(net.minecraft.resources.Identifier.parse(itemId))
+                .map(item -> AutoEatFoodCatalog.edible(item.getDefaultInstance())).orElse(false);
+    }
+
+    @Override
     public int maxStackSize(String itemId) {
         return net.minecraft.core.registries.BuiltInRegistries.ITEM
                 .getOptional(net.minecraft.resources.Identifier.parse(itemId))

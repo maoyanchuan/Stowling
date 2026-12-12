@@ -20,6 +20,14 @@
     const refillToggle = $("toggle-auto-eat-refill");
     const refillCount = $("auto-eat-refill-count");
     const coordinate = $("auto-eat-coordinate");
+    const sourceKind = $("auto-eat-source");
+    const zone = $("auto-eat-zone");
+    const food = $("auto-eat-food");
+    const foodNote = $("auto-eat-food-note");
+    const foods = new Map();
+    const foodNames = new Map();
+    let zones = [];
+    let loadingFoods = false;
     const message = $("auto-eat-message");
     const selects = window.StowlingTaskSelect.create(form);
     const rows = new Map();
@@ -312,10 +320,12 @@
         loading = true;
         if (!ready) updateControls();
         try {
-            const [response, points] = await Promise.all([
+            const [response, points, areas] = await Promise.all([
                 S.request(endpoint),
-                S.request("/v1/coordinates")
+                S.request("/v1/coordinates"),
+                S.request("/v1/category-zones")
             ]);
+            zones = areas.categoryZones || [];
             revision = response.revision;
             tasks = response.items;
             coordinates = points.coordinates;
@@ -342,18 +352,65 @@
         }
     }
 
+    async function loadFoods() {
+        if (foods.size || loadingFoods) return;
+        loadingFoods = true;
+        try {
+            const entries = await S.request("/v1/auto-eat-foods");
+            for (const {id, name} of entries) {
+                foods.set(id, name);
+                // Duplicate translations must be disambiguated by the full ID.
+                foodNames.set(name, foodNames.has(name) ? null : id);
+            }
+            describeFood();
+            if (editor?.dirty) autosave.schedule();
+        } catch {
+            foodNote.textContent = "食物目录暂不可用，请输入完整物品 ID。";
+        } finally {
+            loadingFoods = false;
+        }
+    }
+
+    function selectedFood() {
+        const value = food.value.trim();
+        if (foodNames.has(value)) return foodNames.get(value);
+        const id = value.toLowerCase();
+        if (foods.has("minecraft:" + id)) return "minecraft:" + id;
+        return /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id) ? id : null;
+    }
+
+    function describeFood() {
+        const id = selectedFood();
+        const query = food.value.trim().toLowerCase();
+        const options = [];
+        for (const [key, name] of foods) {
+            if (name.toLowerCase().includes(query) || key.includes(query)) {
+                options.push(new Option(name, key));
+            }
+        }
+        $("auto-eat-suggestions").replaceChildren(...options);
+        foodNote.textContent = foods.has(id) ? foods.get(id) + " · " + id
+            : "输入中文名称或物品 ID 搜索。";
+    }
+
     /** @returns {void} */
     function updateSource() {
-        const useChest = source.checked;
-        $("auto-eat-inventory-note").hidden = useChest;
-        coordinate.required = useChest;
-        coordinate.disabled = !useChest;
-        refillCount.disabled = !useChest;
-        refillToggle.hidden = !useChest;
-        refillToggle.disabled = !useChest || unavailable();
-        refillToggle.setAttribute("aria-label", useChest && refillExpanded
+        const enabled = source.checked;
+        const fromZone = sourceKind.value === "zone";
+        $("auto-eat-inventory-note").hidden = enabled;
+        $("auto-eat-coordinate-field").hidden = fromZone;
+        $("auto-eat-zone-field").hidden = !fromZone;
+        sourceKind.disabled = !enabled;
+        coordinate.required = enabled && !fromZone;
+        coordinate.disabled = !coordinate.required;
+        zone.required = enabled && fromZone;
+        zone.disabled = !zone.required;
+        refillCount.disabled = !enabled;
+        refillToggle.hidden = !enabled;
+        refillToggle.disabled = !enabled || unavailable();
+        refillToggle.setAttribute("aria-label", enabled && refillExpanded
             ? "收起自动补给设置" : "展开自动补给设置");
-        disclose(refillToggle, $("auto-eat-chest-settings"), useChest && refillExpanded);
+        disclose(refillToggle, $("auto-eat-chest-settings"), enabled && refillExpanded);
         selects.refresh(true);
     }
 
@@ -362,11 +419,23 @@
      * @returns {void}
      */
     function fillForm(settings) {
-        $("auto-eat-food").value = settings?.foodItemId ?? "minecraft:bread";
+        food.value = settings?.foodItemId ?? "minecraft:bread";
+        describeFood();
+        void loadFoods();
         $("auto-eat-threshold").value = settings?.foodLevelThreshold ?? 18;
         $("auto-eat-interval").value = settings?.intervalSeconds ?? 60;
         $("auto-eat-priority").value = settings?.priority ?? "URGENT";
-        source.checked = settings?.autoRefill ?? Boolean(settings?.coordinateId);
+        source.checked = settings?.autoRefill ?? Boolean(settings?.coordinateId || settings?.categoryZoneId);
+        sourceKind.value = settings?.categoryZoneId ? "zone" : "coordinate";
+        zone.replaceChildren(new Option("请选择分类区", ""));
+        for (const area of zones) zone.append(new Option(area.name, area.id));
+        if (settings?.categoryZoneId && !zones.some(area => area.id === settings.categoryZoneId)) {
+            const missing = new Option("原分类区已不存在，请重新选择", settings.categoryZoneId);
+            missing.disabled = true;
+            zone.append(missing);
+        }
+        zone.value = settings?.categoryZoneId ?? "";
+        window.StowlingResourcePicker?.group(zone, "category-zone", "category-zones", false);
         refillCount.value = settings?.refillCount ?? 64;
         refillExpanded = source.checked;
         coordinate.replaceChildren(new Option("请选择食物箱所在方块", ""));
@@ -483,15 +552,24 @@
         const body = {revision: editor.revision};
         if (!deleting) {
             Object.assign(body, {
-                foodItemId: $("auto-eat-food").value.trim(),
-                coordinateId: coordinate.value || null,
+                foodItemId: selectedFood(),
+                coordinateId: sourceKind.value === "coordinate" ? coordinate.value || null : null,
+                categoryZoneId: sourceKind.value === "zone" ? zone.value || null : null,
                 foodLevelThreshold: $("auto-eat-threshold").valueAsNumber,
                 intervalSeconds: $("auto-eat-interval").valueAsNumber,
                 priority: $("auto-eat-priority").value,
                 autoRefill: source.checked,
                 refillCount: refillCount.valueAsNumber
             });
-            if (!body.foodItemId || !form.checkValidity()) {
+            if (!body.foodItemId) {
+                showMessage("请从列表选择食物，或输入完整物品 ID", true);
+                return;
+            }
+            if (source.checked && (sourceKind.value === "zone" ? !body.categoryZoneId : !body.coordinateId)) {
+                showMessage(sourceKind.value === "zone" ? "请选择分类区" : "请选择食物箱坐标", true);
+                return;
+            }
+            if (!form.checkValidity()) {
                 showMessage("请填写有效的食物和进食设置", true);
                 return;
             }
@@ -554,6 +632,7 @@
         if (editor.expanded) notifyCardOpen();
         updateControls();
     });
+    food.addEventListener("input", describeFood);
     form.addEventListener("input", () => {
         if (!editor) return;
         editVersion += 1;

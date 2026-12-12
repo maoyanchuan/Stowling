@@ -129,10 +129,13 @@ class IndependentClassificationAcceptanceTest {
 
     private int repairs;
 
-    @SuppressWarnings("unchecked")
     private void orderedGlassBin(int looseGroups, int boxes) throws Exception {
-        var policy = new StoragePolicy(StorageMode.MIXED, 50, true, null, false,
-                looseGroups, null, false, "fixed-loose");
+        orderedGlassBin(new StoragePolicy(StorageMode.MIXED, 50, true, null, false,
+                looseGroups, null, false, "fixed-loose"), boxes);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void orderedGlassBin(StoragePolicy policy, int boxes) throws Exception {
         glassBin(policy);
         var items = new ArrayList<ItemStack>();
         for (int i = 0; i < boxes; i++) items.add(box(stacks(27)));
@@ -169,7 +172,8 @@ class IndependentClassificationAcceptanceTest {
                             target -> MinecraftStorageAutomation.constraints(context.shulkerPolicy(), DIMENSION,
                                     target, null, null, Set.of(), Set.of()),
                             List.of((ContainerTarget) args[1]), (List<ContainerTarget>) args[2],
-                            (List<ContainerTarget>) args[3]).restoreQuotaOnly();
+                            (List<ContainerTarget>) args[3]).restoreQuotaOnly(
+                                    args.length == 5 ? (StorageAutomationPort.QuotaDelivery) args[4] : null);
                 }));
     }
 
@@ -229,6 +233,71 @@ class IndependentClassificationAcceptanceTest {
         assertTrue(result.message().contains("已分 1536 件，异常 0 条"), result::message);
         assertTrue(game.backpack.isEmpty());
         assertTrue(stock(LEFT).isEmpty());
+    }
+
+    @Test void orderedCompactChestMakesOneTripForSurplusAndIncomingBoxes() throws Exception {
+        orderedGlassBin(new StoragePolicy(StorageMode.MIXED, 50, true, null, true,
+                27, null, false, "compact-loose"), 0);
+        var chest = new net.minecraft.world.SimpleContainer(54);
+        for (int i = 0; i < 22; i++) chest.setItem(i, glass(64));
+        for (int i = 22; i < 52; i++) chest.setItem(i, box(stacks(27)));
+        game.containers.put(BIN, chest);
+        for (int i = 9; i < 26; i++) game.backpack.setItem(i, glass(64));
+        game.backpack.setItem(26, glass(31));
+        for (int i = 27; i < 30; i++) game.backpack.setItem(i, box(stacks(27)));
+        world.parameters.put(ClassificationRemainderPolicy.OVERFLOW_PACKING_ENABLED, "true");
+        game.chest(OVERFLOW, box(new ItemStack(Items.STONE, 1)));
+        var result = complete(true);
+        assertEquals(1, repairs);
+        assertEquals(List.of(Map.of(GLASS, 128), Map.of(GLASS, 192)), offers(BIN, false));
+        assertEquals(1728, stock(BIN).get(GLASS));
+        assertEquals(27, boxesAt(BIN).size());
+        assertEquals(6, boxesAt(OVERFLOW).stream().filter(b -> b.equals(Map.of(GLASS, FULL))).count());
+        assertTrue(boxesAt(OVERFLOW).contains(Map.of(STONE, 1, GLASS, 799)));
+        assertTrue(result.message().contains("已分 6303 件，异常 0 条"), result::message);
+        assertTrue(game.backpack.isEmpty());
+        assertEquals(1, Collections.frequency(game.reads, BIN));
+        var route = game.visits.stream().map(MaterialCollectionWorld.Visit::at).toList();
+        assertTrue(route.indexOf(OVERFLOW) > route.lastIndexOf(BIN), route::toString);
+        assertEquals(OVERFLOW, world.position);
+    }
+
+    @Test void orderedFullOverflowReversesOnlyTheWaitingDelivery() throws Exception {
+        orderedGlassBin(2, 26);
+        game.chest(LEFT, glass(64));
+        game.chest(OVERFLOW, stacks(27));
+        var result = complete(false);
+        assertEquals(1, repairs);
+        assertEquals(26, boxesAt(BIN).size());
+        assertEquals(64, stock(BIN).get(GLASS));
+        assertEquals(64, stock(LEFT).get(GLASS));
+        assertTrue(game.backpack.isEmpty());
+        assertTrue(result.message().contains("已分 0 件"), result::message);
+    }
+
+    @Test void orderedStopAfterFillingStillDeliversTheExcessBoxOnce() throws Exception {
+        orderedGlassBin(2, 26);
+        game.chest(LEFT, glass(64));
+        var task = world.classification(false);
+        until(task, () -> !offers(BIN, false).isEmpty());
+        task.requestStop();
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(128, stock(BIN).get(GLASS));
+        assertEquals(1, boxesAt(OVERFLOW).size());
+        assertEquals(1, offers(BIN, true).size());
+        assertTrue(game.backpack.isEmpty());
+        assertTrue(result.message().contains("已分 64 件"), result::message);
+    }
+
+    @Test void orderedUncertainFillStopsBeforeAnyOverflowDelivery() throws Exception {
+        orderedGlassBin(2, 26);
+        game.chest(LEFT, glass(64));
+        game.fault = new MaterialCollectionWorld.Fault(BIN, false, 12, 1, false);
+        var result = finish(world.classification(false), TaskModuleState.FAILED);
+        assertEquals(Map.of(GLASS, 1), result.unconfirmed());
+        assertTrue(result.message().contains("已分 12 件"), result::message);
+        assertTrue(offers(OVERFLOW, false).isEmpty());
+        assertEquals(1, offers(BIN, true).size());
     }
 
     @Test void orderedStopDuringStagingKeepsOriginalMaterialInSource() throws Exception {

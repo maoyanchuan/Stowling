@@ -142,7 +142,8 @@
         const fields = {};
         for (const key of ["scope-mode", "recognition-mode", "storage-method", "no-cache-row",
             "no-cache-location", "ignore-support", "support-expand", "support-block-row",
-            "support-block", "bulk-ratio-row", "bulk-stacks",
+            "support-block", "bulk-ratio-row", "bulk-stacks", "bulk-percent",
+            "quota-unit", "arrangement-row", "arrangement", "quota-summary", "chest-preview",
             "per-item-row", "per-item-stacks",
             "refill-loose-row", "refill-loose", "refill-full-row", "refill-full",
             "ignore-positions", "positions-expand", "positions-panel", "positions-list",
@@ -459,6 +460,9 @@
         fields["ignore-support"].checked = values.ignoreSupportBlock;
         fields["support-block"].value = values.supportBlock;
         fields["bulk-stacks"].value = String(values.bulkStacks);
+        fields["quota-unit"].value = values.bulkPercent == null ? "slots" : "percent";
+        fields["bulk-percent"].value = String(values.bulkPercent ?? 50);
+        fields["arrangement"].value = values.arrangement || "none";
         fields["refill-loose"].checked = Boolean(values.refillLoose);
         fields["refill-full"].checked = Boolean(values.refillLooseFullBoxes);
         context.supportExpanded = values.ignoreSupportBlock;
@@ -499,6 +503,8 @@
             multiItemBindingsEnabled: fields["multi-bindings"].checked,
             multiItemBindings: Array.from(fields["rules-list"].children, readItemBinding),
             bulkStacks: fields["bulk-stacks"].valueAsNumber,
+            bulkPercent: fields["quota-unit"].value === "percent" ? fields["bulk-percent"].valueAsNumber : null,
+            arrangement: fields["arrangement"].value,
             refillLoose: fields["refill-loose"].checked,
             refillLooseFullBoxes: fields["refill-full"].checked,
         };
@@ -511,7 +517,15 @@
         fields["per-item-stacks"].disabled = !perItemSelected || context.active === false;
         reveal(fields["per-item-row"], perItemSelected, animate);
         const mixedStorage = fields["storage-method"].value === "mixed";
-        fields["bulk-stacks"].disabled = !mixedStorage || context.active === false;
+        const percent = fields["quota-unit"].value === "percent";
+        const off = !mixedStorage || context.active === false;
+        fields["bulk-stacks"].hidden = percent;
+        fields["bulk-percent"].hidden = !percent;
+        fields["bulk-stacks"].disabled = off || percent;
+        fields["bulk-percent"].disabled = off || !percent;
+        fields["quota-unit"].disabled = fields["arrangement"].disabled = off;
+        reveal(fields["arrangement-row"], mixedStorage, animate);
+        showArrangement(fields);
         reveal(fields["bulk-ratio-row"], mixedStorage, animate);
         const refillEnabled = mixedStorage && fields["refill-loose"].checked;
         fields["refill-loose"].disabled = !mixedStorage || context.active === false;
@@ -584,7 +598,9 @@
         if (context.active === false) return true;
         const fields = context.fields;
         if (fields["storage-method"].value === "mixed") {
-            const stacks = fields["bulk-stacks"].valueAsNumber;
+            const percent = fields["quota-unit"].value === "percent";
+            const stacks = percent ? 0 : fields["bulk-stacks"].valueAsNumber;
+            if (percent && !fields["bulk-percent"].checkValidity()) return false;
             if (!Number.isInteger(stacks) || stacks < 0 || stacks > 54) {
                 setStatus("散货占比请填写 0 到 54 之间的整数组数。", "error");
                 return false;
@@ -2656,7 +2672,36 @@
     }
 
     /** @param {CategoryOptionsContext} context @returns {void} */
+    function showArrangement(fields) {
+        const order = fields["arrangement"].value;
+        const byPercent = fields["quota-unit"].value === "percent";
+        const amount = fields[byPercent ? "bulk-percent" : "bulk-stacks"].valueAsNumber;
+        const reserve = Math.min(54, Math.max(0, Math.floor(byPercent ? (amount || 0) * 54 / 100 : (amount || 0))));
+        const preview = fields["chest-preview"];
+        preview.hidden = order === "none";
+        fields["quota-summary"].textContent = `双箱 · 散货 ${reserve} 格 / 盒子 ${54 - reserve} 格`
+            + (preview.hidden ? "" : " · 绿为散货，紫为盒子");
+        preview.replaceChildren();
+        if (preview.hidden) return;
+        const boxesFirst = order.endsWith("-box");
+        const first = boxesFirst ? 54 - reserve : reserve;
+        const count = Math.ceil(first * 0.6);
+        const start = order.startsWith("fixed") ? first : count;
+        const end = start + Math.ceil((54 - first) * 0.6);
+        for (let i = 0; i < 54; i++) {
+            const cell = document.createElement("i");
+            if (i < count || (i >= start && i < end)) {
+                cell.className = (i < count) === boxesFirst ? "box" : "loose";
+            }
+            preview.append(cell);
+        }
+    }
+
     function bindCategoryOptions(context) {
+        context.fields["quota-unit"].addEventListener("change", () => updateCategoryOptionState(context, false));
+        for (const key of ["bulk-stacks", "bulk-percent", "arrangement"]) {
+            context.fields[key].addEventListener("input", () => showArrangement(context.fields));
+        }
         for (const control of context.selects) {
             bindCategorySelect(control, () => {
                 if ([context.fields["storage-method"], context.fields["recognition-mode"]]

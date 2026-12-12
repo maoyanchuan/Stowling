@@ -2148,6 +2148,35 @@
     min-width: 0;
 }
 
+:root body[data-coordinate-editor] .category-bulk-ratio select {
+    width: auto;
+    flex: 0 0 auto;
+}
+
+:root body[data-coordinate-editor] .chest-layout {
+    display: grid;
+    gap: 7px;
+    min-width: 0;
+    color: var(--muted);
+}
+
+:root body[data-coordinate-editor] .chest-layout select { min-width: 0; width: 100%; }
+:root body[data-coordinate-editor] .chest-preview:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(9, 1fr);
+    gap: 3px;
+    width: min(100%, 154px);
+}
+
+:root body[data-coordinate-editor] .chest-preview i {
+    aspect-ratio: 1;
+    border-radius: 3px;
+    background: color-mix(in srgb, currentColor 13%, transparent);
+}
+
+:root body[data-coordinate-editor] .chest-preview .loose { background: #74b39b; }
+:root body[data-coordinate-editor] .chest-preview .box { background: #ad97d2; }
+
 :root body[data-coordinate-editor] .category-bulk-ratio span {
     flex: 0 0 auto;
     color: var(--muted);

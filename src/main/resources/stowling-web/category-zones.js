@@ -919,6 +919,7 @@
                     mode: storageMode.value,
                     loosePercent: Number(loosePercent.value),
                     looseSlots: binding.storagePolicy?.looseSlots ?? null,
+                    arrangement: binding.storagePolicy?.arrangement || "none",
                     partialBoxDestinationRef: binding.storagePolicy?.partialBoxDestinationRef
                         ?? null,
                     allowPartialBoxes: allowPartial.checked,

@@ -954,7 +954,31 @@
                                                 <div class="category-bulk-ratio">
                                                     <input id="category-bulk-stacks" type="number"
                                                            min="0" max="54" step="1" value="27">
-                                                    <span>/54 组</span>
+                                                    <input id="category-bulk-percent" type="number" aria-label="散货百分比"
+                                                           min="0" max="100" step="1" value="50" required hidden>
+                                                    <select id="category-quota-unit" aria-label="散货配额单位">
+                                                        <option value="slots">格 / 54</option>
+                                                        <option value="percent">%</option>
+                                                    </select>
+                                                </div>
+                                            </div>
+                                            <div id="category-arrangement-row" class="category-option-sub"
+                                                 data-collapsed="true" hidden>
+                                                <label class="category-option-label" for="category-arrangement">
+                                                    箱内排列
+                                                    <small>固定分区留空格，紧凑排列向前靠拢</small>
+                                                </label>
+                                                <div class="chest-layout">
+                                                    <select id="category-arrangement" aria-label="箱内排列">
+                                                        <option value="none">不指定排列</option>
+                                                        <option value="fixed-loose">固定分区 · 散货在前</option>
+                                                        <option value="fixed-box">固定分区 · 盒子在前</option>
+                                                        <option value="compact-loose">紧凑排列 · 散货在前</option>
+                                                        <option value="compact-box">紧凑排列 · 盒子在前</option>
+                                                    </select>
+                                                    <small id="category-quota-summary"></small>
+                                                    <div class="chest-preview" id="category-chest-preview"
+                                                         aria-label="双箱未满时的排列示例" hidden></div>
                                                 </div>
                                             </div>
                                             <div id="category-refill-loose-row" class="category-option-sub"

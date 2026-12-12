@@ -65,7 +65,8 @@ public record CategoryZoneDefinition(
         StoragePolicy policy = binding.storagePolicy();
         if ("per-item".equals(effective.storageMethod())
                 || ("mixed".equals(effective.storageMethod())
-                        && (effective.bulkStacks() != null || effective.refillLoose() != null
+                        && (effective.bulkStacks() != null || effective.bulkPercent() != null
+                                || !effective.arrangement().equals("none") || effective.refillLoose() != null
                                 || effective.refillLooseFullBoxes() != null))) {
             // Apply saved UI allocation on load, including alpha.282's full-box-only policies.
             policy = effective.storagePolicy(policy);

@@ -57,6 +57,8 @@
                 PER_ITEM_MIXED: "per-item",
                 BOX_ONLY: "box"
             }[policy.mode] || "bulk",
+            arrangement: policy.arrangement || "none",
+            bulkPercent: policy.mode === "MIXED" && policy.looseSlots == null ? policy.loosePercent ?? 50 : null,
             bulkStacks: policy.mode === "PER_ITEM_MIXED"
                 ? Math.floor(54 * (policy.loosePercent ?? 50) / 100)
                 : policy.looseSlots ?? Math.floor(54 * (policy.loosePercent ?? 50) / 100),
@@ -79,7 +81,10 @@
 
     /** @param {object} value @returns {object} */
     function optionsPayload(value) {
-        const bulkStacks = value.bulkStacks === undefined ? 27 : value.bulkStacks;
+        const bulkStacks = value.bulkPercent != null ? Math.floor(value.bulkPercent * 54 / 100)
+            : value.bulkStacks === undefined ? 27 : value.bulkStacks;
+        if (value.bulkPercent != null && (!Number.isInteger(value.bulkPercent)
+                || value.bulkPercent < 0 || value.bulkPercent > 100)) throw new Error("散货比例应为 0 到 100 的整数。");
         if (!Number.isInteger(bulkStacks) || bulkStacks < 0 || bulkStacks > 54) {
             throw new Error("散货占比请填写 0 到 54 之间的整数组数。");
         }
@@ -93,6 +98,8 @@
             unstackableOverflowRef: String(value.unstackableOverflowRef || ""),
             storageMethod: value.storageMethod || "bulk",
             bulkStacks,
+            bulkPercent: value.bulkPercent ?? null,
+            arrangement: value.arrangement || "none",
             refillLoose: Boolean(value.refillLoose),
             refillLooseFullBoxes: Boolean(value.refillLooseFullBoxes),
             perItemLooseStacks,
@@ -224,6 +231,9 @@
             const count = raw.scan ? source.length : raw.expansion?.templateCount || source.length;
             const baseOptions = categoryOptions(raw);
             const options = {...baseOptions, ...raw.categoryOptions};
+            if (raw.categoryOptions?.bulkStacks != null && raw.categoryOptions.bulkPercent == null) {
+                options.bulkPercent = null;
+            }
             options.bulkStacks ??= baseOptions.bulkStacks;
             options.refillLoose ??= baseOptions.refillLoose;
             options.refillLooseFullBoxes ??= baseOptions.refillLooseFullBoxes;
@@ -321,6 +331,11 @@
             const parsedOptions = optionsPayload(options);
             result.storagePolicy.looseSlots = options.storageMethod === "per-item"
                 ? parsedOptions.perItemLooseStacks : parsedOptions.bulkStacks;
+            result.storagePolicy.arrangement = options.storageMethod === "mixed" ? parsedOptions.arrangement : "none";
+            if (options.storageMethod === "mixed" && parsedOptions.bulkPercent != null) {
+                result.storagePolicy.loosePercent = parsedOptions.bulkPercent;
+                result.storagePolicy.looseSlots = null;
+            }
             if (options.storageMethod === "per-item") {
                 result.storagePolicy.allowPartialBoxes = true;
             }

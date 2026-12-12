@@ -22,8 +22,24 @@ public record CategoryZoneOptions(
         String unstackableOverflowRef,
         Boolean refillLoose,
         Boolean refillLooseFullBoxes,
-        Integer perItemLooseStacks
+        Integer perItemLooseStacks,
+        Integer bulkPercent,
+        String arrangement
 ) {
+    public CategoryZoneOptions(String scopeMode, String recognitionMode, String storageMethod,
+            String noCacheLocation, String cacheDestination, boolean ignoreSupportBlock,
+            String supportBlock, Integer bulkStacks, boolean ignoreMarkerPositions,
+            List<CategoryPositionDraft> ignoredMarkerPositions, boolean ignoreRepeatedBlocks,
+            boolean multiItemBindingsEnabled, List<CategoryItemBinding> multiItemBindings,
+            String unstackableOverflowRef, Boolean refillLoose, Boolean refillLooseFullBoxes,
+            Integer perItemLooseStacks) {
+        this(scopeMode, recognitionMode, storageMethod, noCacheLocation, cacheDestination,
+                ignoreSupportBlock, supportBlock, bulkStacks, ignoreMarkerPositions,
+                ignoredMarkerPositions, ignoreRepeatedBlocks, multiItemBindingsEnabled,
+                multiItemBindings, unstackableOverflowRef, refillLoose, refillLooseFullBoxes,
+                perItemLooseStacks, null, null);
+    }
+
     public static final int DEFAULT_PER_ITEM_LOOSE_STACKS = 3;
 
     public CategoryZoneOptions(String scopeMode, String recognitionMode, String storageMethod,
@@ -77,6 +93,10 @@ public record CategoryZoneOptions(
     }
 
     public CategoryZoneOptions {
+        if (bulkPercent != null && (bulkPercent < 0 || bulkPercent > 100)) {
+            throw new IllegalArgumentException("散货比例应为 0 到 100 的整数");
+        }
+        arrangement = StoragePolicy.arrangementOrDefault(arrangement);
         unstackableOverflowRef = unstackableOverflowRef == null
                 ? "" : unstackableOverflowRef.trim();
         if (!unstackableOverflowRef.isEmpty()) {
@@ -185,18 +205,19 @@ public record CategoryZoneOptions(
             throw new IllegalArgumentException("请选择指定缓存位置");
         }
         // An explicit mixed reserve must not be borrowed to satisfy the legacy full-box rule.
-        boolean allowPartial = mode == StorageMode.MIXED && bulkStacks != null
+        boolean allowPartial = mode == StorageMode.MIXED && (bulkStacks != null || bulkPercent != null)
                 || base.allowPartialBoxes();
         boolean effectiveRefill = mode == StorageMode.MIXED
                 && (refillLoose == null ? base.refillLoose() : refillLoose);
         boolean effectiveRefillFull = effectiveRefill
                 && (refillLooseFullBoxes == null ? base.refillLooseFullBoxes()
                         : refillLooseFullBoxes);
-        return new StoragePolicy(mode, base.loosePercent(), allowPartial,
+        boolean percent = mode == StorageMode.MIXED && bulkPercent != null;
+        return new StoragePolicy(mode, percent ? bulkPercent : base.loosePercent(), allowPartial,
                 base.packingArea(), effectiveRefill,
-                bulkStacks == null ? base.looseSlots() : bulkStacks,
+                percent ? null : bulkStacks == null ? base.looseSlots() : bulkStacks,
                 "specified".equals(noCacheLocation) ? cacheDestination : null,
-                effectiveRefillFull);
+                effectiveRefillFull, mode == StorageMode.MIXED ? arrangement : null);
     }
 
     private static String choice(String value, String fallback, Set<String> allowed) {

@@ -1599,7 +1599,7 @@ public final class V2ControlServer implements AutoCloseable {
         }
         JsonObject policy = jsonObject(value, "storagePolicy");
         requireFieldsAny(policy, Set.of("mode", "loosePercent", "allowPartialBoxes", "packingArea",
-                        "refillLoose", "refillLooseFullBoxes", "looseSlots",
+                        "refillLoose", "refillLooseFullBoxes", "looseSlots", "arrangement",
                         "partialBoxDestinationRef"),
                 Set.of("mode", "allowPartialBoxes"));
         return V2Json.gson().fromJson(policy, dev.stowling.v2.model.StoragePolicy.class);

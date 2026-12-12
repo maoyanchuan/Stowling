@@ -14,6 +14,7 @@ import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import net.minecraft.client.Minecraft;
@@ -38,6 +39,11 @@ public final class MinecraftContainerModule {
 
     public MinecraftContainerModule(Minecraft minecraft) {
         this.minecraft = minecraft;
+    }
+
+    public TaskModuleExecutor rearrange(ContainerTarget target,
+            Function<List<ItemStack>, Optional<ContainerSlotMove>> next) {
+        return new MinecraftContainerRearrangement(minecraft, target, next);
     }
 
     public ContainerTransferPort deposits(ClientActionScheduler scheduler) {

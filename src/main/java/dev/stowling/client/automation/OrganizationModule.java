@@ -3,7 +3,7 @@ package dev.stowling.client.automation;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ShulkerOperationsPort;
 import dev.stowling.automation.ShulkerOperationsPort.PlacementConstraints;
-import dev.stowling.client.automation.OrganizationPlan.Job;
+import dev.stowling.client.automation.OrganizationTransaction.Trip;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
@@ -15,18 +15,20 @@ import dev.stowling.v2.runtime.modules.WarehouseVisit;
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import net.minecraft.world.item.ItemStack;
 
 /** One independent request. A task supplies physical targets and authorized destinations. */
 final class OrganizationModule implements TaskModuleExecutor {
-    private enum Phase { SORT, CHECK, MOVE }
+    private enum Phase { SORT, MOVE }
     private final TaskExecutionContext context;
     @FunctionalInterface
     interface Rearrange {
         TaskModuleExecutor open(ContainerTarget target,
-                Function<List<ItemStack>, java.util.Optional<ContainerSlotMove>> next);
+                Function<List<ItemStack>, Optional<ContainerSlotMove>> next);
     }
     private final Rearrange rearrange;
     private final MinecraftContainerModule.Storage storage;
@@ -36,13 +38,13 @@ final class OrganizationModule implements TaskModuleExecutor {
     private final ArrayDeque<ContainerTarget> targets;
     private final List<ContainerTarget> overflow;
     private final List<ContainerTarget> empties;
-    private final Set<BlockPosition> full = new HashSet<>();
-    private final Set<BlockPosition> checked = new HashSet<>();
+    private final Set<BlockPosition> fullBoxes = new HashSet<>();
     private final Set<BlockPosition> skipped = new java.util.LinkedHashSet<>();
     private ContainerTarget source;
-    private ContainerTarget destination;
+    private Trip trip;
+    private String problem;
+    private boolean sorting;
     private List<ItemStack> observed;
-    private Job job;
     private TaskModuleExecutor active;
     private Phase phase;
     private int completed;
@@ -96,83 +98,81 @@ final class OrganizationModule implements TaskModuleExecutor {
                 }
                 source = targets.removeFirst();
                 cycles = 0;
+                problem = null;
             }
             phase = Phase.SORT;
             observed = null;
-            active = new WarehouseVisit(context.navigation(), source, () ->
-                    rearrange.open(source, slots -> {
-                        observed = slots;
-                        return OrganizationLayout.next(slots, source.storagePolicy());
-                    }));
+            trip = null;
+            sorting = problem != null;
+            active = new WarehouseVisit(context.navigation(), source,
+                    () -> rearrange.open(source, this::nextMove));
         }
         var result = active.tick();
         if (result.state() == TaskModuleState.WAITING || result.state() == TaskModuleState.RUNNING) {
             return result;
         }
+        boolean restored = active instanceof OrganizationTransaction tx && tx.restored();
         active = null;
         boolean ok = result.state() == TaskModuleState.SUCCEEDED;
         if (phase == Phase.SORT) {
             if (ok && observed != null) context.workspace().warehouse().observe(source, CacheSnapshot.from(observed));
             else context.workspace().warehouse().forget(source);
         }
-        if (!result.unconfirmed().isEmpty() || !ok && phase == Phase.MOVE) return terminal = result;
-        if (stopping) return terminal = TaskModuleResult.failed("已停止整理");
-        if (phase == Phase.CHECK) {
-            if (ok && hasSpace(destination)) {
-                checked.add(destination.physicalPosition());
-                return move();
-            }
-            full.add(destination.physicalPosition());
-            return plan();
+        if (!result.unconfirmed().isEmpty()) return terminal = result;
+        if (!ok && phase == Phase.MOVE) {
+            if (!restored) return terminal = result;
+            problem = result.message();
         }
+        if (stopping) return terminal = TaskModuleResult.failed("已停止整理");
         if (phase == Phase.MOVE) return TaskModuleResult.running("重新核对整理后的箱子");
         if (!ok || observed == null) return finishTarget(false, result.message());
-        return plan();
+        if (trip == null) return finishTarget(problem == null,
+                problem == null ? "已完成箱内整理" : problem);
+        return move();
     }
 
-    private TaskModuleResult plan() {
-        if (context.inventory().observe().isEmpty()) {
-            return finishTarget(false, "背包状态未知，已完成箱内排序");
-        }
+    private Optional<ContainerSlotMove> nextMove(List<ItemStack> slots) {
+        observed = slots;
+        if (sorting) return OrganizationLayout.next(slots, source.storagePolicy());
+        var merge = OrganizationLayout.merge(slots);
+        if (merge.isPresent()) return merge;
+        var goal = OrganizationLayout.goal(slots, source.storagePolicy());
+        problem = plan(goal);
+        sorting = trip == null;
+        return sorting ? OrganizationLayout.arrange(slots, goal) : Optional.empty();
+    }
+
+    private String plan(List<ItemStack> goal) {
+        if (context.inventory().observe().isEmpty()) return "背包状态未知，已完成箱内排序";
         var pack = context.inventory().backpackContents();
         int free = pack.map(p -> p.freeSlots()).orElse(0);
-        int cargo = pack.map(p -> p.cargoFreeSlots() - (p.hotbarFreeSlots() == 0 ? 1 : 0)).orElse(0);
-        var jobs = OrganizationPlan.jobs(observed, source.storagePolicy(), Math.max(1, cargo));
-        if (restoreQuota) jobs = OrganizationPlan.quotaJobs(jobs, observed, source.storagePolicy());
-        if (jobs.isEmpty()) return finishTarget(true, "已完成箱内整理");
-        if (free == 0) return finishTarget(false, "背包已满，已完成箱内排序");
+        int cargo = pack.map(p -> p.cargoFreeSlots()).orElse(0);
+        int unpack = cargo - (pack.map(p -> p.hotbarFreeSlots()).orElse(0) == 0 ? 1 : 0);
+        var jobs = OrganizationPlan.jobs(goal, source.storagePolicy(), Math.max(1, unpack));
+        if (restoreQuota) jobs = OrganizationPlan.quotaJobs(jobs, goal, source.storagePolicy());
+        if (jobs.isEmpty()) return null;
+        if (free == 0) return "背包已满，已完成箱内排序";
         for (var candidate : jobs) {
-            if (candidate.opensBox() && cargo < 1) continue;
-            if (candidate.box() == null && pack.orElseThrow().cargoFreeSlots() == 0) continue;
-            job = candidate;
-            destination = null;
-            if (!job.overflow() && !job.needsEmptyStore()) return move();
-            var allowed = job.overflow() ? overflow : empties;
-            destination = allowed.stream().filter(t -> !full.contains(t.physicalPosition()))
-                    .findFirst().orElse(null);
-            if (destination == null) continue;
-            // A confirmed deposit also refreshes the slot count. Avoid another empty round trip.
-            if (checked.contains(destination.physicalPosition()) && hasSpace(destination)) {
-                return move();
-            }
-            phase = Phase.CHECK;
-            active = warehouse.stocktake(List.of(destination));
-            return TaskModuleResult.running("确认接收箱有空位 " + destination.position());
+            if (candidate.opensBox() && unpack < 1) continue;
+            boolean loose = candidate.kind() == OrganizationPlan.Kind.OVERFLOW_LOOSE;
+            if (loose && cargo == 0) continue;
+            var allowed = candidate.overflow() ? overflow : empties;
+            var destinations = loose ? allowed : allowed.stream()
+                    .filter(t -> !fullBoxes.contains(t.physicalPosition())).toList();
+            if ((candidate.overflow() || candidate.needsEmptyStore()) && destinations.isEmpty()) continue;
+            Map<String, Integer> batch = candidate.opensBox() ? Map.of()
+                    : OrganizationPlan.batch(jobs, candidate.kind(), loose ? cargo : free);
+            trip = new Trip(source, destinations, candidate, batch, observed);
+            return null;
         }
-        return finishTarget(false, "没有足够的背包空间或可用的接收箱");
-    }
-
-    private boolean hasSpace(ContainerTarget target) {
-        return context.workspace().warehouse().capacity(target)
-                .filter(c -> c.occupied() < c.slots()).isPresent();
+        return "没有足够的背包空间或可用的接收箱";
     }
 
     private TaskModuleResult move() {
         if (++cycles > 4 * observed.size()) return finishTarget(false, "箱内物品反复变化");
-        PlacementConstraints site = job.opensBox() ? sites.apply(source) : null;
+        PlacementConstraints site = trip.job().opensBox() ? sites.apply(source) : null;
         phase = Phase.MOVE;
-        active = new OrganizationTransaction(context, warehouse, storage, boxes, site,
-                source, destination, job);
+        active = new OrganizationTransaction(context, warehouse, storage, boxes, site, trip, fullBoxes);
         return TaskModuleResult.running("开始整理 " + source.position());
     }
 

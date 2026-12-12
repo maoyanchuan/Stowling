@@ -45,6 +45,54 @@ class OrganizationModuleTest {
         throw new AssertionError("Layout did not converge");
     }
 
+    @Test void oneGapBeforeThirtyOneBoxesNeedsOnlyOneMove() {
+        var policy = new StoragePolicy(StorageMode.MIXED, 50, true, null, true, 27, null,
+                false, "compact-loose");
+        var slots = new ArrayList<>(Collections.nCopies(54, box(1728)));
+        Collections.fill(slots.subList(0, 22), new ItemStack(Items.STICK, 64));
+        slots.set(22, ItemStack.EMPTY);
+        var move = OrganizationLayout.next(slots, policy).orElseThrow();
+        assertEquals(new ContainerSlotMove(53, 22), move);
+        assertTrue(OrganizationLayout.next(move.apply(slots), policy).isEmpty());
+    }
+
+    @Test void tailFillPreservesSortedStacksAndFixedPartitions() {
+        var slots = new ArrayList<>(Collections.nCopies(54, ItemStack.EMPTY));
+        Collections.fill(slots.subList(1, 12), new ItemStack(Items.STICK, 64));
+        Collections.fill(slots.subList(28, 40), box(1728));
+        slots.set(40, box(15));
+        var first = OrganizationLayout.next(slots, MIXED).orElseThrow();
+        assertEquals(new ContainerSlotMove(11, 0), first);
+        var second = OrganizationLayout.next(first.apply(slots), MIXED).orElseThrow();
+        assertEquals(new ContainerSlotMove(39, 27), second);
+        var result = second.apply(first.apply(slots));
+        assertEquals(new ContainerSlotMove(40, 39), OrganizationLayout.next(result, MIXED).orElseThrow());
+    }
+
+    @Test void repairChoosesAReceiverThatCanEmptyTheDonorAndSpillsPartialsFirst() {
+        var slots = new ArrayList<>(Collections.nCopies(54, ItemStack.EMPTY));
+        Collections.fill(slots.subList(0, 25), box(1728));
+        slots.set(25, box(1700));
+        slots.set(26, box(1100));
+        slots.set(27, box(400));
+        var jobs = OrganizationPlan.quotaJobs(OrganizationPlan.jobs(slots, MIXED, 27), slots, MIXED);
+        assertEquals(Kind.MERGE, jobs.getFirst().kind());
+        assertTrue(jobs.getFirst().drainsBox());
+        assertEquals(MinecraftItemIdentity.key(box(1100)), jobs.getFirst().receiver());
+        assertEquals(MinecraftItemIdentity.key(box(400)), jobs.getLast().box());
+        var limited = OrganizationPlan.quotaJobs(OrganizationPlan.jobs(slots, MIXED, 1), slots, MIXED);
+        assertEquals(Kind.OVERFLOW_BOX, limited.getFirst().kind());
+    }
+
+    @Test void perItemOverflowCountsOnlyTheExcessAcrossStacks() {
+        var policy = new StoragePolicy(StorageMode.PER_ITEM_MIXED, 50, true, null, false, 1, null);
+        var slots = List.of(new ItemStack(Items.STICK, 64), new ItemStack(Items.STICK, 64),
+                new ItemStack(Items.STICK, 14));
+        var jobs = OrganizationPlan.jobs(slots, policy, 3);
+        assertEquals(78, OrganizationPlan.batch(jobs, Kind.OVERFLOW_LOOSE, 3).get("minecraft:stick"));
+        assertEquals(14, OrganizationPlan.batch(jobs, Kind.OVERFLOW_LOOSE, 1).get("minecraft:stick"));
+    }
+
     @Test void fullChestReservesElevenSlotsOnlyAfterConfirmedOverflow() {
         var stacks = new ArrayList<>(Collections.nCopies(16, new ItemStack(Items.STICK, 64)));
         stacks.addAll(Collections.nCopies(38, box(1728)));

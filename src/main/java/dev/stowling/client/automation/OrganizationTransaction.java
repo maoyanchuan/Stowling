@@ -1,30 +1,42 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.automation.ShulkerOperationsPort;
 import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.client.automation.OrganizationPlan.Job;
 import dev.stowling.client.automation.OrganizationPlan.Kind;
+import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
+import dev.stowling.v2.runtime.modules.WarehouseDepositRange;
 import dev.stowling.v2.runtime.modules.WarehouseModule;
 import dev.stowling.v2.runtime.modules.WarehouseVisit;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import net.minecraft.world.item.ItemStack;
 
-/** Finish a single borrowed-box cycle before honoring a normal stop. */
+/** Finish a single batch or borrowed-box cycle before honoring a normal stop. */
 final class OrganizationTransaction implements TaskModuleExecutor {
-    private enum Phase { BORROW, PLACE, ACCESS, RECOVER, STORE, RETURN, TAKE_LOOSE, DEPOSIT, RESTORE }
+    record Trip(ContainerTarget source, List<ContainerTarget> destinations, Job job,
+            Map<String, Integer> items, List<ItemStack> observed) {}
+
+    private enum Phase { BORROW, PLACE, ACCESS, RECOVER, STORE, RETURN, TAKE_BATCH, DEPOSIT, RESTORE }
     private final TaskExecutionContext context;
     private final WarehouseModule warehouse;
     private final MinecraftContainerModule.Storage storage;
     private final ShulkerOperationsPort shulkers;
     private final PlacementConstraints site;
     private final ContainerTarget source;
-    private final ContainerTarget destination;
+    private final List<ContainerTarget> destinations;
+    private final Set<BlockPosition> fullBoxes;
+    private final List<ItemStack> observed;
+    private Map<String, Integer> batch;
+    private WarehouseDepositRange<MinecraftContainerModule.StorageRequest> delivery;
     private final Job job;
     private Phase phase;
     private TaskModuleExecutor active;
@@ -36,24 +48,30 @@ final class OrganizationTransaction implements TaskModuleExecutor {
     private boolean receiving;
     private int carried;
     private String failure;
+    private boolean restored;
     private TaskModuleResult terminal;
 
     OrganizationTransaction(TaskExecutionContext context, WarehouseModule warehouse,
             MinecraftContainerModule.Storage storage, ShulkerOperationsPort shulkers,
-            PlacementConstraints site, ContainerTarget source, ContainerTarget destination, Job job) {
+            PlacementConstraints site, Trip trip, Set<BlockPosition> fullBoxes) {
         this.context = context;
         this.warehouse = warehouse;
         this.storage = storage;
         this.shulkers = shulkers;
         this.site = site;
-        this.source = source;
-        this.destination = destination;
-        this.job = job;
+        source = trip.source();
+        destinations = trip.destinations();
+        this.fullBoxes = fullBoxes;
+        observed = trip.observed();
+        batch = trip.items();
+        job = trip.job();
         box = job.box();
-        phase = box == null ? Phase.TAKE_LOOSE : Phase.BORROW;
+        phase = job.opensBox() ? Phase.BORROW : Phase.TAKE_BATCH;
     }
 
     public TaskModuleResult start() { return tick(); }
+
+    boolean restored() { return restored; }
 
     public TaskModuleResult tick() {
         if (terminal != null) return terminal;
@@ -62,12 +80,12 @@ final class OrganizationTransaction implements TaskModuleExecutor {
         if (active == null) {
             active = switch (phase) {
                 case BORROW -> warehouse.withdrawBox(source, box);
-                case STORE -> warehouse.returnBox(destination, box);
+                case STORE -> deliver(job.opensBox() ? Map.of(box, 1) : batch);
                 case RETURN -> warehouse.returnBox(source, box);
-                case TAKE_LOOSE -> transfer(source, true, job.count());
+                case TAKE_BATCH -> takeBatch();
                 case ACCESS -> transfer(placed.target(), !receiving, receiving ? carried : job.count());
-                case DEPOSIT -> transfer(job.overflow() ? destination : source, false, carried);
-                case RESTORE -> transfer(source, false, carried);
+                case DEPOSIT -> transfer(source, false, carried);
+                case RESTORE -> visit(storage.transfer(source, batch, false, null));
                 default -> throw new IllegalStateException();
             };
         }
@@ -81,7 +99,7 @@ final class OrganizationTransaction implements TaskModuleExecutor {
         switch (phase) {
             case BORROW -> {
                 if (!ok) return fail(result.message());
-                phase = job.opensBox() ? Phase.PLACE : Phase.STORE;
+                phase = Phase.PLACE;
             }
             case ACCESS -> {
                 int moved = transfer.transferred().getOrDefault(job.item(), 0);
@@ -93,39 +111,75 @@ final class OrganizationTransaction implements TaskModuleExecutor {
                 phase = Phase.RECOVER;
             }
             case STORE -> {
-                if (!ok) {
-                    failure = "接收箱未能存入，尝试归还原箱";
-                    phase = Phase.RETURN;
-                } else return afterBox();
+                if (delivery.remaining().isEmpty()) return job.opensBox() ? afterBox() : done();
+                if (job.opensBox()) {
+                    // No room for the drained shell. Put its contents back before returning it.
+                    failure = "空盒仓库无法接收，尝试装回原盒";
+                    receiving = true;
+                    phase = Phase.PLACE;
+                } else {
+                    batch = delivery.remaining();
+                    phase = Phase.RESTORE;
+                }
             }
             case RETURN -> {
                 if (!ok) return fail("潜影盒未能归还，仍在背包 " + box);
                 return afterBox();
             }
-            case TAKE_LOOSE -> {
-                carried = transfer.transferred().getOrDefault(job.item(), 0);
-                if (carried == 0) return fail(result.message());
-                if (carried != job.count() || !ok) {
-                    failure = "未能完整取出散货";
-                    phase = Phase.RESTORE;
-                } else phase = Phase.DEPOSIT;
+            case TAKE_BATCH -> {
+                batch = transfer.transferred();
+                if (batch.isEmpty()) return fail(ok ? "原箱已变化或背包无空间" : result.message());
+                if (!ok) failure = result.message();
+                phase = ok ? Phase.STORE : Phase.RESTORE;
             }
-            case DEPOSIT, RESTORE -> {
+            case RESTORE -> {
+                if (!batch.equals(transfer.transferred())) {
+                    return fail("余货未能全部归还，请核对背包 " + transfer.remaining());
+                }
+                restored = true;
+                return fail(failure == null ? "接收箱空间不足，余货已归还" : failure);
+            }
+            case DEPOSIT -> {
                 carried -= transfer.transferred().getOrDefault(job.item(), 0);
-                if (carried == 0) return done();
-                if (phase == Phase.RESTORE || !job.overflow()) return fail("散货未全部存入");
-                failure = "接收箱容量已变化";
-                phase = Phase.RESTORE;
+                return carried == 0 ? done() : fail("散货未全部存入");
             }
-            default -> throw new IllegalStateException();
         }
         return TaskModuleResult.running("正在整理 " + source.position());
     }
 
     private TaskModuleExecutor transfer(ContainerTarget target, boolean take, int count) {
-        transfer = storage.transfer(target, Map.of(job.item(), count), take, null);
-        return new WarehouseVisit(context.navigation(), target, () ->
-                MinecraftWarehouseManagement.observeRequest(context.workspace().warehouse(), transfer, null));
+        return visit(storage.transfer(target, Map.of(job.item(), count), take, null));
+    }
+
+    private TaskModuleExecutor takeBatch() {
+        var placement = job.kind() == Kind.OVERFLOW_LOOSE
+                ? WithdrawalPlacement.CARGO : WithdrawalPlacement.HOTBAR_FIRST;
+        return visit(storage.collect(source, slots ->
+                ContainerSlotMove.matches(observed, slots) ? batch : Map.of(), placement));
+    }
+
+    private TaskModuleExecutor deliver(Map<String, Integer> items) {
+        var stock = context.workspace().warehouse();
+        delivery = new WarehouseDepositRange<>(context.navigation(), destinations, items, true,
+                (target, left) -> storage.transfer(target, left, false, null),
+                (request, result) -> {
+                    var target = request.target();
+                    if (!result.unconfirmed().isEmpty()) stock.forget(target);
+                    else if (request.hasFinalObservation()) {
+                        var slots = request.contents();
+                        stock.observe(target, CacheSnapshot.from(slots));
+                        if (slots.stream().noneMatch(ItemStack::isEmpty)) {
+                            fullBoxes.add(target.physicalPosition());
+                        }
+                    }
+                });
+        return delivery;
+    }
+
+    private TaskModuleExecutor visit(MinecraftContainerModule.StorageRequest request) {
+        transfer = request;
+        return new WarehouseVisit(context.navigation(), request.target(), () ->
+                MinecraftWarehouseManagement.observeRequest(context.workspace().warehouse(), request, null));
     }
 
     private TaskModuleResult place() {
@@ -195,7 +249,7 @@ final class OrganizationTransaction implements TaskModuleExecutor {
     public void cancel() {
         // Once a withdrawal is in progress, complete this one cycle including recovery.
         if (terminal == null && active == null && !receiving
-                && (phase == Phase.BORROW || phase == Phase.TAKE_LOOSE)) {
+                && (phase == Phase.BORROW || phase == Phase.TAKE_BATCH)) {
             terminal = TaskModuleResult.failed("已在取物前停止整理");
         }
     }

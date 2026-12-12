@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import net.minecraft.world.item.ItemStack;
 
@@ -39,10 +40,32 @@ final class OrganizationPlan {
     /** Leave the newly freed loose slots available for the waiting delivery. */
     static List<Job> quotaJobs(List<Job> jobs, List<ItemStack> slots, StoragePolicy policy) {
         long boxes = slots.stream().filter(MinecraftItemIdentity::isBox).count();
-        if (boxes <= ContainerLayout.quota(policy, slots.size(), true)) {
+        long excess = boxes - ContainerLayout.quota(policy, slots.size(), true);
+        if (excess <= 0) {
             return jobs.stream().filter(Job::overflow).toList();
         }
-        return jobs.stream().filter(job -> job.kind() != Kind.REFILL).toList();
+        var repairs = new ArrayList<Job>();
+        for (var job : jobs) {
+            if (job.kind() == Kind.REFILL) continue;
+            if (job.kind() == Kind.RETURN_EMPTY) {
+                if (excess == 0) continue;
+                excess--;
+            }
+            if (job.kind() == Kind.MERGE && !job.drainsBox()) continue;
+            repairs.add(job);
+        }
+        return repairs;
+    }
+
+    static Map<String, Integer> batch(List<Job> jobs, Kind kind, int freeSlots) {
+        var items = new LinkedHashMap<String, Integer>();
+        for (var job : jobs) {
+            if (job.kind() != kind) continue;
+            if (freeSlots <= 0) break;
+            freeSlots--;
+            items.merge(job.box() == null ? job.item() : job.box(), job.count(), Math::addExact);
+        }
+        return Map.copyOf(items);
     }
 
     static List<Job> jobs(List<ItemStack> slots, StoragePolicy policy, int cargoSlots) {
@@ -81,25 +104,37 @@ final class OrganizationPlan {
             if (n > 0) result.add(new Job(Kind.REFILL, donor.key(), null, donor.item(),
                     n, donor.limit(), n == donor.count()));
         }
+        var partialMoves = new ArrayList<Job>();
         for (int i = 0; i < pure.size(); i++) {
             var donor = pure.get(i);
             if (donor.full()) continue;
+            Job fallback = null;
             for (int j = pure.size() - 1; j > i; j--) {
                 var receiver = pure.get(j);
                 if (receiver.space() <= 0 || !receiver.item().equals(donor.item())) continue;
                 int n = Math.min(Math.min(receiver.space(), donor.count()), cargoSlots * donor.limit());
-                if (n > 0) result.add(new Job(Kind.MERGE, donor.key(), receiver.key(),
-                        donor.item(), n, donor.limit(), n == donor.count()));
-                break;
+                if (n <= 0) continue;
+                var move = new Job(Kind.MERGE, donor.key(), receiver.key(),
+                        donor.item(), n, donor.limit(), n == donor.count());
+                if (move.drainsBox()) {
+                    result.add(move);
+                    fallback = null;
+                    break;
+                }
+                if (fallback == null) fallback = move;
             }
+            if (fallback != null) partialMoves.add(fallback);
         }
+        result.addAll(partialMoves);
         int limit = StoragePackingPlanner.looseLimit(policy, slots.size(), 1);
-        if (policy.mode() == StorageMode.MIXED && boxes.size() > slots.size() - limit) {
-            for (var box : boxes) {
+        if (policy.mode() == StorageMode.MIXED) {
+            int excess = boxes.size() - (slots.size() - limit);
+            for (int i = boxes.size() - 1; i >= 0 && excess > 0; i--) {
+                var box = boxes.get(i);
                 if (MinecraftItemIdentity.contents(box).nonEmptyItemCopyStream().findAny().isPresent()) {
                     result.add(new Job(Kind.OVERFLOW_BOX, MinecraftItemIdentity.key(box),
                             null, null, 1, 1, false));
-                    break;
+                    excess--;
                 }
             }
         }
@@ -110,9 +145,10 @@ final class OrganizationPlan {
                     ? counts.get(key) - limit * stack.getMaxStackSize()
                     : i >= limit ? stack.getCount() : 0;
             if (excess > 0) {
+                int amount = Math.min(excess, stack.getCount());
                 result.add(new Job(Kind.OVERFLOW_LOOSE, null, null, key,
-                        Math.min(excess, stack.getCount()), stack.getMaxStackSize(), false));
-                break;
+                        amount, stack.getMaxStackSize(), false));
+                counts.merge(key, -amount, Integer::sum);
             }
         }
         return result;

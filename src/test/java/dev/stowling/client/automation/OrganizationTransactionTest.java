@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.v2.model.StorageMode;
 import dev.stowling.v2.model.StoragePolicy;
+import dev.stowling.v2.runtime.modules.StorageAutomationPort.QuotaDelivery;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
@@ -52,6 +53,18 @@ class OrganizationTransactionTest {
 
     @Test void stickChestMovesFiveBoxesBeforeSortingOnce(@TempDir Path path) throws Exception {
         run(path, "BATCH");
+    }
+
+    @Test void fillsFreedSlotsBeforeLeavingWithExcessBoxes(@TempDir Path path) throws Exception {
+        run(path, "BATCH_FILL");
+    }
+
+    @Test void undoesFillBeforeReturningUndeliveredBoxes(@TempDir Path path) throws Exception {
+        run(path, "BATCH_FILL_RETURN");
+    }
+
+    @Test void waitsForVerificationWhenFillIsUnconfirmed(@TempDir Path path) throws Exception {
+        run(path, "BATCH_FILL_UNKNOWN");
     }
 
     @Test void partialDepositContinuesWithJustTheRemainder(@TempDir Path path) throws Exception {
@@ -101,6 +114,7 @@ class OrganizationTransactionTest {
         boolean refill = kind.startsWith("REFILL") || stop || full;
         boolean two = kind.equals("TWO");
         boolean batch = kind.startsWith("BATCH");
+        boolean fill = kind.startsWith("BATCH_FILL");
         boolean overflow = kind.equals("OVERFLOW_BOX") || two || batch;
         var policy = new StoragePolicy(StorageMode.MIXED, 50, true, null, refill,
                 overflow ? 27 : 16, null, false, batch ? "compact-loose" : "none");
@@ -130,12 +144,19 @@ class OrganizationTransactionTest {
             if (kind.equals("BATCH_LIMIT")) {
                 for (int i = 3; i < 34; i++) game.backpack.setItem(i, new ItemStack(Items.GLASS, 64));
             }
-            if (kind.equals("BATCH_SPLIT") || kind.equals("BATCH_RETURN")) {
+            if (kind.equals("BATCH_SPLIT") || kind.equals("BATCH_RETURN") || kind.equals("BATCH_FILL_RETURN")) {
                 for (int i = 0; i < 25; i++) game.containers.get(EMPTY).setItem(i, box(12));
                 game.chest(NEXT);
             }
             if (kind.equals("BATCH_UNKNOWN")) {
                 game.fault = new MaterialCollectionWorld.Fault(EMPTY, false, 2, 1, false);
+            }
+            if (fill) {
+                for (int i = 9; i < 15; i++) game.backpack.setItem(i, new ItemStack(Items.STICK, 64));
+                context.workspace().recordManagedAcquired("minecraft:stick", 384);
+                if (kind.equals("BATCH_FILL_UNKNOWN")) {
+                    game.fault = new MaterialCollectionWorld.Fault(BIN, false, 64, 1, false);
+                }
             }
         } else if (two) {
             var other = new ItemStack(Items.SHULKER_BOX);
@@ -176,7 +197,9 @@ class OrganizationTransactionTest {
         var action = new OrganizationModule(context, containers, sort, port, target -> site,
                 List.of(source, source), overflow ? destinations : List.of(),
                 overflow ? List.of() : List.of(dest));
-        if (batch) action.restoreQuotaOnly();
+        var receipts = new java.util.ArrayList<Integer>();
+        if (fill) action.restoreQuotaOnly(new QuotaDelivery("minecraft:stick", 384, 64, receipts::add));
+        else if (batch) action.restoreQuotaOnly();
         var result = action.start();
         for (int i = 0; i < 150 && (result.state() == TaskModuleState.RUNNING
                 || result.state() == TaskModuleState.WAITING); i++) {
@@ -184,6 +207,34 @@ class OrganizationTransactionTest {
             if (kind.equals("BATCH_STOP") && !game.visits.isEmpty()) action.requestStop();
             if (stop && game.containers.containsKey(MaterialCollectionWorld.SITE)) action.requestStop();
             result = action.tick();
+        }
+        if (fill) {
+            var stick = "minecraft:stick";
+            assertEquals(Map.of(stick, 320), game.visits.get(1).offered());
+            assertEquals(BIN, game.visits.get(1).at());
+            if (kind.equals("BATCH_FILL_UNKNOWN")) {
+                assertEquals(Map.of(stick, 1), result.unconfirmed());
+                assertEquals(List.of(64), receipts);
+                assertEquals(2, game.visits.size());
+                return;
+            }
+            assertEquals(EMPTY, game.visits.get(2).at());
+            boolean rollback = kind.equals("BATCH_FILL_RETURN");
+            assertEquals(rollback ? TaskModuleState.FAILED : TaskModuleState.SUCCEEDED, result.state());
+            assertEquals(rollback ? List.of() : List.of(320), receipts);
+            assertEquals(rollback ? 384 : 64, MaterialCollectionWorld.counts(game.backpack).get(stick));
+            assertEquals(rollback ? 30 : 27, slots.stream().filter(MinecraftItemIdentity::isBox).count());
+            assertEquals(rollback ? 22 : 27, slots.stream().filter(s -> s.is(Items.STICK)).count());
+            if (rollback) {
+                assertEquals(Map.of(stick, 320), game.visits.get(3).offered());
+                assertTrue(game.visits.get(3).withdrawal());
+                assertEquals(5, game.visits.size());
+            } else {
+                assertEquals(List.of(2), sortPasses);
+                assertEquals(3, game.visits.size());
+                assertEquals(EMPTY, world.position);
+            }
+            return;
         }
         if (batch) {
             verifyBatch(kind, game, sortPasses, result);

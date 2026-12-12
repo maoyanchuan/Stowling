@@ -7,6 +7,7 @@ import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.client.automation.OrganizationPlan.Job;
 import dev.stowling.client.automation.OrganizationPlan.Kind;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.runtime.modules.StorageAutomationPort.QuotaDelivery;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
@@ -23,9 +24,17 @@ import net.minecraft.world.item.ItemStack;
 /** Finish a single batch or borrowed-box cycle before honoring a normal stop. */
 final class OrganizationTransaction implements TaskModuleExecutor {
     record Trip(ContainerTarget source, List<ContainerTarget> destinations, Job job,
-            Map<String, Integer> items, List<ItemStack> observed) {}
+            Map<String, Integer> items, List<ItemStack> observed, QuotaDelivery waiting) {}
 
-    private enum Phase { BORROW, PLACE, ACCESS, RECOVER, STORE, RETURN, TAKE_BATCH, DEPOSIT, RESTORE }
+    private enum Phase { BORROW, PLACE, ACCESS, RECOVER, STORE, RETURN, TAKE_BATCH, DEPOSIT,
+        FILL, ALIGN, UNDO_FILL, RESTORE }
+    private final QuotaDelivery waiting;
+    private final OrganizationModule.Rearrange rearrange;
+    private int planned;
+    private int deposited;
+    private int originalCount;
+    private boolean sourceFinished;
+    private List<ItemStack> localSlots;
     private final TaskExecutionContext context;
     private final WarehouseModule warehouse;
     private final MinecraftContainerModule.Storage storage;
@@ -53,12 +62,15 @@ final class OrganizationTransaction implements TaskModuleExecutor {
 
     OrganizationTransaction(TaskExecutionContext context, WarehouseModule warehouse,
             MinecraftContainerModule.Storage storage, ShulkerOperationsPort shulkers,
-            PlacementConstraints site, Trip trip, Set<BlockPosition> fullBoxes) {
+            PlacementConstraints site, Trip trip, Set<BlockPosition> fullBoxes,
+            OrganizationModule.Rearrange rearrange) {
         this.context = context;
         this.warehouse = warehouse;
         this.storage = storage;
         this.shulkers = shulkers;
         this.site = site;
+        this.rearrange = rearrange;
+        waiting = trip.waiting();
         source = trip.source();
         destinations = trip.destinations();
         this.fullBoxes = fullBoxes;
@@ -72,6 +84,8 @@ final class OrganizationTransaction implements TaskModuleExecutor {
     public TaskModuleResult start() { return tick(); }
 
     boolean restored() { return restored; }
+    int deposited() { return deposited; }
+    boolean sourceFinished() { return sourceFinished; }
 
     public TaskModuleResult tick() {
         if (terminal != null) return terminal;
@@ -83,6 +97,14 @@ final class OrganizationTransaction implements TaskModuleExecutor {
                 case STORE -> deliver(job.opensBox() ? Map.of(box, 1) : batch);
                 case RETURN -> warehouse.returnBox(source, box);
                 case TAKE_BATCH -> takeBatch();
+                case FILL -> visit(storage.depositInOrder(source, Map.of(waiting.item(), planned)));
+                case ALIGN -> new WarehouseVisit(context.navigation(), source,
+                        () -> rearrange.open(source, slots -> {
+                            localSlots = slots;
+                            return OrganizationLayout.next(slots, source.storagePolicy());
+                        }));
+                case UNDO_FILL -> visit(storage.collect(source, slots ->
+                        matchesDeposit(CacheSnapshot.from(slots)) ? Map.of(waiting.item(), deposited) : Map.of()));
                 case ACCESS -> transfer(placed.target(), !receiving, receiving ? carried : job.count());
                 case DEPOSIT -> transfer(source, false, carried);
                 case RESTORE -> visit(storage.transfer(source, batch, false, null));
@@ -94,6 +116,8 @@ final class OrganizationTransaction implements TaskModuleExecutor {
             return result;
         }
         active = null;
+        if (phase == Phase.FILL) deposited = transfer.transferred().getOrDefault(waiting.item(), 0);
+        if (phase == Phase.UNDO_FILL) deposited -= transfer.transferred().getOrDefault(waiting.item(), 0);
         if (!result.unconfirmed().isEmpty()) return terminal = result;
         boolean ok = result.state() == TaskModuleState.SUCCEEDED;
         switch (phase) {
@@ -119,7 +143,7 @@ final class OrganizationTransaction implements TaskModuleExecutor {
                     phase = Phase.PLACE;
                 } else {
                     batch = delivery.remaining();
-                    phase = Phase.RESTORE;
+                    phase = deposited > 0 ? Phase.UNDO_FILL : Phase.RESTORE;
                 }
             }
             case RETURN -> {
@@ -130,7 +154,33 @@ final class OrganizationTransaction implements TaskModuleExecutor {
                 batch = transfer.transferred();
                 if (batch.isEmpty()) return fail(ok ? "原箱已变化或背包无空间" : result.message());
                 if (!ok) failure = result.message();
-                phase = ok ? Phase.STORE : Phase.RESTORE;
+                phase = !ok ? Phase.RESTORE : prepareFill() ? Phase.FILL : Phase.STORE;
+            }
+            case FILL -> {
+                phase = Phase.STORE;
+                if (ok && deposited > 0 && transfer.hasFinalObservation()) {
+                    var slots = transfer.contents();
+                    var snapshot = CacheSnapshot.from(slots);
+                    if (!quota(snapshot).needsRepair() && matchesDeposit(snapshot)) {
+                        if (OrganizationLayout.next(slots, source.storagePolicy()).isEmpty()) {
+                            sourceFinished = true;
+                        } else phase = Phase.ALIGN;
+                    }
+                }
+            }
+            case ALIGN -> {
+                if (ok && localSlots != null) {
+                    var snapshot = CacheSnapshot.from(localSlots);
+                    context.workspace().warehouse().observe(source, snapshot);
+                    sourceFinished = !quota(snapshot).needsRepair() && matchesDeposit(snapshot);
+                } else context.workspace().warehouse().forget(source);
+                phase = Phase.STORE;
+            }
+            case UNDO_FILL -> {
+                if (deposited != 0) {
+                    return fail("无法安全撤回补货，待归还的盒子仍在背包 " + batch);
+                }
+                phase = Phase.RESTORE;
             }
             case RESTORE -> {
                 if (!batch.equals(transfer.transferred())) {
@@ -149,6 +199,28 @@ final class OrganizationTransaction implements TaskModuleExecutor {
 
     private TaskModuleExecutor transfer(ContainerTarget target, boolean take, int count) {
         return visit(storage.transfer(target, Map.of(job.item(), count), take, null));
+    }
+
+    // Only the last batch may claim the freed slots. Earlier trips still need a new plan.
+    private boolean prepareFill() {
+        if (waiting == null || job.kind() != Kind.OVERFLOW_BOX || !source.storagePolicy().ordered()
+                || !transfer.hasFinalObservation()) return false;
+        var snapshot = CacheSnapshot.from(transfer.contents());
+        var room = quota(snapshot);
+        if (room.needsRepair()) return false;
+        originalCount = snapshot.counts().getOrDefault(waiting.item(), 0);
+        int owned = context.workspace().managedItems().getOrDefault(waiting.item(), 0);
+        planned = Math.min(room.looseSpace(), Math.min(waiting.count(), owned));
+        return planned > 0;
+    }
+
+    private WarehouseQuota quota(CacheSnapshot snapshot) {
+        return WarehouseQuota.inspect(snapshot, source.storagePolicy(), waiting.item(), waiting.stackLimit());
+    }
+
+    private boolean matchesDeposit(CacheSnapshot snapshot) {
+        return snapshot.slots() == observed.size() && snapshot.counts()
+                .getOrDefault(waiting.item(), 0) == originalCount + deposited;
     }
 
     private TaskModuleExecutor takeBatch() {

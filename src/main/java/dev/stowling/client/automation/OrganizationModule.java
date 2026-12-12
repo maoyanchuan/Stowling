@@ -5,6 +5,7 @@ import dev.stowling.automation.ShulkerOperationsPort;
 import dev.stowling.automation.ShulkerOperationsPort.PlacementConstraints;
 import dev.stowling.client.automation.OrganizationTransaction.Trip;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.runtime.modules.StorageAutomationPort.QuotaDelivery;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
@@ -51,8 +52,17 @@ final class OrganizationModule implements TaskModuleExecutor {
     private int cycles;
     private boolean stopping;
     private boolean restoreQuota;
+    private QuotaDelivery waiting;
 
     OrganizationModule restoreQuotaOnly() {
+        return restoreQuotaOnly(null);
+    }
+
+    OrganizationModule restoreQuotaOnly(QuotaDelivery delivery) {
+        if (delivery != null && targets.size() != 1) {
+            throw new IllegalArgumentException("待存散货需要指定一个目标箱");
+        }
+        waiting = delivery;
         restoreQuota = true;
         return this;
     }
@@ -111,19 +121,26 @@ final class OrganizationModule implements TaskModuleExecutor {
         if (result.state() == TaskModuleState.WAITING || result.state() == TaskModuleState.RUNNING) {
             return result;
         }
-        boolean restored = active instanceof OrganizationTransaction tx && tx.restored();
+        var transaction = active instanceof OrganizationTransaction tx ? tx : null;
         active = null;
         boolean ok = result.state() == TaskModuleState.SUCCEEDED;
+        if (transaction != null && transaction.deposited() > 0) {
+            waiting.settled().accept(transaction.deposited());
+            waiting = null;
+        }
         if (phase == Phase.SORT) {
             if (ok && observed != null) context.workspace().warehouse().observe(source, CacheSnapshot.from(observed));
             else context.workspace().warehouse().forget(source);
         }
         if (!result.unconfirmed().isEmpty()) return terminal = result;
-        if (!ok && phase == Phase.MOVE) {
-            if (!restored) return terminal = result;
+        if (!ok && transaction != null) {
+            if (!transaction.restored()) return terminal = result;
             problem = result.message();
         }
         if (stopping) return terminal = TaskModuleResult.failed("已停止整理");
+        if (ok && transaction != null && transaction.sourceFinished()) {
+            return finishTarget(true, "已就地补货并完成整理");
+        }
         if (phase == Phase.MOVE) return TaskModuleResult.running("重新核对整理后的箱子");
         if (!ok || observed == null) return finishTarget(false, result.message());
         if (trip == null) return finishTarget(problem == null,
@@ -162,7 +179,7 @@ final class OrganizationModule implements TaskModuleExecutor {
             if ((candidate.overflow() || candidate.needsEmptyStore()) && destinations.isEmpty()) continue;
             Map<String, Integer> batch = candidate.opensBox() ? Map.of()
                     : OrganizationPlan.batch(jobs, candidate.kind(), loose ? cargo : free);
-            trip = new Trip(source, destinations, candidate, batch, observed);
+            trip = new Trip(source, destinations, candidate, batch, observed, waiting);
             return null;
         }
         return "没有足够的背包空间或可用的接收箱";
@@ -172,7 +189,7 @@ final class OrganizationModule implements TaskModuleExecutor {
         if (++cycles > 4 * observed.size()) return finishTarget(false, "箱内物品反复变化");
         PlacementConstraints site = trip.job().opensBox() ? sites.apply(source) : null;
         phase = Phase.MOVE;
-        active = new OrganizationTransaction(context, warehouse, storage, boxes, site, trip, fullBoxes);
+        active = new OrganizationTransaction(context, warehouse, storage, boxes, site, trip, fullBoxes, rearrange);
         return TaskModuleResult.running("开始整理 " + source.position());
     }
 

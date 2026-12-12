@@ -61,7 +61,29 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class TaskRunManagerTest {
     @Test
-    void schedulesRestockOnceAndOrdersAllWaitingWorkBySource() {
+    void optionalMealStaysAtTailAndSpecialMealWaitsForMovement() {
+        var point = UUID.randomUUID();
+        var nav = new RecordingNavigation(NavigationStatus.NAVIGATING, NavigationStatus.NAVIGATING);
+        var manager = new TaskRunManager(nav);
+        var first = task(step(point));
+        var second = task(step(point));
+        var normalMeal = new TaskDefinition(UUID.randomUUID(), "普通进食", TaskPriority.URGENT, false,
+                List.of(TaskStep.action(UUID.randomUUID(), ConfigValidator.AUTO_EAT, Map.of())), null, null,
+                false, false, null, null, new dev.stowling.v2.model.AutoEatOptions(false, null, 64, null, false));
+        var special = task(new TaskStep(UUID.randomUUID(), ConfigValidator.AUTO_EAT, Map.of()));
+        manager.start(first, coordinates(point));
+        manager.tick();
+        manager.start(second, coordinates(point));
+        manager.start(normalMeal, coordinates(point));
+        manager.start(special, coordinates(point));
+        assertEquals(first.id(), manager.status().orElseThrow().taskId());
+        assertEquals(TaskRunState.RUNNING, manager.status().orElseThrow().state());
+        assertEquals(List.of(special.id(), second.id(), normalMeal.id()),
+                manager.queued().stream().map(TaskRunSnapshot::taskId).toList());
+    }
+
+    @Test
+    void schedulesRestockOnceAndOrdersAllOrdinaryWorkByArrival() {
         var clock = new MutableClock();
         var point = UUID.randomUUID();
         var nav = new RecordingNavigation(NavigationStatus.NAVIGATING, NavigationStatus.NAVIGATING);
@@ -110,14 +132,14 @@ class TaskRunManagerTest {
         assertEquals(running.runId(), manager.status().orElseThrow().runId());
         assertEquals(TaskRunState.RUNNING, manager.status().orElseThrow().state());
         assertEquals(restockRun.runId(), manager.pendingTask(restock.id()).orElseThrow().runId());
-        assertEquals(List.of(manualRestock.id(), move.id(), restock.id(), pickup.id(), classify.id(), refresh.id()),
+        assertEquals(List.of(pickup.id(), classify.id(), refresh.id(), restock.id(), manualRestock.id(), move.id()),
                 manager.queued().stream().map(TaskRunSnapshot::taskId).toList());
         manager.start(meal, config, null);
         assertEquals(TaskRunState.INTERRUPTING, manager.status().orElseThrow().state());
         assertEquals(meal.id(), manager.queued().getFirst().taskId());
         manager.tick();
         assertEquals(meal.id(), manager.status().orElseThrow().taskId());
-        for (var task : List.of(meal, manualRestock, move)) {
+        for (var task : List.of(meal, pickup, classify, refresh)) {
             assertEquals(task.id(), manager.status().orElseThrow().taskId());
             manager.cancel(manager.status().orElseThrow().runId());
             manager.tick();

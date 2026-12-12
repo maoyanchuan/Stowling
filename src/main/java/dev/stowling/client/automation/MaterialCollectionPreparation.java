@@ -60,6 +60,9 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
     private String stopReason;
     private DeliveryMode mode;
     private int waitingTicks;
+    boolean waitingForSpace() { return waitingTicks > 0; }
+    private boolean checkedDestinations;
+    private boolean resuming;
     static final String WAIT_FOR_SPACE = "独立交付已暂停，请清空交付箱，约 30 秒后自动复查";
 
     static MaterialCollectionPreparation create(Minecraft minecraft, TaskExecutionContext context,
@@ -122,7 +125,16 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
                 stop("已离开材料收集所在维度");
                 if (terminal != null) return terminal;
             }
-            if (mode == DeliveryMode.APPEND) return finish(priorDeliveries());
+            if (!checkedDestinations) {
+                var workspace = context.workspace();
+                var delivered = MaterialBatch.of(workspace.progress()).byPosition(workspace.progress());
+                var missing = new java.util.LinkedHashSet<>(delivered.keySet());
+                destinations.forEach(t -> missing.remove(workspace.warehouse().position(t)));
+                if (!missing.isEmpty()) return fail("交付箱已消失，请核对 " + missing);
+                resuming = !delivered.isEmpty();
+                checkedDestinations = true;
+            }
+            if (mode == DeliveryMode.APPEND && !resuming) return finish(priorDeliveries());
             if (waitingTicks > 0) {
                 waitingTicks--;
                 return TaskModuleResult.waiting(WAIT_FOR_SPACE);
@@ -228,6 +240,20 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
         });
         boolean boxed = Boolean.parseBoolean(parameters.get(MaterialRequirements.BOXED_DELIVERY));
         var allowed = destinations;
+        if (resuming && mode == DeliveryMode.INDEPENDENT) {
+            var workspace = context.workspace();
+            for (var target : destinations) {
+                var position = workspace.warehouse().position(target);
+                var expected = workspace.progress().deliveredTo(position);
+                if (expected.isEmpty()) continue;
+                var actual = workspace.warehouse().contents(target).orElseThrow();
+                if (!expected.equals(actual)) {
+                    workspace.recordAnomaly(null, "交付复查", position + (eligible(target)
+                            ? " 材料减少，按已交付数量继续，不重复补交"
+                            : " 混入其他货物或数量增加，本次跳过该箱"));
+                }
+            }
+        }
         if (mode == DeliveryMode.INDEPENDENT) {
             allowed = destinations.stream().filter(this::eligible).toList();
             if (allowed.isEmpty() && !remaining.isEmpty()) {

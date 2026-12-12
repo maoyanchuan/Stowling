@@ -44,7 +44,7 @@ def test_task_page_places_auto_tasks_above_the_single_template() -> None:
         "auto-detection-point",
         "auto-pickup-radius",
         "auto-cache-location",
-        "auto-collect-priority",
+        "pickup-queue-note",
         "auto-classification-targets",
         "auto-collect-toggle",
         "auto-collect-body",
@@ -91,7 +91,7 @@ def test_auto_phases_are_collapsed_submenus_with_switches() -> None:
     collect_body = between(
         form,
         'id="auto-collect-body"',
-        'id="auto-collect-priority"',
+        'id="pickup-queue-note"',
     )
     sort_body = between(
         form,
@@ -121,7 +121,7 @@ def test_auto_phases_are_collapsed_submenus_with_switches() -> None:
         assert selector in javascript
     assert 'togglePhase("collection")' in javascript
     assert 'togglePhase("classification")' in javascript
-    assert "reveal(body, expanded)" in javascript
+    assert "reveal(body, expanded, {instant: alwaysOpen})" in javascript
     assert "header.disabled = disabled || !enabled" in javascript
     assert 'id="auto-classification-targets"' in sort_body
 
@@ -129,7 +129,7 @@ def test_auto_phases_are_collapsed_submenus_with_switches() -> None:
 def test_pickup_submenu_contains_detection_fields() -> None:
     html = read("tasks.html")
     javascript = read("auto-classify-ui.js")
-    collect = between(html, 'id="auto-collect-body"', 'for="auto-collect-priority"')
+    collect = between(html, 'id="auto-collect-body"', 'id="pickup-queue-note"')
     pickup = between(collect, 'id="auto-pickup-toggle"', '</section>')
     assert "掉落物拾取" in pickup
     assert 'id="auto-collect-enabled"' in pickup
@@ -155,7 +155,7 @@ def test_pickup_settings_group_detection_and_follow_up_controls() -> None:
     assert 'aria-controls="auto-follow-up-body"' in follow_up
     assert 'const alwaysOpen = pickup && phase === "collection"' in javascript
     assert 'phase === "collection" || phase === "pickup"' not in javascript
-    assert html.index('id="auto-collect-priority"') < html.index('id="auto-follow-up-field"')
+    assert html.index('id="pickup-queue-note"') < html.index('id="auto-follow-up-field"')
 
 
 def test_robot_warehouse_has_a_switch_and_location_inside_the_classification_task() -> None:

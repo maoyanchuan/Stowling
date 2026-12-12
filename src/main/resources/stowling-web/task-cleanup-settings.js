@@ -20,7 +20,7 @@
         if (!options.fixedResumeMode && options.allowContinue !== false) {
             const mode = document.createElement("label");
             mode.className = "move-field";
-            mode.append(S.element("span", "", "被紧急任务中断后的恢复方式"), resume);
+            mode.append(S.element("span", "", "让位后的恢复方式"), resume);
             content.append(mode);
         }
         if (options.facilities) {
@@ -33,7 +33,7 @@
         }
         content.append(S.element("p", "auto-config-note", options.allowContinue === false
             ? "先回收本任务放置的潜影盒，再将任务物品整盒或散装存入指定位置；分类重新扫描。"
-            : "先回收本任务放置的潜影盒，再归还任务物品。保留进度会在紧急任务后自动重排，跳过已完成阶段，"
+            : "先回收本任务放置的潜影盒，再归还任务物品。保留进度会在让位后自动重排，跳过已完成阶段，"
                 + "当前阶段重新核对；已确认交付数量可供材料收集模块扣减。"));
         const section = window.StowlingSettings.disclosure("中断与收尾设置",
             options.defaultLabel || "存放位置与恢复方式", content);

@@ -831,6 +831,7 @@ class V2ControlServerTest {
             payload.addProperty("foodLevelThreshold", 16);
             payload.addProperty("intervalSeconds", 3);
             payload.addProperty("priority", "NORMAL");
+            payload.addProperty("special", false);
             payload.addProperty("autoRefill", false);
             payload.addProperty("refillCount", 23);
             var created = fixture.send("/v1/auto-eat-tasks", "POST", payload.toString());
@@ -842,6 +843,7 @@ class V2ControlServerTest {
                     .getAsJsonObject("settings");
             assertEquals("NORMAL", settings.get("priority").getAsString());
             assertEquals(23, settings.get("refillCount").getAsInt());
+            assertFalse(settings.get("special").getAsBoolean());
             assertFalse(settings.get("autoRefill").getAsBoolean());
             assertFalse(settings.has("preferInventory"));
             assertFalse(settings.has("storageExperiments"));

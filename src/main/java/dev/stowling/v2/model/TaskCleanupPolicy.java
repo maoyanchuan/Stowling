@@ -4,7 +4,15 @@ import java.util.List;
 
 public record TaskCleanupPolicy(String destinationRef, TaskResumeMode resumeMode,
         List<String> emptyBoxRefs, String packingPositionRef,
-        EmptyBoxWarehousePolicy emptyBoxWarehouse, TaskStorageExperiments storageExperiments) {
+        EmptyBoxWarehousePolicy emptyBoxWarehouse, TaskStorageExperiments storageExperiments,
+        YieldMode yieldMode) {
+    public enum YieldMode { NEVER, STAGE, IMMEDIATE }
+
+    public TaskCleanupPolicy(String destinationRef, TaskResumeMode resumeMode, List<String> emptyBoxRefs,
+            String packingPositionRef, EmptyBoxWarehousePolicy emptyBoxWarehouse, TaskStorageExperiments storageExperiments) {
+        this(destinationRef, resumeMode, emptyBoxRefs, packingPositionRef, emptyBoxWarehouse, storageExperiments, null);
+    }
+
     public TaskCleanupPolicy(String destinationRef, TaskResumeMode resumeMode, List<String> emptyBoxRefs,
             String packingPositionRef, EmptyBoxWarehousePolicy emptyBoxWarehouse) {
         this(destinationRef, resumeMode, emptyBoxRefs, packingPositionRef, emptyBoxWarehouse, TaskStorageExperiments.OFF);
@@ -45,7 +53,7 @@ public record TaskCleanupPolicy(String destinationRef, TaskResumeMode resumeMode
 
     public TaskCleanupPolicy withDestination(String ref) {
         return new TaskCleanupPolicy(ref, resumeMode, emptyBoxRefs, packingPositionRef,
-                emptyBoxWarehouse, storageExperiments);
+                emptyBoxWarehouse, storageExperiments, yieldMode);
     }
 
     private static String pointReference(String value) {

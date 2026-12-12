@@ -61,8 +61,8 @@ final class RestockCargo {
 
     static final class Routed {
         final List<Map<String,Integer>> stages = List.of(new LinkedHashMap<>(), new LinkedHashMap<>(),
-                new LinkedHashMap<>(), new LinkedHashMap<>());
-        Destinations result() { return new Destinations(stages.get(0),stages.get(1),stages.get(2),stages.get(3)); }
+                new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashMap<>());
+        Destinations result() { return new Destinations(stages.get(0),stages.get(1),stages.get(2),stages.get(3),stages.get(4)); }
     }
 
     static <K> void add(Map<K,Integer> map, K key, int change) {

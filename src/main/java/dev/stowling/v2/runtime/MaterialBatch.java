@@ -50,7 +50,7 @@ public final class MaterialBatch {
         return result;
     }
 
-    Map<BlockPosition, Map<String, Integer>> byPosition(TaskProgress progress) {
+    public Map<BlockPosition, Map<String, Integer>> byPosition(TaskProgress progress) {
         var result = new LinkedHashMap<BlockPosition, Map<String, Integer>>();
         for (var position : destinations) {
             var contents = unpack(progress.deliveredTo(position));

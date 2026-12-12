@@ -8,8 +8,13 @@ public record AutoEatOptions(
         boolean autoRefill,
         UUID coordinateId,
         int refillCount,
-        UUID categoryZoneId
+        UUID categoryZoneId,
+        Boolean special
 ) {
+    public AutoEatOptions(boolean autoRefill, UUID coordinateId, int refillCount, UUID categoryZoneId) {
+        this(autoRefill, coordinateId, refillCount, categoryZoneId, true);
+    }
+
     public AutoEatOptions(boolean autoRefill, UUID coordinateId, int refillCount) {
         this(autoRefill, coordinateId, refillCount, null);
     }
@@ -22,6 +27,7 @@ public record AutoEatOptions(
     }
 
     public AutoEatOptions {
+        if (special == null) special = true;
         if (refillCount < 1 || refillCount > MAX_REFILL_COUNT) {
             throw new IllegalArgumentException("拿取数量必须在 1 到 2304 之间");
         }

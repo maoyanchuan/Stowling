@@ -32,7 +32,8 @@ class TaskCleanupPolicyPersistenceTest {
         var point = new CoordinatePoint(UUID.randomUUID(), "Destination", 1, 64, 1);
         var region = new RegionDefinition(UUID.randomUUID(), "Destination area", 2, 64, 1, 3, 64, 1);
         for (String reference : List.of("coordinate:" + point.id(), "region:" + region.id())) {
-            var policy = new TaskCleanupPolicy(reference, TaskResumeMode.CONTINUE);
+            var policy = new TaskCleanupPolicy(reference, TaskResumeMode.CONTINUE, List.of(), null, null,
+                    null, TaskCleanupPolicy.YieldMode.NEVER);
             var task = new TaskDefinition(UUID.randomUUID(), "Gather", TaskPriority.NORMAL, false,
                     List.of(TaskStep.action(UUID.randomUUID(), "MOVE_TO_COORDINATE",
                             Map.of("targetRef", "coordinate:" + point.id()))),

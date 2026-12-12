@@ -85,14 +85,18 @@ class ClassificationFoodPauseTest {
     }
 
     @Test
-    void higherPriorityAutoEatPreemptsAnActiveCacheRefresh() {
+    void specialMealPausesAndRestoresTheSameCacheRefresh() {
         var navigation = new TestNavigation();
         var ports = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
         var events = new ArrayList<String>();
         var registry = new TaskModuleRuntimeRegistry(navigation, ports.droppedItems(),
                 ports.containerRegions(), ports.containerTransfers(), ports.containerWithdrawals(),
                 ports.categoryZones(), List.of(
-                        factory(ContainerCacheRefresh.MODULE, context -> new TaskModuleExecutor() {
+                        factory(ContainerCacheRefresh.MODULE, context -> new TaskModuleExecutor.Yieldable() {
+                            private boolean paused;
+                            public void requestYield(boolean immediate) { paused = immediate; }
+                            public boolean yielded() { return paused; }
+                            public void resumeTurn() { paused = false; events.add("resume"); }
                             @Override
                             public TaskModuleResult start() {
                                 events.add("refresh");
@@ -126,11 +130,9 @@ class ClassificationFoodPauseTest {
         manager.tick();
         manager.tick();
 
-        assertEquals(List.of("refresh", "meal"), events);
-        assertEquals(TaskRunState.PREEMPTED, manager.runs().stream()
-                .filter(snapshot -> snapshot.runId().equals(run.runId()))
-                .findFirst().orElseThrow().state());
-        assertTrue(manager.pendingTask(refresh.id()).isEmpty());
+        assertEquals(List.of("refresh", "meal", "resume"), events);
+        assertEquals(run.runId(), manager.status().orElseThrow().runId());
+        assertEquals(TaskRunState.RUNNING, manager.status().orElseThrow().state());
     }
 
     @Test

@@ -42,6 +42,16 @@ final class ClassificationRound implements TaskModuleExecutor {
     private TaskModuleExecutor active;
     private Consumer<TaskModuleResult> after;
     private TaskModuleResult terminal;
+    private boolean yieldRequested, paused, worked;
+    void requestYield() { yieldRequested = true; }
+    boolean yielded() { return paused; }
+    void resumeTurn() {
+        paused = yieldRequested = worked = false;
+        claimBatch = true;
+        observedBins.clear();
+        failedTargets.clear();
+    }
+
     private Phase phase = Phase.LOADING;
     private boolean stopping, taking, claimBatch = true;
     private long delivered;
@@ -104,10 +114,12 @@ final class ClassificationRound implements TaskModuleExecutor {
         } else {
             next();
         }
+        if (paused) return TaskModuleResult.waiting("本批分类和收盒已完成，等待继续");
         return terminal == null ? TaskModuleResult.running(status) : terminal;
     }
 
     private void run(TaskModuleExecutor action, boolean acquisition, Consumer<TaskModuleResult> done) {
+        worked = true;
         active = action;
         after = done;
         taking = acquisition;
@@ -150,6 +162,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             return;
         }
         boolean hasCargo = carried.keySet().stream().anyMatch(k -> cargo.identity(k).kind() != EMPTY_BOX);
+        if (yieldRequested && !stopping && hasCargo) phase = Phase.DELIVERING;
         if (phase == Phase.DELIVERING && hasCargo) {
             if (!prepareCarriedBoxes(carried, context.inventory().backpackContents().orElseThrow(), null)) {
                 beginDelivery(carried.keySet());
@@ -159,6 +172,15 @@ final class ClassificationRound implements TaskModuleExecutor {
         if (stopping) {
             if (carried.isEmpty()) finish("分类已停止", Map.of(), !stranded.isEmpty());
             else returnCargo(carried, phase == Phase.LOADING ? "送货前停止" : "停止分类，退回空盒");
+            return;
+        }
+        if (yieldRequested && worked && temporary.isEmpty() && waitingItems.isEmpty()) {
+            if (!carried.isEmpty()) {
+                settleEmpty(carried);
+                return;
+            }
+            phase = Phase.LOADING;
+            paused = true;
             return;
         }
         if (phase == Phase.DELIVERING) {
@@ -1274,6 +1296,7 @@ final class ClassificationRound implements TaskModuleExecutor {
         int freeSlots = pack.freeSlots();
         boolean pending = false;
         for (var source : cargo.sources.entrySet()) {
+            if (yieldRequested && !carried.isEmpty()) break;
             var batch = new LinkedHashMap<String, Integer>();
             int slots = freeSlots;
             for (var entry : source.getValue().entrySet()) {

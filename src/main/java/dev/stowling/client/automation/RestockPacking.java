@@ -48,6 +48,8 @@ public final class RestockPacking {
         int size = Math.multiplyExact(27, stackLimit.applyAsInt(product));
         int wanted = gap.wantedItems();
         if (wanted <= 0) return empty(gap.reason());
+        int ready = Math.min(wanted, stock.available().getOrDefault(product, 0));
+        if (ready > 0) return existingProducts(gap, stock, space, stackLimit, recipe, ready, !stations.isEmpty());
         var whole = recipe.apply(wanted, stock.available());
         int available = (int) Math.min(wanted, whole.produced());
         if (available == 0) return empty("原料不足，无法制作一次");
@@ -81,6 +83,42 @@ public final class RestockPacking {
             if (alternate.extraBoxes() < chosen.extraBoxes()) return alternate;
         }
         return chosen;
+    }
+
+    /** A loose delivery can go now. For a whole-box-only target reserve the existing items
+     * before planning the missing part. Never count the same items as ingredients too. */
+    private static Plan existingProducts(RestockTargets.Gap gap, Ledger stock, Space space,
+            ToIntFunction<String> limit, BiFunction<Integer, Map<String, Integer>, CraftingPlan> recipe, int ready, boolean canCraft) {
+        String key = gap.item();
+        int size = 27 * gap.stackLimit();
+        int capacity = space.workspace() * gap.stackLimit();
+        int loose = (int)Math.min(gap.rooms().getFirst().unpackedSpace(), capacity);
+        if (loose > 0) {
+            int n = Math.min(ready, loose);
+            var load = select(stock, Map.of(key, (long)n));
+            var draws = new ArrayList<Draw>();
+            for (var loan : load.loans()) draws.add(new Draw(loan, key, loan.take().get(key)));
+            var direct = new Cycle(RestockCraftBatches.existing(key, n), draws, load.loose());
+            return new Plan(1, 0, trips(load, 0, space), List.of(direct), true, "");
+        }
+        ready = Math.min(ready, size);
+        var batches = new ArrayList<RestockCraftBatches.Batch>();
+        int missing = size - ready;
+        if (canCraft && missing > 0 && gap.wantedItems() >= size) {
+            var ingredients = new LinkedHashMap<>(stock.available());
+            ingredients.remove(key);
+            var plan = recipe.apply(missing, ingredients);
+            if (plan.complete()) batches.addAll(RestockCraftBatches.split(plan, missing,
+                    space.workspace(), limit, recipe));
+        }
+        if (batches.isEmpty() && RestockTargets.deliver(gap, ready, Map.of(), Map.of())
+                .remainder().getOrDefault(key, 0L) > 0) return empty("现货和可制作数量不足一整盒");
+        // Take only the quantity each packing cycle can physically carry.
+        var direct = new ArrayList<RestockCraftBatches.Batch>();
+        for (int left = ready; left > 0; left -= capacity)
+            direct.add(RestockCraftBatches.existing(key, Math.min(left, capacity)));
+        direct.addAll(batches);
+        return arrange(stock, direct, 1, size, space, limit, true);
     }
 
     private static Plan arrange(Ledger stock, List<RestockCraftBatches.Batch> batches, int boxes, int size,

@@ -20,6 +20,7 @@
     });
     const ROUTE_LABELS = Object.freeze([
         ["target", "目标箱"],
+        ["sources", "累计退回原料区"],
         ["robotWarehouse", "机器人仓库"],
         ["overflow", "溢出点"],
         ["inventory", "留包"]
@@ -1095,6 +1096,7 @@
     /** @param {object|null} task @returns {void} */
     function fillForm(task) {
         const draft = task ? settings(task.steps?.[0]?.parameters) : defaultDraft();
+        id("craft-restock-yield").value = task?.cleanupPolicy?.yieldMode || "STAGE";
         const schedule = task && schedules[task.id];
         current.zone = schedule?.zoneId || browserZone;
         selection = [...draft.targetRefs];
@@ -1297,6 +1299,8 @@
                 throw new Error("请输入有效的正整数时间间隔");
             }
             const payload = {
+                cleanupPolicy: {...current.task?.cleanupPolicy,
+                    yieldMode: id("craft-restock-yield").value},
                 schedule: schedulePayload(scheduleDraft),
                 steps: [{
                     ...(taskId ? {id: current.task.steps[0].id} : {}),

@@ -16,7 +16,10 @@ public final class TaskTracePorts {
     public static <T> T wrap(Class<T> type, T delegate) {
         if (Proxy.isProxyClass(delegate.getClass())
                 && Proxy.getInvocationHandler(delegate) instanceof Handler) return delegate;
-        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
+        // The scheduler must see the real task's pause capability even while tracing is active.
+        Class<?> contract = type == TaskModuleExecutor.class && delegate instanceof TaskModuleExecutor.Yieldable
+                ? TaskModuleExecutor.Yieldable.class : type;
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {contract},
                 new Handler(type, delegate)));
     }
 

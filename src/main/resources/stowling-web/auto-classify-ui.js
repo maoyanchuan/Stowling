@@ -65,7 +65,7 @@
         classifyHeader: document.querySelector("#auto-sort-toggle"),
         classifyBody: document.querySelector("#auto-sort-body"),
         classifyEnabled: document.querySelector("#auto-classify-enabled"),
-        priority: document.querySelector("#auto-collect-priority"),
+        yieldMode: document.querySelector("#classification-yield"),
         message: document.querySelector("#auto-task-message"),
         resourceMessage: document.querySelector("#auto-resources-message"),
         newTask: document.querySelector("#new-auto-task"),
@@ -282,7 +282,7 @@
         elements.detectionInterval.value = draft.detectionIntervalSeconds;
         elements.followUpDelay.value = draft.followUpDelaySeconds ?? "30";
         elements.followUpEnabled.checked = draft.followUpEnabled === true;
-        elements.priority.value = "NORMAL";
+        elements.yieldMode.value = draft.facilities?.yieldMode || "STAGE";
         if (elements.sourceBoxPreprocessing) {
             elements.sourceBoxPreprocessing.checked = draft.sourceBoxPreprocessingEnabled === true;
         }
@@ -358,7 +358,7 @@
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
             },
-            facilities: {...cleanup.read(), ...(kind === "CLASSIFICATION" && boxSettings
+            facilities: {...cleanup.read(), yieldMode: kind === "CLASSIFICATION" ? elements.yieldMode.value : "NEVER", ...(kind === "CLASSIFICATION" && boxSettings
                 ? {emptyBoxWarehouse: boxSettings.read()} : {})},
             cleanupDestinationRef: cleanup.read().destinationRef || ""
         };
@@ -398,9 +398,7 @@
             } else if (zoneNames.length > 0) {
                 description = source + " → " + zoneNames.join("、");
             }
-            const priority = "普通";
-            const priorityText = item.kind === "CLASSIFICATION" ? "后台"
-                : item.kind === "PICKUP" ? priority : priority + " / 后台";
+            const priorityText = classification && item.cleanupPolicy?.yieldMode !== "NEVER" ? "阶段让位" : "不可中断";
             let row = rows.get(item.id);
             if (!row || row.standard !== standard || row.classification !== classification) {
                 if (row && formHost === row.body) {
@@ -654,6 +652,7 @@
 
         const boxHost = document.querySelector("#auto-empty-box-settings");
         if (boxHost) boxHost.hidden = !classification;
+        elements.yieldMode.closest("label").hidden = !classification;
         cleanup.setSupplyVisible?.(!classification);
         boxSettings?.refresh();
         const remainderHost = document.querySelector("#auto-remainder-settings");

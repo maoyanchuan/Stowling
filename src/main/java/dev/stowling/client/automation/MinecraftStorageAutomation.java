@@ -1531,7 +1531,17 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
     }
 
-    final class MaterialCollection implements TaskModuleExecutor {
+    final class MaterialCollection implements TaskModuleExecutor.Yieldable {
+        private boolean yieldRequested, paused, cancelledTake;
+        private int resumeDelay;
+        private WarehouseModule.Transfer withdrawal;
+
+        public void requestYield(boolean immediate) { yieldRequested = true; }
+        public boolean yielded() { return paused; }
+        public int delayTicks() { return resumeDelay; }
+        public boolean restartOnResume() { return true; }
+        public void resumeTurn() { /* A fresh preparation reads the same delivery ledger. */ }
+
         private final TaskExecutionContext context;
         private final MaterialCollectionPreparation preparation;
         private final String dimension;
@@ -1608,7 +1618,19 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 } else if (!remainingSources.isEmpty()) {
                     resolveNextSource();
                 } else if (action != null) {
+                    // Stop only between visits, after the warehouse has returned any borrowed box.
+                    if (yieldRequested && withdrawal != null && !cancelledTake && withdrawal.safeToStop()
+                            && (!loose.isEmpty() || !withdrawal.quantities().confirmed().isEmpty())) {
+                        cancelledTake = true;
+                        withdrawal.requestStop();
+                    }
                     var result = started ? action.tick() : action.start();
+                    if (action == preparation && preparation.waitingForSpace()
+                            && !context.workspace().hasManagedItems()) {
+                        paused = true;
+                        resumeDelay = 600;
+                        return TaskModuleResult.waiting(MaterialCollectionPreparation.WAIT_FOR_SPACE);
+                    }
                     started = true;
                     if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) {
                         return result;
@@ -1616,6 +1638,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     action = null;
                     settled.accept(result);
                 }
+                if (paused) return TaskModuleResult.waiting("已交付本批材料，等待继续");
                 return terminal == null ? TaskModuleResult.running("正在收集材料") : terminal;
             } catch (RuntimeException e) {
                 return finish(TaskModuleResult.failed(e.getMessage() == null ? "材料收集失败" : e.getMessage()));
@@ -1672,6 +1695,10 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private void nextBatch() {
             if (demand.remaining().isEmpty()) {
                 finish(TaskModuleResult.succeeded("材料已备齐"));
+                return;
+            }
+            if (yieldRequested && !acquired.isEmpty() && loose.isEmpty() && box.isEmpty() && packingStash == null) {
+                paused = true;
                 return;
             }
             pending.clear();
@@ -1755,6 +1782,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 pending.removeIf(id -> keys.stream().noneMatch(key -> WarehouseModule.ItemUse.MATERIAL.matches(id, key)
                         && pack.cargoRemainingCapacity(key, stackLimit(id)) > 0));
             }
+            if (yieldRequested && !loose.isEmpty()) pending.clear();
             if (pending.isEmpty() || plan.singleMaterialBoxes() && !loose.isEmpty()) {
                 if (loose.isEmpty()) finish(TaskModuleResult.failed(shortage));
                 else if (plan.boxedDelivery() && box.isEmpty()) emptyBox(this::packLoose);
@@ -1775,14 +1803,16 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             var item = new WarehouseModule.Item(id, wanted, stackLimit(id));
             var before = context.workspace().managedItems();
             var take = warehouse.withdraw(sources, List.of(item));
+            withdrawal = take;
             run(take, result -> {
+                withdrawal = null;
                 int count = take.quantities().confirmed().getOrDefault(id, 0);
                 if (count > 0) acquired.merge(id, count, Math::addExact);
                 if (!result.unconfirmed().isEmpty() || stopReason != null) {
                     finish(result);
                     return;
                 }
-                if (result.state() != TaskModuleState.SUCCEEDED) {
+                if (!cancelledTake && result.state() != TaskModuleState.SUCCEEDED) {
                     // Transfer reports ordinary range/capacity exhaustion per item. A failed
                     // borrow or return must leave this loop even if some material was taken.
                     boolean rangeEnded = result.message().endsWith(id + " 候选容器已用尽");

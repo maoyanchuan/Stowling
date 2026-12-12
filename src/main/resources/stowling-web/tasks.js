@@ -58,7 +58,6 @@
         movePlaceholder: document.querySelector("#move-task-placeholder"),
         moveCoordinate: document.querySelector("#move-saved-coordinate"),
         moveNote: document.querySelector("#move-target-note"),
-        movePriority: document.querySelector("#move-priority"),
         moveMessage: document.querySelector("#move-task-message"),
         moveResourcesMessage: document.querySelector("#move-resources-message"),
         newMove: document.querySelector("#new-move-task"),
@@ -405,7 +404,6 @@
      */
     function syncMoveForm() {
         const draft = state.moveDraft;
-        elements.movePriority.value = draft.priority;
         renderMoveCoordinates();
         updateMoveTarget();
         updateMoveControls();
@@ -417,7 +415,7 @@
     function readMoveForm() {
         state.moveDraft = {
             ...state.moveDraft,
-            priority: elements.movePriority.value,
+            priority: "NORMAL",
             coordinateId: elements.moveCoordinate.value
         };
     }
@@ -947,9 +945,6 @@
             Stowling.element("span", "task-state-tag", runStateLabel(run.state))
         );
         const meta = Stowling.element("p", "task-run-meta");
-        meta.append(Stowling.element(
-            "span", "", `本次优先级：${Model.priorityLabel(run.priority)}`
-        ));
         if (Number(run.totalSteps) > 1) {
             meta.append(Stowling.element(
                 "span", "", `已完成 ${run.completedSteps} / ${run.totalSteps} 步`

@@ -71,7 +71,7 @@ def test_task_page_omits_retired_controls() -> None:
         "auto-cache-hand-reselect-help",
     ):
         assert removed not in page.attrs
-    assert page.order.index("move-priority") < page.order.index("delete-move-task")
+    assert page.order.index("move-queue-note") < page.order.index("delete-move-task")
     assert page.order.index("material-storage-settings") < page.order.index("delete-material-task")
     assert page.order.index("auto-eat-refill-count") < page.order.index("delete-auto-eat")
     assert "auto-experimental-tag" not in tasks_html

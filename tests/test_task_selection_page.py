@@ -66,7 +66,7 @@ def test_task_workbench_has_saved_task_disclosure_and_new_task_entry() -> None:
     assert 'id="move-task-fields"' in display
     for field_id in (
         "move-saved-coordinate",
-        "move-priority",
+        "move-queue-note",
     ):
         assert f'id="{field_id}"' in display
     assert "data-move-source=" not in display
@@ -324,13 +324,13 @@ def test_move_save_and_queue_routes_use_explicit_task_ids() -> None:
     assert '"/v1/task-triggers"' not in javascript
 
 
-def test_move_form_preserves_coordinate_and_priority_without_cleanup_fields() -> None:
+def test_move_form_preserves_coordinate_without_priority_or_cleanup_fields() -> None:
     javascript = read("tasks.js")
     read_form = between(javascript, "function readMoveForm()", "function updateMoveTarget()")
 
     assert 'elements.moveForm.addEventListener("input", () => {' in javascript
     assert "coordinateId: elements.moveCoordinate.value" in read_form
-    assert "priority: elements.movePriority.value" in read_form
+    assert "elements.movePriority" not in read_form
     assert "cleanupPolicy" not in read_form
     assert "...state.moveDraft" in read_form
     assert "moveSources" not in javascript
@@ -607,6 +607,7 @@ def test_move_run_switch_preserves_open_configuration_and_reports_failures(move_
 def test_move_stop_cancels_its_active_runs_and_keeps_dirty_settings(move_page: Any) -> None:
     page = move_page
     page.evaluate("""() => {
+        window.StowlingScanDiagnostics = {history: async () => ({scans: []})};
         backend.runs = [
             {runId:'active', taskId:'move/1', state:'RUNNING', priority:'NORMAL'},
             {runId:'queued', taskId:'move/1', state:'QUEUED', priority:'NORMAL'},
@@ -617,8 +618,8 @@ def test_move_stop_cancels_its_active_runs_and_keeps_dirty_settings(move_page: A
     card = page.locator(".coordinate-task-module")
     page.wait_for_function("document.querySelector('.coordinate-task-module input').checked")
     card.get_by_role("button", name="展开任务设置").click()
-    page.locator("#move-priority").evaluate("""select => {
-        select.value = 'URGENT';
+    page.locator("#move-saved-coordinate").evaluate("""select => {
+        select.value = 'mine';
         select.dispatchEvent(new Event('input', {bubbles:true}));
     }""")
     card.get_by_role("switch").uncheck()
@@ -627,7 +628,7 @@ def test_move_stop_cancels_its_active_runs_and_keeps_dirty_settings(move_page: A
                          ".map(r => r.path)") == [
         "/v1/task-runs/active/cancel", "/v1/task-runs/queued/cancel",
     ]
-    assert page.locator("#move-priority").input_value() == "URGENT"
+    assert page.locator("#move-saved-coordinate").input_value() == "mine"
     assert page.locator("#move-task-form").is_visible()
 
 

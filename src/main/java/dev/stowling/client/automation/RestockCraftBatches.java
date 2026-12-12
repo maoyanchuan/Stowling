@@ -12,6 +12,12 @@ public final class RestockCraftBatches {
     public record Batch(CraftingPlan craft, Map<String, Integer> withdraw, Map<String, Integer> carry,
             Map<String, Integer> release, int pack, int peakSlots) {}
 
+    /** Transfer-only batch, with no workstation actions. */
+    static Batch existing(String key, int count) {
+        return new Batch(new CraftingPlan(0, key, count, 0, List.of(), Map.of(), Map.of(), Map.of(), List.of()),
+                Map.of(key, count), Map.of(), Map.of(), count, 0);
+    }
+
     /** carry is retained in the workspace; release is unloaded before the next cycle. */
     static List<Batch> split(CraftingPlan whole, int goal, int workspace,
             ToIntFunction<String> limit, BiFunction<Integer, Map<String, Integer>, CraftingPlan> plan) {

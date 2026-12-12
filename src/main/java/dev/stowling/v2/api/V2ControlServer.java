@@ -1106,14 +1106,16 @@ public final class V2ControlServer implements AutoCloseable {
         if (!json.has("cleanupPolicy") || json.get("cleanupPolicy").isJsonNull()) return null;
         JsonObject policy = jsonObject(json.get("cleanupPolicy"), "cleanupPolicy");
         requireFieldsAny(policy, Set.of("destinationRef", "resumeMode", "emptyBoxRefs",
-                "packingPositionRef", "emptyBoxWarehouse", "storageExperiments"), Set.of());
+                "packingPositionRef", "emptyBoxWarehouse", "storageExperiments", "yieldMode"), Set.of());
+        String yieldMode = optionalString(policy, "yieldMode");
         String mode = optionalString(policy, "resumeMode");
         try {
             return new dev.stowling.v2.model.TaskCleanupPolicy(
                     optionalString(policy, "destinationRef"), mode == null || mode.isBlank() ? null
                             : dev.stowling.v2.model.TaskResumeMode.valueOf(mode),
                     policy.has("emptyBoxRefs") ? stringArray(policy, "emptyBoxRefs") : List.of(),
-                    optionalString(policy, "packingPositionRef"), emptyBoxWarehousePolicy(policy), storageExperiments(policy));
+                    optionalString(policy, "packingPositionRef"), emptyBoxWarehousePolicy(policy), storageExperiments(policy),
+                    yieldMode == null ? null : dev.stowling.v2.model.TaskCleanupPolicy.YieldMode.valueOf(yieldMode));
         } catch (IllegalArgumentException exception) {
             throw invalid("cleanupPolicy: " + exception.getMessage());
         }
@@ -1174,7 +1176,7 @@ public final class V2ControlServer implements AutoCloseable {
                 "intervalSeconds");
         requireFieldsAny(json, Set.of("revision", "name", "foodItemId", "coordinateId",
                 "foodLevelThreshold", "intervalSeconds", "priority", "autoRefill",
-                "refillCount", "categoryZoneId"), required);
+                "refillCount", "categoryZoneId", "special"), required);
         UUID coordinate = optionalUuid(json, "coordinateId");
         UUID zone = optionalUuid(json, "categoryZoneId");
         Boolean autoRefill = optionalBooleanValue(json, "autoRefill");
@@ -1185,7 +1187,7 @@ public final class V2ControlServer implements AutoCloseable {
                 optionalPriority(json, "priority"), autoRefill == null ? coordinate != null || zone != null
                         : autoRefill,
                 refillCount == null
-                        ? dev.stowling.v2.model.AutoEatOptions.DEFAULT_REFILL_COUNT : refillCount, zone);
+                        ? dev.stowling.v2.model.AutoEatOptions.DEFAULT_REFILL_COUNT : refillCount, zone, optionalBooleanValue(json, "special"));
     }
 
     private static AutoClassifyTaskRequest autoClassifyRequest(

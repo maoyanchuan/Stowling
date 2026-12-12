@@ -426,6 +426,40 @@ class IndependentClassificationAcceptanceTest {
         assertTrue(world.placements.isEmpty());
     }
 
+    @Test void yieldPutsEmptyShellsAwayBeforeResuming() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, box(), box(), box());
+        game.chest(EMPTY);
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
+        lockAllBut(0, 2);
+        var task = (TaskModuleExecutor.Yieldable) world.classification(false);
+        until(task, () -> !offers(LEFT, true).isEmpty());
+        task.requestYield(false);
+        until(task, task::yielded);
+        assertEquals(0, game.backpack.countItem(Items.SHULKER_BOX));
+        assertEquals(Map.of(MinecraftItemIdentity.key(box()), 2), stock(EMPTY));
+        task.resumeTurn();
+        finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(MinecraftItemIdentity.key(box()), 3), stock(EMPTY));
+    }
+
+    @Test void yieldFinishesCurrentLoadBeforeFetchingMore() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(BIN);
+        game.chest(LEFT, glass(64), glass(5));
+        lockAllBut(1, 1);
+        var task = (TaskModuleExecutor.Yieldable) world.classification(false);
+        until(task, () -> !offers(LEFT, true).isEmpty());
+        task.requestYield(false);
+        until(task, task::yielded);
+        assertEquals(Map.of(GLASS, 64), stock(BIN));
+        assertEquals(Map.of(GLASS, 5), stock(LEFT));
+        task.resumeTurn();
+        finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(GLASS, 69), stock(BIN));
+    }
+
     private void stoneBin() {
         world.bind(NEXT, Blocks.STONE.defaultBlockState(), StoragePolicy.DEFAULT);
         game.chest(NEXT);

@@ -87,7 +87,7 @@ def eat_page() -> Iterator[Any]:
                             foodItemId: body.foodItemId, coordinateId: body.coordinateId,
                             categoryZoneId: body.categoryZoneId,
                             foodLevelThreshold: body.foodLevelThreshold,
-                            intervalSeconds: body.intervalSeconds, priority: body.priority,
+                            intervalSeconds: body.intervalSeconds, special: body.special,
                             autoRefill: body.autoRefill, refillCount: body.refillCount
                         });
                         taskId = backend.tasks[0].id;
@@ -260,19 +260,19 @@ def test_refill_submenu_preserves_saved_options_when_disabled(eat_page: Any) -> 
     assert page.locator("#cancel-auto-eat").count() == 0
 
 
-def test_priority_uses_keyboard_menu_and_updates_the_saved_task(eat_page: Any) -> None:
+def test_special_meal_uses_keyboard_menu_and_updates_the_saved_task(eat_page: Any) -> None:
     page = eat_page
     open_settings(page)
-    trigger = page.locator("#auto-eat-priority + .task-select-trigger")
+    trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.press("ArrowDown")
     menu = page.locator(".task-select-menu:not([hidden])")
-    assert menu.get_by_role("option").count() == 3
+    assert menu.get_by_role("option").count() == 2
     assert menu.get_by_role("option").last.get_attribute("aria-selected") == "true"
-    assert menu.locator("small").count() == 3
+    assert menu.locator("small").count() == 2
     menu.get_by_role("option").last.press("Home")
     menu.get_by_role("option").first.press("Enter")
     assert trigger.evaluate("node => node === document.activeElement")
-    page.wait_for_function("backend.tasks[0].settings.priority === 'BACKGROUND'")
+    page.wait_for_function("backend.tasks[0].settings.special === false")
     assert not page.locator("#auto-eat-list .pickup-task-header").get_by_role("switch").is_checked()
 
 
@@ -286,7 +286,7 @@ def test_rapid_disclosure_changes_keep_final_state_and_keyboard_focus(eat_page: 
     settle(page)
     body = page.locator("#auto-eat-list .pickup-task-body")
     assert body.is_visible() and not body.evaluate("node => node.inert")
-    trigger = page.locator("#auto-eat-priority + .task-select-trigger")
+    trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.press("ArrowDown")
     page.locator(".task-select-menu:not([hidden]) [role=option]").first.press("Escape")
     assert trigger.evaluate("node => node === document.activeElement")
@@ -315,7 +315,7 @@ def test_dropdown_opens_upwards_when_space_below_is_limited(eat_page: Any) -> No
     page.set_viewport_size({"width": 700, "height": 360})
     page.emulate_media(reduced_motion="reduce")
     open_settings(page)
-    trigger = page.locator("#auto-eat-priority + .task-select-trigger")
+    trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.evaluate("node => node.scrollIntoView({block: 'end'})")
     trigger.click()
     menu = page.locator(".task-select-menu:not([hidden])")
@@ -374,7 +374,7 @@ def test_template_layout_and_dropdown_fit_both_themes(
                        for control in controls.all()]
         assert max(right_edges) - min(right_edges) < 1
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    trigger = page.locator("#auto-eat-priority + .task-select-trigger")
+    trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.click()
     menu = page.locator(".task-select-menu:not([hidden])")
     bounds = menu.bounding_box()

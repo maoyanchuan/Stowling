@@ -8,7 +8,7 @@ import pytest
 WEB = Path(__file__).resolve().parents[1] / "src" / "main" / "resources" / "stowling-web"
 
 
-def test_craft_restock_controls_and_fixed_pickup_priority_exist_in_tasks_html() -> None:
+def test_restock_yield_and_noninterruptible_pickup_controls() -> None:
     html = (WEB / "tasks.html").read_text(encoding="utf-8")
     assert 'src="/craft-restock-ui.js"' in html
     assert 'id="new-craft-restock-task"' in html
@@ -31,10 +31,11 @@ def test_craft_restock_controls_and_fixed_pickup_priority_exist_in_tasks_html() 
     assert 'id="craft-restock-overflow"' in html
     assert 'id="craft-restock-schedule-mode"' in html
     # 拾取优先级收紧为固定普通档，不再暴露紧急抢占选项
-    assert 'id="auto-collect-priority" disabled' in html
-    priority_section = html.split('id="auto-collect-priority"', 1)[1].split("</select>", 1)[0]
-    assert 'value="NORMAL"' in priority_section
-    assert 'value="URGENT"' not in priority_section
+    assert 'id="pickup-queue-note"' in html
+    assert 'id="auto-collect-priority"' not in html
+    assert 'id="craft-restock-yield"' in html
+    assert 'id="refresh-yield"' in html
+
 
 
 def test_craft_restock_model_round_trip_validation_and_result_card() -> None:

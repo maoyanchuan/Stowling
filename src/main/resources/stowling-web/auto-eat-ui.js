@@ -424,7 +424,7 @@
         void loadFoods();
         $("auto-eat-threshold").value = settings?.foodLevelThreshold ?? 18;
         $("auto-eat-interval").value = settings?.intervalSeconds ?? 60;
-        $("auto-eat-priority").value = settings?.priority ?? "URGENT";
+        $("auto-eat-special").value = String(settings?.special !== false);
         source.checked = settings?.autoRefill ?? Boolean(settings?.coordinateId || settings?.categoryZoneId);
         sourceKind.value = settings?.categoryZoneId ? "zone" : "coordinate";
         zone.replaceChildren(new Option("请选择分类区", ""));
@@ -557,7 +557,7 @@
                 categoryZoneId: sourceKind.value === "zone" ? zone.value || null : null,
                 foodLevelThreshold: $("auto-eat-threshold").valueAsNumber,
                 intervalSeconds: $("auto-eat-interval").valueAsNumber,
-                priority: $("auto-eat-priority").value,
+                special: $("auto-eat-special").value === "true",
                 autoRefill: source.checked,
                 refillCount: refillCount.valueAsNumber
             });

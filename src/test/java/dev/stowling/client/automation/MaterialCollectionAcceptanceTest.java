@@ -161,12 +161,51 @@ class MaterialCollectionAcceptanceTest {
         var id = service.runTask(taskId).runId();
         for (int i = 0; i < 30; i++) manager.tick();
         assertTrue(offers(SOURCE, true).isEmpty());
+        assertEquals(TaskRunState.QUEUED, manager.pendingTask(taskId).orElseThrow().state());
         assertEquals(Map.of(GLASS, 18), stock(DELIVERY));
         world.chest(DELIVERY);
         for (int i = 0; i < 590; i++) manager.tick();
         finish(id, TaskRunState.SUCCEEDED);
         assertEquals(Map.of(GLASS, 10), stock(DELIVERY));
         assertEquals(Map.of(), stock(SOURCE));
+    }
+
+    private UUID yieldAfterFirstDelivery() {
+        world.chest(SOURCE, glass(12), new ItemStack(Items.STONE, 9));
+        save("{\"minecraft:glass\":12,\"minecraft:stone\":9}", REGION, Map.of("deliveryMode", "INDEPENDENT"));
+        var id = service.runTask(taskId).runId();
+        var move = new TaskDefinition(UUID.randomUUID(), "等待任务", List.of(
+                TaskStep.action(UUID.randomUUID(), "MOVE_TO_COORDINATE", Map.of("targetRef", "coordinate:" + TARGET.id()))));
+        var other = manager.start(move, List.of(TARGET));
+        for (int i = 0; i < 100 && manager.status().orElseThrow().runId().equals(id); i++) manager.tick();
+        assertEquals(other.runId(), manager.status().orElseThrow().runId());
+        assertEquals(id, manager.queued().getFirst().runId());
+        assertEquals(1, stock(DELIVERY).size());
+        assertTrue(counts(world.backpack).isEmpty());
+        return id;
+    }
+
+    @Test void stagedHandoffWaitsWhenAnUnrelatedItemAppearsInTheOnlyChest() {
+        var id = yieldAfterFirstDelivery();
+        world.chest(DELIVERY, new ItemStack(Items.DIRT, 1));
+        for (int i = 0; i < 40; i++) manager.tick();
+        assertEquals(TaskRunState.QUEUED, manager.pendingTask(taskId).orElseThrow().state());
+        assertEquals(Map.of("minecraft:dirt", 1), stock(DELIVERY));
+        assertEquals(1, offers(SOURCE, true).size());
+        world.chest(DELIVERY);
+        for (int i = 0; i < 580; i++) manager.tick();
+        finish(id, TaskRunState.SUCCEEDED);
+        assertEquals(1, stock(DELIVERY).size());
+        assertEquals(2, offers(SOURCE, true).size());
+    }
+
+    @Test void stagedHandoffDeliversBeforeYieldAndDoesNotReplaceWhatPlayerTook() {
+        var id = yieldAfterFirstDelivery();
+        world.chest(DELIVERY);
+        finish(id, TaskRunState.SUCCEEDED);
+        assertEquals(1, stock(DELIVERY).size());
+        assertTrue(stock(SOURCE).isEmpty());
+        assertEquals(2, offers(SOURCE, true).size());
     }
 
     @Test void appendDeliversFullAmountDespiteExistingStock() {

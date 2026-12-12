@@ -60,6 +60,7 @@
 
     function cleanupSettings() {
         const settings = facilities.read();
+        settings.yieldMode = byId("material-yield").value;
         const region = supplySelection.find(ref => ref.startsWith("region:"));
         settings.emptyBoxRefs = region ? [] : supplySelection;
         if (region) settings.emptyBoxWarehouse = {
@@ -668,6 +669,7 @@
         renderSources(params?.sourceZoneRefs ? JSON.parse(params.sourceZoneRefs)
             : params?.sourceZoneRef ? [params.sourceZoneRef] : []);
         const policy = task?.cleanupPolicy || {};
+        byId("material-yield").value = policy.yieldMode || "STAGE";
         renderSupply(policy.emptyBoxWarehouse?.warehouseRef
             ? [policy.emptyBoxWarehouse.warehouseRef] : policy.emptyBoxRefs || []);
         facilities.set({...policy, destinationRef: policy.destinationRef === params?.targetRef

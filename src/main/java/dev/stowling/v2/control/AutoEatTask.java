@@ -22,7 +22,14 @@ import java.util.UUID;
 public record AutoEatTask(UUID id, Settings settings) {
     public record Settings(String name, String foodItemId, UUID coordinateId,
             int foodLevelThreshold, int intervalSeconds, boolean enabled,
-            TaskPriority priority, boolean autoRefill, int refillCount, UUID categoryZoneId) {
+            TaskPriority priority, boolean autoRefill, int refillCount, UUID categoryZoneId, Boolean special) {
+        public Settings(String name, String foodItemId, UUID coordinateId,
+                int foodLevelThreshold, int intervalSeconds, boolean enabled,
+                TaskPriority priority, boolean autoRefill, int refillCount, UUID categoryZoneId) {
+            this(name, foodItemId, coordinateId, foodLevelThreshold, intervalSeconds, enabled,
+                    priority, autoRefill, refillCount, categoryZoneId, true);
+        }
+
         public Settings(String name, String foodItemId, UUID coordinateId,
                 int foodLevelThreshold, int intervalSeconds, boolean enabled,
                 TaskPriority priority, boolean autoRefill, int refillCount) {
@@ -38,6 +45,7 @@ public record AutoEatTask(UUID id, Settings settings) {
         }
 
         public Settings {
+            if (special == null) special = true;
             foodItemId = Objects.requireNonNull(foodItemId, "foodItemId").trim();
             priority = priority == null ? TaskPriority.URGENT : priority;
             new AutoEatOptions(autoRefill, coordinateId, refillCount, categoryZoneId);
@@ -59,7 +67,7 @@ public record AutoEatTask(UUID id, Settings settings) {
                             refillCount),
                     null, null, false, false, null,
                     null,
-                    new AutoEatOptions(autoRefill, coordinateId, refillCount, categoryZoneId));
+                    new AutoEatOptions(autoRefill, coordinateId, refillCount, categoryZoneId, special));
         }
 
         TaskTriggerDefinition trigger(TaskDefinition task, boolean listening) {
@@ -99,7 +107,8 @@ public record AutoEatTask(UUID id, Settings settings) {
                     hunger.parameters().get(ConfigValidator.FOOD_ITEM_ID), coordinate,
                     trigger.foodLevelThreshold(), trigger.intervalTicks() / 20, trigger.enabled(),
                     task.priority(), options == null ? ref != null : options.autoRefill(),
-                    options == null ? AutoEatOptions.DEFAULT_REFILL_COUNT : options.refillCount(), zone));
+                    options == null ? AutoEatOptions.DEFAULT_REFILL_COUNT : options.refillCount(), zone,
+                    options == null || options.special()));
         }
         if (hunger.kind() != TaskStepKind.IF || hunger.steps().isEmpty()) {
             return null;

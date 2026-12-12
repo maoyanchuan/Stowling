@@ -19,7 +19,9 @@ class CraftRestockFoodPauseTest {
     private StopOutcome navigationStop = StopOutcome.PENDING;
     private int mealsStarted;
     private final TaskDefinition restock = new TaskDefinition(UUID.randomUUID(), "补货",
-            List.of(TaskStep.action(UUID.randomUUID(), TaskDefinition.AUTO_CRAFT_RESTOCK, Map.of())));
+            List.of(TaskStep.action(UUID.randomUUID(), TaskDefinition.AUTO_CRAFT_RESTOCK, Map.of(
+                    "targetRef", "category-zone:" + UUID.randomUUID(), "workAreaRef", "region:" + UUID.randomUUID(),
+                    "sources", "[{\"kind\":\"ROBOT_WAREHOUSE\"}]" ))));
     private final TaskDefinition meal = meal(), secondMeal = meal();
     private final AppConfig config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
             List.of(restock, meal, secondMeal), List.of(), List.of());
@@ -82,7 +84,7 @@ class CraftRestockFoodPauseTest {
         var run = manager.start(restock, config, null);
         manager.tick();
         manager.tick();
-        assertEquals(1, world.inspections.size());
+        assertEquals(1, world.inspections.size(), manager.runs().toString());
         manager.start(meal, config, null);
         manager.tick();
         manager.tick();
@@ -97,6 +99,18 @@ class CraftRestockFoodPauseTest {
         manager.tick();
         assertEquals(1, mealsStarted);
         assertEquals(meal.id(), manager.status().orElseThrow().taskId());
+    }
+
+    @Test void uncertainDeliveryBlocksHandoffToMeal() {
+        world.uncertainDelivery = true;
+        navigationStop = StopOutcome.CLEAN;
+        var run = manager.start(restock, config, null);
+        for (int i = 0; i < 500 && world.currentCraft == null; i++) manager.tick();
+        assertNotNull(world.currentCraft);
+        manager.start(meal, config, null);
+        for (int i = 0; i < 500 && state(run.runId()) != TaskRunState.INTERRUPTION_FAILED; i++) manager.tick();
+        assertEquals(TaskRunState.INTERRUPTION_FAILED, state(run.runId()));
+        assertEquals(0, mealsStarted);
     }
 
     @Test void resumesTheOriginalRoundOnlyAfterAllMealsAndAReadableBackpack() {

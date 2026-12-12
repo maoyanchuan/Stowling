@@ -428,6 +428,7 @@
 
     /** @param {object|null} task @returns {void} */
     function fillForm(task) {
+        id("refresh-yield").value = task?.cleanupPolicy?.yieldMode || "IMMEDIATE";
         const draft = settings(task?.steps?.[0]?.parameters);
         const schedule = task && schedules[task.id];
         current.zone = schedule?.zoneId || browserZone;
@@ -584,6 +585,7 @@
                 throw new Error("请输入有效的正整数时间间隔");
             }
             const payload = {
+                cleanupPolicy: {...current.task?.cleanupPolicy, yieldMode: id("refresh-yield").value},
                 schedule: schedulePayload({
                     mode: mode.value,
                     time: time.value,

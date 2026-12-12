@@ -243,7 +243,7 @@
                                                             <label for="craft-restock-targets">补货目标</label>
                                                             <span id="craft-restock-targets-note"
                                                                   class="settings-description">
-                                                                可选分类区或文件夹，按选择顺序排查并补货。
+                                                                可选分类区或文件夹。优先配送原料区已有成品，剩余缺口再合成。
                                                             </span>
                                                         </span>
                                                         <select id="craft-restock-targets" required multiple
@@ -417,6 +417,14 @@
                                             </div>
                                         </details>
 
+                                        <label class="move-field" for="craft-restock-yield">
+                                            <span>中断方式</span>
+                                            <select id="craft-restock-yield">
+                                                <option value="STAGE">阶段完成中断</option>
+                                                <option value="NEVER">不可中断</option>
+                                            </select>
+                                            <small>做完并送出当前批次，收好临时盒。剩余成品优先放回原料区，下次先送现货。</small>
+                                        </label>
                                         <details id="craft-restock-schedule-settings"
                                                  class="settings-disclosure">
                                             <summary id="craft-restock-schedule-summary"
@@ -562,6 +570,15 @@
                                         </div>
                                         <p id="refresh-target-order" class="move-target-note"
                                            aria-live="polite" hidden></p>
+                                        <label class="move-field" for="refresh-yield">
+                                            <span>中断方式</span>
+                                            <select id="refresh-yield">
+                                                <option value="IMMEDIATE">随时中断</option>
+                                                <option value="STAGE">阶段完成中断</option>
+                                                <option value="NEVER">不可中断</option>
+                                            </select>
+                                            <small>随时中断会停止赶路，已打开的箱子读完再让位。阶段完成中断会先完成当前箱的盘点。</small>
+                                        </label>
                                         <label class="move-field" for="refresh-schedule-mode">
                                             <span>触发方式</span>
                                             <select id="refresh-schedule-mode">
@@ -881,6 +898,14 @@
                                                 </div>
                                             </div>
                                         </details>
+                                        <label class="move-field" for="material-yield">
+                                            <span>中断方式</span>
+                                            <select id="material-yield">
+                                                <option value="STAGE">阶段完成中断</option>
+                                                <option value="NEVER">不可中断</option>
+                                            </select>
+                                            <small>停止新取料，交付已有材料并收盒，恢复时复查交付箱。</small>
+                                        </label>
                                         <div id="material-storage-settings"></div>
                                         <details id="material-history" class="settings-disclosure" hidden>
                                             <summary class="settings-row" id="material-history-toggle">
@@ -968,21 +993,11 @@
                                                    spellcheck="false" autocomplete="off" required>
                                             <datalist id="auto-eat-suggestions"></datalist>
                                         </div>
-                                        <label class="move-field" for="auto-eat-priority">
-                                            <span>任务优先级</span>
-                                            <select id="auto-eat-priority">
-                                                <option value="BACKGROUND"
-                                                        data-description="等待更高优先级任务完成后进食">
-                                                    后台
-                                                </option>
-                                                <option value="NORMAL"
-                                                        data-description="按普通任务优先级排队进食">
-                                                    普通
-                                                </option>
-                                                <option value="URGENT"
-                                                        data-description="可中断较低优先级的任务先行进食">
-                                                    紧急
-                                                </option>
+                                        <label class="move-field" for="auto-eat-special">
+                                            <span>特殊任务</span>
+                                            <select id="auto-eat-special">
+                                                <option value="false" data-description="按入队顺序执行，进食期间不让位">关闭</option>
+                                                <option value="true" selected data-description="排到队首，等待安全让位，吃完恢复原任务">开启</option>
                                             </select>
                                         </label>
                                         <div class="move-field auto-eat-switch-row">
@@ -1124,23 +1139,7 @@
                                                 <option value="">请选择已保存坐标</option>
                                             </select>
                                         </div>
-                                        <label class="move-field" for="move-priority">
-                                            <span>运行优先级</span>
-                                            <select id="move-priority">
-                                                <option value="NORMAL"
-                                                        data-description="加入普通任务队列">
-                                                    普通
-                                                </option>
-                                                <option value="URGENT"
-                                                        data-description="优先于普通任务执行">
-                                                    紧急
-                                                </option>
-                                                <option value="BACKGROUND"
-                                                        data-description="在更高优先级任务后执行">
-                                                    后台
-                                                </option>
-                                            </select>
-                                        </label>
+                                        <p id="move-queue-note" class="auto-config-note">按入队顺序执行。移动到目标前不让位，可手动停止。</p>
                                         <p id="move-task-message" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="coordinate-task-actions">
@@ -1294,16 +1293,7 @@
                                                     </div>
                                                 </section>
 
-                                                <label class="move-field move-priority"
-                                                       for="auto-collect-priority">
-                                                    <span>任务优先级</span>
-                                                    <select id="auto-collect-priority" disabled>
-                                                        <option value="NORMAL"
-                                                                data-description="固定排在手动任务与定时补货之后，不打断运行中任务">
-                                                            普通（固定档 · 不打断运行中任务）
-                                                        </option>
-                                                    </select>
-                                                </label>
+                                                <p id="pickup-queue-note" class="auto-config-note">拾取和存放期间不让位，清理完本轮掉落物后再执行其他任务。</p>
                                             </div>
                                         </section>
                                         <section class="auto-config-section"
@@ -1495,6 +1485,14 @@
                                                 </p>
                                             </div>
                                         </section>
+                                        <label class="move-field" for="classification-yield">
+                                            <span>中断方式</span>
+                                            <select id="classification-yield">
+                                                <option value="STAGE">阶段完成中断</option>
+                                                <option value="NEVER">不可中断</option>
+                                            </select>
+                                            <small>送完手上这一批货，收盒后再让位。</small>
+                                        </label>
                                         <div id="auto-cleanup-settings"></div>
                                         <p id="auto-task-message" class="field-message"
                                            role="status" aria-live="polite"></p>

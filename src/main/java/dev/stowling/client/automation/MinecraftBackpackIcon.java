@@ -7,6 +7,7 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
+import java.awt.image.RescaleOp;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Base64;
@@ -69,9 +70,14 @@ final class MinecraftBackpackIcon {
         while (model != null && visited.add(model)) {
             JsonObject definition = json(resources, model.withPrefix("models/").withSuffix(".json"));
             if (definition.has("textures") && definition.get("textures").isJsonObject()) {
-                definition.getAsJsonObject("textures").entrySet()
-                        .forEach(entry -> textures.putIfAbsent(entry.getKey(),
-                                string(entry.getValue())));
+                for (var entry : definition.getAsJsonObject("textures").entrySet()) {
+                    JsonElement value = entry.getValue();
+                    String sprite = string(value.isJsonObject()
+                            ? value.getAsJsonObject().get("sprite") : value);
+                    if (!sprite.isEmpty()) {
+                        textures.putIfAbsent(entry.getKey(), sprite);
+                    }
+                }
             }
             model = identifier(string(definition.get("parent")));
         }
@@ -138,12 +144,12 @@ final class MinecraftBackpackIcon {
                     RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
             graphics.drawImage(left, new AffineTransform(
                     13.0 / SIZE, 7.0 / SIZE, 0, 14.0 / SIZE, 3, 9), null);
-            graphics.drawImage(right, new AffineTransform(
+            float light = (255 - 70) / 255f;
+            var shade = new RescaleOp(new float[]{light, light, light, 1f}, new float[4], null);
+            graphics.drawImage(shade.filter(right, null), new AffineTransform(
                     13.0 / SIZE, -7.0 / SIZE, 0, 14.0 / SIZE, 16, 16), null);
             graphics.drawImage(top, new AffineTransform(
                     13.0 / SIZE, 7.0 / SIZE, -13.0 / SIZE, 7.0 / SIZE, 16, 2), null);
-            graphics.setColor(new java.awt.Color(0, 0, 0, 70));
-            graphics.fillPolygon(new int[]{16, 29, 29, 16}, new int[]{16, 9, 23, 30}, 4);
             return icon;
         } finally {
             graphics.dispose();

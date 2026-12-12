@@ -48,6 +48,12 @@ final class OrganizationModule implements TaskModuleExecutor {
     private int completed;
     private int cycles;
     private boolean stopping;
+    private boolean restoreQuota;
+
+    OrganizationModule restoreQuotaOnly() {
+        restoreQuota = true;
+        return this;
+    }
     private TaskModuleResult terminal;
 
     OrganizationModule(TaskExecutionContext context, MinecraftContainerModule containers, Rearrange rearrange,
@@ -132,6 +138,7 @@ final class OrganizationModule implements TaskModuleExecutor {
         int free = pack.map(p -> p.freeSlots()).orElse(0);
         int cargo = pack.map(p -> p.cargoFreeSlots() - (p.hotbarFreeSlots() == 0 ? 1 : 0)).orElse(0);
         var jobs = OrganizationPlan.jobs(observed, source.storagePolicy(), Math.max(1, cargo));
+        if (restoreQuota) jobs = OrganizationPlan.quotaJobs(jobs, observed, source.storagePolicy());
         if (jobs.isEmpty()) return finishTarget(true, "已完成箱内整理");
         if (free == 0) return finishTarget(false, "背包已满，已完成箱内排序");
         for (var candidate : jobs) {

@@ -111,6 +111,24 @@ class OrganizationModuleTest {
         assertEquals(Kind.RETURN_EMPTY, OrganizationPlan.jobs(stacks, MIXED, 27).getFirst().kind());
     }
 
+    @Test void repairUsesConfiguredOrderAndLeavesSpaceForWaitingDelivery() {
+        var policy = new StoragePolicy(StorageMode.MIXED, 50, true, null, true, 27, null,
+                false, "fixed-box");
+        var slots = new ArrayList<>(Collections.nCopies(54, ItemStack.EMPTY));
+        slots.set(0, new ItemStack(Items.STICK, 64));
+        slots.set(40, box(15));
+        var result = sort(slots, policy);
+        assertTrue(result.get(27).is(Items.STICK));
+        assertTrue(MinecraftItemIdentity.isBox(result.getFirst()));
+        var jobs = OrganizationPlan.jobs(result, policy, 27);
+        assertEquals(Kind.REFILL, jobs.getFirst().kind());
+        assertTrue(OrganizationPlan.quotaJobs(jobs, result, policy).isEmpty());
+        Collections.fill(slots.subList(1, 29), box(1728));
+        jobs = OrganizationPlan.jobs(slots, policy, 27);
+        assertEquals(Kind.OVERFLOW_BOX,
+                OrganizationPlan.quotaJobs(jobs, slots, policy).getFirst().kind());
+    }
+
     @Test void singleChestUsesConfiguredPercentageAndLeavesMixedBoxesIntact() {
         var stacks = new ArrayList<>(Collections.nCopies(27, ItemStack.EMPTY));
         var mixed = box(0);

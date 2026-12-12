@@ -15,6 +15,9 @@ final class OrganizationLayout {
     private OrganizationLayout() {}
 
     static Optional<ContainerSlotMove> next(List<ItemStack> slots, StoragePolicy policy) {
+        if (policy.ordered()) {
+            return ContainerLayout.next(slots, policy, java.util.Map.of(), java.util.Map.of());
+        }
         var loose = new ArrayList<ItemStack>();
         var boxes = new ArrayList<ItemStack>();
         for (int i = 0; i < slots.size(); i++) {

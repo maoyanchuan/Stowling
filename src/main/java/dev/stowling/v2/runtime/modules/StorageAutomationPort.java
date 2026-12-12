@@ -189,6 +189,11 @@ public interface StorageAutomationPort {
         return WarehouseVisit.declined("当前环境未提供容器整理");
     }
 
+    default TaskModuleExecutor restoreQuota(TaskExecutionContext context, ContainerTarget target,
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes) {
+        return WarehouseVisit.declined("当前环境无法腾出预留格");
+    }
+
     record WithdrawalRequest(ContainerTarget target, Set<String> matchingItemIds, boolean classificationBatch,
             Set<String> fullBoxCategories, boolean skipFailedSource) {
         public WithdrawalRequest {

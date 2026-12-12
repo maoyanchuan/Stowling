@@ -36,6 +36,15 @@ final class OrganizationPlan {
         }
     }
 
+    /** Leave the newly freed loose slots available for the waiting delivery. */
+    static List<Job> quotaJobs(List<Job> jobs, List<ItemStack> slots, StoragePolicy policy) {
+        long boxes = slots.stream().filter(MinecraftItemIdentity::isBox).count();
+        if (boxes <= ContainerLayout.quota(policy, slots.size(), true)) {
+            return jobs.stream().filter(Job::overflow).toList();
+        }
+        return jobs.stream().filter(job -> job.kind() != Kind.REFILL).toList();
+    }
+
     static List<Job> jobs(List<ItemStack> slots, StoragePolicy policy, int cargoSlots) {
         var result = new ArrayList<Job>();
         var loose = new ArrayList<ItemStack>();

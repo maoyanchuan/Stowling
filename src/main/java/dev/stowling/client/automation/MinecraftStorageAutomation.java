@@ -320,6 +320,15 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     }
 
     @Override
+    public TaskModuleExecutor restoreQuota(TaskExecutionContext context, ContainerTarget target,
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes) {
+        return new OrganizationModule(context, containerAccess, containerAccess::rearrange,
+                shulkerOperations(context), bin -> placementConstraints(context, bin,
+                        bin.storagePolicy().packingArea(), locations.taskStorage(context).fallbackPackingPosition()),
+                List.of(target), overflow, emptyBoxes).restoreQuotaOnly();
+    }
+
+    @Override
     public TaskModuleExecutor classifyItems(TaskExecutionContext context, TaskStep step) {
         return new IndependentClassification(minecraft, context, step, warehouses, containerAccess,
                 shulkerOperations(context), target -> placementConstraints(context, target,

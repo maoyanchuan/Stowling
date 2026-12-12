@@ -23,6 +23,7 @@ import net.minecraft.world.item.ItemStack;
 /** Entry point for world container requests. Each operation owns its visit and confirmations. */
 public final class MinecraftContainerModule {
     interface StorageRequest extends ContainerTransferVisit {
+        default void useTargetLayout() {}
         List<ItemStack> contents();
         boolean hasFinalObservation();
         Map<String, Integer> remaining();
@@ -131,6 +132,12 @@ public final class MinecraftContainerModule {
                 MinecraftStorageSession session, WithdrawalPlacement placement) {
             var operation = withdraw ? Operation.withdraw(placement) : Operation.DEPOSIT;
             return request(target, items, operation, null, null, session);
+        }
+
+        StorageRequest depositInOrder(ContainerTarget target, Map<String, Integer> items) {
+            var request = transfer(target, items, false, null);
+            if (target.storagePolicy().ordered()) request.useTargetLayout();
+            return request;
         }
 
         StorageRequest collect(ContainerTarget target, Function<List<ItemStack>, Map<String, Integer>> plan) {

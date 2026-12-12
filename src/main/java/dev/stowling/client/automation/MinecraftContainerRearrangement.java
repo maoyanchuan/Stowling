@@ -24,6 +24,7 @@ final class MinecraftContainerRearrangement implements TaskModuleExecutor {
     private int deadline;
     private int moves;
     private boolean stopping;
+    private boolean inline;
     private TaskModuleResult terminal;
 
     MinecraftContainerRearrangement(Minecraft minecraft, ContainerTarget target,
@@ -32,6 +33,16 @@ final class MinecraftContainerRearrangement implements TaskModuleExecutor {
         this.visit = new MinecraftContainerVisit(minecraft, target);
         this.next = next;
     }
+
+    MinecraftContainerRearrangement(Minecraft minecraft, MinecraftContainerVisit visit,
+            Function<List<ItemStack>, Optional<ContainerSlotMove>> next) {
+        this.minecraft = minecraft;
+        this.visit = visit;
+        this.next = next;
+        inline = true;
+    }
+
+    Map<String, Integer> unsettled() { return pending == null ? Map.of() : inFlight; }
 
     public TaskModuleResult start() { return tick(); }
 
@@ -104,6 +115,7 @@ final class MinecraftContainerRearrangement implements TaskModuleExecutor {
     }
 
     private TaskModuleResult finish(TaskModuleResult result) {
+        if (inline) return terminal = result;
         var menu = visit.menu();
         if (menu == null || menu.getCarried().isEmpty()
                 && (!MinecraftContainerInteractions.ready(menu)

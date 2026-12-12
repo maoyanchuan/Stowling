@@ -53,6 +53,14 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         return finalObservation;
     }
 
+    private boolean ordered;
+    private MinecraftContainerRearrangement layout;
+
+    @Override
+    public void useTargetLayout() {
+        ordered = !withdraw && !inspect && target.storagePolicy().ordered();
+    }
+
     private boolean opened;
     private boolean stop;
     private boolean done;
@@ -150,7 +158,7 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         if (++age > 2400) {
             return finish(false, "容器存取超时");
         }
-        if (stop && pendingKey == null && (counted == null && direct == null || opened || !visit.requestedOpen())) {
+        if (stop && layout == null && pendingKey == null && (counted == null && direct == null || opened || !visit.requestedOpen())) {
             return finish(direct == null, "容器操作已安全停止");
         }
         if (session != null && !sessionStarted) {
@@ -178,6 +186,10 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
             rereadMenu = rereading ? visit.menu() : null;
             rereading = false;
             age = 0;
+        }
+        if (layout != null) {
+            var step = advanceLayout();
+            if (step != null) return step;
         }
         AbstractContainerMenu current = visit.menu();
         boolean lostMenu = current == null;
@@ -294,6 +306,23 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
             requestedBases = itemBases(planned);
             withdrawalPlan = null;
         }
+        if (ordered && menu instanceof ChestMenu) {
+            if (stop) return finish(true, "已确认箱内移动并停止");
+            var limits = new LinkedHashMap<String, Integer>();
+            for (int index : slots(menu, true)) {
+                var stack = menu.getSlot(index).getItem();
+                if (!stack.isEmpty() && requestedBases.contains(MinecraftItemIdentity.base(stack))) {
+                    limits.put(MinecraftItemIdentity.key(stack), stack.getMaxStackSize());
+                }
+            }
+            var incoming = new LinkedHashMap<>(remaining);
+            incoming.keySet().retainAll(limits.keySet());
+            layout = new MinecraftContainerRearrangement(minecraft, visit,
+                    slots -> ContainerLayout.next(slots, target.storagePolicy(), incoming, limits));
+            var step = advanceLayout();
+            if (step != null) return step;
+            contents = MinecraftContainerInteractions.contents(menu);
+        }
         Move candidate = findMove(menu, Map.of());
         if (candidate == null) {
             if (direct != null && remaining.get(direct.itemId()) > 0) {
@@ -344,6 +373,19 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         return TaskModuleResult.waiting("正在批量" + (withdraw ? "取出" : "存入"));
     }
 
+    private TaskModuleResult advanceLayout() {
+        if (stop) layout.requestStop();
+        var step = layout.tick();
+        if (step.state() == TaskModuleState.WAITING || step.state() == TaskModuleState.RUNNING) {
+            return step;
+        }
+        layout = null;
+        if (step.state() != TaskModuleState.SUCCEEDED) {
+            return finish(false, step.message(), step.unconfirmed());
+        }
+        return null;
+    }
+
     private void recordConfirmed(Map<String, Integer> accepted) {
         var booked = receiptBatch.settle(accepted);
         if (!booked.isEmpty()) {
@@ -377,7 +419,8 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
 
     private Move findMove(AbstractContainerMenu menu, Map<String, Integer> planned) {
         var destinations = withdraw ? List.<Integer>of() : slots(menu, false);
-        boolean quick = !withdraw && (menu instanceof ChestMenu
+        boolean bySlot = ordered && menu instanceof ChestMenu;
+        boolean quick = !withdraw && !bySlot && (menu instanceof ChestMenu
                 || menu instanceof ShulkerBoxMenu || menu instanceof HopperMenu);
         for (int source : slots(menu, !withdraw)) {
             Slot from = menu.getSlot(source);
@@ -407,7 +450,9 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
                             .mapToInt(slot -> MinecraftContainerInteractions.capacity(slot, stack)).sum())) {
                 return new Move(source, -1, key, stack.getCount(), 1);
             }
-            for (int destination : destinations) {
+            var choices = bySlot ? ContainerLayout.destinations(MinecraftContainerInteractions.contents(menu),
+                    target.storagePolicy(), stack).stream().map(destinations::get).toList() : destinations;
+            for (int destination : choices) {
                 Slot slot = menu.getSlot(destination);
                 int amount = Math.min(Math.min(wanted, stack.getCount()), MinecraftContainerInteractions.capacity(slot, stack));
                 if (amount > 0) {
@@ -445,6 +490,10 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
     }
 
     private TaskModuleResult finish(boolean success, String message, Map<String, Integer> unresolved) {
+        if (layout != null && !layout.unsettled().isEmpty()) {
+            unresolved = layout.unsettled();
+            success = false;
+        }
         done = true;
         var finalMenu = visit.menu();
         if (opened && finalMenu != null && MinecraftContainerInteractions.ready(finalMenu)
@@ -460,6 +509,8 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
             session.close();
         }
         if (!retain && minecraft.player != null
+                && (!ordered || finalMenu == null || !MinecraftContainerInteractions.ready(finalMenu)
+                        || MinecraftContainerInteractions.serverCursorEmpty(finalMenu))
                 && minecraft.player.containerMenu.getCarried().isEmpty()) {
             dev.stowling.v2.runtime.TaskTrace.event("CALL", "game.closeContainer",
                     "target=" + target.position() + "; success=" + success, 0, false);
@@ -497,7 +548,7 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
     public boolean safeToStop() {
         if (counted != null || direct != null) return done;
         var menu = visit.menu();
-        return done || pendingKey == null && (menu == null || menu.getCarried().isEmpty());
+        return done || layout == null && pendingKey == null && (menu == null || menu.getCarried().isEmpty());
     }
 
     @Override

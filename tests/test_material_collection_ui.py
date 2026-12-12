@@ -135,7 +135,7 @@ globalThis.window = {
         group: () => {}
     },
     StowlingTaskCleanupSettings: {create: () => ({
-        set: () => {}, resources: () => {}, read: () => ({resumeMode: "CONTINUE"})
+        setSupplyVisible: () => {}, set: () => {}, resources: () => {}, read: () => ({resumeMode: "CONTINUE"})
     })},
     Stowling: {
         /** @returns {boolean} */ isConnected: () => true,
@@ -417,3 +417,25 @@ def test_new_material_task_defaults_to_independent_delivery() -> None:
         return element("material-mode").value;
     })()""")
     assert result == "INDEPENDENT"
+
+
+def test_select_region_for_packing_and_switch_back_to_points() -> None:
+    result = run_ui("""(async () => {
+        const supply = element("material-supply");
+        supply.options = supply.children;
+        supply.selectedOptions = supply.children.filter(option => option.value === "region:stock");
+        supply.emit("input");
+        element("material-task-form").emit("input");
+        await waitForAutosave();
+        const region = posts.at(-1).payload.cleanupPolicy;
+        supply.selectedOptions.push({value:"coordinate:p1"},{value:"coordinate:p2"});
+        supply.emit("input");
+        element("material-task-form").emit("input");
+        await waitForAutosave();
+        return {region, points:posts.at(-1).payload.cleanupPolicy};
+    })()""")
+    assert result["region"]["emptyBoxWarehouse"]["warehouseRef"] == "region:stock"
+    assert result["region"]["emptyBoxWarehouse"]["enabled"] is True
+    assert result["region"]["emptyBoxRefs"] == []
+    assert result["points"]["emptyBoxRefs"] == ["coordinate:p1", "coordinate:p2"]
+    assert "emptyBoxWarehouse" not in result["points"]

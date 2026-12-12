@@ -34,6 +34,40 @@
     const facilities = window.StowlingTaskCleanupSettings.create(
         byId("material-storage-settings"),
         {facilities: true, fixedResumeMode: "CONTINUE", defaultLabel: "使用本任务交付位置"});
+    facilities.setSupplyVisible(false);
+    const supply = byId("material-supply");
+    let supplySelection = [];
+
+    function renderSupply(selected) {
+        supplySelection = [...selected];
+        supply.replaceChildren();
+        for (const [ref, name] of locations) {
+            const label = name.replace(/^区域 · /, "[容器区域] ").replace(/^容器坐标 · /, "[箱子坐标] ");
+            const option = new Option(label, ref);
+            option.selected = selected.includes(ref);
+            supply.append(option);
+        }
+        Picker.group(supply);
+    }
+
+    supply.addEventListener("input", () => {
+        const selected = Array.from(supply.selectedOptions, option => option.value);
+        const added = selected.find(ref => !supplySelection.includes(ref));
+        supplySelection = added?.startsWith("region:") ? [added]
+            : added ? selected.filter(ref => ref.startsWith("coordinate:")) : selected;
+        for (const option of supply.options) option.selected = supplySelection.includes(option.value);
+    });
+
+    function cleanupSettings() {
+        const settings = facilities.read();
+        const region = supplySelection.find(ref => ref.startsWith("region:"));
+        settings.emptyBoxRefs = region ? [] : supplySelection;
+        if (region) settings.emptyBoxWarehouse = {
+            enabled: boxedDelivery.checked, warehouseRef: region, retainInCache: false, cacheLimit: 0
+        };
+        return settings;
+    }
+
     const sourceSettings = Settings.bindDisclosure(byId("material-source-settings"),
         byId("material-source-summary"), byId("material-source-options"));
     const deliverySettings = Settings.bindDisclosure(byId("material-delivery-settings"),
@@ -401,7 +435,7 @@
             if (selected.has("folder:" + folder)) selected.add(ref);
         }
         const areas = [], excluded = [];
-        const cleanup = facilities.read();
+        const cleanup = cleanupSettings();
         const blocked = new Set([destination.value, ...(cleanup.emptyBoxRefs || []),
             cleanup.emptyBoxWarehouse?.warehouseRef]);
         for (const region of directory.regions || []) {
@@ -573,6 +607,8 @@
         renderSources(params?.sourceZoneRefs ? JSON.parse(params.sourceZoneRefs)
             : params?.sourceZoneRef ? [params.sourceZoneRef] : []);
         const policy = task?.cleanupPolicy || {};
+        renderSupply(policy.emptyBoxWarehouse?.warehouseRef
+            ? [policy.emptyBoxWarehouse.warehouseRef] : policy.emptyBoxRefs || []);
         facilities.set({...policy, destinationRef: policy.destinationRef === params?.targetRef
             ? null : policy.destinationRef});
         boxedDelivery.checked = params?.boxedDelivery?.toLowerCase() === "true";
@@ -802,6 +838,7 @@
                 sourceLocations.set(`region:${region.id}`, `区域 · ${region.name}`);
             }
             facilities.resources(coordinates, regions);
+            renderSupply(supplySelection);
             renderDestinations(destination.value);
             renderSources(sourceSelection);
             ready = true;
@@ -888,7 +925,7 @@
         const previousRevision = revision;
         const version = editVersion;
         const targetRef = destination.value;
-        const cleanup = facilities.read();
+        const cleanup = cleanupSettings();
         const payload = {
             steps: [{
                 ...(id ? {id: current.task.steps[0].id} : {}),

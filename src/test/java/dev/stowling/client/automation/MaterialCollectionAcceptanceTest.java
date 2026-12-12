@@ -65,6 +65,8 @@ class MaterialCollectionAcceptanceTest {
             List.of(new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(1, 64, 0, 1, 64, 0),
                     new AreaBounds(1, 64, 0, 2, 64, 0), ContainerContentsCategoryRule.ID)));
     private static final CoordinatePoint TARGET = point("交付箱", DELIVERY), BOXES = point("空盒供应", SUPPLY);
+    private static final RegionDefinition BOX_AREA = new RegionDefinition(UUID.randomUUID(), "空盒仓库",
+            14, 64, 0, 15, 64, 0);
     private final MaterialCollectionWorld world = new MaterialCollectionWorld();
     private final UUID taskId = UUID.randomUUID();
     @TempDir Path directory;
@@ -90,18 +92,23 @@ class MaterialCollectionAcceptanceTest {
 
     private void save(String materials, String source, Map<String, String> options,
             List<CategoryZoneDefinition> zones, CoordinateCatalog catalog) {
+        save(materials, source, options, zones, catalog, new TaskCleanupPolicy(null, TaskResumeMode.RESTART,
+                List.of("coordinate:" + BOXES.id()), null));
+    }
+
+    private void save(String materials, String source, Map<String, String> options,
+            List<CategoryZoneDefinition> zones, CoordinateCatalog catalog, TaskCleanupPolicy policy) {
         var params = new LinkedHashMap<>(options);
         params.put("materials", materials);
         params.put("targetRef", "coordinate:" + TARGET.id());
         if (source != null) params.put("sourceZoneRef", source);
         var step = TaskStep.action(UUID.randomUUID(), MaterialRequirements.MODULE, params);
-        var policy = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of("coordinate:" + BOXES.id()), null);
         var task = new TaskDefinition(taskId, "自动收集材料", TaskPriority.NORMAL, false,
                 List.of(step), TaskInterruptionMode.NONE, null, false, false, null, policy);
         var store = new ConfigStore(directory.resolve("tasks.json"));
         var initial = store.loadOrReset();
         store.save(initial.revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
-                List.of(TARGET, BOXES), List.of(task), List.of(AREA), zones).withCoordinateCatalog(catalog));
+                List.of(TARGET, BOXES), List.of(task), List.of(AREA, BOX_AREA), zones).withCoordinateCatalog(catalog));
         service = new V2ControlServiceImpl(store, manager, List::of);
     }
 
@@ -258,6 +265,19 @@ class MaterialCollectionAcceptanceTest {
         assertBox(DELIVERY, empty, 8);
         assertEquals(Map.of(), stock(SUPPLY));
         assertEquals(List.of(Map.of(MinecraftItemIdentity.key(empty), 1)), offers(SUPPLY, true));
+    }
+
+    @Test void packsFromSharedSupplyRegionInIndependentMode() {
+        var empty = new ItemStack(Items.SHULKER_BOX);
+        world.chest(SUPPLY, empty);
+        world.chest(SOURCE, glass(8));
+        var policy = new TaskCleanupPolicy(null, TaskResumeMode.CONTINUE, List.of(), null,
+                new dev.stowling.v2.model.EmptyBoxWarehousePolicy(true, "region:" + BOX_AREA.id(), false, 0));
+        save("{\"minecraft:glass\":8}", REGION, Map.of("boxedDelivery", "true", "deliveryMode", "INDEPENDENT"),
+                List.of(ZONE), CoordinateCatalog.EMPTY, policy);
+        run(TaskRunState.SUCCEEDED);
+        assertBox(DELIVERY, empty, 8);
+        assertEquals(Map.of(), stock(SUPPLY));
     }
 
     private void assertBox(BlockPosition at, ItemStack shell, int glass) {

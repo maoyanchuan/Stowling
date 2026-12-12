@@ -21,10 +21,13 @@ import java.util.Set;
 import java.util.function.Predicate;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 
 public final class BaritoneNavigationService implements NavigationService {
     private final IBaritoneProvider provider;
+    private final RouteRecovery recovery = new RouteRecovery();
     private Goal activeGoal;
     private Set<BlockPos> surfaces = Set.of();
 
@@ -320,6 +323,7 @@ public final class BaritoneNavigationService implements NavigationService {
 
     private void startGoal(Goal goal) {
         var baritone = primaryBaritone();
+        recovery.reset();
         activeGoal = goal;
         surfaces = ShulkerWalkSurface.capture(baritone.getPlayerContext().player());
         ShulkerWalkSurface.publish(surfaces);
@@ -327,26 +331,83 @@ public final class BaritoneNavigationService implements NavigationService {
     }
 
     @Override
-    public void refreshRoute() {
-        if (activeGoal == null) return;
+    public RouteUpdate refreshRoute() {
+        if (activeGoal == null) return RouteUpdate.UNCHANGED;
         var baritone = primaryBaritone();
-        var latest = ShulkerWalkSurface.capture(baritone.getPlayerContext().player());
-        if (surfaces.equals(latest)) return;
-        var previous = surfaces;
-        surfaces = latest;
-        ShulkerWalkSurface.publish(latest);
+        var player = baritone.getPlayerContext().player();
+        if (player == null) return RouteUpdate.FAILED;
         var pathing = baritone.getPathingBehavior();
         var current = pathing.getCurrent();
-        boolean blocked = current != null && current.getPath().positions().stream().skip(current.getPosition())
-                .map(BlockPos::below).anyMatch(p -> previous.contains(p) && !latest.contains(p));
-        if (blocked || current == null) {
-            pathing.cancelEverything();
-            baritone.getCustomGoalProcess().setGoalAndPath(activeGoal);
+        var action = recovery.update(player.tickCount, player.position(), current != null
+                || pathing.isPathing(),
+                player.onGround() || player.onClimbable() || player.isInWater(),
+                () -> recoveryStep(player, recovery.previousStep()));
+        if (action != RouteRecovery.Action.CONTINUE) {
+            TaskTrace.event("DECISION", "navigation.recovery", "action=" + action
+                    + "; attempt=" + recovery.attempts() + "; player=" + playerPosition(player)
+                    + "; step=" + recovery.step());
+            if (action == RouteRecovery.Action.FAIL) return RouteUpdate.FAILED;
         }
+        var latest = ShulkerWalkSurface.capture(player);
+        boolean reroute = action != RouteRecovery.Action.CONTINUE;
+        if (!surfaces.equals(latest)) {
+            var previous = surfaces;
+            surfaces = latest;
+            ShulkerWalkSurface.publish(latest);
+            reroute |= current == null || current.getPath().positions().stream()
+                    .skip(current.getPosition()).map(BlockPos::below)
+                    .anyMatch(p -> previous.contains(p) && !latest.contains(p));
+        }
+        if (!reroute) return RouteUpdate.UNCHANGED;
+        var step = recovery.step();
+        pathing.cancelEverything();
+        baritone.getCustomGoalProcess().setGoalAndPath(step == null
+                ? activeGoal : new GoalBlock(step.x(), step.y(), step.z()));
+        return RouteUpdate.RESTARTED;
+    }
+
+    private static Optional<BlockPosition> recoveryStep(LocalPlayer player, BlockPosition previous) {
+        var level = player.level();
+        var origin = player.blockPosition();
+        var hazards = MinecraftPickupSafety.hazards(player,
+                new BlockPosition(origin.getX(), origin.getY(), origin.getZ()));
+        return selectStep(origin, player.getDirection(), player.onGround(), previous, feet -> {
+            var pos = new BlockPos(feet.x(), feet.y(), feet.z());
+            if (!level.hasChunkAt(pos) || !level.getBlockState(pos).isAir()
+                    || !level.getBlockState(pos.above()).isAir()) {
+                return false;
+            }
+            var floor = pos.below();
+            var state = level.getBlockState(floor);
+            if (!state.isFaceSturdy(level, floor, Direction.UP)
+                    || state.is(Blocks.MAGMA_BLOCK) || !state.getFluidState().isEmpty()) {
+                return false;
+            }
+            AABB body = MinecraftPickupSafety.bodyAt(player, feet);
+            return level.noCollision(player, body) && MinecraftPickupSafety.safe(body, hazards);
+        });
+    }
+
+    static Optional<BlockPosition> selectStep(BlockPos origin, Direction facing, boolean grounded,
+            BlockPosition previous, Predicate<BlockPosition> safe) {
+        // A poll can catch the player near the top of a jump. Look down for the landing.
+        int depth = grounded ? 0 : 2;
+        for (var direction : List.of(facing.getOpposite(), facing.getClockWise(),
+                facing.getCounterClockWise())) {
+            for (int dy = 0; dy <= depth; dy++) {
+                var pos = origin.relative(direction).below(dy);
+                var feet = new BlockPosition(pos.getX(), pos.getY(), pos.getZ());
+                if (!feet.equals(previous) && safe.test(feet)) {
+                    return Optional.of(feet);
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     @Override
     public void cancel() {
+        recovery.reset();
         activeGoal = null;
         surfaces = Set.of();
         ShulkerWalkSurface.publish(surfaces);

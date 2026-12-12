@@ -63,7 +63,11 @@ public interface NavigationService {
         return requestedRadius;
     }
 
-    default void refreshRoute() {}
+    enum RouteUpdate { UNCHANGED, RESTARTED, FAILED }
+
+    default RouteUpdate refreshRoute() {
+        return RouteUpdate.UNCHANGED;
+    }
 
     void cancel();
 

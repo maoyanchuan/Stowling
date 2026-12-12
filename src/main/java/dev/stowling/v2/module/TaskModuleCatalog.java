@@ -327,6 +327,7 @@ public final class TaskModuleCatalog {
                                     "resource-reference", true),
                             text(dev.stowling.v2.model.MaterialRequirements.PARAMETER,
                                     "材料清单", true),
+                            text(dev.stowling.v2.model.MaterialRequirements.DELIVERY_MODE, "交付模式", false),
                             text(dev.stowling.v2.model.MaterialRequirements.MANUAL, "手动材料", false),
                             booleanParameter(
                                     dev.stowling.v2.model.MaterialRequirements.BOXED_DELIVERY,

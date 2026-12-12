@@ -1522,7 +1522,11 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private final Deque<String> pending = new ArrayDeque<>();
         private final Map<String, Integer> loose = new LinkedHashMap<>();
         private final Map<String, Integer> acquired = new LinkedHashMap<>();
-        private final Map<String, Map<String, Integer>> boxContents = new LinkedHashMap<>();
+        private final Map<String, Map<String, Integer>> boxContents;
+        private List<ContainerTarget> deliveryTargets;
+        private boolean restrictCleanup;
+        private int spaceWait;
+        private Runnable retryDelivery;
         private MaterialDeliveryDemand demand;
         private ItemStack box = ItemStack.EMPTY;
         private IntakeStash packingStash;
@@ -1536,6 +1540,11 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         MaterialCollection(TaskExecutionContext context, TaskStep step) {
             this.context = context;
             dimension = minecraft.level == null ? null : minecraft.level.dimension().identifier().toString();
+            boxContents = MaterialBatch.of(context.workspace().progress()).boxContents;
+            restrictCleanup = "INDEPENDENT".equals(step.parameters().get("deliveryMode"))
+                    && step.parameters().get("targetRef") != null
+                    && step.parameters().get("targetRef").equals(context.workspace().cleanupPolicy().destinationRef());
+            if (restrictCleanup) context.workspace().restrictCleanupTo(List.of());
             preparation = MaterialCollectionPreparation.create(minecraft, context, step, locations);
             run(preparation, this::prepared);
         }
@@ -1556,6 +1565,14 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 }
                 if (stopReason != null && (action == null || !started)) {
                     return finish(TaskModuleResult.failed("已停止后续操作"));
+                }
+                if (retryDelivery != null) {
+                    if (--spaceWait > 0) return TaskModuleResult.waiting(MaterialCollectionPreparation.WAIT_FOR_SPACE);
+                    var resume = retryDelivery;
+                    retryDelivery = null;
+                    deliveryTargets = plan.deliveryArea();
+                    if (restrictCleanup) context.workspace().restrictCleanupTo(deliveryTargets);
+                    resume.run();
                 }
                 if (scan != null) {
                     if (!scan.isDone()) return TaskModuleResult.waiting("正在扫描取货区域");
@@ -1588,7 +1605,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 return;
             }
             warehouse = context.storageAutomation().warehouseManagement(context).forUse(WarehouseModule.ItemUse.MATERIAL);
-            plan.destinations().forEach(target -> {
+            deliveryTargets = plan.destinations();
+            if (restrictCleanup) context.workspace().restrictCleanupTo(deliveryTargets);
+            plan.deliveryArea().forEach(target -> {
                 excluded.addAll(target.entrances());
                 demand.begin(context.workspace().warehouse().position(target));
             });
@@ -1845,7 +1864,21 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private void deliver(Map<String, Integer> items, Runnable after) {
             var requests = warehouses.storage(context, containerAccess);
-            if (plan.destinations().size() == 1) {
+            if (plan.mode() == dev.stowling.v2.model.MaterialRequirements.DeliveryMode.INDEPENDENT) {
+                var range = new WarehouseDepositRange<>(context.navigation(), deliveryTargets, items, true,
+                        (target, wanted) -> new CheckedDeposit(minecraft, context.workspace(), requests, target, wanted),
+                        this::observeDelivery);
+                run(range, result -> {
+                    creditDeliveries();
+                    if (!proceed(result)) return;
+                    if (range.remaining().isEmpty()) {
+                        after.run();
+                    } else {
+                        spaceWait = 600;
+                        retryDelivery = () -> deliver(range.remaining(), after);
+                    }
+                });
+            } else if (plan.destinations().size() == 1) {
                 var target = plan.destinations().getFirst();
                 var access = requests.transfer(target, items, false, null);
                 run(new WarehouseVisit(context.navigation(), target, () -> access), result -> {

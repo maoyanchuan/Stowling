@@ -245,6 +245,7 @@ def test_minecart_switch_filters_variants_and_preserves_original_materials_on_sa
         "minecraft:potion × 2",
         "example:red_shulker_box × 2",
     }
+    assert result["saved"]["deliveryMode"] == "TOP_UP"
     assert result["saved"]["collectShulkerBoxes"] == "false"
     assert result["saved"]["collectMinecarts"] == "false"
     assert result["saved"]["boxedDelivery"] == "true"
@@ -408,3 +409,11 @@ def test_manual_boxes_survive_replacing_projection_and_count_stock_once() -> Non
     assert result["combined"]["manualMaterials"] == result["manual"]["manualMaterials"]
     assert result["rows"] == ["minecraft:pearl × 866"]
     assert (result["stock"], result["gap"]) == ("15", "851")
+
+
+def test_new_material_task_defaults_to_independent_delivery() -> None:
+    result = run_ui("""(() => {
+        element("new-material-task").emit("click");
+        return element("material-mode").value;
+    })()""")
+    assert result == "INDEPENDENT"

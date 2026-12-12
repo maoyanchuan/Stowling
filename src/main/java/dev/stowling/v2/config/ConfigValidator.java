@@ -954,9 +954,11 @@ public final class ConfigValidator {
                 var sourceZone = dev.stowling.v2.model.MaterialRequirements.SOURCE_ZONE_REF;
                 requireParameters(step, Set.of(TARGET_REF, sourceZone,
                         MaterialRequirements.SOURCE_ZONE_REFS, MaterialRequirements.MANUAL, materials, boxedDelivery,
+                        MaterialRequirements.DELIVERY_MODE,
                         singleMaterialBoxes, iceInsteadOfWater, skipWater, skipLava,
                         collectShulkerBoxes, collectMinecarts),
                         Set.of(TARGET_REF, materials));
+                MaterialRequirements.deliveryMode(step.parameters());
                 requireOptionalBoolean(step, boxedDelivery);
                 requireOptionalBoolean(step, singleMaterialBoxes);
                 requireOptionalBoolean(step, iceInsteadOfWater);

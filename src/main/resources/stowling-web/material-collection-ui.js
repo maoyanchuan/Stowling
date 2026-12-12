@@ -17,6 +17,7 @@
     const draftToggle = byId("toggle-material-draft");
     const draftBody = byId("material-draft-body");
     const file = byId("material-file");
+    const mode = byId("material-mode");
     const destination = byId("material-destination");
     const boxedDelivery = Settings.switchControl(byId("material-boxed-delivery"));
     const mixedBoxes = byId("material-mixed-boxes");
@@ -321,6 +322,11 @@
             : warnings ? `${warnings} 种需人工处理${sourcePart}`
                 : sourceName || "尚未添加材料";
         const target = locations.get(destination.value) || "选择交付位置";
+        byId("material-mode-note").textContent = ({
+            INDEPENDENT: "新批次只用空箱，满箱自动换箱，没有空箱时暂停等候。",
+            TOP_UP: "盘点交付位置，只补齐已有材料以外的缺口。",
+            APPEND: "按完整清单交付，允许与已有物品混放。"
+        })[mode.value];
         const method = deliveryMethod(boxedDelivery.checked, pureBoxes.checked);
         byId("material-delivery-description").textContent = `${target} · ${method}`;
         const rules = [];
@@ -554,6 +560,7 @@
     function fillForm(task) {
         const params = task?.steps[0].parameters;
         materials = params ? JSON.parse(params.materials) : {};
+        mode.value = task ? params.deliveryMode || "TOP_UP" : "INDEPENDENT";
         manual = JSON.parse(params?.manualMaterials || "{}");
         query.value = "";
         quantity.value = "1";
@@ -888,6 +895,7 @@
                 moduleId: moduleId,
                 parameters: {
                     targetRef,
+                    deliveryMode: mode.value,
                     ...(sourceSelection.length > 1 ? {sourceZoneRefs: JSON.stringify(sourceSelection)}
                         : sourceSelection.length ? {sourceZoneRef: sourceSelection[0]} : {}),
                     materials: JSON.stringify(materials),

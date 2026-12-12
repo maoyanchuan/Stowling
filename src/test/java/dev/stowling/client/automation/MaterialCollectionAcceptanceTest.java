@@ -125,6 +125,29 @@ class MaterialCollectionAcceptanceTest {
         assertTrue(offers(SAMPLE, true).isEmpty());
     }
 
+    @Test void independentWaitsForEmptyChestAndDoesNotDeductOldItems() {
+        world.chest(DELIVERY, glass(18));
+        world.chest(SOURCE, glass(10));
+        save("{\"minecraft:glass\":10}", REGION, Map.of("deliveryMode", "INDEPENDENT"));
+        var id = service.runTask(taskId).runId();
+        for (int i = 0; i < 30; i++) manager.tick();
+        assertTrue(offers(SOURCE, true).isEmpty());
+        assertEquals(Map.of(GLASS, 18), stock(DELIVERY));
+        world.chest(DELIVERY);
+        for (int i = 0; i < 590; i++) manager.tick();
+        finish(id, TaskRunState.SUCCEEDED);
+        assertEquals(Map.of(GLASS, 10), stock(DELIVERY));
+        assertEquals(Map.of(), stock(SOURCE));
+    }
+
+    @Test void appendDeliversFullAmountDespiteExistingStock() {
+        world.chest(DELIVERY, glass(18));
+        world.chest(SOURCE, glass(10));
+        save("{\"minecraft:glass\":10}", REGION, Map.of("deliveryMode", "APPEND"));
+        run(TaskRunState.SUCCEEDED);
+        assertEquals(Map.of(GLASS, 28), stock(DELIVERY));
+    }
+
     private void glassTask(int wanted, boolean boxed) {
         save("{\"minecraft:glass\":" + wanted + "}", REGION, Map.of("boxedDelivery", Boolean.toString(boxed)));
     }

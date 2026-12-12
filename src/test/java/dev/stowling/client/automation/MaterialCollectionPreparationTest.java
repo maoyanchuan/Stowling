@@ -128,6 +128,35 @@ class MaterialCollectionPreparationTest {
     }
 
     @Test
+    void independentKeepsOccupiedDestinationsExcludedFromSourcesButNotAvailableForDelivery() {
+        var params = parameters("{\"minecraft:glass\":10}");
+        params.put("targetRef", REGION);
+        params.put("deliveryMode", "INDEPENDENT");
+        live.put(at(1), CacheSnapshot.from(List.of(new ItemStack(Items.GLASS, 10))));
+        live.put(at(8), CacheSnapshot.EMPTY);
+        scan.complete(new WorldScanResult("", List.of(hit("chest", 1, null), hit("barrel", 8, null)), List.of()));
+        var task = task(params);
+        assertEquals(TaskModuleState.SUCCEEDED, finish(task).state());
+        assertEquals(2, task.result().deliveryArea().size());
+        assertEquals(List.of(at(8)), task.result().destinations().stream().map(ContainerTarget::position).toList());
+        assertEquals(Map.of(GLASS, 10), task.result().remaining());
+    }
+
+    @Test
+    void continuationCountsItsBoxContentsEvenAfterCollectionByPlayer() {
+        var params = parameters("{\"minecraft:glass\":10}");
+        workspace.progress().recordDelivery(at(1), Map.of("boxKey", 1));
+        MaterialBatch.of(workspace.progress()).boxContents.put("boxKey", Map.of(GLASS, 7));
+        live.put(at(1), CacheSnapshot.EMPTY);
+        for (String mode : List.of("INDEPENDENT", "APPEND")) {
+            params.put("deliveryMode", mode);
+            var task = task(params);
+            assertEquals(TaskModuleState.SUCCEEDED, finish(task).state());
+            assertEquals(Map.of(GLASS, 3), task.result().remaining());
+        }
+    }
+
+    @Test
     void onlyShulkerBoxesFinishBeforeRequiringAnyLocation() {
         var task = task(Map.of("materials", """
                 {"minecraft:shulker_box":1,"minecraft:purple_shulker_box":2,"minecraft:black_shulker_box":3}

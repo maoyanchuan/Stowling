@@ -24,6 +24,17 @@ public final class MaterialRequirements {
         return refs;
     }
 
+    public static final String DELIVERY_MODE = "deliveryMode";
+    public enum DeliveryMode { INDEPENDENT, TOP_UP, APPEND }
+
+    public static DeliveryMode deliveryMode(Map<String, String> parameters) {
+        try {
+            return DeliveryMode.valueOf(parameters.getOrDefault(DELIVERY_MODE, "TOP_UP"));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("材料交付模式无效", e);
+        }
+    }
+
     public static final String MANUAL = "manualMaterials";
     public static final String PARAMETER = "materials";
     public static final String BOXED_DELIVERY = "boxedDelivery";

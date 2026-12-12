@@ -235,6 +235,108 @@ class IndependentClassificationAcceptanceTest {
         assertTrue(stock(LEFT).isEmpty());
     }
 
+    private void compactOverstock(boolean allowFull, int loose) throws Exception {
+        orderedGlassBin(new StoragePolicy(StorageMode.MIXED, 50, true, null, true,
+                27, null, allowFull, "compact-loose"), 0);
+        var chest = new net.minecraft.world.SimpleContainer(54);
+        for (int i = 0; i < loose; i++) chest.setItem(i, glass(64));
+        for (int i = loose; i < loose + 29; i++) chest.setItem(i, box(stacks(27)));
+        game.containers.put(BIN, chest);
+        game.chest(LEFT, glass(64));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {24, 25})
+    void orderedRefillsFromFullBoxBeforeOneOverflowTrip(int loose) throws Exception {
+        compactOverstock(true, loose);
+        var result = complete(false);
+        assertEquals(1, repairs);
+        assertEquals(1, world.placements.size());
+        assertEquals(BIN, world.placements.getFirst().constraints().anchor());
+        assertEquals(1, world.recoveries.size());
+        assertEquals(1728, stock(BIN).get(GLASS));
+        assertEquals(27, boxesAt(BIN).size());
+        assertEquals(2, boxesAt(OVERFLOW).size());
+        assertEquals(1, offers(OVERFLOW, false).size());
+        assertEquals(29 * FULL - (26 - loose) * 64,
+                java.util.stream.Stream.concat(boxesAt(BIN).stream(), boxesAt(OVERFLOW).stream())
+                        .mapToInt(b -> b.get(GLASS)).sum());
+        assertTrue(result.message().contains("已分 64 件，异常 0 条"), result::message);
+        assertTrue(game.backpack.isEmpty());
+        assertEquals(OVERFLOW, world.position);
+        var route = game.visits.stream().map(MaterialCollectionWorld.Visit::at).toList();
+        assertTrue(route.indexOf(OVERFLOW) > route.lastIndexOf(BIN), route::toString);
+    }
+
+    @Test void orderedDoesNotOpenFullBoxWithoutPermission() throws Exception {
+        compactOverstock(false, 24);
+        complete(false);
+        assertTrue(world.placements.isEmpty());
+        assertEquals(1600, stock(BIN).get(GLASS));
+        assertEquals(27, boxesAt(BIN).size());
+        assertEquals(2, boxesAt(OVERFLOW).size());
+    }
+
+    @Test void orderedLocalRefillStopsWithStockWhenOverflowIsFull() throws Exception {
+        compactOverstock(true, 24);
+        game.chest(OVERFLOW, stacks(27));
+        var result = finish(world.classification(false), TaskModuleState.FAILED);
+        assertTrue(result.message().contains("已分 64 件"), result::message);
+        assertTrue(result.message().contains("请核对背包"), result::message);
+        assertEquals(29, boxesAt(BIN).size());
+        assertEquals(1600, stock(BIN).get(GLASS));
+        assertEquals(Map.of(GLASS, 128), MaterialCollectionWorld.counts(game.backpack));
+        assertEquals(1, world.placements.size());
+    }
+
+    @Test void orderedLocalRefillPrefersMatchingPartialBox() throws Exception {
+        compactOverstock(true, 24);
+        var partial = box(stacks(4));
+        var donorKey = MinecraftItemIdentity.key(partial);
+        game.containers.get(BIN).setItem(24, partial);
+        complete(false);
+        assertEquals(Map.of(donorKey, 1), offers(BIN, true).getFirst());
+        assertEquals(1728, stock(BIN).get(GLASS));
+        assertEquals(OVERFLOW, world.position);
+    }
+
+    @Test void orderedLocalRefillLeavesRoomForBothExcessBoxes() throws Exception {
+        compactOverstock(true, 24);
+        lockAllBut(2, 1);
+        var result = complete(false);
+        assertTrue(result.message().contains("已分 64 件，异常 0 条"), result::message);
+        assertEquals(1664, stock(BIN).get(GLASS));
+        assertEquals(2, boxesAt(OVERFLOW).size());
+        assertEquals(1, offers(OVERFLOW, false).size());
+        assertEquals(OVERFLOW, world.position);
+    }
+
+    @Test void orderedLocalRefillFinishesBorrowOnStop() throws Exception {
+        compactOverstock(true, 24);
+        var task = world.classification(false);
+        until(task, () -> !world.placements.isEmpty());
+        task.requestStop();
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertTrue(result.message().contains("已分 64 件，异常 0 条"), result::message);
+        assertEquals(1, world.recoveries.size());
+        assertEquals(1728, stock(BIN).get(GLASS));
+        assertEquals(2, boxesAt(OVERFLOW).size());
+        assertTrue(game.backpack.isEmpty());
+        assertEquals(OVERFLOW, world.position);
+    }
+
+    @Test void orderedLocalRefillReturnsUnplacedFullBoxOnce() throws Exception {
+        compactOverstock(true, 24);
+        noPlacementSite(BIN);
+        var result = complete(false);
+        assertTrue(result.message().contains("已分 64 件，异常 1 条"), result::message);
+        assertEquals(1, world.placements.size());
+        assertEquals(1600, stock(BIN).get(GLASS));
+        assertEquals(27, boxesAt(BIN).size());
+        assertEquals(2, boxesAt(OVERFLOW).size());
+        assertTrue(game.backpack.isEmpty());
+    }
+
     @Test void orderedCompactChestMakesOneTripForSurplusAndIncomingBoxes() throws Exception {
         orderedGlassBin(new StoragePolicy(StorageMode.MIXED, 50, true, null, true,
                 27, null, false, "compact-loose"), 0);

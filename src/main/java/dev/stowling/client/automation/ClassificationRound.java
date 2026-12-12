@@ -195,6 +195,62 @@ final class ClassificationRound implements TaskModuleExecutor {
 
     private void startRepair() {
         var target = repairs.values().iterator().next();
+        var carried = backpack();
+        var material = waitingItems.entrySet().stream()
+                .filter(e -> target.physicalPosition().equals(e.getValue()))
+                .map(Map.Entry::getKey).filter(item -> cargo.identity(item).kind() == LOOSE)
+                .max(Comparator.comparing(carried::containsKey))
+                .orElse(null);
+        if (material != null && temporary.isEmpty()
+                && prepareRefill(target, material, carried.getOrDefault(material, 0))) return;
+        restore(target, material, 0);
+    }
+
+    // Stage the missing loose stock while still at the bin. The last excess batch frees its slots.
+    private boolean prepareRefill(ContainerTarget target, String item, int incoming) {
+        var position = target.physicalPosition();
+        var policy = target.storagePolicy();
+        var snapshot = observedBins.get(position);
+        if (snapshot == null || !policy.refillLoose() || failedPlacementTargets.contains(position)) return false;
+        int limit = cargo.identity(item).stackLimit();
+        var quota = WarehouseQuota.inspect(snapshot, policy, item, limit);
+        int excess = quota.boxes() - quota.boxSlots();
+        if (excess <= 0) return false;
+        int missing = (quota.looseSlots() - quota.looseUsed()) * limit + quota.slack() - incoming;
+        if (missing <= 0 || facility(routing.overflowDestination()).stream()
+                .noneMatch(t -> !position.equals(t.physicalPosition()))) return false;
+        var pack = context.inventory().backpackContents().orElseThrow();
+        // Keep room for all excess boxes so the refill itself cannot force another trip.
+        int reserve = Math.max(0, excess - pack.hotbarFreeSlots());
+        int capacity = pack.cargoRemainingCapacity(item, limit) - reserve * limit;
+        int count = Math.min(missing, capacity);
+        if (count <= 0 || pack.freeSlots() < excess) return false;
+        // Draining a shell would require a separate empty-box trip before quota delivery.
+        var donor = ClassificationBin.inspect(snapshot, item).boxes().stream()
+                .filter(box -> box.contents().size() == 1 && box.contents().getOrDefault(item, 0) > count)
+                .filter(box -> StoragePackingPlanner.canUnpackBoxForRefill(policy, box.kind() == FULL_BOX))
+                .min(Comparator.comparingInt(box -> box.contents().get(item))).orElse(null);
+        if (donor == null || !attemptedRefills.add(target.position() + "/" + donor.key())) return false;
+        borrow(target, donor.key(), () -> workBox(target, donor.key(), Map.of(item, count), true, work -> {
+            var recovered = work.recovered().actualBoxItemKey();
+            run(warehouse.returnBox(target, recovered), false, result -> {
+                if (result.state() != TaskModuleState.SUCCEEDED) {
+                    finish("补货后的潜影盒无法归还 " + target.position(), Map.of(), true);
+                    return;
+                }
+                clearBorrowedBox();
+                int moved = work.moved().getOrDefault(item, 0);
+                if (context.inventory().observe().isEmpty() || backpack().getOrDefault(item, 0) < incoming + moved) {
+                    stopWithCargo("拆盒后的散货数量未能确认，请核对背包");
+                    return;
+                }
+                restore(target, item, moved);
+            });
+        }));
+        return true;
+    }
+
+    private void restore(ContainerTarget target, String material, int local) {
         var position = target.physicalPosition();
         attemptedRepairs.add(position);
         var store = context.workspace().cleanupPolicy().emptyBoxWarehouse();
@@ -202,12 +258,16 @@ final class ClassificationRound implements TaskModuleExecutor {
                 : List.<ContainerTarget>of();
         var overflow = facility(routing.overflowDestination());
         var expected = new LinkedHashMap<>(context.workspace().managedItems());
-        var delivery = waitingDelivery(position, expected);
+        var delivery = waitingDelivery(material, local, expected);
         status = "恢复分类箱预留格 " + target.position();
         var action = context.storageAutomation().restoreQuota(context, target, overflow, empty, delivery);
-        run(action, true, result -> {
+        run(action, local == 0, result -> {
             observedBins.remove(position);
             repairs.remove(position);
+            if (local > 0 && !expected.equals(context.workspace().managedItems())) {
+                stopWithCargo("原箱拆出的散货未能全部补回，请核对背包，" + result.message());
+                return;
+            }
             if (result.state() == TaskModuleState.SUCCEEDED) {
                 warehouses.lastSlotRead(context, target).ifPresent(s -> observedBins.put(position, s));
             } else {
@@ -226,21 +286,18 @@ final class ClassificationRound implements TaskModuleExecutor {
         });
     }
 
-    private StorageAutomationPort.QuotaDelivery waitingDelivery(BlockPosition position,
+    private StorageAutomationPort.QuotaDelivery waitingDelivery(String item, int local,
             Map<String, Integer> expected) {
-        var carried = backpack();
-        for (var pending : waitingItems.entrySet()) {
-            if (!position.equals(pending.getValue())) continue;
-            String item = pending.getKey();
-            int count = carried.getOrDefault(item, 0);
-            var entry = cargo.identity(item);
-            if (count == 0 || entry.kind() != LOOSE) continue;
-            return new StorageAutomationPort.QuotaDelivery(item, count, entry.stackLimit(), moved -> {
-                delivered += moved;
-                expected.compute(item, (k, n) -> n == moved ? null : n - moved);
-            });
-        }
-        return null;
+        if (item == null) return null;
+        int count = backpack().getOrDefault(item, 0);
+        if (count == 0) return null;
+        // Only incoming cargo earns delivery credit. Local stock must settle back into this bin.
+        if (local > 0) expected.compute(item, (k, n) -> n == local ? null : n - local);
+        return new StorageAutomationPort.QuotaDelivery(item, count, cargo.identity(item).stackLimit(), moved -> {
+            int incoming = Math.max(0, moved - local);
+            delivered += incoming;
+            if (incoming > 0) expected.compute(item, (k, n) -> n == incoming ? null : n - incoming);
+        });
     }
 
     private void releaseTemporary(boolean retry) {

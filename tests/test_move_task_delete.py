@@ -74,7 +74,7 @@ function syncMoveForm() {}
 /** @returns {void} */
 function renderMoveTaskList() {renders++;}
 /** @param {string} text @returns {void} */
-function showMoveMessage(text) {errors.push(text);}
+const page = {showMessage(text) {errors.push(text);}};
 const source = fs.readFileSync(process.argv[1] + "/tasks.js", "utf8");
 const start = source.indexOf("async function deleteMoveTask(");
 const end = source.indexOf("\n    }", start) + 6;

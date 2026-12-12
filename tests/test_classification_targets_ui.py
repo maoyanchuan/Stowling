@@ -32,6 +32,7 @@ def target_page() -> Iterator[Any]:
         """ + draft.group() + "</main></body></html>")
         for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
             page.add_style_tag(content=(WEB / name).read_text(encoding="utf-8"))
+        page.add_script_tag(content=(WEB / "task-autosave.js").read_text(encoding="utf-8"))
         page.add_script_tag(content="""
             window.taskResources = {
                 coordinates: [], regions: [{id:'source', name:'物品来源容器'}],

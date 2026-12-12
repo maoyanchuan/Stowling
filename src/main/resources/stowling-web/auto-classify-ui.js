@@ -101,6 +101,27 @@
     const phaseDisabledControls = new Map();
     const autosave = Autosave.create(elements.form, saveTask,
         () => state.busy || state.loading || state.saving || state.switching);
+    const page = window.StowlingTaskEditor.create({
+        source: "auto-classify", form: elements.form, message: elements.message,
+        draftToggle: elements.draftToggle, autosave, problem,
+        expanded: () => state.expanded,
+        collapse() {
+            state.expanded = false;
+            updateControls();
+        }
+    });
+
+    function problem(reason) {
+        const text = (reason || Auto.validateDraft(state.draft, state.resources)[0] || "").split("；")[0];
+        return page.locate(text, [
+            [/检测间隔/, "auto-detection-interval"], [/检测点|拾取点/, "auto-detection-point"],
+            [/半径/, "auto-pickup-radius"], [/倒计时|延时/, "auto-follow-up-delay"],
+            [/后续任务/, "auto-follow-up-task"], [/空盒保留/, "auto-empty-cache-limit"],
+            [/空盒仓库/, "auto-empty-warehouse-location"], [/机器人仓库/, "robot-warehouse-location"],
+            [/总溢出|溢出/, "auto-overflow-storage-location"], [/不可分类/, "auto-unclassifiable-location"],
+            [/物品来源|缓存位置|来源容器/, "auto-cache-location"], [/分类区|分类目标/, "auto-classification-targets"]
+        ]);
+    }
 
     /** @param {HTMLElement} content @returns {void} */
     function wrapSettingsContent(content) {
@@ -119,16 +140,6 @@
     function locked() {
         return state.loading || state.busy || state.saving || state.switching
             || !state.ready || !Stowling.isConnected();
-    }
-
-    /**
-     * @param {string} text
-     * @param {boolean} [error]
-     * @returns {void}
-     */
-    function showMessage(text, error = false) {
-        elements.message.textContent = text;
-        elements.message.classList.toggle("error", error);
     }
 
     const canView = () => (typeof Stowling.canViewTask === "function"
@@ -652,7 +663,8 @@
 
         const boxHost = document.querySelector("#auto-empty-box-settings");
         if (boxHost) boxHost.hidden = !classification;
-        elements.yieldMode.closest("label").hidden = !classification;
+        elements.yieldMode.closest(".move-field").hidden = !classification;
+        document.querySelector("#pickup-queue-note").hidden = !pickup;
         cleanup.setSupplyVisible?.(!classification);
         boxSettings?.refresh();
         const remainderHost = document.querySelector("#auto-remainder-settings");
@@ -670,7 +682,8 @@
             draftSvg.setAttribute("viewBox", "0 0 32 32");
             draftSvg.replaceChildren(...Array.from(replacement.children));
         }
-        elements.draftRun.hidden = !classification;
+        elements.draftRun.hidden = !kind;
+        elements.draftRun.setAttribute("aria-label", classification ? "运行分类任务" : "开启掉落物拾取");
         elements.combinedPreview.hidden = Boolean(kind);
         elements.cacheLabel.textContent = classification ? "物品来源" : "缓存位置";
         elements.followUpField.hidden = !pickup;
@@ -731,10 +744,8 @@
         elements.draftToggle.disabled = disabled;
         const isNew = state.active && !state.draft.id;
         elements.draft.hidden = !isNew;
-        void window.StowlingSettings.reveal(elements.draftBody, isNew && state.expanded);
-        elements.draftToggle.setAttribute("aria-expanded", String(isNew && state.expanded));
-        elements.draftToggle.setAttribute("aria-label",
-            `${state.expanded ? "收起" : "展开"}${elements.draftTitle.textContent}设置`);
+        page.disclose(elements.draftToggle, elements.draftBody, isNew && state.expanded,
+            elements.draftTitle.textContent);
         elements.remove.hidden = !state.draft.id || !editAllowed;
         elements.remove.disabled = disabled || !editAllowed || editingRunning;
         for (const [id, row] of rows) {
@@ -753,8 +764,6 @@
             row.listening.disabled = disabled || pending || (!active && selected && state.dirty)
                 || (!active && !runAllowed) || stopBlocked;
             row.listening.setAttribute("aria-busy", String(pending));
-            row.button.setAttribute("aria-expanded", String(expanded));
-            row.button.setAttribute("aria-label", `${expanded ? "收起" : "展开"}${item.name}设置`);
             if (row.listening) {
                 const action = row.listening.checked ? "关闭" : "开始";
                 row.listening.setAttribute("aria-label", `${action}任务：${item.name}`);
@@ -763,7 +772,7 @@
                     : !active && selected && state.dirty
                         ? "修改保存后可开始任务" : `${action}任务`;
             }
-            void window.StowlingSettings.reveal(row.body, expanded);
+            page.disclose(row.button, row.body, expanded, item.name);
             row.status.textContent = pending ? "正在切换任务状态"
                 : active ? classification ? "排队或运行中" : "监听中"
                     : selected && state.dirty ? "未保存修改" : "已保存";
@@ -778,13 +787,6 @@
         }
     }
 
-    /** @returns {void} */
-    function notifyCardOpen() {
-        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
-            detail: {source: "auto-classify"}
-        }));
-    }
-
     /**
      * @param {object | null} [item]
      * @param {string} [kind]
@@ -796,21 +798,18 @@
         }
         if (item && state.draft.id === item.id) {
             state.expanded = !state.expanded;
-            if (state.expanded) notifyCardOpen();
+            if (state.expanded) page.claim();
             updateControls();
             return;
         }
-        if (state.dirty && !window.confirm("当前修改尚未保存，切换任务会丢弃修改。继续？")) {
-            return;
-        }
-        autosave.cancel();
+        if (!page.switchDraft(state.dirty)) return;
         state.original = item;
         state.draftRevision = state.revision;
         state.draft = item ? Auto.draftFromTask(item)
             : Auto.newDraft(kind);
         state.active = !item;
         state.expanded = true;
-        notifyCardOpen();
+        page.claim();
         state.dirty = false;
         state.phase.collection = false;
         state.phase.pickup = false;
@@ -819,7 +818,7 @@
         state.phase.warehouse = false;
         syncForm();
         renderList();
-        showMessage(item ? "已保存" : "配置完整后自动保存");
+        page.showMessage(item ? "已保存" : "配置完整后自动保存");
     }
 
     /**
@@ -902,6 +901,7 @@
                 : response.item.enabled ? "已开始监听"
                     : pickup ? "已停止监听并取消当前任务" : "已停止监听，已排队任务会继续执行");
         } catch (error) {
+            if (enabled) page.startFailed(row.listening, error);
             Stowling.handleError(error, "切换任务运行状态失败");
         } finally {
             state.switching = false;
@@ -965,12 +965,12 @@
             payload = Auto.payload(state.draft, state.resources);
             delete payload.enabled;
         } catch (error) {
-            showMessage(String(error.message || error), true);
+            page.showMessage(String(error.message || error), true);
             return;
         }
         state.saving = true;
         try {
-            showMessage("正在自动保存…");
+            page.showMessage("正在自动保存…");
             const id = state.draft.id;
             const response = id
                 ? await Autosave.write(`${endpoint}/${encodeURIComponent(id)}`, "PUT",
@@ -980,7 +980,7 @@
                 : await Autosave.write(endpoint, "POST", payload);
             const preserveDirty = state.editVersion !== version;
             applySave(response, preserveDirty);
-            showMessage(preserveDirty ? "未保存修改" : "已自动保存");
+            page.showMessage(preserveDirty ? "未保存修改" : "已自动保存");
             const detail = id ? {
                 source: "auto-classify",
                 action: "update",
@@ -994,12 +994,11 @@
                 ? new CustomEvent("stowling:tasks-changed", {detail})
                 : new Event("stowling:tasks-changed"));
         } catch (error) {
-            showMessage(String(error.message || "保存失败，请刷新重试。"), true);
+            page.showMessage(String(error.message || "保存失败，请刷新重试。"), true);
             Stowling.handleError(error, "保存自动分类失败");
         } finally {
             state.saving = false;
             updateControls();
-            if (state.dirty) autosave.schedule();
         }
     }
 
@@ -1034,7 +1033,7 @@
             renderList();
             Stowling.showToast("自动分类任务已删除");
         } catch (error) {
-            showMessage(String(error.message || "操作失败，请刷新重试"), true);
+            page.showMessage(String(error.message || "操作失败，请刷新重试"), true);
             Stowling.handleError(error, "删除自动分类失败");
         } finally {
             state.busy = false;
@@ -1043,12 +1042,14 @@
         }
     }
 
-    elements.newTask.addEventListener("click", () => selectTask(null, "PICKUP"));
-    elements.newClassification.addEventListener("click", () => selectTask(null, "CLASSIFICATION"));
+    page.bindEntry(elements.newTask, () => state.active && state.draft.kind === "PICKUP",
+        () => selectTask(null, "PICKUP"));
+    page.bindEntry(elements.newClassification, () => state.active && state.draft.kind === "CLASSIFICATION",
+        () => selectTask(null, "CLASSIFICATION"));
     elements.draftToggle.addEventListener("click", () => {
         if (!unavailable()) {
             state.expanded = !state.expanded;
-            if (state.expanded) notifyCardOpen();
+            if (state.expanded) page.claim();
             updateControls();
         }
     });
@@ -1098,13 +1099,8 @@
         if (event.target === elements.targets) renderClassificationOrder();
         state.editVersion += 1;
         state.dirty = true;
-        showMessage("未保存修改");
+        page.changed();
         updateControls();
-        autosave.schedule();
-    });
-    elements.form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        void autosave.flush();
     });
     elements.remove.addEventListener("click", () => void deleteTask());
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
@@ -1127,11 +1123,6 @@
     });
     document.addEventListener("stowling:refresh-task-status", ({detail}) => {
         syncClassificationRuns(detail.pending || []);
-    });
-    document.addEventListener("stowling:task-card-open", (event) => {
-        if (event?.detail?.source === "auto-classify" || !state.expanded) return;
-        state.expanded = false;
-        updateControls();
     });
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {
         state.recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];

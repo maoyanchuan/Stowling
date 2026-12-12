@@ -86,6 +86,20 @@
     const moveSelect = window.StowlingTaskSelect?.create(elements.moveForm);
     const moveSave = Autosave.create(elements.moveForm, saveMoveTask,
         () => state.moveBusy || state.moveLoading || state.moveSaving);
+    const page = window.StowlingTaskEditor.create({
+        source: "move", form: elements.moveForm, message: elements.moveMessage,
+        draftToggle: elements.moveDraftToggle, autosave: moveSave, problem,
+        expanded: () => state.moveFormOpen,
+        collapse() {
+            state.moveFormOpen = false;
+            syncMoveDisclosure();
+        }
+    });
+
+    function problem(reason) {
+        const text = reason || Move.validateDraft(state.moveDraft, state.coordinates)[0];
+        return text && /坐标|移动目标/.test(text) ? [elements.moveCoordinate, text] : null;
+    }
 
     const canManageRuntime = () => (typeof Stowling.canManageRuntime === "function"
         ? Stowling.canManageRuntime() : true);
@@ -318,13 +332,8 @@
         elements.moveForm.hidden = false;
         moveSelect?.refresh(true);
         elements.moveDraftCard.hidden = !newDraft;
-        void window.StowlingSettings.reveal(elements.moveDraftBody,
-            newDraft && state.moveFormOpen);
-        elements.moveDraftToggle.setAttribute("aria-expanded", String(
-            newDraft && state.moveFormOpen
-        ));
-        elements.moveDraftToggle.setAttribute("aria-label", state.moveFormOpen
-            ? "收起移动到坐标设置" : "展开移动到坐标设置");
+        page.disclose(elements.moveDraftToggle, elements.moveDraftBody,
+            newDraft && state.moveFormOpen, "移动到坐标");
         const savedCount = state.moveTasks.length + state.autoTaskCount + state.autoEatTaskCount
             + state.materialTaskCount + state.refreshTaskCount + state.craftRestockTaskCount;
         elements.movePlaceholder.hidden = !state.moveResourcesReady || savedCount > 0 || newDraft
@@ -334,19 +343,8 @@
         for (const [id, row] of moveRows) {
             const selected = state.moveDraft.id === id;
             const expanded = selected && state.moveFormOpen;
-            row.button.setAttribute("aria-expanded", String(expanded));
-            row.button.setAttribute("aria-label", `${expanded ? "收起" : "展开"}任务设置`);
-            void window.StowlingSettings.reveal(row.body, expanded);
+            page.disclose(row.button, row.body, expanded, "任务");
         }
-    }
-
-    /**
-     * @returns {void}
-     */
-    function notifyMoveCardOpen() {
-        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
-            detail: {source: "move"}
-        }));
     }
 
     /**
@@ -360,14 +358,11 @@
         }
         if (task && state.moveDraft.id === task.id) {
             state.moveFormOpen = !state.moveFormOpen;
-            if (state.moveFormOpen) notifyMoveCardOpen();
+            if (state.moveFormOpen) page.claim();
             syncMoveDisclosure();
             return;
         }
-        if (state.moveDirty && !window.confirm("当前修改尚未保存，切换任务会丢弃修改。继续？")) {
-            return;
-        }
-        moveSave.cancel();
+        if (!page.switchDraft(state.moveDirty)) return;
         state.moveOriginal = task;
         state.moveDraftRevision = state.moveRevision;
         state.moveDraft = task
@@ -375,8 +370,8 @@
         state.moveDirty = false;
         state.moveDraftActive = !task;
         state.moveFormOpen = true;
-        notifyMoveCardOpen();
-        showMoveMessage(task ? "已保存" : "选择目标后自动保存");
+        page.claim();
+        page.showMessage(task ? "已保存" : "选择目标后自动保存");
         syncMoveForm();
         renderMoveTaskList();
         if (task) {
@@ -395,7 +390,7 @@
             return;
         }
         state.moveFormOpen = !state.moveFormOpen;
-        if (state.moveFormOpen) notifyMoveCardOpen();
+        if (state.moveFormOpen) page.claim();
         syncMoveDisclosure();
     }
 
@@ -494,16 +489,6 @@
     }
 
     /**
-     * @param {string} text
-     * @param {boolean} [error]
-     * @returns {void}
-     */
-    function showMoveMessage(text, error = false) {
-        elements.moveMessage.textContent = text;
-        elements.moveMessage.classList.toggle("error", error);
-    }
-
-    /**
      * @param {object} response
      * @param {string} existingId
      * @returns {void}
@@ -544,19 +529,19 @@
         const original = state.moveDraft.id
             ? state.moveTasks.find((task) => task.id === state.moveDraft.id) : null;
         if (state.moveDraft.id && !original) {
-            showMoveMessage("任务已不存在或流程已更改，请重新选择任务。", true);
+            page.showMessage("任务已不存在或流程已更改，请重新选择任务。", true);
             return;
         }
         let task;
         try {
             task = Move.createTask(state.moveDraft, state.coordinates, original);
         } catch (error) {
-            showMoveMessage(String(error.message || error), true);
+            page.showMessage(String(error.message || error), true);
             return;
         }
         state.moveSaving = true;
         try {
-            showMoveMessage("正在自动保存…");
+            page.showMessage("正在自动保存…");
             const payload = Model.payloadTask(task);
             const endpoint = "/v1/tasks";
             const response = task.id
@@ -578,14 +563,13 @@
                     }
                 })
                 : new Event("stowling:tasks-changed"));
-            showMoveMessage(preserveDirty ? "未保存修改" : "已自动保存");
+            page.showMessage(preserveDirty ? "未保存修改" : "已自动保存");
         } catch (error) {
-            showMoveMessage(String(error.message || "自动保存失败，请刷新重试"), true);
+            page.showMessage(String(error.message || "自动保存失败，请刷新重试"), true);
             Stowling.handleError(error, "保存移动任务失败");
         } finally {
             state.moveSaving = false;
             updateMoveControls();
-            if (state.moveDirty) moveSave.schedule();
         }
     }
 
@@ -630,6 +614,7 @@
         } catch (error) {
             Stowling.handleError(error, enabled ? "开始移动任务失败" : "关闭移动任务失败");
             await loadRuns();
+            if (enabled) page.startFailed(row.run, error);
         } finally {
             state.movePendingRuns.delete(id);
             updateMoveControls();
@@ -646,7 +631,7 @@
         }
         const original = state.moveTasks.find((task) => task.id === state.moveDraft.id);
         if (!original || !Move.isMoveTask(original)) {
-            showMoveMessage("任务已不存在或流程已更改，请刷新任务列表。", true);
+            page.showMessage("任务已不存在或流程已更改，请刷新任务列表。", true);
             return;
         }
         const warning = state.moveDirty ? "未保存的修改也会丢弃。" : "";
@@ -680,7 +665,7 @@
             deleted = true;
             Stowling.showToast("移动任务已删除");
         } catch (error) {
-            showMoveMessage(String(error.message || "删除失败，请刷新重试"), true);
+            page.showMessage(String(error.message || "删除失败，请刷新重试"), true);
             Stowling.handleError(error, "删除移动任务失败");
         } finally {
             state.moveBusy = false;
@@ -1661,29 +1646,19 @@
         }
         void loadRuns();
     });
-    document.addEventListener("stowling:task-card-open", (event) => {
-        if (event?.detail?.source === "move" || !state.moveFormOpen) return;
-        state.moveFormOpen = false;
-        syncMoveDisclosure();
-    });
     document.addEventListener("stowling:monitor-refresh", () => void loadRuns());
-    elements.newMove.addEventListener("click", () => selectMoveTask());
+    page.bindEntry(elements.newMove, () => state.moveDraftActive, () => selectMoveTask());
     elements.moveDraftToggle.addEventListener("click", toggleMoveDraft);
     elements.refreshMove.addEventListener("click", () => void loadMoveResources());
     elements.moveForm.addEventListener("input", () => {
         state.moveEditVersion += 1;
         readMoveForm();
         state.moveDirty = true;
-        showMoveMessage("未保存修改");
+        page.changed();
         updateMoveTarget();
         updateMoveControls();
-        moveSave.schedule();
     });
     elements.removeMove.addEventListener("click", () => void deleteMoveTask());
-    elements.moveForm.addEventListener("submit", (event) => {
-        event.preventDefault();
-        void moveSave.flush();
-    });
     elements.refreshRuns.addEventListener("click", () => void loadRuns());
     elements.exportLogs.addEventListener("click", () => exportMonitorLogs());
     elements.fullExportLogs.addEventListener("click", () => exportMonitorLogs(true));

@@ -505,6 +505,10 @@ document.addEventListener("stowling:task-switch-changed", () => { switchEvents +
 document.addEventListener("stowling:monitor-refresh", () => { monitorRefreshes += 1; });
 
 (async () => {
+    const mockAutosave = window.StowlingTaskAutosave;
+    window.addEventListener ??= () => {};
+    require(require("node:path").join(require("node:path").dirname(process.argv[1]), "task-autosave.js"));
+    window.StowlingTaskAutosave = mockAutosave;
     require(process.argv[1]);
     require(process.argv[2]);
     await connect();
@@ -551,13 +555,17 @@ def test_task_modules_coordinate_single_open_card_via_shared_event() -> None:
         "auto-eat-ui.js": "auto-eat",
         "material-collection-ui.js": "material",
         "refresh-cache-ui.js": "refresh-cache",
+        "craft-restock-ui.js": "craft-restock",
     }
+    shared = (WEB / "task-autosave.js").read_text(encoding="utf-8")
+    assert 'new CustomEvent("stowling:task-card-open"' in shared
+    assert 'document.addEventListener("stowling:task-card-open"' in shared
     for filename, source in expected_sources.items():
         text = (WEB / filename).read_text(encoding="utf-8")
-        assert 'new CustomEvent("stowling:task-card-open"' in text
+        assert "window.StowlingTaskEditor.create(" in text
         assert f'source: "{source}"' in text
-        assert 'document.addEventListener("stowling:task-card-open"' in text
-        assert f'event?.detail?.source === "{source}"' in text
+        assert "page.claim()" in text
+        assert "page.bindEntry(" in text
 
     if NODE is None:
         pytest.skip("Node.js is required")
@@ -665,6 +673,10 @@ globalThis.window = {
 };
 
 (async () => {
+    const mockAutosave = window.StowlingTaskAutosave;
+    window.addEventListener ??= () => {};
+    require(require("node:path").join(require("node:path").dirname(process.argv[1]), "task-autosave.js"));
+    window.StowlingTaskAutosave = mockAutosave;
     require(process.argv[1]);
     require(process.argv[2]);
     require(process.argv[3]);

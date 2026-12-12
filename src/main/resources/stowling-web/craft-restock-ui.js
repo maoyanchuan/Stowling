@@ -568,6 +568,42 @@
     let switching = false;
     let editVersion = 0;
     const autosave = Autosave.create(form, save, () => busy || loading || saving || switching);
+    const page = window.StowlingTaskEditor.create({
+        source: "craft-restock", form, message,
+        draftToggle, autosave, problem,
+        expanded: () => current?.expanded,
+        collapse() {
+            current.expanded = false;
+            controls();
+        }
+    });
+
+    function scheduleError() {
+        if (mode.value === "DAILY" && !time.value) return "请输入每天触发时间";
+        if (mode.value === "INTERVAL" && interval.validity?.valid === false) return "请输入有效的正整数时间间隔";
+        return "";
+    }
+
+    function problem(reason) {
+        let text = reason;
+        if (!text) {
+            try {
+                parameters(readDraftFromForm());
+                text = scheduleError();
+            } catch (error) {
+                text = error.message;
+            }
+        }
+        const missing = draftSources.findIndex(item => item.kind !== "ROBOT_WAREHOUSE" && !item.ref);
+        const refs = sourcesContainer.querySelectorAll(".craft-restock-source-ref");
+        return page.locate(text, [
+            [/补货目标|目标分类区/, targetsSelect],
+            [/原料|原材料|对应的位置/, refs[missing] || refs[0] || addSourceButton],
+            [/盒数上限/, maxBoxesInput], [/工作区/, workAreaSelect], [/放盒/, boxPlacementSelect],
+            [/工作台|工位/, craftingTableSelect], [/切石机/, stonecutterSelect],
+            [/空盒/, emptyBoxSelect], [/溢出/, overflowSelect], [/间隔/, interval], [/每天|触发时间/, time]
+        ]);
+    }
 
     const canView = () => (typeof S.canViewTask === "function"
         ? S.canViewTask("auto_craft_restock") : true);
@@ -577,14 +613,6 @@
         ? S.canEditTask("auto_craft_restock") : true);
     const isAdmin = () => (typeof S.canManageRuntime === "function"
         ? S.canManageRuntime() : true);
-
-    /** @param {HTMLElement} button @param {HTMLElement} body @param {boolean} expanded */
-    function disclose(button, body, expanded) {
-        button.setAttribute("aria-expanded", String(expanded));
-        button.setAttribute("aria-label", (expanded ? "收起" : "展开") + "自动合成补货设置");
-        body.inert = !expanded;
-        void Settings.reveal(body, expanded);
-    }
 
     /** @param {object} run @returns {number} */
     function runTimestamp(run) {
@@ -763,9 +791,8 @@
         if (!current) return;
         editVersion += 1;
         current.dirty = true;
-        showMessage("未保存修改");
+        page.changed();
         controls();
-        autosave.schedule();
     }
 
     /** @returns {void} */
@@ -931,7 +958,7 @@
         const isDraft = current?.task === null;
         draftCard.hidden = !isDraft;
         draftToggle.disabled = disabled;
-        disclose(draftToggle, draftBody, isDraft && current.expanded);
+        page.disclose(draftToggle, draftBody, isDraft && current.expanded, "自动合成补货");
 
         for (const [taskId, row] of savedCards) {
             const selected = current?.task?.id === taskId;
@@ -953,7 +980,7 @@
                 : state.checked ? "停止任务" : "启动任务";
             row.status.textContent = dirty ? "未保存修改" : state.label;
             if (savedTask) renderResultBlock(row, savedTask);
-            disclose(row.button, row.body, selected && current.expanded);
+            page.disclose(row.button, row.body, selected && current.expanded, "自动合成补货");
         }
     }
 
@@ -1117,14 +1144,7 @@
         interval.value = String(minutes / Number(unit.value));
         id("craft-restock-zone").textContent = current.zone;
         remove.hidden = !task;
-        showMessage(task ? "" : "填写目标、原料来源与工作区后自动保存");
-    }
-
-    /** @returns {void} */
-    function notifyCardOpen() {
-        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
-            detail: {source: "craft-restock"}
-        }));
+        page.showMessage(task ? "" : "填写目标、原料来源与工作区后自动保存");
     }
 
     /** @param {object|null} [task] @returns {void} */
@@ -1134,8 +1154,7 @@
         if (current && current.task?.id === task?.id) {
             current.expanded = !current.expanded;
         } else {
-            if (current?.dirty && !window.confirm("当前修改尚未保存。仍要切换任务吗？")) return;
-            autosave.cancel();
+            if (!page.switchDraft(current?.dirty)) return;
             current = {
                 task,
                 revision,
@@ -1152,7 +1171,7 @@
             scheduleSettings.setExpanded(false);
             fillForm(task);
         }
-        if (current.expanded) notifyCardOpen();
+        if (current.expanded) page.claim();
         controls();
         syncCount();
         row.button.focus();
@@ -1277,13 +1296,6 @@
             : new Event("stowling:tasks-changed"));
     }
 
-    /** @param {string} value @param {boolean} [error] */
-    function showMessage(value, error = false) {
-        message.hidden = !value;
-        message.textContent = value;
-        message.classList.toggle("error", error);
-    }
-
     /** @returns {Promise<void>} */
     async function save() {
         if (!current?.dirty || busy || loading || saving || switching || !S.isConnected()) return;
@@ -1294,10 +1306,8 @@
         try {
             const taskId = current.task?.id;
             const stepParameters = parameters(draft);
-            if (mode.value === "DAILY" && !time.value) throw new Error("请输入每天触发时间");
-            if (mode.value === "INTERVAL" && interval.validity?.valid === false) {
-                throw new Error("请输入有效的正整数时间间隔");
-            }
+            const error = scheduleError();
+            if (error) throw new Error(error);
             const payload = {
                 cleanupPolicy: {...current.task?.cleanupPolicy,
                     yieldMode: id("craft-restock-yield").value},
@@ -1318,7 +1328,7 @@
                 }
             }
             saving = true;
-            showMessage("正在自动保存…");
+            page.showMessage("正在自动保存…");
             const response = taskId
                 ? await Autosave.write(`${endpoint}/${taskId}`, "PUT", payload,
                     () => Autosave.latestRevision(endpoint,
@@ -1341,15 +1351,14 @@
                 previousRevision,
                 revision: response.revision
             } : null);
-            showMessage(current.dirty ? "未保存修改" : "已自动保存");
+            page.showMessage(current.dirty ? "未保存修改" : "已自动保存");
         } catch (error) {
             const bad = invalidSection(draft, scheduleDraft);
             if (bad) sectionDisclosures[bad]?.setExpanded(true);
-            showMessage(error.message, true);
+            page.showMessage(error.message, true);
         } finally {
             saving = false;
             controls();
-            if (current?.dirty) autosave.schedule();
         }
     }
 
@@ -1396,6 +1405,7 @@
                 ? response.scheduleEnabled ? "已开启定时自动合成补货" : "自动合成补货任务已入队"
                 : response.runState === "INTERRUPTING" ? "正在安全收尾并停止补货" : "自动合成补货已暂停");
         } catch (error) {
+            if (enabled) page.startFailed(savedCards.get(taskId)?.toggle, error);
             S.handleError(error, "切换自动合成补货任务失败");
         } finally {
             switching = false;
@@ -1430,13 +1440,7 @@
         }
     }
 
-    add.addEventListener("click", () => {
-        if (current?.task === null && current.expanded) {
-            draftToggle.focus();
-        } else {
-            open();
-        }
-    });
+    page.bindEntry(add, () => current?.task === null, () => open());
     draftToggle.addEventListener("click", () => open());
     remove.addEventListener("click", () => void deleteTask());
     addSourceButton.addEventListener("click", () => {
@@ -1457,10 +1461,6 @@
     form.addEventListener("input", (event) => {
         if (event.target?.closest?.("#craft-restock-sources-list")) return;
         markDirty();
-    });
-    form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        void autosave.flush();
     });
     id("refresh-move-tasks").addEventListener("click", () => void load());
     document.addEventListener("stowling:tasks-changed", (event) => {
@@ -1483,11 +1483,6 @@
             .map((trigger) => [trigger.targetTaskId, trigger.nextAt]));
         runStates = new Map(event.detail.pending.map((run) => [run.taskId, run.state]));
         renderNextTimes();
-        controls();
-    });
-    document.addEventListener("stowling:task-card-open", (event) => {
-        if (event?.detail?.source === "craft-restock" || !current?.expanded) return;
-        current.expanded = false;
         controls();
     });
     let lastTerminalRunKey = "";

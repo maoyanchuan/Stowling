@@ -116,7 +116,7 @@ def test_material_task_card_keeps_delete_in_editor_and_reports_autosave() -> Non
     assert "header.append(title, button, run);" in rows
     assert "card.append(header, result, body, state);" in rows
     assert "Settings.switchControl(" in rows
-    assert 'showStatus(current.dirty ? "未保存修改" : "已自动保存")' in source
+    assert 'page.showMessage(current.dirty ? "未保存修改" : "已自动保存")' in source
     assert 'S.showToast("材料收集任务已删除")' in source
 
 

@@ -219,7 +219,7 @@
                                        title="填写目标、原料来源与工作区并自动保存后可启动任务">
                             </div>
                             <div id="craft-restock-draft-body" class="pickup-task-body" hidden>
-                                <form id="craft-restock-form" class="craft-restock-task-form" novalidate>
+                                <form id="craft-restock-form" class="craft-restock-task-form" data-task-editor novalidate>
                                     <fieldset disabled>
                                         <details id="craft-restock-supply-settings"
                                                  class="settings-disclosure">
@@ -417,14 +417,6 @@
                                             </div>
                                         </details>
 
-                                        <label class="move-field" for="craft-restock-yield">
-                                            <span>中断方式</span>
-                                            <select id="craft-restock-yield">
-                                                <option value="STAGE">阶段完成中断</option>
-                                                <option value="NEVER">不可中断</option>
-                                            </select>
-                                            <small>做完并送出当前批次，收好临时盒。剩余成品优先放回原料区，下次先送现货。</small>
-                                        </label>
                                         <details id="craft-restock-schedule-settings"
                                                  class="settings-disclosure">
                                             <summary id="craft-restock-schedule-summary"
@@ -507,6 +499,14 @@
                                             </div>
                                         </details>
 
+                                        <label class="move-field" for="craft-restock-yield">
+                                            <span>中断方式</span>
+                                            <select id="craft-restock-yield">
+                                                <option value="STAGE">阶段完成中断</option>
+                                                <option value="NEVER">不可中断</option>
+                                            </select>
+                                            <small>做完并送出当前批次，收好临时盒。剩余成品优先放回原料区，下次先送现货。</small>
+                                        </label>
                                         <p id="craft-restock-message" class="field-message"
                                            role="status" aria-live="polite" hidden></p>
                                         <div class="coordinate-task-actions">
@@ -551,7 +551,7 @@
                                        title="选择选区并自动保存后可启动任务">
                             </div>
                             <div id="refresh-cache-draft-body" class="pickup-task-body" hidden>
-                                <form id="refresh-cache-form" class="refresh-cache-task-form">
+                                <form id="refresh-cache-form" class="refresh-cache-task-form" data-task-editor>
                                     <fieldset disabled>
                                         <div class="move-field">
                                             <span class="settings-copy">
@@ -570,15 +570,6 @@
                                         </div>
                                         <p id="refresh-target-order" class="move-target-note"
                                            aria-live="polite" hidden></p>
-                                        <label class="move-field" for="refresh-yield">
-                                            <span>中断方式</span>
-                                            <select id="refresh-yield">
-                                                <option value="IMMEDIATE">随时中断</option>
-                                                <option value="STAGE">阶段完成中断</option>
-                                                <option value="NEVER">不可中断</option>
-                                            </select>
-                                            <small>随时中断会停止赶路，已打开的箱子读完再让位。阶段完成中断会先完成当前箱的盘点。</small>
-                                        </label>
                                         <label class="move-field" for="refresh-schedule-mode">
                                             <span>触发方式</span>
                                             <select id="refresh-schedule-mode">
@@ -635,6 +626,15 @@
                                                 </label>
                                             </div>
                                         </div>
+                                        <label class="move-field" for="refresh-yield">
+                                            <span>中断方式</span>
+                                            <select id="refresh-yield">
+                                                <option value="IMMEDIATE">随时中断</option>
+                                                <option value="STAGE">阶段完成中断</option>
+                                                <option value="NEVER">不可中断</option>
+                                            </select>
+                                            <small>随时中断会停止赶路，已打开的箱子读完再让位。阶段完成中断会先完成当前箱的盘点。</small>
+                                        </label>
                                         <p id="refresh-cache-message" class="field-message"
                                            role="status" aria-live="polite" hidden></p>
                                         <div class="coordinate-task-actions">
@@ -679,7 +679,7 @@
                                        title="添加材料、选择取货来源与交付位置并自动保存后可运行">
                             </div>
                             <div id="material-draft-body" class="pickup-task-body" hidden>
-                                <form id="material-task-form" class="material-task-form" novalidate>
+                                <form id="material-task-form" class="material-task-form" data-task-editor novalidate>
                                     <fieldset disabled>
                                         <details id="material-source-settings"
                                                  class="settings-disclosure">
@@ -898,14 +898,6 @@
                                                 </div>
                                             </div>
                                         </details>
-                                        <label class="move-field" for="material-yield">
-                                            <span>中断方式</span>
-                                            <select id="material-yield">
-                                                <option value="STAGE">阶段完成中断</option>
-                                                <option value="NEVER">不可中断</option>
-                                            </select>
-                                            <small>停止新取料，交付已有材料并收盒，恢复时复查交付箱。</small>
-                                        </label>
                                         <div id="material-storage-settings"></div>
                                         <details id="material-history" class="settings-disclosure" hidden>
                                             <summary class="settings-row" id="material-history-toggle">
@@ -917,6 +909,14 @@
                                             </summary>
                                             <div id="material-history-list" class="settings-detail" hidden></div>
                                         </details>
+                                        <label class="move-field" for="material-yield">
+                                            <span>中断方式</span>
+                                            <select id="material-yield">
+                                                <option value="STAGE">阶段完成中断</option>
+                                                <option value="NEVER">不可中断</option>
+                                            </select>
+                                            <small>停止新取料，交付已有材料并收盒，恢复时复查交付箱。</small>
+                                        </label>
                                         <p id="material-save-status" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="coordinate-task-actions">
@@ -961,7 +961,7 @@
                                        title="自动保存后可开始监听">
                             </div>
                             <div id="auto-eat-draft-body" class="pickup-task-body" hidden>
-                                <form id="auto-eat-form" class="auto-eat-task-form">
+                                <form id="auto-eat-form" class="auto-eat-task-form" data-task-editor>
                                     <fieldset disabled>
                                         <div class="move-field">
                                             <span class="settings-copy">
@@ -993,13 +993,6 @@
                                                    spellcheck="false" autocomplete="off" required>
                                             <datalist id="auto-eat-suggestions"></datalist>
                                         </div>
-                                        <label class="move-field" for="auto-eat-special">
-                                            <span>特殊任务</span>
-                                            <select id="auto-eat-special">
-                                                <option value="false" data-description="按入队顺序执行，进食期间不让位">关闭</option>
-                                                <option value="true" selected data-description="排到队首，等待安全让位，吃完恢复原任务">开启</option>
-                                            </select>
-                                        </label>
                                         <div class="move-field auto-eat-switch-row">
                                             <span class="settings-copy">
                                                 <label for="auto-eat-refill">自动补给</label>
@@ -1081,6 +1074,14 @@
                                                 </div>
                                             </div>
                                         </div>
+                                        <label class="move-field" for="auto-eat-special">
+                                            <span>特殊任务</span>
+                                            <select id="auto-eat-special">
+                                                <option value="false" data-description="按入队顺序执行，进食期间不让位">关闭</option>
+                                                <option value="true" selected data-description="排到队首，等待安全让位，吃完恢复原任务">开启</option>
+                                            </select>
+                                            <small>开启后优先排队，等当前任务安全让位，吃完后恢复原任务。</small>
+                                        </label>
                                         <p id="auto-eat-message" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="coordinate-task-actions">
@@ -1123,7 +1124,7 @@
                                        aria-describedby="move-draft-status">
                             </div>
                             <div id="move-draft-body" class="pickup-task-body" hidden>
-                                <form id="move-task-form" class="coordinate-task-form"
+                                <form id="move-task-form" class="coordinate-task-form" data-task-editor
                                       hidden novalidate>
                                     <fieldset id="move-task-fields" disabled>
                                         <div id="move-saved-target" class="move-field">
@@ -1182,7 +1183,7 @@
                                        title="配置完整并自动保存后可开始任务">
                             </div>
                             <div id="auto-draft-body" class="pickup-task-body" hidden>
-                                <form id="auto-task-form" class="auto-task-form" hidden novalidate>
+                                <form id="auto-task-form" class="auto-task-form" data-task-editor hidden novalidate>
                                     <fieldset id="auto-task-fields" disabled>
                                         <ol id="combined-task-preview" class="auto-phase-preview"
                                             aria-label="任务的两段流程" hidden>
@@ -1293,7 +1294,6 @@
                                                     </div>
                                                 </section>
 
-                                                <p id="pickup-queue-note" class="auto-config-note">拾取和存放期间不让位，清理完本轮掉落物后再执行其他任务。</p>
                                             </div>
                                         </section>
                                         <section class="auto-config-section"
@@ -1485,6 +1485,8 @@
                                                 </p>
                                             </div>
                                         </section>
+                                        <div id="auto-cleanup-settings"></div>
+                                        <p id="pickup-queue-note" class="auto-config-note">拾取和存放期间不让位，清理完本轮掉落物后再执行其他任务。</p>
                                         <label class="move-field" for="classification-yield">
                                             <span>中断方式</span>
                                             <select id="classification-yield">
@@ -1493,7 +1495,6 @@
                                             </select>
                                             <small>送完手上这一批货，收盒后再让位。</small>
                                         </label>
-                                        <div id="auto-cleanup-settings"></div>
                                         <p id="auto-task-message" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="coordinate-task-actions">

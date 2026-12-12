@@ -444,6 +444,10 @@ document.addEventListener("stowling:task-switch-changed", ({detail}) => changes.
 document.addEventListener("stowling:auto-tasks-changed", () => changes.push("reload"));
 
 (async () => {
+    const mockAutosave = window.StowlingTaskAutosave;
+    window.addEventListener ??= () => {};
+    require(require("node:path").join(require("node:path").dirname(process.argv[1]), "task-autosave.js"));
+    window.StowlingTaskAutosave = mockAutosave;
     require(process.argv[1]);
     require(process.argv[2]);
     await connect();
@@ -598,6 +602,10 @@ function input(target) {
     element("#auto-task-form").dispatchEvent(event);
 }
 (async () => {
+    const mockAutosave = window.StowlingTaskAutosave;
+    window.addEventListener ??= () => {};
+    require(require("node:path").join(require("node:path").dirname(process.argv[1]), "task-autosave.js"));
+    window.StowlingTaskAutosave = mockAutosave;
     require(process.argv[1]);
     require(process.argv[2]);
     await connect();

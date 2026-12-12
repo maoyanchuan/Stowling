@@ -121,6 +121,31 @@
     let saving = false;
     let editVersion = 0;
     const autosave = Autosave.create(form, save, () => busy || loading || saving);
+    const page = window.StowlingTaskEditor.create({
+        source: "material", form, message: saveStatus,
+        draftToggle, autosave, problem,
+        expanded: () => current?.expanded,
+        collapse() {
+            current.expanded = false;
+            controls();
+        }
+    });
+
+    function materialError() {
+        if (!hasList()) return "请添加材料或上传投影，空清单不会覆盖已保存任务";
+        if (Object.keys(requestedMaterials()).length && !sourceSelection.length) return "请选择取货分类区或区域";
+        if (!destination.value) return "请选择交付容器或区域";
+        if (boxedDelivery.checked && supplySelection.includes(destination.value)) return "交付位置与空盒仓库不能相同";
+        return "";
+    }
+
+    function problem(reason) {
+        return page.locate(reason || materialError(), [
+            [/空盒/, "material-supply"], [/交付|目的地/, "material-destination"],
+            [/取货|来源/, "material-source-zone"], [/投影文件/, "material-file"],
+            [/清单|添加材料/, "material-query"]
+        ]);
+    }
 
     /** @param {string} id @returns {boolean} */
     function isShulkerBoxId(id) {
@@ -132,18 +157,6 @@
     function isMinecartId(id) {
         return id === "minecraft:minecart"
             || (id.startsWith("minecraft:") && id.endsWith("_minecart"));
-    }
-
-    /**
-     * @param {HTMLElement} button
-     * @param {HTMLElement} body
-     * @param {boolean} expanded
-     * @returns {void}
-     */
-    function disclose(button, body, expanded) {
-        button.setAttribute("aria-expanded", String(expanded));
-        body.inert = !expanded;
-        void Settings.reveal(body, expanded);
     }
 
     const canView = () => (typeof S.canViewTask === "function"
@@ -221,9 +234,7 @@
         const isDraft = current?.id === null;
         draft.hidden = !isDraft;
         draftToggle.disabled = disabled;
-        draftToggle.setAttribute("aria-label",
-            `${isDraft && current.expanded ? "收起" : "展开"}自动收集材料设置`);
-        disclose(draftToggle, draftBody, isDraft && current.expanded);
+        page.disclose(draftToggle, draftBody, isDraft && current.expanded, "自动收集材料");
         for (const [id, row] of taskRows) {
             const selected = current?.id === id;
             const activeRuns = activeRunsByTask.get(id) || [];
@@ -232,8 +243,6 @@
             const stopBlocked = running && !admin;
             const unsaved = selected && current.dirty;
             row.button.disabled = disabled;
-            row.button.setAttribute("aria-label",
-                `${selected && current.expanded ? "收起" : "展开"}${row.name}设置`);
             row.run.checked = pending ?? running;
             row.run.disabled = disabled || pending !== undefined
                 || (!running && (unsaved || !runAllowed)) || stopBlocked;
@@ -254,7 +263,7 @@
             if (row.result.textContent !== resultText) {
                 row.result.textContent = resultText;
             }
-            disclose(row.button, row.body, selected && current.expanded);
+            page.disclose(row.button, row.body, selected && current.expanded, row.name);
         }
     }
 
@@ -685,20 +694,13 @@
         boxedSettings.refresh();
         previewStatus.textContent = task ? "换投影会保留手动添加的材料"
             : "可选，支持单独手动添加";
-        showStatus(task ? "" : "添加材料、选择取货来源和交付位置后自动保存");
+        page.showMessage(task ? "" : "添加材料、选择取货来源和交付位置后自动保存");
         historySettings.setExpanded(false);
         historyEntries = [];
         renderHistory();
         void loadHistory();
         void refreshStock();
         if (!catalog.size) void loadCatalog();
-    }
-
-    /** @returns {void} */
-    function notifyCardOpen() {
-        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
-            detail: {source: "material"}
-        }));
     }
 
     /** @param {object|null} task @returns {void} */
@@ -713,8 +715,7 @@
                 void loadHistory();
             }
         } else {
-            if (current?.dirty && !window.confirm("当前修改尚未保存。仍要切换任务吗？")) return;
-            autosave.cancel();
+            if (!page.switchDraft(current?.dirty)) return;
             current = {id, revision, task, expanded: true, dirty: false};
             row.body.append(form);
             formHost = row.body;
@@ -723,7 +724,7 @@
             unstackableSettings.setExpanded(false);
             fillForm(task);
         }
-        if (current.expanded) notifyCardOpen();
+        if (current.expanded) page.claim();
         controls();
         notifyCount();
         row.button.focus();
@@ -961,46 +962,24 @@
         }
     }
 
-    /** @param {string} text @param {boolean} [error] @returns {void} */
-    function showStatus(text, error = false) {
-        saveStatus.textContent = text;
-        saveStatus.classList.toggle("error", error);
-    }
-
     /** @returns {void} */
     function markDirty() {
         editVersion += 1;
         current.dirty = true;
-        showStatus("未保存修改");
+        page.changed();
         controls();
-        autosave.schedule();
     }
 
     /** @returns {Promise<void>} */
     async function save() {
         if (busy || loading || saving || !current?.dirty || !S.isConnected()) return;
-        if (!hasList()) {
-            showStatus("请添加材料或上传投影，空清单不会覆盖已保存任务", true);
-            return;
-        }
-        const hasRequested = Object.keys(requestedMaterials()).length > 0;
-        if (hasRequested && !sourceSelection.length) {
-            showStatus("请选择取货分类区或区域", true);
-            return;
-        }
-        if (!destination.value) {
-            showStatus("请选择交付容器或区域", true);
-            return;
-        }
+        const error = materialError();
+        if (error) return page.showMessage(error, true);
         const id = current.id;
         const previousRevision = revision;
         const version = editVersion;
         const targetRef = destination.value;
         const cleanup = cleanupSettings();
-        if (boxedDelivery.checked && supplySelection.includes(targetRef)) {
-            showStatus("交付位置与空盒仓库不能相同", true);
-            return;
-        }
         const payload = {
             steps: [{
                 ...(id ? {id: current.task.steps[0].id} : {}),
@@ -1024,7 +1003,7 @@
             cleanupPolicy: {...cleanup, destinationRef: cleanup.destinationRef || targetRef}
         };
         saving = true;
-        showStatus("正在自动保存…");
+        page.showMessage("正在自动保存…");
         try {
             const response = id
                 ? await Autosave.write(`${endpoint}/${id}`, "PUT",
@@ -1044,13 +1023,12 @@
                 previousRevision,
                 revision: response.revision
             } : null);
-            showStatus(current.dirty ? "未保存修改" : "已自动保存");
+            page.showMessage(current.dirty ? "未保存修改" : "已自动保存");
         } catch (error) {
-            showStatus(error.message, true);
+            page.showMessage(error.message, true);
         } finally {
             saving = false;
             controls();
-            if (current?.dirty && editVersion !== version) autosave.schedule();
         }
     }
 
@@ -1083,6 +1061,7 @@
             }
             document.dispatchEvent(new Event("stowling:monitor-refresh"));
         } catch (error) {
+            if (enabled) page.startFailed(row.run, error);
             S.handleError(error, enabled ? "运行材料任务失败" : "关闭材料任务失败");
             document.dispatchEvent(new Event("stowling:monitor-refresh"));
         } finally {
@@ -1140,13 +1119,7 @@
         activeRunsByTask = grouped;
     }
 
-    add.addEventListener("click", () => {
-        if (current?.id === null && current.expanded) {
-            draftToggle.focus();
-        } else {
-            selectTask(null);
-        }
-    });
+    page.bindEntry(add, () => current?.id === null, () => selectTask(null));
     draftToggle.addEventListener("click", () => selectTask(null));
     remove.addEventListener("click", () => void deleteTask());
     byId("refresh-move-tasks").addEventListener("click", () => void load());
@@ -1171,10 +1144,6 @@
         renderPreview();
         if (current && event.target !== file) markDirty();
     });
-    form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        void autosave.flush();
-    });
     document.addEventListener("stowling:tasks-changed", (event) => {
         const detail = event?.detail;
         if (detail?.source === "material") return;
@@ -1192,11 +1161,6 @@
     document.addEventListener("stowling:refresh-task-status", (event) => {
         const pending = Array.isArray(event.detail?.pending) ? event.detail.pending : [];
         syncActiveRuns(pending);
-        controls();
-    });
-    document.addEventListener("stowling:task-card-open", (event) => {
-        if (event?.detail?.source === "material" || !current?.expanded) return;
-        current.expanded = false;
         controls();
     });
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {

@@ -366,3 +366,90 @@ def test_dashboard_omits_failure_cooldowns_and_keeps_anomalies(console):
     page.locator("#clear-all-anomalies").click()
     expect(page.locator("#anomaly-count")).to_have_text("0")
     assert [(m, p) for m, p, _ in writes] == [("DELETE", "/v1/task-anomalies/A"), ("DELETE", "/v1/task-anomalies")]
+
+
+def test_task_entries_locate_missing_settings_and_keep_drafts(console):
+    page, _, writes, theme, *_ = console
+    errors = []
+    page.on("pageerror", lambda error: errors.append(error))
+    if theme == "gray":
+        page.set_viewport_size({"width": 390, "height": 820})
+    page.goto("http://stowling.test/tasks.html")
+    expect(page.locator(".move-task-options button:enabled")).to_have_count(7)
+    for entry, field in [
+        ("new-move-task", "move-saved-coordinate"),
+        ("new-auto-task", "auto-detection-point"),
+        ("new-classification-task", "auto-cache-location"),
+        ("new-material-task", "material-query"),
+        ("new-refresh-cache-task", "refresh-cache-target"),
+        ("new-craft-restock-task", "craft-restock-targets"),
+    ]:
+        page.locator("#" + entry).click()
+        expect(page.locator("form:visible")).to_have_count(1)
+        card = page.locator("article:has(form:visible)")
+        card.locator(".pickup-task-header .pickup-task-expand").click()
+        card = page.locator("article:has(#" + field + ")")
+        card.locator(".pickup-task-header .task-switch-help").click()
+        expect(card.locator(".task-issue")).to_be_visible()
+        focus = page.locator("#material-query" if field == "material-query" else
+                             f".task-select-wrap:has(> #{field}) > .task-select-trigger")
+        expect(focus).to_be_focused()
+        expect(focus).to_have_attribute("aria-invalid", "true")
+        expect(focus).to_be_in_viewport()
+        expect(card.locator(".pickup-task-header input")).not_to_be_checked()
+    page.locator("#craft-restock-targets").select_option(index=0, force=True)
+    expect(page.locator(".task-issue")).to_have_count(0)
+    page.locator("#new-craft-restock-task").click()
+    page.locator("#new-move-task").click()
+    page.locator("#craft-restock-editor .task-switch-help").press("Enter")
+    expect(page.locator("#craft-restock-work-summary")).to_have_attribute("aria-expanded", "true")
+    expect(page.locator(".task-select-wrap:has(> #craft-restock-work-area) > .task-select-trigger")).to_be_focused()
+    expect(page.locator(".task-select-wrap:has(> #craft-restock-work-area) > .task-select-trigger")).to_be_in_viewport()
+    assert not errors
+    assert not writes
+
+
+def test_start_error_reopens_saved_task_and_marks_nested_field(console):
+    page, _, writes, _, *ids = console
+    pickup_id = ids[5]
+    page.route("**/auto-classify-tasks/*/start", lambda route: route.fulfill(
+        status=400, json={"error": {"message": "掉落物检测间隔需为 1 至 60 秒"}}
+    ))
+    page.goto("http://stowling.test/tasks.html")
+    page.locator("#new-move-task").click()
+    card = page.locator(f'#auto-task-list article[data-task-id="{pickup_id}"]')
+    card.locator(".pickup-task-header input").click()
+    expect(card.locator(".task-issue")).to_contain_text("检测间隔")
+    expect(card.locator("#auto-pickup-toggle")).to_have_attribute("aria-expanded", "true")
+    expect(card.locator("#auto-detection-interval")).to_be_focused()
+    expect(card.locator("#auto-detection-interval")).to_have_attribute("aria-invalid", "true")
+    expect(page.locator("#move-task-form")).to_be_hidden()
+    expect(card.locator(".pickup-task-header input")).not_to_be_checked()
+    assert not writes
+    page.locator("#auto-detection-interval").fill("4")
+    expect(page.locator(".task-issue")).to_have_count(0)
+    expect(page.locator("#auto-task-message")).to_contain_text("已自动保存")
+
+
+def test_classification_limit_in_nested_menus_is_revealed_without_saving(console):
+    page, _, writes, *_ = console
+    page.goto("http://stowling.test/tasks.html")
+    page.locator("#new-classification-task").click()
+    page.locator("#auto-empty-warehouse-enabled").check()
+    page.locator("#auto-empty-warehouse-location").select_option(index=1, force=True)
+    retain = page.locator("#auto-empty-cache-retain")
+    retain.uncheck()
+    retain.check()
+    limit = page.locator("#auto-empty-cache-limit")
+    limit.fill("4000")
+    expect(page.locator("#auto-task-message")).to_contain_text("3456")
+    toggles = page.locator("#auto-empty-box-settings .settings-option-toggle")
+    for toggle in reversed(toggles.all()):
+        toggle.click()
+    expect(limit).to_be_hidden()
+    page.locator("#auto-task-draft .task-switch-help").click()
+    expect(limit).to_be_focused()
+    expect(limit).to_have_value("4000")
+    expect(page.locator(".task-issue")).to_contain_text("3456")
+    expect(retain).to_be_checked()
+    assert not writes

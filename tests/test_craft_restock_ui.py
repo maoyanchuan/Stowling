@@ -384,6 +384,10 @@ globalThis.window = {
     }
 };
 
+const mockAutosave = window.StowlingTaskAutosave;
+window.addEventListener ??= () => {};
+require(require("node:path").join(require("node:path").dirname(process.argv[1]), "task-autosave.js"));
+window.StowlingTaskAutosave = mockAutosave;
 vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
 vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
 

@@ -352,15 +352,15 @@ def test_move_disclosure_uses_row_controls_and_guards_disconnected_actions() -> 
     controls = between(
         javascript,
         "function updateMoveControls()",
-        "function showMoveMessage(",
+        "function applyMoveSave(",
     )
 
     assert "elements.moveDraftCard.hidden = !newDraft;" in disclosure
-    assert "StowlingSettings.reveal(elements.moveDraftBody," in disclosure
+    assert "page.disclose(elements.moveDraftToggle, elements.moveDraftBody," in disclosure
     assert "elements.movePlaceholder.hidden = !state.moveResourcesReady || savedCount > 0 || newDraft" in disclosure
     same_task = selection.index("if (task && state.moveDraft.id === task.id)")
     dirty_confirm = selection.index(
-        "if (state.moveDirty && !window.confirm("
+        "if (!page.switchDraft(state.moveDirty))"
     )
     assert same_task < dirty_confirm
     for retained in (
@@ -433,6 +433,7 @@ def move_page() -> Iterator[Any]:
         for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
             page.add_style_tag(content=read(name))
         page.add_script_tag(content=r"""
+            window.StowlingScanDiagnostics = {history: async () => ({scans: []})};
             window.backend = {
                 requests: [], errors: [], handlers: [], revision: "1", runs: [],
                 failStart: false, holdStart: false,
@@ -555,7 +556,7 @@ def test_move_card_shows_latest_result_with_switch_off(move_page: Any) -> None:
 
 def test_move_header_uses_template_order_and_separate_controls(move_page: Any) -> None:
     page = move_page
-    card = page.locator(".coordinate-task-module")
+    card = page.locator("#move-task-list .coordinate-task-module")
     assert card.locator(".pickup-task-title").inner_text() == "移动到坐标"
     assert card.locator(".pickup-task-title svg").count() == 1
     assert card.locator(".move-task-summary, .move-task-overview").count() == 0
@@ -597,7 +598,8 @@ def test_move_run_switch_preserves_open_configuration_and_reports_failures(move_
     assert page.evaluate("backend.requests.some(request => "
                          "request.path === '/v1/task-runs/run%2F1/cancel')")
     page.evaluate("backend.holdStart = false; backend.failStart = true")
-    card.get_by_role("switch").check()
+    card.get_by_role("switch").click()
+    assert card.locator(".task-issue").inner_text() == "start failed"
     page.wait_for_function("backend.errors.includes('start failed')")
     page.wait_for_function("!document.querySelector('.coordinate-task-module input').checked")
     assert page.locator("#move-task-form").is_visible()
@@ -662,6 +664,7 @@ def test_move_new_draft_keeps_empty_target_until_selection(move_page: Any) -> No
     assert page.locator("#move-saved-coordinate").input_value() == ""
     assert page.locator("#move-task-form .task-cleanup-section").count() == 0
     target = page.locator("#move-saved-target .task-select-trigger")
+    page.wait_for_function("document.getAnimations().length === 0")
     target.click()
     page.locator(".task-select-menu:visible").get_by_role("option", name="仓库").click()
     page.wait_for_function("backend.tasks.length === 2")

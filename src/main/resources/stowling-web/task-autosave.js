@@ -96,3 +96,185 @@
 
     window.StowlingTaskAutosave = Object.freeze({create, write, latestRevision});
 })();
+
+// All task editors share the same draft, disclosure and validation interactions.
+(() => {
+    "use strict";
+
+    let nextIssue = 0;
+    const helpers = new WeakMap();
+
+    function expandParents(form, field) {
+        const parents = [];
+        for (let node = field.parentElement; node && node !== form; node = node.parentElement) {
+            parents.unshift(node);
+        }
+        for (const node of parents) {
+            const toggle = node.matches("details")
+                ? node.querySelector(":scope > summary")
+                : node.id && form.querySelector(`[aria-controls="${CSS.escape(node.id)}"]`);
+            if (toggle && !toggle.disabled && toggle.getAttribute("aria-expanded") === "false") {
+                toggle.click();
+            }
+        }
+    }
+
+    // Preserve the native disabled switch. Its wrapper only explains the blocked action.
+    function bindHelp(control, explain) {
+        let wrapper = helpers.get(control);
+        if (!control.disabled || control.hidden || control.getAttribute("aria-busy") === "true") {
+            if (wrapper?.parentNode) wrapper.replaceWith(control);
+            return;
+        }
+        if (!wrapper) {
+            wrapper = document.createElement("span");
+            wrapper.className = "task-switch-help";
+            helpers.set(control, wrapper);
+            wrapper.addEventListener("click", () => {
+                if (control.disabled) explain(control);
+            });
+            wrapper.addEventListener("keydown", event => {
+                if (!control.disabled || !["Enter", " "].includes(event.key)) return;
+                event.preventDefault();
+                explain(control);
+            });
+        }
+        if (control.parentElement !== wrapper) {
+            control.before(wrapper);
+            wrapper.append(control);
+        }
+        wrapper.tabIndex = 0;
+        wrapper.setAttribute("role", "button");
+        wrapper.setAttribute("aria-label", (control.getAttribute("aria-label") || "任务开关") + "，查看原因");
+        wrapper.title = control.title || "查看无法启动的原因";
+    }
+
+    function create({source, form, message, draftToggle, expanded, collapse, autosave, problem}) {
+        let clearIssue = () => {};
+        let lastError = "";
+        function showMessage(text, error = false) {
+            if (!error) clearIssue();
+            lastError = error ? text || "保存失败，请重试" : "";
+            message.hidden = !text && !error;
+            message.textContent = lastError || text;
+            message.classList.toggle("error", error);
+        }
+
+        function mark(anchor, text, field) {
+            clearIssue();
+            const note = document.createElement("p");
+            note.className = "task-issue";
+            note.id = "task-issue-" + ++nextIssue;
+            note.setAttribute("role", "alert");
+            note.textContent = text;
+            anchor.after(note);
+            const focus = field || anchor;
+            const oldDescription = focus.getAttribute("aria-describedby");
+            focus.setAttribute("aria-describedby", [oldDescription, note.id].filter(Boolean).join(" "));
+            if (field) field.setAttribute("aria-invalid", "true");
+            clearIssue = () => {
+                note.remove();
+                if (field) field.removeAttribute("aria-invalid");
+                if (oldDescription) focus.setAttribute("aria-describedby", oldDescription);
+                else focus.removeAttribute("aria-describedby");
+                clearIssue = () => {};
+            };
+            if (field) field.focus({preventScroll: true});
+            const scroll = () => {
+                if (note.isConnected) anchor.scrollIntoView({block: "center", inline: "nearest"});
+            };
+            scroll();
+            // The outer card and nested settings can expand at the same time.
+            const card = anchor.closest("article");
+            const reveals = card?.getAnimations({subtree: true}).filter(item =>
+                item.effect?.getKeyframes().some(frame => "height" in frame)) || [];
+            if (reveals.length) Promise.allSettled(reveals.map(item => item.finished)).then(scroll);
+        }
+
+        function explain(control, reason = "") {
+            const header = control.closest(".pickup-task-header");
+            if (!header) return;
+            const toggle = header.querySelector(".pickup-task-expand");
+            const blocked = control.title || "";
+            if (!window.Stowling.isConnected()) return mark(header, "连接已断开，请重新连接后再试。");
+            if (!reason && /权限|管理员/.test(blocked)) return mark(header, blocked);
+            if (reason && (/权限|连接|登录|管理员/.test(reason) || !problem(reason))) return mark(header, reason);
+            const body = document.getElementById(toggle.getAttribute("aria-controls"));
+            if (toggle.getAttribute("aria-expanded") !== "true") toggle.click();
+            if (!body?.contains(form) || !expanded()) {
+                return mark(header, reason || "请先完成当前任务的编辑，再查看此任务。");
+            }
+            const issue = problem(reason || lastError);
+            if (!issue) return mark(header, reason || lastError || "设置正在保存，请稍后再试。");
+            const [field, text] = issue;
+            if (!field) return mark(header, text);
+            expandParents(form, field);
+            const focus = field.closest(".task-select-wrap")?.querySelector(".task-select-trigger") || field;
+            const row = focus.closest(".move-field, .settings-row, .craft-restock-source-row") || focus;
+            if (!focus.getClientRects().length || focus.closest("[inert]")) return mark(header, text);
+            mark(row, text, focus);
+        }
+
+        function startFailed(control, error) {
+            // Let the switch finish rolling back before opening its card.
+            queueMicrotask(() => {
+                if (control?.isConnected) explain(control, error.message || "任务启动失败，请重试。");
+            });
+        }
+
+        function disclose(button, body, open, name) {
+            button.setAttribute("aria-expanded", String(open));
+            if (name) button.setAttribute("aria-label", (open ? "收起" : "展开") + name + "设置");
+            body.inert = !open;
+            void window.StowlingSettings.reveal(body, open);
+            const header = button.parentElement;
+            if (header?.matches?.(".pickup-task-header")) {
+                const control = header.querySelector("input.settings-switch");
+                if (control) bindHelp(control, explain);
+            }
+        }
+
+        function bindEntry(button, isDraft, start) {
+            button.addEventListener("click", () => {
+                if (!isDraft()) return start();
+                if (!expanded()) draftToggle.click();
+                draftToggle.focus();
+            });
+        }
+
+        function claim() {
+            document.dispatchEvent(new CustomEvent("stowling:task-card-open", {detail: {source}}));
+        }
+        document.addEventListener("stowling:task-card-open", event => {
+            clearIssue();
+            if (event.detail?.source !== source && expanded()) collapse();
+        });
+        form.addEventListener("input", () => clearIssue());
+        form.addEventListener("submit", event => {
+            event.preventDefault();
+            void autosave.flush();
+        });
+
+        function switchDraft(dirty) {
+            if (dirty && !window.confirm("当前修改尚未保存，切换任务会丢弃修改。继续？")) return false;
+            autosave.cancel();
+            clearIssue();
+            lastError = "";
+            return true;
+        }
+        function locate(text, fields) {
+            if (!text) return null;
+            const match = fields.find(([pattern]) => pattern.test(text));
+            if (!match) return null;
+            const target = match[1];
+            return [typeof target === "string" ? form.querySelector("#" + target) : target, text];
+        }
+        function changed() {
+            showMessage("未保存修改");
+            autosave.schedule();
+        }
+        return {bindEntry, claim, disclose, showMessage, switchDraft, changed, startFailed, locate};
+    }
+
+    window.StowlingTaskEditor = Object.freeze({create});
+})();

@@ -1776,5 +1776,6 @@
         await Promise.all([loadAll(), loadMoveResources()]);
     });
     scheduleMonitorPoll();
-    Stowling.mountPage("tasks");
+    // 等后续任务脚本都注册好加载回调，避免连接过快时漏掉任务入口。
+    document.addEventListener("DOMContentLoaded", () => Stowling.mountPage("tasks"), {once: true});
 })();

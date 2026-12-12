@@ -191,6 +191,42 @@ def test_task_page_loads_model_monitor_and_fixed_move_stack() -> None:
         assert removed not in html
 
 
+def test_fast_connection_enables_all_task_choices_without_refresh() -> None:
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runtime:
+        try:
+            browser = runtime.chromium.launch()
+        except playwright.Error as error:
+            pytest.skip(f"Playwright Chromium is required: {error}")
+        page = browser.new_page()
+
+        def serve(route: Any) -> None:
+            asset = WEB / route.request.url.rsplit("/", 1)[-1]
+            if asset.is_file():
+                route.fulfill(path=asset)
+            else:
+                route.abort()
+
+        page.route("**/*", serve)
+        # Resolve before the next deferred script runs, even with a warm browser cache.
+        page.add_init_script("""
+            window.EventSource = undefined;
+            window.fetch = async () => ({
+                ok: true,
+                text: async () => JSON.stringify({
+                    revision: "1", tasks: [], items: [], coordinates: [], regions: [],
+                    categoryZones: [], runs: [], queue: [], triggers: [], scans: []
+                })
+            });
+        """)
+        page.goto("http://stowling.test/tasks.html")
+        playwright.expect(page.locator(".move-task-option:disabled")).to_have_count(0)
+        for name in ("material", "refresh-cache", "craft-restock"):
+            page.locator(f"#new-{name}-task").click(timeout=2000)
+            playwright.expect(page.locator(f"#{name}-draft-body")).to_be_visible()
+        browser.close()
+
+
 def test_move_resources_are_loaded_separately_from_monitoring() -> None:
     javascript = read("tasks.js")
     state = between(javascript, "const state = {", "};")

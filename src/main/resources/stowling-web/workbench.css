@@ -881,6 +881,37 @@ body[data-page] .rail-meter i.is-filled {
     background: var(--meter-fill, var(--accent));
 }
 
+@keyframes task-progress-flow {
+    0%, 50%, 100% { background-color: var(--meter-track); }
+    25% { background-color: var(--meter-fill); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    body[data-page] .rail-meter[data-state="flowing"] i {
+        animation: task-progress-flow 1.8s ease-in-out infinite;
+    }
+
+    body[data-page] .rail-meter[data-state="flowing"] i:nth-child(2) { animation-delay: 140ms; }
+    body[data-page] .rail-meter[data-state="flowing"] i:nth-child(3) { animation-delay: 280ms; }
+    body[data-page] .rail-meter[data-state="flowing"] i:nth-child(4) { animation-delay: 420ms; }
+    body[data-page] .rail-meter[data-state="flowing"] i:nth-child(5) { animation-delay: 560ms; }
+    body[data-page] .rail-meter[data-state="flowing"] i:nth-child(6) { animation-delay: 700ms; }
+    body[data-page] .rail-meter[data-state="flowing"] i:nth-child(7) { animation-delay: 840ms; }
+    body[data-page] .rail-meter[data-state="flowing"] i:nth-child(8) { animation-delay: 980ms; }
+}
+
+body[data-page] .rail-meter[data-state="succeeded"] i.is-filled {
+    background: #499368;
+}
+
+body[data-page] .rail-progress:has(.rail-meter[data-state="failed"]) .rail-progress-num {
+    color: var(--danger);
+}
+
+body[data-page] .rail-meter[data-state="failed"] {
+    --meter-track: color-mix(in srgb, var(--danger) 16%, var(--panel));
+}
+
 body[data-page] .rail-meter[data-state="failed"] i.is-filled {
     background: var(--danger);
 }
@@ -889,8 +920,11 @@ body[data-page] .rail-meter[data-state="warning"] i.is-filled {
     background: var(--warning);
 }
 
-body[data-page] .rail-meter[data-state="cancelled"] i.is-filled,
-body[data-page] .rail-meter[data-state="queued"] i.is-filled {
+body[data-page] .rail-progress:has(.rail-meter[data-state="cancelled"]) .rail-progress-num {
+    color: var(--muted);
+}
+
+body[data-page] .rail-meter[data-state="cancelled"] i.is-filled {
     background: var(--muted);
 }
 

@@ -287,6 +287,15 @@ def test_task_progress_panel_matches_soft_utility_preview_computed_styles(theme:
                 secondDotBg: secondDot.backgroundColor,
             };
         }""", theme)
+        meter = page.locator("#task-progress-segments")
+        meter.evaluate("el => { el.dataset.state = 'flowing'; }")
+        assert meter.evaluate("el => el.getAnimations({subtree: true}).length") == 0
+        page.emulate_media(reduced_motion="no-preference")
+        assert meter.evaluate("""el => el.getAnimations({subtree: true})
+            .filter(a => a.animationName === 'task-progress-flow').length""") == 8
+        meter.evaluate("el => { el.dataset.state = 'warning'; }")
+        assert meter.evaluate("""el => el.getAnimations({subtree: true})
+            .every(a => a.animationName !== 'task-progress-flow')""")
         browser.close()
 
     assert result["titleSize"] == "18px"

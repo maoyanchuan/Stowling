@@ -600,6 +600,7 @@
             serial += 1;
             const entry = {
                 id: `run:${runId}:${serial}`,
+                runId,
                 time,
                 kind: "run",
                 taskName: asText(run.taskName, "未命名任务"),
@@ -708,6 +709,7 @@
                     state: entry.state,
                     message: entry.message
                 };
+                if (entry.runId) copy.runId = entry.runId;
                 if (entry.scanId) {
                     copy.scanId = entry.scanId;
                     copy.operation = entry.operation;
@@ -800,6 +802,48 @@
                 return `；${label}：${counts.reduce((sum, count) => sum + count, 0)} 件`
                     + `（${counts.length} 项）`;
             }).replace(/#([a-f0-9]{8})[a-f0-9]{56}/g, "#$1");
+    }
+
+    // Progress is a display-only summary. Keep the original message for reports and task details.
+    function progressMessage(run) {
+        const raw = asText(run.message);
+        if (run.state === "QUEUED" || raw === RUN_STATE_LABELS[run.state]) return "";
+        if (run.state === "INTERRUPTION_FAILED") return "队列已暂停，请检查收尾情况";
+        const summary = raw.match(/已分 (\d+) 件，异常 (\d+) 条/);
+        if (summary) {
+            const parts = ["已分 " + summary[1] + " 件"];
+            if (+summary[2]) parts.push("异常 " + summary[2] + " 条");
+            if (/待核实|未核对|未处理来源物品|背包账面余货|未确认/.test(raw)) parts.push("有物品待核对");
+            else if (run.state === "FAILED") parts.push(/空间不足|没有可用空间/.test(raw) ? "空间不足" : "请查看日志");
+            else if (raw.includes("已退回待分类区")) parts.push("部分已退回");
+            return parts.join("，");
+        }
+        const restocked = raw.match(/已补 \d+ 件/);
+        if (restocked && run.state === "SUCCEEDED") return restocked[0];
+        const message = raw.replace(/^第 [\d.]+ 步（[^）]+）\s*(?:执行失败)?[：:]?\s*/, "")
+            .replace(/^等待安全节点进食.*$/, "准备进食")
+            .replace(/^进食已结束，从安全节点恢复.*$/, "进食结束后继续任务")
+            .replace(/^.*已暂停：正在进食$/, "正在进食")
+            .replace(/^补货已到进食安全节点$/, "准备进食")
+            .replace(/^(?:正在批量)?(取出|存入)(?:\s*\{.*|$)/, "正在$1物品")
+            .replace(/^(借出|拆装)潜影盒 .*/, "正在$1潜影盒")
+            .replace(/^等待容器打开.*/, "等待开箱")
+            .replace(/^正在前往未加载区块 .*/, "正在前往未加载区域")
+            .replace(/^盘点完成，准备认领本轮分类货$/, "准备分类")
+            .replace(/^等待(?:批量存取|容器槽位|箱内移动)同步$|^立即读取原容器服务器快照.*/, "正在核对箱内物品")
+            .replace(/回执/g, "结果")
+            .replace(/(?:，?(?:操作)?位置|到)?\s*(?:BlockPosition|AreaBounds)\[[^\]]*\]/g, "")
+            .replace(/[（(]?-?\d+\s*[,，]\s*-?\d+\s*[,，]\s*-?\d+[）)]?/g, "")
+            .trim();
+        if (/未确认|待核实|待核对/.test(message) && run.state === "FAILED") return "请核对操作结果";
+        // Use a short player-facing clause, never a raw operation, item ID or argument list.
+        const parts = message.split(/[，,；;。\n]/).map(part => part.trim())
+            .filter(part => /[\u4e00-\u9fff]/.test(part)
+                && !/接口|模块|[a-zA-Z]{2}|[{}\[\]=_]/.test(part));
+        const reason = run.state === "FAILED" && parts.find(part => /失败|不足|未能|无法|超时|已满|不匹配/.test(part));
+        const brief = reason || parts[0] || "";
+        if (!brief && run.state === "FAILED") return "请查看日志";
+        return brief.length > 22 ? brief.slice(0, 21) + "…" : brief;
     }
 
     function duration(first, last) {
@@ -1077,6 +1121,7 @@
     window.StowlingTaskMonitorModel = Object.freeze({
         queueEntries,
         createLogBuffer,
+        progressMessage,
         diagnosticMessage,
         exportDiagnostics,
         exportCurrentRun,

@@ -1257,61 +1257,33 @@
      * @returns {string}
      */
     function progressStatusText(run) {
-        const label = runStateLabel(run.state);
-        const completed = Number.isFinite(Number(run.completedSteps))
-            ? Math.max(0, Number(run.completedSteps)) : 0;
-        const total = Number.isFinite(Number(run.totalSteps))
-            ? Math.max(0, Number(run.totalSteps)) : 0;
-        if (total > 1 && ["RUNNING", "WAITING", "INTERRUPTING"].includes(run.state)) {
-            return `${label} · ${completed} / ${total}`;
-        }
-        return label || "运行中";
+        if (run.state === "INTERRUPTION_FAILED") return "收尾失败";
+        if (run.state === "WAITING" && /已暂停|进食安全节点/.test(run.message)) return "已暂停";
+        return runStateLabel(run.state);
     }
 
     /**
      * @param {object} run
      * @param {number} segmentCount
-     * @returns {{tone: string, filled: number}}
+     * @returns {{tone: string, filled: number, label: string}}
      */
     function progressMeterState(run, segmentCount) {
-        const completed = Number.isFinite(Number(run.completedSteps))
-            ? Math.max(0, Number(run.completedSteps)) : 0;
-        const total = Number.isFinite(Number(run.totalSteps))
-            ? Math.max(0, Number(run.totalSteps)) : 0;
-        switch (run.state) {
-            case "SUCCEEDED":
-                return { tone: "succeeded", filled: segmentCount };
-            case "FAILED":
-            case "INTERRUPTION_FAILED":
-                return { tone: "failed", filled: segmentCount };
-            case "CANCELLED":
-            case "PREEMPTED":
-            case "SKIPPED":
-                return {
-                    tone: "cancelled",
-                    filled: total > 1 && completed > 0
-                        ? Math.min(segmentCount, Math.max(1, Math.round((completed / total) * segmentCount)))
-                        : Math.max(1, Math.floor(segmentCount / 2))
-                };
-            case "QUEUED":
-                return { tone: "queued", filled: 1 };
-            case "WAITING":
-            case "INTERRUPTING":
-                return {
-                    tone: "warning",
-                    filled: total > 1 && completed > 0
-                        ? Math.min(segmentCount - 1, Math.max(1, Math.round((completed / total) * segmentCount)))
-                        : Math.max(1, Math.floor(segmentCount / 2))
-                };
-            case "RUNNING":
-            default:
-                return {
-                    tone: "running",
-                    filled: total > 1 && completed > 0
-                        ? Math.min(segmentCount - 1, Math.max(1, Math.round((completed / total) * segmentCount)))
-                        : Math.max(1, Math.floor(segmentCount / 2))
-                };
-        }
+        const label = progressStatusText(run);
+        if (run.state === "QUEUED") return { tone: "queued", filled: 0, label };
+        if (run.state === "SUCCEEDED") return { tone: "succeeded", filled: segmentCount, label };
+        // A single step can contain an entire round, with no measurable fraction.
+        const total = run.totalSteps;
+        const done = run.completedSteps;
+        const known = Number.isInteger(total) && total > 1 && Number.isInteger(done) && done >= 0;
+        const completed = known ? Math.min(done, total) : 0;
+        const filled = known ? Math.floor(segmentCount * completed / total) : 0;
+        const tone = {
+            FAILED: "failed", INTERRUPTION_FAILED: "failed",
+            CANCELLED: "cancelled", PREEMPTED: "cancelled", SKIPPED: "cancelled",
+            WAITING: !known && /^正在/.test(run.message) ? "flowing" : "warning",
+            INTERRUPTING: "warning"
+        }[run.state] || (known ? "running" : "flowing");
+        return { tone, filled, label: known ? `${label} · ${completed} / ${total}` : label };
     }
 
     /**
@@ -1338,14 +1310,14 @@
             return;
         }
         elements.progressLabel.textContent = String(run.taskName || "当前任务");
-        elements.progressValue.textContent = progressStatusText(run);
-        const { tone, filled } = progressMeterState(run, segmentCount);
+        const { tone, filled, label } = progressMeterState(run, segmentCount);
+        elements.progressValue.textContent = label;
         elements.progressSegments.dataset.state = tone;
         segments.forEach((segment, index) => {
             segment.classList.toggle("is-filled", index < filled);
         });
         if (elements.progressDetail) {
-            const detail = String(runStateMessage(run) || "").trim();
+            const detail = Monitor.progressMessage(run);
             elements.progressDetail.textContent = detail;
             elements.progressDetail.hidden = !detail;
         }
@@ -1393,7 +1365,16 @@
             elements.logList.scrollTop = 0;
             return;
         }
+        let previous;
         for (const entry of entries) {
+            const status = entry.kind === "scan" ? window.StowlingScanDiagnostics.label(entry)
+                : progressStatusText(entry);
+            const message = entry.kind === "scan" ? "" : Monitor.progressMessage(entry);
+            const showStatus = ["FAILED", "INTERRUPTION_FAILED", "CANCELLED", "PREEMPTED", "SKIPPED"]
+                .includes(entry.state) && message && !message.includes(status);
+            const detail = showStatus ? `${status} · ${message}` : message || status;
+            if (entry.runId && previous?.runId === entry.runId && previous.detail === detail) continue;
+            previous = { runId: entry.runId, detail };
             const row = Stowling.element("article", "rail-log-entry");
             row.classList.toggle("is-error", [
                 "FAILED", "INTERRUPTION_FAILED"
@@ -1403,24 +1384,12 @@
             time.textContent = new Date(entry.time).toLocaleTimeString(
                 "zh-CN", { hour12: false }
             );
-            const status = entry.kind === "scan" ? window.StowlingScanDiagnostics.label(entry)
-                : runStateLabel(entry.state);
-            const message = entry.kind === "scan" ? String(entry.message || "").trim()
-                : String(runStateMessage(entry) || "").trim();
             const taskName = String(entry.taskName || "").trim();
-            const detail = message || status;
             const summaryText = !taskName ? detail
                 : (!detail || detail === taskName) ? taskName
                 : detail.startsWith(taskName) ? detail
                 : `${taskName} · ${detail}`;
-            const titleParts = [];
-            if (status) titleParts.push(status);
-            if (entry.completedSteps !== undefined) {
-                titleParts.push(`${entry.completedSteps} / ${entry.totalSteps ?? "—"} 步`);
-            }
-            if (titleParts.length > 0) {
-                row.title = titleParts.join(" · ");
-            }
+            row.title = status;
             row.append(time, Stowling.element("strong", "", summaryText));
             if (entry.kind === "scan" && admin) {
                 const button = Stowling.element("button", "ghost rail-scan-export", "导出扫描日志");

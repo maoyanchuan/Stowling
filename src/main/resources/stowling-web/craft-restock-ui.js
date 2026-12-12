@@ -516,6 +516,8 @@
     const workDescription = id("craft-restock-work-description");
     const limitsDescription = id("craft-restock-limits-description");
     const scheduleDescription = id("craft-restock-schedule-description");
+    const cleanupDescription = id("craft-restock-cleanup-description");
+    const yieldSelect = id("craft-restock-yield");
     const supplySettings = Settings.bindDisclosure(
         id("craft-restock-supply-settings"),
         id("craft-restock-supply-summary"),
@@ -536,11 +538,19 @@
         id("craft-restock-schedule-summary"),
         id("craft-restock-schedule-options")
     );
+    const cleanupSettings = id("craft-restock-cleanup-settings")
+        ? Settings.bindDisclosure(
+            id("craft-restock-cleanup-settings"),
+            id("craft-restock-cleanup-summary"),
+            id("craft-restock-cleanup-options")
+        )
+        : null;
     const sectionDisclosures = {
         supply: supplySettings,
         work: workSettings,
         limits: limitsSettings,
-        schedule: scheduleSettings
+        schedule: scheduleSettings,
+        cleanup: cleanupSettings
     };
     const selects = window.StowlingTaskSelect?.create(form);
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -860,6 +870,11 @@
         if (workDescription) workDescription.textContent = summary.work;
         if (limitsDescription) limitsDescription.textContent = summary.limits;
         if (scheduleDescription) scheduleDescription.textContent = summary.schedule;
+        if (cleanupDescription && yieldSelect) {
+            const chosen = yieldSelect.selectedOptions?.[0]
+                || Array.from(yieldSelect.options || []).find(option => option.value === yieldSelect.value);
+            cleanupDescription.textContent = chosen?.textContent?.trim() || "阶段完成中断";
+        }
     }
 
     /** @returns {object} */
@@ -1169,6 +1184,7 @@
             workSettings.setExpanded(false);
             limitsSettings.setExpanded(false);
             scheduleSettings.setExpanded(false);
+            cleanupSettings?.setExpanded(false);
             fillForm(task);
         }
         if (current.expanded) page.claim();

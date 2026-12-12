@@ -499,14 +499,34 @@
                                             </div>
                                         </details>
 
-                                        <label class="move-field" for="craft-restock-yield">
-                                            <span>中断方式</span>
-                                            <select id="craft-restock-yield">
-                                                <option value="STAGE">阶段完成中断</option>
-                                                <option value="NEVER">不可中断</option>
-                                            </select>
-                                            <small>做完并送出当前批次，收好临时盒。剩余成品优先放回原料区，下次先送现货。</small>
-                                        </label>
+                                        <details id="craft-restock-cleanup-settings"
+                                                 class="settings-disclosure">
+                                            <summary id="craft-restock-cleanup-summary"
+                                                     class="settings-row">
+                                                <span class="settings-copy">
+                                                    <strong>中断与收尾设置</strong>
+                                                    <span id="craft-restock-cleanup-description"
+                                                          class="settings-description">
+                                                        阶段完成中断
+                                                    </span>
+                                                </span>
+                                                <span class="settings-chevron"
+                                                      aria-hidden="true"></span>
+                                            </summary>
+                                            <div id="craft-restock-cleanup-options"
+                                                 class="settings-detail" hidden>
+                                                <div class="task-settings-inner">
+                                                    <label class="move-field" for="craft-restock-yield">
+                                                        <span>中断方式</span>
+                                                        <select id="craft-restock-yield">
+                                                            <option value="STAGE">阶段完成中断</option>
+                                                            <option value="NEVER">不可中断</option>
+                                                        </select>
+                                                        <small>做完并送出当前批次，收好临时盒。剩余成品优先放回原料区，下次先送现货。</small>
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </details>
                                         <p id="craft-restock-message" class="field-message"
                                            role="status" aria-live="polite" hidden></p>
                                         <div class="coordinate-task-actions">
@@ -626,15 +646,35 @@
                                                 </label>
                                             </div>
                                         </div>
-                                        <label class="move-field" for="refresh-yield">
-                                            <span>中断方式</span>
-                                            <select id="refresh-yield">
-                                                <option value="IMMEDIATE">随时中断</option>
-                                                <option value="STAGE">阶段完成中断</option>
-                                                <option value="NEVER">不可中断</option>
-                                            </select>
-                                            <small>随时中断会停止赶路，已打开的箱子读完再让位。阶段完成中断会先完成当前箱的盘点。</small>
-                                        </label>
+                                        <details id="refresh-cleanup-settings"
+                                                 class="settings-disclosure">
+                                            <summary id="refresh-cleanup-summary"
+                                                     class="settings-row">
+                                                <span class="settings-copy">
+                                                    <strong>中断与收尾设置</strong>
+                                                    <span id="refresh-cleanup-description"
+                                                          class="settings-description">
+                                                        随时中断
+                                                    </span>
+                                                </span>
+                                                <span class="settings-chevron"
+                                                      aria-hidden="true"></span>
+                                            </summary>
+                                            <div id="refresh-cleanup-options"
+                                                 class="settings-detail" hidden>
+                                                <div class="task-settings-inner">
+                                                    <label class="move-field" for="refresh-yield">
+                                                        <span>中断方式</span>
+                                                        <select id="refresh-yield">
+                                                            <option value="IMMEDIATE">随时中断</option>
+                                                            <option value="STAGE">阶段完成中断</option>
+                                                            <option value="NEVER">不可中断</option>
+                                                        </select>
+                                                        <small>随时中断会停止赶路，已打开的箱子读完再让位。阶段完成中断会先完成当前箱的盘点。</small>
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </details>
                                         <p id="refresh-cache-message" class="field-message"
                                            role="status" aria-live="polite" hidden></p>
                                         <div class="coordinate-task-actions">
@@ -1294,6 +1334,7 @@
                                                     </div>
                                                 </section>
 
+                                                <p id="pickup-queue-note" class="auto-config-note">拾取和存放期间不让位，清理完本轮掉落物后再执行其他任务。</p>
                                             </div>
                                         </section>
                                         <section class="auto-config-section"
@@ -1486,7 +1527,6 @@
                                             </div>
                                         </section>
                                         <div id="auto-cleanup-settings"></div>
-                                        <p id="pickup-queue-note" class="auto-config-note">拾取和存放期间不让位，清理完本轮掉落物后再执行其他任务。</p>
                                         <label class="move-field" for="classification-yield">
                                             <span>中断方式</span>
                                             <select id="classification-yield">

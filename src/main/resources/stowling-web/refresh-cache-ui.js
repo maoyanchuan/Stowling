@@ -108,6 +108,15 @@
     const time = id("refresh-daily-time");
     const interval = id("refresh-interval");
     const unit = id("refresh-interval-unit");
+    const yieldSelect = id("refresh-yield");
+    const cleanupDescription = id("refresh-cleanup-description");
+    const cleanupSettings = id("refresh-cleanup-settings")
+        ? Settings.bindDisclosure(
+            id("refresh-cleanup-settings"),
+            id("refresh-cleanup-summary"),
+            id("refresh-cleanup-options")
+        )
+        : null;
     const remove = id("delete-refresh-task");
     const message = id("refresh-cache-message");
     const selects = window.StowlingTaskSelect?.create(form);
@@ -240,6 +249,11 @@
         fieldset.disabled = disabled || !editAllowed || editingRunning;
         remove.hidden = !selectedTaskId || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
+        if (cleanupDescription && yieldSelect) {
+            const chosen = yieldSelect.selectedOptions?.[0]
+                || Array.from(yieldSelect.options || []).find(option => option.value === yieldSelect.value);
+            cleanupDescription.textContent = chosen?.textContent?.trim() || "随时中断";
+        }
         selects?.refresh(true);
         const isDraft = current?.task === null;
         draftCard.hidden = !isDraft;
@@ -443,6 +457,7 @@
     /** @param {object|null} task @returns {void} */
     function fillForm(task) {
         id("refresh-yield").value = task?.cleanupPolicy?.yieldMode || "IMMEDIATE";
+        cleanupSettings?.setExpanded(false);
         const draft = settings(task?.steps?.[0]?.parameters);
         const schedule = task && schedules[task.id];
         current.zone = schedule?.zoneId || browserZone;

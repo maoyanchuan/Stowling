@@ -33,7 +33,12 @@
     const sourceZone = byId("material-source-zone");
     const facilities = window.StowlingTaskCleanupSettings.create(
         byId("material-storage-settings"),
-        {facilities: true, fixedResumeMode: "CONTINUE", defaultLabel: "使用本任务交付位置"});
+        {
+            facilities: true,
+            fixedResumeMode: "CONTINUE",
+            defaultLabel: "使用本任务交付位置",
+            yieldRow: byId("material-yield")?.closest(".move-field")
+        });
     facilities.setSupplyVisible(false);
     const supply = byId("material-supply");
     let supplySelection = [];
@@ -683,6 +688,7 @@
             ? [policy.emptyBoxWarehouse.warehouseRef] : policy.emptyBoxRefs || []);
         facilities.set({...policy, destinationRef: policy.destinationRef === params?.targetRef
             ? null : policy.destinationRef});
+        facilities.syncSummary?.();
         boxedDelivery.checked = params?.boxedDelivery?.toLowerCase() === "true";
         pureBoxes.checked = params?.singleMaterialBoxes?.toLowerCase() === "true";
         mixedBoxes.checked = !pureBoxes.checked;

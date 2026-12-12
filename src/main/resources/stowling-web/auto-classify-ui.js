@@ -8,7 +8,13 @@
     const endpoint = "/v1/auto-classify-tasks";
     const cleanup = window.StowlingTaskCleanupSettings.create(
         document.querySelector("#auto-cleanup-settings"),
-        {allowContinue: false, facilities: true, defaultLabel: "使用本任务缓存位置"});
+        {
+            allowContinue: false,
+            facilities: true,
+            defaultLabel: "使用本任务缓存位置",
+            yieldRow: document.querySelector("#classification-yield")?.closest(".move-field"),
+            queueNote: document.querySelector("#pickup-queue-note")
+        });
     const boxSettings = window.StowlingEmptyBoxSettings?.create(
         document.querySelector("#auto-empty-box-settings"));
     const remainderSettings = window.StowlingClassificationRemainders?.create(
@@ -294,6 +300,7 @@
         elements.followUpDelay.value = draft.followUpDelaySeconds ?? "30";
         elements.followUpEnabled.checked = draft.followUpEnabled === true;
         elements.yieldMode.value = draft.facilities?.yieldMode || "STAGE";
+        cleanup.syncSummary?.();
         if (elements.sourceBoxPreprocessing) {
             elements.sourceBoxPreprocessing.checked = draft.sourceBoxPreprocessingEnabled === true;
         }
@@ -666,6 +673,7 @@
         elements.yieldMode.closest(".move-field").hidden = !classification;
         document.querySelector("#pickup-queue-note").hidden = !pickup;
         cleanup.setSupplyVisible?.(!classification);
+        cleanup.syncSummary?.();
         boxSettings?.refresh();
         const remainderHost = document.querySelector("#auto-remainder-settings");
         if (remainderHost) remainderHost.hidden = pickup;

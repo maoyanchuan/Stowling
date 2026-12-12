@@ -165,7 +165,7 @@ body[data-page="tasks"] .pickup-task-title {
     color: var(--text);
 }
 
-[data-task-editor] .settings-copy label {
+[data-task-editor] :is(.settings-copy, .move-field > span:first-child) label {
     color: var(--text);
     font: inherit;
 }
@@ -181,7 +181,7 @@ body[data-page="tasks"] .pickup-task-title {
     display: inline-flex;
     align-items: center;
     flex: none;
-    gap: 12px;
+    gap: 16px;
 }
 
 .auto-task-form .robot-warehouse-mode {
@@ -193,7 +193,8 @@ body[data-page="tasks"] .pickup-task-title {
     min-width: min(240px, 100%);
 }
 
-/* Overflow rows use the approved template's arrow and control spacing in both layouts. */
+/* Submenu rows with switches share the approved template's arrow and control spacing. */
+body[data-page="tasks"] [data-task-editor]:not([data-kind="COMBINED"]) .settings-option-header,
 body[data-page="tasks"] #auto-remainder-settings .settings-option-header {
     gap: 16px;
 }
@@ -203,6 +204,7 @@ body[data-page="tasks"] #auto-unified-overflow-settings
     color: var(--theme-muted, #9799a3);
 }
 
+body[data-page="tasks"] [data-task-editor]:not([data-kind="COMBINED"]) .task-option-chevron,
 body[data-page="tasks"] #auto-remainder-settings .classification-overflow-chevron {
     display: inline-flex;
     align-items: center;
@@ -215,29 +217,33 @@ body[data-page="tasks"] #auto-remainder-settings .classification-overflow-chevro
     transform: none;
 }
 
+body[data-page="tasks"] [data-task-editor]:not([data-kind="COMBINED"]) .task-option-chevron[hidden],
+body[data-page="tasks"] [data-task-editor]:not([data-kind="COMBINED"])
+    :is(.settings-option, .auto-config-section)[data-enabled="false"] .task-option-chevron,
 body[data-page="tasks"] #auto-remainder-settings .classification-overflow-chevron[hidden],
 body[data-page="tasks"] #auto-remainder-settings
     .auto-config-section[data-enabled="false"] .classification-overflow-chevron {
     display: none;
 }
 
-#auto-remainder-settings .classification-overflow-chevron svg {
+:is(.task-option-chevron, #auto-remainder-settings .classification-overflow-chevron) svg {
     width: 17px;
     height: 17px;
     transition: transform 150ms ease-out;
 }
 
-#auto-remainder-settings [aria-expanded="true"] > .classification-overflow-chevron svg {
+[aria-expanded="true"] > :is(.task-option-chevron, .classification-overflow-chevron) svg {
     transform: rotate(180deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
-    #auto-remainder-settings .classification-overflow-chevron svg {
+    :is(.task-option-chevron, #auto-remainder-settings .classification-overflow-chevron) svg {
         transition: none;
     }
 }
 
-body[data-page] .auto-eat-task-form .move-field .pickup-task-expand {
+body[data-page] .auto-eat-task-form .move-field .pickup-task-expand,
+body[data-page] .auto-eat-task-form .move-field .pickup-task-expand:hover:not(:disabled) {
     background: transparent;
 }
 
@@ -292,7 +298,7 @@ body[data-page]
 
 body[data-page]
     [data-task-editor]:not([data-kind="COMBINED"])
-    :is(.move-field, .auto-phase-header, .settings-row) {
+    :is(.move-field, .auto-phase-header, .settings-option-header, .settings-row) {
     position: relative;
     isolation: isolate;
     display: flex;
@@ -309,7 +315,7 @@ body[data-page]
 }
 
 [data-task-editor]:not([data-kind="COMBINED"])
-    :is(.move-field, .auto-phase-header, .settings-row)::before {
+    :is(.move-field, .auto-phase-header, .settings-option-header, .settings-row)::before {
     content: "";
     position: absolute;
     z-index: -1;
@@ -321,9 +327,14 @@ body[data-page]
     transition: opacity 140ms ease-out;
 }
 
+[data-task-editor]:not([data-kind="COMBINED"])
+    .settings-option-header > .settings-row::before {
+    content: none;
+}
+
 @media (hover: hover) {
     [data-task-editor]:not([data-kind="COMBINED"])
-        :is(.move-field, .auto-phase-header, .settings-row):hover::before {
+        :is(.move-field, .auto-phase-header, .settings-option-header, .settings-row):hover::before {
         opacity: 1;
     }
 }
@@ -389,7 +400,7 @@ body[data-page]
 }
 
 [data-task-editor]:not([data-kind="COMBINED"]) .task-settings-inner,
-.material-task-form .task-cleanup-fields {
+body[data-page] .material-task-form .task-cleanup-fields.settings-detail {
     padding: 2px 0 18px 20px;
 }
 
@@ -423,10 +434,20 @@ body[data-page="tasks"] :is(#auto-empty-box-settings, #auto-remainder-settings, 
 }
 
 body[data-page]
-    [data-task-editor]:not([data-kind="COMBINED"]) .settings-detail
+    [data-task-editor]:not([data-kind="COMBINED"]) .task-cleanup-section {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+
+body[data-page]
+    [data-task-editor]:not([data-kind="COMBINED"])
     .move-field:has(> small) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(min(240px, 100%), 38%);
+    align-content: center;
     gap: 5px 16px;
     padding: 14px 0;
 }
@@ -743,7 +764,7 @@ body[data-page] .task-select-option:focus-visible {
     }
 
     body[data-page]
-        [data-task-editor]:not([data-kind="COMBINED"]) .settings-detail
+        [data-task-editor]:not([data-kind="COMBINED"])
         .move-field:has(> small) {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -769,7 +790,7 @@ body[data-page] .task-select-option:focus-visible {
 
 @media (max-width: 480px) {
     [data-task-editor]:not([data-kind="COMBINED"]) .task-settings-inner,
-    .material-task-form .task-cleanup-fields {
+    body[data-page] .material-task-form .task-cleanup-fields.settings-detail {
         padding-left: 10px;
     }
 }

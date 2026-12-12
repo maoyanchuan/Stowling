@@ -453,3 +453,96 @@ def test_classification_limit_in_nested_menus_is_revealed_without_saving(console
     expect(page.locator(".task-issue")).to_contain_text("3456")
     expect(retain).to_be_checked()
     assert not writes
+
+
+def test_interruption_controls_live_in_cleanup_submenus_and_align_with_switches(console):
+    page, _, _, theme, _, refresh_a, _, eat_id, classify_id, _, material_id = console
+    page.set_viewport_size({"width": 1280, "height": 1100})
+    page.goto("http://stowling.test/tasks.html")
+
+    # 1. Classification: yield is inside cleanup submenu; all 3 switched submenu arrows align
+    c_card = page.locator(f'#auto-task-list article[data-task-id="{classify_id}"]')
+    c_card.locator(".pickup-task-expand").click()
+    cleanup = c_card.locator("#auto-cleanup-settings .task-cleanup-section")
+    expect(cleanup.locator("summary")).to_contain_text("阶段完成中断")
+    expect(c_card.locator("#classification-yield")).to_be_hidden()
+    cleanup.locator("summary").click()
+    expect(cleanup.locator("#classification-yield + .task-select-trigger")).to_be_visible()
+    yield_row = cleanup.locator(".move-field:has(#classification-yield)")
+    layout = yield_row.evaluate("""row => {
+        const label = row.firstElementChild.getBoundingClientRect();
+        const trigger = row.querySelector('.task-select-trigger').getBoundingClientRect();
+        const note = row.querySelector('small').getBoundingClientRect();
+        return {
+            display: getComputedStyle(row).display,
+            labelAboveNote: label.bottom <= note.top + 2,
+            labelLeftOfTrigger: label.right <= trigger.left + 2,
+            noteLeftOfTrigger: note.right <= trigger.left + 2,
+            labelSingleLine: label.height < 40,
+        };
+    }""")
+    assert layout == {
+        "display": "grid",
+        "labelAboveNote": True,
+        "labelLeftOfTrigger": True,
+        "noteLeftOfTrigger": True,
+        "labelSingleLine": True,
+    }
+
+    c_card.locator("#auto-empty-warehouse-enabled").check()
+    c_card.locator('label[for="robot-warehouse-enabled"]').click()
+    c_card.locator("#auto-overflow-storage-enabled").check()
+    centers = c_card.evaluate("""card => {
+        const rows = [
+            card.querySelector('#auto-empty-box-settings > .settings-option > .settings-option-header'),
+            card.querySelector('#robot-warehouse-settings > .auto-phase-header'),
+            card.querySelector('#auto-overflow-storage-settings > .settings-option-header'),
+        ];
+        return rows.map(row => {
+            const arrow = row.querySelector('.task-option-chevron, .classification-overflow-chevron').getBoundingClientRect();
+            const sw = row.querySelector('input.settings-switch, .auto-switch-track').getBoundingClientRect();
+            return {cx: Math.round(arrow.x + arrow.width / 2), gap: Math.round(sw.x - arrow.right)};
+        });
+    }""")
+    assert len({item["cx"] for item in centers}) == 1
+    assert all(abs(item["gap"] - 16) <= 1 for item in centers)
+
+    # 2. Material: cleanup submenu has no legacy card box, yield inside it, indented cleanly
+    m_card = page.locator(f'#material-task-list article[data-task-id="{material_id}"]')
+    m_card.locator(".pickup-task-expand").click()
+    m_cleanup = m_card.locator("#material-storage-settings .task-cleanup-section")
+    expect(m_cleanup.locator("summary")).to_contain_text("阶段完成中断")
+    m_cleanup.locator("summary").click()
+    expect(m_cleanup.locator("#material-yield + .task-select-trigger")).to_be_visible()
+    m_styles = m_cleanup.evaluate("""el => {
+        const s = getComputedStyle(el);
+        const detail = getComputedStyle(el.querySelector('.settings-detail'));
+        return {bg: s.backgroundColor, border: s.borderTopWidth, padLeft: detail.paddingLeft};
+    }""")
+    assert m_styles == {"bg": "rgba(0, 0, 0, 0)", "border": "0px", "padLeft": "20px"}
+
+    # 3. Refresh cache: yield inside cleanup submenu without vertical wrapping
+    r_card = page.locator(f'#refresh-cache-list article[data-task-id="{refresh_a}"]')
+    r_card.locator(".pickup-task-expand").click()
+    r_cleanup = r_card.locator("#refresh-cleanup-settings")
+    expect(r_cleanup.locator("#refresh-cleanup-description")).to_have_text("随时中断")
+    r_cleanup.locator("#refresh-cleanup-summary").click()
+    r_row = r_cleanup.locator(".move-field:has(#refresh-yield)")
+    assert r_row.evaluate("row => getComputedStyle(row).display === 'grid' && row.firstElementChild.getBoundingClientRect().height < 40")
+
+    # 4. Auto-eat: special task aligns in 2-column grid and refill coordinate label keeps 16px
+    e_card = page.locator(f'#auto-eat-list article[data-task-id="{eat_id}"]')
+    e_card.locator(".pickup-task-expand").click()
+    special_row = e_card.locator(".move-field:has(#auto-eat-special)")
+    assert special_row.evaluate("""row => {
+        const label = row.firstElementChild.getBoundingClientRect();
+        const trigger = row.querySelector('.task-select-trigger').getBoundingClientRect();
+        const note = row.querySelector('small').getBoundingClientRect();
+        return getComputedStyle(row).display === 'grid'
+            && label.bottom <= note.top + 2 && label.right <= trigger.left + 2;
+    }""")
+    e_card.locator("#auto-eat-refill").check()
+    assert e_card.locator('label[for="auto-eat-coordinate"]').evaluate(
+        "el => getComputedStyle(el).fontSize"
+    ) == "16px"
+

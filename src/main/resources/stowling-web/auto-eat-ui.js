@@ -449,7 +449,7 @@
         zone.value = settings?.categoryZoneId ?? "";
         window.StowlingResourcePicker?.group(zone, "category-zone", "category-zones", false);
         refillCount.value = settings?.refillCount ?? 64;
-        refillExpanded = source.checked;
+        refillExpanded = false;
         coordinate.replaceChildren(new Option("请选择食物箱所在方块", ""));
         for (const point of coordinates) {
             coordinate.append(new Option(
@@ -462,7 +462,7 @@
             coordinate.append(missing);
         }
         coordinate.value = settings?.coordinateId ?? "";
-        window.StowlingResourcePicker?.group(coordinate, "coordinate");
+        window.StowlingResourcePicker?.group(coordinate, "coordinate", "coordinate-points", false);
         updateSource();
         remove.hidden = editor.id === null;
         page.showMessage("");

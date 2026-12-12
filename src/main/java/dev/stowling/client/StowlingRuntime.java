@@ -140,6 +140,8 @@ public final class StowlingRuntime implements AutoCloseable {
                 moduleRuntime,
                 worldObserver::observeWorld
         );
+        taskRuns.materialHistory().configure(configDirectory.resolve("stowling-material-history.json"),
+                () -> dev.stowling.client.automation.MaterialCatalog.currentScope(minecraft));
         Runnable warehouseChanged = () -> taskRuns.syncVersions().changed(Domain.WAREHOUSE);
         categoryMarkerCache.onChange(warehouseChanged);
         var warehouse = new dev.stowling.client.automation.ChestTrackerInventorySource(

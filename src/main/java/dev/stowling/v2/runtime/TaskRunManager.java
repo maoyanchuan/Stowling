@@ -59,6 +59,10 @@ public final class TaskRunManager {
     }
 
     private final SyncVersionTracker sync = new SyncVersionTracker();
+    private final MaterialHistory materialHistory = new MaterialHistory();
+
+    public MaterialHistory materialHistory() { return materialHistory; }
+
     private final TaskDiagnosticLog diagnostics = new TaskDiagnosticLog(TaskDiagnosticLog.CAPACITY,
             Clock.systemUTC(), () -> sync.changed(Domain.DIAGNOSTICS));
 
@@ -1265,6 +1269,9 @@ public final class TaskRunManager {
                         || completed.task.isCraftRestock()
                         ? run.unconfirmedStorage : Map.of()
         );
+        if (MaterialRequirements.isCollectionTask(completed.steps)) {
+            materialHistory.record(run.workspace.progress(), finished, completed.steps.getFirst().parameters());
+        }
         replaceRetained(finished);
         registry.inventory().closeAccount(run.workspace.inventoryAccount());
         if (run == foodPausedRun) foodPausedRun = null;
@@ -1640,6 +1647,7 @@ public final class TaskRunManager {
                                     .setRecoveryInputTask(definition.id()));
         }
         workspace.configureCleanup(queued.prepared.task.cleanupPolicy());
+        if (MaterialRequirements.isCollectionTask(queued.prepared.steps)) materialHistory.start(workspace.progress());
         workspace.setDiagnostics(diagnostics);
         workspace.onCacheChange(() -> sync.changed(Domain.WAREHOUSE));
         PreparedRun prepared = queued.prepared;

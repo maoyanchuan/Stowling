@@ -147,6 +147,10 @@ globalThis.window = {
         /** @param {Error} error @returns {void} */ handleError(error) {throw error;},
         /** @param {string} path @param {object} options @returns {Promise<object>} */
         async request(path, options) {
+            if (path.startsWith("/v1/material-history/")) return [{
+                id:"first",time:1000,dimension:"world",mode:"INDEPENDENT",packing:"散装",state:"SUCCEEDED",
+                chests:[{position:{x:1,y:1,z:1},items:{"minecraft:pearl":5}}],
+                required:{"minecraft:pearl":5},existing:{},delivered:{"minecraft:pearl":5},remaining:{}}];
             if (path === "/v1/material-catalog") return [{id:"minecraft:pearl", name:"珍珠", stackSize:16}];
             if (path === "/v1/schematic-materials") return {items:{"minecraft:pearl":2}, unsupported:{}};
             if (path.startsWith("/v1/warehouse-inventory")) return {
@@ -439,3 +443,11 @@ def test_select_region_for_packing_and_switch_back_to_points() -> None:
     assert result["region"]["emptyBoxRefs"] == []
     assert result["points"]["emptyBoxRefs"] == ["coordinate:p1", "coordinate:p2"]
     assert "emptyBoxWarehouse" not in result["points"]
+
+
+def test_delivery_history_shows_the_chest_and_does_not_infer_pickup_without_a_timestamp() -> None:
+    lines = run_ui("""element('material-history-list').children[0].children.map(item => item.textContent)""")
+    assert "箱子 (1, 1, 1)" in lines
+    assert "交付后未核对" in lines
+    assert "珍珠 × 5" in lines
+    assert "珍珠 · 需要 5 · 已交 5 · 未交 0" in lines

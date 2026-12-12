@@ -11,6 +11,10 @@ public final class MaterialCatalog {
 
     public record Entry(String id, String name, int stackSize) {}
 
+    public static String currentScope(net.minecraft.client.Minecraft client) {
+        return MinecraftWorldScope.identify(client);
+    }
+
     public static List<Entry> entries() {
         var entries = new ArrayList<Entry>();
         for (var item : BuiltInRegistries.ITEM) {

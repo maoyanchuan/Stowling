@@ -3,6 +3,8 @@ package dev.stowling.client.automation;
 import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.automation.ClassificationOverflowCapacity;
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.v2.runtime.MaterialBatch;
+import dev.stowling.v2.model.MaterialRequirements;
 import dev.stowling.automation.ContainerVisitPlan;
 import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.PickupReceipt;
@@ -1524,7 +1526,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private final Map<String, Integer> acquired = new LinkedHashMap<>();
         private final Map<String, Map<String, Integer>> boxContents;
         private List<ContainerTarget> deliveryTargets;
-        private boolean restrictCleanup;
+        private final boolean restrictCleanup;
         private int spaceWait;
         private Runnable retryDelivery;
         private MaterialDeliveryDemand demand;
@@ -1541,7 +1543,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             this.context = context;
             dimension = minecraft.level == null ? null : minecraft.level.dimension().identifier().toString();
             boxContents = MaterialBatch.of(context.workspace().progress()).boxContents;
-            restrictCleanup = "INDEPENDENT".equals(step.parameters().get("deliveryMode"))
+            restrictCleanup = MaterialRequirements.deliveryMode(step.parameters()) == MaterialRequirements.DeliveryMode.INDEPENDENT
                     && step.parameters().get("targetRef") != null
                     && step.parameters().get("targetRef").equals(context.workspace().cleanupPolicy().destinationRef());
             if (restrictCleanup) context.workspace().restrictCleanupTo(List.of());
@@ -1864,7 +1866,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private void deliver(Map<String, Integer> items, Runnable after) {
             var requests = warehouses.storage(context, containerAccess);
-            if (plan.mode() == dev.stowling.v2.model.MaterialRequirements.DeliveryMode.INDEPENDENT) {
+            if (plan.mode() == MaterialRequirements.DeliveryMode.INDEPENDENT) {
                 var range = new WarehouseDepositRange<>(context.navigation(), deliveryTargets, items, true,
                         (target, wanted) -> new CheckedDeposit(minecraft, context.workspace(), requests, target, wanted),
                         this::observeDelivery);

@@ -707,6 +707,53 @@
                                                         <button type="button" id="material-add">添加</button>
                                                     </div>
                                                     <small id="material-add-note" class="muted" role="status"></small>
+                                                    <details id="material-unstackable-settings"
+                                                             class="settings-disclosure">
+                                                        <summary id="material-unstackable-summary"
+                                                                 class="settings-row">
+                                                            <span class="settings-copy">
+                                                                <strong>投影过滤选项</strong>
+                                                                <span id="material-unstackable-description"
+                                                                      class="settings-description">
+                                                                    默认过滤
+                                                                </span>
+                                                            </span>
+                                                            <span class="settings-chevron"
+                                                                  aria-hidden="true"></span>
+                                                        </summary>
+                                                        <div id="material-unstackable-options"
+                                                             class="settings-detail" hidden>
+                                                            <div class="task-settings-inner">
+                                                                <label class="move-field material-switch-field"
+                                                                       for="material-ice-instead-of-water">
+                                                                    <span>用普通冰代替水桶</span>
+                                                                    <input id="material-ice-instead-of-water"
+                                                                           type="checkbox">
+                                                                </label>
+                                                                <label class="move-field material-switch-field"
+                                                                       for="material-skip-water">
+                                                                    <span>不收集水桶</span>
+                                                                    <input id="material-skip-water"
+                                                                           type="checkbox">
+                                                                </label>
+                                                                <label class="move-field material-switch-field"
+                                                                       for="material-skip-lava">
+                                                                    <span>不收集岩浆桶</span>
+                                                                    <input id="material-skip-lava"
+                                                                           type="checkbox">
+                                                                </label>
+                                                                <label class="move-field material-switch-field"
+                                                                       for="material-skip-minecarts">
+                                                                    <span>不收集矿车</span>
+                                                                    <input id="material-skip-minecarts"
+                                                                           type="checkbox">
+                                                                </label>
+                                                                <p class="auto-config-note">
+                                                                    投影中的潜影盒一律自动跳过；水瓶需求按普通可饮用药水处理，装箱用盒由交付设置控制。
+                                                                </p>
+                                                            </div>
+                                                        </div>
+                                                    </details>
                                                     <div id="material-preview"
                                                          class="material-preview-panel" hidden>
                                                         <div class="material-preview-head">
@@ -826,7 +873,7 @@
                                                                 </div>
                                                                 <p id="material-boxed-note"
                                                                    class="auto-config-note">
-                                                                    混杂盒可混装多种材料；纯净盒每盒只装一种材料。装箱时任意颜色空潜影盒均可使用。
+                                                                    混杂盒可混装多种材料，纯净盒每盒只装一种材料。装箱时任意颜色空潜影盒均可使用。
                                                                 </p>
                                                             </div>
                                                         </div>
@@ -834,54 +881,17 @@
                                                 </div>
                                             </div>
                                         </details>
-                                        <details id="material-unstackable-settings"
-                                                 class="settings-disclosure">
-                                            <summary id="material-unstackable-summary"
-                                                     class="settings-row">
-                                                <span class="settings-copy">
-                                                    <strong>投影过滤选项</strong>
-                                                    <span id="material-unstackable-description"
-                                                          class="settings-description">
-                                                        默认过滤
-                                                    </span>
-                                                </span>
-                                                <span class="settings-chevron"
-                                                      aria-hidden="true"></span>
-                                            </summary>
-                                            <div id="material-unstackable-options"
-                                                 class="settings-detail" hidden>
-                                                <div class="task-settings-inner">
-                                                    <label class="move-field material-switch-field"
-                                                           for="material-ice-instead-of-water">
-                                                        <span>用普通冰代替水桶</span>
-                                                        <input id="material-ice-instead-of-water"
-                                                               type="checkbox">
-                                                    </label>
-                                                    <label class="move-field material-switch-field"
-                                                           for="material-skip-water">
-                                                        <span>不收集水桶</span>
-                                                        <input id="material-skip-water"
-                                                               type="checkbox">
-                                                    </label>
-                                                    <label class="move-field material-switch-field"
-                                                           for="material-skip-lava">
-                                                        <span>不收集岩浆桶</span>
-                                                        <input id="material-skip-lava"
-                                                               type="checkbox">
-                                                    </label>
-                                                    <label class="move-field material-switch-field"
-                                                           for="material-skip-minecarts">
-                                                        <span>不收集矿车</span>
-                                                        <input id="material-skip-minecarts"
-                                                               type="checkbox">
-                                                    </label>
-                                                    <p class="auto-config-note">
-                                                        投影中的潜影盒一律自动跳过；水瓶需求按普通可饮用药水处理，装箱用盒由交付设置控制。
-                                                    </p>
-                                                </div>
-                                            </div>
-                                        </details>
                                         <div id="material-storage-settings"></div>
+                                        <details id="material-history" class="settings-disclosure" hidden>
+                                            <summary class="settings-row" id="material-history-toggle">
+                                                <span class="settings-copy">
+                                                    <strong>交付记录</strong>
+                                                    <span class="settings-description" id="material-history-status"></span>
+                                                </span>
+                                                <span class="settings-chevron" aria-hidden="true"></span>
+                                            </summary>
+                                            <div id="material-history-list" class="settings-detail" hidden></div>
+                                        </details>
                                         <p id="material-save-status" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="coordinate-task-actions">

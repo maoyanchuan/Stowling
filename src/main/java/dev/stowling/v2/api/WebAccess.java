@@ -90,7 +90,8 @@ final class WebAccess {
                 case "/v1/auto-classify-tasks" -> grants.allows(AUTO_CLASSIFY, "view");
                 case "/v1/material-catalog" -> grants.allows(MATERIAL, "view");
                 case "/v1/auto-eat-tasks" -> grants.allows(AUTO_EAT, "view");
-                default -> path.startsWith("/v1/player-inventory/icons/")
+                default -> path.matches("/v1/material-history/[^/]+") && grants.allows(MATERIAL, "view")
+                        || path.startsWith("/v1/player-inventory/icons/")
                         || path.matches("/v1/category-zones/scan-diagnostics/[^/]+")
                         && (grants.hasTasks() || grants.allows(COORDINATES, "view"))
                         || path.matches("/v1/(coordinates|regions|category-zones)/[^/]+") && grants.allows(COORDINATES, "view")

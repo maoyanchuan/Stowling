@@ -384,6 +384,17 @@ public final class V2ControlServer implements AutoCloseable {
             }
             return;
         }
+        if (path.startsWith("/v1/material-history/")) {
+            requireMethod(method, "GET");
+            requireEmpty(body);
+            var id = uuid(path.substring("/v1/material-history/".length()));
+            if (access != null) access.authorizeTask("GET", "/v1/tasks/" + id);
+            if (!dev.stowling.v2.model.MaterialRequirements.isCollectionTask(service.task(id).steps())) {
+                throw invalid("请选择自动收集材料任务");
+            }
+            sendJson(exchange, 200, taskRuns == null ? List.of() : taskRuns.materialHistory().forTask(id));
+            return;
+        }
         if ("/v1/material-catalog".equals(path)) {
             requireMethod(method, "GET");
             requireEmpty(body);

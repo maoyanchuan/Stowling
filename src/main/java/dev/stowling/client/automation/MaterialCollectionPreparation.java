@@ -1,6 +1,7 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.v2.runtime.MaterialBatch;
 import dev.stowling.automation.TemporaryContainerResolver;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
@@ -100,6 +101,7 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
             if (required == null) {
                 mode = MaterialRequirements.deliveryMode(parameters);
                 required = requirements(parameters);
+                MaterialBatch.of(context.workspace().progress()).begin(dimension, required);
                 if (required.isEmpty()) return finish(Map.of());
                 sources = MaterialRequirements.sources(parameters);
                 if (sources.isEmpty() || sources.stream().anyMatch(ref -> ref.type() == ResourceType.FOLDER)) {
@@ -170,8 +172,14 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
             if (point.dimension() != null && !point.dimension().equals(dimension)) {
                 throw new IllegalArgumentException("请先进入交付容器所在维度");
             }
-            destinations = List.of(new ContainerTarget(
-                    new BlockPosition(point.x(), point.y(), point.z()), "container"));
+            var target = new ContainerTarget(new BlockPosition(point.x(), point.y(), point.z()), "container");
+            var stock = context.workspace().warehouse();
+            var delivery = stock.position(target);
+            if (emptyBoxPoints.get().stream().anyMatch(p ->
+                    delivery.equals(stock.position(new ContainerTarget(p, "container"))))) {
+                throw new IllegalArgumentException("交付箱与空盒仓库重叠，请更换交付位置");
+            }
+            destinations = List.of(target);
         } else if (ref.type() == ResourceType.REGION) {
             var region = context.regions().get(ref.uuid());
             if (region == null) throw new IllegalArgumentException("交付区域不存在");
@@ -228,6 +236,8 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
                 return TaskModuleResult.waiting(WAIT_FOR_SPACE);
             }
         }
+        MaterialBatch.of(context.workspace().progress()).plan(context.workspace(), destinations,
+                mode == DeliveryMode.TOP_UP ? existing : Map.of());
         result = new Result(sources, allowed, destinations, mode, required, Collections.unmodifiableMap(existing),
                 Collections.unmodifiableMap(remaining), boxed, boxed && Boolean.parseBoolean(
                         parameters.get(MaterialRequirements.SINGLE_MATERIAL_BOXES)));

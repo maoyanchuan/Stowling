@@ -937,3 +937,51 @@ body[data-page] .material-line button {
     .material-preview-panel { padding: 10px; }
     .material-line { grid-template-columns: minmax(0, 1fr) repeat(3, minmax(38px, 17%)) 26px; gap: 3px; }
 }
+
+#material-history-list {
+    padding: 0 12px;
+    max-height: 450px;
+    overflow: auto;
+}
+
+.material-record {
+    padding: 10px 0;
+    line-height: 1.65;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.material-record + .material-record {
+    border-top: 1px solid var(--line);
+}
+
+.material-record summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.material-record p { margin: 4px 0; }
+.material-record strong { display: block; margin-top: 12px; }
+.material-record small { font-size: 12px; }
+
+body[data-page] .material-preview-head label {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+}
+
+body[data-page] #material-missing {
+    width: 16px;
+    height: 16px;
+    min-height: 0;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+body[data-page] .material-preview-head button {
+    min-height: 32px;
+    padding: 6px 10px;
+    font-size: 13px;
+}

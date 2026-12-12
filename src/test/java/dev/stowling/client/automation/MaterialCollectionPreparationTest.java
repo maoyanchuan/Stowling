@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.v2.runtime.MaterialBatch;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.domain.BlockPosition;
@@ -125,6 +126,22 @@ class MaterialCollectionPreparationTest {
             }
         }
         throw new AssertionError("盘点未结束");
+    }
+
+    @Test
+    void catalogUsesActualStackSizeAndOmitsPackingShells() {
+        var catalog = MaterialCatalog.entries();
+        assertEquals(16, catalog.stream().filter(item -> item.id().equals("minecraft:ender_pearl"))
+                .findFirst().orElseThrow().stackSize());
+        assertTrue(catalog.stream().noneMatch(item -> item.id().endsWith("shulker_box")));
+    }
+
+    @Test
+    void singleDeliveryCannotAlsoSupplyBoxes() {
+        supplies.add(at(1));
+        var task = task(parameters("{\"minecraft:glass\":10}"));
+        assertTrue(finish(task).message().contains("重叠"));
+        assertTrue(opened.isEmpty());
     }
 
     @Test

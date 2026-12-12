@@ -83,6 +83,12 @@
     const add = byId("new-material-task");
     const remove = byId("delete-material-task");
     const selects = window.StowlingTaskSelect?.create(form);
+    const historyPanel = byId("material-history");
+    const historyList = byId("material-history-list");
+    const historyStatus = byId("material-history-status");
+    const historySettings = Settings.bindDisclosure(historyPanel, byId("material-history-toggle"), historyList);
+    let historyEntries = [];
+    let historyRequest = 0;
     const taskRows = new Map();
     let formHost = draftBody;
     let rows = [];
@@ -371,12 +377,67 @@
         byId("material-unstackable-description").textContent = rules.join(" · ") || "默认过滤（自动跳过潜影盒）";
     }
 
+    function lastCheck(entry, position) {
+        const chest = inventory?.containers?.find(box => box.dimension === entry.dimension
+            && box.positions.some(p => p.x === position.x && p.y === position.y && p.z === position.z));
+        if (!chest || !chest.recordedAt || !Number.isFinite(Date.parse(chest.recordedAt))
+                || Date.parse(chest.recordedAt) < entry.time) return "交付后未核对";
+        const time = new Date(chest.recordedAt).toLocaleString("zh-CN");
+        return `${chest.occupiedSlots === 0 ? "已取空" : "箱内有物品"} · ${time} 核对`;
+    }
+
+    function renderHistory() {
+        const expanded = new Set(Array.from(historyList.children).filter(row => row.open).map(row => row.dataset.id));
+        const names = {INDEPENDENT: "独立交付", TOP_UP: "补齐交付", APPEND: "追加交付"};
+        const states = {SUCCEEDED: "已完成", CANCELLED: "已取消", FAILED: "未完成", PREEMPTED: "已中断", SKIPPED: "已跳过"};
+        const label = id => catalog.get(id)?.name || id;
+        historyList.replaceChildren();
+        for (const entry of historyEntries) {
+            const row = S.element("details", "material-record");
+            row.dataset.id = entry.id;
+            row.open = expanded.has(entry.id);
+            const date = new Date(entry.time).toLocaleString("zh-CN");
+            row.append(S.element("summary", "", `${date} · ${states[entry.state] || entry.state} · ${entry.chests.length} 个箱子`));
+            row.append(S.element("p", "muted", `${names[entry.mode]} · ${entry.packing} · ${Object.keys(entry.required).length} 种材料`));
+            for (const [id, count] of Object.entries(entry.required)) {
+                const already = entry.existing[id] ? ` · 原有 ${entry.existing[id]}` : "";
+                row.append(S.element("p", "", `${label(id)} · 需要 ${count}${already} · 已交 ${entry.delivered[id] || 0} · 未交 ${entry.remaining[id] || 0}`));
+            }
+            for (const chest of entry.chests) {
+                const {x, y, z} = chest.position;
+                const where = `箱子 (${x}, ${y}, ${z})`;
+                const contents = Object.entries(chest.items).map(([id, count]) => `${label(id)} × ${count}`).join("、");
+                row.append(S.element("strong", "", where), S.element("small", "muted", lastCheck(entry, chest.position)),
+                    S.element("p", "", contents));
+            }
+            historyList.append(row);
+        }
+    }
+
+    async function loadHistory() {
+        const id = current?.id;
+        const serial = ++historyRequest;
+        historyPanel.hidden = !id;
+        if (!id) return;
+        historyStatus.textContent = "正在读取交付记录…";
+        try {
+            const entries = await S.request("/v1/material-history/" + encodeURIComponent(id));
+            if (serial !== historyRequest || current?.id !== id) return;
+            historyEntries = entries;
+            historyStatus.textContent = entries.length
+                ? `当前世界和维度 · ${entries.length} 批 · 展开查看箱子位置` : "当前世界和维度暂无交付记录";
+            renderHistory();
+        } catch {
+            if (serial === historyRequest) historyStatus.textContent = "暂时无法读取交付记录";
+        }
+    }
+
     async function loadCatalog() {
         try {
             const entries = await S.request("/v1/material-catalog");
             for (const entry of entries) catalog.set(entry.id, entry);
             suggest();
-            if (current) renderPreview();
+            if (current) { renderPreview(); renderHistory(); }
         } catch {
             addNote.textContent = "物品目录暂不可用，可按完整物品 ID 添加单件数量";
         }
@@ -437,7 +498,7 @@
         const areas = [], excluded = [];
         const cleanup = cleanupSettings();
         const blocked = new Set([destination.value, ...(cleanup.emptyBoxRefs || []),
-            cleanup.emptyBoxWarehouse?.warehouseRef]);
+            cleanup.emptyBoxWarehouse?.enabled ? cleanup.emptyBoxWarehouse.warehouseRef : null]);
         for (const region of directory.regions || []) {
             const ref = "region:" + region.id;
             if (selected.has(ref)) areas.push(region);
@@ -447,7 +508,7 @@
             const include = selected.has("category-zone:" + zone.id);
             for (const binding of zone.bindings || []) {
                 if (include) areas.push(binding.storageArea);
-                if (include || !sourceSelection.length || binding.ruleId === "MARKER_CONTAINER_CONTENTS") {
+                if (include || binding.ruleId === "MARKER_CONTAINER_CONTENTS") {
                     excluded.push(binding.markerArea);
                 }
             }
@@ -484,7 +545,7 @@
             if (serial !== stockRequest) return;
             inventoryError = "库存未知 · " + error.message;
         }
-        if (current) renderPreview();
+        if (current) { renderPreview(); renderHistory(); }
     }
 
     // Edit the total while retaining the projection portion up to its current amount.
@@ -623,6 +684,10 @@
         previewStatus.textContent = task ? "换投影会保留手动添加的材料"
             : "可选，支持单独手动添加";
         showStatus(task ? "" : "添加材料、选择取货来源和交付位置后自动保存");
+        historySettings.setExpanded(false);
+        historyEntries = [];
+        renderHistory();
+        void loadHistory();
         void refreshStock();
         if (!catalog.size) void loadCatalog();
     }
@@ -641,6 +706,10 @@
         if (busy || saving || !S.isConnected() || !row) return;
         if (current?.id === id) {
             current.expanded = !current.expanded;
+            if (current.expanded) {
+                void refreshStock();
+                void loadHistory();
+            }
         } else {
             if (current?.dirty && !window.confirm("当前修改尚未保存。仍要切换任务吗？")) return;
             autosave.cancel();
@@ -926,6 +995,10 @@
         const version = editVersion;
         const targetRef = destination.value;
         const cleanup = cleanupSettings();
+        if (boxedDelivery.checked && supplySelection.includes(targetRef)) {
+            showStatus("交付位置与空盒仓库不能相同", true);
+            return;
+        }
         const payload = {
             steps: [{
                 ...(id ? {id: current.task.steps[0].id} : {}),
@@ -958,6 +1031,7 @@
                         (latest) => latest.tasks.find((task) => task.id === id)))
                 : await Autosave.write(endpoint, "POST", payload);
             current.id = response.taskId || id;
+            if (!id) void loadHistory();
             if (editVersion === version) {
                 current.dirty = false;
             }
@@ -1124,7 +1198,14 @@
         controls();
     });
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {
+        const before = current?.id && latestRunFor(current.id);
         recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
+        const after = current?.id && latestRunFor(current.id);
+        if (after && !ACTIVE_STATES.has(after.state)
+                && (before?.runId !== after.runId || before?.state !== after.state)) {
+            void loadHistory();
+            void refreshStock();
+        }
         controls();
     });
     S.onConnected(load);

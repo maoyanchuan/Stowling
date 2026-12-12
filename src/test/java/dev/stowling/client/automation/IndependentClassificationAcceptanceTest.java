@@ -127,6 +127,134 @@ class IndependentClassificationAcceptanceTest {
         world.parameters.put(TaskCleanupRouting.OVERFLOW_DESTINATION, world.point(OVERFLOW));
     }
 
+    private int repairs;
+
+    @SuppressWarnings("unchecked")
+    private void orderedGlassBin(int looseGroups, int boxes) throws Exception {
+        var policy = new StoragePolicy(StorageMode.MIXED, 50, true, null, false,
+                looseGroups, null, false, "fixed-loose");
+        glassBin(policy);
+        var items = new ArrayList<ItemStack>();
+        for (int i = 0; i < boxes; i++) items.add(box(stacks(27)));
+        for (int i = boxes; i < 27; i++) items.add(glass(64));
+        game.chest(BIN, items.toArray(ItemStack[]::new));
+        overflow();
+        var storage = world.registry.storageAutomation();
+        var field = IndependentClassificationWorld.class.getDeclaredField("containers");
+        field.setAccessible(true);
+        var containers = (MinecraftContainerModule) field.get(world);
+        var boxesField = IndependentClassificationWorld.class.getDeclaredField("shulkers");
+        boxesField.setAccessible(true);
+        var shulkers = (MinecraftShulkerOperations) boxesField.get(world);
+        // Replace just the live chest menu with the inventory fixture. Use the real quota repair.
+        OrganizationModule.Rearrange rearrange = (target, next) -> new TaskModuleExecutor() {
+            public TaskModuleResult start() { return tick(); }
+            public TaskModuleResult tick() {
+                var slots = game.containers.get(target.position()).getItems();
+                var change = next.apply(List.copyOf(slots));
+                if (change.isEmpty()) return TaskModuleResult.succeeded("已排好");
+                var result = change.get().apply(slots);
+                for (int i = 0; i < slots.size(); i++) slots.set(i, result.get(i));
+                return TaskModuleResult.running("箱内移位");
+            }
+            public void cancel() {}
+        };
+        world.registry.setStorageAutomation((StorageAutomationPort) java.lang.reflect.Proxy.newProxyInstance(
+                StorageAutomationPort.class.getClassLoader(), new Class<?>[]{StorageAutomationPort.class},
+                (proxy, method, args) -> {
+                    if (!method.getName().equals("restoreQuota")) return method.invoke(storage, args);
+                    repairs++;
+                    var context = (TaskExecutionContext) args[0];
+                    return new OrganizationModule(context, containers, rearrange, shulkers.forAccount(context),
+                            target -> MinecraftStorageAutomation.constraints(context.shulkerPolicy(), DIMENSION,
+                                    target, null, null, Set.of(), Set.of()),
+                            List.of((ContainerTarget) args[1]), (List<ContainerTarget>) args[2],
+                            (List<ContainerTarget>) args[3]).restoreQuotaOnly();
+                }));
+    }
+
+    @Test void orderedFullPackTemporarilyReturnsOnlyUntilQuotaIsRepaired() throws Exception {
+        orderedGlassBin(2, 26);
+        lockAllBut(1, 1);
+        game.chest(LEFT, glass(64));
+        var result = complete(true);
+        assertEquals(1, repairs);
+        assertEquals(1, offers(LEFT, false).size());
+        assertEquals(2, offers(LEFT, true).size());
+        assertEquals(128, stock(BIN).get(GLASS));
+        assertEquals(25, boxesAt(BIN).size());
+        assertEquals(1, boxesAt(OVERFLOW).size());
+        assertTrue(stock(LEFT).isEmpty());
+        assertTrue(result.message().contains("已分 64 件，异常 0 条"), result::message);
+    }
+
+    @Test void orderedSendsOtherMaterialsFirstWithoutReturningWaitingStack() throws Exception {
+        orderedGlassBin(2, 26);
+        stoneBin();
+        lockAllBut(2, 1);
+        game.chest(LEFT, glass(64), new ItemStack(Items.STONE, 64));
+        complete(false);
+        assertEquals(1, repairs);
+        assertTrue(offers(LEFT, false).isEmpty());
+        assertEquals(64, stock(NEXT).get(STONE));
+        assertEquals(128, stock(BIN).get(GLASS));
+        assertTrue(game.visits.indexOf(send(NEXT, STONE, 64)) < game.visits.indexOf(send(BIN, GLASS, 64)));
+    }
+
+    @Test void orderedNoRoomForOverflowDoesNotRepeatWithdrawal() throws Exception {
+        orderedGlassBin(2, 26);
+        game.chest(OVERFLOW, stacks(27));
+        lockAllBut(1, 1);
+        game.chest(LEFT, glass(64));
+        complete(false);
+        assertEquals(1, repairs);
+        assertEquals(1, offers(LEFT, true).size());
+        assertEquals(64, stock(LEFT).get(GLASS));
+        assertEquals(26, boxesAt(BIN).size());
+    }
+
+    @Test void orderedDoubleChestRestoresElevenLooseSlotsBeforeOverflow() throws Exception {
+        orderedGlassBin(27, 0);
+        var chest = new net.minecraft.world.SimpleContainer(54);
+        for (int i = 0; i < 16; i++) chest.setItem(i, glass(64));
+        for (int i = 16; i < 54; i++) chest.setItem(i, box(stacks(27)));
+        game.containers.put(BIN, chest);
+        game.chest(LEFT, stacks(24));
+        var result = complete(true);
+        assertEquals(1, repairs);
+        assertEquals(1728, stock(BIN).get(GLASS));
+        assertEquals(27, boxesAt(BIN).size());
+        assertEquals(11, boxesAt(OVERFLOW).size());
+        assertEquals(832, stock(OVERFLOW).get(GLASS));
+        assertTrue(result.message().contains("已分 1536 件，异常 0 条"), result::message);
+        assertTrue(game.backpack.isEmpty());
+        assertTrue(stock(LEFT).isEmpty());
+    }
+
+    @Test void orderedStopDuringStagingKeepsOriginalMaterialInSource() throws Exception {
+        orderedGlassBin(2, 26);
+        lockAllBut(1, 1);
+        game.chest(LEFT, glass(64));
+        var task = world.classification(false);
+        until(task, () -> !offers(LEFT, false).isEmpty());
+        task.requestStop();
+        finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(0, repairs);
+        assertEquals(1, offers(LEFT, true).size());
+        assertEquals(64, stock(LEFT).get(GLASS));
+        assertTrue(stock(OVERFLOW).isEmpty());
+    }
+
+    @Test void orderedNormalDepositDoesNotStartOrganizationOrBorrowShell() throws Exception {
+        orderedGlassBin(2, 25);
+        game.chest(BIN, box(stacks(27)));
+        game.chest(LEFT, glass(50));
+        complete(false);
+        assertEquals(0, repairs);
+        assertEquals(50, stock(BIN).get(GLASS));
+        assertTrue(world.placements.isEmpty());
+    }
+
     private void stoneBin() {
         world.bind(NEXT, Blocks.STONE.defaultBlockState(), StoragePolicy.DEFAULT);
         game.chest(NEXT);

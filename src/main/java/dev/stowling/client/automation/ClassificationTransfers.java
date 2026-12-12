@@ -51,7 +51,7 @@ final class ClassificationTransfers {
     WarehouseDepositRange<MinecraftContainerModule.StorageRequest> deposit(List<ContainerTarget> targets,
             Map<String, Integer> items, BiConsumer<MinecraftContainerModule.StorageRequest, TaskModuleResult> settled) {
         return new WarehouseDepositRange<>(context.navigation(), targets, items, true,
-                (target, remaining) -> requests.transfer(target, remaining, false, null),
+                (target, remaining) -> requests.depositInOrder(target, remaining),
                 (request, result) -> {
                     observe(request, result);
                     settled.accept(request, result);

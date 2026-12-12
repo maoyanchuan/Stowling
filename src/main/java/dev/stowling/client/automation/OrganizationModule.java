@@ -1,0 +1,186 @@
+package dev.stowling.client.automation;
+
+import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ShulkerOperationsPort;
+import dev.stowling.automation.ShulkerOperationsPort.PlacementConstraints;
+import dev.stowling.client.automation.OrganizationPlan.Job;
+import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.runtime.modules.TaskExecutionContext;
+import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
+import dev.stowling.v2.runtime.modules.TaskModuleResult;
+import dev.stowling.v2.runtime.modules.TaskModuleState;
+import dev.stowling.v2.runtime.modules.WarehouseAccess;
+import dev.stowling.v2.runtime.modules.WarehouseModule;
+import dev.stowling.v2.runtime.modules.WarehouseVisit;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Function;
+import net.minecraft.world.item.ItemStack;
+
+/** One independent request. A task supplies physical targets and authorized destinations. */
+final class OrganizationModule implements TaskModuleExecutor {
+    private enum Phase { SORT, CHECK, MOVE }
+    private final TaskExecutionContext context;
+    @FunctionalInterface
+    interface Rearrange {
+        TaskModuleExecutor open(ContainerTarget target,
+                Function<List<ItemStack>, java.util.Optional<ContainerSlotMove>> next);
+    }
+    private final Rearrange rearrange;
+    private final MinecraftContainerModule.Storage storage;
+    private final WarehouseModule warehouse;
+    private final ShulkerOperationsPort boxes;
+    private final Function<ContainerTarget, PlacementConstraints> sites;
+    private final ArrayDeque<ContainerTarget> targets;
+    private final List<ContainerTarget> overflow;
+    private final List<ContainerTarget> empties;
+    private final Set<BlockPosition> full = new HashSet<>();
+    private final Set<BlockPosition> checked = new HashSet<>();
+    private final Set<BlockPosition> skipped = new java.util.LinkedHashSet<>();
+    private ContainerTarget source;
+    private ContainerTarget destination;
+    private List<ItemStack> observed;
+    private Job job;
+    private TaskModuleExecutor active;
+    private Phase phase;
+    private int completed;
+    private int cycles;
+    private boolean stopping;
+    private TaskModuleResult terminal;
+
+    OrganizationModule(TaskExecutionContext context, MinecraftContainerModule containers, Rearrange rearrange,
+            ShulkerOperationsPort boxes, Function<ContainerTarget, PlacementConstraints> sites,
+            List<ContainerTarget> targets, List<ContainerTarget> overflow, List<ContainerTarget> empties) {
+        this.context = context;
+        this.rearrange = rearrange;
+        this.boxes = boxes;
+        this.sites = sites;
+        warehouse = context.storageAutomation().warehouseManagement(context);
+        storage = containers.storage(context, target -> {
+            var access = new WarehouseAccess(context, target);
+            return (withdraw, confirmed) -> {
+                if (withdraw) access.withdraw(confirmed, java.util.Map.of());
+                else access.deposit("managed", confirmed, false);
+            };
+        });
+        var seen = new HashSet<BlockPosition>();
+        this.targets = new ArrayDeque<>(unique(targets, seen));
+        this.empties = unique(empties, seen);
+        this.overflow = unique(overflow, seen);
+    }
+
+    private List<ContainerTarget> unique(List<ContainerTarget> inputs, Set<BlockPosition> seen) {
+        return ContainerTarget.distinct(inputs).stream()
+                .filter(t -> seen.add(context.workspace().warehouse().position(t))).toList();
+    }
+
+    public TaskModuleResult start() { return tick(); }
+
+    public TaskModuleResult tick() {
+        if (terminal != null) return terminal;
+        if (active == null) {
+            if (stopping) return terminal = TaskModuleResult.failed("已停止整理");
+            if (source == null) {
+                if (targets.isEmpty()) {
+                    String summary = "已整理 " + completed + " 个箱子";
+                    return terminal = skipped.isEmpty() ? TaskModuleResult.succeeded(summary)
+                            : TaskModuleResult.failed(summary + "，仍需核对或腾出空间 " + skipped);
+                }
+                source = targets.removeFirst();
+                cycles = 0;
+            }
+            phase = Phase.SORT;
+            observed = null;
+            active = new WarehouseVisit(context.navigation(), source, () ->
+                    rearrange.open(source, slots -> {
+                        observed = slots;
+                        return OrganizationLayout.next(slots, source.storagePolicy());
+                    }));
+        }
+        var result = active.tick();
+        if (result.state() == TaskModuleState.WAITING || result.state() == TaskModuleState.RUNNING) {
+            return result;
+        }
+        active = null;
+        boolean ok = result.state() == TaskModuleState.SUCCEEDED;
+        if (phase == Phase.SORT) {
+            if (ok && observed != null) context.workspace().warehouse().observe(source, CacheSnapshot.from(observed));
+            else context.workspace().warehouse().forget(source);
+        }
+        if (!result.unconfirmed().isEmpty() || !ok && phase == Phase.MOVE) return terminal = result;
+        if (stopping) return terminal = TaskModuleResult.failed("已停止整理");
+        if (phase == Phase.CHECK) {
+            if (ok && hasSpace(destination)) {
+                checked.add(destination.physicalPosition());
+                return move();
+            }
+            full.add(destination.physicalPosition());
+            return plan();
+        }
+        if (phase == Phase.MOVE) return TaskModuleResult.running("重新核对整理后的箱子");
+        if (!ok || observed == null) return finishTarget(false, result.message());
+        return plan();
+    }
+
+    private TaskModuleResult plan() {
+        if (context.inventory().observe().isEmpty()) {
+            return finishTarget(false, "背包状态未知，已完成箱内排序");
+        }
+        var pack = context.inventory().backpackContents();
+        int free = pack.map(p -> p.freeSlots()).orElse(0);
+        int cargo = pack.map(p -> p.cargoFreeSlots() - (p.hotbarFreeSlots() == 0 ? 1 : 0)).orElse(0);
+        var jobs = OrganizationPlan.jobs(observed, source.storagePolicy(), Math.max(1, cargo));
+        if (jobs.isEmpty()) return finishTarget(true, "已完成箱内整理");
+        if (free == 0) return finishTarget(false, "背包已满，已完成箱内排序");
+        for (var candidate : jobs) {
+            if (candidate.opensBox() && cargo < 1) continue;
+            if (candidate.box() == null && pack.orElseThrow().cargoFreeSlots() == 0) continue;
+            job = candidate;
+            destination = null;
+            if (!job.overflow() && !job.needsEmptyStore()) return move();
+            var allowed = job.overflow() ? overflow : empties;
+            destination = allowed.stream().filter(t -> !full.contains(t.physicalPosition()))
+                    .findFirst().orElse(null);
+            if (destination == null) continue;
+            // A confirmed deposit also refreshes the slot count. Avoid another empty round trip.
+            if (checked.contains(destination.physicalPosition()) && hasSpace(destination)) {
+                return move();
+            }
+            phase = Phase.CHECK;
+            active = warehouse.stocktake(List.of(destination));
+            return TaskModuleResult.running("确认接收箱有空位 " + destination.position());
+        }
+        return finishTarget(false, "没有足够的背包空间或可用的接收箱");
+    }
+
+    private boolean hasSpace(ContainerTarget target) {
+        return context.workspace().warehouse().capacity(target)
+                .filter(c -> c.occupied() < c.slots()).isPresent();
+    }
+
+    private TaskModuleResult move() {
+        if (++cycles > 4 * observed.size()) return finishTarget(false, "箱内物品反复变化");
+        PlacementConstraints site = job.opensBox() ? sites.apply(source) : null;
+        phase = Phase.MOVE;
+        active = new OrganizationTransaction(context, warehouse, storage, boxes, site,
+                source, destination, job);
+        return TaskModuleResult.running("开始整理 " + source.position());
+    }
+
+    private TaskModuleResult finishTarget(boolean success, String reason) {
+        if (success) completed++;
+        else skipped.add(source.position());
+        var position = source.position();
+        source = null;
+        return TaskModuleResult.running(reason + " " + position);
+    }
+
+    public void requestStop() {
+        stopping = true;
+        if (active != null) active.requestStop();
+    }
+    public void cancel() { requestStop(); }
+    public boolean safeToStop() { return active == null; }
+}

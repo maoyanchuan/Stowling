@@ -184,6 +184,11 @@ public interface StorageAutomationPort {
         throw new UnsupportedOperationException("当前环境未提供仓库存取");
     }
 
+    default TaskModuleExecutor organize(TaskExecutionContext context, List<ContainerTarget> targets,
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes) {
+        return WarehouseVisit.declined("当前环境未提供容器整理");
+    }
+
     record WithdrawalRequest(ContainerTarget target, Set<String> matchingItemIds, boolean classificationBatch,
             Set<String> fullBoxCategories, boolean skipFailedSource) {
         public WithdrawalRequest {

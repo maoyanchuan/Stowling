@@ -311,6 +311,15 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     }
 
     @Override
+    public TaskModuleExecutor organize(TaskExecutionContext context, List<ContainerTarget> targets,
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes) {
+        return new OrganizationModule(context, containerAccess, containerAccess::rearrange, shulkerOperations(context),
+                target -> placementConstraints(context, target, target.storagePolicy().packingArea(),
+                        locations.taskStorage(context).fallbackPackingPosition()),
+                targets, overflow, emptyBoxes);
+    }
+
+    @Override
     public TaskModuleExecutor classifyItems(TaskExecutionContext context, TaskStep step) {
         return new IndependentClassification(minecraft, context, step, warehouses, containerAccess,
                 shulkerOperations(context), target -> placementConstraints(context, target,

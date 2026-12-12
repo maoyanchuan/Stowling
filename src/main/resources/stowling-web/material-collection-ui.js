@@ -53,6 +53,7 @@
     let rows = [];
     let locations = new Map();
     let sourceLocations = new Map();
+    let sourceSelection = [];
     let recentRuns = [];
     let activeRunsByTask = new Map();
     let pendingRuns = new Map();
@@ -225,19 +226,30 @@
         Picker.group(destination);
     }
 
-    /** @param {string} selected @returns {void} */
+    /** @param {string[]} selected @returns {void} */
     function renderSources(selected) {
-        sourceZone.replaceChildren(new Option("请选择取货分类区或区域", ""));
-        for (const [value, label] of sourceLocations) {
-            sourceZone.append(new Option(label, value));
+        sourceSelection = [...selected];
+        sourceZone.replaceChildren();
+        const options = new Map(sourceLocations);
+        for (const value of selected) {
+            if (!options.has(value)) options.set(value, "原取货来源已失效，请重新选择");
         }
-        if (selected && !sourceLocations.has(selected)) {
-            const missing = new Option("原取货来源已删除，请重新选择", selected);
-            missing.disabled = true;
-            sourceZone.append(missing);
+        for (const [value, label] of options) {
+            const option = new Option(label, value);
+            option.selected = selected.includes(value);
+            option.dataset.selectionOrder = String(selected.indexOf(value));
+            sourceZone.append(option);
         }
-        sourceZone.value = selected;
         Picker.group(sourceZone, undefined, "category-zones", false);
+    }
+
+    /** @returns {void} */
+    function updateSources() {
+        const selected = new Set(Array.from(sourceZone.selectedOptions, option => option.value));
+        sourceSelection = [...sourceSelection.filter(value => selected.delete(value)), ...selected];
+        for (const option of sourceZone.selectedOptions) {
+            option.dataset.selectionOrder = String(sourceSelection.indexOf(option.value));
+        }
     }
 
     /** @returns {{requested: Record<string, number>, skippedShulkers: number}} */
@@ -289,7 +301,7 @@
         const {requested} = computeMaterials();
         const count = Object.keys(requested).length;
         const warnings = Object.keys(unsupported).length;
-        const sourceName = sourceLocations.get(sourceZone.value) || "";
+        const sourceName = sourceSelection.map(ref => sourceLocations.get(ref) || "已失效来源").join("、");
         const sourcePart = sourceName ? ` · ${sourceName}` : "";
         byId("material-source-description").textContent = Object.keys(materials).length
             ? `${count} 种材料${warnings ? ` · ${warnings} 种需人工处理` : ""}${sourcePart}`
@@ -346,7 +358,8 @@
         unsupported = {};
         file.value = "";
         renderDestinations(params?.targetRef || "");
-        renderSources(params?.sourceZoneRef || "");
+        renderSources(params?.sourceZoneRefs ? JSON.parse(params.sourceZoneRefs)
+            : params?.sourceZoneRef ? [params.sourceZoneRef] : []);
         const policy = task?.cleanupPolicy || {};
         facilities.set({...policy, destinationRef: policy.destinationRef === params?.targetRef
             ? null : policy.destinationRef});
@@ -565,6 +578,9 @@
                 locations.set(`region:${region.id}`, `区域 · ${region.name}`);
             }
             sourceLocations = new Map();
+            for (const {value, label} of Picker.folderOptions?.(resources) || []) {
+                sourceLocations.set(value, label);
+            }
             for (const zone of categoryZones) {
                 sourceLocations.set(`category-zone:${zone.id}`, `分类区 · ${zone.name}`);
             }
@@ -573,7 +589,7 @@
             }
             facilities.resources(coordinates, regions);
             renderDestinations(destination.value);
-            renderSources(sourceZone.value);
+            renderSources(sourceSelection);
             ready = true;
             applyTasks(tasks);
             renderSummaries();
@@ -645,7 +661,7 @@
             return;
         }
         const hasRequested = Object.keys(requestedMaterials()).length > 0;
-        if (hasRequested && !sourceZone.value) {
+        if (hasRequested && !sourceSelection.length) {
             showStatus("请选择取货分类区或区域", true);
             return;
         }
@@ -664,7 +680,8 @@
                 moduleId: moduleId,
                 parameters: {
                     targetRef,
-                    ...(sourceZone.value ? {sourceZoneRef: sourceZone.value} : {}),
+                    ...(sourceSelection.length > 1 ? {sourceZoneRefs: JSON.stringify(sourceSelection)}
+                        : sourceSelection.length ? {sourceZoneRef: sourceSelection[0]} : {}),
                     materials: JSON.stringify(materials),
                     boxedDelivery: String(boxedDelivery.checked),
                     singleMaterialBoxes: String(pureBoxes.checked),
@@ -817,6 +834,7 @@
     });
     skipLava.addEventListener("change", renderPreview);
     skipMinecarts.addEventListener("change", renderPreview);
+    sourceZone.addEventListener("input", updateSources);
     form.addEventListener("input", (event) => {
         renderSummaries();
         if (current && event.target !== file) markDirty();

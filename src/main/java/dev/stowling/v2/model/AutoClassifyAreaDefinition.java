@@ -14,9 +14,9 @@ public record AutoClassifyAreaDefinition(
             );
         }
         ResourceReference reference = ResourceReference.parse(value);
-        if (reference.type() != ResourceType.CATEGORY_ZONE) {
+        if (reference.type() != ResourceType.CATEGORY_ZONE && reference.type() != ResourceType.FOLDER) {
             throw new IllegalArgumentException(
-                    "categoryZoneRef must reference CATEGORY_ZONE"
+                    "categoryZoneRef must reference CATEGORY_ZONE or FOLDER"
             );
         }
         return reference.encode();

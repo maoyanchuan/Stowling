@@ -1509,6 +1509,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private MaterialCollectionPreparation.Result plan;
         private WarehouseModule warehouse;
         private List<ContainerTarget> sources;
+        private final Deque<ResourceReference> remainingSources = new ArrayDeque<>();
+        private final List<ContainerTarget> candidates = new ArrayList<>();
+        private final List<AreaBounds> sampleAreas = new ArrayList<>();
         private List<ContainerTarget> supplies;
         private final Set<BlockPosition> excluded = new LinkedHashSet<>();
         private CompletableFuture<WorldScanResult> scan;
@@ -1553,9 +1556,11 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 }
                 if (scan != null) {
                     if (!scan.isDone()) return TaskModuleResult.waiting("正在扫描取货区域");
-                    sources = MaterialCollectionPreparation.containers(scan.join(), excluded);
+                    candidates.addAll(MaterialCollectionPreparation.containers(scan.join(), excluded));
                     scan = null;
-                    nextBatch();
+                    resolveNextSource();
+                } else if (!remainingSources.isEmpty()) {
+                    resolveNextSource();
                 } else if (action != null) {
                     var result = started ? action.tick() : action.start();
                     started = true;
@@ -1587,14 +1592,33 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             supplies = locations.emptyBoxSources(context);
             supplies.forEach(target -> excluded.addAll(target.entrances()));
             excluded.addAll(locations.taskStorage(context).emptyBoxContainers());
-            if (plan.source().type() == ResourceType.CATEGORY_ZONE) {
-                sources = warehouse.sources(plan.source(), excluded);
-                nextBatch();
-            } else {
-                var region = context.regions().get(plan.source().uuid());
-                if (region == null) throw new IllegalStateException("取货区域不存在");
-                scan = MaterialCollectionPreparation.scanRegion(new WorldScanModule(minecraft)::scan, dimension, region);
+            remainingSources.addAll(plan.sources());
+            resolveNextSource();
+        }
+
+        private void resolveNextSource() {
+            // Resolve at most one new area per tick, even when every scan is synchronous.
+            if (!remainingSources.isEmpty()) {
+                var ref = remainingSources.removeFirst();
+                if (ref.type() == ResourceType.REGION) {
+                    var region = context.regions().get(ref.uuid());
+                    if (region == null) throw new IllegalStateException("取货区域不存在");
+                    scan = MaterialCollectionPreparation.scanRegion(
+                            new WorldScanModule(minecraft)::scan, dimension, region);
+                    return;
+                }
+                candidates.addAll(warehouse.sources(ref, excluded));
+                var zone = context.categoryZones().get(ref.uuid());
+                if (zone != null) {
+                    zone.bindings().forEach(binding -> sampleAreas.add(binding.markerArea()));
+                }
+                if (!remainingSources.isEmpty()) return;
             }
+            // A region may include the sample chest of a different selected zone.
+            sources = ContainerTarget.distinct(candidates.stream().filter(target ->
+                    target.entrances().stream().noneMatch(p -> sampleAreas.stream().anyMatch(a -> a.contains(p))))
+                    .toList());
+            nextBatch();
         }
 
         private void nextBatch() {

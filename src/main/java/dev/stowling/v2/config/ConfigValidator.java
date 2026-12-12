@@ -27,6 +27,8 @@ import dev.stowling.v2.model.TaskFlowTemplates;
 import dev.stowling.v2.model.TaskInteractionCompiler;
 import dev.stowling.v2.model.TaskInterruptionMode;
 import dev.stowling.v2.model.TaskStep;
+import dev.stowling.v2.model.TaskAreaSelection;
+import dev.stowling.v2.model.MaterialRequirements;
 import dev.stowling.v2.model.TaskStepKind;
 import dev.stowling.v2.model.TaskTriggerDefinition;
 import java.util.ArrayList;
@@ -264,7 +266,7 @@ public final class ConfigValidator {
         validateTriggers(config.triggers(), coordinates, regions, tasks);
         validateCoordinateCatalog(config, coordinates, regions, categoryZones);
         validateAutoClassifyTasks(
-                config.autoClassifyTasks(),
+                new TaskAreaSelection(config), config.autoClassifyTasks(),
                 config.triggers(),
                 coordinates,
                 regions,
@@ -274,6 +276,7 @@ public final class ConfigValidator {
     }
 
     private static void validateAutoClassifyTasks(
+            TaskAreaSelection areas,
             List<AutoClassifyDefinition> definitions,
             List<TaskTriggerDefinition> triggers,
             Map<UUID, CoordinatePoint> coordinates,
@@ -317,9 +320,8 @@ public final class ConfigValidator {
                 }
             }
             requireSpatialReference(definition.cacheLocationRef(), coordinates, regions);
-            for (AutoClassifyAreaDefinition selected : definition.classificationAreas()) {
-                var selectedZone = categoryZones.get(
-                        ResourceReference.parse(selected.categoryZoneRef()).uuid());
+            for (var selected : areas.classificationZones(definition)) {
+                var selectedZone = categoryZones.get(selected.uuid());
                 if (selectedZone == null || selectedZone.categoryOptions() == null) continue;
                 String overflow = selectedZone.categoryOptions().unstackableOverflowRef();
                 if (overflow.isEmpty()) continue;
@@ -338,6 +340,12 @@ public final class ConfigValidator {
                 ResourceReference zoneReference = ResourceReference.parse(
                         area.categoryZoneRef()
                 );
+                if (zoneReference.type() == ResourceType.FOLDER) {
+                    if (definition.kind() != Kind.CLASSIFICATION) {
+                        throw new V2ValidationException("请在独立分类任务中选择文件夹");
+                    }
+                    continue;
+                }
                 CategoryZoneDefinition zone = categoryZones.get(
                         zoneReference.uuid()
                 );
@@ -475,7 +483,7 @@ public final class ConfigValidator {
         });
         for (var task : config.tasks()) {
             requireWarehouseReference(task.cleanupPolicy().destinationRef(), warehouses);
-            requireStepWarehouses(task.steps(), warehouses);
+            requireStepResources(task.steps(), warehouses, folders);
         }
         for (var task : config.autoClassifyTasks()) {
             requireWarehouseReference(task.remainderPolicy().unclassifiableDestinationRef(),
@@ -487,17 +495,18 @@ public final class ConfigValidator {
         }
     }
 
-    private static void requireStepWarehouses(List<TaskStep> steps, Set<UUID> warehouses) {
+    private static void requireStepResources(List<TaskStep> steps, Set<UUID> warehouses, Set<UUID> folders) {
         for (TaskStep step : steps) {
-            if (TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId())) {
-                CraftRestockConfig.from(step.parameters()).references()
-                        .filter(ref -> ref.type() == ResourceType.WAREHOUSE)
-                        .forEach(ref -> requireWarehouseReference(ref.encode(), warehouses));
+            for (var ref : TaskAreaSelection.references(step)) {
+                if (ref.type() == ResourceType.FOLDER && !folders.contains(ref.uuid())) {
+                    throw new V2ValidationException("任务引用的坐标文件夹不存在，请先修改任务选区");
+                }
+                if (ref.type() == ResourceType.WAREHOUSE) requireWarehouseReference(ref.encode(), warehouses);
             }
             requireWarehouseReference(step.parameters().get(CACHE_LOCATION_REF), warehouses);
             requireWarehouseReference(step.parameters().get(TARGET_REF), warehouses);
-            requireStepWarehouses(step.steps(), warehouses);
-            requireStepWarehouses(step.otherwise(), warehouses);
+            requireStepResources(step.steps(), warehouses, folders);
+            requireStepResources(step.otherwise(), warehouses, folders);
         }
     }
 
@@ -838,6 +847,7 @@ public final class ConfigValidator {
                 requireParameters(step, CraftRestockConfig.PARAMETERS, Set.of());
                 try {
                     CraftRestockConfig.from(step.parameters()).references().forEach(ref -> {
+                        if (ref.type() == ResourceType.FOLDER) return;
                         if (ref.type() == ResourceType.CATEGORY_ZONE) {
                             if (!categoryZones.containsKey(ref.uuid())) {
                                 throw new V2ValidationException("分类区不存在: " + ref);
@@ -942,7 +952,8 @@ public final class ConfigValidator {
                 var collectMinecarts =
                         dev.stowling.v2.model.MaterialRequirements.COLLECT_MINECARTS;
                 var sourceZone = dev.stowling.v2.model.MaterialRequirements.SOURCE_ZONE_REF;
-                requireParameters(step, Set.of(TARGET_REF, sourceZone, materials, boxedDelivery,
+                requireParameters(step, Set.of(TARGET_REF, sourceZone,
+                        MaterialRequirements.SOURCE_ZONE_REFS, materials, boxedDelivery,
                         singleMaterialBoxes, iceInsteadOfWater, skipWater, skipLava,
                         collectShulkerBoxes, collectMinecarts),
                         Set.of(TARGET_REF, materials));
@@ -958,13 +969,10 @@ public final class ConfigValidator {
                 if (delivery.type() != ResourceType.COORDINATE && delivery.type() != ResourceType.REGION) {
                     throw new V2ValidationException("材料交付位置必须是点位或普通区域");
                 }
-                if (step.parameters().containsKey(sourceZone)) {
-                    String source = step.parameters().get(sourceZone);
-                    var type = ResourceReference.parse(source).type();
-                    if (type != ResourceType.CATEGORY_ZONE && type != ResourceType.REGION) {
-                        throw new V2ValidationException("材料取货来源必须是分类区或普通区域");
+                for (var source : MaterialRequirements.sources(step.parameters())) {
+                    if (source.type() != ResourceType.FOLDER) {
+                        requireInteractionResource(source.encode(), coordinates, regions, categoryZones);
                     }
-                    requireInteractionResource(source, coordinates, regions, categoryZones);
                 }
                 requireInteractionResource(destination, coordinates, regions, categoryZones);
                 dev.stowling.v2.model.MaterialRequirements.forCollection(step.parameters());
@@ -975,8 +983,8 @@ public final class ConfigValidator {
                         Set.of(CACHE_LOCATION_REF, zones));
                 requireSpatialReference(step.parameters().get(CACHE_LOCATION_REF), coordinates, regions);
                 var refs = dev.stowling.v2.model.ContainerCacheRefresh.readTargets(step.parameters());
-                if (refs.isEmpty() || refs.stream().anyMatch(ref -> ref.type() != ResourceType.CATEGORY_ZONE
-                        || !categoryZones.containsKey(ref.uuid()))) {
+                if (refs.isEmpty() || refs.stream().anyMatch(ref -> ref.type() != ResourceType.FOLDER
+                        && (ref.type() != ResourceType.CATEGORY_ZONE || !categoryZones.containsKey(ref.uuid())))) {
                     throw new V2ValidationException("请选择有效的目标分类区");
                 }
                 requireOptionalBoolean(step, "sourceBoxPreprocessingEnabled");
@@ -1138,6 +1146,7 @@ public final class ConfigValidator {
                     );
                 }
             }
+            case FOLDER -> throw new V2ValidationException("此设置无法使用文件夹");
             case WAREHOUSE -> throw new V2ValidationException("此设置无法使用仓库");
             case OUTPUT, TASK -> {
             }

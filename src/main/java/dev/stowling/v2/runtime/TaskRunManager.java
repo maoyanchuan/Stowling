@@ -23,6 +23,7 @@ import dev.stowling.v2.model.TaskInteractionCompiler;
 import dev.stowling.v2.model.TaskInterruptionMode;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStep;
+import dev.stowling.v2.model.TaskAreaSelection;
 import dev.stowling.v2.model.TaskTriggerDefinition;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
@@ -230,7 +231,7 @@ public final class TaskRunManager {
                 coordinates,
                 regions,
                 categoryZones,
-                Map.of(),
+                AppConfig.empty(),
                 knownTasks,
                 knownTriggers,
                 List.of(),
@@ -265,9 +266,7 @@ public final class TaskRunManager {
                 config.coordinates(),
                 config.regions(),
                 config.categoryZones(),
-                config.coordinateCatalog().warehouses().stream().collect(
-                        java.util.stream.Collectors.toUnmodifiableMap(
-                                CoordinateCatalog.Warehouse::id, warehouse -> warehouse)),
+                config,
                 indexTasks(config.tasks()),
                 config.triggers(),
                 config.autoClassifyTasks(),
@@ -282,7 +281,7 @@ public final class TaskRunManager {
             List<CoordinatePoint> coordinates,
             List<RegionDefinition> regions,
             List<CategoryZoneDefinition> categoryZones,
-            Map<UUID, CoordinateCatalog.Warehouse> warehouses,
+            AppConfig directory,
             Map<UUID, TaskDefinition> tasks,
             List<TaskTriggerDefinition> triggerDefinitions,
             List<AutoClassifyDefinition> taskSettings,
@@ -295,7 +294,7 @@ public final class TaskRunManager {
                 coordinates,
                 regions,
                 categoryZones,
-                warehouses,
+                directory,
                 tasks,
                 triggerDefinitions,
                 taskSettings,
@@ -1320,9 +1319,8 @@ public final class TaskRunManager {
         if (!prepared.savedClassificationFlow || markerRefresh == null) return;
         var latest = inventoryConfig == null ? prepared.categoryZones : knownCategoryZones;
         Map<UUID, CategoryZoneDefinition> effective = null;
-        // classificationAreas has unique zone IDs. Both standalone and combined classifications use it.
-        for (var area : prepared.taskSettings.classificationAreas()) {
-            var id = ResourceReference.parse(area.categoryZoneRef()).uuid();
+        for (var area : run.areas.classificationZones(prepared.taskSettings)) {
+            var id = area.uuid();
             var zone = latest.get(id);
             if (zone == null || zone.scan() == null
                     || !CategoryScanDefinition.BEFORE_TASK.equals(zone.scan().markerRefreshMode())) continue;
@@ -1369,7 +1367,7 @@ public final class TaskRunManager {
                             }
                             step = TaskStep.action(step.id(), step.moduleId(), parameters);
                         }
-                        return registry.create(step, run.context);
+                        return registry.create(run.areas.resolve(step), run.context);
                     }
 
                     @Override
@@ -1436,7 +1434,7 @@ public final class TaskRunManager {
                 List.copyOf(source.regions.values()),
                 inventoryConfig == null ? List.copyOf(source.categoryZones.values())
                         : inventoryConfig.categoryZones(),
-                source.warehouses,
+                source.directory,
                 source.tasks,
                 source.triggers,
                 taskSettings,
@@ -1522,7 +1520,7 @@ public final class TaskRunManager {
             List<CoordinatePoint> coordinates,
             List<RegionDefinition> regions,
             List<CategoryZoneDefinition> categoryZones,
-            Map<UUID, CoordinateCatalog.Warehouse> warehouses,
+            AppConfig directory,
             Map<UUID, TaskDefinition> tasks,
             List<TaskTriggerDefinition> triggerDefinitions,
             List<AutoClassifyDefinition> taskSettings,
@@ -1566,7 +1564,8 @@ public final class TaskRunManager {
                 frozenCoordinates,
                 frozenRegions,
                 frozenCategoryZones,
-                warehouses,
+                directory,
+                indexWarehouses(directory),
                 frozenTasks,
                 frozenTriggers,
                 priority,
@@ -1644,6 +1643,12 @@ public final class TaskRunManager {
         workspace.setDiagnostics(diagnostics);
         workspace.onCacheChange(() -> sync.changed(Domain.WAREHOUSE));
         PreparedRun prepared = queued.prepared;
+        // Queued and repeating tasks use the current folder contents only at the start of a new round.
+        if (queued.continuation == null && inventoryConfig != null && prepared.directory != inventoryConfig
+                && prepared.steps.stream().flatMap(step -> TaskAreaSelection.references(step).stream())
+                        .anyMatch(ref -> ref.type() == dev.stowling.v2.model.ResourceType.FOLDER)) {
+            prepared = prepared.withDirectory(inventoryConfig);
+        }
         workspace.configureClassificationTask(prepared.taskSettings != null
                 && prepared.taskSettings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION,
                 prepared.taskSettings != null && prepared.taskSettings.packingRecoveryStandBeforePlaceEnabled());
@@ -1662,7 +1667,7 @@ public final class TaskRunManager {
         if (queued.continuation != null) workspace.invalidateCacheInventory();
         active = new ActiveRun(
                 running,
-                queued.prepared,
+                prepared,
                 queued.tier,
                 workspace,
                 executionContext(prepared, workspace, prepared.categoryZones)
@@ -1968,12 +1973,18 @@ public final class TaskRunManager {
                 : message;
     }
 
+    private static Map<UUID, CoordinateCatalog.Warehouse> indexWarehouses(AppConfig config) {
+        return config.coordinateCatalog().warehouses().stream().collect(
+                java.util.stream.Collectors.toUnmodifiableMap(CoordinateCatalog.Warehouse::id, warehouse -> warehouse));
+    }
+
     private record PreparedRun(
             TaskDefinition task,
             List<TaskStep> steps,
             Map<UUID, CoordinatePoint> coordinates,
             Map<UUID, RegionDefinition> regions,
             Map<UUID, CategoryZoneDefinition> categoryZones,
+            AppConfig directory,
             Map<UUID, CoordinateCatalog.Warehouse> warehouses,
             Map<UUID, TaskDefinition> tasks,
             List<TaskTriggerDefinition> triggers,
@@ -1983,6 +1994,11 @@ public final class TaskRunManager {
             AutoClassifyDefinition taskSettings,
             boolean savedClassificationFlow
     ) {
+        PreparedRun withDirectory(AppConfig config) {
+            return new PreparedRun(task, steps, indexCoordinates(config.coordinates()), indexRegions(config.regions()),
+                    indexCategoryZones(config.categoryZones()), config, indexWarehouses(config),
+                    tasks, triggers, priority, repeating, interruptionTask, taskSettings, savedClassificationFlow);
+        }
     }
 
     private static final class QueuedRun {
@@ -2025,6 +2041,7 @@ public final class TaskRunManager {
     }
 
     private static final class ActiveRun {
+        private final TaskAreaSelection areas;
         private final QueueTier tier;
         private UUID foodPauseRunId;
         private int startStep;
@@ -2065,6 +2082,7 @@ public final class TaskRunManager {
             this.tier = tier;
             this.workspace = workspace;
             this.context = context;
+            this.areas = new TaskAreaSelection(prepared.directory);
         }
     }
 

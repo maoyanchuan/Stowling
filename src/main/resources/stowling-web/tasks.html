@@ -243,11 +243,11 @@
                                                             <label for="craft-restock-targets">补货目标</label>
                                                             <span id="craft-restock-targets-note"
                                                                   class="settings-description">
-                                                                按选择顺序排查并补货。
+                                                                可选分类区或文件夹，按选择顺序排查并补货。
                                                             </span>
                                                         </span>
                                                         <select id="craft-restock-targets" required multiple
-                                                                data-placeholder="选择目标分类区"
+                                                                data-placeholder="选择分类区或文件夹"
                                                                 data-summary-limit="2" data-selection-noun="分类区"
                                                                 data-option-description="沿用分类区的样品认领与储存规则"
                                                                 aria-describedby="craft-restock-targets-note">
@@ -261,7 +261,7 @@
                                                             <span class="settings-copy">
                                                                 <span>原材料来源</span>
                                                                 <span class="settings-description">
-                                                                    自动排除目标箱、样品箱与空盒点。
+                                                                    文件夹包含分类区、普通区域和仓库，单个箱子请另选。自动排除目标箱、样品箱与空盒点。
                                                                 </span>
                                                             </span>
                                                             <button id="add-craft-restock-source"
@@ -550,11 +550,11 @@
                                                 <label for="refresh-cache-target">刷新选区</label>
                                                 <span id="refresh-cache-target-note"
                                                       class="settings-description">
-                                                    按选择顺序逐区刷新普通箱、木桶与潜影盒；分类区仅刷新储存区并自动排除样品箱。
+                                                    可选区域、分类区或文件夹。按顺序刷新，分类区仅刷新储存区并排除样品箱。
                                                 </span>
                                             </span>
                                             <select id="refresh-cache-target" required multiple
-                                                    data-placeholder="选择区域或分类区"
+                                                    data-placeholder="选择区域、分类区或文件夹"
                                                     data-summary-limit="2" data-selection-noun="选区"
                                                     data-option-description="普通区域或分类区储存容器"
                                                     aria-describedby="refresh-cache-target-note">
@@ -714,14 +714,13 @@
                                                             </label>
                                                             <span id="material-source-zone-note"
                                                                   class="settings-description">
-                                                                只从选中的分类区储存箱或普通区域取货，自动排除交付箱与样品箱。
+                                                                可多选分类区、普通区域或文件夹。合并取货，排除交付箱与样品箱。
                                                             </span>
                                                         </span>
-                                                        <select id="material-source-zone" required
-                                                                data-placeholder="请选择取货分类区或区域"
+                                                        <select id="material-source-zone" required multiple data-summary-limit="2" data-selection-noun="来源"
+                                                                data-placeholder="选择取货区域、分类区或文件夹"
                                                                 data-option-description="分类区储存箱或普通区域容器"
                                                                 aria-describedby="material-source-zone-note">
-                                                            <option value="">请选择取货分类区或区域</option>
                                                         </select>
                                                     </div>
                                                 </div>
@@ -1285,7 +1284,7 @@
                                                 </label>
                                                 <p id="auto-target-help"
                                                    class="settings-description compact-help">
-                                                    可多选，沿用坐标页的分类规则和储存设置。
+                                                    可多选分类区和文件夹。每次运行按坐标页最新顺序展开，重复的分类区只处理一次。
                                                 </p>
                                                 <p id="auto-classification-order"
                                                    class="settings-description compact-help"

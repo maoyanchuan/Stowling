@@ -71,6 +71,11 @@ assert.equal(areaParams.sources,
 assert.equal(areaParams.workAreaRef, "region:work");
 assert.equal(areaParams.maxBoxes, "3");
 assert.equal(areaParams.craftingTableRef, undefined);
+const folderDraft = {...areaDraft, targetRefs: ["folder:main", "category-zone:z1"],
+    sources: [{kind: "FOLDER", ref: "folder:supply"}]};
+const folderSaved = model.settings(model.parameters(folderDraft));
+assert.deepEqual(folderSaved.targetRefs, folderDraft.targetRefs);
+assert.deepEqual(folderSaved.sources, folderDraft.sources);
 const parsedArea = model.settings(areaParams);
 assert.equal(parsedArea.workMode, "AREA");
 assert.deepEqual(parsedArea.targetRefs, ["category-zone:z1", "category-zone:z2"]);

@@ -226,6 +226,13 @@
     function renderClassificationTargets() {
         const selected = new Set(state.draft.classificationAreas.map(area => area.categoryZoneId));
         elements.targets.replaceChildren();
+        if (state.draft.kind === "CLASSIFICATION") {
+            for (const {value, label} of Picker.folderOptions(state.resources, ["category-zone"])) {
+                const option = new Option(label, value);
+                option.selected = selected.delete(value);
+                elements.targets.append(option);
+            }
+        }
         for (const zone of state.resources.categoryZones) {
             const option = new Option(zone.name || "未命名分类区", zone.id);
             const unstackable = zone.bindings?.length
@@ -241,7 +248,7 @@
         }
         for (const id of selected) {
             if (!id) continue;
-            const missing = new Option("已删除的分类区", id);
+            const missing = new Option(id.startsWith("folder:") ? "文件夹已空或已删除" : "已删除的分类区", id);
             missing.selected = true;
             missing.dataset.description = "请取消选择，再选择已有的分类区";
             elements.targets.append(missing);
@@ -253,6 +260,7 @@
     /** @returns {void} */
     function renderClassificationOrder() {
         const ids = state.draft.classificationAreas.map(area => area.categoryZoneId).filter(Boolean);
+        elements.targets.dataset.selectionNoun = ids.some(id => id.startsWith("folder:")) ? "选项" : "分类区";
         const names = [];
         for (const option of elements.targets.options) {
             const index = ids.indexOf(option.value);
@@ -378,9 +386,9 @@
             const cache = Auto.cacheLocations(state.resources)
                 .find(loc => loc.id === draft.cacheLocationRef);
             const zoneNames = [...new Set(
-                draft.classificationAreas.map((area) => state.resources
-                    .categoryZones.find((zone) => zone.id === area.categoryZoneId)
-                    ?.name || "分类区已删除")
+                draft.classificationAreas.map(({categoryZoneId: id}) => id.startsWith("folder:")
+                    ? "文件夹 · " + (state.resources.catalog.folders.find(folder => "folder:" + folder.id === id)?.name || "已删除")
+                    : state.resources.categoryZones.find(zone => zone.id === id)?.name || "分类区已删除")
             )];
             const source = cache?.name || (item.kind === "CLASSIFICATION"
                 ? "物品来源已删除" : "缓存位置已删除");

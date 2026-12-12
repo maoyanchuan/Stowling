@@ -1244,6 +1244,8 @@ public final class TaskFlowNormalizer {
                 && ContainerCacheRefresh.readTargets(step.parameters()).contains(reference)) {
             return true;
         }
+        if (MaterialRequirements.MODULE.equals(step.moduleId())
+                && MaterialRequirements.sources(step.parameters()).contains(reference)) return true;
         if (TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId())) {
             return CraftRestockConfig.from(step.parameters()).references().anyMatch(reference::equals);
         }

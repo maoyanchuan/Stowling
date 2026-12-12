@@ -4,6 +4,7 @@
     const moduleId = "AUTO_CRAFT_RESTOCK";
     const SOURCE_KINDS = Object.freeze([
         {kind: "ROBOT_WAREHOUSE", label: "机器人仓库", optionalRef: true},
+        {kind: "FOLDER", label: "文件夹", optionalRef: false},
         {kind: "CHEST", label: "指定箱子", optionalRef: false},
         {kind: "WAREHOUSE", label: "已保存仓库", optionalRef: false},
         {kind: "REGION", label: "普通区域", optionalRef: false},
@@ -355,7 +356,7 @@
                 ? nameOf(targets[0])
                 : targets.length === 2
                     ? `${nameOf(targets[0])}、${nameOf(targets[1])}`
-                    : `${nameOf(targets[0])}、${nameOf(targets[1])} 等 ${targets.length} 个分类区`;
+                    : `${nameOf(targets[0])}、${nameOf(targets[1])} 等 ${targets.length} 个${targets.some(ref => ref.startsWith("folder:")) ? "目标" : "分类区"}`;
 
         const sources = Array.isArray(draft?.sources) ? draft.sources : [];
         const sourceLabel = (entry) => {
@@ -649,6 +650,9 @@
             label: z.name
         }));
         switch (kind) {
+            case "FOLDER":
+                return window.StowlingResourcePicker.folderOptions(resourcesData,
+                    ["category-zone", "region", "warehouse"]);
             case "CHEST":
                 return coords;
             case "WAREHOUSE":
@@ -691,6 +695,9 @@
     /** @returns {void} */
     function renderTargetOptions() {
         targetsSelect.replaceChildren();
+        for (const [ref, label] of categoryZoneNames) {
+            if (ref.startsWith("folder:")) targetsSelect.append(new Option(label, ref));
+        }
         for (const zone of resourcesData.categoryZones || []) {
             targetsSelect.append(new Option(zone.name, "category-zone:" + zone.id));
         }
@@ -875,6 +882,7 @@
         for (const option of targetsSelect.options) {
             option.dataset.selectionOrder = String(selection.indexOf(option.value));
         }
+        targetsSelect.dataset.selectionNoun = selection.some(ref => ref.startsWith("folder:")) ? "选项" : "分类区";
         const names = selection.map((v) => categoryZoneNames.get(v) || "已失效分类区：" + v);
         targetOrderNote.textContent = names.length > 1
             ? "补货顺序：" + names.join(" → ") : "";
@@ -1196,6 +1204,13 @@
         };
         categoryZoneNames = new Map();
         resourceNames = new Map();
+        const picker = window.StowlingResourcePicker;
+        for (const {value, label} of picker.folderOptions?.(resourcesData, ["category-zone"]) || []) {
+            categoryZoneNames.set(value, label);
+        }
+        for (const folder of resourcesData.catalog.folders || []) {
+            resourceNames.set("folder:" + folder.id, "文件夹 · " + folder.name);
+        }
         for (const coord of resourcesData.coordinates) {
             resourceNames.set("coordinate:" + coord.id, coord.name);
         }

@@ -9,6 +9,21 @@ import java.util.regex.Pattern;
 public final class MaterialRequirements {
     public static final String MODULE = "COLLECT_SCHEMATIC_MATERIALS";
     public static final String SOURCE_ZONE_REF = "sourceZoneRef";
+    public static final String SOURCE_ZONE_REFS = "sourceZoneRefs";
+
+    public static List<ResourceReference> sources(Map<String, String> parameters) {
+        String single = parameters.get(SOURCE_ZONE_REF);
+        String multiple = parameters.get(SOURCE_ZONE_REFS);
+        if (single != null && multiple != null) throw new IllegalArgumentException("取货来源重复设置");
+        var refs = multiple != null ? ContainerCacheRefresh.readReferences(multiple)
+                : single == null || single.isBlank() ? List.<ResourceReference>of()
+                : List.of(ResourceReference.parse(single));
+        if (refs.stream().anyMatch(ref -> !TaskAreaSelection.AREAS.contains(ref.type()))) {
+            throw new IllegalArgumentException("材料取货来源必须是分类区、普通区域或文件夹");
+        }
+        return refs;
+    }
+
     public static final String PARAMETER = "materials";
     public static final String BOXED_DELIVERY = "boxedDelivery";
     public static final String SINGLE_MATERIAL_BOXES = "singleMaterialBoxes";

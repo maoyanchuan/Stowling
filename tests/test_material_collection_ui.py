@@ -129,6 +129,7 @@ globalThis.window = {
             regions: [{id: "delivery", name: "自动收材料"}, {id: "stock", name: "普通仓库"}],
             categoryZones: [{id: "source", name: "主分类区"}]
         }),
+        folderOptions: () => [{value: "folder:main", label: "文件夹 · 材料库"}],
         group: () => {}
     },
     StowlingTaskCleanupSettings: {create: () => ({
@@ -311,7 +312,9 @@ def test_water_options_stay_exclusive_and_source_accepts_regions_and_category_zo
         const skipped = {rows: preview(), ice: element('material-ice-instead-of-water').checked};
         toggle('material-ice-instead-of-water', true);
         const ice = {rows: preview(), skipWater: element('material-skip-water').checked};
-        element('material-source-zone').value = 'region:stock';
+        const source = element('material-source-zone');
+        source.selectedOptions = source.children.filter(option => option.value === 'region:stock');
+        source.emit('input');
         element('material-task-form').emit('input');
         await waitForAutosave();
         return {options, skipped, ice, saved: posts.at(-1).payload.steps[0].parameters};
@@ -357,3 +360,16 @@ def test_card_switch_starts_and_cancels_runs_and_displays_latest_result() -> Non
     ]
     assert result["runningText"] == "正在取货"
     assert result["doneText"] == "已交付 64 件"
+
+
+def test_material_source_preserves_mixed_folder_order() -> None:
+    result = run_ui("""(async () => {
+        const source = element('material-source-zone');
+        source.selectedOptions = source.children.filter(option => option.selected || option.value === 'folder:main');
+        source.emit('input');
+        element('material-task-form').emit('input');
+        await waitForAutosave();
+        return posts.at(-1).payload.steps[0].parameters;
+    })()""", {"materials": json.dumps({"minecraft:glass": 10})})
+    assert "sourceZoneRef" not in result
+    assert json.loads(result["sourceZoneRefs"]) == ["category-zone:source", "folder:main"]

@@ -510,6 +510,9 @@
             window.StowlingResourcePicker.load()
         ]);
         locations = new Map();
+        for (const {value, label} of window.StowlingResourcePicker.folderOptions?.(resources) || []) {
+            locations.set(value, label);
+        }
         for (const region of resources.regions || []) {
             locations.set("region:" + region.id, "区域 · " + region.name);
         }

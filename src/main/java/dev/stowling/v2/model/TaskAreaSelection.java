@@ -1,0 +1,134 @@
+package dev.stowling.v2.model;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static dev.stowling.v2.model.ResourceType.CATEGORY_ZONE;
+import static dev.stowling.v2.model.ResourceType.FOLDER;
+import static dev.stowling.v2.model.ResourceType.REGION;
+import static dev.stowling.v2.model.ResourceType.WAREHOUSE;
+
+/** Resolve saved folder choices once per run, without changing the saved task. */
+public final class TaskAreaSelection {
+    public static final Set<ResourceType> AREAS = Set.of(REGION, CATEGORY_ZONE, FOLDER);
+    private static final Set<ResourceType> ZONES = Set.of(CATEGORY_ZONE);
+    private static final Set<ResourceType> STOCK = Set.of(REGION, CATEGORY_ZONE, WAREHOUSE);
+    private final Map<UUID, List<ResourceReference>> members = new HashMap<>();
+
+    public TaskAreaSelection(AppConfig config) {
+        var catalog = config.coordinateCatalog();
+        catalog.folders().forEach(folder -> members.put(folder.id(), new ArrayList<>()));
+        if (members.isEmpty()) {
+            return;
+        }
+        var order = new LinkedHashSet<>(catalog.order());
+        order.addAll(config.coordinateBookmarkIds());
+        for (var key : order) {
+            var group = members.get(catalog.placements().get(key));
+            if (group != null) {
+                group.add(ResourceReference.parse(key));
+            }
+        }
+    }
+
+    private List<ResourceReference> expand(List<ResourceReference> selection, Set<ResourceType> allowed) {
+        var result = new LinkedHashSet<ResourceReference>();
+        for (var ref : selection) {
+            if (ref.type() != FOLDER) {
+                result.add(ref);
+                continue;
+            }
+            var group = members.get(ref.uuid());
+            if (group == null) {
+                throw new IllegalArgumentException("所选坐标文件夹不存在，请重新选择");
+            }
+            group.stream().filter(child -> allowed.contains(child.type())).forEach(result::add);
+        }
+        return List.copyOf(result);
+    }
+
+    public List<ResourceReference> classificationZones(AutoClassifyDefinition definition) {
+        return expand(definition.classificationAreas().stream()
+                .map(area -> ResourceReference.parse(area.categoryZoneRef())).toList(), ZONES);
+    }
+
+    public static List<ResourceReference> references(TaskStep step) {
+        return switch (step.moduleId()) {
+            case TaskDefinition.AUTO_CRAFT_RESTOCK ->
+                    CraftRestockConfig.from(step.parameters()).references().toList();
+            case ContainerCacheRefresh.MODULE, AutoClassifyDefinition.CLASSIFICATION_MODULE ->
+                    ContainerCacheRefresh.readTargets(step.parameters());
+            case MaterialRequirements.MODULE -> MaterialRequirements.sources(step.parameters());
+            default -> List.of();
+        };
+    }
+
+    private static String encode(List<ResourceReference> refs, String description) {
+        if (refs.isEmpty()) {
+            throw new IllegalArgumentException("所选文件夹中没有可用的" + description);
+        }
+        var values = new JsonArray();
+        refs.forEach(ref -> values.add(ref.encode()));
+        return values.toString();
+    }
+
+    public TaskStep resolve(TaskStep step) {
+        if (references(step).stream().noneMatch(ref -> ref.type() == FOLDER)) {
+            return step;
+        }
+        var params = new LinkedHashMap<>(step.parameters());
+        if (MaterialRequirements.MODULE.equals(step.moduleId())) {
+            var sources = expand(MaterialRequirements.sources(params), AREAS);
+            params.remove(MaterialRequirements.SOURCE_ZONE_REF);
+            params.put(MaterialRequirements.SOURCE_ZONE_REFS, encode(sources, "取货区域或分类区"));
+        } else {
+            boolean refresh = ContainerCacheRefresh.MODULE.equals(step.moduleId());
+            var targets = expand(ContainerCacheRefresh.readTargets(params), refresh ? AREAS : ZONES);
+            params.remove(ContainerCacheRefresh.TARGET_REF);
+            params.put(ContainerCacheRefresh.TARGET_REFS, encode(targets, refresh ? "区域或分类区" : "目标分类区"));
+            if (TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId())) {
+                params.put("sources", stockSources(CraftRestockConfig.from(params).sources()));
+            }
+        }
+        return TaskStep.action(step.id(), step.moduleId(), params);
+    }
+
+    private String stockSources(List<CraftRestockConfig.Source> choices) {
+        var sources = new JsonArray();
+        var seen = new HashSet<ResourceReference>();
+        for (var choice : choices) {
+            if (choice.ref() == null) {
+                if (seen.add(null)) {
+                    var entry = new JsonObject();
+                    entry.addProperty("kind", choice.kind().name());
+                    sources.add(entry);
+                }
+                continue;
+            }
+            for (var ref : expand(List.of(choice.ref()), STOCK)) {
+                if (!seen.add(ref)) {
+                    continue;
+                }
+                var entry = new JsonObject();
+                var kind = choice.kind() == CraftRestockConfig.SourceKind.FOLDER
+                        ? ref.type().name() : choice.kind().name();
+                entry.addProperty("kind", kind);
+                entry.addProperty("ref", ref.encode());
+                sources.add(entry);
+            }
+        }
+        if (sources.isEmpty()) {
+            throw new IllegalArgumentException("所选文件夹中没有可用的原材料来源");
+        }
+        return sources.toString();
+    }
+}

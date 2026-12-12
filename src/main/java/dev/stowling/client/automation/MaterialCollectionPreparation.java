@@ -25,9 +25,11 @@ import net.minecraft.core.BlockPos;
 
 /** Prepares one run up to (but excluding) its first withdrawal. */
 final class MaterialCollectionPreparation implements TaskModuleExecutor {
-    record Result(ResourceReference source, List<ContainerTarget> destinations,
+    record Result(List<ResourceReference> sources, List<ContainerTarget> destinations,
             Map<String, Integer> required, Map<String, Integer> existing,
-            Map<String, Integer> remaining, boolean boxedDelivery, boolean singleMaterialBoxes) {}
+            Map<String, Integer> remaining, boolean boxedDelivery, boolean singleMaterialBoxes) {
+        ResourceReference source() { return sources.isEmpty() ? null : sources.getFirst(); }
+    }
 
     @FunctionalInterface
     interface RegionScan {
@@ -46,7 +48,7 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
     private final Supplier<List<BlockPosition>> emptyBoxPoints;
     private final Supplier<WarehouseModule> warehouse;
     private Map<String, Integer> required;
-    private ResourceReference source;
+    private List<ResourceReference> sources = List.of();
     private List<ContainerTarget> destinations = List.of();
     private CompletableFuture<WorldScanResult> scan;
     private WarehouseModule.Stocktake stocktake;
@@ -93,10 +95,8 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
             if (required == null) {
                 required = requirements(parameters);
                 if (required.isEmpty()) return finish(Map.of());
-                String encoded = parameters.get(MaterialRequirements.SOURCE_ZONE_REF);
-                if (encoded == null || encoded.isBlank()) return fail(SELECT_SOURCE);
-                source = ResourceReference.parse(encoded);
-                if (source.type() != ResourceType.CATEGORY_ZONE && source.type() != ResourceType.REGION) {
+                sources = MaterialRequirements.sources(parameters);
+                if (sources.isEmpty() || sources.stream().anyMatch(ref -> ref.type() == ResourceType.FOLDER)) {
                     return fail(SELECT_SOURCE);
                 }
                 if (dimension == null) return fail("请先进入交付容器所在维度");
@@ -197,7 +197,7 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
             if (count < wanted) remaining.put(id, wanted - count);
         });
         boolean boxed = Boolean.parseBoolean(parameters.get(MaterialRequirements.BOXED_DELIVERY));
-        result = new Result(source, destinations, required, Collections.unmodifiableMap(existing),
+        result = new Result(sources, destinations, required, Collections.unmodifiableMap(existing),
                 Collections.unmodifiableMap(remaining), boxed, boxed && Boolean.parseBoolean(
                         parameters.get(MaterialRequirements.SINGLE_MATERIAL_BOXES)));
         String message = remaining.isEmpty() ? "交付箱已备齐材料，已完成" : "交付箱盘点完成，仍需补齐材料";

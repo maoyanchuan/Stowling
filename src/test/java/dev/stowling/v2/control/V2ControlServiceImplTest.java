@@ -255,6 +255,42 @@ class V2ControlServiceImplTest {
     }
 
     @Test
+    void folderRemainsLinkedAfterSavingAndReorderingClassificationZones() {
+        var path = directory.resolve("folder-selection.json");
+        var store = new ConfigStore(path);
+        store.loadOrReset();
+        var service = new V2ControlServiceImpl(store,
+                new TaskRunManager(new FailedNavigation()), List::of);
+        var source = "coordinate:" + createPoint(service, "来源箱").id();
+        var folder = UUID.randomUUID();
+        var ref = "folder:" + folder;
+        service.editCoordinateDirectory(service.coordinateDirectory().revision(),
+                catalog -> catalog.editFolder(folder, "主库"));
+        for (int x : List.of(10, 20)) {
+            service.createCategoryZone(new CategoryZoneRequest("分类区" + x, List.of(
+                    new CategoryBindingRequest(x, 64, 0, x, 64, 0, x + 1, 64, 0, x + 1, 64, 0,
+                            "DIRECT_BLOCK_ID", List.of(), List.of()))));
+        }
+        var zones = service.coordinateDirectory().categoryZones();
+        var a = "category-zone:" + zones.getFirst().id();
+        var b = "category-zone:" + zones.getLast().id();
+        service.placeCoordinateBookmark(service.coordinateDirectory().revision(), a, folder, null);
+        var saved = service.createAutoClassifyTask(new AutoClassifyTaskRequest(
+                "分类", false, null, null, null, source, List.of(new AutoClassifyAreaRequest(ref)),
+                TaskPriority.NORMAL, null, null, null, null, Kind.CLASSIFICATION, null));
+        service.placeCoordinateBookmark(saved.revision(), b, folder, a);
+        var config = new ConfigStore(path).loadOrReset().config();
+        var definition = config.autoClassifyTasks().getFirst();
+        assertEquals(ref, definition.classificationAreas().getFirst().categoryZoneRef());
+        var areas = new dev.stowling.v2.model.TaskAreaSelection(config);
+        assertEquals(List.of(b, a), areas.classificationZones(definition).stream()
+                .map(Object::toString).toList());
+        var action = config.tasks().stream().filter(task -> task.id().equals(saved.item().id()))
+                .findFirst().orElseThrow().steps().getFirst();
+        assertEquals("[\"" + b + "\",\"" + a + "\"]", areas.resolve(action).parameters().get("targetRefs"));
+    }
+
+    @Test
     void savesIndependentPickupAndClassificationAndPersistsTheChosenSuccessor() {
         var path = directory.resolve("independent-storage-tasks.json");
         var store = new ConfigStore(path);

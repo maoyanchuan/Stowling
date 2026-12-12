@@ -22,6 +22,8 @@ import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CoordinatePoint;
+import dev.stowling.v2.model.CoordinateCatalog;
+import dev.stowling.v2.model.TaskFolderDefinition;
 import dev.stowling.v2.model.MaterialRequirements;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskCleanupPolicy;
@@ -83,6 +85,11 @@ class MaterialCollectionAcceptanceTest {
     }
 
     private void save(String materials, String source, Map<String, String> options) {
+        save(materials, source, options, List.of(ZONE), CoordinateCatalog.EMPTY);
+    }
+
+    private void save(String materials, String source, Map<String, String> options,
+            List<CategoryZoneDefinition> zones, CoordinateCatalog catalog) {
         var params = new LinkedHashMap<>(options);
         params.put("materials", materials);
         params.put("targetRef", "coordinate:" + TARGET.id());
@@ -94,8 +101,28 @@ class MaterialCollectionAcceptanceTest {
         var store = new ConfigStore(directory.resolve("tasks.json"));
         var initial = store.loadOrReset();
         store.save(initial.revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
-                List.of(TARGET, BOXES), List.of(task), List.of(AREA), List.of(ZONE)));
+                List.of(TARGET, BOXES), List.of(task), List.of(AREA), zones).withCoordinateCatalog(catalog));
         service = new V2ControlServiceImpl(store, manager, List::of);
+    }
+
+    @Test void folderCombinesTwoZonesAndIgnoresDuplicateSelectionAndSamples() {
+        var folder = new TaskFolderDefinition(UUID.randomUUID(), "材料");
+        var other = new CategoryZoneDefinition(UUID.randomUUID(), "副区",
+                List.of(new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(8, 64, 0, 8, 64, 0),
+                        new AreaBounds(9, 64, 0, 9, 64, 0), ContainerContentsCategoryRule.ID)));
+        String first = "category-zone:" + ZONE.id(), second = "category-zone:" + other.id();
+        var catalog = new CoordinateCatalog(List.of(folder), List.of(),
+                Map.of(first, folder.id(), second, folder.id()), List.of(first, second));
+        world.chest(SAMPLE, glass(64));
+        world.chest(SOURCE, glass(4));
+        world.chest(OUTSIDE, glass(9));
+        save("{\"minecraft:glass\":10}", null, Map.of("sourceZoneRefs",
+                "[\"folder:" + folder.id() + "\",\"" + first + "\"]"), List.of(ZONE, other), catalog);
+        run(TaskRunState.SUCCEEDED);
+        assertEquals(Map.of(GLASS, 10), stock(DELIVERY));
+        assertEquals(Map.of(), stock(SOURCE));
+        assertEquals(Map.of(GLASS, 3), stock(OUTSIDE));
+        assertTrue(offers(SAMPLE, true).isEmpty());
     }
 
     private void glassTask(int wanted, boolean boxed) {

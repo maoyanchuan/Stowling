@@ -862,6 +862,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             var range = new WarehouseDepositRange<>(context.navigation(), targets, items, skipFailed,
                     (target, requested) -> {
                         prepareContainerVisit(target);
+                        if (this instanceof Cleanup && context.workspace().restrictedCleanup()) {
+                            return new CheckedDeposit(minecraft, context.workspace(), containerRequests, target, requested);
+                        }
                         return containerRequests.transfer(target, requested, false, containerSession);
                     },
                     this::observeVisit);
@@ -4441,6 +4444,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                         routing.overflowDestination());
             }
             targets = destinations.stream()
+                    .filter(context.workspace()::allowsCleanup)
                     .sorted(Comparator.comparingDouble(target -> distance(target.position())))
                     .toList();
             if (targets.isEmpty() && !routing.enabled()) {

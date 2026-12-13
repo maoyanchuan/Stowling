@@ -388,7 +388,6 @@ final class ClassificationRound implements TaskModuleExecutor {
             for (var item : source.getValue().entrySet()) {
                 var entry = cargo.identity(item.getKey());
                 if (item.getValue() <= 0 || entry.kind() == EMPTY_BOX) continue;
-                if (entry.kind() != LOOSE && !hasClassifiableContents(entry)) continue;
                 pending = true;
                 if (entry.kind() == FULL_BOX && surveyQuota(itemRoute(entry).targets())) return;
                 if (unpackLimit(entry) > 0) {
@@ -494,6 +493,8 @@ final class ClassificationRound implements TaskModuleExecutor {
     }
 
     private ClassificationCargo.Route itemRoute(ClassificationManifest.Entry entry) {
+        // A mixed box is ready for delivery only after all claimed contents have been removed.
+        if (entry.kind() == MIXED_BOX) return new ClassificationCargo.Route(plan.zones().size(), List.of(), null);
         if (entry.contents().size() == 1) {
             String material = entry.contents().keySet().iterator().next();
             return cargo.route(material, entry.contentLimits().get(material));
@@ -502,10 +503,14 @@ final class ClassificationRound implements TaskModuleExecutor {
     }
 
     private int unpackLimit(ClassificationManifest.Entry entry) {
-        if (entry.kind() == MIXED_BOX) return Integer.MAX_VALUE;
+        if (entry.kind() == MIXED_BOX) {
+            return entry.contents().keySet().stream().anyMatch(item -> hasTarget(entry, item))
+                    ? Integer.MAX_VALUE : 0;
+        }
         if (entry.kind() != FULL_BOX && entry.kind() != PARTIAL_BOX) return 0;
         var targets = itemRoute(entry).targets();
-        var mode = targets.isEmpty() ? StorageMode.NORMAL : targets.getFirst().storagePolicy().mode();
+        if (targets.isEmpty()) return 0;
+        var mode = targets.getFirst().storagePolicy().mode();
         if (mode == StorageMode.NORMAL || entry.kind() == PARTIAL_BOX && plan.preprocessSourceBoxes()) {
             return Integer.MAX_VALUE;
         }
@@ -516,20 +521,13 @@ final class ClassificationRound implements TaskModuleExecutor {
         return 0;
     }
 
-    /** Only take box contents that have a real classification destination in this run. */
-    private boolean hasClassifiableContents(ClassificationManifest.Entry entry) {
-        if (entry.kind() == LOOSE || entry.kind() == EMPTY_BOX) return true;
-        return entry.contents().entrySet().stream().anyMatch(part ->
-                !cargo.route(part.getKey(), entry.contentLimits().get(part.getKey())).targets().isEmpty());
+    private boolean hasTarget(ClassificationManifest.Entry box, String item) {
+        return !cargo.route(item, box.contentLimits().get(item)).targets().isEmpty();
     }
 
     private boolean prepareCarriedBoxes(Map<String, Integer> carried, BackpackModule.Contents pack, String focus) {
         for (String item : carried.keySet()) {
             var entry = cargo.identity(item);
-            if (entry.kind() != LOOSE && !hasClassifiableContents(entry)) {
-                returnCargo(Map.of(entry.key(), 1), "潜影盒内没有对应分类区物品");
-                return true;
-            }
             if (entry.kind() == FULL_BOX && surveyQuota(itemRoute(entry).targets())) return true;
             int unpack = unpackLimit(entry);
             if (unpack > 0) {
@@ -550,7 +548,7 @@ final class ClassificationRound implements TaskModuleExecutor {
                         : free + (b.slot() >= 9 && reserve == 0 ? 1 : 0))
                 .min().orElse(-1);
         var parts = new ArrayList<>(entry.contents().entrySet());
-        parts.removeIf(part -> cargo.route(part.getKey(), entry.contentLimits().get(part.getKey())).targets().isEmpty());
+        parts.removeIf(part -> !hasTarget(entry, part.getKey()));
         if (focus != null) parts.sort(Comparator.comparing(part -> !part.getKey().equals(focus)));
         for (var part : parts) {
             var material = cargo.identity(part.getKey());
@@ -741,6 +739,8 @@ final class ClassificationRound implements TaskModuleExecutor {
     }
 
     private boolean packsAt(ContainerTarget target) {
+        // Unclaimed cargo stays in its own box, even if overflow normally merges half boxes.
+        if (stage == Stage.OVERFLOW && route.targets().isEmpty() && !cargo.identity(key).contents().isEmpty()) return false;
         return stage == Stage.CATEGORY && target.storagePolicy().mode() != StorageMode.NORMAL
                 || stage == Stage.ROBOT || stage == Stage.OVERFLOW && routing.overflowPackingEnabled();
     }
@@ -1300,7 +1300,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             var batch = new LinkedHashMap<String, Integer>();
             int slots = freeSlots;
             for (var entry : source.getValue().entrySet()) {
-                if (entry.getValue() <= 0) continue;
+                if (entry.getValue() <= 0 || cargo.identity(entry.getKey()).kind() != EMPTY_BOX) continue;
                 if (useWarehouse) {
                     int keep = Math.min(entry.getValue(), Math.max(0, policy.retainedLimit() - retainedEmpty));
                     retainedEmpty += keep;

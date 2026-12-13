@@ -610,16 +610,88 @@ class IndependentClassificationAcceptanceTest {
         assertTrue(stock(LEFT).isEmpty() && game.backpack.isEmpty());
     }
 
-    @Test void leavesUnclaimedMixedBoxContentsInTheSourceBox() {
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void sendsUnclaimedMixedBoxRemainderIntactToOverflow(boolean packing) {
         glassBin(StoragePolicy.DEFAULT);
         overflow();
+        world.parameters.put(ClassificationRemainderPolicy.OVERFLOW_PACKING_ENABLED, Boolean.toString(packing));
+        game.chest(OVERFLOW, box(new ItemStack(Items.STONE, 2)));
         game.chest(LEFT, box(glass(8), new ItemStack(Items.STONE, 4)));
 
         var result = complete(false);
 
         assertEquals(Map.of(GLASS, 8), stock(BIN), result::message);
-        assertEquals(List.of(Map.of(STONE, 4)), boxesAt(LEFT), result::message);
-        assertTrue(stock(OVERFLOW).isEmpty(), result::message);
+        assertEquals(List.of(Map.of(STONE, 2), Map.of(STONE, 4)), boxesAt(OVERFLOW), result::message);
+        assertEquals(List.of(Map.of(GLASS, 8)), offers(SITE, true));
+        assertEquals(1, world.placements.size());
+        assertTrue(stock(LEFT).isEmpty() && game.backpack.isEmpty(), result::message);
+        assertTrue(result.message().contains("已分 12 件，异常 0 条"), result::message);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void sendsUnclaimedBoxDirectlyToOverflowWithEmptyWarehouse(boolean inBackpack) {
+        glassBin(StoragePolicy.DEFAULT);
+        overflow();
+        world.parameters.put(ClassificationRemainderPolicy.OVERFLOW_PACKING_ENABLED, "true");
+        world.parameters.put(TaskCleanupRouting.ROBOT_WAREHOUSE, world.point(ROBOT));
+        game.chest(ROBOT);
+        game.chest(EMPTY);
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 9));
+        var mixed = box(new ItemStack(Items.STONE, 4), new ItemStack(Items.ANDESITE, 3));
+        String key = MinecraftItemIdentity.key(mixed);
+        if (inBackpack) {
+            game.backpack.setItem(9, mixed);
+            game.chest(LEFT, glass(2));
+        } else game.chest(LEFT, glass(2), mixed);
+
+        var result = complete(true);
+
+        assertEquals(Map.of(GLASS, 2), stock(BIN), result::message);
+        assertEquals(Map.of(key, 1), stock(OVERFLOW), result::message);
+        assertEquals(send(OVERFLOW, key, 1), game.visits.getLast());
+        assertTrue(world.placements.isEmpty());
+        assertTrue(stock(ROBOT).isEmpty() && stock(EMPTY).isEmpty());
+        assertTrue(stock(LEFT).isEmpty() && game.backpack.isEmpty());
+        assertTrue(result.message().contains("已分 9 件，异常 0 条"), result::message);
+    }
+
+    @Test void unclaimedFullAndPartialBoxesDoNotUseTheEmptyBoxAllowance() {
+        glassBin(StoragePolicy.DEFAULT);
+        overflow();
+        game.chest(EMPTY);
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), true, 1));
+        var full = box(Collections.nCopies(27, new ItemStack(Items.STONE, 64)).toArray(ItemStack[]::new));
+        var partial = box(new ItemStack(Items.STONE, 4));
+        game.chest(LEFT, full, partial, box());
+
+        var result = complete(true);
+
+        assertEquals(Map.of(MinecraftItemIdentity.key(full), 1, MinecraftItemIdentity.key(partial), 1),
+                stock(OVERFLOW), result::message);
+        assertEquals(List.of(Map.of()), boxesAt(LEFT));
+        assertTrue(world.placements.isEmpty() && stock(EMPTY).isEmpty() && game.backpack.isEmpty());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void returnsUnclaimedBoxOnceWhenOverflowIsMissingOrFull(boolean full) {
+        glassBin(StoragePolicy.DEFAULT);
+        if (full) {
+            overflow();
+            game.chest(OVERFLOW, stacks(27));
+        }
+        var mixed = box(new ItemStack(Items.STONE, 4), new ItemStack(Items.ANDESITE, 3));
+        var original = Map.of(MinecraftItemIdentity.key(mixed), 1);
+        game.chest(LEFT, mixed);
+
+        var result = complete(true);
+
+        assertEquals(original, stock(LEFT), result::message);
+        assertEquals(List.of(original), offers(LEFT, true));
+        assertEquals(List.of(original), offers(LEFT, false));
+        assertTrue(world.placements.isEmpty());
+        anomaly(LEFT, full ? "溢出目的地没有可用空间" : "未配置溢出目的地");
         assertTrue(game.backpack.isEmpty(), result::message);
     }
 
@@ -976,9 +1048,9 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(List.of(Map.of(GLASS, FULL)), offers(SITE, false));
         assertEquals(3, placed.size());
         assertTrue(offers(EMPTY, true).isEmpty());
-        assertEquals(2, boxesAt(LEFT).size() + boxesAt(SECOND).size());
+        assertEquals(1, boxesAt(LEFT).size() + boxesAt(SECOND).size());
         assertEquals(List.of(Map.of()), boxesAt(EMPTY));
-        assertTrue(stock(OVERFLOW).isEmpty());
+        assertEquals(List.of(Map.of(STONE, 3)), boxesAt(OVERFLOW));
         assertTrue(game.backpack.isEmpty());
     }
 

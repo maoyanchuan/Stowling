@@ -1410,6 +1410,28 @@ class V2ControlServerTest {
     }
 
     @Test
+    void diagnosticArchiveIsDownloadedAsOneZip() throws Exception {
+        var store = new ConfigStore(directory.resolve("diagnostics.json"));
+        store.loadOrReset();
+        var runs = new TaskRunManager(new FailedNavigation());
+        runs.diagnostics().enableArchive(directory.resolve("logs"), "alpha.test");
+        try (var fixture = new Fixture(new V2ControlServiceImpl(store, runs, List::of))) {
+            var request = HttpRequest.newBuilder(URI.create(fixture.base + "/v1/task-diagnostics/archive"))
+                    .GET().build();
+            var result = fixture.client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, result.statusCode());
+            assertEquals("application/zip", result.headers().firstValue("Content-Type").orElseThrow());
+            assertEquals("alpha.test", result.headers().firstValue("X-Stowling-Version").orElseThrow());
+            assertTrue(result.body().length < 500_000);
+            try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(result.body()))) {
+                assertNotNull(zip.getNextEntry());
+            }
+        } finally {
+            runs.diagnostics().closeArchive();
+        }
+    }
+
+    @Test
     void detailedDiagnosticsValidateTheirReadCursor() throws Exception {
         ConfigStore store = new ConfigStore(directory.resolve("diagnostics.json"));
         store.loadOrReset();

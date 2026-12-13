@@ -431,6 +431,21 @@ public final class V2ControlServer implements AutoCloseable {
             sendJson(exchange, 200, service.categoryRules());
             return;
         }
+        if (path.equals("/v1/task-diagnostics/archive")) {
+            requireMethod(method, "GET");
+            requireEmpty(body);
+            if (access != null) throw WebAccess.forbidden();
+            var report = service.diagnosticDownload();
+            var headers = exchange.getResponseHeaders();
+            headers.set("Content-Type", "application/zip");
+            headers.set("Cache-Control", "no-store");
+            headers.set("X-Stowling-Version", report.version().replaceAll("[^a-zA-Z0-9._-]", "_"));
+            exchange.sendResponseHeaders(200, report.bytes().length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(report.bytes());
+            }
+            return;
+        }
         if (path.startsWith("/v1/task-diagnostics/run/")) {
             requireMethod(method, "GET");
             requireEmpty(body);

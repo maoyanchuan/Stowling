@@ -1316,7 +1316,7 @@
         elements.exportLogs.disabled = !admin || (Monitor.exportRuns(state.runs).length === 0
             && state.scans.length === 0);
         elements.fullExportLogs.hidden = !admin;
-        elements.fullExportLogs.disabled = !admin || Monitor.exportRuns(state.runs).length === 0;
+        elements.fullExportLogs.disabled = !admin || Boolean(state.exportingArchive);
         const added = taskLogs.ingest(state.runs, state.queue);
         const scansAdded = taskLogs.ingestScans({session: state.scanSession, scans: state.scans});
         const revision = `${state.scanSession}:${state.scans.map(scan => scan.id).join(",")}`;
@@ -1433,7 +1433,6 @@
             notifyTaskRuns();
             elements.exportLogs.disabled = Monitor.exportRuns(state.runs).length === 0
                 && state.scans.length === 0;
-            elements.fullExportLogs.disabled = Monitor.exportRuns(state.runs).length === 0;
             renderMonitorLogs();
             updateMoveControls();
         } catch (error) {
@@ -1460,21 +1459,37 @@
             catch (error) { Stowling.handleError(error, "导出扫描日志失败"); }
             return;
         }
-        if (!run) {
-            return;
-        }
-        const { runId } = run;
+        if (full ? state.exportingArchive : !run) return;
         try {
-            const batch = await Stowling.request(
-                `/v1/task-diagnostics/run/${encodeURIComponent(runId)}`);
-            const blob = full ? await Monitor.compressRunDiagnostics(batch, runId, run)
-                : new Blob([Monitor.exportCurrentRun(batch, runId, run)], { type: "text/plain;charset=utf-8" });
+            let blob, modVersion, prefix;
+            if (full) {
+                state.exportingArchive = true;
+                elements.fullExportLogs.disabled = true;
+                const response = await fetch("/v1/task-diagnostics/archive", { cache: "no-store" });
+                if (!response.ok || response.headers.get("Content-Type") !== "application/zip") {
+                    throw new Error("未能下载诊断包，请确认当前仍以管理员身份登录");
+                }
+                blob = await response.blob();
+                modVersion = response.headers.get("X-Stowling-Version");
+                prefix = "stowling-diagnostics";
+            } else {
+                const { runId } = run;
+                const batch = await Stowling.request(
+                    `/v1/task-diagnostics/run/${encodeURIComponent(runId)}`);
+                blob = new Blob([Monitor.exportCurrentRun(batch, runId, run)], { type: "text/plain;charset=utf-8" });
+                modVersion = batch.context?.versions?.stowling;
+                prefix = `stowling-task-log-${runId}`;
+            }
             const date = new Date().toISOString().replace(/[:.]/g, "-");
-            const version = String(batch.context?.versions?.stowling || "unknown")
-                .replace(/[^a-zA-Z0-9._-]/g, "_");
-            downloadLog(blob, `stowling-task-log-${runId}-${version}-${date}.${full ? "zip" : "txt"}`);
+            const version = String(modVersion || "unknown").replace(/[^a-zA-Z0-9._-]/g, "_");
+            downloadLog(blob, `${prefix}-${version}-${date}.${full ? "zip" : "txt"}`);
         } catch (error) {
             Stowling.handleError(error, "导出日志失败，请重试");
+        } finally {
+            if (full) {
+                state.exportingArchive = false;
+                elements.fullExportLogs.disabled = false;
+            }
         }
     }
 

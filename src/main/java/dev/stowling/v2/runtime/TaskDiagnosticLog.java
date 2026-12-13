@@ -30,6 +30,34 @@ public final class TaskDiagnosticLog {
     private final Clock clock;
     private final int capacity;
     private long sequence;
+    private final java.util.LinkedHashSet<UUID> rotated = new java.util.LinkedHashSet<>();
+    private TaskDiagnosticArchive archive;
+
+    public synchronized void enableArchive(java.nio.file.Path directory, String version) {
+        archive = new TaskDiagnosticArchive(directory, version, clock);
+    }
+
+    public void closeArchive() {
+        TaskDiagnosticArchive current;
+        synchronized (this) {
+            current = archive;
+            archive = null;
+        }
+        if (current != null) current.close();
+    }
+
+    public TaskDiagnosticArchive.Download download() throws java.io.IOException {
+        TaskDiagnosticArchive current;
+        List<Event> recent;
+        TaskDiagnosticContext context;
+        synchronized (this) {
+            current = archive;
+            recent = events.stream().skip(Math.max(0, events.size() - 1000)).toList();
+            context = recent.reversed().stream().map(row -> contexts.get(row.runId()))
+                    .filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        }
+        return TaskDiagnosticArchive.download(current, recent, context);
+    }
 
     public TaskDiagnosticLog() {
         this(CAPACITY, Clock.systemUTC());
@@ -75,13 +103,19 @@ public final class TaskDiagnosticLog {
         if (repetitions.size() > capacity) {
             repetitions.remove(repetitions.keySet().iterator().next());
         }
-        events.addLast(new Event(++sequence, now, runId, phase, step, module, kind, operation,
-                details, Math.max(0, elapsedMillis), repeated));
-        while (events.size() > capacity) events.removeFirst();
+        var event = new Event(++sequence, now, runId, phase, step, module, kind, operation,
+                details, Math.max(0, elapsedMillis), repeated);
+        events.addLast(event);
+        while (events.size() > capacity) {
+            rotated.add(events.removeFirst().runId());
+            if (rotated.size() > 100) rotated.removeFirst();
+        }
+        if (archive != null) archive.observe(event, events, contexts.get(runId), rotated.contains(runId));
         changed.run();
     }
 
     synchronized void removeRuns(Set<UUID> runIds) {
+        rotated.removeAll(runIds);
         boolean removed = restockResults.keySet().removeAll(runIds);
         removed |= events.removeIf(event -> runIds.contains(event.runId()));
         if (contexts.keySet().removeAll(runIds) || removed) changed.run();
@@ -106,7 +140,7 @@ public final class TaskDiagnosticLog {
         List<Event> selected = events.stream().filter(event -> runId.equals(event.runId())).toList();
         long first = selected.isEmpty() ? sequence + 1 : selected.getFirst().sequence();
         long last = selected.isEmpty() ? sequence : selected.getLast().sequence();
-        boolean truncated = !events.isEmpty() && events.getFirst().sequence() > 1;
+        boolean truncated = rotated.contains(runId);
         return new Batch(session, first, last, last, truncated, selected, contexts.get(runId), restockResults.get(runId));
     }
 

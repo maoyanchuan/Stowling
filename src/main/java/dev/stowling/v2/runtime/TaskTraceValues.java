@@ -64,7 +64,7 @@ public final class TaskTraceValues {
                 && value.getClass().getPackageName().equals("dev.stowling.automation")) {
             StringBuilder text = new StringBuilder(value.getClass().getSimpleName());
             for (var component : value.getClass().getRecordComponents()) {
-                if (!java.util.Set.of("state", "succeeded", "message", "remaining", "withdrawn",
+                if (!java.util.Set.of("state", "succeeded", "message", "foodLevel", "remaining", "withdrawn",
                         "matchingItemsRemain", "containers", "contents").contains(component.getName())) {
                     continue;
                 }

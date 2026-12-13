@@ -1,9 +1,6 @@
-import base64
-import io
 import json
 import shutil
 import subprocess
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -122,34 +119,6 @@ def test_summary_keeps_decisions_quantities_and_failures_for_the_selected_run() 
     assert "收尾失败" in result
     assert "任务背包={minecraft:shulker_box#" in result
     assert "全物品" in result
-
-
-def test_full_zip_contains_the_summary_snapshot_and_only_the_selected_run_events() -> None:
-    result = _run_model(
-        """
-        (async () => {
-            const context = {versions: {stowling: "test"}, categoryZones: [{bindings: [{id: "raw-binding"}]}]};
-            const batch = { session: "s", events: [
-                { runId: "selected", sequence: 1, details: "PREVIOUS_CYCLE_DIAGNOSTICS" },
-                { runId: "other", sequence: 2, details: "OTHER_RUN" }
-            ] };
-            const archive = await window.StowlingTaskMonitorModel.compressRunDiagnostics(
-                {...batch, context}, "selected", {state: "FAILED", message: "失败原因"});
-            return { data: Buffer.from(await archive.arrayBuffer()).toString("base64"), context };
-        })()
-        """
-    )
-    with zipfile.ZipFile(io.BytesIO(base64.b64decode(result["data"]))) as archive:
-        assert archive.namelist() == ["任务摘要.txt", "启动配置.json", "事件记录.tsv"]
-        assert archive.testzip() is None
-        assert archive.getinfo("事件记录.tsv").compress_type == zipfile.ZIP_DEFLATED
-        assert json.loads(archive.read("启动配置.json")) == result["context"]
-        summary = archive.read("任务摘要.txt").decode()
-        assert "失败原因" in summary and "raw-binding" not in summary
-        rows = archive.read("事件记录.tsv").decode().splitlines()
-        assert len(rows) == 2 and rows[0].startswith("序号\t")
-        assert rows[1].endswith("PREVIOUS_CYCLE_DIAGNOSTICS")
-        assert "OTHER_RUN" not in summary + rows[1]
 
 
 def test_task_progress_stays_cleared_when_older_poll_responses_arrive() -> None:
@@ -720,6 +689,13 @@ def test_download_fetches_complete_run_data_and_names_the_file_with_the_mod_vers
             const state = {{ runs: [{{ runId: "selected", state: "SUCCEEDED" }}] }};
             const requests = [];
             let download;
+            const elements = {{fullExportLogs: {{}}}};
+            const fetch = async path => {{
+                requests.push(path);
+                return new Response("server-archive", {{headers: {{
+                    "Content-Type": "application/zip", "X-Stowling-Version": "0.1.0-alpha.302"
+                }}}});
+            }};
             const Stowling = {{ request: async path => {{
                 requests.push(path);
                 return {{ context: {{ versions: {{ stowling: "0.1.0-alpha.302" }} }},
@@ -727,16 +703,18 @@ def test_download_fetches_complete_run_data_and_names_the_file_with_the_mod_vers
             }}, handleError: error => {{ throw error; }} }};
             const downloadLog = (blob, name) => {{ download = {{ blob, name }}; }};
             {handler}
+            if ({json.dumps(full)}) state.runs = [];
             if ({json.dumps(full)}) state.scans = [{{ id: "recent", finishedAt: "2026-12-11T11:44:00Z" }}];
             await exportMonitorLogs({json.dumps(full)});
             return {{ requests, name: download.name, type: download.blob.type,
-                text: {json.dumps(full)} ? "" : await download.blob.text() }};
+                text: await download.blob.text() }};
         }})()
         """
     )
-    assert result["requests"] == ["/v1/task-diagnostics/run/selected"]
+    assert result["requests"] == ["/v1/task-diagnostics/archive" if full else "/v1/task-diagnostics/run/selected"]
     assert "0.1.0-alpha.302" in result["name"]
     if full:
+        assert result["text"] == "server-archive"
         assert result["name"].endswith(".zip") and result["type"] == "application/zip"
     else:
         assert result["name"].endswith(".txt") and "Stowling 版本：0.1.0-alpha.302" in result["text"]

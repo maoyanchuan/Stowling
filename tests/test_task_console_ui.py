@@ -82,7 +82,7 @@ def test_log_panel_has_summary_full_export_and_clear_buttons() -> None:
     assert panel.count("<button ") == 3
     for button_id, label, title in (
         ("export-task-logs", "导出日志", "导出最近一次任务或扫描日志"),
-        ("export-full-task-logs", "完整导出", "完整导出最近一次任务（ZIP）"),
+        ("export-full-task-logs", "完整导出", "导出近期任务和 24 小时内的异常（ZIP，最大 500 KB）"),
         ("clear-task-logs", "清空日志", "清空日志"),
     ):
         button = between(panel, f'<button id="{button_id}"', "</button>")

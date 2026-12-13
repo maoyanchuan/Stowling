@@ -410,6 +410,7 @@ class WebAuthControlServerTest {
         update(Map.of("permissions", Map.of("tasks", Map.of("move", "run"))));
         error(send(guest, "POST", TASKS, move), 403, "forbidden");
         String runId = result(send(guest, "POST", task + "/runs", null), 202).get("runId").getAsString();
+        error(send(guest, "GET", "/v1/task-diagnostics/archive", null), 403, "forbidden");
         for (String path : List.of("task-runs", "task-runs/" + runId, "task-diagnostics", "task-diagnostics/since/0",
                 "task-diagnostics/run/" + runId, "task-modules", "task-folders", "task-triggers", "coordinates",
                 "coordinate-resources", "regions", "category-zones", "category-rules", "category-zones/scan-diagnostics")) {

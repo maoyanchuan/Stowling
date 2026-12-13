@@ -75,7 +75,10 @@ public final class TaskRunManager {
     private void updateActivity() {
         sync.setActive(inventoryBusy());
     }
-    private final TaskAnomalyLog anomalies = new TaskAnomalyLog(() -> sync.changed(Domain.ANOMALIES));
+    private final TaskAnomalyLog anomalies = new TaskAnomalyLog(() -> sync.changed(Domain.ANOMALIES),
+            entry -> diagnostics.append(entry.runId(), "TASK", "", "RUN", "ANOMALY",
+                    entry.severity(), entry.taskName() + " · " + entry.location() + " · "
+                            + entry.reason(), 0, false));
     private Map<String, String> diagnosticVersions = Map.of("stowling", "unknown",
             "java", System.getProperty("java.version"));
     private java.util.function.Supplier<dev.stowling.v2.model.StorageAutomationSettings>
@@ -1561,6 +1564,9 @@ public final class TaskRunManager {
 
     private void updateFoodPausedSnapshot(String message) {
         TaskRunSnapshot old = foodPausedRun.snapshot;
+        if (!old.message().equals(message)) {
+            diagnostics.append(old.runId(), "TASK", "", "RUN", "STATE", "WAITING", message, 0, false);
+        }
         foodPausedRun.snapshot = new TaskRunSnapshot(old.runId(), old.taskId(),
                 old.taskName(), old.priority(), old.repeating(), TaskRunState.WAITING,
                 old.completedSteps(), old.totalSteps(), message, old.startedAt(), clock.instant());
@@ -1726,7 +1732,10 @@ public final class TaskRunManager {
                 List.copyOf(prepared.categoryZones.values()),
                 List.copyOf(prepared.warehouses.values())));
         diagnostics.append(running.runId(), "TASK", "", "RUN", "STATE", "RUNNING",
-                "priority=" + running.priority() + "; resumeStep=" + running.completedSteps(),
+                running.taskName() + "；排队 " + java.time.Duration.between(running.startedAt(),
+                        running.updatedAt()).toMillis() + " 毫秒" + queued.initialWait
+                        + "；priority=" + running.priority()
+                        + "; resumeStep=" + running.completedSteps(),
                 0, false);
         if (queued.continuation != null) workspace.invalidateCacheInventory();
         active = new ActiveRun(
@@ -1814,7 +1823,7 @@ public final class TaskRunManager {
             String message
     ) {
         Instant now = Instant.now();
-        return new QueuedRun(
+        var queued = new QueuedRun(
                 UUID.randomUUID(),
                 prepared,
                 isAutomaticEating(prepared) && (prepared.task.autoEatOptions() == null
@@ -1824,6 +1833,13 @@ public final class TaskRunManager {
                 readyAtTick,
                 message
         );
+        if (active != null) {
+            queued.initialWait = "；入队时正在执行 " + active.snapshot.taskName()
+                    + "（" + active.snapshot.runId() + "）" + active.snapshot.message();
+        }
+        diagnostics.append(queued.runId, "TASK", "", "RUN", "STATE", "QUEUED",
+                queued.snapshot.taskName() + " · " + message + queued.initialWait, 0, false);
+        return queued;
     }
 
     private TaskExecutionContext executionContext(
@@ -2074,6 +2090,7 @@ public final class TaskRunManager {
     }
 
     private static final class QueuedRun {
+        private String initialWait = "";
         private ActiveRun suspended;
         private Continuation continuation;
         private final UUID runId;

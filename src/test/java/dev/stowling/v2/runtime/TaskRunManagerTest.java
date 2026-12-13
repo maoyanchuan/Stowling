@@ -75,7 +75,10 @@ class TaskRunManagerTest {
         manager.tick();
         manager.start(second, coordinates(point));
         manager.start(normalMeal, coordinates(point));
-        manager.start(special, coordinates(point));
+        var meal = manager.start(special, coordinates(point));
+        var queued = manager.diagnostics().readRun(meal.runId()).events().getFirst();
+        assertEquals("QUEUED", queued.operation());
+        assertTrue(queued.details().contains(manager.status().orElseThrow().runId().toString()));
         assertEquals(first.id(), manager.status().orElseThrow().taskId());
         assertEquals(TaskRunState.RUNNING, manager.status().orElseThrow().state());
         assertEquals(List.of(special.id(), second.id(), normalMeal.id()),
@@ -275,7 +278,7 @@ class TaskRunManagerTest {
     }
 
     @Test
-    void pickupDiagnosticsIncludeItsUserSettingsAndThePreparedCacheRegion() {
+    void pickupDiagnosticsIncludeItsUserSettingsAndThePreparedCacheRegion() throws Exception {
         var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 5, -43, 32);
         var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 3, -44, 32, 7, -43, 32);
         var definition = new AutoClassifyDefinition(UUID.randomUUID(), "Pickup settings", true,
@@ -295,6 +298,18 @@ class TaskRunManagerTest {
         assertEquals(List.of(cache), context.regions());
         assertEquals(List.of(point), context.coordinates());
         assertEquals(tasks.getLast().id(), context.interruptionTask().id());
+        try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(
+                manager.diagnostics().download().bytes()))) {
+            var files = new java.util.HashMap<String, String>();
+            for (var file = zip.getNextEntry(); file != null; file = zip.getNextEntry()) {
+                files.put(file.getName(), new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            }
+            String settings = files.get("启动配置.json");
+            assertTrue(settings.contains("Pickup settings"));
+            assertTrue(settings.contains("region:" + cache.id()));
+            assertFalse(settings.contains("\"categoryZones\"") || settings.contains("\"coordinates\""));
+            assertTrue(files.get("事件记录.tsv").contains("排队"));
+        }
     }
 
     @Test

@@ -39,6 +39,7 @@ public final class StandardTaskModuleFactories {
                         UnstackableZoneRemaindersModule::create),
                 factory(dev.stowling.v2.model.EmptyBoxWarehousePolicy.SETTLE_MODULE,
                         (context, step) -> context.storageAutomation().settleEmptyBoxes(context)),
+                factory(dev.stowling.v2.model.TaskDefinition.ORGANIZE_ZONES, OrganizeCategoryZonesTask::new),
                 factory(dev.stowling.v2.model.ContainerCacheRefresh.MODULE,
                         (context, step) -> context.storageAutomation()
                                 .refreshContainerCache(context, step)),

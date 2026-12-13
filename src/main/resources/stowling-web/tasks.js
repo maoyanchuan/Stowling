@@ -27,6 +27,8 @@
         autoTaskCount: 0,
         autoEatTaskCount: 0,
         materialTaskCount: 0,
+        organizeCount: 0,
+        organizeDraft: false,
         refreshTaskCount: 0,
         craftRestockTaskCount: 0,
         refreshDraftActive: false,
@@ -335,10 +337,10 @@
         page.disclose(elements.moveDraftToggle, elements.moveDraftBody,
             newDraft && state.moveFormOpen, "移动到坐标");
         const savedCount = state.moveTasks.length + state.autoTaskCount + state.autoEatTaskCount
-            + state.materialTaskCount + state.refreshTaskCount + state.craftRestockTaskCount;
+            + state.materialTaskCount + state.organizeCount + state.refreshTaskCount + state.craftRestockTaskCount;
         elements.movePlaceholder.hidden = !state.moveResourcesReady || savedCount > 0 || newDraft
             || state.autoDraftActive || state.autoEatDraftActive || state.materialDraftActive
-            || state.refreshDraftActive || state.craftRestockDraftActive;
+            || state.organizeDraft || state.refreshDraftActive || state.craftRestockDraftActive;
         elements.moveCount.textContent = String(savedCount);
         for (const [id, row] of moveRows) {
             const selected = state.moveDraft.id === id;
@@ -1606,6 +1608,13 @@
         syncMoveDisclosure();
         syncTaskSelectionPanelVisibility();
     });
+    document.addEventListener("stowling:organize-task-count", ({detail}) => {
+        state.organizeCount = detail.count;
+        state.organizeDraft = detail.draftActive;
+        syncMoveDisclosure();
+        syncTaskSelectionPanelVisibility();
+    });
+    document.addEventListener("stowling:organize-tasks-changed", handleRelatedTasksChanged);
     document.addEventListener("stowling:refresh-task-count", (event) => {
         state.refreshTaskCount = event.detail.count;
         state.refreshDraftActive = event.detail.draftActive;

@@ -1985,6 +1985,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
         return switch (steps.getFirst().moduleId()) {
             case ConfigValidator.MOVE_TO_COORDINATE -> "移动到坐标";
             case MaterialRequirements.MODULE -> "自动收集材料";
+            case TaskDefinition.ORGANIZE_ZONES -> "整理分类区";
             case ContainerCacheRefresh.MODULE -> "刷新缓存";
             case TaskDefinition.AUTO_CRAFT_RESTOCK -> "自动合成补货";
             default -> "任务";

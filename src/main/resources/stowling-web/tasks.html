@@ -27,6 +27,7 @@
     <script src="/auto-classify-ui.js" defer></script>
     <script src="/auto-eat-ui.js" defer></script>
     <script src="/material-collection-ui.js" defer></script>
+    <script src="/organize-zones-ui.js" defer></script>
     <script src="/refresh-cache-ui.js" defer></script>
     <script src="/craft-restock-ui.js" defer></script>
 </head>
@@ -183,6 +184,8 @@
                              aria-label="已保存的自动进食任务"></div>
                         <div id="material-task-list" class="move-task-list"
                              aria-label="已保存的自动收集材料任务"></div>
+                        <div id="organize-zones-list" class="move-task-list"
+                             aria-label="已保存的整理分类区任务"></div>
                         <div id="refresh-cache-list" class="move-task-list"
                              aria-label="已保存的刷新缓存任务"></div>
                         <div id="craft-restock-list" class="move-task-list"
@@ -533,6 +536,73 @@
                                             <button id="delete-craft-restock-task" type="button"
                                                     class="ghost danger-action task-delete-action"
                                                     hidden>删除任务</button>
+                                        </div>
+                                    </fieldset>
+                                </form>
+                            </div>
+                        </article>
+                        <article id="organize-zones-editor"
+                                 class="pickup-task-module refresh-cache-task-module" hidden>
+                            <div class="pickup-task-header">
+                                <h3 class="pickup-task-title">
+                                    <svg width="32" height="32" viewBox="0 0 32 32" fill="none"
+                                         stroke="currentColor" stroke-width="1.65"
+                                         stroke-linecap="round" stroke-linejoin="round"
+                                         aria-hidden="true">
+                                        <rect x="4" y="10" width="24" height="17" rx="2.5"
+                                              fill="var(--tile-top)" />
+                                        <rect x="3" y="6" width="26" height="6" rx="1.8"
+                                              fill="var(--tile-left)" />
+                                        <path d="M9 17h14M9 21h14M16 17v4" />
+                                    </svg>
+                                    新建 · 整理分类区
+                                </h3>
+                                <button id="toggle-organize-zones-draft" class="pickup-task-expand"
+                                        type="button" aria-expanded="false"
+                                        aria-label="展开整理分类区设置"
+                                        aria-controls="organize-zones-draft-body">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+                                         stroke="currentColor" stroke-width="1.8"
+                                         stroke-linecap="round" stroke-linejoin="round"
+                                         aria-hidden="true">
+                                        <path d="m6 9 6 6 6-6" />
+                                    </svg>
+                                </button>
+                                <input class="settings-switch" type="checkbox" role="switch"
+                                       disabled aria-label="运行整理分类区任务"
+                                       title="保存后可启动任务">
+                            </div>
+                            <div id="organize-zones-draft-body" class="pickup-task-body" hidden>
+                                <form id="organize-zones-form" class="refresh-cache-task-form" data-task-editor>
+                                    <fieldset disabled>
+                                        <div class="move-field">
+                                            <span class="settings-copy">
+                                                <label for="organize-scope">整理范围</label>
+                                                <span class="settings-description">沿用各箱的储存策略，跳过样品箱。全部分类区会包含以后新增的分类区。</span>
+                                            </span>
+                                            <select id="organize-scope">
+                                                <option value="all">全部分类区</option>
+                                                <option value="selected">指定分类区或文件夹</option>
+                                            </select>
+                                        </div>
+                                        <div id="organize-selection" class="move-field" hidden>
+                                            <span class="settings-copy"><label for="organize-targets">按选择顺序整理</label></span>
+                                            <select id="organize-targets" aria-label="选择分类区或文件夹" multiple data-summary-limit="2"
+                                                    data-placeholder="选择分类区或文件夹" data-selection-noun="选区"></select>
+                                        </div>
+                                        <div class="move-field">
+                                            <span class="settings-copy"><label for="organize-overflow">超额物品送往</label></span>
+                                            <select id="organize-overflow" aria-label="超额物品送往"></select>
+                                        </div>
+                                        <div class="move-field">
+                                            <span class="settings-copy"><label for="organize-empty">空盒仓库</label></span>
+                                            <select id="organize-empty" aria-label="空盒仓库"></select>
+                                        </div>
+                                        <p class="move-target-note">接收箱请选在整理范围外。未指定去向时，相应物品留在原箱，部分合盒或搬运可能无法完成。</p>
+                                        <p id="organize-message" class="field-message" role="status" aria-live="polite" hidden></p>
+                                        <div class="coordinate-task-actions">
+                                            <button id="save-organize-task" type="submit" class="primary">保存任务</button>
+                                            <button id="delete-organize-task" type="button" class="ghost danger-action task-delete-action" hidden>删除任务</button>
                                         </div>
                                     </fieldset>
                                 </form>
@@ -1577,6 +1647,11 @@
                                     type="button" disabled>
                                 <strong>＋ 自动收集材料</strong>
                                 <span>手动选料或导入投影，从仓库取料并交付</span>
+                            </button>
+                            <button id="new-organize-zones-task" class="move-task-option is-new"
+                                    type="button" disabled>
+                                <strong>＋ 整理分类区</strong>
+                                <span>按储存策略整理箱子、合并半盒并转移超额物品</span>
                             </button>
                             <button id="new-refresh-cache-task" class="move-task-option is-new"
                                     type="button" disabled>

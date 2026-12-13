@@ -2276,6 +2276,7 @@ public final class V2ControlServer implements AutoCloseable {
                         "/auto-eat-ui.js",
                         read("stowling-web/auto-eat-ui.js", js)
                 ),
+                Map.entry("/organize-zones-ui.js", read("stowling-web/organize-zones-ui.js", js)),
                 Map.entry("/refresh-cache-ui.js", read("stowling-web/refresh-cache-ui.js", js)),
                 Map.entry("/craft-restock-ui.js", read("stowling-web/craft-restock-ui.js", js)),
                 Map.entry(

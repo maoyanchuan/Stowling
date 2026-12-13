@@ -843,6 +843,24 @@ public final class ConfigValidator {
             );
         }
         switch (step.moduleId()) {
+            case TaskDefinition.ORGANIZE_ZONES -> {
+                requireParameters(step, Set.of("allZones", "targetRefs", "overflowRef", "emptyBoxRef"), Set.of());
+                requireOptionalBoolean(step, "allZones");
+                boolean all = Boolean.parseBoolean(step.parameters().get("allZones"));
+                var refs = dev.stowling.v2.model.ContainerCacheRefresh.readTargets(step.parameters());
+                boolean invalidScope = all ? step.parameters().containsKey("targetRefs") : refs.isEmpty();
+                if (invalidScope
+                        || refs.stream().anyMatch(ref -> ref.type() != ResourceType.FOLDER
+                        && (ref.type() != ResourceType.CATEGORY_ZONE || !categoryZones.containsKey(ref.uuid())))) {
+                    throw new V2ValidationException("请选择全部分类区，或指定分类区和文件夹");
+                }
+                requireSpatialReference(step.parameters().get("overflowRef"), coordinates, regions);
+                requireSpatialReference(step.parameters().get("emptyBoxRef"), coordinates, regions);
+                if (step.parameters().containsKey("emptyBoxRef")
+                        && step.parameters().get("emptyBoxRef").equals(step.parameters().get("overflowRef"))) {
+                    throw new V2ValidationException("空盒仓库与溢出区请分别选择");
+                }
+            }
             case TaskDefinition.AUTO_CRAFT_RESTOCK -> {
                 requireParameters(step, CraftRestockConfig.PARAMETERS, Set.of());
                 try {

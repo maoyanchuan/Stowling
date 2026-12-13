@@ -813,6 +813,7 @@ public final class TaskRunManager {
             }
             if ((AutoEatOptions.isRound(active.prepared.steps) || AutoClassifyDefinition.isPickupRound(active.prepared.steps)
                     || AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
+                    || TaskDefinition.isZoneOrganization(active.prepared.steps)
                     || ContainerCacheRefresh.isManualRefresh(active.prepared.steps)
                     || active.prepared.task.isCraftRestock())
                     && (result.state() == TaskModuleState.SUCCEEDED || result.state() == TaskModuleState.FAILED)) {
@@ -972,6 +973,7 @@ public final class TaskRunManager {
                     return;
                 }
                 if ((AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
+                    || TaskDefinition.isZoneOrganization(active.prepared.steps)
                     || ContainerCacheRefresh.isManualRefresh(active.prepared.steps)
                     || active.prepared.task.isCraftRestock())
                         && active.terminalState == TaskRunState.CANCELLED && result.state() == TaskModuleState.SUCCEEDED) {
@@ -1003,6 +1005,7 @@ public final class TaskRunManager {
         }
         if (AutoClassifyDefinition.isPickupRound(active.prepared.steps)
                 || AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
+                || TaskDefinition.isZoneOrganization(active.prepared.steps)
                 || ContainerCacheRefresh.isManualRefresh(active.prepared.steps)
                 || active.prepared.task.isCraftRestock()) {
             String message = active.terminalMessage;
@@ -1277,6 +1280,7 @@ public final class TaskRunManager {
                 Instant.now(),
                 AutoClassifyDefinition.isPickupRound(completed.steps) || AutoClassifyDefinition.isClassificationRound(completed.steps)
                         || MaterialRequirements.isCollectionTask(completed.steps)
+                        || TaskDefinition.isZoneOrganization(completed.steps)
                         || completed.task.isCraftRestock()
                         ? run.unconfirmedStorage : Map.of()
         );

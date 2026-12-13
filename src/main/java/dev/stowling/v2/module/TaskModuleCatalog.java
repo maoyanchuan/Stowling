@@ -280,6 +280,12 @@ public final class TaskModuleCatalog {
                             reference(ConfigValidator.CACHE_LOCATION_REF, "待分类区", "resource-reference", true),
                             text(dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS, "分类区列表", true),
                             refreshSwitch("sourceBoxPreprocessingEnabled", "待分类区整盒预处理", false))),
+            action(dev.stowling.v2.model.TaskDefinition.ORGANIZE_ZONES, "整理分类区",
+                    "按分类区已有的储存策略完整整理储存箱。", List.of(
+                            booleanParameter("allZones", "全部分类区", false),
+                            text("targetRefs", "分类区和文件夹", false),
+                            reference("overflowRef", "溢出区", "resource-reference", false),
+                            reference("emptyBoxRef", "空盒仓库", "resource-reference", false))),
             action(
                     dev.stowling.v2.model.ContainerCacheRefresh.MODULE,
                     "刷新缓存",

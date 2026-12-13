@@ -22,9 +22,11 @@ public final class TaskAreaSelection {
     public static final Set<ResourceType> AREAS = Set.of(REGION, CATEGORY_ZONE, FOLDER);
     private static final Set<ResourceType> ZONES = Set.of(CATEGORY_ZONE);
     private static final Set<ResourceType> STOCK = Set.of(REGION, CATEGORY_ZONE, WAREHOUSE);
+    private final AppConfig directory;
     private final Map<UUID, List<ResourceReference>> members = new HashMap<>();
 
     public TaskAreaSelection(AppConfig config) {
+        directory = config;
         var catalog = config.coordinateCatalog();
         catalog.folders().forEach(folder -> members.put(folder.id(), new ArrayList<>()));
         if (members.isEmpty()) {
@@ -63,6 +65,13 @@ public final class TaskAreaSelection {
 
     public static List<ResourceReference> references(TaskStep step) {
         return switch (step.moduleId()) {
+            case TaskDefinition.ORGANIZE_ZONES -> {
+                var refs = new ArrayList<>(ContainerCacheRefresh.readTargets(step.parameters()));
+                for (String key : List.of("overflowRef", "emptyBoxRef")) {
+                    if (step.parameters().containsKey(key)) refs.add(ResourceReference.parse(step.parameters().get(key)));
+                }
+                yield List.copyOf(refs);
+            }
             case TaskDefinition.AUTO_CRAFT_RESTOCK ->
                     CraftRestockConfig.from(step.parameters()).references().toList();
             case ContainerCacheRefresh.MODULE, AutoClassifyDefinition.CLASSIFICATION_MODULE ->
@@ -82,6 +91,18 @@ public final class TaskAreaSelection {
     }
 
     public TaskStep resolve(TaskStep step) {
+        if (TaskDefinition.ORGANIZE_ZONES.equals(step.moduleId())
+                && Boolean.parseBoolean(step.parameters().get("allZones"))) {
+            var order = new LinkedHashSet<>(directory.coordinateCatalog().order());
+            directory.categoryZones().forEach(zone -> order.add("category-zone:" + zone.id()));
+            var allZones = order.stream().filter(key -> key.startsWith("category-zone:"))
+                    .map(ResourceReference::parse).toList();
+            if (allZones.isEmpty()) throw new IllegalArgumentException("目前没有可整理的分类区");
+            var resolved = new LinkedHashMap<>(step.parameters());
+            resolved.remove("allZones");
+            resolved.put(ContainerCacheRefresh.TARGET_REFS, encode(allZones, "分类区"));
+            return TaskStep.action(step.id(), step.moduleId(), resolved);
+        }
         if (references(step).stream().noneMatch(ref -> ref.type() == FOLDER)) {
             return step;
         }

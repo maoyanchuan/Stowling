@@ -160,6 +160,7 @@ public final class TaskFlowExecutor {
         if (stopping.frame.isRoot() && (AutoClassifyDefinition.isPickupRound(stopping.frame.steps)
                 || TaskDefinition.AUTO_CRAFT_RESTOCK.equals(stopping.step.moduleId()) && stopping.frame.steps.size() == 1
                 || AutoClassifyDefinition.isClassificationRound(stopping.frame.steps)
+                || TaskDefinition.isZoneOrganization(stopping.frame.steps)
                 || ContainerCacheRefresh.isManualRefresh(stopping.frame.steps))) return result;
         return result.state() == TaskModuleState.FAILED
                 ? failAt(stopping, result)
@@ -272,7 +273,8 @@ public final class TaskFlowExecutor {
             return frame.isRoot() && (AutoEatOptions.isRound(frame.steps)
                     || TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId()) && frame.steps.size() == 1
                     || AutoClassifyDefinition.isClassificationRound(frame.steps)
-                || ContainerCacheRefresh.isManualRefresh(frame.steps)
+                    || TaskDefinition.isZoneOrganization(frame.steps)
+                    || ContainerCacheRefresh.isManualRefresh(frame.steps)
                     || AutoClassifyDefinition.isPickupRound(frame.steps)) ? result : failAt(failed, result);
         }
         if (result.state() == TaskModuleState.SKIPPED) {
@@ -294,6 +296,7 @@ public final class TaskFlowExecutor {
         return frame.isRoot() && (AutoEatOptions.isRound(frame.steps)
                 || TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId()) && frame.steps.size() == 1
                 || AutoClassifyDefinition.isClassificationRound(frame.steps)
+                || TaskDefinition.isZoneOrganization(frame.steps)
                 || ContainerCacheRefresh.isManualRefresh(frame.steps)
                 || MaterialRequirements.isCollectionTask(frame.steps)) ? result : null;
     }

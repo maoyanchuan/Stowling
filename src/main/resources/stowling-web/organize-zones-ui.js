@@ -3,15 +3,20 @@
 
     const moduleId = "ORGANIZE_CATEGORY_ZONES";
     const isTask = task => task.steps?.length === 1 && task.steps[0].moduleId === moduleId;
-    function parameters(all, selection, overflow, empty) {
+    // Existing tasks without the option must keep visiting every storage box.
+    function modeFor(task) {
+        return !task || task.steps[0].parameters?.cachedOnly?.toLowerCase() === "true" ? "cached" : "all";
+    }
+    function parameters(all, selection, overflow, empty, mode = "cached") {
         if (!all && !selection.length) throw new Error("请选择分类区或文件夹");
         if (overflow && overflow === empty) throw new Error("空盒仓库与溢出区请分别选择");
         const result = all ? {allZones: "true"} : {targetRefs: JSON.stringify([...new Set(selection)])};
+        result.cachedOnly = String(mode === "cached");
         if (overflow) result.overflowRef = overflow;
         if (empty) result.emptyBoxRef = empty;
         return result;
     }
-    globalThis.StowlingOrganizeZonesModel = Object.freeze({isTask, parameters});
+    globalThis.StowlingOrganizeZonesModel = Object.freeze({isTask, parameters, modeFor});
     if (typeof document === "undefined") return;
 
     const S = window.Stowling;
@@ -27,6 +32,8 @@
     const draftBody = id("organize-zones-draft-body");
     const form = id("organize-zones-form");
     const scope = id("organize-scope");
+    const mode = id("organize-mode");
+    const modeNote = id("organize-mode-note");
     const target = id("organize-targets");
     const overflow = id("organize-overflow");
     const empty = id("organize-empty");
@@ -62,7 +69,7 @@
     }
 
     function read() {
-        return parameters(scope.value === "all", selected, overflow.value, empty.value);
+        return parameters(scope.value === "all", selected, overflow.value, empty.value, mode.value);
     }
 
     function options(select, choices, values) {
@@ -75,6 +82,7 @@
 
     function fill() {
         const params = current.task?.steps[0].parameters || {allZones: "true"};
+        mode.value = modeFor(current.task);
         scope.value = params.allZones === "true" ? "all" : "selected";
         selected = JSON.parse(params.targetRefs || "[]");
         options(target, zones, selected);
@@ -97,6 +105,10 @@
         remove.hidden = !current?.task || !canEdit();
         id("save-organize-task").hidden = !creating && !current?.dirty;
         id("organize-selection").hidden = scope.value === "all";
+        const note = mode.value === "cached"
+            ? "只打开仓库缓存中需要合并、补货或转移的箱子。跳过无明细的箱子，无法判断单纯的位置错乱。"
+            : "逐个开箱核对，连摆放错位的物品也会排好。适合首次整理或手动改动箱子后使用。";
+        if (modeNote.textContent !== note) modeNote.textContent = note;
         for (const option of target.options) option.dataset.selectionOrder = String(selected.indexOf(option.value));
         selects.refresh(true);
         for (const [key, row] of rows) {

@@ -1,6 +1,7 @@
 package dev.stowling.v2.runtime.modules;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.client.automation.CategoryOrganizationCheck;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.category.ContainerContentsCategoryRule;
 import dev.stowling.v2.model.AreaBounds;
@@ -14,6 +15,7 @@ import dev.stowling.v2.model.TaskStep;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +29,11 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
     private final List<AreaBounds> samples;
     private final ArrayDeque<CategoryStandingSubregions.Segment> sections = new ArrayDeque<>();
     private final Map<BlockPosition, ContainerTarget> targets = new LinkedHashMap<>();
+    private final List<ContainerTarget> selected = new ArrayList<>();
+    private Iterator<ContainerTarget> remaining;
+    private int unknown;
+    private int normal;
+    private String summary = "";
     private final Set<BlockPosition> reserved = new HashSet<>();
     private final List<String> issues = new ArrayList<>();
     private CategoryZoneDefinition zone;
@@ -113,10 +120,36 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
         if (targets.isEmpty()) {
             return terminal = TaskModuleResult.failed("没有可整理的分类箱" + details());
         }
+        if (Boolean.parseBoolean(parameters.get("cachedOnly"))) {
+            if (remaining == null) remaining = targets.values().iterator();
+            // Limit per-tick work on large warehouses, particularly those with many packed boxes.
+            for (int i = 0; i < 32 && remaining.hasNext(); i++) {
+                var target = remaining.next();
+                switch (CategoryOrganizationCheck.inspect(context.workspace().warehouse(), target)) {
+                    case UNKNOWN -> unknown++;
+                    case NORMAL -> normal++;
+                    case NEEDS_WORK -> selected.add(target);
+                }
+            }
+            if (remaining.hasNext()) {
+                return TaskModuleResult.running("筛选仓库缓存 " + (unknown + normal + selected.size())
+                        + "/" + targets.size() + "，异常 " + selected.size() + " 箱");
+            }
+            summary = "发现 " + targets.size() + " 箱，异常 " + selected.size() + " 箱，正常 " + normal
+                    + " 箱，无可用缓存 " + unknown + " 箱，";
+            if (selected.isEmpty()) {
+                String reason = unknown == targets.size() ? "本轮未开箱，可先刷新缓存" : "本轮无需开箱";
+                return terminal = issues.isEmpty() ? TaskModuleResult.succeeded(summary + reason)
+                        : TaskModuleResult.failed(summary + reason + details());
+            }
+        } else {
+            selected.addAll(targets.values());
+        }
+        // Even skipped storage boxes cannot be used to receive surplus or empty shells.
         targets.values().forEach(t -> reserved.addAll(t.entrances()));
         var empty = receivers("emptyBoxRef", "空盒仓库");
         var overflow = receivers("overflowRef", "溢出区");
-        organization = context.storageAutomation().organize(context, List.copyOf(targets.values()), overflow, empty);
+        organization = context.storageAutomation().organize(context, List.copyOf(selected), overflow, empty);
         return report(organization.start());
     }
 
@@ -126,10 +159,12 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
 
     private TaskModuleResult report(TaskModuleResult result) {
         if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) {
-            return new TaskModuleResult(result.state(), "整理分类区，共 " + targets.size() + " 箱，" + result.message());
+            String prefix = summary.isEmpty() ? "整理分类区，共 " + selected.size() + " 箱，" : summary;
+            return new TaskModuleResult(result.state(), prefix + result.message());
         }
-        if (issues.isEmpty()) return terminal = result;
-        return terminal = new TaskModuleResult(TaskModuleState.FAILED, result.message() + details(),
+        if (issues.isEmpty() && summary.isEmpty()) return terminal = result;
+        return terminal = new TaskModuleResult(issues.isEmpty() ? result.state() : TaskModuleState.FAILED,
+                summary + result.message() + details(),
                 result.unconfirmed(), result.unreachableTarget(), result.containerReceipt());
     }
 

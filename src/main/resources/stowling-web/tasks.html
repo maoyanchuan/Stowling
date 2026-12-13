@@ -591,6 +591,16 @@
                                                     data-placeholder="选择分类区或文件夹" data-selection-noun="选区"></select>
                                         </div>
                                         <div class="move-field">
+                                            <span class="settings-copy">
+                                                <label for="organize-mode">整理方式</label>
+                                                <span id="organize-mode-note" class="settings-description"></span>
+                                            </span>
+                                            <select id="organize-mode" aria-describedby="organize-mode-note">
+                                                <option value="cached">仅整理异常箱子</option>
+                                                <option value="all">全部整理</option>
+                                            </select>
+                                        </div>
+                                        <div class="move-field">
                                             <span class="settings-copy"><label for="organize-overflow">超额物品送往</label></span>
                                             <select id="organize-overflow" aria-label="超额物品送往"></select>
                                         </div>

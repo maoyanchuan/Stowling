@@ -34,10 +34,18 @@ import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
+import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
+import dev.stowling.v2.runtime.modules.WarehouseStock;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemContainerContents;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -46,10 +54,13 @@ class OrganizeCategoryZonesTaskTest {
             true, 27, null, false, "fixed-loose");
     private final AreaBounds feet = area(8, 8);
     private final CategoryZoneDefinition zone = new CategoryZoneDefinition(UUID.randomUUID(), "石材",
-            List.of(new CategoryBindingDefinition(UUID.randomUUID(), area(0, 0), area(1, 4),
+            List.of(new CategoryBindingDefinition(UUID.randomUUID(), area(0, 0), area(1, 5),
                     ContainerContentsCategoryRule.ID, List.of(), List.of(), feet, policy, false, "石材")));
     private final RegionDefinition overflow = new RegionDefinition(UUID.randomUUID(), "溢出", 9, 64, 0, 9, 64, 0);
     private final RegionDefinition empty = new RegionDefinition(UUID.randomUUID(), "空盒", 10, 64, 0, 10, 64, 0);
+    private final WarehouseStock stock = new WarehouseStock();
+    private Boolean cachedOnly;
+    private boolean extraChests;
     private int calls;
     private boolean failScan;
     private boolean sharedReceivers;
@@ -77,17 +88,25 @@ class OrganizeCategoryZonesTaskTest {
         };
         var base = TaskModuleRuntimeRegistry.unavailablePorts(nav);
         var registry = new TaskModuleRuntimeRegistry(nav, base.droppedItems(),
-                (region, types, max) -> ContainerScanResult.success(List.of(chest(0), chest(2),
+                (region, types, max) -> ContainerScanResult.success(List.of(chest(0), chest(2), chest(extraChests ? 4 : 0),
                         chest(sharedReceivers ? 10 : region.firstX()))),
                 base.containerTransfers(), base.containerWithdrawals(), base.containerInspections(),
                 base.categoryMarkerCache(), base.foodConsumption(), base.categoryZones(), StandardTaskModuleFactories.create());
         registry.setPickupScan(new PickupScan() {
             public WorldScanResult containers(RegionDefinition region, String dimension) {
                 if (failScan) return new WorldScanResult("区块尚未加载", List.of(), List.of());
-                return new WorldScanResult("", List.of(hit(1, 0), hit(2, 3), hit(3, 2)), List.of());
+                var hits = new java.util.ArrayList<>(List.of(hit(1, 0), hit(2, 3), hit(3, 2)));
+                if (extraChests) {
+                    for (int x : List.of(4, 5)) {
+                        hits.add(new WorldScanResult.BlockHit("minecraft:chest",
+                                new BlockPos(x, 64, 0), null, null, Map.of()));
+                    }
+                }
+                return new WorldScanResult("", hits, List.of());
             }
         });
         registry.setStorageAutomation(new StorageAutomationPort() {
+            public WarehouseStock warehouse(TaskRunWorkspace workspace) { return stock; }
             public TaskModuleExecutor organize(TaskExecutionContext context, List<ContainerTarget> targets,
                     List<ContainerTarget> excess, List<ContainerTarget> shells) {
                 calls++;
@@ -110,8 +129,10 @@ class OrganizeCategoryZonesTaskTest {
             }
             public TaskModuleExecutor cleanup(TaskExecutionContext ctx) { throw new AssertionError(); }
         });
-        var step = TaskStep.action(UUID.randomUUID(), TaskDefinition.ORGANIZE_ZONES, Map.of(
+        var parameters = new LinkedHashMap<>(Map.of(
                 "allZones", "true", "overflowRef", "region:" + overflow.id(), "emptyBoxRef", "region:" + empty.id()));
+        if (cachedOnly != null) parameters.put("cachedOnly", cachedOnly.toString());
+        var step = TaskStep.action(UUID.randomUUID(), TaskDefinition.ORGANIZE_ZONES, parameters);
         var task = new TaskDefinition(UUID.randomUUID(), "整理分类区", List.of(step));
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(task),
                 List.of(overflow, empty), List.of(zone), List.of());
@@ -131,6 +152,89 @@ class OrganizeCategoryZonesTaskTest {
         assertEquals(TaskRunState.SUCCEEDED, result.state(), result.message());
         assertEquals(1, calls);
         assertEquals(outcome.message(), result.message());
+    }
+
+    @Test void cachedModeDelegatesOnlyAbnormalBoxesAndProtectsSkippedBoxesFromDeposits() {
+        cachedOnly = true;
+        extraChests = true;
+        stock.observe(chest(2), CacheSnapshot.from(54, List.of(new ItemStack(Items.STONE, 2),
+                new ItemStack(Items.STONE, 3))));
+        stock.observe(chest(4), CacheSnapshot.from(27, List.of(new ItemStack(Items.STONE, 64))));
+        var result = run(false);
+        assertEquals(TaskRunState.SUCCEEDED, result.state(), result.message());
+        assertEquals(1, calls);
+        assertTrue(result.message().contains("发现 3 箱，异常 1 箱，正常 1 箱，无可用缓存 1 箱"));
+        assertTrue(result.message().endsWith(outcome.message()));
+    }
+
+    @Test void missingCacheNeverFallsBackToOpeningEveryChest() {
+        cachedOnly = true;
+        var result = run(false);
+        assertEquals(TaskRunState.SUCCEEDED, result.state());
+        assertTrue(result.message().contains("无可用缓存 1 箱"));
+        assertEquals(0, calls);
+    }
+
+    @Test void cachedEmptyChestAndQuantityOnlyUpdatesDoNotTriggerVisits() {
+        cachedOnly = true;
+        extraChests = true;
+        stock.observe(chest(2), CacheSnapshot.from(54, List.of()));
+        stock.observe(chest(4), CacheSnapshot.from(27, List.of(new ItemStack(Items.SHULKER_BOX))));
+        stock.observe(chest(4), Map.of("minecraft:stone", 4));
+        stock.observe(chest(5), CacheSnapshot.from(54, List.of(new ItemStack(Items.SHULKER_BOX))));
+        var result = run(false);
+        assertEquals(TaskRunState.SUCCEEDED, result.state());
+        assertTrue(result.message().contains("正常 1 箱，无可用缓存 2 箱"));
+        assertEquals(0, calls);
+    }
+
+    @Test void explicitAllStillOpensBoxesWithoutCache() {
+        cachedOnly = false;
+        assertEquals(TaskRunState.SUCCEEDED, run(false).state());
+        assertEquals(1, calls);
+    }
+
+    private static ItemStack box(int count) {
+        var box = new ItemStack(Items.SHULKER_BOX);
+        if (count > 0) box.set(DataComponents.CONTAINER,
+                ItemContainerContents.fromItems(List.of(new ItemStack(Items.STONE, count))));
+        return box;
+    }
+
+    private boolean needsWork(StoragePolicy storage, List<ItemStack> stacks) {
+        var target = chest(4).withStandingArea(null, storage);
+        var snapshot = CacheSnapshot.from(27, stacks);
+        stock.observe(target, snapshot);
+        var status = CategoryOrganizationCheck.inspect(stock, target);
+        assertEquals(snapshot, stock.lastSlotRead(target).orElseThrow());
+        assertFalse(status == CategoryOrganizationCheck.UNKNOWN);
+        return status == CategoryOrganizationCheck.NEEDS_WORK;
+    }
+
+    @Test void cachedModeUsesExistingBoxAndRefillRules() {
+        var mixed = new StoragePolicy(StorageMode.MIXED, 50, true, null, true);
+        assertTrue(needsWork(mixed, List.of(box(7))));
+        assertFalse(needsWork(StoragePolicy.DEFAULT, List.of(box(7))));
+        assertTrue(needsWork(StoragePolicy.DEFAULT, List.of(box(7), box(5))));
+        assertTrue(needsWork(StoragePolicy.DEFAULT, List.of(box(0))));
+        var full = box(0);
+        full.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(
+                Collections.nCopies(27, new ItemStack(Items.STONE, 64))));
+        assertFalse(needsWork(mixed, List.of(full)));
+        assertTrue(needsWork(new StoragePolicy(StorageMode.MIXED, 50, true, null,
+                true, null, null, true), List.of(full)));
+    }
+
+    @Test void cachedModeUsesQuotaAndDoesNotGuessPositions() {
+        var mixed = new StoragePolicy(StorageMode.MIXED, 50, true, null, false, 1,
+                null, false, "fixed-loose");
+        assertTrue(needsWork(mixed, List.of(new ItemStack(Items.STONE, 64), new ItemStack(Items.DIRT))));
+        assertFalse(needsWork(mixed, List.of(box(2), new ItemStack(Items.DIRT))));
+        var full = box(0);
+        full.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(
+                Collections.nCopies(27, new ItemStack(Items.STONE, 64))));
+        assertTrue(needsWork(mixed, Collections.nCopies(27, full)));
+        assertFalse(needsWork(mixed, Collections.nCopies(26, full)));
     }
 
     @Test void unloadedStorageDoesNotStartOrganization() {

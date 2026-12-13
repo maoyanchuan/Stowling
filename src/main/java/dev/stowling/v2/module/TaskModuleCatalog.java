@@ -283,6 +283,7 @@ public final class TaskModuleCatalog {
             action(dev.stowling.v2.model.TaskDefinition.ORGANIZE_ZONES, "整理分类区",
                     "按分类区已有的储存策略完整整理储存箱。", List.of(
                             booleanParameter("allZones", "全部分类区", false),
+                            booleanParameter("cachedOnly", "仅整理缓存异常箱子", false),
                             text("targetRefs", "分类区和文件夹", false),
                             reference("overflowRef", "溢出区", "resource-reference", false),
                             reference("emptyBoxRef", "空盒仓库", "resource-reference", false))),

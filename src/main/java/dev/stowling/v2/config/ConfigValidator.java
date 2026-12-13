@@ -844,7 +844,9 @@ public final class ConfigValidator {
         }
         switch (step.moduleId()) {
             case TaskDefinition.ORGANIZE_ZONES -> {
-                requireParameters(step, Set.of("allZones", "targetRefs", "overflowRef", "emptyBoxRef"), Set.of());
+                requireParameters(step, Set.of("allZones", "targetRefs", "overflowRef", "emptyBoxRef",
+                        "cachedOnly"), Set.of());
+                requireOptionalBoolean(step, "cachedOnly");
                 requireOptionalBoolean(step, "allZones");
                 boolean all = Boolean.parseBoolean(step.parameters().get("allZones"));
                 var refs = dev.stowling.v2.model.ContainerCacheRefresh.readTargets(step.parameters());

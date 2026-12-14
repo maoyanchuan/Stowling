@@ -75,7 +75,7 @@
             classificationEnabled: kind !== "PICKUP",
             ...(kind !== "COMBINED" ? {kind} : {}),
             ...(kind === "CLASSIFICATION" ? {sourceBoxPreprocessingEnabled: false} : {}),
-            ...(kind === "PICKUP" ? {followUpEnabled: false,
+            ...(kind !== "COMBINED" ? {followUpEnabled: false,
                 followUpTaskRef: "", followUpDelaySeconds: "30"} : {})
         };
     }
@@ -120,8 +120,8 @@
             ...(item?.kind && item.kind !== "COMBINED" ? {kind: item.kind} : {}),
             ...(item?.kind === "CLASSIFICATION" ? {
                 sourceBoxPreprocessingEnabled: item.sourceBoxPreprocessingEnabled === true} : {}),
-            ...(item?.kind === "PICKUP" ? {
-                followUpEnabled: item.followUpEnabled ?? Boolean(item.followUpTaskRef),
+            ...(item?.kind === "PICKUP" || item?.kind === "CLASSIFICATION" ? {
+                followUpEnabled: item.followUpEnabled ?? (item.kind === "PICKUP" && Boolean(item.followUpTaskRef)),
                 followUpTaskRef: item.followUpTaskRef || "",
                 followUpDelaySeconds: String(item.followUpDelaySeconds ?? 30)} : {})
         };
@@ -205,10 +205,11 @@
             }
         }
 
-        if (draft?.kind === "PICKUP" && typeof draft.followUpEnabled !== "boolean") {
+        const supportsFollowUp = draft?.kind === "PICKUP" || draft?.kind === "CLASSIFICATION";
+        if (supportsFollowUp && typeof draft.followUpEnabled !== "boolean") {
             errors.push("任务结束后创建任务开关需为布尔值");
         }
-        if (draft?.kind === "PICKUP" && draft.followUpEnabled
+        if (supportsFollowUp && draft.followUpEnabled
             && !validSeconds(draft?.followUpDelaySeconds ?? 30, 0, 86400)) {
             errors.push("创建任务倒计时需为 0 至 86400 秒");
         }
@@ -297,7 +298,7 @@
             ...(draft.kind === "CLASSIFICATION" ? {
                 sourceBoxPreprocessingEnabled: draft.sourceBoxPreprocessingEnabled === true,
                 packingRecoveryStandBeforePlaceEnabled: false} : {}),
-            ...(draft.kind === "PICKUP" ? {
+            ...(draft.kind === "PICKUP" || draft.kind === "CLASSIFICATION" ? {
                 followUpEnabled: draft.followUpEnabled === true,
                 followUpTaskRef: draft.followUpTaskRef || "",
                 followUpDelaySeconds: validSeconds(draft.followUpDelaySeconds ?? 30, 0, 86400)

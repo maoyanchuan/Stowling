@@ -104,11 +104,13 @@ public final class AutoClassifyTaskFactory {
         if (definition.kind() == Kind.CLASSIFICATION) {
             var zones = new com.google.gson.JsonArray();
             definition.classificationAreas().forEach(area -> zones.add(area.categoryZoneRef()));
+            var parameters = new LinkedHashMap<String, String>();
+            parameters.put(ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef());
+            parameters.put(ContainerCacheRefresh.TARGET_REFS, zones.toString());
+            parameters.put("sourceBoxPreprocessingEnabled", Boolean.toString(definition.sourceBoxPreprocessingEnabled()));
+            addFollowUp(definition, parameters);
             return List.of(TaskStep.action(definition.derivedId("classification-round"),
-                    AutoClassifyDefinition.CLASSIFICATION_MODULE, Map.of(
-                            ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef(),
-                            ContainerCacheRefresh.TARGET_REFS, zones.toString(),
-                            "sourceBoxPreprocessingEnabled", Boolean.toString(definition.sourceBoxPreprocessingEnabled()))));
+                    AutoClassifyDefinition.CLASSIFICATION_MODULE, parameters));
         }
         List<TaskStep> classificationSteps = new ArrayList<>();
         for (AutoClassifyAreaDefinition area : definition.classificationAreas()) {
@@ -151,11 +153,15 @@ public final class AutoClassifyTaskFactory {
         if (definition.pickupRadius() != null) {
             parameters.put(ConfigValidator.PICKUP_RADIUS, definition.pickupRadius().toString());
         }
+        addFollowUp(definition, parameters);
+        return TaskStep.action(id, ConfigValidator.DROPPED_ITEM_PICKUP, parameters);
+    }
+
+    private static void addFollowUp(AutoClassifyDefinition definition, Map<String, String> parameters) {
         if (definition.followUpEnabled() && definition.followUpTaskRef() != null) {
             parameters.put(ConfigValidator.TASK_REF, definition.followUpTaskRef());
             parameters.put(ConfigValidator.CREATE_DELAY_SECONDS, definition.followUpDelaySeconds().toString());
         }
-        return TaskStep.action(id, ConfigValidator.DROPPED_ITEM_PICKUP, parameters);
     }
 
     static List<TaskStep> classificationOverflowSteps(AutoClassifyDefinition definition) {

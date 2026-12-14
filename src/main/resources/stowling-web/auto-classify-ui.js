@@ -91,6 +91,7 @@
         followUpBody: document.querySelector("#auto-follow-up-body"),
         followUpDescription: document.querySelector("#auto-follow-up-description"),
         followUpField: document.querySelector("#auto-follow-up-field"),
+        followUpNote: document.querySelector("#auto-follow-up-note"),
         refresh: document.querySelector("#refresh-move-tasks"),
         remove: document.querySelector("#delete-auto-task"),
         warehouseEnabled: document.querySelector("#robot-warehouse-enabled"),
@@ -335,10 +336,19 @@
         if (elements.warehouseBoxMode) {
             elements.warehouseBoxMode.value = draft.robotWarehouseMixedBoxes ? "mixed" : "pure";
         }
-        const available = [...state.regularTasks, ...state.items]
+        const classification = draft.kind === "CLASSIFICATION";
+        const choices = classification
+            ? state.regularTasks.filter(task => globalThis.StowlingOrganizeZonesModel?.isTask(task))
+            : [...state.regularTasks, ...state.items];
+        const available = choices
             .filter(task => task.id !== draft.id)
             .map(task => ({id: "task:" + task.id, name: task.name}));
-        populateSelect(elements.followUp, available, draft.followUpTaskRef || "", "不创建任务");
+        populateSelect(elements.followUp, available, draft.followUpTaskRef || "",
+            classification ? "请选择整理分类区任务" : "不创建任务");
+        elements.followUpNote.textContent = classification
+            ? (available.length ? "分类成功后开始倒计时，所选整理任务将独立排队运行一次。"
+                : "请先保存一项「整理分类区」任务，再回到这里选择。")
+            : "拾取存入全部完成后开始倒计时，期间可跑其他任务。";
         syncRadiusHint();
         elements.collectEnabled.checked = draft.collectionEnabled;
         elements.classifyEnabled.checked = draft.classificationEnabled;
@@ -386,7 +396,7 @@
                 : elements.classifyEnabled.checked,
             ...(kind === "CLASSIFICATION" ? {
                 sourceBoxPreprocessingEnabled: elements.sourceBoxPreprocessing?.checked === true} : {}),
-            ...(kind === "PICKUP" ? {followUpTaskRef: elements.followUp.value,
+            ...(kind === "PICKUP" || kind === "CLASSIFICATION" ? {followUpTaskRef: elements.followUp.value,
                 followUpEnabled: elements.followUpEnabled.checked,
                 followUpDelaySeconds: elements.followUpDelay.value} : {}),
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
@@ -740,10 +750,11 @@
         elements.draftRun.setAttribute("aria-label", classification ? "运行分类任务" : "开启掉落物拾取");
         elements.combinedPreview.hidden = Boolean(kind);
         elements.cacheLabel.textContent = classification ? "物品来源" : "缓存位置";
-        elements.followUpField.hidden = !pickup;
+        elements.followUpField.hidden = !pickup && !classification;
         elements.followUpDescription.textContent = !elements.followUpEnabled.checked
             ? "不创建任务" : elements.followUp.value
-                ? `任务完成 ${elements.followUpDelay.value} 秒后创建` : "请选择后续任务";
+                ? `任务完成 ${elements.followUpDelay.value} 秒后创建`
+                : classification ? "请选择整理分类区任务" : "请选择后续任务";
         elements.collectHeader.closest(".auto-config-section").hidden = classification;
 
         elements.classifyHeader.closest(".auto-config-section").hidden = pickup;

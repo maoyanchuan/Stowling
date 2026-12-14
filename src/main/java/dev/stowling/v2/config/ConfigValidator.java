@@ -315,6 +315,10 @@ public final class ConfigValidator {
                 if (hidden.contains(target) || !tasks.containsKey(target)) {
                     throw new V2ValidationException("请选择一个已保存的任务作为结束后的任务");
                 }
+                if (definition.kind() == Kind.CLASSIFICATION
+                        && !TaskDefinition.isZoneOrganization(tasks.get(target).steps())) {
+                    throw new V2ValidationException("请选择已保存的整理分类区任务");
+                }
                 if (definition.followUpEnabled()) {
                     requireAcyclicFollowUp(definition.id(), target, tasks);
                 }
@@ -415,7 +419,8 @@ public final class ConfigValidator {
     private static void enqueueCreatedTasks(List<TaskStep> steps,
             java.util.ArrayDeque<UUID> pending) {
         for (TaskStep step : steps) {
-            if (step.kind() == TaskStepKind.CREATE_TASK || DROPPED_ITEM_PICKUP.equals(step.moduleId())
+            if (step.kind() == TaskStepKind.CREATE_TASK || (DROPPED_ITEM_PICKUP.equals(step.moduleId())
+                    || AutoClassifyDefinition.CLASSIFICATION_MODULE.equals(step.moduleId()))
                     && step.parameters().containsKey(TASK_REF)) {
                 pending.add(ResourceReference.parse(step.parameters().get(TASK_REF)).uuid());
             }
@@ -1001,7 +1006,8 @@ public final class ConfigValidator {
             }
             case AutoClassifyDefinition.CLASSIFICATION_MODULE -> {
                 String zones = dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS;
-                requireParameters(step, Set.of(CACHE_LOCATION_REF, zones, "sourceBoxPreprocessingEnabled"),
+                requireParameters(step, Set.of(CACHE_LOCATION_REF, zones, "sourceBoxPreprocessingEnabled",
+                                TASK_REF, CREATE_DELAY_SECONDS),
                         Set.of(CACHE_LOCATION_REF, zones));
                 requireSpatialReference(step.parameters().get(CACHE_LOCATION_REF), coordinates, regions);
                 var refs = dev.stowling.v2.model.ContainerCacheRefresh.readTargets(step.parameters());
@@ -1010,6 +1016,13 @@ public final class ConfigValidator {
                     throw new V2ValidationException("请选择有效的目标分类区");
                 }
                 requireOptionalBoolean(step, "sourceBoxPreprocessingEnabled");
+                requireOptionalInteger(step, CREATE_DELAY_SECONDS, 0, AutoClassifyDefinition.MAX_FOLLOW_UP_DELAY_SECONDS);
+                if (step.parameters().containsKey(TASK_REF)) {
+                    var next = requireReference(step, TASK_REF, ResourceType.TASK);
+                    if (!taskIds.isEmpty() && !taskIds.contains(next.uuid())) {
+                        throw new V2ValidationException("整理任务不存在：" + next);
+                    }
+                }
             }
             case DROPPED_ITEM_PICKUP -> {
                 requireParameters(step, Set.of(AREA_REF, CACHE_LOCATION_REF, PICKUP_RADIUS, TASK_REF,

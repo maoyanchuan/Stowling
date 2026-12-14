@@ -286,7 +286,8 @@ public final class TaskFlowExecutor {
         }
         action = null;
         completeStep(frame);
-        if (ConfigValidator.DROPPED_ITEM_PICKUP.equals(step.moduleId())) {
+        if (ConfigValidator.DROPPED_ITEM_PICKUP.equals(step.moduleId())
+                || frame.isRoot() && AutoClassifyDefinition.isClassificationRound(frame.steps)) {
             String next = step.parameters().get(ConfigValidator.TASK_REF);
             if (allowTaskCreation && next != null) {
                 host.createAfterSuccess(next, null, integerParameter(step, ConfigValidator.CREATE_DELAY_SECONDS, 0));

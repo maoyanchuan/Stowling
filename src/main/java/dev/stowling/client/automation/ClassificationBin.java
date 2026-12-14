@@ -25,11 +25,4 @@ record ClassificationBin(int slots, int occupied, int loose, int otherSlots, int
         return Math.toIntExact(StoragePackingPlanner.looseSpace(policy, slots, limit, loose,
                 otherSlots, occupied, slack));
     }
-
-    int refill(StoragePolicy policy, int limit, ClassificationManifest.Entry box, boolean external) {
-        if (box.contents().size() != 1 || !StoragePackingPlanner.canUnpackBoxForRefill(policy,
-                box.kind() == ClassificationManifest.Kind.FULL_BOX)) return 0;
-        return StoragePackingPlanner.physicalRefillCount(policy, slots, limit, loose, otherSlots,
-                slots - occupied, slack, box.contents().values().iterator().next(), true, external);
-    }
 }

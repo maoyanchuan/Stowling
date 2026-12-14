@@ -1004,8 +1004,24 @@ def test_independent_tasks_use_separate_settings_and_keep_the_selected_follow_up
     assert output["loaded"]["followUpTaskRef"] == "task:chosen"
     assert output["sort"]["kind"] == "CLASSIFICATION"
     assert "detection" not in output["sort"]
-    assert "followUpTaskRef" not in output["sort"]
+    assert output["sort"]["followUpEnabled"] is False
+    assert output["sort"]["followUpTaskRef"] == ""
     assert output["sort"]["classificationAreas"][0]["categoryZoneRef"] == "category-zone:sorting"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_classification_reloads_organization_follow_up(enabled: bool) -> None:
+    result = _run(f"""(() => {{
+        const model = window.StowlingAutoClassifyTaskModel;
+        const draft = {{...model.newDraft("CLASSIFICATION"), cacheLocationRef: "region:source",
+            classificationAreas: [{{categoryZoneId: "zone"}}], followUpEnabled: {json.dumps(enabled)},
+            followUpTaskRef: "task:organize", followUpDelaySeconds: "0"}};
+        return model.draftFromTask(model.payload(draft, {{
+            regions: [{{id: "source"}}], categoryZones: [{{id: "zone"}}]}}));
+    }})()""")
+    assert result["followUpEnabled"] is enabled
+    assert result["followUpTaskRef"] == "task:organize"
+    assert result["followUpDelaySeconds"] == "0"
 
 
 @pytest.mark.parametrize("saved,selected,expected", [

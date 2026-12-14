@@ -514,6 +514,7 @@ def test_pickup_follow_up_submenu_requires_the_switch_and_closes_when_disabled()
         pytest.skip("Node.js is needed to exercise the follow-up submenu")
     script = r"""
 const assert = require("node:assert/strict");
+require(require("node:path").join(require("node:path").dirname(process.argv[1]), "organize-zones-ui.js"));
 
 class Element extends EventTarget {
     children = [];
@@ -572,11 +573,15 @@ const successor = element("#auto-follow-up-task");
 const delay = element("#auto-follow-up-delay");
 body.controls = [successor, delay];
 globalThis.window = {
+    confirm: () => true,
     Stowling: {
         isConnected: () => true,
         onConnected: (callback) => { connect = callback; },
         element: () => new Element(),
-        request: async () => ({revision: "r1", items: []}),
+        request: async () => ({revision: "r1", items: [], tasks: [
+            {id: "organize", steps: [{moduleId: "ORGANIZE_CATEGORY_ZONES"}]},
+            {id: "other", steps: [{moduleId: "MOVE_TO_COORDINATE"}]}
+        ]}),
         handleError: (error) => { throw error; }
     },
     StowlingSettings: {
@@ -585,6 +590,7 @@ globalThis.window = {
     },
     StowlingResourcePicker: {
         load: async () => ({coordinates: [], regions: [], categoryZones: [], catalog: {}}),
+        folderOptions: () => [],
         group: () => {}
     },
     StowlingTaskCleanupSettings: {
@@ -650,6 +656,18 @@ function input(target) {
     assert.equal(delay.value, "45");
     assert.equal(delay.disabled, false);
     assert.equal(scheduled, 4);
+    assert.deepEqual(successor.options.map(o => o.value), ["", "task:organize", "task:other"]);
+    element("#new-classification-task").dispatchEvent(new Event("click"));
+    assert.equal(element("#auto-follow-up-field").hidden, false);
+    assert.equal(enabled.checked, false);
+    assert.deepEqual(successor.options.map(o => o.value), ["", "task:organize"]);
+    enabled.checked = true;
+    input(enabled);
+    header.dispatchEvent(new Event("click"));
+    assert.equal(body.hidden, false);
+    successor.value = "task:organize";
+    input(successor);
+    assert.equal(delay.disabled, false);
 
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """

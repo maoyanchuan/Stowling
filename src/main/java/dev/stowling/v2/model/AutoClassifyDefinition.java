@@ -291,11 +291,14 @@ public record AutoClassifyDefinition(
         if (kind == Kind.PICKUP) {
             classificationAreas = List.of();
             overflowEnabled = false;
+        }
+        if (kind != Kind.COMBINED) {
             if (followUpTaskRef != null && !followUpTaskRef.isBlank()) {
                 followUpTaskRef = requireReference(followUpTaskRef, ResourceType.TASK,
                         "followUpTaskRef");
                 if (ResourceReference.parse(followUpTaskRef).uuid().equals(id)) {
-                    throw new IllegalArgumentException("掉落物拾取结束后不能创建自身");
+                    throw new IllegalArgumentException(kind == Kind.PICKUP
+                            ? "掉落物拾取结束后不能创建自身" : "分类结束后不能创建自身");
                 }
             } else {
                 followUpTaskRef = null;
@@ -304,8 +307,8 @@ public record AutoClassifyDefinition(
             followUpTaskRef = null;
         }
         // Legacy configurations used the task reference itself as the opt-in.
-        followUpEnabled = kind == Kind.PICKUP && (followUpEnabled == null
-                ? followUpTaskRef != null : followUpEnabled);
+        followUpEnabled = kind != Kind.COMBINED && (followUpEnabled == null
+                ? kind == Kind.PICKUP && followUpTaskRef != null : followUpEnabled);
         if (kind == Kind.CLASSIFICATION) {
             remainderPolicy = new ClassificationRemainderPolicy(false, null,
                     remainderPolicy.overflowEnabled(), remainderPolicy.overflowDestinationRef(),

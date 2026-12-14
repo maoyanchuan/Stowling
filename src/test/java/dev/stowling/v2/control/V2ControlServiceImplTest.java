@@ -290,6 +290,43 @@ class V2ControlServiceImplTest {
         assertEquals("[\"" + b + "\",\"" + a + "\"]", areas.resolve(action).parameters().get("targetRefs"));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void classificationPersistsOptionalOrganizationTask(boolean enabled) {
+        var path = directory.resolve("classification-organization.json");
+        var store = new ConfigStore(path);
+        store.loadOrReset();
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var point = createPoint(service, "待分类");
+        var zone = service.createCategoryZone(new CategoryZoneRequest("分类区",
+                List.of(new CategoryBindingRequest(10, 64, 0, 10, 64, 0,
+                        11, 64, 0, 11, 64, 0, "DIRECT_BLOCK_ID", List.of(), List.of()))))
+                .categoryZones().getFirst();
+        var organize = service.createTask(new TaskRequest("整理异常箱", List.of(
+                new TaskStepRequest(null, "ORGANIZE_CATEGORY_ZONES", Map.of("allZones", "true", "cachedOnly", "true")))));
+        String ref = "task:" + organize.taskId();
+        var saved = service.createAutoClassifyTask(new AutoClassifyTaskRequest(
+                "分类", false, null, null, null, "coordinate:" + point.id(),
+                List.of(new AutoClassifyAreaRequest("category-zone:" + zone.id())),
+                TaskPriority.NORMAL, null, null, null, null, Kind.CLASSIFICATION, ref, 17, enabled));
+        var config = new ConfigStore(path).loadOrReset().config();
+        var settings = config.autoClassifyTasks().getFirst();
+        assertEquals(ref, settings.followUpTaskRef());
+        assertEquals(enabled, settings.followUpEnabled());
+        assertEquals(17, settings.followUpDelaySeconds());
+        var steps = config.tasks().stream().filter(task -> task.id().equals(saved.item().id()))
+                .findFirst().orElseThrow().steps();
+        assertEquals(1, steps.size());
+        assertEquals(enabled ? ref : null, steps.getFirst().parameters().get(ConfigValidator.TASK_REF));
+        assertEquals(enabled ? "17" : null, steps.getFirst().parameters().get(ConfigValidator.CREATE_DELAY_SECONDS));
+        var error = assertThrows(V2ValidationException.class, () -> service.createAutoClassifyTask(
+                new AutoClassifyTaskRequest("另一项分类", false, null, null, null, "coordinate:" + point.id(),
+                        List.of(new AutoClassifyAreaRequest("category-zone:" + zone.id())),
+                        TaskPriority.NORMAL, null, null, null, null, Kind.CLASSIFICATION,
+                        "task:" + saved.item().id(), 0, true)));
+        assertTrue(error.getMessage().contains("整理分类区"));
+    }
+
     @Test
     void savesIndependentPickupAndClassificationAndPersistsTheChosenSuccessor() {
         var path = directory.resolve("independent-storage-tasks.json");

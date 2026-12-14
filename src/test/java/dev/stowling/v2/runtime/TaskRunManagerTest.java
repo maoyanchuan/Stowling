@@ -485,6 +485,78 @@ class TaskRunManagerTest {
         assertTrue(finished.message().contains("核对来源箱"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"立即", "延时", "关闭", "取消", "失败", "余货"})
+    void classificationQueuesSavedOrganizationAsSeparateRun(String outcome) {
+        var point = UUID.randomUUID();
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "分类区", List.of(
+                new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(0, 64, 0, 0, 64, 0),
+                        new AreaBounds(1, 64, 0, 1, 64, 0), "DIRECT_BLOCK_ID")));
+        var organize = task("整理异常箱", TaskPriority.NORMAL, false,
+                TaskStep.action(UUID.randomUUID(), TaskDefinition.ORGANIZE_ZONES,
+                        Map.of("allZones", "true", "cachedOnly", "true")));
+        var owner = new AutoClassifyDefinition(UUID.randomUUID(), "分类", false, false, true,
+                null, null, "coordinate:" + point, List.of(new AutoClassifyAreaDefinition("category-zone:" + zone.id())),
+                TaskPriority.NORMAL, false, null, null, null, null, AutoClassifyDefinition.Kind.CLASSIFICATION,
+                "task:" + organize.id(), 1, outcome.equals("延时") ? 4 : 0, !outcome.equals("关闭"));
+        var tasks = new ArrayList<>(AutoClassifyTaskFactory.tasks(owner, List.of()));
+        tasks.add(organize);
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), tasks,
+                List.of(), List.of(zone), List.of(), List.of(), List.of(owner));
+        var nav = new RecordingNavigation();
+        var ports = TaskModuleRuntimeRegistry.unavailablePorts(nav);
+        var accounts = new ArrayList<UUID>();
+        var factories = List.of(AutoClassifyDefinition.CLASSIFICATION_MODULE, TaskDefinition.ORGANIZE_ZONES)
+                .stream().map(id -> (TaskModuleRuntimeFactory) new TaskModuleRuntimeFactory() {
+                    public String moduleId() { return id; }
+                    public TaskModuleExecutor create(TaskStep step, TaskExecutionContext context) {
+                        accounts.add(context.workspace().inventoryAccount().ownerId());
+                        if (id.equals(TaskDefinition.ORGANIZE_ZONES)) {
+                            assertEquals("true", step.parameters().get("cachedOnly"));
+                            assertFalse(context.workspace().hasManagedItems());
+                        }
+                        return new TaskModuleExecutor() {
+                            public TaskModuleResult start() { return TaskModuleResult.running("执行中"); }
+                            public TaskModuleResult tick() {
+                                if (outcome.equals("失败")) return TaskModuleResult.failed("需要核对");
+                                if (outcome.equals("余货")) context.workspace().recordManagedAcquired("minecraft:stone", 1);
+                                return TaskModuleResult.succeeded(id.equals(TaskDefinition.ORGANIZE_ZONES)
+                                        ? "已整理" : "分类结束。已分 64 件");
+                            }
+                            public void cancel() {}
+                        };
+                    }
+                }).toList();
+        var registry = new TaskModuleRuntimeRegistry(nav, ports.droppedItems(), ports.containerRegions(),
+                ports.containerTransfers(), ports.containerWithdrawals(), ports.categoryZones(), factories);
+        var clock = new MutableClock();
+        var runs = new TaskRunManager(nav, registry, WorldObservation::disconnected, clock);
+        runs.refreshTriggers(config);
+        var first = runs.startOnce(tasks.getFirst(), config);
+        runs.tick();
+        if (outcome.equals("取消")) runs.cancelTask(owner.id());
+        runs.tick();
+        if (outcome.equals("延时")) {
+            assertFalse(runs.busy());
+            clock.advance(Duration.ofSeconds(3));
+            runs.tick();
+            assertFalse(runs.runs().stream().anyMatch(r -> r.taskId().equals(organize.id())));
+        }
+        clock.advance(Duration.ofSeconds(1));
+        for (int i = 0; i < 8; i++) runs.tick();
+        var created = runs.runs().stream().filter(r -> r.taskId().equals(organize.id())).toList();
+        boolean expected = outcome.equals("立即") || outcome.equals("延时");
+        assertEquals(expected ? 1 : 0, created.size());
+        if (expected) {
+            assertFalse(first.runId().equals(created.getFirst().runId()));
+            assertEquals(2, accounts.stream().distinct().count());
+            assertEquals(TaskRunState.SUCCEEDED, created.getFirst().state());
+            assertEquals("已整理", created.getFirst().message());
+            assertTrue(runs.runs().stream().anyMatch(r -> r.runId().equals(first.runId())
+                    && r.message().equals("分类结束。已分 64 件")));
+        }
+    }
+
     @Test
     void followUpCountdownStartsAfterSuccessAndDoesNotOccupyTheRobot() {
         UUID point = UUID.randomUUID();

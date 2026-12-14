@@ -279,7 +279,9 @@ public final class TaskModuleCatalog {
                     "盘点待分类区与未锁定背包，识别目标分类区。", List.of(
                             reference(ConfigValidator.CACHE_LOCATION_REF, "待分类区", "resource-reference", true),
                             text(dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS, "分类区列表", true),
-                            refreshSwitch("sourceBoxPreprocessingEnabled", "待分类区整盒预处理", false))),
+                            refreshSwitch("sourceBoxPreprocessingEnabled", "待分类区整盒预处理", false),
+                            reference(ConfigValidator.TASK_REF, "后续整理任务", "task-reference", false),
+                            integer(ConfigValidator.CREATE_DELAY_SECONDS, "整理任务延时（秒）", false, 0, 86400, null))),
             action(dev.stowling.v2.model.TaskDefinition.ORGANIZE_ZONES, "整理分类区",
                     "按分类区已有的储存策略完整整理储存箱。", List.of(
                             booleanParameter("allZones", "全部分类区", false),

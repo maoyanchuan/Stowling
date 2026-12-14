@@ -99,7 +99,8 @@ assert.deepEqual(parsedArea.boxStages, [9, 18, 27]);
 const staged = {...parsedArea, staged: true, boxStages: [1, 3, 9, 27]};
 assert.equal(model.parameters(staged).boxStages, "[1,3,9,27]");
 assert.deepEqual(model.settings(model.parameters(staged)), staged);
-assert.match(model.summarizeSections(staged).limits, /散货 → 1 → 3 → 9 → 27 盒/);
+assert.match(model.summarizeSections(staged).limits, /不足 27 组优先 → 1 → 3 → 9 → 27 盒/);
+assert.match(model.summarizeSections(staged).limits, /每种每批上限 3 盒/);
 for (const boxStages of [[], [0], [2, 1], [3, 3], [1.1], [2147483648]]) {
     assert.throws(() => model.parameters({...staged, boxStages}), /阶段盒数/);
     assert.equal(model.invalidSection({...staged, boxStages}), "limits");
@@ -461,7 +462,7 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     element("add-craft-restock-stage").emit("click");
     assert.deepEqual(stages.children.map(row => row.children[1].value), ["3","18","27","28"]);
     stages.children[1].children[3].emit("click");
-    assert.match(element("craft-restock-limits-description").textContent, /散货 → 3 → 27 → 28 盒/);
+    assert.match(element("craft-restock-limits-description").textContent, /不足 27 组优先 → 3 → 27 → 28 盒/);
 
     // 缺少来源时不能保存。选择指定箱子后才继续检查工作区。
     const targetOption = element("craft-restock-targets").options.find((o) => o.value === "category-zone:z1");

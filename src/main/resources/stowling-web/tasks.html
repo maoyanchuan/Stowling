@@ -400,19 +400,19 @@
                                                     <label class="move-field" for="craft-restock-strategy">
                                                         <span class="settings-copy">
                                                             <span>补货策略</span>
-                                                            <span class="settings-description">共用原料时，分阶段补货能让各类物品先有散货可拿。</span>
+                                                            <span class="settings-description">分阶段补货优先照顾库存不足 27 组的物品。</span>
                                                         </span>
                                                         <select id="craft-restock-strategy">
                                                             <option value="ORDERED" data-description="按配置顺序逐个补满">按顺序补满</option>
-                                                            <option value="STAGED" data-description="先补各类散货，再逐阶段增加盒装库存">阶段性补货</option>
+                                                            <option value="STAGED" data-description="先补不足 27 组的物品，再逐阶段增加盒装库存">阶段性补货</option>
                                                         </select>
                                                     </label>
                                                     <div id="craft-restock-stages" class="craft-restock-sources-block" hidden>
                                                         <div class="craft-restock-sources-head">
                                                             <span class="settings-copy">
-                                                                <span>第 1 阶段 · 补满散货</span>
+                                                                <span>第 1 阶段 · 库存不足 27 组</span>
                                                                 <span class="settings-description">
-                                                                    散货按分类区设置补满。后续填累计盒数，已有 7 盒，目标 9 盒就只补 2 盒。
+                                                                    散货和盒内物品合计不足 27 组时优先补一批。后续按累计盒数补，已有 7 盒，目标 9 盒就只补 2 盒。
                                                                 </span>
                                                             </span>
                                                             <button id="add-craft-restock-stage" class="ghost compact" type="button">＋ 添加阶段</button>
@@ -421,9 +421,9 @@
                                                     </div>
                                                     <label class="move-field" for="craft-restock-max-boxes">
                                                         <span class="settings-copy">
-                                                            <span>每轮补货上限（盒）</span>
+                                                            <span id="craft-restock-limit-label">每轮补货上限（盒）</span>
                                                             <span class="settings-description">
-                                                                按实际交付成品数量折算。
+                                                                按顺序补满时共用额度。阶段性补货时，每种物品单独计算，连续补货会轮流补下一批。
                                                             </span>
                                                         </span>
                                                         <input id="craft-restock-max-boxes" type="number"

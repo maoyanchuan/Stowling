@@ -409,8 +409,9 @@
         const overflowRef = String(draft?.overflowRef || "").trim();
         const limitsParts = [
             draft?.staged ? (validStages(draft.boxStages)
-                ? "散货 → " + draft.boxStages.join(" → ") + " 盒" : "请检查阶段盒数") : "",
-            `${draft?.continuous ? "连续补货 · 每轮" : ""}${maxText}`,
+                ? "不足 27 组优先 → " + draft.boxStages.join(" → ") + " 盒" : "请检查阶段盒数") : "",
+            draft?.staged ? `${draft.continuous ? "连续补货 · " : ""}每种每批${maxText}`
+                : `${draft?.continuous ? "连续补货 · 每轮" : ""}${maxText}`,
             emptyRef ? `空盒：${nameOf(emptyRef)}` : "",
             overflowRef ? `溢出：${nameOf(overflowRef)}` : ""
         ].filter(Boolean);
@@ -974,6 +975,7 @@
 
         const isArea = workModeSelect.value !== "STATIONS";
         const staged = strategy.value === "STAGED";
+        id("craft-restock-limit-label").textContent = staged ? "每种每批上限（盒）" : "每轮补货上限（盒）";
         void Settings.reveal(id("craft-restock-stages"), staged);
         for (const input of stageInputs) input.disabled = !staged;
         void Settings.reveal(workAreaField, isArea);

@@ -141,7 +141,19 @@ final class MinecraftRestockWork implements RestockWork {
 
     public TaskModuleExecutor inspect(List<ContainerTarget> targets, Consumer<Map<BlockPosition,RestockStock>> done) {
         var read = warehouse.stocktakeBestEffort(targets);
-        return settled(read, result -> {
+        var counted = new TaskModuleExecutor() {
+            public TaskModuleResult start() { return progress(read.start()); }
+            public TaskModuleResult tick() { return progress(read.tick()); }
+            public void requestStop() { read.requestStop(); }
+            public void cancel() { read.cancel(); }
+            private TaskModuleResult progress(TaskModuleResult r) {
+                if (!ClassificationTransfers.pending(r)) return r;
+                int processed = read.successfulCount() + read.failures().size();
+                return new TaskModuleResult(r.state(), processed + "/" + targets.size() + " 箱 · " + r.message(),
+                        r.unconfirmed(), r.unreachableTarget(), r.containerReceipt());
+            }
+        };
+        return settled(counted, result -> {
             if (!result.unconfirmed().isEmpty()) return result;
             if (read.cancelled()) return TaskModuleResult.succeeded("已停止盘点");
             if (result.state() != TaskModuleState.SUCCEEDED
@@ -163,6 +175,10 @@ final class MinecraftRestockWork implements RestockWork {
         context.inventory().observe();
         var pack = context.inventory().backpackContents().orElseThrow(() -> new IllegalStateException("无法读取背包"));
         int workspace = pack.cargoFreeSlots() - (pack.hotbarFreeSlots() == 0 ? 1 : 0);
+        if (!config.boxStages().isEmpty() && gap.rooms().getFirst().unpackedSpace() == 0) {
+            int boxes = Math.ceilDiv(gap.wantedItems(), 27 * gap.stackLimit());
+            if (boxes > 1) workspace = Math.min(workspace, pack.freeSlots() - boxes - 1);
+        }
         if (workspace < 1) throw new IllegalStateException("主背包没有足够的制作和周转空间");
         return RestockPacking.plan(context.crafting(), book, stations.keySet(), gap, stock,
                 RestockPacking.Space.from(pack, workspace), this::stackLimit);
@@ -213,6 +229,17 @@ final class MinecraftRestockWork implements RestockWork {
         var allowed = area(config.boxPlacementArea() != null ? config.boxPlacementArea() : config.workArea());
         if (allowed == null) allowed = PackingStandSearch.bounds(stand, 4, 2);
         return place(key, anchor, allowed, done, null);
+    }
+
+    public TaskModuleExecutor unpackNear(String key, ContainerTarget chest, Consumer<PlacedBox> done, Runnable noSite) {
+        // Unconfigured sites are searched around the player's feet. Arrive on the correct floor first.
+        return new WarehouseVisit(context.navigation(), chest, () -> placeForMerge(key, chest, done, noSite));
+    }
+
+    public RestockPacking.Space haulSpace() {
+        context.inventory().observe();
+        var pack = context.inventory().backpackContents().orElseThrow(() -> new IllegalStateException("无法读取背包"));
+        return pack.cargoFreeSlots() == 0 ? null : RestockPacking.Space.from(pack, 1);
     }
 
     public int freeBoxSlots() {

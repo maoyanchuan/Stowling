@@ -5,69 +5,168 @@ import dev.stowling.client.automation.RestockWork.Target;
 import dev.stowling.domain.BlockPosition;
 import java.util.*;
 
-/** One cumulative box goal per item and zone. Loose stock never counts towards a box goal. */
+/** One batch per item and zone. Keep the batch together across individual box receipts. */
 final class RestockStages {
     private final List<Integer> thresholds;
-    private final Map<Target, Integer> position = new HashMap<>();
-    private final Map<Target, Long> priority = new HashMap<>();
-    private final Comparator<Target> byStage = Comparator.<Target>comparingLong(priority::get)
-            .thenComparingInt(position::get);
+    private final int boxes;
+    private final boolean continuous;
+    private record Batch(int stage, int left) {}
+    private record Rank(int stage, int turn, int position, Target target) {}
+    private final Map<Target, Batch> active = new IdentityHashMap<>();
+    private final Set<Target> finished = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<Target, Integer> position = new IdentityHashMap<>();
+    private final Map<Target, Integer> turns = new IdentityHashMap<>();
+    private final Comparator<Rank> order = Comparator.comparingInt(Rank::stage)
+            .thenComparingInt(Rank::turn).thenComparingInt(Rank::position);
+    private final PriorityQueue<Rank> later = new PriorityQueue<>(order);
+    private boolean reachedLimit;
 
-    RestockStages(List<Integer> thresholds) {
+    RestockStages(List<Integer> thresholds, int boxes, boolean continuous) {
         this.thresholds = thresholds;
+        this.boxes = boxes;
+        this.continuous = continuous;
     }
 
-    // Unchecked targets may need loose items. Determine their stage lazily in this pass.
     void begin(Deque<Target> pending) {
         position.clear();
-        priority.clear();
-        for (var target : pending) {
-            position.put(target, position.size());
-            priority.put(target, 0L);
+        turns.clear();
+        later.clear();
+        pending.removeIf(finished::contains);
+        for (var t : pending) position.put(t, position.size());
+    }
+
+    void resume() {
+        // A new stocktake after yielding may reveal a more urgent item.
+        active.replaceAll((t, b) -> new Batch(-1, b.left()));
+    }
+    int deferred() { return later.size(); }
+    int total() { return position.size(); }
+    boolean reachedLimit() { return reachedLimit; }
+    void release(Deque<Target> pending) {
+        if (pending.isEmpty() && !later.isEmpty()) pending.add(later.remove().target());
+    }
+    void drain(Deque<Target> pending) {
+        while (!later.isEmpty()) pending.add(later.remove().target());
+    }
+
+    private int allowance(Target t) {
+        return (int)Math.min(Integer.MAX_VALUE, (long)boxes * 27 * t.limit());
+    }
+
+    String progress(Target t, int planned) {
+        var batch = active.get(t);
+        if (batch == null) return "核对交付";
+        return (batch.stage() == 0 ? "优先补不足 27 组" : "补至 " + batch.stage() + " 盒")
+                + " · 本次计划 " + (planned % (27 * t.limit()) == 0
+                        ? planned / (27 * t.limit()) + " 盒" : planned + " 件");
+    }
+
+    List<Target> companions(Target t) {
+        var candidates = new PriorityQueue<>(later);
+        var result = new ArrayList<Target>();
+        while (!candidates.isEmpty() && result.size() < 36) {
+            var next = candidates.remove();
+            if (next.stage() != stage(t) || next.turn() != turns.getOrDefault(t, 0)) break;
+            result.add(next.target());
+        }
+        return result;
+    }
+
+    int stage(Target t) { return active.get(t).stage(); }
+    void include(Target t, int stage) {
+        active.compute(t, (key, batch) -> new Batch(stage, batch == null ? allowance(t) : batch.left()));
+    }
+
+    void delivered(Target t, int count) {
+        if (count <= 0) return;
+        var batch = active.get(t);
+        int left = batch.left() - count;
+        if (left > 0) active.put(t, new Batch(batch.stage(), left));
+        else {
+            reachedLimit = true;
+            endBatch(t);
         }
     }
 
-    private void sort(Deque<Target> pending) {
-        var ordered = pending.stream().sorted(byStage).toList();
-        pending.clear();
-        pending.addAll(ordered);
+    private void endBatch(Target t) {
+        active.remove(t);
+        if (!continuous) finished.add(t);
+        turns.merge(t, 1, Integer::sum);
     }
 
-    boolean ready(Target target, Choice choice, Deque<Target> pending) {
-        priority.put(target, choice.stage());
-        if (choice.gap() == null) return false;
-        if (pending.isEmpty() || byStage.compare(target, pending.getFirst()) <= 0) return true;
-        pending.addLast(target);
-        sort(pending);
-        return false;
+    // Unchecked targets can still be below 27 stacks. Defer later stages without
+    // sorting the whole queue. Re-read the chosen target when its turn arrives.
+    boolean ready(Target t, Choice choice, Deque<Target> pending) {
+        if (choice.gap() == null || finished.contains(t)) return false;
+        var batch = active.get(t);
+        if (batch != null && batch.stage() < 0) {
+            batch = new Batch(choice.stage(), batch.left());
+            active.put(t, batch);
+        }
+        if (batch != null && batch.stage() != choice.stage()) {
+            endBatch(t);
+            if (finished.contains(t)) return false;
+        }
+        var rank = new Rank(choice.stage(), turns.getOrDefault(t, 0), position.get(t), t);
+        if ((!pending.isEmpty() && (rank.stage() > 0 || rank.turn() > 0))
+                || (!later.isEmpty() && order.compare(rank, later.peek()) > 0)) {
+            later.add(rank);
+            // If this was a recheck of the front item, process the best queued item next.
+            release(pending);
+            return false;
+        }
+        active.putIfAbsent(t, new Batch(choice.stage(), allowance(t)));
+        return true;
     }
 
-    record Choice(long stage, RestockTargets.Gap gap, String reason) {}
+    record Choice(int stage, RestockTargets.Gap gap, String reason) {}
 
-    Choice choose(Target target, Map<BlockPosition, RestockStock> reads, int allowance) {
-        var all = RestockTargets.assess(target.item(), target.limit(), target.candidates(), allowance, reads);
-        long boxed = 0;
-        RestockTargets.Room preferred = null;
+    Choice choose(Target t, Map<BlockPosition, RestockStock> reads) {
+        if (finished.contains(t)) return new Choice(0, null, "");
+        var batch = active.get(t);
+        int allowance = batch == null ? allowance(t) : batch.left();
+        int size = 27 * t.limit();
+        var all = RestockTargets.assess(t.item(), t.limit(), t.candidates(), allowance, reads);
+        long boxed = 0, loose = 0;
+        RestockTargets.Room preferred = null, shelf = null;
         for (var room : all.rooms()) {
-            if (room.loose() > 0) return select(all, room, 0, room.loose());
+            if (room.loose() > 0 && shelf == null) shelf = room;
             var read = reads.get(room.target().physicalPosition());
             for (var stack : read.stacks()) {
+                if (stack.key().equals(t.item())) loose += stack.count();
                 if (ItemIdentity.isBox(stack.key()) && stack.inside().size() == 1)
-                    boxed += (long) stack.count() * stack.inside().getOrDefault(target.item(), 0);
+                    boxed += (long) stack.count() * stack.inside().getOrDefault(t.item(), 0);
             }
             if (!room.topUps().isEmpty()) {
                 if (preferred == null || preferred.topUps().isEmpty()) preferred = room;
             } else if (preferred == null && room.fullBoxes() > 0) preferred = room;
         }
-        // An unreadable second chest could already hold the entire quota.
-        if (!all.unknown().isEmpty()) return new Choice(0, null, "部分目标箱库存未知，无法确认累计盒数");
-        if (preferred != null) {
-            for (int stage : thresholds) {
-                long missing = (long) stage * 27 * target.limit() - boxed;
-                if (missing > 0) return select(all, preferred, stage, missing);
+        boolean low = loose + boxed < size || batch != null && batch.stage() == 0;
+        int stage = 0;
+        long missing = 0;
+        for (int goal : thresholds) {
+            missing = (long) goal * size - boxed;
+            if (missing > 0) {
+                stage = low && goal == thresholds.getFirst() ? 0 : goal;
+                break;
             }
         }
-        return new Choice(Long.MAX_VALUE, null, "");
+        if (batch != null && batch.stage() >= 0 && batch.stage() != stage) {
+            if (!continuous) return new Choice(0, null, "");
+            allowance = allowance(t);
+            all = RestockTargets.assess(t.item(), t.limit(), t.candidates(), allowance, reads);
+        }
+        if (shelf != null) return select(all, shelf, stage, shelf.loose());
+        if (!all.unknown().isEmpty()) return new Choice(0, null, "部分目标箱库存未知，无法确认累计盒数");
+        if (preferred == null || missing <= 0) return new Choice(0, null, "");
+        // A mixed shelf can need just a few loose stacks. Send the remaining
+        // whole boxes together, without exceeding the current cumulative goal.
+        if (preferred.unpackedSpace() == 0 && preferred.partialDestination() == null
+                && allowance % size != 0 && missing >= size) {
+            int rounded = (int)Math.min(Integer.MAX_VALUE, Math.ceilDiv((long)allowance, size) * size);
+            all = RestockTargets.assess(t.item(), t.limit(), t.candidates(), rounded, reads);
+        }
+        return select(all, preferred, stage, missing);
     }
 
     private static Choice select(RestockTargets.Gap all, RestockTargets.Room room, int stage, long missing) {

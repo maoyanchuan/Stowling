@@ -97,19 +97,29 @@ class MinecraftShulkerSiteRecoveryTest {
     }
 
     @Test
-    void ordinarySitesRequirePlacementReachAndNeverRequestRecoveryStands() {
+    void defaultTasksRequireAnAdjacentStandEvenWhenPlacementIsInReach() {
         var c = MinecraftStorageAutomation.constraints(new dev.stowling.v2.runtime.modules.TaskRunWorkspace().shulkerPolicy(),
                 "world", new dev.stowling.automation.ContainerTarget(DISTANT, "chest"), null, DIAGONAL, Set.of(), Set.of());
         assertEquals(List.of(DIAGONAL), c.fallbackPolicy().positions());
-        for (boolean reachable : List.of(true, false)) {
-            var pairs = MinecraftShulkerSites.candidates(DISTANT, c, () -> reachable,
-                    stand -> { throw new AssertionError("unexpected recovery stand"); });
-            assertEquals(reachable ? List.of(new MinecraftShulkerSites.Candidate(DISTANT, null)) : List.of(), pairs);
-        }
+        assertTrue(c.standBeforePlace());
+        assertTrue(c.requireSameLevelRecoveryStand());
+        assertTrue(c.reselectOnPreClickInvalid());
+        assertTrue(MinecraftShulkerSites.candidates(DISTANT, c, () -> true, stand -> false).isEmpty());
+        var pairs = MinecraftShulkerSites.candidates(DISTANT, c, () -> true, stand -> true);
+        assertEquals(Set.of(DISTANT.offset(1, 0, 0), DISTANT.offset(-1, 0, 0),
+                        DISTANT.offset(0, 0, 1), DISTANT.offset(0, 0, -1)),
+                Set.copyOf(pairs.stream().map(MinecraftShulkerSites.Candidate::stand).toList()));
+        var region = List.of(new BlockPos(DISTANT.x(), DISTANT.y(), DISTANT.z()));
+        var next = MinecraftShulkerSites.selectRange(region, site -> true, site -> pairs,
+                Set.of(pairs.getFirst()), java.util.Comparator.comparingInt(pair -> pair.site().x()));
+        assertEquals(pairs.get(1), next.candidate());
+        var exhausted = MinecraftShulkerSites.selectRange(region, site -> true, site -> pairs,
+                Set.copyOf(pairs), java.util.Comparator.comparingInt(pair -> pair.site().x()));
+        assertEquals(PlacementFailure.NO_REACHABLE_STAND, exhausted.failure());
     }
 
     @Test
-    void independentClassificationRequiresACardinalStandAndLimitsExperimentalFallback() {
+    void classificationAlwaysApproachesRegardlessOfLegacySetting() {
         var workspace = new dev.stowling.v2.runtime.modules.TaskRunWorkspace();
         var target = new dev.stowling.automation.ContainerTarget(DISTANT, "chest");
         var area = PackingStandSearch.bounds(DISTANT, 1, 0);
@@ -121,8 +131,8 @@ class MinecraftShulkerSiteRecoveryTest {
             assertTrue(c.requireSameLevelRecoveryStand());
             assertTrue(c.avoidEntities());
             assertTrue(c.avoidDroppedItems());
-            assertEquals(approach, c.standBeforePlace());
-            assertEquals(approach, c.reselectOnPreClickInvalid());
+            assertTrue(c.standBeforePlace());
+            assertTrue(c.reselectOnPreClickInvalid());
             assertTrue(MinecraftShulkerSites.candidates(DISTANT, c, () -> true, DISTANT.offset(1, 0, 1)::equals).isEmpty());
             var stand = DISTANT.offset(1, 0, 0);
             assertEquals(List.of(new MinecraftShulkerSites.Candidate(DISTANT, stand)),

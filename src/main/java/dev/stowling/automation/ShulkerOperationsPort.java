@@ -33,6 +33,10 @@ public interface ShulkerOperationsPort {
             if (siteSearchScope == SiteSearchScope.SPECIFIED_AREA) Objects.requireNonNull(area);
             Objects.requireNonNull(fallbackPolicy);
             Objects.requireNonNull(siteScoreOrder);
+            // Keep legacy callers compatible, but enforce one rule for site checks and placement.
+            standBeforePlace = true;
+            requireSameLevelRecoveryStand = true;
+            reselectOnPreClickInvalid = true;
             reservedStandPositions = Set.copyOf(reservedStandPositions);
             forbiddenPositions = Set.copyOf(forbiddenPositions);
         }

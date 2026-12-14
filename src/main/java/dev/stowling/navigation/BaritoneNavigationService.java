@@ -3,6 +3,8 @@ package dev.stowling.navigation;
 import baritone.api.IBaritone;
 import baritone.api.IBaritoneProvider;
 import baritone.api.behavior.IPathingBehavior;
+import baritone.api.event.events.TickEvent;
+import baritone.api.event.listener.AbstractGameEventListener;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalNear;
@@ -33,6 +35,17 @@ public final class BaritoneNavigationService implements NavigationService {
 
     public BaritoneNavigationService(IBaritoneProvider provider) {
         this.provider = Objects.requireNonNull(provider, "provider");
+        var baritone = primaryBaritone();
+        // Baritone has set this tick's movement keys, but the player hasn't consumed them yet.
+        baritone.getGameEventHandler().registerEventListener(new AbstractGameEventListener() {
+            @Override
+            public void onTick(TickEvent event) {
+                if (activeGoal != null && event.getType() == TickEvent.Type.IN
+                        && baritone.getPathingBehavior().getGoal() == activeGoal) {
+                    StairWalk.suppressJump(baritone);
+                }
+            }
+        });
     }
 
     @Override

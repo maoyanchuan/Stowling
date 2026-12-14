@@ -151,7 +151,7 @@
         try {
             const [tasks, coordinates] = await Promise.all([
                 Stowling.request("/v1/tasks"),
-                Stowling.request("/v1/coordinates")
+                window.StowlingResourcePicker?.load() ?? Stowling.request("/v1/coordinates")
             ]);
             state.moveRevision = String(tasks?.revision || "");
             const definitions = Array.isArray(tasks?.tasks)
@@ -1620,38 +1620,38 @@
         state.autoDraftActive = event.detail?.draftActive === true;
         syncMoveDisclosure();
         syncTaskSelectionPanelVisibility();
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:auto-eat-task-count", (event) => {
         state.autoEatTaskCount = Number(event.detail?.count || 0);
         state.autoEatDraftActive = event.detail?.draftActive === true;
         syncMoveDisclosure();
         syncTaskSelectionPanelVisibility();
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:material-task-count", (event) => {
         state.materialTaskCount = event.detail.count;
         state.materialDraftActive = event.detail.draftActive;
         syncMoveDisclosure();
         syncTaskSelectionPanelVisibility();
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:organize-task-count", ({detail}) => {
         state.organizeCount = detail.count;
         state.organizeDraft = detail.draftActive;
         syncMoveDisclosure();
         syncTaskSelectionPanelVisibility();
-    });
-    document.addEventListener("stowling:organize-tasks-changed", handleRelatedTasksChanged);
+    }, window.Stowling?.pageEvents);
+    document.addEventListener("stowling:organize-tasks-changed", handleRelatedTasksChanged, window.Stowling?.pageEvents);
     document.addEventListener("stowling:refresh-task-count", (event) => {
         state.refreshTaskCount = event.detail.count;
         state.refreshDraftActive = event.detail.draftActive;
         syncMoveDisclosure();
         syncTaskSelectionPanelVisibility();
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:craft-restock-task-count", (event) => {
         state.craftRestockTaskCount = event.detail.count;
         state.craftRestockDraftActive = event.detail.draftActive;
         syncMoveDisclosure();
         syncTaskSelectionPanelVisibility();
-    });
+    }, window.Stowling?.pageEvents);
     /** @param {Event} event @returns {void} */
     function handleRelatedTasksChanged(event) {
         const detail = event?.detail;
@@ -1668,19 +1668,19 @@
         void loadRuns();
     }
 
-    document.addEventListener("stowling:refresh-tasks-changed", handleRelatedTasksChanged);
-    document.addEventListener("stowling:craft-restock-tasks-changed", handleRelatedTasksChanged);
-    document.addEventListener("stowling:material-tasks-changed", handleRelatedTasksChanged);
-    document.addEventListener("stowling:auto-eat-tasks-changed", handleRelatedTasksChanged);
-    document.addEventListener("stowling:auto-tasks-changed", handleRelatedTasksChanged);
+    document.addEventListener("stowling:refresh-tasks-changed", handleRelatedTasksChanged, window.Stowling?.pageEvents);
+    document.addEventListener("stowling:craft-restock-tasks-changed", handleRelatedTasksChanged, window.Stowling?.pageEvents);
+    document.addEventListener("stowling:material-tasks-changed", handleRelatedTasksChanged, window.Stowling?.pageEvents);
+    document.addEventListener("stowling:auto-eat-tasks-changed", handleRelatedTasksChanged, window.Stowling?.pageEvents);
+    document.addEventListener("stowling:auto-tasks-changed", handleRelatedTasksChanged, window.Stowling?.pageEvents);
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
         if (state.moveRevision === detail.previousRevision) state.moveRevision = detail.revision;
         if (state.moveDraftRevision === detail.previousRevision) {
             state.moveDraftRevision = detail.revision;
         }
         void loadRuns();
-    });
-    document.addEventListener("stowling:monitor-refresh", () => void loadRuns());
+    }, window.Stowling?.pageEvents);
+    document.addEventListener("stowling:monitor-refresh", () => void loadRuns(), window.Stowling?.pageEvents);
     page.bindEntry(elements.newMove, () => state.moveDraftActive, () => selectMoveTask());
     elements.moveDraftToggle.addEventListener("click", toggleMoveDraft);
     elements.refreshMove.addEventListener("click", () => void loadMoveResources());
@@ -1724,7 +1724,7 @@
                 window.clearTimeout(state.monitorTimer);
                 state.monitorTimer = 0;
             }
-        });
+        }, window.Stowling?.pageEvents);
     }
     elements.showRunDetails.addEventListener("click", () => {
         renderRuntime();
@@ -1750,5 +1750,10 @@
     });
     scheduleMonitorPoll();
     // 等后续任务脚本都注册好加载回调，避免连接过快时漏掉任务入口。
-    document.addEventListener("DOMContentLoaded", () => Stowling.mountPage("tasks"), {once: true});
+    if (document.readyState !== "complete") {
+        document.addEventListener("DOMContentLoaded", () => Stowling.mountPage("tasks"), {...window.Stowling?.pageEvents, once: true});
+    } else {
+        // During an in-place switch the shell calls mountPage after all task scripts have run.
+        Stowling.onLeave?.(() => window.clearTimeout(state.monitorTimer));
+    }
 })();

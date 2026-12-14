@@ -194,6 +194,10 @@
             });
             select.addEventListener("change", () => sync(view));
             view.observer = new MutationObserver(() => sync(view));
+            S.onLeave?.(() => {
+                view.observer.disconnect();
+                menu.remove();
+            });
             view.observer.observe(select, {
                 childList: true, subtree: true, attributes: true,
                 attributeFilter: ["disabled", "label", "selected", "data-selection-order"]
@@ -204,20 +208,20 @@
         document.addEventListener("pointerdown", event => {
             if (opened && !opened.menu.contains(event.target)
                 && !opened.trigger.contains(event.target)) close();
-        });
+        }, window.Stowling?.pageEvents);
         document.addEventListener("keydown", event => {
             if (opened && event.key === "Escape") {
                 event.preventDefault();
                 close(true);
             }
-        });
+        }, window.Stowling?.pageEvents);
         document.addEventListener("scroll", event => {
             if (!opened || opened.menu.contains(event.target)) return;
             if (event.target instanceof Element
                 && window.getComputedStyle(event.target).overflowY === "hidden") return;
             close(true);
-        }, true);
-        window.addEventListener("resize", () => close(true));
+        }, {...window.Stowling?.pageEvents, capture: true});
+        window.addEventListener("resize", () => close(true), window.Stowling?.pageEvents);
 
         /** @param {boolean} enabled @returns {void} */
         function refresh(enabled) {

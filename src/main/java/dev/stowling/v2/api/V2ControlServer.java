@@ -94,6 +94,7 @@ public final class V2ControlServer implements AutoCloseable {
             "/auth.css", "text/css; charset=utf-8");
     private final List<Issue> configurationIssues;
     private final UUID staticResourceSession = UUID.randomUUID();
+    private static final String VIEW = "X-Stowling-View";
     private final Map<String, StaticContent> staticContent;
     private HttpServer server;
     private ExecutorService executor;
@@ -135,7 +136,14 @@ public final class V2ControlServer implements AutoCloseable {
         }
         if (auth.enabled) sync.changed(SyncVersionTracker.Domain.AUTH);
         auth.onChange(() -> sync.changed(SyncVersionTracker.Domain.AUTH));
-        this.staticContent = loadStaticContent();
+        var files = new LinkedHashMap<>(loadStaticContent());
+        AUTH_FILES.forEach((path, type) -> {
+            var file = read("stowling-web" + path, type, false);
+            if (file != null) files.put(path, file);
+        });
+        files.replaceAll((path, file) -> file.contentType().startsWith("text/html")
+                ? versionedPage(file, files) : file);
+        this.staticContent = Map.copyOf(files);
     }
 
     public static V2ControlServer loopback(V2ControlService service, int port) {
@@ -222,10 +230,6 @@ public final class V2ControlServer implements AutoCloseable {
             WebAccess access = accessFor(user);
             if (access != null && !access.pageAllowed(path)) throw WebAccess.forbidden();
             StaticContent content = staticContent.get(path);
-            if (AUTH_FILES.containsKey(path)) {
-                content = read("stowling-web" + path, AUTH_FILES.get(path), false);
-                if (content == null) throw new RequestFailure(404, "not_found", "Static resource not installed");
-            }
             if (content != null) {
                 serveStatic(exchange, content);
                 return;
@@ -233,7 +237,9 @@ public final class V2ControlServer implements AutoCloseable {
             String query = exchange.getRequestURI().getRawQuery();
             boolean warehouseQuery = path.equals("/v1/warehouse-inventory") && method.equals("GET")
                     && ("force=true".equals(query) || "force=false".equals(query));
-            if (query != null && !warehouseQuery
+            boolean scopedSync = "/v1/sync-events".equals(path) && "GET".equals(method)
+                    && query != null && !WebViews.domains(query).isEmpty();
+            if (query != null && !warehouseQuery && !scopedSync
                     || path.contains("%")
                     || path.contains("\\")) {
                 throw new RequestFailure(400, "invalid_request", "Invalid request target");
@@ -262,13 +268,15 @@ public final class V2ControlServer implements AutoCloseable {
             if ("/v1/sync-events".equals(path)) {
                 requireMethod(method, "GET");
                 requireEmpty(body);
-                hub.open(exchange, () -> sessionSnapshot(token));
+                var domains = scopedSync ? WebViews.domains(query) : Set.<String>of();
+                hub.open(exchange, () -> scopedSnapshot(sessionSnapshot(token), domains));
                 handOff = true;
             } else if ("/v1/sync-versions".equals(path)) {
                 requireMethod(method, "GET");
                 requireEmpty(body);
                 checkConfig.run();
-                sendJson(exchange, 200, visibleSnapshot(access));
+                String view = exchange.getRequestHeaders().getFirst(VIEW);
+                sendJson(exchange, 200, scopedSnapshot(visibleSnapshot(access), WebViews.domains("page=" + view)));
             } else if ("/v1/status".equals(path)) {
                 requireMethod(method, "GET");
                 requireEmpty(body);
@@ -281,6 +289,7 @@ public final class V2ControlServer implements AutoCloseable {
                     if (access != null) status.addProperty("configurationNotice", "配置需要管理员修复，请联系管理员");
                 }
                 if (auth.enabled) status.add("auth", V2Json.gson().toJsonTree(Map.of("enabled", true, "user", user)));
+                exchange.getResponseHeaders().set("X-Stowling-Web", staticResourceSession.toString());
                 sendJson(exchange, 200, status);
             } else if (configurationIssues.isEmpty()) {
                 dispatch(exchange, path, method, body, access);
@@ -335,6 +344,13 @@ public final class V2ControlServer implements AutoCloseable {
         } finally {
             if (!handOff) exchange.close();
         }
+    }
+
+    private static SyncVersionTracker.Snapshot scopedSnapshot(SyncVersionTracker.Snapshot snapshot, Set<String> domains) {
+        if (snapshot == null || domains.isEmpty()) return snapshot;
+        var versions = new LinkedHashMap<>(snapshot.versions());
+        versions.keySet().retainAll(domains);
+        return new SyncVersionTracker.Snapshot(snapshot.active() && domains.contains("runtime"), versions);
     }
 
     private SyncVersionTracker.Snapshot sessionSnapshot(String token) {
@@ -410,7 +426,8 @@ public final class V2ControlServer implements AutoCloseable {
         if ("/v1/warehouse-inventory".equals(path)) {
             requireMethod(method, "GET");
             requireEmpty(body);
-            sendJson(exchange, 200, service.warehouseInventory("force=true".equals(exchange.getRequestURI().getRawQuery())));
+            var snapshot = service.warehouseInventory("force=true".equals(exchange.getRequestURI().getRawQuery()));
+            sendJson(exchange, 200, WebViews.inventory(snapshot, exchange.getRequestHeaders().getFirst(VIEW)));
             return;
         }
         if ("/v1/inventory".equals(path)) {
@@ -473,7 +490,9 @@ public final class V2ControlServer implements AutoCloseable {
         if ("/v1/task-runs".equals(path)) {
             if ("GET".equals(method)) {
                 requireEmpty(body);
-                sendJson(exchange, 200, service.taskRuns());
+                var runs = service.taskRuns();
+                sendJson(exchange, 200, "dashboard".equals(exchange.getRequestHeaders().getFirst(VIEW))
+                        ? WebViews.overview(runs) : runs);
             } else if ("DELETE".equals(method)) {
                 requireEmpty(body);
                 sendJson(exchange, 200, service.clearTaskRunHistory());
@@ -540,7 +559,8 @@ public final class V2ControlServer implements AutoCloseable {
         if ("/v1/coordinate-resources".equals(path)) {
             if ("GET".equals(method)) {
                 requireEmpty(body);
-                sendJson(exchange, 200, service.coordinateDirectory());
+                sendJson(exchange, 200, WebViews.directory(service.coordinateDirectory(),
+                        exchange.getRequestHeaders().getFirst(VIEW)));
             } else {
                 requireMethod(method, "PUT");
                 JsonObject json = object(body);
@@ -2104,20 +2124,28 @@ public final class V2ControlServer implements AutoCloseable {
         }
         Headers headers = exchange.getResponseHeaders();
         headers.set("Content-Type", content.contentType());
-        headers.set("Cache-Control", "no-cache");
+        boolean versioned = !content.contentType().startsWith("text/html")
+                && ("v=" + content.hash()).equals(exchange.getRequestURI().getRawQuery());
+        headers.set("Cache-Control", versioned ? "private, max-age=31536000, immutable" : "no-cache");
+        headers.set("Vary", "Accept-Encoding");
         headers.set("ETag", content.etag());
         if (matchesIfNoneMatch(exchange.getRequestHeaders(), content.etag())) {
             exchange.sendResponseHeaders(304, -1);
             return;
         }
+        byte[] body = content.bytes();
+        if (content.compressed() != null && acceptsGzip(exchange)) {
+            body = content.compressed();
+            headers.set("Content-Encoding", "gzip");
+        }
         if ("HEAD".equals(exchange.getRequestMethod())) {
-            headers.set("Content-Length", Integer.toString(content.bytes().length));
+            headers.set("Content-Length", Integer.toString(body.length));
             exchange.sendResponseHeaders(200, -1);
             return;
         }
-        exchange.sendResponseHeaders(200, content.bytes().length);
+        exchange.sendResponseHeaders(200, body.length);
         try (OutputStream output = exchange.getResponseBody()) {
-            output.write(content.bytes());
+            output.write(body);
         }
     }
 
@@ -2189,6 +2217,12 @@ public final class V2ControlServer implements AutoCloseable {
                 .getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", JSON_TYPE);
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        if (status == 200 && bytes.length >= 1024 && acceptsGzip(exchange)
+                && !exchange.getRequestURI().getPath().startsWith("/v1/auth/")) {
+            bytes = gzip(bytes);
+            exchange.getResponseHeaders().set("Content-Encoding", "gzip");
+            exchange.getResponseHeaders().set("Vary", "Accept-Encoding");
+        }
         exchange.sendResponseHeaders(status, bytes.length);
         try (OutputStream output = exchange.getResponseBody()) {
             output.write(bytes);
@@ -2352,15 +2386,58 @@ public final class V2ControlServer implements AutoCloseable {
                 if (!required) return null;
                 throw new IllegalStateException("missing static resource: " + name);
             }
-            byte[] bytes = input.readAllBytes();
-            String etag = "\"" + staticResourceSession + "-" + name + "-" + bytes.length + "\"";
-            return new StaticContent(bytes, type, etag);
+            return asset(input.readAllBytes(), type);
         } catch (IOException exception) {
             throw new IllegalStateException("cannot read static resource: " + name, exception);
         }
     }
 
-    private record StaticContent(byte[] bytes, String contentType, String etag) {
+    private static boolean acceptsGzip(HttpExchange exchange) {
+        for (var header : exchange.getRequestHeaders().getOrDefault("Accept-Encoding", List.of())) {
+            for (String encoding : header.split(",")) {
+                if (encoding.trim().matches("(?i)gzip(?:\\s*;\\s*q=(?:1(?:\\.0+)?|0\\.(?!0+$)\\d+))?")) return true;
+            }
+        }
+        return false;
+    }
+
+    private static byte[] gzip(byte[] bytes) throws IOException {
+        var out = new ByteArrayOutputStream();
+        try (var gzip = new java.util.zip.GZIPOutputStream(out)) {
+            gzip.write(bytes);
+        }
+        return out.toByteArray();
+    }
+
+    private static StaticContent asset(byte[] bytes, String type) throws IOException {
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+            String hash = java.util.HexFormat.of().formatHex(digest, 0, 16);
+            byte[] compressed = type.startsWith("text/") && bytes.length >= 512 ? gzip(bytes) : null;
+            return new StaticContent(bytes, type, hash, compressed);
+        } catch (java.security.NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
+    }
+
+    private StaticContent versionedPage(StaticContent page, Map<String, StaticContent> files) {
+        String html = new String(page.bytes(), StandardCharsets.UTF_8);
+        var urls = java.util.regex.Pattern.compile("(?:src|href)=\"(/[-.\\w]+\\.(?:css|js|png|svg))\"");
+        html = urls.matcher(html).replaceAll(match -> {
+            var file = files.get(match.group(1));
+            return file == null ? match.group() : match.group().replace("\"" + match.group(1) + "\"",
+                    "\"" + match.group(1) + "?v=" + file.hash() + "\"");
+        });
+        html = html.replace("<body data-page=", "<body data-web=\"" + staticResourceSession + "\" data-page=");
+        try {
+            return asset(html.getBytes(StandardCharsets.UTF_8), page.contentType());
+        } catch (IOException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    private record StaticContent(byte[] bytes, String contentType, String hash, byte[] compressed) {
+        String etag() { return "\"" + hash + "\""; }
     }
 
     private record ErrorResponse(ErrorBody error) {

@@ -345,15 +345,15 @@
     id("refresh-move-tasks").addEventListener("click", () => void load());
     document.addEventListener("stowling:tasks-changed", ({detail}) => {
         if (detail?.source !== source) void load();
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
         if (revision === detail.previousRevision) revision = detail.revision;
         if (current?.revision === detail.previousRevision) current.revision = detail.revision;
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:refresh-task-status", ({detail}) => {
         states = new Map(detail.pending.map(run => [run.taskId, run]));
         controls();
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {
         runs = new Map();
         for (const run of detail.runs || []) {
@@ -362,6 +362,6 @@
             }
         }
         controls();
-    });
+    }, window.Stowling?.pageEvents);
     S.onConnected(load);
 })();

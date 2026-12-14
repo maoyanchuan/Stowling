@@ -135,6 +135,14 @@
      * @returns {{activeRun: object|null, queuedRuns: Array<object>, suspendedRuns: Array<object>}}
      */
     function extractExecutionSnapshot(runsPayload) {
+        if (Number.isInteger(runsPayload?.queuedCount)) {
+            return {
+                activeRun: runsPayload.active || null,
+                queuedRuns: runsPayload.queuedCount ? [{taskName: runsPayload.nextTask}] : [],
+                queuedCount: runsPayload.queuedCount,
+                suspendedRuns: runsPayload.paused ? [runsPayload.paused] : []
+            };
+        }
         const runs = Array.isArray(runsPayload?.runs) ? runsPayload.runs : [];
         const queue = Array.isArray(runsPayload?.queue) ? runsPayload.queue : [];
         const queuedRuns = [];
@@ -203,7 +211,7 @@
             return;
         }
         const { activeRun, queuedRuns, suspendedRuns } = snapshot;
-        const queuedCount = queuedRuns.length;
+        const queuedCount = snapshot.queuedCount ?? queuedRuns.length;
         const anomalyCount = anomalies.length;
         let execPart = "当前空闲";
         if (activeRun) {
@@ -299,7 +307,7 @@
         }
 
         if (elements.queueCount && elements.queueDetail) {
-            const queuedCount = queuedRuns.length;
+            const queuedCount = snapshot.queuedCount ?? queuedRuns.length;
             elements.queueCount.textContent = `${queuedCount} 个`;
             elements.queueCount.dataset.tone = queuedCount > 0 || suspendedRuns.length > 0
                 ? "active"
@@ -345,7 +353,7 @@
      * @param {Set<string> | null} [domains]
      * @returns {Promise<void>}
      */
-    async function refresh(background = false, domains = null) {
+    async function refresh(background = false, domains = null, initialStatus = null) {
         if (refreshBusy) {
             return;
         }
@@ -362,8 +370,8 @@
         try {
             const revision = feedRevision;
             const [status, runs, anomalies] = await Promise.all([
-                loadRuntime ? Stowling.request("/v1/status") : Promise.resolve(null),
-                loadRuntime ? Stowling.request("/v1/task-runs") : Promise.resolve(null),
+                loadRuntime ? initialStatus || Stowling.request("/v1/status") : Promise.resolve(null),
+                loadRuntime ? Stowling.request("/v1/task-runs", {view: "dashboard"}) : Promise.resolve(null),
                 loadAnomalies ? Stowling.request("/v1/task-anomalies") : Promise.resolve(null)
             ]);
             if (loadRuntime) {
@@ -381,6 +389,7 @@
                 );
                 renderRuns(Array.isArray(runs?.runs) ? runs.runs : []);
             }
+            Stowling.previews.set("dashboard", {runs: latestRunsPayload, anomalies: latestAnomalies});
             elements.errors.replaceChildren();
         } catch (error) {
             const message = error instanceof Error ? error.message : "未知错误";
@@ -575,7 +584,20 @@
     }
 
     elements.clearAllAnomalies?.addEventListener("click", () => void clearAllAnomalies());
-    Stowling.onConnected(() => refresh());
+    Stowling.onConnected(status => {
+        const preview = Stowling.previews.get("dashboard");
+        if (preview) {
+            latestStatus = status;
+            latestRunsPayload = preview.runs;
+            latestAnomalies = preview.anomalies;
+            renderOverview();
+            renderRuns(preview.runs.runs || []);
+            renderTriggerStatuses(preview.runs.triggers || []);
+            renderAnomalies(preview.anomalies);
+            elements.errors.textContent = "正在更新，暂时显示上次记录…";
+        }
+        return refresh(!!preview, null, status);
+    });
     if (typeof Stowling.watchSync === "function") {
         Stowling.watchSync({
             domains: ["runtime", "anomalies"],
@@ -600,7 +622,7 @@
             if (document.visibilityState === "visible" && Stowling.isConnected()) {
                 void refresh(true);
             }
-        });
+        }, window.Stowling?.pageEvents);
     }
     Stowling.mountPage("dashboard");
 })();

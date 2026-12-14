@@ -225,6 +225,10 @@
             values.push({...copy(bounds), kind: "region", region: region(bounds)});
         }
         for (const raw of directory.categoryZones || []) {
+            if (raw.summary) {
+                values.push({id: raw.id, name: raw.name, kind: "category-zone", summary: true});
+                continue;
+            }
             const normalized = Zone.normalizeCategoryZones({categoryZones: [raw]})
                 .categoryZones[0];
             const source = raw.scan?.templates || raw.bindings;

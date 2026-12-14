@@ -1557,7 +1557,7 @@
         meta.textContent = kindLabel(coordinate.kind);
         meta.dataset.kind = coordinate.kind;
         item.addEventListener("click", () => {
-            if (coordinate.id === state.selectedId || !leaveEditor()) return;
+            if ((coordinate.id === state.selectedId && !coordinate.summary) || !leaveEditor()) return;
             state.selectedId = coordinate.id;
             state.editorKind = coordinate.kind || "point";
             state.showKindPicker = false;
@@ -2214,6 +2214,11 @@
             document.dispatchEvent(new CustomEvent("stowling:scan-invalidate"));
             return;
         }
+        if (coordinate.summary) {
+            nodes.content.hidden = true;
+            if (!busy) void writeAction(() => loadSelectedZone(coordinate), "分类区已读取。");
+            return;
+        }
         if (!dirty) populateEditor(coordinate);
     }
 
@@ -2346,6 +2351,10 @@
         if (!leaveEditor()) return;
         const source = selectedCoordinate();
         if (!source) return;
+        if (source.summary) {
+            setStatus("请重新选择分类区，读取详情后再复制。", "error");
+            return;
+        }
         const copy = cloneCoordinate(source);
         if (source.kind === "category-zone" && state.editorKind === "category-zone") {
             try {
@@ -2449,9 +2458,32 @@
         control.options = Array.from(control.menu.children);
     }
 
+    async function loadSelectedZone(item) {
+        const detail = await S.request("/v1/coordinate-resources", {view: "zone:" + item.id});
+        if (detail.revision !== directory.revision) {
+            throw new Error("坐标已经变化，请刷新后再编辑。");
+        }
+        const zone = detail.categoryZones.find(value => value.id === item.id);
+        if (!zone) throw new Error("分类区已不存在，请刷新。");
+        const index = directory.categoryZones.findIndex(value => value.id === item.id);
+        directory.categoryZones[index] = zone;
+        Object.assign(item, Model.resources({categoryZones: [zone], catalog: directory.catalog})[0]);
+        delete item.summary;
+        if (selectedCoordinate() === item) render();
+    }
+
     /** @param {boolean} [refreshEditor] @returns {Promise<void>} */
     async function loadDirectory(refreshEditor = true) {
-        const response = await S.request("/v1/coordinate-resources");
+        const response = await S.request("/v1/coordinate-resources", {view: "library"});
+        // A folder edit changes placement, not the zone currently open in the form.
+        if (!refreshEditor && selectedCoordinate()?.kind === "category-zone") {
+            if (response.revision !== directory.revision) {
+                throw new Error("坐标已经变化，请刷新后再编辑。");
+            }
+            const zone = directory.categoryZones.find(item => item.id === state.selectedId);
+            const index = response.categoryZones.findIndex(item => item.id === state.selectedId);
+            if (zone && !zone.summary && index >= 0) response.categoryZones[index] = zone;
+        }
         const drafts = coordinates.filter(item => !item.saved);
         const collapsed = new Map(folders.map(folder => [folder.id, folder.collapsed]));
         directory = response;
@@ -2474,7 +2506,8 @@
             state.editorKind = selected?.kind || kind || "point";
             syncKindMenu(state.editorKind);
         }
-        if (refreshEditor) render();
+        if (refreshEditor && selectedCoordinate()?.summary) await loadSelectedZone(selectedCoordinate());
+        else if (refreshEditor) render();
         else renderLibrary();
     }
 
@@ -2577,11 +2610,12 @@
 
     nodes.form.addEventListener("input", () => { dirty = true; });
     nodes.form.addEventListener("change", () => { dirty = true; });
+    S.guard?.(() => !busy && !dirty && !coordinates.some(item => !item.saved));
     window.addEventListener("beforeunload", event => {
         if (!dirty && !coordinates.some(item => !item.saved)) return;
         event.preventDefault();
         event.returnValue = "";
-    });
+    }, window.Stowling?.pageEvents);
     window.addEventListener("hashchange", () => {
         const kind = {"#coordinate-points": "point", "#regions": "region",
             "#category-zones": "category-zone"}[window.location.hash];
@@ -2591,7 +2625,7 @@
         state.editorKind = kind;
         syncKindMenu(kind);
         render();
-    });
+    }, window.Stowling?.pageEvents);
 
     nodes.kindTrigger.addEventListener("click", () => setKindMenuOpen(!kindMenuOpen));
     nodes.kindTrigger.addEventListener("keydown", event => {
@@ -2852,7 +2886,7 @@
                 && !folderMenuState.moreButton.contains(event.target)) {
             closeFolderMenu(false);
         }
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("keydown", event => {
         if (folderMenuState && event.key === "Escape") {
             event.preventDefault();
@@ -2863,13 +2897,13 @@
             event.preventDefault();
             setCategoryMenuOpen(categoryMenuOpen, false, true);
         }
-    });
+    }, window.Stowling?.pageEvents);
     nodes.list.addEventListener("scroll", () => {
         if (folderMenuState) closeFolderMenu(false);
     }, {passive: true});
     window.addEventListener("resize", () => {
         if (folderMenuState) closeFolderMenu(false);
-    });
+    }, window.Stowling?.pageEvents);
     nodes.add.addEventListener("click", addCoordinate);
     nodes.addCategoryBinding.addEventListener("click", addCategoryBinding);
     nodes.addFolder.addEventListener("click", () => showFolderForm());

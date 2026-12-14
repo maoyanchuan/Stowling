@@ -1548,11 +1548,11 @@
             return;
         }
         void load();
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
         if (revision === detail.previousRevision) revision = detail.revision;
         if (current?.revision === detail.previousRevision) current.revision = detail.revision;
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:refresh-task-status", (event) => {
         nextTimes = new Map(event.detail.triggers
             .filter((trigger) => trigger.type === "SCHEDULED")
@@ -1560,7 +1560,7 @@
         runStates = new Map(event.detail.pending.map((run) => [run.taskId, run.state]));
         renderNextTimes();
         controls();
-    });
+    }, window.Stowling?.pageEvents);
     let lastTerminalRunKey = "";
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {
         recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
@@ -1575,6 +1575,6 @@
             return;
         }
         controls();
-    });
+    }, window.Stowling?.pageEvents);
     S.onConnected(load);
 })();

@@ -4,7 +4,22 @@
     const THEME_KEY = "stowling.theme";
     const SIDEBAR_KEY = "stowling.sidebar";
     const SHELL_STATE_KEY = "stowling.shell-state";
-    const PAGE_FADE_KEY = "stowling.page-fade";
+    const webVersion = document.body?.dataset?.web;
+    const templates = new Map();
+    const pageExtras = "body > template, body > [data-page-extra]";
+    let lifetime = new AbortController();
+    let navigating = false;
+    let queuedPage = null;
+    let shellReady = false;
+    let writes = 0;
+    let earlyStatus;
+    let syncScope = "";
+    let pausedSnapshot;
+    const reads = new Map();
+    const pendingReads = new Set();
+    const previews = new Map();
+    const guards = new Set();
+    const iconCache = new Map();
     const SYNC_CHANNEL_NAME = "stowling.sync.v1";
     const SYNC_LEADER_KEY = "stowling.sync.leader.v1";
     const SYNC_LEASE_TTL_MS = 12000;
@@ -42,7 +57,6 @@
     let connectionFailed = false;
     let configurationUnavailable = false;
     let authState = { enabled: false, user: null };
-    let pendingNavTimer = 0;
     let enterFallbackTimer = 0;
     let syncTimer = 0;
     let syncInFlight = false;
@@ -85,8 +99,119 @@
         }
     }
 
-    /** @returns {void} */
+    // Only retain pristine, static templates. Never keep live forms or account data in the DOM cache.
+    function template(doc) {
+        return {
+            title: doc.title,
+            page: doc.body.dataset.page,
+            heading: doc.querySelector(".page-heading").cloneNode(true),
+            scroll: doc.querySelector(".console-scroll").cloneNode(true),
+            extras: Array.from(doc.querySelectorAll(pageExtras), node => node.cloneNode(true)),
+            styles: Array.from(doc.querySelectorAll('link[rel="stylesheet"]'), node => node.href),
+            scripts: Array.from(doc.querySelectorAll("script[src]"), node => node.src)
+                .filter(src => !["/theme.js", "/common.js"].includes(new URL(src).pathname))
+        };
+    }
+
+    function cancelReads() {
+        for (const controller of pendingReads) {
+            controller.abort(new ApiError("已离开页面", 0, "page_left"));
+        }
+        pendingReads.clear();
+        reads.clear();
+    }
+
+    function loadAsset(url, style = false) {
+        return new Promise((resolve, reject) => {
+            const node = document.createElement(style ? "link" : "script");
+            if (style) {
+                node.rel = "stylesheet";
+                node.href = url;
+            } else {
+                node.async = false;
+                node.src = url;
+                node.dataset.pageScript = "true";
+            }
+            node.onload = resolve;
+            node.onerror = reject;
+            document.head.append(node);
+        });
+    }
+
+    function preconnect() {
+        // Start authentication in parallel with loading this page's code.
+        earlyStatus = request("/v1/status");
+        earlyStatus.catch(() => {});
+    }
+
+    function safeToLeave() {
+        return !writes && Array.from(guards).every(guard => guard());
+    }
+
+    async function navigate(item, back = false) {
+        if (navigating) return;
+        navigating = true;
+        const old = document.querySelector(".console-scroll");
+        old.inert = true;
+        old.setAttribute("aria-busy", "true");
+        setConnectionState("正在切换…");
+        stopSyncCoordinator();
+        cancelReads();
+        lifetime.abort();
+        guards.clear();
+        connectedHandlers.clear();
+        syncWatchers.clear();
+        connected = false;
+        connectBusy = false;
+        pausedSnapshot = null;
+        syncInFlight = false;
+        lifetime = new AbortController();
+        preconnect();
+        try {
+            let next = templates.get(item.page);
+            if (!next) {
+                const response = await fetch(item.href, {signal: AbortSignal.timeout(12000)});
+                if (!response.ok || response.redirected) throw new Error("无法切换页面");
+                const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+                if (doc.body.dataset.web !== webVersion || doc.body.dataset.page !== item.page) {
+                    throw new Error("网页版本已变化");
+                }
+                next = template(doc);
+                templates.set(item.page, next);
+            }
+            if (queuedPage && queuedPage.page !== item.page) return;
+            const styles = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
+            await Promise.all(next.styles.filter(url => !styles.some(node => node.href === url))
+                .map(url => loadAsset(url, true)));
+            if (!back) history.pushState(null, "", item.href);
+            document.title = next.title;
+            for (const node of styles) if (!next.styles.includes(node.href)) node.remove();
+            for (const node of document.querySelectorAll(pageExtras + ", script[data-page-script]")) node.remove();
+            document.body.dataset.page = next.page;
+            document.body.toggleAttribute("data-coordinate-editor", next.page === "coordinates");
+            delete document.body.dataset.canvasFullscreen;
+            document.body.prepend(...next.extras.map(node => node.cloneNode(true)));
+            document.querySelector(".page-heading").replaceWith(next.heading.cloneNode(true));
+            old.replaceWith(next.scroll.cloneNode(true));
+            document.querySelector("#toast-region")?.replaceChildren();
+            mountNavigation();
+            await Promise.all(next.scripts.map(src => loadAsset(src)));
+            if (next.page === "tasks") mountPage("tasks");
+        } catch {
+            window.location.replace(queuedPage?.href || item.href);
+            queuedPage = null;
+        } finally {
+            navigating = false;
+            const target = queuedPage;
+            queuedPage = null;
+            if (target && target.page !== item.page && safeToLeave()) void navigate(target);
+        }
+    }
+
+    // Standalone pages still use full document navigation.
     function bindPageFadeNavigation() {
+        const PAGE_FADE_KEY = "stowling.page-fade";
+        let pendingNavTimer = 0;
         const nav = document.querySelector("#app-nav");
         if (!nav || nav.dataset?.fadeBound === "true") {
             return;
@@ -146,6 +271,49 @@
                 pendingNavTimer = 0;
                 window.location?.assign?.(targetHref);
             }, 80);
+        });
+    }
+
+    function bindPageNavigation() {
+        window.addEventListener("pagehide", () => {
+            cancelReads();
+            stopSyncCoordinator();
+        });
+        window.addEventListener("pageshow", event => {
+            if (event.persisted) window.location.reload();
+        });
+        if (!webVersion || !NAV_ITEMS.some(item => item.page === document.body.dataset.page)) {
+            bindPageFadeNavigation();
+            return;
+        }
+        document.addEventListener("click", event => {
+            if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey
+                    || event.shiftKey || event.altKey) return;
+            const link = event.target.closest("a[href]");
+            if (!link || link.target || link.hasAttribute("download")) return;
+            const item = NAV_ITEMS.find(entry => entry.href === link.getAttribute("href"));
+            if (!item) return;
+            if (navigating || writes) {
+                event.preventDefault();
+                if (writes) showToast("正在保存，请稍后切换。");
+                else queuedPage = item;
+                return;
+            }
+            if (!safeToLeave()) return; // Keep the browser's unsaved-draft confirmation.
+            event.preventDefault();
+            if (item.page !== document.body.dataset.page) void navigate(item);
+        });
+        window.addEventListener("popstate", () => {
+            const item = NAV_ITEMS.find(entry => entry.href === location.pathname
+                || (entry.page === "dashboard" && location.pathname === "/"));
+            if (!item || item.page === document.body.dataset.page) return;
+            if (navigating || !safeToLeave()) {
+                const current = NAV_ITEMS.find(entry => entry.page === document.body.dataset.page);
+                history.pushState(null, "", current.href);
+                showToast("请先完成当前操作再切换。");
+                return;
+            }
+            void navigate(item, true);
         });
     }
 
@@ -217,11 +385,32 @@
      * @param {RequestInit} options
      * @returns {Promise<unknown>}
      */
-    async function request(path, options = {}) {
+    function request(path, options = {}) {
+        const method = String(options.method || "GET").toUpperCase();
         const controller = new AbortController();
+        if (method !== "GET") {
+            writes++;
+            for (const entry of reads.values()) entry.stale = true;
+            return fetchJson(path, options, controller).finally(() => { writes--; });
+        }
+        const key = JSON.stringify([path, options.headers || {}, options.view || ""]);
+        const previous = reads.get(key);
+        if (previous && !previous.stale) return previous.promise.then(value => clone(value));
+        pendingReads.add(controller);
+        const promise = fetchJson(path, options, controller).finally(() => {
+            pendingReads.delete(controller);
+            if (reads.get(key)?.controller === controller) reads.delete(key);
+        });
+        reads.set(key, {controller, promise});
+        return promise;
+    }
+
+    async function fetchJson(path, options, controller) {
         const timeout = window.setTimeout(() => controller.abort(), 12000);
         const headers = new Headers(options.headers || {});
         headers.set("Accept", "application/json");
+        if (options.view) headers.set("X-Stowling-View", options.view);
+        else if (syncScope && path === "/v1/sync-versions") headers.set("X-Stowling-View", syncScope);
         const method = String(options.method || "GET").toUpperCase();
         if (method !== "GET" && method !== "HEAD") {
             headers.set("X-Stowling-Client", "web");
@@ -234,6 +423,12 @@
                 cache: "no-store"
             });
             const text = await response.text();
+            controller.signal.throwIfAborted();
+            if (webVersion && path === "/v1/status" && response.headers?.get("X-Stowling-Web")
+                    && response.headers.get("X-Stowling-Web") !== webVersion) {
+                window.location.reload();
+                throw new Error("网页版本已更新");
+            }
             let payload = null;
             if (text) {
                 try {
@@ -261,6 +456,7 @@
             }
             return payload;
         } catch (error) {
+            if (controller.signal.reason?.code === "page_left") throw controller.signal.reason;
             if (error instanceof ApiError) {
                 throw error;
             }
@@ -275,12 +471,15 @@
 
     /** @param {string} model @returns {Promise<string | null>} */
     function itemIcon(model) {
+        if (iconCache.has(model)) return Promise.resolve(iconCache.get(model));
         if (!itemIcons.has(model)) {
             itemIcons.set(model, request(`/v1/player-inventory/icons/${model}`).then(source => {
                 const valid = typeof source === "string"
                     && source.startsWith("data:image/png;base64,") ? source : "";
-                if (!valid) {
-                    itemIcons.delete(model);
+                itemIcons.delete(model);
+                if (valid) {
+                    if (iconCache.size >= 512) iconCache.delete(iconCache.keys().next().value);
+                    iconCache.set(model, valid);
                 }
                 return valid;
             }).catch(() => {
@@ -454,6 +653,7 @@
      * @returns {void}
      */
     function handleError(error, context) {
+        if (error?.code === "page_left") return;
         const message = error instanceof Error ? error.message : "未知错误";
         showToast(`${context}：${message}`, true);
     }
@@ -749,6 +949,7 @@
         if (connectBusy) {
             return;
         }
+        const scope = lifetime;
         connectBusy = true;
         if (!optimisticConnected) {
             setConnectionState("正在连接…");
@@ -757,11 +958,18 @@
             showConnectionLoading("正在连接 Stowling…");
         }
         try {
-            const status = await request("/v1/status");
+            const pending = earlyStatus;
+            earlyStatus = null;
+            const status = await (pending || request("/v1/status"));
+            if (scope.signal.aborted) return;
             const nextAuth = status?.auth?.enabled === true
                 ? { enabled: true, user: status.auth.user || null }
                 : { enabled: false, user: null };
             const authChanged = JSON.stringify(nextAuth) !== JSON.stringify(authState);
+            if (authChanged) {
+                previews.clear();
+                iconCache.clear();
+            }
             authState = nextAuth;
             if (authChanged || (authState.enabled && !document.querySelector("#auth-user-controls"))) {
                 mountNavigation();
@@ -798,14 +1006,15 @@
                     ? runSyncCheck({ primeOnly: true })
                     : null;
                 await Promise.allSettled(
-                    Array.from(connectedHandlers, (handler) => Promise.resolve().then(handler))
+                    Array.from(connectedHandlers, (handler) => Promise.resolve().then(() => handler(status)))
                 );
                 if (baselinePromise) {
                     await baselinePromise;
                 }
-                startSyncCoordinator();
+                if (!scope.signal.aborted) startSyncCoordinator();
             }
         } catch (error) {
+            if (scope.signal.aborted) return;
             stopSyncCoordinator();
             connected = false;
             optimisticConnected = false;
@@ -820,8 +1029,10 @@
             showConnectionFailure(message);
             handleError(error, "连接失败");
         } finally {
-            connectBusy = false;
-            finishPageEnter();
+            if (scope === lifetime) {
+                connectBusy = false;
+                finishPageEnter();
+            }
         }
     }
 
@@ -870,7 +1081,7 @@
     /** @returns {{ tabId: string, expiresAt: number } | null} */
     function readSyncLeaderLease() {
         try {
-            const raw = window.localStorage?.getItem(SYNC_LEADER_KEY);
+            const raw = window.localStorage?.getItem(SYNC_LEADER_KEY + syncScope);
             if (!raw) {
                 return null;
             }
@@ -890,7 +1101,7 @@
             if (!window.localStorage) {
                 return false;
             }
-            window.localStorage.setItem(SYNC_LEADER_KEY, JSON.stringify({
+            window.localStorage.setItem(SYNC_LEADER_KEY + syncScope, JSON.stringify({
                 tabId: syncTabId,
                 expiresAt
             }));
@@ -906,7 +1117,7 @@
         try {
             const current = readSyncLeaderLease();
             if (current?.tabId === syncTabId) {
-                window.localStorage?.removeItem(SYNC_LEADER_KEY);
+                window.localStorage?.removeItem(SYNC_LEADER_KEY + syncScope);
             }
         } catch {
             // Ignore storage errors during unload.
@@ -1011,7 +1222,7 @@
     }
 
     /** @returns {void} */
-    function stopSyncCoordinator() {
+    function stopSyncCoordinator(preservePending = false) {
         clearSyncTimer();
         closeSseStream();
         clearLeaderTimers();
@@ -1037,7 +1248,7 @@
                 window.clearTimeout(watcher.debounceTimer);
             }
             watcher.debounceTimer = 0;
-            watcher.pendingDomains.clear();
+            if (!preservePending) watcher.pendingDomains.clear();
         }
     }
 
@@ -1093,7 +1304,7 @@
         clearSseReconnectTimer();
         let source;
         try {
-            source = new EventSourceCtor("/v1/sync-events");
+            source = new EventSourceCtor("/v1/sync-events" + (syncScope ? "?page=" + syncScope : ""));
         } catch {
             scheduleSseReconnect();
             scheduleSyncCheck();
@@ -1260,7 +1471,7 @@
             return;
         }
         try {
-            syncChannel = new BroadcastChannelCtor(SYNC_CHANNEL_NAME);
+            syncChannel = new BroadcastChannelCtor(SYNC_CHANNEL_NAME + syncScope);
         } catch {
             syncChannel = null;
             return;
@@ -1403,6 +1614,8 @@
             const changed = JSON.stringify(nextAuth) !== JSON.stringify(authState);
             authState = nextAuth;
             if (changed) {
+                previews.clear();
+                iconCache.clear();
                 writeShellSnapshot({ auth: authState, connected: true });
                 mountNavigation();
                 mountAuthControls();
@@ -1543,6 +1756,7 @@
      * @returns {Promise<void>}
      */
     async function runSyncCheck(options = {}) {
+        const scope = lifetime;
         const primeOnly = options.primeOnly === true;
         if (syncInFlight || !isConnected() || syncAccessRevoked || syncWatchers.size === 0) {
             return;
@@ -1562,6 +1776,7 @@
                 return;
             }
             const snapshot = await request("/v1/sync-versions");
+            if (scope.signal.aborted) return;
             if (!snapshot || typeof snapshot !== "object" || !snapshot.versions || typeof snapshot.versions !== "object") {
                 return;
             }
@@ -1572,6 +1787,7 @@
             }
             await applySyncSnapshot(snapshot);
         } catch (error) {
+            if (scope.signal.aborted) return;
             if (error instanceof ApiError && (error.status === 404 || error.code === "not_found")) {
                 syncVersionsSupported = false;
                 sseDisabled = true;
@@ -1590,9 +1806,9 @@
                 }
             }
         } finally {
-            syncInFlight = false;
-            if (!primeOnly) {
-                scheduleSyncCheck();
+            if (scope === lifetime) {
+                syncInFlight = false;
+                if (!primeOnly) scheduleSyncCheck();
             }
         }
     }
@@ -1605,6 +1821,12 @@
         syncVisibilityBound = true;
         document.addEventListener("visibilitychange", () => {
             if (isPageHidden()) {
+                if (syncScope) {
+                    pausedSnapshot = syncSnapshot;
+                    // A received change may still be waiting for the warehouse debounce.
+                    stopSyncCoordinator(true);
+                    return;
+                }
                 clearSyncTimer();
                 for (const watcher of syncWatchers) {
                     if (watcher.debounceTimer && typeof window.clearTimeout === "function") {
@@ -1615,6 +1837,17 @@
                 return;
             }
             if (!isConnected() || syncAccessRevoked || syncWatchers.size === 0) {
+                return;
+            }
+            if (syncScope) {
+                syncSnapshot = pausedSnapshot;
+                pausedSnapshot = null;
+                for (const watcher of syncWatchers) {
+                    if (watcher.pendingDomains.size) void flushWatcher(watcher, syncSnapshot);
+                    else if (!syncSnapshot) void invokeWatcher(watcher, null, null);
+                }
+                startSyncCoordinator();
+                if (!getEventSourceCtor() || sseDisabled) void runSyncCheck();
                 return;
             }
             for (const watcher of Array.from(syncWatchers)) {
@@ -1645,6 +1878,7 @@
     /** @returns {void} */
     function startSyncCoordinator() {
         bindSyncVisibility();
+        if (syncScope && isPageHidden()) return;
         if (!isConnected() || syncAccessRevoked || syncWatchers.size === 0) {
             return;
         }
@@ -1785,6 +2019,7 @@
             main.id = "main-content";
         }
         main.tabIndex = -1;
+        if (document.querySelector(".skip-link")) return;
         const link = element("a", "skip-link", "跳到主要内容");
         link.href = "#main-content";
         document.body.prepend(link);
@@ -1898,27 +2133,21 @@
         }
         mountSkipLink();
         document.body.dataset.page = page;
-        mountSidebar();
-        mountTheme();
+        syncScope = webVersion && ["dashboard", "tasks", "storage", "backpack"].includes(page) ? page : "";
+        if (!shellReady) {
+            mountSidebar();
+            mountTheme();
+            bindPageNavigation();
+            window.addEventListener("hashchange", mountNavigation);
+            shellReady = true;
+        }
         mountNavigation();
-        bindPageFadeNavigation();
         if (authState.enabled && authState.user) {
             mountAuthControls();
         }
         if (optimisticConnected) {
             setConnectionState("已连接", true);
         }
-        window.addEventListener("pageshow", () => {
-            if (pendingNavTimer) {
-                window.clearTimeout(pendingNavTimer);
-                pendingNavTimer = 0;
-            }
-            if (document.documentElement?.dataset) {
-                delete document.documentElement.dataset.pageLeaving;
-            }
-            finishPageEnter();
-        });
-        window.addEventListener("hashchange", mountNavigation);
         void connectConsole();
     }
 
@@ -2029,7 +2258,16 @@
         }
     }
 
+    if (webVersion && NAV_ITEMS.some(item => item.page === document.body.dataset.page)) {
+        templates.set(document.body.dataset.page, template(document));
+        preconnect();
+    }
+
     window.Stowling = Object.freeze({
+        get pageEvents() { return {signal: lifetime.signal}; },
+        guard: guard => guards.add(guard),
+        onLeave: callback => lifetime.signal.addEventListener("abort", callback, {once: true}),
+        previews,
         ApiError,
         authEnabled,
         bindCoordinateInputs,

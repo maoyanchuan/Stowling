@@ -235,14 +235,14 @@
     editor.addEventListener("submit", event => event.preventDefault());
     document.querySelector("#backpack-refresh").addEventListener("click", () => void load());
     for (const index of Model.slotOrder()) slots.set(index, createSlot(index));
-    window.addEventListener("resize", positionTooltip);
-    window.addEventListener("scroll", positionTooltip, true);
+    window.addEventListener("resize", positionTooltip, window.Stowling?.pageEvents);
+    window.addEventListener("scroll", positionTooltip, {...window.Stowling?.pageEvents, capture: true});
     document.addEventListener("keydown", event => {
         if (event.key !== "Escape" || tooltip.hidden) return;
         hovered = null;
         focused = null;
         showTooltip();
-    });
+    }, window.Stowling?.pageEvents);
     if (typeof S.watchSync === "function") {
         S.watchSync({
             domains: ["backpack"],

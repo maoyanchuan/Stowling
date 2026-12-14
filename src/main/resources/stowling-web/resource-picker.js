@@ -7,7 +7,7 @@
     /** @param {boolean} [refresh] @returns {Promise<object>} */
     function load(refresh = false) {
         if (refresh || !directory) {
-            const request = S.request("/v1/coordinate-resources").catch(error => {
+            const request = S.request("/v1/coordinate-resources", {view: "picker"}).catch(error => {
                 if (directory === request) directory = undefined;
                 throw error;
             });

@@ -1176,7 +1176,7 @@
         if (state.draftRevision === detail.previousRevision) {
             state.draftRevision = detail.revision;
         }
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:tasks-changed", (event) => {
         const detail = event?.detail;
         if (detail?.source === "auto-classify") return;
@@ -1188,15 +1188,16 @@
             return;
         }
         void loadResources();
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:refresh-task-status", ({detail}) => {
         syncClassificationRuns(detail.pending || []);
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {
         state.recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
         updateControls();
-    });
+    }, window.Stowling?.pageEvents);
     Stowling.onConnected(loadResources);
     updateControls();
-    window.setInterval(updateControls, 3000);
+    const timer = window.setInterval(updateControls, 3000);
+    Stowling.onLeave?.(() => window.clearInterval(timer));
 })();

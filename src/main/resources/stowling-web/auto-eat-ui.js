@@ -347,8 +347,8 @@
         try {
             const [response, points, areas] = await Promise.all([
                 S.request(endpoint),
-                S.request("/v1/coordinates"),
-                S.request("/v1/category-zones")
+                window.StowlingResourcePicker?.load() ?? S.request("/v1/coordinates"),
+                window.StowlingResourcePicker?.load() ?? S.request("/v1/category-zones")
             ]);
             zones = areas.categoryZones || [];
             revision = response.revision;
@@ -659,7 +659,7 @@
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
         if (revision === detail.previousRevision) revision = detail.revision;
         if (editor?.revision === detail.previousRevision) editor.revision = detail.revision;
-    });
+    }, window.Stowling?.pageEvents);
     /** @param {Event} event @returns {void} */
     function handleTasksChanged(event) {
         const detail = event?.detail;
@@ -675,8 +675,8 @@
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {
         recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
         updateControls();
-    });
-    document.addEventListener("stowling:auto-tasks-changed", handleTasksChanged);
-    document.addEventListener("stowling:tasks-changed", handleTasksChanged);
+    }, window.Stowling?.pageEvents);
+    document.addEventListener("stowling:auto-tasks-changed", handleTasksChanged, window.Stowling?.pageEvents);
+    document.addEventListener("stowling:tasks-changed", handleTasksChanged, window.Stowling?.pageEvents);
     S.onConnected(load);
 })();

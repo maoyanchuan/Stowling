@@ -213,7 +213,7 @@
             }
             parent = parent.parentElement;
         }
-    }, true);
+    }, {...window.Stowling?.pageEvents, capture: true});
 
     window.StowlingSettings = Object.freeze({
         switchControl, disclosure, optionalSection, reveal, bindDisclosure

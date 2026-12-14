@@ -1149,16 +1149,16 @@
             return;
         }
         void load();
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
         if (revision === detail.previousRevision) revision = detail.revision;
         if (current?.revision === detail.previousRevision) current.revision = detail.revision;
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:refresh-task-status", (event) => {
         const pending = Array.isArray(event.detail?.pending) ? event.detail.pending : [];
         syncActiveRuns(pending);
         controls();
-    });
+    }, window.Stowling?.pageEvents);
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {
         const before = current?.id && latestRunFor(current.id);
         recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
@@ -1169,6 +1169,6 @@
             void refreshStock();
         }
         controls();
-    });
+    }, window.Stowling?.pageEvents);
     S.onConnected(load);
 })();

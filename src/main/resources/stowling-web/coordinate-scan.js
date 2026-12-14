@@ -1362,7 +1362,7 @@
                 event.preventDefault();
                 setFullscreen(false);
             }
-        });
+        }, window.Stowling?.pageEvents);
         for (const tabBtn of tabButtons) {
             tabBtn.addEventListener("click", () => {
                 const nextTab = tabBtn.dataset.scanTab;
@@ -1431,7 +1431,7 @@
         document.addEventListener("stowling:scan-invalidate", () => {
             generation++;
             pending = false;
-        });
+        }, window.Stowling?.pageEvents);
         root.addEventListener("click", event => {
             if (!active || !draft || mode.value !== "scan") return;
             if (event.target.closest("#add-category-binding, .category-binding-remove, "

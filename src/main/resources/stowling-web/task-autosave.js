@@ -4,11 +4,12 @@
     let writing = false;
     const pending = new Set();
 
+    window.Stowling?.guard?.(() => !writing && pending.size === 0);
     window.addEventListener("beforeunload", (event) => {
         if (!writing && pending.size === 0) return;
         event.preventDefault();
         event.returnValue = true;
-    });
+    }, window.Stowling?.pageEvents);
 
     /**
      * @param {HTMLFormElement} form
@@ -270,7 +271,7 @@
         document.addEventListener("stowling:task-card-open", event => {
             clearIssue();
             if (event.detail?.source !== source && expanded()) collapse();
-        });
+        }, window.Stowling?.pageEvents);
         form.addEventListener("input", () => clearIssue());
         form.addEventListener("submit", event => {
             event.preventDefault();

@@ -16,6 +16,7 @@ import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.DroppedItemObserverPort;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.inventory.WarehouseInventory;
 import dev.stowling.schedule.StopOutcome;
 import dev.stowling.v2.category.UnstackableCategoryRule;
 import dev.stowling.v2.config.ConfigStore;
@@ -51,6 +52,38 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class V2ControlServerTest {
+    @Test
+    void servesPagedInventoryAndOnlyTheRequestedLocations() throws Exception {
+        var store = new ConfigStore(directory.resolve("views.json"));
+        store.loadOrReset();
+        var items = java.util.stream.IntStream.rangeClosed(1, 51).mapToObj(i ->
+                new WarehouseInventory.Entry("test:" + i, "test:" + i, "物品" + i, i, 0, 64)).toList();
+        var box = new WarehouseInventory.Container("box", "箱子", "world",
+                List.of(new BlockPosition(12, 34, 56)), java.time.Instant.EPOCH,
+                54, 51, 0, 0, 0, items);
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()),
+                List::of, new dev.stowling.v2.config.StorageSettingsStore(),
+                () -> new WarehouseInventory("READY", "", "world", java.time.Instant.EPOCH,
+                        List.of(box), List.of()));
+        try (var fixture = new Fixture(service)) {
+            String header = "X-Stowling-View";
+            String path = "/v1/warehouse-inventory";
+            var first = object(fixture.send(path, "GET", null, header, "inventory:::0:"));
+            assertEquals(51, first.get("count").getAsInt());
+            assertEquals(50, first.getAsJsonArray("rows").size());
+            assertFalse(first.has("containers"));
+            var last = object(fixture.send(path, "GET", null, header, "inventory:::1:"));
+            assertEquals(1, last.getAsJsonArray("rows").size());
+            assertEquals("test:1", last.getAsJsonArray("rows").get(0).getAsJsonObject().get("key").getAsString());
+            var details = object(fixture.send(path, "GET", null, header, "inventory:::1:test%3A1"));
+            assertEquals(1, details.getAsJsonArray("locations").size());
+            assertEquals(1, details.getAsJsonArray("locations").get(0).getAsJsonObject().get("loose").getAsInt());
+            assertTrue(object(fixture.send(path, "GET", null)).has("containers"));
+            var versions = object(fixture.send("/v1/sync-versions", "GET", null, header, "storage"));
+            assertEquals(java.util.Set.of("warehouse", "auth"), versions.getAsJsonObject("versions").keySet());
+        }
+    }
+
     @Test
     void syncPollingSkipsInventoryAndWarehouseQueryOnlyAcceptsOneBoolean() throws Exception {
         var store = new ConfigStore(directory.resolve("stowling.json"));
@@ -1089,7 +1122,7 @@ class V2ControlServerTest {
             var page = fixture.send("/coordinates.html", "GET", null);
             assertEquals(200, page.statusCode());
             assertTrue(page.body().contains("class=\"coordinate-shell\""));
-            assertTrue(page.body().contains("src=\"/coordinate-editor.js\""));
+            assertTrue(page.body().contains("src=\"/coordinate-editor.js?v="));
             for (String path : List.of("/coordinate-editor.js", "/coordinate-editor-model.js")) {
                 var asset = fixture.send(path, "GET", null);
                 assertEquals(200, asset.statusCode());

@@ -49,7 +49,9 @@ public final class RestockPacking {
         int wanted = gap.wantedItems();
         if (wanted <= 0) return empty(gap.reason());
         int ready = Math.min(wanted, stock.available().getOrDefault(product, 0));
-        if (ready > 0) return existingProducts(gap, stock, space, stackLimit, recipe, ready, !stations.isEmpty());
+        // The direct pass has no recipe snapshot, even if placement already located a station.
+        if (ready > 0) return existingProducts(gap, stock, space, stackLimit, recipe, ready, book != null && !stations.isEmpty());
+        if (book == null) return empty("没有可直接交付的现货");
         var whole = recipe.apply(wanted, stock.available());
         int available = (int) Math.min(wanted, whole.produced());
         if (available == 0) return empty("原料不足，无法制作一次");

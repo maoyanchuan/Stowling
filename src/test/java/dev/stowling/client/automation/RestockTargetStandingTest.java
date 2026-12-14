@@ -36,7 +36,7 @@ class RestockTargetStandingTest {
                 ref -> List.of(external));
     }
 
-    @Test void onlyConfiguredStorageCarriesClassificationStandingIntoInspectionAndDelivery() {
+    @Test void onlyConfiguredStorageCarriesClassificationStandingIntoDirectDelivery() {
         var targets = candidates();
         var world = new CraftRestockRoundTest.World();
         world.targets.add(new RestockWork.Target(UUID.randomUUID(), SLAB, 64, targets));
@@ -56,10 +56,9 @@ class RestockTargetStandingTest {
         assertTrue(storage.classificationStanding());
         assertEquals(List.of(FAR, NEAR), storage.entrances());
         assertEquals(200, storage.standingArea().minY());
-        var inspected = world.inspections.get(1);
-        assertEquals(targets.stream().map(RestockTargets.Candidate::target).toList(), inspected);
-        assertFalse(inspected.get(1).classificationStanding());
-        assertFalse(inspected.get(2).classificationStanding());
+        assertEquals(List.of(world.sources(), world.supplies()), world.inspections);
+        assertFalse(targets.get(1).target().classificationStanding());
+        assertFalse(targets.get(2).target().classificationStanding());
         assertEquals(Map.of(SLAB, 1), results.getFirst().restockedBoxes());
         assertEquals(List.of(Map.of(SLAB, 27 * 64)), world.boxesAt(storage));
     }

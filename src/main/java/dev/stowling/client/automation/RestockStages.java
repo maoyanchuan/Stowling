@@ -17,27 +17,14 @@ final class RestockStages {
         this.thresholds = thresholds;
     }
 
-    void recheckAfterPause() {
+    // Unchecked targets may need loose items. Determine their stage lazily in this pass.
+    void begin(Deque<Target> pending) {
+        position.clear();
         priority.clear();
-    }
-
-    // Records help order pending visits. Only a live read can authorize a delivery.
-    void order(Deque<Target> pending, RestockWork game) {
-        var records = new HashMap<BlockPosition, RestockStock>();
-        for (var it = pending.iterator(); it.hasNext();) {
-            var target = it.next();
-            // Until the first visit even a recorded full chest may have been emptied by a player.
-            position.putIfAbsent(target, position.size());
-            if (priority.computeIfAbsent(target, ignored -> 0L) == 0) continue;
-            for (var c : target.candidates()) {
-                records.computeIfAbsent(c.target().physicalPosition(), p -> game.recorded(c.target()).orElse(null));
-            }
-            var choice = choose(target, records, Integer.MAX_VALUE);
-            // A new shortage can move an item forward. Only a live read may move it back.
-            if (choice.stage() == Long.MAX_VALUE && priority.get(target) == Long.MAX_VALUE) it.remove();
-            else priority.merge(target, choice.stage(), Math::min);
+        for (var target : pending) {
+            position.put(target, position.size());
+            priority.put(target, 0L);
         }
-        sort(pending);
     }
 
     private void sort(Deque<Target> pending) {

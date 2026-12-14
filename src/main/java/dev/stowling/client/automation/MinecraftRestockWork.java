@@ -27,6 +27,8 @@ final class MinecraftRestockWork implements RestockWork {
     private final String dimension;
     private final List<CategoryZoneDefinition> zones = new ArrayList<>();
     private final Map<WorkstationType, Station> stations = new EnumMap<>(WorkstationType.class);
+    // For chests accessed by this task, prefer warehouse receipts over earlier player memories.
+    private final Set<BlockPosition> visited = new HashSet<>();
     private final Set<BlockPosition> targetPositions = new HashSet<>();
 
     MinecraftRestockWork(Minecraft client, TaskExecutionContext context, CraftRestockConfig config,
@@ -140,6 +142,7 @@ final class MinecraftRestockWork implements RestockWork {
     }
 
     public Optional<RestockStock> recorded(ContainerTarget target) {
+        if (visited.contains(target.physicalPosition())) return RestockStock.recorded(context.workspace().warehouse(), target);
         // The active bank also remembers chests opened by the player or in a previous session.
         var bank = MemoryBankAccess.INSTANCE.getLoaded();
         if (client.level != null && bank.isPresent()) {
@@ -169,6 +172,7 @@ final class MinecraftRestockWork implements RestockWork {
             var fresh = new LinkedHashMap<BlockPosition,RestockStock>();
             for (var t : targets) if (!failed.contains(t.physicalPosition()))
                 RestockStock.recorded(context.workspace().warehouse(), t).ifPresent(s -> fresh.put(t.physicalPosition(), s));
+            visited.addAll(fresh.keySet());
             done.accept(fresh);
             return TaskModuleResult.succeeded("已完成现场盘点");
         });
@@ -185,7 +189,10 @@ final class MinecraftRestockWork implements RestockWork {
                 RestockPacking.Space.from(pack, workspace), this::stackLimit);
     }
 
-    public TaskModuleExecutor borrow(ContainerTarget source, String key) { return warehouse.withdrawBox(source, key); }
+    public TaskModuleExecutor borrow(ContainerTarget source, String key) {
+        visited.add(source.physicalPosition());
+        return warehouse.withdrawBox(source, key);
+    }
     public TaskModuleExecutor giveBack(ContainerTarget source, String key) { return warehouse.returnBox(source, key); }
 
     public TaskModuleExecutor supply(List<ContainerTarget> sources, int n, Consumer<Map<String,Integer>> done) {
@@ -209,16 +216,24 @@ final class MinecraftRestockWork implements RestockWork {
     }
 
     public TaskModuleExecutor place(String key, Consumer<PlacedBox> done, Runnable noSite) {
-        var anchor = new ContainerTarget(stations.values().iterator().next().position(), "station");
+        var anchor = packingAnchor();
         return place(key, anchor, area(config.boxPlacementArea() != null ? config.boxPlacementArea() : config.workArea()), done, noSite);
+    }
+
+    private ContainerTarget packingAnchor() {
+        if (stations.isEmpty()) stations();
+        if (!stations.isEmpty()) return new ContainerTarget(stations.values().iterator().next().position(), "station");
+        // Ready products can be unpacked without a crafting station.
+        var p = Objects.requireNonNull(client.player, "角色不可用").blockPosition();
+        return new ContainerTarget(new BlockPosition(p.getX(), p.getY(), p.getZ()), "player");
     }
 
     public TaskModuleExecutor placeForMerge(String key, ContainerTarget storage, Consumer<PlacedBox> done, Runnable noSite) {
         if (storage != null) return place(key, storage, storage.storagePolicy().packingArea(), done, noSite);
-        var station = stations.values().iterator().next();
-        var anchor = new ContainerTarget(station.position(), "station");
+        var anchor = packingAnchor();
+        var stand = stations.values().stream().findFirst().map(Station::standing).orElse(anchor.position());
         var allowed = area(config.boxPlacementArea() != null ? config.boxPlacementArea() : config.workArea());
-        if (allowed == null) allowed = PackingStandSearch.bounds(station.standing() == null ? station.position() : station.standing(), 4, 2);
+        if (allowed == null) allowed = PackingStandSearch.bounds(stand, 4, 2);
         return place(key, anchor, allowed, done, null);
     }
 
@@ -275,12 +290,12 @@ final class MinecraftRestockWork implements RestockWork {
     }
 
     public TaskModuleExecutor deposit(List<ContainerTarget> targets, String key, int n, IntConsumer done) {
-        var transfer = transfers.deposit(targets, Map.of(key,n), (req,r) -> {});
+        var transfer = transfers.deposit(targets, Map.of(key,n), (req,r) -> visited.add(req.target().physicalPosition()));
         return settled(transfer, r -> { done.accept(transfer.confirmed().getOrDefault(key,0)); return r; });
     }
 
     public TaskModuleExecutor depositBoxes(ContainerTarget target, Map<String,Integer> counts, Consumer<Map<String,Integer>> done) {
-        var transfer = transfers.deposit(List.of(target), counts, (req,r) -> {});
+        var transfer = transfers.deposit(List.of(target), counts, (req,r) -> visited.add(req.target().physicalPosition()));
         return settled(transfer, r -> { done.accept(transfer.confirmed()); return r; });
     }
 

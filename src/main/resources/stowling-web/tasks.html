@@ -400,7 +400,7 @@
                                                     <label class="move-field" for="craft-restock-strategy">
                                                         <span class="settings-copy">
                                                             <span>补货策略</span>
-                                                            <span class="settings-description">分阶段补货优先照顾库存不足 27 组的物品。</span>
+                                                            <span class="settings-description">合成前按原料分组查箱，先单种再组合。原料够时一盒起做，分阶段时组内优先补不足 27 组的物品。</span>
                                                         </span>
                                                         <select id="craft-restock-strategy">
                                                             <option value="ORDERED" data-description="按配置顺序逐个补满">按顺序补满</option>
@@ -455,7 +455,7 @@
                                                         <span class="settings-copy">
                                                             <span>超产与副产物溢出点（可选）</span>
                                                             <span class="settings-description">
-                                                                超产先回原料区，副产物先送目标箱。这里也放不下的留在背包。
+                                                                多余成品和副产物先送储存箱，放不下再送到这里。选用原料区可供后续合成使用。
                                                             </span>
                                                         </span>
                                                         <select id="craft-restock-overflow"></select>

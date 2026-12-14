@@ -58,12 +58,14 @@ public final class RestockPacking {
         var delivery = RestockTargets.deliver(gap, available, Map.of(), Map.of());
         int goal = available - Math.toIntExact(delivery.remainder().getOrDefault(product, 0L));
         if (goal == 0) return empty("成品不足整盒，目标箱没有可收散货或半盒的位置");
+        if (wanted > gap.capacity()) goal = available;
         int boxes = Math.ceilDiv(goal, size);
         if (whole.produced() > goal && whole.requested() != goal) whole = recipe.apply(goal, stock.available());
 
         var batches = RestockCraftBatches.split(whole, goal, space.workspace(), stackLimit, recipe);
         if (batches.isEmpty()) throw new IllegalStateException("工作区无法完成一小批合成");
-        if (batches.size() == 1 && delivery.allocations().stream()
+        boolean keepTail = goal > gap.capacity() && gap.tailDestination() != null;
+        if (!keepTail && batches.size() == 1 && delivery.allocations().stream()
                 .allMatch(a -> a.fullBoxes() == 0 && a.partialBoxItems() == 0)) {
             var batch = batches.getFirst();
             var load = select(stock, batch.craft().baseMaterials());
@@ -109,10 +111,18 @@ public final class RestockPacking {
         if (canCraft && missing > 0 && gap.wantedItems() >= size) {
             var ingredients = new LinkedHashMap<>(stock.available());
             ingredients.remove(key);
-            var plan = recipe.apply(missing, ingredients);
+            var plan = recipe.apply(size, ingredients);
+            if (plan.complete()) {
+                // A sealed-only target does not require breaking up ready stock for a few crafts.
+                ready = 0;
+                missing = size;
+            } else if (plan.produced() >= missing) {
+                plan = recipe.apply(missing, ingredients);
+            }
             if (plan.complete()) batches.addAll(RestockCraftBatches.split(plan, missing,
                     space.workspace(), limit, recipe));
         }
+        if (ready == 0 && batches.isEmpty()) return empty("工作区无法完成一小批合成");
         if (batches.isEmpty() && RestockTargets.deliver(gap, ready, Map.of(), Map.of())
                 .remainder().getOrDefault(key, 0L) > 0) return empty("现货和可制作数量不足一整盒");
         // Take only the quantity each packing cycle can physically carry.

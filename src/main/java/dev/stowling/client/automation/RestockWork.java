@@ -32,6 +32,7 @@ interface RestockWork {
     }
     TaskModuleExecutor placeForMerge(String key, ContainerTarget storage, Consumer<PlacedBox> done, Runnable noSite);
     TaskModuleExecutor unpackNear(String key, ContainerTarget chest, Consumer<PlacedBox> done, Runnable noSite);
+    TaskModuleExecutor placeNearChest(String key, ContainerTarget chest, Consumer<PlacedBox> done, Runnable noSite);
     int freeBoxSlots();
     RestockPacking.Space haulSpace();
     int pickupRoom(String key, int limit, int reserveBoxSlots);

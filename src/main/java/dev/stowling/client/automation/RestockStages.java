@@ -72,6 +72,7 @@ final class RestockStages {
         return result;
     }
 
+    int remaining(Target t) { return active.get(t).left(); }
     int stage(Target t) { return active.get(t).stage(); }
     void include(Target t, int stage) {
         active.compute(t, (key, batch) -> new Batch(stage, batch == null ? allowance(t) : batch.left()));
@@ -119,7 +120,9 @@ final class RestockStages {
         return true;
     }
 
-    record Choice(int stage, RestockTargets.Gap gap, String reason) {}
+    record Choice(int stage, RestockTargets.Gap gap, String reason, long boxRoom) {
+        Choice(int stage, RestockTargets.Gap gap, String reason) { this(stage, gap, reason, 0); }
+    }
 
     Choice choose(Target t, Map<BlockPosition, RestockStock> reads) {
         if (finished.contains(t)) return new Choice(0, null, "");
@@ -156,7 +159,8 @@ final class RestockStages {
             allowance = allowance(t);
             all = RestockTargets.assess(t.item(), t.limit(), t.candidates(), allowance, reads);
         }
-        if (shelf != null) return select(all, shelf, stage, shelf.loose());
+        if (shelf != null) return select(all, shelf, stage, shelf.loose(),
+                all.unknown().isEmpty() ? Math.max(0, missing) : 0);
         if (!all.unknown().isEmpty()) return new Choice(0, null, "部分目标箱库存未知，无法确认累计盒数");
         if (preferred == null || missing <= 0) return new Choice(0, null, "");
         // A mixed shelf can need just a few loose stacks. Send the remaining
@@ -166,13 +170,13 @@ final class RestockStages {
             int rounded = (int)Math.min(Integer.MAX_VALUE, Math.ceilDiv((long)allowance, size) * size);
             all = RestockTargets.assess(t.item(), t.limit(), t.candidates(), rounded, reads);
         }
-        return select(all, preferred, stage, missing);
+        return select(all, preferred, stage, missing, missing);
     }
 
-    private static Choice select(RestockTargets.Gap all, RestockTargets.Room room, int stage, long missing) {
+    private static Choice select(RestockTargets.Gap all, RestockTargets.Room room, int stage, long missing, long boxRoom) {
         long capacity = Math.min(missing, room.capacity(all.stackLimit()));
         var gap = new RestockTargets.Gap(all.item(), all.stackLimit(), capacity,
                 (int) Math.min(capacity, all.wantedItems()), all.reason(), List.of(room), List.of());
-        return new Choice(stage, gap, "");
+        return new Choice(stage, gap, "", boxRoom);
     }
 }

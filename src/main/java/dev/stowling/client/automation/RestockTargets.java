@@ -137,10 +137,42 @@ public final class RestockTargets {
     }
 
     public record Gap(String item, int stackLimit, long capacity, int wantedItems, String reason,
-            List<Room> rooms, List<ContainerTarget> unknown) {
-        Gap withItemLimit(int limit) {
-            return new Gap(item, stackLimit, capacity, Math.min(wantedItems, limit), reason, rooms, unknown);
+            List<Room> rooms, List<ContainerTarget> unknown, ContainerTarget tailDestination) {
+        public Gap(String item, int stackLimit, long capacity, int wantedItems, String reason,
+                List<Room> rooms, List<ContainerTarget> unknown) {
+            this(item, stackLimit, capacity, wantedItems, reason, rooms, unknown, null);
         }
+        Gap withItemLimit(int limit) {
+            return new Gap(item, stackLimit, capacity, Math.min(wantedItems, limit), reason, rooms, unknown, tailDestination);
+        }
+        Gap withoutTail() { return new Gap(item, stackLimit, capacity, wantedItems, reason, rooms, unknown); }
+    }
+
+    /** Keep the current shelf first, then use other verified loose slots and existing partial boxes.
+     * The production request may exceed the amount these destinations can actually accept. */
+    static Gap unpackedBatch(Gap selected, List<Room> verified, int request, int allowance, long boxRoom) {
+        var first = selected.rooms().getFirst();
+        var rooms = new ArrayList<Room>();
+        rooms.add(first);
+        for (var room : verified)
+            if (!room.target().equals(first.target()) && room.unpackedSpace() > 0) rooms.add(room);
+        long loose = rooms.stream().mapToLong(Room::loose).sum();
+        long unpacked = rooms.stream().mapToLong(Room::unpackedSpace).sum();
+        long capacity = Math.min(allowance, Math.min(unpacked, loose + boxRoom));
+        ContainerTarget tail = null;
+        if (capacity < request && boxRoom >= request - loose) {
+            tail = verified.stream().filter(r -> r.fullBoxes() > 0 && r.partialDestination() != null)
+                    .map(Room::partialDestination).findFirst().orElse(null);
+        }
+        // Reserve every shelf before filling partial boxes, so a first chest cannot spend
+        // another shelf's space on boxed inventory beyond the current stage.
+        var unpackedOnly = new ArrayList<Room>();
+        for (var r : rooms) if (r.loose() > 0)
+            unpackedOnly.add(new Room(r.target(), r.loose(), List.of(), 0, null));
+        if (boxRoom > 0) for (var r : rooms) if (!r.topUps().isEmpty())
+            unpackedOnly.add(new Room(r.target(), 0, r.topUps(), 0, null));
+        return new Gap(selected.item(), selected.stackLimit(), capacity, request, "",
+                List.copyOf(unpackedOnly), selected.unknown(), tail);
     }
 
     /** fresh contains only successful reads from this visit, keyed by physical position. */

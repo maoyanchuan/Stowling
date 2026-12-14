@@ -236,6 +236,11 @@ final class MinecraftRestockWork implements RestockWork {
         return new WarehouseVisit(context.navigation(), chest, () -> placeForMerge(key, chest, done, noSite));
     }
 
+    public TaskModuleExecutor placeNearChest(String key, ContainerTarget chest, Consumer<PlacedBox> done, Runnable noSite) {
+        // Reaching the chest can leave the player on stairs or a different floor.
+        return place(key, chest, PackingStandSearch.bounds(chest.position(), 4, 2), done, noSite);
+    }
+
     public RestockPacking.Space haulSpace() {
         context.inventory().observe();
         var pack = context.inventory().backpackContents().orElseThrow(() -> new IllegalStateException("无法读取背包"));

@@ -307,7 +307,8 @@ def test_pickup_omits_retired_cache_hand_reselect_control(console):
     first = page.locator(f'#auto-task-list article[data-task-id="{pickup_id}"]')
     first.locator(".pickup-task-expand").click()
     assert page.locator("#auto-cache-hand-reselect").count() == 0
-    page.locator("#auto-pickup-toggle").click()
+    expect(page.locator(".task-select-wrap:has(> #auto-detection-point) > .task-select-trigger")).to_be_visible()
+    page.locator("#auto-pickup-params-summary").click()
     page.locator("#auto-pickup-radius").fill("3")
     expect(page.locator("#auto-task-message")).to_contain_text("已自动保存")
     assert any(method == "PUT" and path == f"/v1/auto-classify-tasks/{pickup_id}"
@@ -375,7 +376,7 @@ def test_task_entries_locate_missing_settings_and_keep_drafts(console):
     if theme == "gray":
         page.set_viewport_size({"width": 390, "height": 820})
     page.goto("http://stowling.test/tasks.html")
-    expect(page.locator(".move-task-options button:enabled")).to_have_count(7)
+    expect(page.locator(".move-task-options button:enabled")).to_have_count(8)
     for entry, field in [
         ("new-move-task", "move-saved-coordinate"),
         ("new-auto-task", "auto-detection-point"),
@@ -420,7 +421,7 @@ def test_start_error_reopens_saved_task_and_marks_nested_field(console):
     card = page.locator(f'#auto-task-list article[data-task-id="{pickup_id}"]')
     card.locator(".pickup-task-header input").click()
     expect(card.locator(".task-issue")).to_contain_text("检测间隔")
-    expect(card.locator("#auto-pickup-toggle")).to_have_attribute("aria-expanded", "true")
+    expect(card.locator("#auto-pickup-params-summary")).to_have_attribute("aria-expanded", "true")
     expect(card.locator("#auto-detection-interval")).to_be_focused()
     expect(card.locator("#auto-detection-interval")).to_have_attribute("aria-invalid", "true")
     expect(page.locator("#move-task-form")).to_be_hidden()
@@ -435,6 +436,7 @@ def test_classification_limit_in_nested_menus_is_revealed_without_saving(console
     page, _, writes, *_ = console
     page.goto("http://stowling.test/tasks.html")
     page.locator("#new-classification-task").click()
+    page.locator("#auto-packing-summary").click()
     page.locator("#auto-empty-warehouse-enabled").check()
     page.locator("#auto-empty-warehouse-location").select_option(index=1, force=True)
     retain = page.locator("#auto-empty-cache-retain")
@@ -446,8 +448,10 @@ def test_classification_limit_in_nested_menus_is_revealed_without_saving(console
     toggles = page.locator("#auto-empty-box-settings .settings-option-toggle")
     for toggle in reversed(toggles.all()):
         toggle.click()
+    page.locator("#auto-packing-summary").click()
     expect(limit).to_be_hidden()
     page.locator("#auto-task-draft .task-switch-help").click()
+    expect(page.locator("#auto-packing-summary")).to_have_attribute("aria-expanded", "true")
     expect(limit).to_be_focused()
     expect(limit).to_have_value("4000")
     expect(page.locator(".task-issue")).to_contain_text("3456")
@@ -489,9 +493,12 @@ def test_interruption_controls_live_in_cleanup_submenus_and_align_with_switches(
         "labelSingleLine": True,
     }
 
+    c_card.locator("#auto-packing-summary").click()
     c_card.locator("#auto-empty-warehouse-enabled").check()
+    c_card.locator("#auto-overflow-toggle").click()
     c_card.locator('label[for="robot-warehouse-enabled"]').click()
     c_card.locator("#auto-overflow-storage-enabled").check()
+    expect(c_card.locator("#auto-overflow-toggle")).to_contain_text("机器人仓库 → 溢出&不可分类")
     centers = c_card.evaluate("""card => {
         const rows = [
             card.querySelector('#auto-empty-box-settings > .settings-option > .settings-option-header'),
@@ -521,28 +528,44 @@ def test_interruption_controls_live_in_cleanup_submenus_and_align_with_switches(
     }""")
     assert m_styles == {"bg": "rgba(0, 0, 0, 0)", "border": "0px", "padLeft": "20px"}
 
-    # 3. Refresh cache: yield inside cleanup submenu without vertical wrapping
+    # 3. Refresh cache: schedule & yield live inside collapsible submenus
     r_card = page.locator(f'#refresh-cache-list article[data-task-id="{refresh_a}"]')
     r_card.locator(".pickup-task-expand").click()
+    r_schedule = r_card.locator("#refresh-schedule-settings")
+    expect(r_schedule.locator("#refresh-schedule-description")).to_have_text("仅手动")
+    expect(r_card.locator("#refresh-schedule-mode + .task-select-trigger")).to_be_hidden()
+    r_schedule.locator("#refresh-schedule-summary").click()
+    expect(r_card.locator("#refresh-schedule-mode + .task-select-trigger")).to_be_visible()
     r_cleanup = r_card.locator("#refresh-cleanup-settings")
     expect(r_cleanup.locator("#refresh-cleanup-description")).to_have_text("随时中断")
     r_cleanup.locator("#refresh-cleanup-summary").click()
     r_row = r_cleanup.locator(".move-field:has(#refresh-yield)")
     assert r_row.evaluate("row => getComputedStyle(row).display === 'grid' && row.firstElementChild.getBoundingClientRect().height < 40")
 
-    # 4. Auto-eat: special task aligns in 2-column grid and refill coordinate label keeps 16px
+    # 4. Auto-eat: special task lives inside schedule submenu and aligns cleanly
     e_card = page.locator(f'#auto-eat-list article[data-task-id="{eat_id}"]')
     e_card.locator(".pickup-task-expand").click()
+    expect(e_card.locator("#auto-eat-schedule-description")).to_have_text("优先插队 · 吃完恢复原任务")
+    expect(e_card.locator("#auto-eat-special + .task-select-trigger")).to_be_hidden()
+    e_card.locator("#auto-eat-schedule-summary").click()
     special_row = e_card.locator(".move-field:has(#auto-eat-special)")
+    expect(special_row.locator(".task-select-trigger")).to_be_visible()
     assert special_row.evaluate("""row => {
         const label = row.firstElementChild.getBoundingClientRect();
         const trigger = row.querySelector('.task-select-trigger').getBoundingClientRect();
-        const note = row.querySelector('small').getBoundingClientRect();
-        return getComputedStyle(row).display === 'grid'
-            && label.bottom <= note.top + 2 && label.right <= trigger.left + 2;
+        return label.right <= trigger.left + 2;
     }""")
     e_card.locator("#auto-eat-refill").check()
     assert e_card.locator('label[for="auto-eat-coordinate"]').evaluate(
         "el => getComputedStyle(el).fontSize"
     ) == "16px"
+
+    # 5. Organize zones: overflow & empty box settings live inside collapsible submenu
+    page.locator("#new-organize-zones-task").click()
+    o_card = page.locator("#organize-zones-editor")
+    expect(o_card.locator("#organize-extra-description")).to_have_text("均不指定 · 超额物留在原箱")
+    expect(o_card.locator("#organize-overflow + .task-select-trigger")).to_be_hidden()
+    o_card.locator("#organize-extra-summary").click()
+    expect(o_card.locator("#organize-overflow + .task-select-trigger")).to_be_visible()
+    expect(o_card.locator("#organize-empty + .task-select-trigger")).to_be_visible()
 

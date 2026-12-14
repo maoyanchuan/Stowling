@@ -199,7 +199,7 @@ body[data-page="tasks"] #auto-remainder-settings .settings-option-header {
     gap: 16px;
 }
 
-body[data-page="tasks"] #auto-unified-overflow-settings
+body[data-page="tasks"] #auto-remainder-settings
     .auto-config-section[data-enabled="false"] .auto-phase-copy strong,
 body[data-page="tasks"] .auto-eat-task-form .auto-eat-switch-row[data-enabled="false"]
     .settings-copy > label {
@@ -431,7 +431,8 @@ body[data-page] .material-task-form .task-cleanup-fields.settings-detail {
     padding: 2px 0 18px 20px;
 }
 
-.auto-task-form[data-kind="CLASSIFICATION"] #auto-sort-body > .task-settings-inner {
+.auto-task-form[data-kind="CLASSIFICATION"] #auto-sort-body > .task-settings-inner,
+.auto-task-form[data-kind="PICKUP"] #auto-pickup-body > .task-settings-inner {
     padding: 0;
 }
 
@@ -852,7 +853,7 @@ body[data-page] .task-select-option:focus-visible {
     color: var(--tile-stroke, var(--accent-strong));
 }
 
-.craft-restock-task-form .settings-disclosure .settings-detail .settings-detail .task-settings-inner {
+:is(.craft-restock-task-form, .refresh-cache-task-form) .settings-disclosure .settings-detail .settings-detail .task-settings-inner {
     padding: 0 0 6px 0;
 }
 

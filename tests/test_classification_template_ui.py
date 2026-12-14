@@ -62,10 +62,18 @@ def test_tight_container_approach_baseline_is_omitted_from_saved_settings(
 def classification_page() -> Iterator[Any]:
     playwright = pytest.importorskip("playwright.sync_api")
     with playwright.sync_playwright() as runtime:
+        browser = None
         try:
             browser = runtime.chromium.launch()
         except playwright.Error as error:
-            pytest.skip(f"Playwright Chromium is required: {error}")
+            for channel in ("msedge", "chrome"):
+                try:
+                    browser = runtime.chromium.launch(channel=channel)
+                    break
+                except playwright.Error:
+                    continue
+            if browser is None:
+                pytest.skip(f"Playwright Chromium is required: {error}")
         page = browser.new_page(viewport={"width": 1000, "height": 1000})
         html = (WEB / "tasks.html").read_text(encoding="utf-8")
         html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
@@ -187,7 +195,22 @@ def test_removing_open_classification_updates_cards_and_controls(
     assert page.locator("#auto-task-form").is_visible()
 
 
+def open_overflow(page: Any) -> None:
+    summary = page.locator("#auto-overflow-toggle")
+    if summary.get_attribute("aria-expanded") != "true":
+        summary.click()
+        settle(page)
+
+
+def open_packing(page: Any) -> None:
+    summary = page.locator("#auto-packing-summary")
+    if summary.get_attribute("aria-expanded") != "true":
+        summary.click()
+        settle(page)
+
+
 def set_robot_warehouse(page: Any, enabled: bool) -> None:
+    open_overflow(page)
     if page.locator("#robot-warehouse-enabled").is_checked() != enabled:
         page.locator('label[for="robot-warehouse-enabled"]').click()
 
@@ -200,6 +223,7 @@ def test_total_overflow_packing_is_regular_and_keeps_saved_values(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
+    open_overflow(page)
     toggle = page.locator("#auto-overflow-packing-enabled")
     assert not toggle.is_checked()
     assert page.locator("#auto-overflow-storage-settings").locator(toggle).count() == 1
@@ -240,6 +264,7 @@ def test_total_overflow_packing_is_regular_and_keeps_saved_values(
     page.locator("#refresh-move-tasks").click()
     page.wait_for_function("!document.querySelector('#refresh-move-tasks').disabled")
     open_settings(page)
+    open_overflow(page)
     total_enabled.check()
     page.wait_for_function("backend.item.remainderPolicy.overflowEnabled === true")
     settle(page)
@@ -258,6 +283,7 @@ def test_overflow_arrows_match_template_and_align_with_independent_switches(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
+    open_overflow(page)
     controls = [
         ("auto-overflow-storage-toggle", "auto-overflow-storage-enabled"),
         ("robot-warehouse-toggle", "robot-warehouse-enabled"),
@@ -305,7 +331,7 @@ def test_overflow_arrows_match_template_and_align_with_independent_switches(
     assert max(arrow_positions) - min(arrow_positions) < 1
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     image = tmp_path / f"overflow-{theme}-{width}.png"
-    page.locator("#auto-unified-overflow-settings").screenshot(path=str(image))
+    page.locator("#auto-overflow-settings").screenshot(path=str(image))
     print(f"Overflow preview: {image}")
 
 
@@ -523,6 +549,7 @@ def test_closed_robot_submenu_keeps_one_rounded_hover_background(
 def test_remainder_destinations_save_and_keep_drafts_when_disabled(classification_page: Any) -> None:
     page = classification_page
     open_settings(page)
+    open_overflow(page)
     enabled = page.locator("#auto-overflow-storage-enabled")
     enabled.check()
     settle(page)
@@ -555,7 +582,8 @@ def test_overflow_contains_robot_and_keeps_independent_switches_and_keyboard_sel
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    section = page.locator("#auto-unified-overflow-settings")
+    open_overflow(page)
+    section = page.locator("#auto-overflow-settings")
     assert section.locator("#robot-warehouse-settings").count() == 1
     assert page.locator("#robot-warehouse-enabled").is_visible()
     page.locator("#auto-overflow-storage-enabled").check()
@@ -607,6 +635,7 @@ def test_empty_box_warehouse_retains_drafts_when_each_switch_is_disabled(
 ) -> None:
     page = classification_page
     open_settings(page)
+    open_packing(page)
     host = page.locator("#auto-empty-box-settings")
     enabled = host.locator("#auto-empty-warehouse-enabled")
     enabled.check()
@@ -646,6 +675,7 @@ def test_empty_box_warehouse_dropdown_supports_keyboard_and_fits_the_window(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
+    open_packing(page)
     page.locator("#auto-empty-warehouse-enabled").check()
     settle(page)
     sections = page.locator("#auto-empty-box-settings .settings-option")

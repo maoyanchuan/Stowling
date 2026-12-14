@@ -109,6 +109,14 @@
     const interval = id("refresh-interval");
     const unit = id("refresh-interval-unit");
     const yieldSelect = id("refresh-yield");
+    const scheduleDescription = id("refresh-schedule-description");
+    const scheduleSettings = id("refresh-schedule-settings")
+        ? Settings.bindDisclosure(
+            id("refresh-schedule-settings"),
+            id("refresh-schedule-summary"),
+            id("refresh-schedule-options")
+        )
+        : null;
     const cleanupDescription = id("refresh-cleanup-description");
     const cleanupSettings = id("refresh-cleanup-settings")
         ? Settings.bindDisclosure(
@@ -249,6 +257,17 @@
         fieldset.disabled = disabled || !editAllowed || editingRunning;
         remove.hidden = !selectedTaskId || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
+        if (scheduleDescription) {
+            if (mode.value === "DAILY") {
+                scheduleDescription.textContent = time.value ? `每天 ${time.value}` : "每天固定时间（未设时间）";
+            } else if (mode.value === "INTERVAL") {
+                const minutes = Number(interval.value) * Number(unit.value);
+                scheduleDescription.textContent = Number.isSafeInteger(minutes) && minutes >= 1
+                    ? intervalLabel(minutes) : "每隔指定时长（未设间隔）";
+            } else {
+                scheduleDescription.textContent = "仅手动";
+            }
+        }
         if (cleanupDescription && yieldSelect) {
             const chosen = yieldSelect.selectedOptions?.[0]
                 || Array.from(yieldSelect.options || []).find(option => option.value === yieldSelect.value);
@@ -459,6 +478,7 @@
     /** @param {object|null} task @returns {void} */
     function fillForm(task) {
         id("refresh-yield").value = task?.cleanupPolicy?.yieldMode || "IMMEDIATE";
+        scheduleSettings?.setExpanded(false);
         cleanupSettings?.setExpanded(false);
         const draft = settings(task?.steps?.[0]?.parameters);
         const schedule = task && schedules[task.id];

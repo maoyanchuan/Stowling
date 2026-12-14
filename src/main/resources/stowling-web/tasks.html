@@ -658,15 +658,42 @@
                                                 <option value="all">全部整理</option>
                                             </select>
                                         </div>
-                                        <div class="move-field">
-                                            <span class="settings-copy"><label for="organize-overflow">超额物品送往</label></span>
-                                            <select id="organize-overflow" aria-label="超额物品送往"></select>
-                                        </div>
-                                        <div class="move-field">
-                                            <span class="settings-copy"><label for="organize-empty">空盒仓库</label></span>
-                                            <select id="organize-empty" aria-label="空盒仓库"></select>
-                                        </div>
-                                        <p class="move-target-note">接收位置请选在整理范围外；不指定时超额物留在原箱。</p>
+                                        <details id="organize-extra-settings"
+                                                 class="settings-disclosure">
+                                            <summary id="organize-extra-summary"
+                                                     class="settings-row">
+                                                <span class="settings-copy">
+                                                    <strong>溢出与空盒设置</strong>
+                                                    <span id="organize-extra-description"
+                                                          class="settings-description">
+                                                        均不指定 · 超额物留在原箱
+                                                    </span>
+                                                </span>
+                                                <span class="settings-chevron"
+                                                      aria-hidden="true">
+                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor"
+                                                         stroke-width="1.8" stroke-linecap="round"
+                                                         stroke-linejoin="round">
+                                                        <path d="m6 9 6 6 6-6" />
+                                                    </svg>
+                                                </span>
+                                            </summary>
+                                            <div id="organize-extra-options"
+                                                 class="settings-detail" hidden>
+                                                <div class="task-settings-inner">
+                                                    <div class="move-field">
+                                                        <span class="settings-copy"><label for="organize-overflow">超额物品送往</label></span>
+                                                        <select id="organize-overflow" aria-label="超额物品送往"></select>
+                                                    </div>
+                                                    <div class="move-field">
+                                                        <span class="settings-copy"><label for="organize-empty">空盒仓库</label></span>
+                                                        <select id="organize-empty" aria-label="空盒仓库"></select>
+                                                    </div>
+                                                    <p class="move-target-note">接收位置请选在整理范围外；不指定时超额物留在原箱。</p>
+                                                </div>
+                                            </div>
+                                        </details>
                                         <p id="organize-message" class="field-message" role="status" aria-live="polite" hidden></p>
                                         <div class="coordinate-task-actions">
                                             <button id="save-organize-task" type="submit" class="primary">保存任务</button>
@@ -729,62 +756,89 @@
                                                     aria-describedby="refresh-cache-target-note">
                                             </select>
                                         </div>
-                                        <label class="move-field" for="refresh-schedule-mode">
-                                            <span>触发方式</span>
-                                            <select id="refresh-schedule-mode">
-                                                <option value="MANUAL"
-                                                        data-description="开启任务开关时执行一次刷新">
-                                                    仅手动
-                                                </option>
-                                                <option value="DAILY"
-                                                        data-description="启用后每天在设定时间刷新">
-                                                    每天固定时间
-                                                </option>
-                                                <option value="INTERVAL"
-                                                        data-description="启用后按设定的时间间隔刷新">
-                                                    每隔指定时长
-                                                </option>
-                                            </select>
-                                        </label>
-                                        <div id="refresh-daily-field" class="settings-detail" hidden>
-                                            <div class="task-settings-inner">
-                                                <div class="move-field">
-                                                    <span class="settings-copy">
-                                                        <label for="refresh-daily-time">
-                                                            每天触发时间
-                                                        </label>
-                                                        <span id="refresh-zone"
-                                                              class="settings-description"></span>
+                                        <details id="refresh-schedule-settings"
+                                                 class="settings-disclosure">
+                                            <summary id="refresh-schedule-summary"
+                                                     class="settings-row">
+                                                <span class="settings-copy">
+                                                    <strong>触发方式</strong>
+                                                    <span id="refresh-schedule-description"
+                                                          class="settings-description">
+                                                        仅手动
                                                     </span>
-                                                    <input id="refresh-daily-time" type="time"
-                                                           aria-describedby="refresh-zone" required>
+                                                </span>
+                                                <span class="settings-chevron"
+                                                      aria-hidden="true">
+                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor"
+                                                         stroke-width="1.8" stroke-linecap="round"
+                                                         stroke-linejoin="round">
+                                                        <path d="m6 9 6 6 6-6" />
+                                                    </svg>
+                                                </span>
+                                            </summary>
+                                            <div id="refresh-schedule-options"
+                                                 class="settings-detail" hidden>
+                                                <div class="task-settings-inner">
+                                                    <label class="move-field" for="refresh-schedule-mode">
+                                                        <span>触发方式</span>
+                                                        <select id="refresh-schedule-mode">
+                                                            <option value="MANUAL"
+                                                                    data-description="开启任务开关时执行一次刷新">
+                                                                仅手动
+                                                            </option>
+                                                            <option value="DAILY"
+                                                                    data-description="启用后每天在设定时间刷新">
+                                                                每天固定时间
+                                                            </option>
+                                                            <option value="INTERVAL"
+                                                                    data-description="启用后按设定的时间间隔刷新">
+                                                                每隔指定时长
+                                                            </option>
+                                                        </select>
+                                                    </label>
+                                                    <div id="refresh-daily-field" class="settings-detail" hidden>
+                                                        <div class="task-settings-inner">
+                                                            <div class="move-field">
+                                                                <span class="settings-copy">
+                                                                    <label for="refresh-daily-time">
+                                                                        每天触发时间
+                                                                    </label>
+                                                                    <span id="refresh-zone"
+                                                                          class="settings-description"></span>
+                                                                </span>
+                                                                <input id="refresh-daily-time" type="time"
+                                                                       aria-describedby="refresh-zone" required>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                    <div id="refresh-interval-field" class="settings-detail"
+                                                         hidden>
+                                                        <div class="task-settings-inner">
+                                                            <label class="move-field" for="refresh-interval">
+                                                                <span>刷新间隔</span>
+                                                                <input id="refresh-interval" type="number"
+                                                                       min="1" step="1" required>
+                                                            </label>
+                                                            <label class="move-field"
+                                                                   for="refresh-interval-unit">
+                                                                <span>时间单位</span>
+                                                                <select id="refresh-interval-unit">
+                                                                    <option value="1"
+                                                                            data-description="按分钟计算刷新间隔">
+                                                                        分钟
+                                                                    </option>
+                                                                    <option value="60"
+                                                                            data-description="按小时计算刷新间隔">
+                                                                        小时
+                                                                    </option>
+                                                                </select>
+                                                            </label>
+                                                        </div>
+                                                    </div>
                                                 </div>
                                             </div>
-                                        </div>
-                                        <div id="refresh-interval-field" class="settings-detail"
-                                             hidden>
-                                            <div class="task-settings-inner">
-                                                <label class="move-field" for="refresh-interval">
-                                                    <span>刷新间隔</span>
-                                                    <input id="refresh-interval" type="number"
-                                                           min="1" step="1" required>
-                                                </label>
-                                                <label class="move-field"
-                                                       for="refresh-interval-unit">
-                                                    <span>时间单位</span>
-                                                    <select id="refresh-interval-unit">
-                                                        <option value="1"
-                                                                data-description="按分钟计算刷新间隔">
-                                                            分钟
-                                                        </option>
-                                                        <option value="60"
-                                                                data-description="按小时计算刷新间隔">
-                                                            小时
-                                                        </option>
-                                                    </select>
-                                                </label>
-                                            </div>
-                                        </div>
+                                        </details>
                                         <details id="refresh-cleanup-settings"
                                                  class="settings-disclosure">
                                             <summary id="refresh-cleanup-summary"
@@ -1288,16 +1342,43 @@
                                                 </div>
                                             </div>
                                         </div>
-                                        <label class="move-field" for="auto-eat-special">
-                                            <span class="settings-copy">
-                                                <span>特殊任务</span>
-                                                <span class="settings-description">开启后优先排队，吃完自动恢复原任务。</span>
-                                            </span>
-                                            <select id="auto-eat-special">
-                                                <option value="false" data-description="按入队顺序执行，进食期间不让位">关闭</option>
-                                                <option value="true" selected data-description="排到队首，等待安全让位，吃完恢复原任务">开启</option>
-                                            </select>
-                                        </label>
+                                        <details id="auto-eat-schedule-settings"
+                                                 class="settings-disclosure">
+                                            <summary id="auto-eat-schedule-summary"
+                                                     class="settings-row">
+                                                <span class="settings-copy">
+                                                    <strong>排队与调度设置</strong>
+                                                    <span id="auto-eat-schedule-description"
+                                                          class="settings-description">
+                                                        优先插队 · 吃完恢复原任务
+                                                    </span>
+                                                </span>
+                                                <span class="settings-chevron"
+                                                      aria-hidden="true">
+                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor"
+                                                         stroke-width="1.8" stroke-linecap="round"
+                                                         stroke-linejoin="round">
+                                                        <path d="m6 9 6 6 6-6" />
+                                                    </svg>
+                                                </span>
+                                            </summary>
+                                            <div id="auto-eat-schedule-options"
+                                                 class="settings-detail" hidden>
+                                                <div class="task-settings-inner">
+                                                    <label class="move-field" for="auto-eat-special">
+                                                        <span class="settings-copy">
+                                                            <span>特殊任务</span>
+                                                            <span class="settings-description">开启后优先排队，吃完自动恢复原任务。</span>
+                                                        </span>
+                                                        <select id="auto-eat-special">
+                                                            <option value="false" data-description="按入队顺序执行，进食期间不让位">关闭</option>
+                                                            <option value="true" selected data-description="排到队首，等待安全让位，吃完恢复原任务">开启</option>
+                                                        </select>
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </details>
                                         <p id="auto-eat-message" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="coordinate-task-actions">
@@ -1412,20 +1493,6 @@
                                                 <option value="">选择缓存位置</option>
                                             </select>
                                         </label>
-                                        <label id="auto-source-box-preprocessing-row"
-                                               class="move-field auto-switch-row"
-                                               for="auto-source-box-preprocessing" hidden inert>
-                                            <span class="settings-copy">
-                                                <span>待分类区整盒预处理</span>
-                                                <span class="settings-description">
-                                                    原满盒直发，够一盒的散料先打包再送。
-                                                </span>
-                                            </span>
-                                            <input id="auto-source-box-preprocessing"
-                                                   class="settings-switch"
-                                                   type="checkbox" role="switch"
-                                                   aria-label="待分类区整盒预处理">
-                                        </label>
                                         <section id="auto-collection-settings"
                                                  class="auto-config-section"
                                                  aria-labelledby="auto-collect-title">
@@ -1496,24 +1563,51 @@
                                                                     </option>
                                                                 </select>
                                                             </label>
-                                                            <label class="move-field"
-                                                                   for="auto-pickup-radius">
-                                                                <span>检测与拾取半径（格）</span>
-                                                                <input id="auto-pickup-radius"
-                                                                       placeholder="跟随点位半径"
-                                                                       type="number" min="1"
-                                                                       max="64"
-                                                                       step="1">
-                                                            </label>
-                                                            <label class="move-field"
-                                                                   for="auto-detection-interval">
-                                                                <span>掉落物检测间隔（秒）</span>
-                                                                <input id="auto-detection-interval"
-                                                                       type="number" min="1"
-                                                                       max="60" step="1" value="1"
-                                                                       required>
-                                                            </label>
                                                         </div>
+                                                        <details id="auto-pickup-params-settings"
+                                                                 class="settings-disclosure">
+                                                            <summary id="auto-pickup-params-summary"
+                                                                     class="settings-row">
+                                                                <span class="settings-copy">
+                                                                    <strong>拾取参数设置</strong>
+                                                                    <span id="auto-pickup-params-description"
+                                                                          class="settings-description">
+                                                                        半径跟随点位 · 每 1 秒检测
+                                                                    </span>
+                                                                </span>
+                                                                <span class="settings-chevron"
+                                                                      aria-hidden="true">
+                                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                                         fill="none" stroke="currentColor"
+                                                                         stroke-width="1.8" stroke-linecap="round"
+                                                                         stroke-linejoin="round">
+                                                                        <path d="m6 9 6 6 6-6" />
+                                                                    </svg>
+                                                                </span>
+                                                            </summary>
+                                                            <div id="auto-pickup-params-options"
+                                                                 class="settings-detail" hidden>
+                                                                <div class="task-settings-inner">
+                                                                    <label class="move-field"
+                                                                           for="auto-pickup-radius">
+                                                                        <span>检测与拾取半径（格）</span>
+                                                                        <input id="auto-pickup-radius"
+                                                                               placeholder="跟随点位半径"
+                                                                               type="number" min="1"
+                                                                               max="64"
+                                                                               step="1">
+                                                                    </label>
+                                                                    <label class="move-field"
+                                                                           for="auto-detection-interval">
+                                                                        <span>掉落物检测间隔（秒）</span>
+                                                                        <input id="auto-detection-interval"
+                                                                               type="number" min="1"
+                                                                               max="60" step="1" value="1"
+                                                                               required>
+                                                                    </label>
+                                                                </div>
+                                                            </div>
+                                                        </details>
                                                     </div>
                                                 </section>
 
@@ -1579,7 +1673,48 @@
                                                 </p>
                                             </div>
                                         </section>
-                                        <div id="auto-empty-box-settings" hidden></div>
+                                        <details id="auto-packing-settings"
+                                                 class="settings-disclosure" hidden>
+                                            <summary id="auto-packing-summary"
+                                                     class="settings-row">
+                                                <span class="settings-copy">
+                                                    <strong>装箱与空盒设置</strong>
+                                                    <span id="auto-packing-description"
+                                                          class="settings-description">
+                                                        未启用整盒预处理 · 未启用空盒仓库
+                                                    </span>
+                                                </span>
+                                                <span class="settings-chevron"
+                                                      aria-hidden="true">
+                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor"
+                                                         stroke-width="1.8" stroke-linecap="round"
+                                                         stroke-linejoin="round">
+                                                        <path d="m6 9 6 6 6-6" />
+                                                    </svg>
+                                                </span>
+                                            </summary>
+                                            <div id="auto-packing-options"
+                                                 class="settings-detail" hidden>
+                                                <div class="task-settings-inner">
+                                                    <label id="auto-source-box-preprocessing-row"
+                                                           class="move-field auto-switch-row"
+                                                           for="auto-source-box-preprocessing" hidden inert>
+                                                        <span class="settings-copy">
+                                                            <span>待分类区整盒预处理</span>
+                                                            <span class="settings-description">
+                                                                原满盒直发，够一盒的散料先打包再送。
+                                                            </span>
+                                                        </span>
+                                                        <input id="auto-source-box-preprocessing"
+                                                               class="settings-switch"
+                                                               type="checkbox" role="switch"
+                                                               aria-label="待分类区整盒预处理">
+                                                    </label>
+                                                    <div id="auto-empty-box-settings" hidden></div>
+                                                </div>
+                                            </div>
+                                        </details>
                                         <div id="auto-remainder-settings" hidden>
                                             <label id="auto-overflow-packing-row"
                                                    class="settings-row" hidden inert>

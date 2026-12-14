@@ -24,6 +24,14 @@
     const zone = $("auto-eat-zone");
     const food = $("auto-eat-food");
     const foodNote = $("auto-eat-food-note");
+    const scheduleDescription = $("auto-eat-schedule-description");
+    const scheduleSettings = $("auto-eat-schedule-settings") && Settings?.bindDisclosure
+        ? Settings.bindDisclosure(
+            $("auto-eat-schedule-settings"),
+            $("auto-eat-schedule-summary"),
+            $("auto-eat-schedule-options")
+        )
+        : null;
     const foods = new Map();
     const foodNames = new Map();
     let zones = [];
@@ -158,6 +166,11 @@
         remove.hidden = editor?.id === null || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
         updateSource();
+        if (scheduleDescription) {
+            scheduleDescription.textContent = $("auto-eat-special")?.value === "false"
+                ? "普通排队 · 进食期间不让位"
+                : "优先插队 · 吃完恢复原任务";
+        }
         draftToggle.disabled = disabled;
         draft.hidden = !isDraft;
         page.disclose(draftToggle, draftBody, isDraft && editor.expanded, "自动进食");
@@ -439,6 +452,7 @@
         $("auto-eat-threshold").value = settings?.foodLevelThreshold ?? 18;
         $("auto-eat-interval").value = settings?.intervalSeconds ?? 60;
         $("auto-eat-special").value = String(settings?.special !== false);
+        scheduleSettings?.setExpanded(false);
         source.checked = settings?.autoRefill ?? Boolean(settings?.coordinateId || settings?.categoryZoneId);
         sourceKind.value = settings?.categoryZoneId ? "zone" : "coordinate";
         zone.replaceChildren(new Option("请选择分类区", ""));

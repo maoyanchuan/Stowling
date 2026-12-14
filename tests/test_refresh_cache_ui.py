@@ -238,10 +238,18 @@ function taskHeader() {
 def refresh_page() -> Iterator[Any]:
     playwright = pytest.importorskip("playwright.sync_api")
     with playwright.sync_playwright() as runtime:
+        browser = None
         try:
             browser = runtime.chromium.launch()
         except playwright.Error as error:
-            pytest.skip(f"Playwright Chromium is required: {error}")
+            for channel in ("msedge", "chrome"):
+                try:
+                    browser = runtime.chromium.launch(channel=channel)
+                    break
+                except playwright.Error:
+                    continue
+            if browser is None:
+                pytest.skip(f"Playwright Chromium is required: {error}")
         page = browser.new_page(viewport={"width": 1000, "height": 1000})
         html = (WEB / "tasks.html").read_text(encoding="utf-8")
         html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
@@ -336,7 +344,15 @@ def open_refresh(page: Any) -> None:
     settle_refresh(page)
 
 
+def open_refresh_schedule(page: Any) -> None:
+    summary = page.locator("#refresh-schedule-summary")
+    if summary.get_attribute("aria-expanded") != "true":
+        summary.click()
+        settle_refresh(page)
+
+
 def select_refresh_mode(page: Any, name: str) -> None:
+    open_refresh_schedule(page)
     page.locator("#refresh-schedule-mode + .task-select-trigger").click()
     page.locator(".task-select-menu:not([hidden])").get_by_role(
         "option", name=name
@@ -401,27 +417,27 @@ def test_refresh_template_layout_and_independent_run_switch(
     ]
 
 
-def test_refresh_container_disclosure_preserves_values_and_animates(refresh_page: Any) -> None:
+def test_refresh_schedule_disclosure_preserves_values_and_animates(refresh_page: Any) -> None:
     page = refresh_page
     open_refresh(page)
-    summary = page.locator("#refresh-kind-summary")
+    summary = page.locator("#refresh-schedule-summary")
     arrow = summary.locator(".settings-chevron")
     assert arrow.count() == 1
-    assert arrow.locator("svg").count() == 0
-    assert arrow.evaluate("node => getComputedStyle(node).borderRightWidth") == "2px"
-    assert arrow.evaluate("node => getComputedStyle(node).borderBottomWidth") == "2px"
+    assert arrow.locator("svg").count() == 1
     summary.focus()
     summary.press("Enter")
     settle_refresh(page)
-    page.locator('[data-refresh-kind="barrels"]').uncheck()
-    page.wait_for_function("backend.tasks[0].steps[0].parameters.barrels === 'false'")
-    assert page.locator("#refresh-kind-selection").inner_text() == "箱子、潜影盒"
+    select_refresh_mode(page, "每天固定时间")
+    page.locator("#refresh-daily-time").fill("07:30")
+    page.wait_for_function("backend.schedules['refresh/1']?.time === '07:30'")
+    assert page.locator("#refresh-schedule-description").inner_text() == "每天 07:30"
+    summary.focus()
     summary.press("Space")
     settle_refresh(page)
-    assert page.locator("#refresh-kind-options").evaluate("node => node.hidden && node.inert")
+    assert page.locator("#refresh-schedule-options").evaluate("node => node.hidden && node.inert")
     summary.press("Enter")
     settle_refresh(page)
-    assert not page.locator('[data-refresh-kind="barrels"]').is_checked()
+    assert page.locator("#refresh-daily-time").input_value() == "07:30"
     page.evaluate("""() => {
         const button = document.querySelector('#refresh-cache-list .pickup-task-expand');
         button.click(); button.click(); button.click(); button.click();
@@ -430,7 +446,7 @@ def test_refresh_container_disclosure_preserves_values_and_animates(refresh_page
     body = page.locator("#refresh-cache-list .pickup-task-body")
     assert body.is_visible()
     assert body.evaluate("node => !node.inert && node.style.overflow === ''")
-    assert not page.locator('[data-refresh-kind="barrels"]').is_checked()
+    assert page.locator("#refresh-daily-time").input_value() == "07:30"
     assert page.evaluate("backend.requests.every(item => item.method !== 'POST')")
 
 
@@ -477,6 +493,7 @@ def test_refresh_dropdown_keyboard_and_upward_placement(refresh_page: Any) -> No
     )
     settle_refresh(page)
     page.set_viewport_size({"width": 800, "height": 420})
+    open_refresh_schedule(page)
     mode = page.locator("#refresh-schedule-mode + .task-select-trigger")
     mode.evaluate("node => node.scrollIntoView({block: 'end'})")
     settle_refresh(page)

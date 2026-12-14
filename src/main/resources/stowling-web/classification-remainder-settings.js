@@ -51,11 +51,7 @@
         const section = Settings.disclosure("溢出处理", "", body);
         section.root.id = "auto-overflow-settings";
         section.summary.id = "auto-overflow-toggle";
-        const unifiedContainer = S.element("div", "auto-unified-overflow-settings");
-        unifiedContainer.id = "auto-unified-overflow-settings";
-        unifiedContainer.hidden = true;
-        unifiedContainer.inert = true;
-        host.append(section.root, unifiedContainer);
+        host.append(section.root);
         let context = {robotEnabled: false, packingEnabled: false, classification: false};
         let unifiedMode = false;
 
@@ -64,20 +60,16 @@
             context = {...context, ...options};
             if (context.classification !== unifiedMode) {
                 unifiedMode = context.classification;
+                const container = section.root.querySelector(
+                    ".settings-detail > .task-settings-inner") || body;
                 if (unifiedMode) {
-                    unifiedContainer.append(robot, overflow.root);
-                    unifiedContainer.hidden = false;
-                    unifiedContainer.inert = false;
-                    section.root.hidden = true;
-                    section.root.inert = true;
+                    unclassifiable.root.hidden = true;
+                    unclassifiable.root.inert = true;
+                    container.append(robot, overflow.root);
                 } else {
-                    const container = section.root.querySelector(
-                        ".settings-detail > .task-settings-inner") || body;
+                    unclassifiable.root.hidden = false;
+                    unclassifiable.root.inert = false;
                     container.append(unclassifiable.root, overflow.root, robot);
-                    unifiedContainer.hidden = true;
-                    unifiedContainer.inert = true;
-                    section.root.hidden = false;
-                    section.root.inert = false;
                 }
             }
             unclassifiable.refresh();
@@ -100,6 +92,15 @@
                         ? lead + "自动装盒（允许混装）。"
                         : lead + "放不下留原处。";
                 }
+                section.description.textContent = total && robotEnabled
+                    ? "执行顺序：机器人仓库 → 溢出&不可分类"
+                    : total
+                        ? (context.packingEnabled
+                            ? "仅溢出&不可分类 · 自动装盒"
+                            : "仅溢出&不可分类；满箱与未分类统一转存")
+                        : robotEnabled
+                            ? "仅机器人仓库；不收未分类物"
+                            : "未启用；溢出与未分类物保留在来源";
                 return;
             }
             if (overflowTitle) overflowTitle.textContent = "总溢出";
@@ -167,7 +168,7 @@
         }
 
         refresh();
-        return {resources, set, read, refresh};
+        return {resources, set, read, refresh, setExpanded: section.setExpanded};
     }
 
     window.StowlingClassificationRemainders = Object.freeze({create});

@@ -149,12 +149,13 @@ def test_pickup_settings_group_detection_and_follow_up_controls() -> None:
         assert f'id="{field}"' in pickup
         assert f'id="{field}"' not in follow_up
     assert "掉落物拾取点" in html
+    assert "拾取参数设置" in pickup
+    assert 'id="auto-pickup-params-settings"' in pickup
     assert "倒计时（秒）" in follow_up
     assert 'value="30"' in follow_up
     assert 'id="auto-follow-up-task"' in follow_up
     assert 'aria-controls="auto-follow-up-body"' in follow_up
-    assert 'const alwaysOpen = pickup && phase === "collection"' in javascript
-    assert 'phase === "collection" || phase === "pickup"' not in javascript
+    assert 'const alwaysOpen = pickup && (phase === "collection" || phase === "pickup")' in javascript
     assert html.index('id="pickup-queue-note"') < html.index('id="auto-follow-up-field"')
 
 

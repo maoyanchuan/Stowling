@@ -263,6 +263,8 @@ def test_refill_submenu_preserves_saved_options_when_disabled(eat_page: Any) -> 
 def test_special_meal_uses_keyboard_menu_and_updates_the_saved_task(eat_page: Any) -> None:
     page = eat_page
     open_settings(page)
+    page.locator("#auto-eat-schedule-summary").click()
+    settle(page)
     trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.press("ArrowDown")
     menu = page.locator(".task-select-menu:not([hidden])")
@@ -273,6 +275,7 @@ def test_special_meal_uses_keyboard_menu_and_updates_the_saved_task(eat_page: An
     menu.get_by_role("option").first.press("Enter")
     assert trigger.evaluate("node => node === document.activeElement")
     page.wait_for_function("backend.tasks[0].settings.special === false")
+    assert page.locator("#auto-eat-schedule-description").inner_text() == "普通排队 · 进食期间不让位"
     assert not page.locator("#auto-eat-list .pickup-task-header").get_by_role("switch").is_checked()
 
 
@@ -286,6 +289,8 @@ def test_rapid_disclosure_changes_keep_final_state_and_keyboard_focus(eat_page: 
     settle(page)
     body = page.locator("#auto-eat-list .pickup-task-body")
     assert body.is_visible() and not body.evaluate("node => node.inert")
+    page.locator("#auto-eat-schedule-summary").click()
+    settle(page)
     trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.press("ArrowDown")
     page.locator(".task-select-menu:not([hidden]) [role=option]").first.press("Escape")
@@ -315,6 +320,8 @@ def test_dropdown_opens_upwards_when_space_below_is_limited(eat_page: Any) -> No
     page.set_viewport_size({"width": 700, "height": 360})
     page.emulate_media(reduced_motion="reduce")
     open_settings(page)
+    page.locator("#auto-eat-schedule-summary").click()
+    settle(page)
     trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.evaluate("node => node.scrollIntoView({block: 'end'})")
     trigger.click()
@@ -357,7 +364,7 @@ def test_template_layout_and_dropdown_fit_both_themes(
     page.emulate_media(reduced_motion="reduce")
     open_settings(page)
     rows = page.locator("#auto-eat-form > fieldset > .move-field")
-    assert rows.count() == 5
+    assert rows.count() == 4
     for row in rows.all():
         bounds = row.bounding_box()
         assert bounds is not None and bounds["height"] >= 82
@@ -374,6 +381,8 @@ def test_template_layout_and_dropdown_fit_both_themes(
                        for control in controls.all()]
         assert max(right_edges) - min(right_edges) < 1
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator("#auto-eat-schedule-summary").click()
+    settle(page)
     trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.click()
     menu = page.locator(".task-select-menu:not([hidden])")

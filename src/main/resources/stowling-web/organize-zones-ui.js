@@ -37,6 +37,14 @@
     const target = id("organize-targets");
     const overflow = id("organize-overflow");
     const empty = id("organize-empty");
+    const extraDescription = id("organize-extra-description");
+    const extraSettings = id("organize-extra-settings") && window.StowlingSettings?.bindDisclosure
+        ? window.StowlingSettings.bindDisclosure(
+            id("organize-extra-settings"),
+            id("organize-extra-summary"),
+            id("organize-extra-options")
+        )
+        : null;
     const remove = id("delete-organize-task");
     const selects = window.StowlingTaskSelect.create(form);
     const rows = new Map();
@@ -88,6 +96,7 @@
         options(target, zones, selected);
         options(overflow, receivers, [params.overflowRef || ""]);
         options(empty, receivers, [params.emptyBoxRef || ""]);
+        extraSettings?.setExpanded(false);
         page.showMessage(current.task ? "" : "按默认范围整理可直接保存，修改设置后自动保存。");
     }
 
@@ -109,6 +118,12 @@
             ? "只开缓存里有异常的箱子，不检查纯位置错乱。"
             : "逐箱开箱核对，连摆放错位也会一并排好。";
         if (modeNote.textContent !== note) modeNote.textContent = note;
+        if (extraDescription) {
+            const parts = [];
+            if (overflow.value) parts.push("溢出：" + (receivers.get(overflow.value) || "已选位置"));
+            if (empty.value) parts.push("空盒：" + (receivers.get(empty.value) || "已选仓库"));
+            extraDescription.textContent = parts.length ? parts.join(" · ") : "均不指定 · 超额物留在原箱";
+        }
         for (const option of target.options) option.dataset.selectionOrder = String(selected.indexOf(option.value));
         selects.refresh(true);
         for (const [key, row] of rows) {

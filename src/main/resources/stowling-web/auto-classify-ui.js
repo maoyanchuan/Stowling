@@ -61,6 +61,9 @@
         cache: document.querySelector("#auto-cache-location"),
         sourceBoxPreprocessing: document.querySelector("#auto-source-box-preprocessing"),
         sourceBoxPreprocessingRow: document.querySelector("#auto-source-box-preprocessing-row"),
+        pickupParamsDescription: document.querySelector("#auto-pickup-params-description"),
+        packingRoot: document.querySelector("#auto-packing-settings"),
+        packingDescription: document.querySelector("#auto-packing-description"),
         pickupHeader: document.querySelector("#auto-pickup-toggle"),
         pickupBody: document.querySelector("#auto-pickup-body"),
         targets: document.querySelector("#auto-classification-targets"),
@@ -97,6 +100,20 @@
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
         warehouseBody: document.querySelector("#robot-warehouse-body")
     };
+    const pickupParamsRoot = document.querySelector("#auto-pickup-params-settings");
+    const pickupParamsSettings = pickupParamsRoot && typeof window.StowlingSettings?.bindDisclosure === "function"
+        ? window.StowlingSettings.bindDisclosure(
+            pickupParamsRoot,
+            document.querySelector("#auto-pickup-params-summary"),
+            document.querySelector("#auto-pickup-params-options"))
+        : null;
+    const packingRoot = document.querySelector("#auto-packing-settings");
+    const packingSettings = packingRoot && typeof window.StowlingSettings?.bindDisclosure === "function"
+        ? window.StowlingSettings.bindDisclosure(
+            packingRoot,
+            document.querySelector("#auto-packing-summary"),
+            document.querySelector("#auto-packing-options"))
+        : null;
     const rows = new Map();
     let formHost = elements.draftBody;
     for (const content of elements.form.querySelectorAll(
@@ -131,6 +148,7 @@
 
     /** @param {HTMLElement} content @returns {void} */
     function wrapSettingsContent(content) {
+        if (content.querySelector?.(":scope > .task-settings-inner")) return;
         const inner = Stowling.element("div", "task-settings-inner");
         inner.append(...content.childNodes);
         content.append(inner);
@@ -664,6 +682,10 @@
         const kind = state.draft.kind;
         const pickup = kind === "PICKUP";
         const classification = kind === "CLASSIFICATION";
+        if (elements.packingRoot) {
+            elements.packingRoot.hidden = !classification;
+            elements.packingRoot.inert = !classification;
+        }
         if (elements.sourceBoxPreprocessingRow) {
             elements.sourceBoxPreprocessingRow.hidden = !classification;
             elements.sourceBoxPreprocessingRow.inert = !classification;
@@ -674,6 +696,26 @@
 
         const boxHost = document.querySelector("#auto-empty-box-settings");
         if (boxHost) boxHost.hidden = !classification;
+        if (elements.packingDescription) {
+            const preprocessOn = elements.sourceBoxPreprocessing?.checked === true;
+            const emptyEnabled = document.querySelector("#auto-empty-warehouse-enabled")?.checked === true;
+            const emptySelect = document.querySelector("#auto-empty-warehouse-location");
+            const emptyChoice = emptySelect?.selectedOptions?.[0]?.textContent?.trim() || "";
+            const emptyText = emptyEnabled
+                ? (emptySelect?.value && emptyChoice ? `空盒仓库：${emptyChoice}` : "空盒仓库：已启用")
+                : "未启用空盒仓库";
+            elements.packingDescription.textContent = preprocessOn
+                ? `整盒预处理：已开启 · ${emptyText}`
+                : `未启用整盒预处理 · ${emptyText}`;
+        }
+        if (elements.pickupParamsDescription) {
+            const radiusValue = String(elements.radius.value || "").trim();
+            const radiusText = radiusValue
+                ? `半径 ${radiusValue} 格`
+                : `半径 ${elements.radius.placeholder || "跟随点位"}`;
+            const intervalValue = String(elements.detectionInterval.value || "1").trim() || "1";
+            elements.pickupParamsDescription.textContent = `${radiusText} · 每 ${intervalValue} 秒检测`;
+        }
         elements.yieldMode.closest(".move-field").hidden = !classification;
         document.querySelector("#pickup-queue-note").hidden = !pickup;
         cleanup.setSupplyVisible?.(!classification);
@@ -709,7 +751,7 @@
         for (const header of [elements.collectHeader, elements.classifyHeader]) {
             header.closest(".auto-phase-header").hidden = Boolean(kind);
         }
-        elements.pickupHeader.closest(".auto-phase-header").hidden = classification;
+        elements.pickupHeader.closest(".auto-phase-header").hidden = Boolean(kind);
         elements.collectEnabled.closest("label").hidden = Boolean(kind);
         const combinedHelp = document.querySelector("#combined-classification-help");
         if (combinedHelp) combinedHelp.hidden = Boolean(kind);
@@ -728,7 +770,7 @@
             const enabled = phaseEnabled(phase);
             header.disabled = disabled || !enabled;
             header.title = enabled ? "展开或收起子任务设置" : "";
-            const alwaysOpen = pickup && phase === "collection"
+            const alwaysOpen = pickup && (phase === "collection" || phase === "pickup")
                 || classification && phase === "classification";
             const expanded = enabled && (alwaysOpen || state.phase[phase]);
             header.setAttribute("aria-expanded", String(expanded));
@@ -828,6 +870,9 @@
         state.phase.classification = false;
         state.phase.followUp = false;
         state.phase.warehouse = false;
+        pickupParamsSettings?.setExpanded(false);
+        packingSettings?.setExpanded(false);
+        remainderSettings?.setExpanded?.(false);
         syncForm();
         renderList();
         page.showMessage(item ? "" : "配置完整后自动保存");

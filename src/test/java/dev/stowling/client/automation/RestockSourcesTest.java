@@ -26,8 +26,7 @@ class RestockSourcesTest {
         var saved = ref(ResourceType.WAREHOUSE);
         var region = ref(ResourceType.REGION);
         var classified = ref(ResourceType.CATEGORY_ZONE);
-        var sources = List.of(new RestockSources.Source(point), RestockSources.Source.globalRobotWarehouse(),
-                new RestockSources.Source(saved), new RestockSources.Source(region), new RestockSources.Source(classified));
+        var sources = List.of(point, saved, region, classified);
         var targetBinding = new CategoryBindingDefinition(UUID.randomUUID(), area(101), area(111),
                 ContainerContentsCategoryRule.ID);
         var goal = new CategoryZoneDefinition(UUID.randomUUID(), "目标", List.of(targetBinding));
@@ -95,8 +94,8 @@ class RestockSourcesTest {
                 new CoordinateCatalog.Warehouse(saved.uuid(), "仓库", List.of(members.encode()))));
 
         var resolved = RestockSources.resolve(context, sources, List.of(goal), settings, List.of(chest(141, 140)));
-        assertEquals(List.of(chest(1, 2), chest(3, 4), chest(5, 6), chest(7, 8), chest(9, 10)), resolved);
-        assertEquals(List.of(1, 3, 5, 7), visited);
+        assertEquals(List.of(chest(1, 2), chest(5, 6), chest(7, 8), chest(9, 10)), resolved);
+        assertEquals(List.of(1, 5, 7), visited);
         assertEquals(List.of(chest(110, 111)), RestockTargets.savedClaims(context, List.of(goal))
                 .getFirst().categories().get("stone"));
     }

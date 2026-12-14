@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CraftRestockRoundTest {
     private static final String PRODUCT = "product", RAW = "raw", EMPTY = "minecraft:shulker_box";
-    private static final ContainerTarget SOURCE = chest(1), SUPPLY = chest(2), ROBOT = chest(3),
+    private static final ContainerTarget SOURCE = chest(1), SUPPLY = chest(2),
             OVERFLOW = chest(4), TARGET = chest(5);
     private static final ContainerTarget BOX_TARGET = TARGET.withStandingArea(null,
             new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
@@ -607,25 +607,35 @@ class CraftRestockRoundTest {
         assertTrue(world.bag.isEmpty());
     }
 
-    @Test void routesOnlyConfirmedRemaindersAcrossFourDestinationsAndReturnsLoans() {
+    @Test void surplusUsesSourcesAndByproductsUseTargetBeforeOverflowAndInventory() {
         mixedSource();
-        world.capacity.put(SOURCE, Map.of(PRODUCT, 0));
-        for (var t : List.of(TARGET,ROBOT,OVERFLOW)) {
-            world.capacity.put(t,Map.of(PRODUCT,t.equals(TARGET) ? BOX_SIZE+2 : 2,"bucket",2));
-        }
+        world.capacity.put(SOURCE, Map.of(PRODUCT, 1));
+        world.capacity.put(TARGET, Map.of(PRODUCT, BOX_SIZE + 2, "bucket", 2));
+        world.capacity.put(OVERFLOW, Map.of(PRODUCT, 2, "bucket", 2));
         var result = finish(round(1),TaskModuleState.SUCCEEDED);
         assertEquals(Map.of(PRODUCT,1),result.restockedBoxes());
-        assertEquals(new CraftRestockResult.Destinations(Map.of(PRODUCT,2),Map.of(PRODUCT,2),
-                Map.of(PRODUCT,2),Map.of(PRODUCT,2)),result.surplus());
-        assertEquals(new CraftRestockResult.Destinations(Map.of("bucket",2),Map.of("bucket",2),
-                Map.of("bucket",2),Map.of("bucket",38)),result.byproducts());
-        assertEquals(Map.of(PRODUCT,2,"bucket",38),world.bag);
-        assertEquals(Map.of(PRODUCT,BOX_SIZE+2,"bucket",2),world.at(TARGET));
-        assertEquals(Map.of(PRODUCT,2,"bucket",2),world.at(ROBOT));
+        assertEquals(new CraftRestockResult.Destinations(Map.of(), Map.of(), Map.of(PRODUCT,2),
+                Map.of(PRODUCT,5), Map.of(PRODUCT,1)), result.surplus());
+        assertEquals(new CraftRestockResult.Destinations(Map.of("bucket",2), Map.of(),
+                Map.of("bucket",2), Map.of("bucket",40)), result.byproducts());
+        assertEquals(Map.of(PRODUCT,5,"bucket",40),world.bag);
+        assertEquals(Map.of(PRODUCT,BOX_SIZE,"bucket",2),world.at(TARGET));
+        assertEquals(1, world.at(SOURCE).get(PRODUCT));
         assertEquals(Map.of(PRODUCT,2,"bucket",2),world.at(OVERFLOW));
         assertEquals(List.of(Map.of(RAW,1,"other",1)),world.boxesAt(SOURCE));
         assertEquals(Map.of(EMPTY,1),world.at(SUPPLY));
         assertTrue(world.ground.isEmpty());
+    }
+
+    @Test void missingOverflowLeavesUndeliverableItemsInInventory() {
+        mixedSource();
+        world.overflow = List.of();
+        world.slots.put(TARGET, 27);
+        world.capacity.put(SOURCE, Map.of(PRODUCT, 0));
+        var result = finish(round(1), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(PRODUCT, 8, "bucket", 44), world.bag);
+        assertEquals(Map.of(PRODUCT, 8), result.surplus().inventory());
+        assertEquals(Map.of("bucket", 44), result.byproducts().inventory());
     }
 
     @Test void earlyByproductsCannotUseTheLastSlotsReservedForTheProduct() {
@@ -634,7 +644,7 @@ class CraftRestockRoundTest {
         var result = finish(round(1),TaskModuleState.SUCCEEDED);
         assertEquals(Map.of(PRODUCT,1),result.restockedBoxes());
         assertEquals(Map.of(PRODUCT,BOX_SIZE),world.at(TARGET));
-        assertEquals(Map.of("bucket",44),result.byproducts().robotWarehouse());
+        assertEquals(Map.of("bucket",44),result.byproducts().overflow());
         assertEquals(Map.of(PRODUCT,8),result.surplus().sources());
     }
 
@@ -756,7 +766,7 @@ class CraftRestockRoundTest {
         assertTrue(world.bag.isEmpty());
         assertEquals(List.of(Map.of(RAW, 27, "other", 1)), world.boxesAt(SOURCE));
         assertEquals(Map.of(EMPTY, 1), world.at(SUPPLY));
-        assertEquals(27, world.at(ROBOT).get("bucket"));
+        assertEquals(27, world.at(OVERFLOW).get("bucket"));
         world.box(SOURCE, Map.of(RAW, 27));
         round.resumeAfterFood();
         var result = finish(round, TaskModuleState.SUCCEEDED);
@@ -764,7 +774,7 @@ class CraftRestockRoundTest {
         assertEquals(Map.of(PRODUCT, 2), result.restockedBoxes());
         assertEquals(2, world.boxesAt(BOX_TARGET).size());
         assertEquals(2, result.reusedSourceBoxes());
-        assertEquals(Map.of("bucket", 54), result.byproducts().robotWarehouse());
+        assertEquals(Map.of("bucket", 54), result.byproducts().overflow());
         assertEquals(1, result.skippedTargets().stream().filter(t -> t.itemId().equals("no_recipe")).count());
     }
 
@@ -929,7 +939,7 @@ class CraftRestockRoundTest {
         }).stream().filter(f -> f.moduleId().equals(TaskDefinition.AUTO_CRAFT_RESTOCK)).findFirst().orElseThrow();
         var step = TaskStep.action(UUID.randomUUID(),factory.moduleId(),Map.of("maxBoxes","1",
                 "targetRefs","[\"category-zone:" + UUID.randomUUID() + "\"]",
-                "sources","[{\"kind\":\"ROBOT_WAREHOUSE\"}]","workAreaRef","region:" + UUID.randomUUID()));
+                "sources","[{\"kind\":\"REGION\",\"ref\":\"region:" + UUID.randomUUID() + "\"}]","workAreaRef","region:" + UUID.randomUUID()));
         var executor = factory.create(step,context);
         executor.start();
         assertEquals(Map.of(PRODUCT,1),finish(executor,TaskModuleState.SUCCEEDED).restockedBoxes());
@@ -952,6 +962,7 @@ class CraftRestockRoundTest {
         final List<Integer> plannedGaps = new ArrayList<>();
         final List<List<ContainerTarget>> inspections = new ArrayList<>();
         List<ContainerTarget> sources = List.of(SOURCE);
+        List<ContainerTarget> overflow = List.of(OVERFLOW);
         Set<WorkstationType> stations = Set.of(WorkstationType.CRAFTING_TABLE);
         final Map<ContainerTarget,Map<String,Integer>> chests = new HashMap<>(), ground = new LinkedHashMap<>(),
                 capacity = new HashMap<>();
@@ -993,8 +1004,7 @@ class CraftRestockRoundTest {
         public Set<WorkstationType> stations() { stationChecks++; return stations; }
         public List<ContainerTarget> sources() { return sources; }
         public List<ContainerTarget> supplies() { return List.of(SUPPLY); }
-        public List<ContainerTarget> robots() { return List.of(ROBOT); }
-        public List<ContainerTarget> overflow() { return List.of(OVERFLOW); }
+        public List<ContainerTarget> overflow() { return overflow; }
         public CraftingModule crafting() { return crafting; }
 
         TaskModuleExecutor action(String name, Runnable commit) {

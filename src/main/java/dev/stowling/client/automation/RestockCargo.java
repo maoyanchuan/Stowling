@@ -60,9 +60,15 @@ final class RestockCargo {
     }
 
     static final class Routed {
-        final List<Map<String,Integer>> stages = List.of(new LinkedHashMap<>(), new LinkedHashMap<>(),
-                new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashMap<>());
-        Destinations result() { return new Destinations(stages.get(0),stages.get(1),stages.get(2),stages.get(3),stages.get(4)); }
+        final Map<String,Integer> target = new LinkedHashMap<>();
+        final Map<String,Integer> sources = new LinkedHashMap<>();
+        final Map<String,Integer> overflow = new LinkedHashMap<>();
+        final Map<String,Integer> inventory = new LinkedHashMap<>();
+
+        Destinations result() {
+            // Keep the retired destination empty in new results without changing historical records.
+            return new Destinations(target, Map.of(), overflow, inventory, sources);
+        }
     }
 
     static <K> void add(Map<K,Integer> map, K key, int change) {

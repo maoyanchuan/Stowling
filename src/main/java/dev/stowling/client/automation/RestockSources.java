@@ -16,12 +16,7 @@ import java.util.function.Function;
 public final class RestockSources {
     private RestockSources() {}
 
-    // A null reference selects the globally configured robot warehouse.
-    public record Source(ResourceReference ref) {
-        public static Source globalRobotWarehouse() { return new Source(null); }
-    }
-
-    public static List<ContainerTarget> resolve(TaskExecutionContext context, List<Source> sources,
+    public static List<ContainerTarget> resolve(TaskExecutionContext context, List<ResourceReference> sources,
             List<CategoryZoneDefinition> targetZones, StorageAutomationSettings settings,
             List<ContainerTarget> taskEmptyBoxSupplies) {
         var forbidden = new HashSet<>(settings.emptyBoxContainers());
@@ -42,31 +37,14 @@ public final class RestockSources {
             }
         }
         var unique = new LinkedHashMap<BlockPosition, ContainerTarget>();
-        for (var source : sources) {
-            var refs = source.ref() == null ? globalWarehouse(context, settings) : List.of(source.ref());
-            for (var ref : refs) {
-                for (var box : containers(context, ref)) {
-                    boolean excluded = box.entrances().stream().anyMatch(p -> forbidden.contains(p)
-                            || bounds.stream().anyMatch(a -> a.contains(p)));
-                    if (!excluded) unique.putIfAbsent(box.physicalPosition(), box);
-                }
+        for (var ref : sources) {
+            for (var box : containers(context, ref)) {
+                boolean excluded = box.entrances().stream().anyMatch(p -> forbidden.contains(p)
+                        || bounds.stream().anyMatch(a -> a.contains(p)));
+                if (!excluded) unique.putIfAbsent(box.physicalPosition(), box);
             }
         }
         return List.copyOf(unique.values());
-    }
-
-    private static List<ResourceReference> globalWarehouse(TaskExecutionContext context, StorageAutomationSettings settings) {
-        var defaults = new ArrayList<ResourceReference>();
-        for (var id : settings.robotWarehouseCoordinateIds()) {
-            var point = context.coordinates().get(id);
-            if (point == null) throw new IllegalArgumentException("机器人仓库引用的坐标不存在");
-            if (CacheLocations.inCurrentDimension(context, point)) {
-                defaults.add(new ResourceReference(ResourceType.COORDINATE, id.toString()));
-            }
-        }
-        settings.robotWarehouseRegionIds().forEach(id -> defaults.add(new ResourceReference(ResourceType.REGION, id.toString())));
-        if (defaults.isEmpty()) throw new IllegalStateException("当前维度没有配置机器人仓库");
-        return defaults;
     }
 
     private static List<ContainerTarget> containers(TaskExecutionContext context, ResourceReference ref) {

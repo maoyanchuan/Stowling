@@ -21,7 +21,7 @@ class CraftRestockFoodPauseTest {
     private final TaskDefinition restock = new TaskDefinition(UUID.randomUUID(), "补货",
             List.of(TaskStep.action(UUID.randomUUID(), TaskDefinition.AUTO_CRAFT_RESTOCK, Map.of(
                     "targetRef", "category-zone:" + UUID.randomUUID(), "workAreaRef", "region:" + UUID.randomUUID(),
-                    "sources", "[{\"kind\":\"ROBOT_WAREHOUSE\"}]" ))));
+                    "sources", "[{\"kind\":\"REGION\",\"ref\":\"region:" + UUID.randomUUID() + "\"}]" ))));
     private final TaskDefinition meal = meal(), secondMeal = meal();
     private final AppConfig config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
             List.of(restock, meal, secondMeal), List.of(), List.of());

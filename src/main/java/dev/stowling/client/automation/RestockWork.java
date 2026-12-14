@@ -18,7 +18,6 @@ interface RestockWork {
     Set<WorkstationType> stations();
     List<ContainerTarget> sources();
     List<ContainerTarget> supplies();
-    List<ContainerTarget> robots();
     List<ContainerTarget> overflow();
     Optional<RestockStock> recorded(ContainerTarget target);
     TaskModuleExecutor inspect(List<ContainerTarget> targets, Consumer<Map<BlockPosition, RestockStock>> done);

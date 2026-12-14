@@ -52,8 +52,7 @@ class CraftRestockApiTest {
         params.addProperty("targetRefs", V2Json.gson().toJson(List.of("category-zone:" + second.id(),
                 "category-zone:" + first.id())));
         params.addProperty("sources", V2Json.gson().toJson(List.of(
-                Map.of("kind", "ROBOT_WAREHOUSE"), Map.of("kind", "CHEST", "ref", coordinateRef),
-                Map.of("kind", "ROBOT_WAREHOUSE", "ref", regionRef), Map.of("kind", "WAREHOUSE", "ref", warehouseRef),
+                Map.of("kind", "CHEST", "ref", coordinateRef), Map.of("kind", "WAREHOUSE", "ref", warehouseRef),
                 Map.of("kind", "REGION", "ref", regionRef), Map.of("kind", "CATEGORY_ZONE", "ref", "category-zone:" + first.id()))));
         params.addProperty("workAreaRef", regionRef);
         return body;
@@ -120,8 +119,8 @@ class CraftRestockApiTest {
             assertFalse(decoded.continuous());
             assertTrue(decoded.boxStages().isEmpty());
             assertNull(decoded.emptyBoxSource());
-            assertNull(decoded.sources().getFirst().ref());
-            assertEquals(6, decoded.sources().size());
+            assertEquals(coordinateRef, decoded.sources().getFirst().ref().encode());
+            assertEquals(4, decoded.sources().size());
 
             var routes = new CraftRestockResult.Destinations(Map.of("minecraft:stone", 2),
                     Map.of("minecraft:stone", 7), Map.of(), Map.of("minecraft:stone", 1));
@@ -159,11 +158,48 @@ class CraftRestockApiTest {
         }
     }
 
+    @Test void legacyExplicitSourcesKeepTheirOrderWithoutGlobalFallback() {
+        var params = Map.of("targetRefs", "[\"category-zone:" + first.id() + "\"]", "workAreaRef", regionRef,
+                "sources", V2Json.gson().toJson(List.of(Map.of("kind", "ROBOT_WAREHOUSE"),
+                        Map.of("kind", "ROBOT_WAREHOUSE", "ref", warehouseRef),
+                        Map.of("kind", "ROBOT_WAREHOUSE", "ref", coordinateRef),
+                        Map.of("kind", "ROBOT_WAREHOUSE", "ref", regionRef),
+                        Map.of("kind", "CATEGORY_ZONE", "ref", "category-zone:" + second.id()))));
+        var sources = CraftRestockConfig.from(params).sources();
+        assertEquals(List.of("WAREHOUSE", "CHEST", "REGION", "CATEGORY_ZONE"),
+                sources.stream().map(s -> s.kind().name()).toList());
+        assertEquals(List.of(warehouseRef, coordinateRef, regionRef, "category-zone:" + second.id()),
+                sources.stream().map(s -> s.ref().encode()).toList());
+    }
+
+    @Test void savedGlobalOnlyTaskCanBeLoadedAndRepairedButCannotRunUntilThen() throws Exception {
+        var snapshot = store.read();
+        var config = snapshot.config();
+        var step = TaskStep.action(UUID.randomUUID(), TaskDefinition.AUTO_CRAFT_RESTOCK, Map.of(
+                "targetRefs", "[\"category-zone:" + first.id() + "\"]", "workAreaRef", regionRef,
+                "sources", "[{\"kind\":\"ROBOT_WAREHOUSE\"}]"));
+        var task = new TaskDefinition(UUID.randomUUID(), "自动合成补货", List.of(step));
+        store.save(snapshot.revision(), new AppConfig(config.schemaVersion(), config.coordinates(), List.of(task),
+                config.regions(), config.categoryZones()).withCoordinateCatalog(config.coordinateCatalog()));
+        var loaded = new ConfigStore(directory.resolve("config.json")).loadOrReset().config();
+        var saved = loaded.tasks().getFirst().steps().getFirst();
+        var error = assertThrows(IllegalArgumentException.class, () -> new TaskAreaSelection(loaded).resolve(saved));
+        assertTrue(error.getMessage().contains("重新选择原材料来源"));
+        try (var http = server()) {
+            var body = request();
+            body.addProperty("revision", store.read().revision());
+            send(http, "PUT", "/v1/tasks/" + task.id(), body, 200);
+            assertEquals(4, CraftRestockConfig.from(service.task(task.id()).steps().getFirst().parameters()).sources().size());
+        }
+    }
+
     @Test void invalidSettingsAreRejectedBeforeSaving() throws Exception {
         String missing = UUID.randomUUID().toString();
         String[][] cases = {
             {"boxStages", "[]", "阶段盒数"}, {"boxStages", "[9,9]", "阶段盒数"},
             {"boxStages", "[1.5]", "阶段盒数"}, {"boxStages", "[0,2]", "阶段盒数"},
+            {"sources", "[{\"kind\":\"ROBOT_WAREHOUSE\"}]", "重新选择原材料来源"},
+            {"sources", "[{\"kind\":\"CHEST\"}]", "来源"},
             {"targetRefs", null, "目标"}, {"sources", "[]", "来源"}, {"workAreaRef", null, "工作区"},
             {"maxBoxes", "0", "maxBoxes"}, {"maxBoxes", "-1", "maxBoxes"}, {"maxBoxes", "1.5", "maxBoxes"},
             {"targetRefs", "[\"category-zone:" + missing + "\"]", "分类区不存在"},

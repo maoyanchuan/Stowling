@@ -3,13 +3,13 @@
 
     const moduleId = "AUTO_CRAFT_RESTOCK";
     const SOURCE_KINDS = Object.freeze([
-        {kind: "ROBOT_WAREHOUSE", label: "机器人仓库", optionalRef: true},
-        {kind: "FOLDER", label: "文件夹", optionalRef: false},
-        {kind: "CHEST", label: "指定箱子", optionalRef: false},
-        {kind: "WAREHOUSE", label: "已保存仓库", optionalRef: false},
-        {kind: "REGION", label: "普通区域", optionalRef: false},
-        {kind: "CATEGORY_ZONE", label: "分类区", optionalRef: false}
+        {kind: "FOLDER", label: "文件夹"},
+        {kind: "CHEST", label: "指定箱子"},
+        {kind: "WAREHOUSE", label: "已保存仓库"},
+        {kind: "REGION", label: "普通区域"},
+        {kind: "CATEGORY_ZONE", label: "分类区"}
     ]);
+    const RESELECT_SOURCE = "此任务不再使用全局机器人仓库，请在「目标与原料」里重新选择原材料来源";
     const VALID_SOURCE_KINDS = new Set(SOURCE_KINDS.map((item) => item.kind));
     const runLabels = Object.freeze({
         QUEUED: "排队中",
@@ -36,7 +36,7 @@
     function defaultDraft() {
         return {
             targetRefs: [],
-            sources: [{kind: "ROBOT_WAREHOUSE", ref: ""}],
+            sources: [],
             workMode: "AREA",
             workAreaRef: "",
             craftingTableRef: "",
@@ -66,20 +66,24 @@
     /** @param {unknown} raw @returns {Array<{kind: string, ref: string}>} */
     function parseSources(raw) {
         if (raw === undefined || raw === null || raw === "") {
-            return [{kind: "ROBOT_WAREHOUSE", ref: ""}];
+            return [];
         }
         const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
         if (!Array.isArray(parsed)) {
             throw new Error("原材料来源格式无效");
         }
-        return parsed.map((entry) => {
-            const kind = String(entry?.kind || "").trim();
+        const sources = [];
+        for (const entry of parsed) {
+            let kind = String(entry?.kind || "").trim();
             const ref = String(entry?.ref || "").trim();
-            if (!VALID_SOURCE_KINDS.has(kind)) {
-                throw new Error("原材料来源类型无效");
+            if (kind === "ROBOT_WAREHOUSE") {
+                if (!ref) continue;
+                kind = {coordinate: "CHEST", region: "REGION", warehouse: "WAREHOUSE"}[ref.split(":")[0]];
             }
-            return {kind, ref};
-        });
+            if (!VALID_SOURCE_KINDS.has(kind)) throw new Error("原材料来源类型无效");
+            sources.push({kind, ref});
+        }
+        return sources;
     }
 
     function validStages(stages) {
@@ -137,9 +141,6 @@
             const ref = String(entry?.ref || "").trim();
             if (!VALID_SOURCE_KINDS.has(kind)) {
                 throw new Error("存在无效的原材料来源类型");
-            }
-            if (kind === "ROBOT_WAREHOUSE") {
-                return ref ? {kind, ref} : {kind};
             }
             if (!ref) {
                 const meta = SOURCE_KINDS.find((item) => item.kind === kind);
@@ -376,14 +377,10 @@
         const sourceLabel = (entry) => {
             const kind = String(entry?.kind || "").trim();
             const ref = String(entry?.ref || "").trim();
-            if (kind === "ROBOT_WAREHOUSE") {
-                return ref ? `机器人仓库（${nameOf(ref)}）` : "默认全局机器人仓库";
-            }
             const meta = SOURCE_KINDS.find((item) => item.kind === kind);
             return ref ? nameOf(ref) : `未选${meta?.label || "来源"}`;
         };
-        const hasMissingSource = sources.some((entry) => entry?.kind !== "ROBOT_WAREHOUSE"
-            && !String(entry?.ref || "").trim());
+        const hasMissingSource = sources.some((entry) => !String(entry?.ref || "").trim());
         const sourceText = !sources.length
             ? "未添加原料来源"
             : sources.length === 1
@@ -451,7 +448,7 @@
             const kind = String(entry?.kind || "").trim();
             const ref = String(entry?.ref || "").trim();
             if (!VALID_SOURCE_KINDS.has(kind)) return "supply";
-            if (kind !== "ROBOT_WAREHOUSE" && !ref) return "supply";
+            if (!ref) return "supply";
         }
         const workMode = draft?.workMode === "STATIONS" ? "STATIONS" : "AREA";
         if (workMode === "AREA") {
@@ -578,7 +575,7 @@
 
     let formHost = draftBody;
     let selection = [];
-    let draftSources = [{kind: "ROBOT_WAREHOUSE", ref: ""}];
+    let draftSources = [];
     let resourcesData = {coordinates: [], regions: [], warehouses: [], categoryZones: [], catalog: {}};
     let categoryZoneNames = new Map();
     let resourceNames = new Map();
@@ -624,7 +621,7 @@
                 text = error.message;
             }
         }
-        const missing = draftSources.findIndex(item => item.kind !== "ROBOT_WAREHOUSE" && !item.ref);
+        const missing = draftSources.findIndex(item => !item.ref);
         const refs = sourcesContainer.querySelectorAll(".craft-restock-source-ref");
         return page.locate(text, [
             [/补货目标|目标分类区/, targetsSelect],
@@ -685,7 +682,6 @@
             case "WAREHOUSE":
                 return "warehouses";
             case "CHEST":
-            case "ROBOT_WAREHOUSE":
             default:
                 return "coordinate-points";
         }
@@ -722,14 +718,8 @@
                 return regions;
             case "CATEGORY_ZONE":
                 return zones;
-            case "ROBOT_WAREHOUSE":
             default:
-                return [
-                    {value: "", label: "默认使用全局机器人仓库"},
-                    ...warehouses.map((w) => ({...w, label: `仓库 · ${w.label}`})),
-                    ...regions.map((r) => ({...r, label: `区域 · ${r.label}`})),
-                    ...coords.map((c) => ({...c, label: `点位 · ${c.label}`}))
-                ];
+                return [];
         }
     }
 
@@ -844,8 +834,7 @@
             const refSelect = S.element("select", "craft-restock-source-ref");
             refSelect.setAttribute("aria-label", `第 ${index + 1} 个原料来源位置`);
             const options = sourceOptionsFor(source.kind);
-            const placeholder = source.kind === "ROBOT_WAREHOUSE" ? "" : "请选择位置";
-            fillSelect(refSelect, options, source.ref, placeholder);
+            fillSelect(refSelect, options, source.ref, "请选择位置");
             refSelect.disabled = disabled;
 
             const removeBtn = S.element("button", "ghost compact craft-restock-source-remove", "移除");
@@ -1038,14 +1027,16 @@
             const savedTask = tasks.find((task) => task.id === taskId);
             const pending = pendingSwitch?.id === taskId;
             const stopBlocked = state.checked && !admin;
+            const needsSource = !state.checked && row.needsSource;
             row.button.disabled = disabled;
             row.toggle.checked = pending ? pendingSwitch.enabled : state.checked;
-            row.toggle.disabled = disabled || pending || dirty
+            row.toggle.disabled = disabled || pending || dirty || needsSource
                 || (state.stopping && !state.checked)
                 || (!state.checked && !runAllowed) || stopBlocked;
             row.toggle.setAttribute("aria-busy", String(pending));
             row.toggle.title = stopBlocked ? "仅管理员可停止正在运行的任务"
                 : !state.checked && !runAllowed ? "当前账号仅有查看权限"
+                : needsSource ? RESELECT_SOURCE
                 : dirty ? "修改保存后可切换任务"
                 : state.checked ? "停止任务" : "启动任务";
             row.status.textContent = dirty ? "未保存修改" : state.label;
@@ -1166,13 +1157,16 @@
                 toggle.addEventListener("change", () => void setRunning(task.id, toggle.checked));
                 header.append(title, edit, toggle);
                 body.append(nextLabel);
-                card.append(header, result, body, status);
-                row = {card, titleText, button: edit, body, toggle, status, nextLabel, result};
+                const sourceNotice = S.element("p", "refresh-task-timing field-message", RESELECT_SOURCE);
+                card.append(header, sourceNotice, result, body, status);
+                row = {card, titleText, button: edit, body, toggle, status, nextLabel, result, sourceNotice};
                 savedCards.set(task.id, row);
             } else {
                 row.titleText.textContent = task.name;
                 row.toggle.setAttribute("aria-label", "运行任务：" + task.name);
             }
+            row.needsSource = !parseSources(task.steps[0].parameters?.sources).length;
+            row.sourceNotice.hidden = !row.needsSource;
             if (current?.task?.id === task.id) {
                 targetHost = row.body;
             }
@@ -1199,9 +1193,7 @@
         const schedule = task && schedules[task.id];
         current.zone = schedule?.zoneId || browserZone;
         selection = [...draft.targetRefs];
-        draftSources = draft.sources.length
-            ? draft.sources.map((s) => ({kind: s.kind, ref: s.ref}))
-            : [{kind: "ROBOT_WAREHOUSE", ref: ""}];
+        draftSources = draft.sources;
         renderTargetOptions();
         renderLocationSelects(draft);
         workModeSelect.value = draft.workMode;
@@ -1239,7 +1231,7 @@
             };
             row.body.append(form);
             formHost = row.body;
-            supplySettings.setExpanded(!task);
+            supplySettings.setExpanded(!task || row.needsSource);
             workSettings.setExpanded(false);
             limitsSettings.setExpanded(false);
             scheduleSettings.setExpanded(false);

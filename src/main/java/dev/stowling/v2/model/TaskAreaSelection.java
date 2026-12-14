@@ -103,7 +103,11 @@ public final class TaskAreaSelection {
             resolved.put(ContainerCacheRefresh.TARGET_REFS, encode(allZones, "分类区"));
             return TaskStep.action(step.id(), step.moduleId(), resolved);
         }
-        if (references(step).stream().noneMatch(ref -> ref.type() == FOLDER)) {
+        var restock = TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId())
+                ? CraftRestockConfig.from(step.parameters()) : null;
+        if (restock != null) restock.requireSources();
+        var refs = restock == null ? references(step).stream() : restock.references();
+        if (refs.noneMatch(ref -> ref.type() == FOLDER)) {
             return step;
         }
         var params = new LinkedHashMap<>(step.parameters());
@@ -116,8 +120,8 @@ public final class TaskAreaSelection {
             var targets = expand(ContainerCacheRefresh.readTargets(params), refresh ? AREAS : ZONES);
             params.remove(ContainerCacheRefresh.TARGET_REF);
             params.put(ContainerCacheRefresh.TARGET_REFS, encode(targets, refresh ? "区域或分类区" : "目标分类区"));
-            if (TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId())) {
-                params.put("sources", stockSources(CraftRestockConfig.from(params).sources()));
+            if (restock != null) {
+                params.put("sources", stockSources(restock.sources()));
             }
         }
         return TaskStep.action(step.id(), step.moduleId(), params);
@@ -127,14 +131,6 @@ public final class TaskAreaSelection {
         var sources = new JsonArray();
         var seen = new HashSet<ResourceReference>();
         for (var choice : choices) {
-            if (choice.ref() == null) {
-                if (seen.add(null)) {
-                    var entry = new JsonObject();
-                    entry.addProperty("kind", choice.kind().name());
-                    sources.add(entry);
-                }
-                continue;
-            }
             for (var ref : expand(List.of(choice.ref()), STOCK)) {
                 if (!seen.add(ref)) {
                     continue;

@@ -53,12 +53,22 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
         }
     }
 
-    public enum SourceKind { CHEST, ROBOT_WAREHOUSE, WAREHOUSE, REGION, CATEGORY_ZONE, FOLDER }
+    public enum SourceKind {
+        CHEST, WAREHOUSE, REGION, CATEGORY_ZONE, FOLDER;
+
+        private static SourceKind legacyKind(ResourceReference ref) {
+            return switch (ref.type()) {
+                case COORDINATE -> CHEST;
+                case REGION -> REGION;
+                case WAREHOUSE -> WAREHOUSE;
+                default -> throw new IllegalArgumentException("旧原料来源类型无效");
+            };
+        }
+    }
 
     public record Source(SourceKind kind, ResourceReference ref) {
         public Source {
             boolean valid = switch (kind) {
-                case ROBOT_WAREHOUSE -> ref == null || Set.of(COORDINATE, REGION, WAREHOUSE).contains(ref.type());
                 case FOLDER -> ref != null && ref.type() == ResourceType.FOLDER;
                 case CHEST -> ref != null && ref.type() == COORDINATE;
                 case WAREHOUSE -> ref != null && ref.type() == ResourceType.WAREHOUSE;
@@ -107,6 +117,7 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
 
     private static List<Source> readSources(String encoded) {
         var sources = new ArrayList<Source>();
+        boolean hadGlobalSource = false;
         if (encoded != null) {
             try {
                 for (var value : JsonParser.parseString(encoded).getAsJsonArray()) {
@@ -114,17 +125,27 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
                     if (!Set.of("kind", "ref").containsAll(object.keySet()) || !object.has("kind")) {
                         throw new IllegalArgumentException("原材料来源需要 kind 和可选的 ref");
                     }
-                    SourceKind kind = SourceKind.valueOf(object.getAsJsonPrimitive("kind").getAsString());
-                    var ref = object.get("ref");
-                    sources.add(new Source(kind, ref == null ? null : ResourceReference.parse(
-                            ref.getAsJsonPrimitive().getAsString())));
+                    String name = object.getAsJsonPrimitive("kind").getAsString();
+                    boolean legacy = "ROBOT_WAREHOUSE".equals(name);
+                    String location = object.has("ref") ? object.getAsJsonPrimitive("ref").getAsString().trim() : "";
+                    if (legacy && location.isEmpty()) {
+                        hadGlobalSource = true;
+                        continue;
+                    }
+                    var ref = ResourceReference.parse(location);
+                    sources.add(new Source(legacy ? SourceKind.legacyKind(ref) : SourceKind.valueOf(name), ref));
                 }
             } catch (RuntimeException exception) {
                 throw new IllegalArgumentException("原材料来源格式或引用类型无效", exception);
             }
         }
-        if (sources.isEmpty()) throw new IllegalArgumentException("请选择至少一个原材料来源");
+        // A saved global-only task must remain readable so the player can repair it.
+        if (sources.isEmpty() && !hadGlobalSource) throw new IllegalArgumentException("请选择至少一个原材料来源");
         return List.copyOf(sources);
+    }
+
+    public void requireSources() {
+        if (sources.isEmpty()) throw new IllegalArgumentException("全局机器人仓库已停用，请重新选择原材料来源");
     }
 
     private static ResourceReference optional(Map<String, String> params, String key, ResourceType... types) {

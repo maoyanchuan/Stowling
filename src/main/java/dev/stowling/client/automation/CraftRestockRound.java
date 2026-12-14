@@ -967,39 +967,40 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
 
     private void route(String key,int n,Map<String,Integer> held,RestockCargo.Routed routed) {
         int[] left={n};
-        for (var e : spareRooms.entrySet()) action("分流到目标箱 " + key, () -> {
-            if (routed == surplus && !target.item().equals(key)) return null;
-            int limit = game.stackLimit(key);
-            int amount = Math.min(left[0],e.getValue().capacity(key,limit));
-            if (amount==0) return null;
-            return game.deposit(List.of(e.getKey()),key,amount,moved -> {
-                e.getValue().received(key,moved,limit);
-                left[0]-=moved;
-                add(held,key,-moved);
-                add(routed.stages.get(0),key,moved);
-            });
-        });
-        if (routed == surplus) action("送回原料区 " + key, () -> {
-            if (left[0] == 0) return null;
-            return game.deposit(game.sources(), key, left[0], moved -> {
-                left[0] -= moved;
-                add(held,key,-moved);
-                add(routed.stages.get(4), key, moved);
-                if (moved > 0) log("送回原料区 " + key + " × " + moved);
-            });
-        });
-        for (int i=1;i<3;i++) {
-            int stage=i;
-            action("分流 " + key, () -> {
-                if (left[0]==0) return null;
-                var destinations = stage==1 ? game.robots() : game.overflow();
-                return game.deposit(destinations,key,left[0],moved -> {
-                    left[0]-=moved; add(held,key,-moved); add(routed.stages.get(stage),key,moved);
+        if (routed == byproducts) {
+            for (var e : spareRooms.entrySet()) {
+                action("副产物送往目标箱 " + key, () -> {
+                    int limit = game.stackLimit(key);
+                    int amount = Math.min(left[0], e.getValue().capacity(key, limit));
+                    if (amount == 0) return null;
+                    return game.deposit(List.of(e.getKey()), key, amount, moved -> {
+                        e.getValue().received(key, moved, limit);
+                        left[0] -= moved;
+                        add(held, key, -moved);
+                        add(routed.target, key, moved);
+                    });
                 });
-            });
+            }
+        } else {
+            action("送回原料区 " + key, () -> game.deposit(game.sources(), key, left[0], moved -> {
+                left[0] -= moved;
+                add(held, key, -moved);
+                add(routed.sources, key, moved);
+                if (moved > 0) log("送回原料区 " + key + " × " + moved);
+            }));
         }
+        action("送往溢出点 " + key, () -> {
+            if (left[0] == 0) return null;
+            var destinations = game.overflow();
+            if (destinations.isEmpty()) return null;
+            return game.deposit(destinations, key, left[0], moved -> {
+                left[0] -= moved;
+                add(held, key, -moved);
+                add(routed.overflow, key, moved);
+            });
+        });
         next("记录留包数量", () -> {
-            add(held,key,-left[0]); add(routed.stages.get(3),key,left[0]);
+            add(held,key,-left[0]); add(routed.inventory,key,left[0]);
             if (left[0] > 0 && foodPause == FoodPause.REQUESTED)
                 throw new IllegalStateException("无法清空背包，请核对 " + key + " × " + left[0]);
         });
@@ -1014,7 +1015,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         int boxes = itemCounts.getOrDefault(target.item(), 0) / size();
         if (boxes > 0) restocked.put(target.item(), boxes);
         budget = budget.subtract(unitsPerBox.divide(BigInteger.valueOf(size())).multiply(BigInteger.valueOf(main)));
-        add(surplus.stages.get(0), target.item(), delivered-main);
+        add(surplus.target, target.item(), delivered-main);
         plannedItems = 0;
         delivered = 0;
     }

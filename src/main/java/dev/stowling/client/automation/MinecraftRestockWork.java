@@ -113,7 +113,7 @@ final class MinecraftRestockWork implements RestockWork {
     }
 
     public List<ContainerTarget> sources() {
-        var refs = config.sources().stream().map(s -> new RestockSources.Source(s.ref())).toList();
+        var refs = config.sources().stream().map(CraftRestockConfig.Source::ref).toList();
         return RestockSources.resolve(context, refs, zones, settings, supplies()).stream()
                 .filter(t -> Collections.disjoint(t.entrances(), targetPositions)).toList();
     }
@@ -130,17 +130,6 @@ final class MinecraftRestockWork implements RestockWork {
         return ContainerTarget.distinct(result);
     }
 
-    public List<ContainerTarget> robots() {
-        var result = new ArrayList<ContainerTarget>();
-        for (var id : settings.robotWarehouseCoordinateIds()) {
-            var p = context.coordinates().get(id);
-            if (p != null && CacheLocations.inCurrentDimension(context, p))
-                result.addAll(routeDestinations(ResourceReference.of(ResourceType.COORDINATE, id)));
-        }
-        for (var id : settings.robotWarehouseRegionIds())
-            result.addAll(routeDestinations(ResourceReference.of(ResourceType.REGION,id)));
-        return ContainerTarget.distinct(result);
-    }
     public List<ContainerTarget> overflow() {
         return config.overflow() == null ? List.of() : routeDestinations(config.overflow());
     }

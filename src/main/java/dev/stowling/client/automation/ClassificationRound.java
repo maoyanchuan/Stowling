@@ -3,6 +3,9 @@ package dev.stowling.client.automation;
 import dev.stowling.automation.*;
 import dev.stowling.automation.ShulkerOperationsPort.PlacementConstraints;
 import dev.stowling.backpack.BackpackModule;
+import dev.stowling.client.automation.WarehouseDepositQuery.Form;
+import dev.stowling.client.automation.WarehouseDepositQuery.Load;
+import dev.stowling.client.automation.WarehouseDepositQuery.Status;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.*;
 import dev.stowling.v2.runtime.modules.*;
@@ -30,7 +33,7 @@ final class ClassificationRound implements TaskModuleExecutor {
     private List<ContainerTarget> sources;
     private final Map<ResourceReference, List<ContainerTarget>> facilities = new LinkedHashMap<>();
     private final Set<BlockPosition> failedTargets = new HashSet<>();
-    private final Map<BlockPosition, CacheSnapshot> observedBins = new HashMap<>();
+    private final WarehouseDepositQuery deposits;
     private final Set<BlockPosition> failedPlacementTargets = new HashSet<>();
     private final Map<String, Integer> returned = new LinkedHashMap<>();
     private final Map<BlockPosition, Map<String, Integer>> leftInPlace = new HashMap<>();
@@ -50,9 +53,7 @@ final class ClassificationRound implements TaskModuleExecutor {
     void resumeTurn() {
         paused = yieldRequested = worked = false;
         claimBatch = true;
-        observedBins.clear();
         failedTargets.clear();
-        surveyed.clear();
         failedBoxSources.clear();
         facilities.clear();
         lastSource = null;
@@ -71,7 +72,6 @@ final class ClassificationRound implements TaskModuleExecutor {
     private int destination;
     private boolean reachable, accessFailed, unverifiedSpace;
     private boolean skippedPlacementForDelivery;
-    private final Set<ContainerTarget> surveyed = new HashSet<>();
     private ContainerTarget lastSource;
     private ContainerTarget borrowedFrom;
     private String borrowedKey;
@@ -87,6 +87,7 @@ final class ClassificationRound implements TaskModuleExecutor {
         this.boxes = boxes;
         this.placement = placement;
         warehouse = context.storageAutomation().warehouseManagement(context);
+        deposits = new WarehouseDepositQuery(context.workspace().warehouse());
         moves = new ClassificationTransfers(context, containers);
         applyStocktake(plan, skipped);
     }
@@ -408,7 +409,8 @@ final class ClassificationRound implements TaskModuleExecutor {
             return;
         }
         var site = itemRoute(entry).targets().stream().filter(t -> t.storagePolicy().mode() != StorageMode.NORMAL
-                || request.keySet().stream().anyMatch(k -> !surfaceFull(observedBins.get(t.physicalPosition()), k)))
+                || request.keySet().stream().anyMatch(k -> deposits.query(t, StoragePolicy.DEFAULT,
+                        loadFor(cargo.identity(k), true)) != Status.FULL))
                 .findFirst().orElseGet(() -> lastSource == null ? anchor() : lastSource);
         workBox(site, entry.key(), request, true, work -> {
             var pending = continuing.get(entry.key());
@@ -513,11 +515,10 @@ final class ClassificationRound implements TaskModuleExecutor {
 
     private boolean surveyQuota(List<ContainerTarget> targets) {
         var pending = targets.stream().filter(t -> t.storagePolicy().mode() == StorageMode.PER_ITEM_MIXED)
-                .filter(t -> !surveyed.contains(t)).toList();
+                .filter(t -> !failedTargets.contains(t.physicalPosition()) && deposits.snapshot(t) == null).toList();
         if (pending.isEmpty()) return false;
         var scan = warehouse.stocktakeBestEffort(pending);
         run(scan, phase == Phase.LOADING, result -> {
-            surveyed.addAll(pending);
             for (var failure : scan.failures()) {
                 failedTargets.add(failure.target().physicalPosition());
                 anomaly(failure.target(), "散货配额盘点", failure.reason());
@@ -532,10 +533,10 @@ final class ClassificationRound implements TaskModuleExecutor {
         for (var target : targets) {
             if (target.storagePolicy().mode() != StorageMode.PER_ITEM_MIXED
                     || failedTargets.contains(target.physicalPosition())) continue;
-            var stock = warehouses.lastSlotRead(context, target);
-            if (stock.isEmpty()) return -1;
-            quota = Math.max(quota, StoragePackingPlanner.looseLimit(target.storagePolicy(), stock.get().slots(), limit));
-            stored += stock.get().counts().getOrDefault(item, 0);
+            var stock = deposits.snapshot(target);
+            if (stock == null) return -1;
+            quota = Math.max(quota, StoragePackingPlanner.looseLimit(target.storagePolicy(), stock.slots(), limit));
+            stored += stock.counts().getOrDefault(item, 0);
         }
         return (int) Math.max(0, quota - stored);
     }
@@ -554,13 +555,23 @@ final class ClassificationRound implements TaskModuleExecutor {
         refresh(false);
         int count = backpack().getOrDefault(key, 0);
         if (count == 0) { stage = null; return; }
-        if (stage == Stage.CATEGORY && surveyQuota(destinations)) return;
         if (destination == destinations.size()) { advanceStage(count); return; }
+        if (stage == Stage.CATEGORY && destination == 0) {
+            if (deposits.query(destinations, loadFor(cargo.identity(key), true)) == Status.FULL) {
+                reachable = true;
+                advanceStage(count);
+                return;
+            }
+            if (surveyQuota(destinations)) return;
+        }
         ContainerTarget target = destinations.get(destination++);
         if (failedTargets.contains(target.physicalPosition())) { accessFailed = true; return; }
-        if (knownFull(target)) { reachable = true; return; }
+        if (availability(target) == Status.FULL) { reachable = true; return; }
         if (packsAt(target)) {
-            readBin(target, count);
+            // Only an external half-box point may still be unknown after reading the main chest.
+            var snapshot = deposits.snapshot(target);
+            if (snapshot == null) readBin(target, count);
+            else planBin(target, snapshot, count);
             return;
         }
         // A range receives only consecutive ordinary bins. A later policy cannot take their place.
@@ -571,7 +582,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             if (stage == Stage.CATEGORY && candidate.storagePolicy().mode() != StorageMode.NORMAL) break;
             destination++;
             if (failedTargets.contains(candidate.physicalPosition())) accessFailed = true;
-            else if (knownFull(candidate)) reachable = true;
+            else if (availability(candidate) == Status.FULL) reachable = true;
             else ordinary.add(candidate);
         }
         deposit(ordinary, key, count, true, ignored -> {});
@@ -588,41 +599,24 @@ final class ClassificationRound implements TaskModuleExecutor {
         return stage == Stage.CATEGORY ? target.storagePolicy() : new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null);
     }
 
-    private static boolean surfaceFull(CacheSnapshot snapshot, String item) {
-        if (snapshot == null || snapshot.slots() == 0 || snapshot.occupiedSlots() < snapshot.slots()) return false;
-        return snapshot.stacks().stream().noneMatch(s -> s.getCount() < s.getMaxStackSize()
-                && item.equals(MinecraftItemIdentity.key(s)));
+    private Status availability(ContainerTarget target) {
+        var policy = packsAt(target) ? packingPolicy(target) : StoragePolicy.DEFAULT;
+        return deposits.query(target, policy, loadFor(cargo.identity(key), stage == Stage.CATEGORY));
     }
 
-    private boolean knownFull(ContainerTarget target) {
-        var snapshot = observedBins.get(target.physicalPosition());
-        if (stage == Stage.CATEGORY && target.storagePolicy().ordered() && snapshot != null) {
-            var incoming = cargo.identity(key);
-            var quota = WarehouseQuota.inspect(snapshot, target.storagePolicy(), key, incoming.stackLimit());
-            if (quota.needsRepair()) {
-                return incoming.kind() == LOOSE ? quota.looseSpace() == 0 : quota.boxSpace() == 0;
-            }
-            if (incoming.kind() == FULL_BOX) return quota.boxSpace() == 0 && !canExchange(snapshot, incoming);
-            if (incoming.kind() == PARTIAL_BOX && quota.boxSpace() == 0
-                    && target.storagePolicy().partialBoxDestinationRef() == null) {
-                String item = incoming.contents().keySet().iterator().next();
-                if (plan.preprocessSourceBoxes() && WarehouseQuota.inspect(snapshot, target.storagePolicy(),
-                        item, incoming.contentLimits().get(item)).looseSpace() > 0) return false;
-                return matchingHalf(ClassificationBin.inspect(snapshot, item), incoming) == null;
-            }
-            if (incoming.kind() == LOOSE && quota.looseSpace() > 0) return false;
+    private Load loadFor(ClassificationManifest.Entry entry, boolean category) {
+        if (entry.kind() == LOOSE) {
+            boolean mixed = !category && (stage == Stage.ROBOT && routing.mixedBoxes()
+                    || stage == Stage.OVERFLOW && routing.overflowPackingEnabled());
+            return new Load(Form.LOOSE, entry.key(), entry.stackLimit(), false, mixed);
         }
-        if (!packsAt(target)) return surfaceFull(snapshot, key);
-        if (snapshot == null || snapshot.slots() == 0 || snapshot.occupiedSlots() < snapshot.slots()) return false;
-        var entry = cargo.identity(key);
-        var policy = packingPolicy(target);
-        if (entry.kind() == FULL_BOX) return !canExchange(snapshot, entry);
-        if (entry.kind() == EMPTY_BOX) return surfaceFull(snapshot, key);
-        if (policy.partialBoxDestinationRef() != null) return false;
-        var bin = ClassificationBin.inspect(snapshot, key);
-        if (entry.kind() == PARTIAL_BOX) return surfaceFull(snapshot, key) && matchingHalf(bin, entry) == null;
-        return bin.looseSpace(policy, entry.stackLimit()) == 0
-                && bin.boxes().stream().noneMatch(box -> fits(box, entry.stackLimit()));
+        if (!packedCredit.containsKey(entry.key())
+                && (entry.kind() == PARTIAL_BOX || category && entry.kind() == FULL_BOX)) {
+            String material = entry.contents().keySet().iterator().next();
+            return new Load(entry.kind() == FULL_BOX ? Form.FULL_BOX : Form.PARTIAL_BOX,
+                    material, entry.contentLimits().get(material), category && plan.preprocessSourceBoxes(), false);
+        }
+        return new Load(Form.SEALED_BOX, entry.key(), entry.stackLimit(), false, false);
     }
 
     private void readBin(ContainerTarget target, int count) {
@@ -635,9 +629,8 @@ final class ClassificationRound implements TaskModuleExecutor {
                 anomaly(target, "储存区盘点", check.failures().isEmpty() ? result.message() : check.failures().getFirst().reason());
                 return;
             }
-            var snapshot = warehouses.lastSlotRead(context, target).orElseThrow();
-            observedBins.put(target.physicalPosition(), snapshot);
-            planBin(target, snapshot, count);
+            if (availability(target) == Status.FULL) { reachable = true; return; }
+            planBin(target, Objects.requireNonNull(deposits.snapshot(target)), count);
         });
     }
 
@@ -690,7 +683,7 @@ final class ClassificationRound implements TaskModuleExecutor {
         if (loose > 0 && !sourceFull) {
             deposit(List.of(target), key, loose, true, moved -> {
                 if (moved == loose) {
-                    var fresh = observedBins.get(target.physicalPosition());
+                    var fresh = deposits.snapshot(target);
                     var updated = quota != null && fresh != null ? ClassificationBin.inspect(fresh, key) : bin;
                     packRemainder(target, updated, policy, count - moved);
                 }
@@ -723,7 +716,7 @@ final class ClassificationRound implements TaskModuleExecutor {
                 // The displaced stock is counted only when it reaches its own destination.
                 delivered += units(full.key()) - half.contents().values().iterator().next();
                 continuing.put(half.key(), route);
-                var updated = observedBins.get(target.physicalPosition());
+                var updated = deposits.snapshot(target);
                 if (updated != null && canExchange(updated, full)) destination--;
             });
         });
@@ -740,7 +733,7 @@ final class ClassificationRound implements TaskModuleExecutor {
     }
 
     private void mergeOrStoreHalf(ContainerTarget target, ClassificationManifest.Entry incoming) {
-        var current = observedBins.get(target.physicalPosition());
+        var current = deposits.snapshot(target);
         String item = incoming.contents().keySet().iterator().next();
         var binHere = ClassificationBin.inspect(current, item);
         if (!failedPlacementTargets.contains(target.physicalPosition())
@@ -772,7 +765,7 @@ final class ClassificationRound implements TaskModuleExecutor {
                 for (var outside : partials(policy)) owners.putIfAbsent(outside, bin);
             }
         }
-        var unread = owners.keySet().stream().filter(t -> !observedBins.containsKey(t.physicalPosition())).toList();
+        var unread = owners.keySet().stream().filter(t -> deposits.snapshot(t) == null).toList();
         if (unread.isEmpty()) {
             finishHalfSurvey(target, incoming, owners);
             return;
@@ -780,11 +773,6 @@ final class ClassificationRound implements TaskModuleExecutor {
         var scan = warehouse.stocktakeBestEffort(unread);
         run(scan, false, result -> {
             for (var failure : scan.failures()) anomaly(failure.target(), "查找同种半盒", failure.reason());
-            for (var bin : unread) {
-                if (scan.failures().stream().noneMatch(f -> f.target().equals(bin))) {
-                    warehouses.lastSlotRead(context, bin).ifPresent(s -> observedBins.put(bin.physicalPosition(), s));
-                }
-            }
             finishHalfSurvey(target, incoming, owners);
         });
     }
@@ -802,7 +790,7 @@ final class ClassificationRound implements TaskModuleExecutor {
         int capacity = slots < 0 ? 0 : stackSlack(pack, cargo.identity(material)) + slots * limit;
         for (var candidate : owners.entrySet()) {
             var origin = candidate.getKey();
-            var snapshot = observedBins.get(origin.physicalPosition());
+            var snapshot = deposits.snapshot(origin);
             if (snapshot == null) continue;
             var sourcePolicy = origin.storagePolicy();
             if (sourcePolicy.ordered() && WarehouseQuota.inspect(snapshot, sourcePolicy,
@@ -819,7 +807,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             // A full box must go back to formal storage, even if its receiver came from outside.
             if (!owner.physicalPosition().equals(origin.physicalPosition())
                     && amount + receiver.contents().get(material) == StoragePackingPlanner.BOX_SLOTS * limit) {
-                var formal = observedBins.get(owner.physicalPosition());
+                var formal = deposits.snapshot(owner);
                 if (formal == null || formal.occupiedSlots() == formal.slots()) continue;
                 if (owner.storagePolicy().ordered() && WarehouseQuota.inspect(formal,
                         owner.storagePolicy(), material, limit).boxSpace() == 0) continue;
@@ -837,7 +825,7 @@ final class ClassificationRound implements TaskModuleExecutor {
         var policy = packingPolicy(target);
         var bins = policy.partialBoxDestinationRef() == null ? List.of(target) : partials(policy);
         if (policy.ordered() && bins.contains(target)) {
-            var snapshot = observedBins.get(target.physicalPosition());
+            var snapshot = deposits.snapshot(target);
             if (snapshot == null || WarehouseQuota.inspect(snapshot, policy, key, 1).boxSpace() == 0) return;
         }
         deposit(bins, key, 1, true, moved -> {
@@ -947,7 +935,7 @@ final class ClassificationRound implements TaskModuleExecutor {
         if (amount == 0) return;
         if (policy.ordered() && origin != null && !origin.physicalPosition().equals(target.physicalPosition())
                 && box.contents().getOrDefault(key, 0) + amount == StoragePackingPlanner.BOX_SLOTS * size) {
-            var formal = observedBins.get(target.physicalPosition());
+            var formal = deposits.snapshot(target);
             if (formal == null || WarehouseQuota.inspect(formal, policy, key, size).boxSpace() == 0) return;
         }
         String material = key;
@@ -986,7 +974,6 @@ final class ClassificationRound implements TaskModuleExecutor {
         boolean sourceShell = pending != null && pending.getOrDefault(box, 0) > 0 && cargo.identity(box).kind() == EMPTY_BOX;
         status = "借出潜影盒 " + box + "，位置 " + source.position();
         var action = warehouse.withdrawBox(source, box);
-        observedBins.remove(source.physicalPosition());
         run(action, phase == Phase.LOADING, result -> {
             if (result.state() == TaskModuleState.SUCCEEDED) {
                 if (sourceShell) pending.put(box, pending.get(box) - 1);
@@ -1130,10 +1117,6 @@ final class ClassificationRound implements TaskModuleExecutor {
             List<ContainerTarget> bins, Map<String, Integer> items, boolean delivery) {
         return moves.deposit(bins, items, (request, result) -> {
             status = "存入 " + items + "，位置 " + request.target().position();
-            var position = request.target().physicalPosition();
-            if (result.state() == TaskModuleState.SUCCEEDED && request.hasFinalObservation()) {
-                observedBins.put(position, CacheSnapshot.from(request.contents()));
-            } else observedBins.remove(position);
             if (delivery) request.transferred().forEach((item, n) -> {
                 if (n > 0) delivered += units(item) * n;
             });

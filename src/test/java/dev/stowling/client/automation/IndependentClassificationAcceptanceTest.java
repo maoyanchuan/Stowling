@@ -457,6 +457,58 @@ class IndependentClassificationAcceptanceTest {
         return new StoragePolicy(StorageMode.MIXED, 50, true, null, false, 27, null, false, "fixed-loose");
     }
 
+    @Test void sendsFourKindsOfRailsInOneRunWithoutRevisitingFullMixedChests() {
+        var rails = List.of(Blocks.RAIL, Blocks.POWERED_RAIL, Blocks.DETECTOR_RAIL, Blocks.ACTIVATOR_RAIL);
+        var bulk = new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null);
+        var ordinary = new ArrayList<CategoryBindingDefinition>();
+        var storage = new ArrayList<CategoryBindingDefinition>();
+        var loads = new ArrayList<ItemStack>();
+        for (int i = 0; i < rails.size(); i++) {
+            var sample = rails.get(i).defaultBlockState();
+            var at = MaterialCollectionWorld.at(10 + i);
+            ordinary.add(world.binding(at, sample, orderedMixed()));
+            var stack = new ItemStack(rails.get(i).asItem(), 64);
+            var full = box(Collections.nCopies(27, stack).toArray(ItemStack[]::new));
+            loads.add(full);
+            var chest = new net.minecraft.world.SimpleContainer(54);
+            game.containers.put(at, chest);
+            // The last type can still fill one box slot after the other three are full.
+            for (int n = 0; n < (i == 3 ? 53 : 54); n++) chest.setItem(n, n < 27 ? stack.copy() : full.copy());
+            for (int j = 0; j < 2; j++) {
+                var bin = MaterialCollectionWorld.at(20 + i * 2 + j);
+                storage.add(world.binding(bin, sample, bulk));
+                game.containers.put(bin, new net.minecraft.world.SimpleContainer(54));
+            }
+        }
+        var a = new CategoryZoneDefinition(UUID.randomUUID(), "普通区", ordinary);
+        var b = new CategoryZoneDefinition(UUID.randomUUID(), "大宗区", storage);
+        world.zones.put(a.id(), a);
+        world.zones.put(b.id(), b);
+        world.parameters.put(ContainerCacheRefresh.TARGET_REFS,
+                "[\"category-zone:" + a.id() + "\",\"category-zone:" + b.id() + "\"]");
+        var task = (TaskModuleExecutor.Yieldable) world.classification(false);
+        // Rotate through all four kinds, refilling the source during each pause.
+        for (int batch = 0; batch < 16; batch++) {
+            var boxes = new ItemStack[27];
+            for (int n = 0; n < boxes.length; n++) boxes[n] = loads.get((batch + n) % 4);
+            game.chest(LEFT, boxes);
+            if (batch > 0) task.resumeTurn();
+            if (batch < 15) yieldAfterWithdrawal(task, batch + 1);
+        }
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        for (int i = 0; i < rails.size(); i++) {
+            var at = MaterialCollectionWorld.at(10 + i);
+            assertEquals(1, Collections.frequency(game.reads, at));
+            assertEquals(i == 3 ? 1 : 0, offers(at, false).size());
+            assertTrue(offers(at, true).isEmpty());
+            var key = MinecraftItemIdentity.key(loads.get(i));
+            assertEquals(Map.of(key, 54), stock(MaterialCollectionWorld.at(20 + i * 2)));
+            assertEquals(Map.of(key, i == 3 ? 53 : 54), stock(MaterialCollectionWorld.at(21 + i * 2)));
+        }
+        assertTrue(stock(LEFT).isEmpty() && game.backpack.isEmpty());
+        assertTrue(result.message().contains("已分 " + 432 * FULL + " 件，异常 0 条"), result::message);
+    }
+
     @ParameterizedTest @ValueSource(booleans = {true, false})
     void exchangesFullBoxForMatchingPartialBeforeNextZone(boolean preprocess) {
         twoGlassZones(orderedMixed(), new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));

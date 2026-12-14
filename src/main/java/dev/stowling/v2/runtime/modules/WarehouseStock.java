@@ -18,8 +18,19 @@ public final class WarehouseStock {
     private final Function<ContainerTarget, BlockPosition> identity;
     private final Function<ContainerTarget, Optional<ContainerStockSnapshot>> history;
     private final Set<BlockPosition> invalidated = new HashSet<>();
+    private long reading;
 
     public record Capacity(int slots, int occupied) {}
+
+    /** Live view of complete reads made since this request began, excluding historical data. */
+    public Function<ContainerTarget, Optional<ContainerStockSnapshot>> observationsFromNow() {
+        long start = reading;
+        return target -> {
+            var current = stock.get(position(target));
+            if (current == null || current.reading() <= start) return Optional.empty();
+            return recorded(target);
+        };
+    }
 
     public Optional<ContainerStockSnapshot> lastSlotRead(ContainerTarget target) {
         var record = stock.get(position(target));
@@ -45,7 +56,7 @@ public final class WarehouseStock {
     public void observe(ContainerTarget target, ContainerStockSnapshot snapshot) {
         var key = position(target);
         invalidated.remove(key);
-        stock.put(key, new Observation(new Object(), snapshot.counts(), snapshot));
+        stock.put(key, new Observation(new Object(), snapshot.counts(), snapshot, ++reading));
         capacities.put(key, new Capacity(snapshot.slots(), snapshot.occupiedSlots()));
     }
 
@@ -57,7 +68,7 @@ public final class WarehouseStock {
         return Optional.ofNullable(capacities.get(position(target)));
     }
 
-    private record Observation(Object source, Map<String, Integer> counts, ContainerStockSnapshot slots) {}
+    private record Observation(Object source, Map<String, Integer> counts, ContainerStockSnapshot slots, long reading) {}
 
     public WarehouseStock() {
         this(ContainerTarget::physicalPosition);
@@ -85,7 +96,7 @@ public final class WarehouseStock {
         var key = position(target);
         capacities.remove(key);
         var previous = stock.get(key);
-        stock.put(key, new Observation(new Object(), Map.copyOf(contents), previous == null ? null : previous.slots()));
+        stock.put(key, new Observation(new Object(), Map.copyOf(contents), previous == null ? null : previous.slots(), 0));
     }
 
     public void forget(ContainerTarget target) {
@@ -142,7 +153,7 @@ public final class WarehouseStock {
                     if (count == 0) updated.remove(entry.getKey());
                     else updated.put(entry.getKey(), count);
                 }
-                stock.put(position, new Observation(current.source(), Map.copyOf(updated), current.slots()));
+                stock.put(position, new Observation(current.source(), Map.copyOf(updated), current.slots(), 0));
             }
             return Map.copyOf(delta);
         }

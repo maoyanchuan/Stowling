@@ -212,7 +212,10 @@
             }
         });
         document.addEventListener("scroll", event => {
-            if (opened && !opened.menu.contains(event.target)) close(true);
+            if (!opened || opened.menu.contains(event.target)) return;
+            if (event.target instanceof Element
+                && window.getComputedStyle(event.target).overflowY === "hidden") return;
+            close(true);
         }, true);
         window.addEventListener("resize", () => close(true));
 

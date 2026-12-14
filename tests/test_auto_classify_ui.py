@@ -182,7 +182,7 @@ def test_recognition_is_configured_only_in_the_storage_layout() -> None:
     layout = read("category-zones.js")
 
     assert "分类物识别方式" not in javascript
-    assert "沿用坐标页的分类规则和储存设置" in read("tasks.html")
+    assert "沿用坐标页规则" in read("tasks.html")
     assert "ruleId:" not in javascript
     assert "markerSources" not in javascript
     assert "ruleId" not in model

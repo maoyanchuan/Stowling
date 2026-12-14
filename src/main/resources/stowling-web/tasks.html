@@ -233,7 +233,14 @@
                                                     </span>
                                                 </span>
                                                 <span class="settings-chevron"
-                                                      aria-hidden="true"></span>
+                                                      aria-hidden="true">
+                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor"
+                                                         stroke-width="1.8" stroke-linecap="round"
+                                                         stroke-linejoin="round">
+                                                        <path d="m6 9 6 6 6-6" />
+                                                    </svg>
+                                                </span>
                                             </summary>
                                             <div id="craft-restock-supply-options"
                                                  class="settings-detail" hidden>
@@ -243,8 +250,11 @@
                                                             <label for="craft-restock-targets">补货目标</label>
                                                             <span id="craft-restock-targets-note"
                                                                   class="settings-description">
-                                                                按选择顺序排查并补货。
+                                                                按所选顺序依次排查补货。
                                                             </span>
+                                                            <span id="craft-restock-target-order"
+                                                                  class="settings-description"
+                                                                  aria-live="polite" hidden></span>
                                                         </span>
                                                         <select id="craft-restock-targets" required multiple
                                                                 data-placeholder="选择目标分类区"
@@ -253,15 +263,13 @@
                                                                 aria-describedby="craft-restock-targets-note">
                                                         </select>
                                                     </div>
-                                                    <p id="craft-restock-target-order" class="move-target-note"
-                                                       aria-live="polite" hidden></p>
 
                                                     <div class="craft-restock-sources-block">
                                                         <div class="craft-restock-sources-head">
                                                             <span class="settings-copy">
                                                                 <span>原材料来源</span>
                                                                 <span class="settings-description">
-                                                                    自动排除目标箱、样品箱与空盒点。
+                                                                    自动避开目标箱、样品箱与空盒点。
                                                                 </span>
                                                             </span>
                                                             <button id="add-craft-restock-source"
@@ -288,7 +296,14 @@
                                                     </span>
                                                 </span>
                                                 <span class="settings-chevron"
-                                                      aria-hidden="true"></span>
+                                                      aria-hidden="true">
+                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor"
+                                                         stroke-width="1.8" stroke-linecap="round"
+                                                         stroke-linejoin="round">
+                                                        <path d="m6 9 6 6 6-6" />
+                                                    </svg>
+                                                </span>
                                             </summary>
                                             <div id="craft-restock-work-options"
                                                  class="settings-detail" hidden>
@@ -297,7 +312,7 @@
                                                         <span class="settings-copy">
                                                             <span>工作区设置方式</span>
                                                             <span class="settings-description">
-                                                                选整个区域自动找工位，或单独指定坐标。
+                                                                选区域自动找工位，或单独指定坐标。
                                                             </span>
                                                         </span>
                                                         <select id="craft-restock-work-mode">
@@ -363,11 +378,18 @@
                                                     <strong>上限与收尾</strong>
                                                     <span id="craft-restock-limits-description"
                                                           class="settings-description">
-                                                        上限 2 盒 · 沿用全局空盒 · 无额外溢出点
+                                                        上限 2 盒
                                                     </span>
                                                 </span>
                                                 <span class="settings-chevron"
-                                                      aria-hidden="true"></span>
+                                                      aria-hidden="true">
+                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor"
+                                                         stroke-width="1.8" stroke-linecap="round"
+                                                         stroke-linejoin="round">
+                                                        <path d="m6 9 6 6 6-6" />
+                                                    </svg>
+                                                </span>
                                             </summary>
                                             <div id="craft-restock-limits-options"
                                                  class="settings-detail" hidden>
@@ -376,7 +398,7 @@
                                                         <span class="settings-copy">
                                                             <span>每轮补货上限（盒）</span>
                                                             <span class="settings-description">
-                                                                按实际交付的成品数量折算。
+                                                                按实际交付成品数量折算。
                                                             </span>
                                                         </span>
                                                         <input id="craft-restock-max-boxes" type="number"
@@ -387,7 +409,7 @@
                                                         <span class="settings-copy">
                                                             <span>连续补货</span>
                                                             <span class="settings-description">
-                                                                默认只补一轮。开启后每轮重新盘点，直到没有能继续补货的目标。
+                                                                循环补货，直到目标补满或原料不足。
                                                             </span>
                                                         </span>
                                                         <input id="craft-restock-continuous" class="settings-switch"
@@ -398,7 +420,7 @@
                                                         <span class="settings-copy">
                                                             <span>打包空盒来源（可选）</span>
                                                             <span class="settings-description">
-                                                                优先复用用空的原料盒，不足时再补领。
+                                                                优先复用空原料盒，不足再补领。
                                                             </span>
                                                         </span>
                                                         <select id="craft-restock-empty-box-source"></select>
@@ -408,7 +430,7 @@
                                                         <span class="settings-copy">
                                                             <span>超产与副产物溢出点（可选）</span>
                                                             <span class="settings-description">
-                                                                目标箱与机器人仓库放不下时的兜底去向。
+                                                                目标箱与仓库放不下时的兜底去向。
                                                             </span>
                                                         </span>
                                                         <select id="craft-restock-overflow"></select>
@@ -429,7 +451,14 @@
                                                     </span>
                                                 </span>
                                                 <span class="settings-chevron"
-                                                      aria-hidden="true"></span>
+                                                      aria-hidden="true">
+                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor"
+                                                         stroke-width="1.8" stroke-linecap="round"
+                                                         stroke-linejoin="round">
+                                                        <path d="m6 9 6 6 6-6" />
+                                                    </svg>
+                                                </span>
                                             </summary>
                                             <div id="craft-restock-schedule-options"
                                                  class="settings-detail" hidden>
@@ -438,7 +467,7 @@
                                                         <span class="settings-copy">
                                                             <span>触发方式</span>
                                                             <span class="settings-description">
-                                                                定时到点按队列顺序执行，不打断运行中任务。
+                                                                定时到点排队执行，不打断运行中任务。
                                                             </span>
                                                         </span>
                                                         <select id="craft-restock-schedule-mode">
@@ -550,8 +579,11 @@
                                                 <label for="refresh-cache-target">刷新选区</label>
                                                 <span id="refresh-cache-target-note"
                                                       class="settings-description">
-                                                    按选择顺序逐区刷新普通箱、木桶与潜影盒；分类区仅刷新储存区并自动排除样品箱。
+                                                    按顺序刷新所选容器，自动跳过样品箱。
                                                 </span>
+                                                <span id="refresh-target-order"
+                                                      class="settings-description"
+                                                      aria-live="polite" hidden></span>
                                             </span>
                                             <select id="refresh-cache-target" required multiple
                                                     data-placeholder="选择区域或分类区"
@@ -560,8 +592,6 @@
                                                     aria-describedby="refresh-cache-target-note">
                                             </select>
                                         </div>
-                                        <p id="refresh-target-order" class="move-target-note"
-                                           aria-live="polite" hidden></p>
                                         <label class="move-field" for="refresh-schedule-mode">
                                             <span>触发方式</span>
                                             <select id="refresh-schedule-mode">
@@ -676,7 +706,14 @@
                                                     </span>
                                                 </span>
                                                 <span class="settings-chevron"
-                                                      aria-hidden="true"></span>
+                                                      aria-hidden="true">
+                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor"
+                                                         stroke-width="1.8" stroke-linecap="round"
+                                                         stroke-linejoin="round">
+                                                        <path d="m6 9 6 6 6-6" />
+                                                    </svg>
+                                                </span>
                                             </summary>
                                             <div id="material-source-options"
                                                  class="settings-detail" hidden>
@@ -689,7 +726,7 @@
                                                             <span id="material-preview-status"
                                                                   class="settings-description"
                                                                   role="status">
-                                                                选择投影文件后自动解析材料
+                                                                上传后自动解析所需材料。
                                                             </span>
                                                         </span>
                                                         <input id="material-file" type="file"
@@ -714,7 +751,7 @@
                                                             </label>
                                                             <span id="material-source-zone-note"
                                                                   class="settings-description">
-                                                                只从选中的分类区储存箱或普通区域取货，自动排除交付箱与样品箱。
+                                                                从所选区域取料，自动避开交付箱与样品箱。
                                                             </span>
                                                         </span>
                                                         <select id="material-source-zone" required
@@ -739,7 +776,14 @@
                                                     </span>
                                                 </span>
                                                 <span class="settings-chevron"
-                                                      aria-hidden="true"></span>
+                                                      aria-hidden="true">
+                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor"
+                                                         stroke-width="1.8" stroke-linecap="round"
+                                                         stroke-linejoin="round">
+                                                        <path d="m6 9 6 6 6-6" />
+                                                    </svg>
+                                                </span>
                                             </summary>
                                             <div id="material-delivery-options"
                                                  class="settings-detail" hidden>
@@ -751,7 +795,7 @@
                                                             </label>
                                                             <span id="material-destination-note"
                                                                   class="settings-description">
-                                                                交付处已有散料与潜影盒内一层材料会自动抵扣需求。
+                                                                交付处已有材料会自动抵扣需求。
                                                             </span>
                                                         </span>
                                                         <select id="material-destination" required
@@ -766,32 +810,28 @@
                                                         <div id="material-boxed-options"
                                                              class="settings-detail" hidden>
                                                             <div class="task-settings-inner">
-                                                                <div id="material-boxed-modes"
-                                                                     role="radiogroup"
-                                                                     aria-label="潜影盒交付方式">
-                                                                    <label class="move-field
-                                                                                  material-switch-field"
-                                                                           for="material-mixed-boxes">
-                                                                        <span>混杂盒交付</span>
-                                                                        <input id="material-mixed-boxes"
-                                                                               type="radio" checked
-                                                                               name="material-boxed-mode"
-                                                                               value="mixed">
-                                                                    </label>
-                                                                    <label class="move-field
-                                                                                  material-switch-field"
-                                                                           for="material-pure-boxes">
-                                                                        <span>纯净盒交付</span>
-                                                                        <input id="material-pure-boxes"
-                                                                               type="radio"
-                                                                               name="material-boxed-mode"
-                                                                               value="pure">
-                                                                    </label>
-                                                                </div>
-                                                                <p id="material-boxed-note"
-                                                                   class="auto-config-note">
-                                                                    混杂盒可混装多种材料；纯净盒每盒只装一种材料。装箱时任意颜色空潜影盒均可使用。
-                                                                </p>
+                                                                <label class="move-field"
+                                                                       for="material-boxed-mode">
+                                                                    <span class="settings-copy">
+                                                                        <span>装盒方式</span>
+                                                                        <span id="material-boxed-note"
+                                                                              class="settings-description">
+                                                                            装箱时不限空潜影盒颜色。
+                                                                        </span>
+                                                                    </span>
+                                                                    <select id="material-boxed-mode"
+                                                                            aria-label="装盒方式"
+                                                                            aria-describedby="material-boxed-note">
+                                                                        <option value="mixed"
+                                                                                data-description="允许多种材料装进同一潜影盒">
+                                                                            杂盒（允许混装）
+                                                                        </option>
+                                                                        <option value="pure"
+                                                                                data-description="每个潜影盒只装一种材料">
+                                                                            纯盒（单装一种）
+                                                                        </option>
+                                                                    </select>
+                                                                </label>
                                                             </div>
                                                         </div>
                                                     </div>
@@ -806,11 +846,18 @@
                                                     <strong>投影过滤选项</strong>
                                                     <span id="material-unstackable-description"
                                                           class="settings-description">
-                                                        默认过滤
+                                                        默认跳过潜影盒
                                                     </span>
                                                 </span>
                                                 <span class="settings-chevron"
-                                                      aria-hidden="true"></span>
+                                                      aria-hidden="true">
+                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor"
+                                                         stroke-width="1.8" stroke-linecap="round"
+                                                         stroke-linejoin="round">
+                                                        <path d="m6 9 6 6 6-6" />
+                                                    </svg>
+                                                </span>
                                             </summary>
                                             <div id="material-unstackable-options"
                                                  class="settings-detail" hidden>
@@ -840,7 +887,7 @@
                                                                type="checkbox">
                                                     </label>
                                                     <p class="auto-config-note">
-                                                        投影中的潜影盒一律自动跳过；水瓶需求按普通可饮用药水处理，装箱用盒由交付设置控制。
+                                                        自动跳过投影内潜影盒，水瓶按普通药水计。
                                                     </p>
                                                 </div>
                                             </div>
@@ -897,7 +944,7 @@
                                                 <label for="auto-eat-threshold">进食阈值</label>
                                                 <span id="auto-eat-threshold-note"
                                                       class="settings-description">
-                                                    饱食度不高于此值时进食，吃到超过此值停止，范围 0–19。
+                                                    饱食度不高于此值时进食（范围 0–19）。
                                                 </span>
                                             </span>
                                             <input id="auto-eat-threshold" type="number" min="0"
@@ -913,7 +960,7 @@
                                             <span class="settings-copy">
                                                 <label for="auto-eat-food">食物 ID</label>
                                                 <span class="settings-description">
-                                                    仅食用此物品，例如 minecraft:bread。
+                                                    仅食用此物品，如 minecraft:bread。
                                                 </span>
                                             </span>
                                             <input id="auto-eat-food" type="text"
@@ -943,7 +990,7 @@
                                                 <label for="auto-eat-refill">自动补给</label>
                                                 <span id="auto-eat-inventory-note"
                                                       class="settings-description">
-                                                    仅食用背包中该种食物，吃光后不自动补给。
+                                                    关闭后仅吃背包食物，吃光不自动补货。
                                                 </span>
                                             </span>
                                             <span class="auto-eat-refill-actions">
@@ -969,20 +1016,21 @@
                                             <div class="task-settings-inner">
                                                 <div id="auto-eat-coordinate-field"
                                                      class="move-field">
-                                                    <span>
+                                                    <span class="settings-copy">
                                                         <label for="auto-eat-coordinate">
                                                             食物箱坐标
                                                         </label>
+                                                        <span id="auto-eat-chest-note"
+                                                              class="settings-description">
+                                                            吃光后到此箱补货并自动锁定。
+                                                            <a href="/coordinates.html#coordinate-points"
+                                                               class="text-link">管理坐标 →</a>
+                                                        </span>
                                                     </span>
                                                     <select id="auto-eat-coordinate" disabled
                                                             data-option-description="自动补给时前往此坐标拿取食物"
                                                             aria-describedby="auto-eat-chest-note">
                                                     </select>
-                                                    <small id="auto-eat-chest-note">
-                                                        身上吃光后再前往此箱补给，拿到后自动整组锁定。
-                                                        <a href="/coordinates.html#coordinate-points"
-                                                           class="text-link">管理坐标 →</a>
-                                                    </small>
                                                 </div>
                                                 <div class="move-field">
                                                     <span class="settings-copy">
@@ -990,7 +1038,7 @@
                                                             拿取数量（个）
                                                         </label>
                                                         <span class="settings-description">
-                                                            每次最多拿取此数量，拿取后自动整组锁定。
+                                                            每次最多拿取此数量并自动锁定。
                                                         </span>
                                                     </span>
                                                     <input id="auto-eat-refill-count" type="number"
@@ -1048,7 +1096,7 @@
                                                 <label for="move-saved-coordinate">目标坐标</label>
                                                 <span id="move-target-note"
                                                       class="settings-description">
-                                                    选择坐标页面中已保存的坐标点。
+                                                    选择坐标页中已保存的点位。
                                                 </span>
                                             </span>
                                             <select id="move-saved-coordinate" required
@@ -1134,7 +1182,7 @@
                                             <span class="settings-copy">
                                                 <span>待分类区整盒预处理</span>
                                                 <span class="settings-description">
-                                                    合并来源箱与背包未锁定物品计算；原满盒直接保留，散料够一盒且目标允许存盒时先打满盒再送。
+                                                    原满盒直发，够一盒的散料先打包再送。
                                                 </span>
                                             </span>
                                             <input id="auto-source-box-preprocessing"
@@ -1179,7 +1227,14 @@
                                                                 掉落物拾取点
                                                             </strong>
                                                             <span class="move-task-chevron"
-                                                                  aria-hidden="true">⌄</span>
+                                                                  aria-hidden="true">
+                                                                <svg width="18" height="18" viewBox="0 0 24 24"
+                                                                     fill="none" stroke="currentColor"
+                                                                     stroke-width="1.8" stroke-linecap="round"
+                                                                     stroke-linejoin="round">
+                                                                    <path d="m6 9 6 6 6-6" />
+                                                                </svg>
+                                                            </span>
                                                         </button>
                                                         <label class="auto-phase-switch"
                                                                for="auto-collect-enabled">
@@ -1271,9 +1326,17 @@
                                             </div>
                                             <div id="auto-sort-body"
                                                  class="auto-phase-body" hidden>
-                                                <label class="move-field"
-                                                       for="auto-classification-targets">
-                                                    <span>目标分类区</span>
+                                                <div class="move-field">
+                                                    <span class="settings-copy">
+                                                        <label for="auto-classification-targets">目标分类区</label>
+                                                        <span id="auto-target-help"
+                                                              class="settings-description">
+                                                            按所选顺序依次分类，沿用坐标页规则。
+                                                        </span>
+                                                        <span id="auto-classification-order"
+                                                              class="settings-description"
+                                                              aria-live="polite" hidden></span>
+                                                    </span>
                                                     <select id="auto-classification-targets"
                                                             multiple required
                                                             data-placeholder="请选择目标分类区"
@@ -1282,14 +1345,7 @@
                                                             data-empty-message="暂无分类区，请先到坐标页配置。"
                                                             aria-describedby="auto-target-help">
                                                     </select>
-                                                </label>
-                                                <p id="auto-target-help"
-                                                   class="settings-description compact-help">
-                                                    可多选，沿用坐标页的分类规则和储存设置。
-                                                </p>
-                                                <p id="auto-classification-order"
-                                                   class="settings-description compact-help"
-                                                   aria-live="polite" hidden></p>
+                                                </div>
                                                 <p id="combined-classification-help" class="auto-config-note">
                                                     在「坐标 → 区域 → 分类区」设置分类方式与储存范围。
                                                     拾取物存入缓存后才创建后台分类任务。
@@ -1304,8 +1360,7 @@
                                                     <span>打包储存</span>
                                                     <span class="settings-description"
                                                           id="auto-overflow-packing-help">
-                                                        默认关闭。送入此位置的溢出与不可分类物品
-                                                        先续装已有未满盒，再使用空盒，允许杂盒。
+                                                        先续装未满盒，再用空盒，允许混装。
                                                     </span>
                                                 </span>
                                                 <input id="auto-overflow-packing-enabled"
@@ -1331,7 +1386,7 @@
                                                                 机器人仓库
                                                             </strong>
                                                             <small>
-                                                                将分类溢出物品装盒入库，由机器人记录位置
+                                                                满箱溢出物自动装盒入库并记录位置。
                                                             </small>
                                                         </span>
                                                     </span>
@@ -1359,25 +1414,28 @@
                                                             "普通容器区域，无需分类标记，只存入盒装物品">
                                                     </select>
                                                 </label>
-                                                <div class="move-field">
-                                                    <span id="robot-warehouse-mode-label">
-                                                        储存方式
+                                                <label class="move-field"
+                                                       for="robot-warehouse-box-mode">
+                                                    <span class="settings-copy">
+                                                        <span id="robot-warehouse-mode-label">
+                                                            装盒方式
+                                                        </span>
+                                                        <span class="settings-description">
+                                                            只以潜影盒入库，可选混装或单装。
+                                                        </span>
                                                     </span>
-                                                    <div class="robot-warehouse-mode" role="group"
-                                                         aria-labelledby=
-                                                         "robot-warehouse-mode-label">
-                                                        <span>纯盒</span>
-                                                        <input id="robot-warehouse-mixed-boxes"
-                                                               class="settings-switch"
-                                                               type="checkbox" role="switch"
-                                                               aria-label="允许杂盒储存" checked>
-                                                        <span>杂盒</span>
-                                                    </div>
-                                                </div>
-                                                <p class="settings-description compact-help">
-                                                    纯盒：每盒只存一种物品；杂盒：允许多种物品混装。
-                                                    两种方式都只向仓库内存入潜影盒。
-                                                </p>
+                                                    <select id="robot-warehouse-box-mode"
+                                                            aria-label="装盒方式">
+                                                        <option value="mixed"
+                                                                data-description="允许多种物品装进同一潜影盒">
+                                                            杂盒（允许混装）
+                                                        </option>
+                                                        <option value="pure"
+                                                                data-description="每个潜影盒只装一种物品">
+                                                            纯盒（单装一种）
+                                                        </option>
+                                                    </select>
+                                                </label>
                                             </div>
                                         </section>
                                         <section id="auto-follow-up-field"
@@ -1394,7 +1452,14 @@
                                                         </small>
                                                     </span>
                                                     <span class="move-task-chevron"
-                                                          aria-hidden="true">⌄</span>
+                                                          aria-hidden="true">
+                                                        <svg width="18" height="18" viewBox="0 0 24 24"
+                                                             fill="none" stroke="currentColor"
+                                                             stroke-width="1.8" stroke-linecap="round"
+                                                             stroke-linejoin="round">
+                                                            <path d="m6 9 6 6 6-6" />
+                                                        </svg>
+                                                    </span>
                                                 </button>
                                                 <label class="auto-phase-switch"
                                                        for="auto-follow-up-enabled">
@@ -1423,7 +1488,7 @@
                                                     </select>
                                                 </label>
                                                 <p class="auto-config-note">
-                                                    拾取和存入全部完成后开始倒计时，期间可执行其他任务。
+                                                    拾取存入全部完成后开始倒计时，期间可跑其他任务。
                                                 </p>
                                             </div>
                                         </section>

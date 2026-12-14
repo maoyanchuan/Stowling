@@ -28,11 +28,11 @@
         const limitBody = S.element("div", "");
         limitBody.append(limitRow);
         const retained = Settings.optionalSection("缓存留存空盒",
-            "物品来源内的空盒合计保留至上限，超出归还仓库；不足时不主动补足。", retain, limitBody);
+            "来源处最多保留此数量，超出归还仓库。", retain, limitBody);
         const body = S.element("div", "");
         body.append(locationRow, retained.root);
         const section = Settings.optionalSection("空盒仓库",
-            "优先使用缓存空盒，不足从仓库取；关闭后只在缓存内取用和回收。", enabled, body);
+            "空盒不足时从仓库补取，多余自动归还。", enabled, body);
         host.append(section.root);
 
         /** @returns {void} */

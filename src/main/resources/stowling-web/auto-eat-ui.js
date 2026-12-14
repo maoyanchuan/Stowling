@@ -345,6 +345,8 @@
     /** @returns {void} */
     function updateSource() {
         const useChest = source.checked;
+        const switchRow = source.closest?.(".auto-eat-switch-row");
+        if (switchRow) switchRow.dataset.enabled = String(useChest);
         $("auto-eat-inventory-note").hidden = useChest;
         coordinate.required = useChest;
         coordinate.disabled = !useChest;

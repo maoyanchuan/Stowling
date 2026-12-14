@@ -377,7 +377,7 @@
         state.moveDraftActive = !task;
         state.moveFormOpen = true;
         notifyMoveCardOpen();
-        showMoveMessage(task ? "已保存" : "选择目标后自动保存");
+        showMoveMessage(task ? "" : "选择目标后自动保存");
         syncMoveForm();
         renderMoveTaskList();
         if (task) {

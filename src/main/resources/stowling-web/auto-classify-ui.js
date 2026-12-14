@@ -86,7 +86,7 @@
         remove: document.querySelector("#delete-auto-task"),
         warehouseEnabled: document.querySelector("#robot-warehouse-enabled"),
         warehouse: document.querySelector("#robot-warehouse-location"),
-        warehouseMixed: document.querySelector("#robot-warehouse-mixed-boxes"),
+        warehouseBoxMode: document.querySelector("#robot-warehouse-box-mode"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
         warehouseBody: document.querySelector("#robot-warehouse-body")
@@ -288,7 +288,9 @@
         populateSelect(elements.warehouse, Auto.robotWarehouseLocations(state.resources),
             draft.overflowDestinationRef, "请选择机器人仓库区域");
         Picker.group(elements.warehouse, undefined, "regions", false);
-        elements.warehouseMixed.checked = draft.robotWarehouseMixedBoxes;
+        if (elements.warehouseBoxMode) {
+            elements.warehouseBoxMode.value = draft.robotWarehouseMixedBoxes ? "mixed" : "pure";
+        }
         const available = [...state.regularTasks, ...state.items]
             .filter(task => task.id !== draft.id)
             .map(task => ({id: "task:" + task.id, name: task.name}));
@@ -345,7 +347,9 @@
                 followUpDelaySeconds: elements.followUpDelay.value} : {}),
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
             overflowDestinationRef: elements.warehouse.value,
-            robotWarehouseMixedBoxes: elements.warehouseMixed.checked,
+            robotWarehouseMixedBoxes: elements.warehouseBoxMode
+                ? elements.warehouseBoxMode.value !== "pure"
+                : elements.warehouseMixed?.checked !== false,
             remainderPolicy: {
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
@@ -812,7 +816,7 @@
         state.phase.warehouse = false;
         syncForm();
         renderList();
-        showMessage(item ? "已保存" : "配置完整后自动保存");
+        showMessage(item ? "" : "配置完整后自动保存");
     }
 
     /**

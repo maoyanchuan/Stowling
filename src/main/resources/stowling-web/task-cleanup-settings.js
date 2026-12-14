@@ -26,15 +26,14 @@
         if (options.facilities) {
             supplyRow = S.element("label", "move-field");
             supplyRow.append(S.element("span", "", "空潜影盒供应箱"), supply,
-                S.element("small", "muted", "可选择多个箱子点位"));
+                S.element("small", "muted", "可多选箱子点位"));
             const packingRow = S.element("label", "move-field");
             packingRow.append(S.element("span", "", "后备打包位置"), packing);
             content.append(supplyRow, packingRow);
         }
         content.append(S.element("p", "auto-config-note", options.allowContinue === false
-            ? "先回收本任务放置的潜影盒，再将任务物品整盒或散装存入指定位置；分类重新扫描。"
-            : "先回收本任务放置的潜影盒，再归还任务物品。保留进度会在紧急任务后自动重排，跳过已完成阶段，"
-                + "当前阶段重新核对；已确认交付数量可供材料收集模块扣减。"));
+            ? "中断时回收潜影盒并存入指定位置，恢复后重新扫描。"
+            : "中断时回收潜影盒并归还物品；保留进度会在恢复后跳过已完成阶段。"));
         const section = window.StowlingSettings.disclosure("中断与收尾设置",
             options.defaultLabel || "存放位置与恢复方式", content);
         section.root.classList.add("task-cleanup-section");

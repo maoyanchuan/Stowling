@@ -115,13 +115,13 @@ body[data-page="tasks"] .pickup-task-title {
     border: 0;
 }
 
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .settings-copy {
+:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .settings-copy {
     flex: 1;
     min-width: 0;
     color: var(--text);
 }
 
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .settings-copy label {
+:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) :is(.settings-copy, .move-field > span:first-child) label {
     color: var(--text);
     font: inherit;
 }
@@ -137,7 +137,7 @@ body[data-page="tasks"] .pickup-task-title {
     display: inline-flex;
     align-items: center;
     flex: none;
-    gap: 12px;
+    gap: 16px;
 }
 
 .auto-task-form .robot-warehouse-mode {
@@ -149,16 +149,44 @@ body[data-page="tasks"] .pickup-task-title {
     min-width: min(240px, 100%);
 }
 
-/* Overflow rows use the approved template's arrow and control spacing in both layouts. */
-body[data-page="tasks"] #auto-remainder-settings .settings-option-header {
+/* Optional-section rows and disclosure arrows follow one unified template across all tasks. */
+body[data-page="tasks"] .pickup-task-module .settings-option-header {
+    position: relative;
+    isolation: isolate;
     gap: 16px;
+    min-height: 82px;
+}
+
+body[data-page="tasks"] .pickup-task-module .settings-option-header::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 4px -12px;
+    border-radius: 10px;
+    background: var(--theme-hover, #34363c);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 140ms ease-out;
+}
+
+@media (hover: hover) {
+    body[data-page="tasks"] .pickup-task-module .settings-option-header:hover::before {
+        opacity: 1;
+    }
+}
+
+body[data-page="tasks"] .pickup-task-module .settings-option-header > .settings-row::before {
+    display: none;
 }
 
 body[data-page="tasks"] #auto-unified-overflow-settings
-    .auto-config-section[data-enabled="false"] .auto-phase-copy strong {
+    .auto-config-section[data-enabled="false"] .auto-phase-copy strong,
+body[data-page="tasks"] .auto-eat-task-form .auto-eat-switch-row[data-enabled="false"]
+    .settings-copy > label {
     color: var(--theme-muted, #9799a3);
 }
 
+body[data-page="tasks"] .pickup-task-module :is(.settings-chevron, .move-task-chevron):has(> svg),
 body[data-page="tasks"] #auto-remainder-settings .classification-overflow-chevron {
     display: inline-flex;
     align-items: center;
@@ -168,26 +196,32 @@ body[data-page="tasks"] #auto-remainder-settings .classification-overflow-chevro
     height: 36px;
     margin: 0;
     border: 0;
+    color: var(--muted);
     transform: none;
 }
 
 body[data-page="tasks"] #auto-remainder-settings .classification-overflow-chevron[hidden],
 body[data-page="tasks"] #auto-remainder-settings
-    .auto-config-section[data-enabled="false"] .classification-overflow-chevron {
+    .auto-config-section[data-enabled="false"] .classification-overflow-chevron,
+body[data-page="tasks"] .pickup-task-module .settings-option[data-enabled="false"] .settings-chevron {
     display: none;
 }
 
+body[data-page="tasks"] .pickup-task-module :is(.settings-chevron, .move-task-chevron) > svg,
 #auto-remainder-settings .classification-overflow-chevron svg {
     width: 17px;
     height: 17px;
     transition: transform 150ms ease-out;
 }
 
+body[data-page="tasks"] .pickup-task-module [aria-expanded="true"] > :is(.settings-chevron, .move-task-chevron) > svg,
+body[data-page="tasks"] .pickup-task-module .settings-disclosure > summary[aria-expanded="true"] .settings-chevron > svg,
 #auto-remainder-settings [aria-expanded="true"] > .classification-overflow-chevron svg {
     transform: rotate(180deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
+    body[data-page="tasks"] .pickup-task-module :is(.settings-chevron, .move-task-chevron) > svg,
     #auto-remainder-settings .classification-overflow-chevron svg {
         transition: none;
     }
@@ -197,7 +231,12 @@ body[data-page] .auto-eat-task-form .move-field .pickup-task-expand {
     background: transparent;
 }
 
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .field-message:empty {
+:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .field-message {
+    margin: 8px 0 0;
+    font-size: 13px;
+}
+
+:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .field-message:empty {
     display: none;
 }
 
@@ -261,9 +300,16 @@ body[data-page]
     min-width: 0;
     max-width: none;
     margin: 0;
-    padding: 0;
+    padding: 14px 0;
     border: 0;
     background: transparent;
+}
+
+body[data-page]
+    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
+        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form)
+    .auto-phase-header {
+    padding: 0;
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
@@ -319,7 +365,7 @@ body[data-page]
         .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .auto-phase-toggle {
     gap: 12px;
     min-height: 82px;
-    padding: 10px 0;
+    padding: 14px 0;
 }
 
 :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
@@ -436,9 +482,9 @@ body[data-page]
         .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) input[type="number"],
 body[data-page] .auto-eat-task-form input[type="text"],
 body[data-page] :is(.refresh-cache-task-form, .craft-restock-task-form) input[type="time"] {
-    flex: 0 0 56%;
-    width: 56%;
-    min-width: 0;
+    flex: 0 0 38%;
+    width: 38%;
+    min-width: min(240px, 100%);
     height: 42px;
     min-height: 42px;
     padding: 0 14px;
@@ -453,9 +499,11 @@ body[data-page] .material-task-form input[type="file"] {
     flex: 0 0 38%;
     width: 38%;
     min-width: min(240px, 100%);
+    height: 42px;
     min-height: 42px;
     padding: 7px 10px;
-    font-size: 13px;
+    border-radius: 9px;
+    font-size: 14px;
 }
 
 .material-preview-panel {
@@ -748,6 +796,10 @@ body[data-page] .task-select-option:focus-visible {
     overflow-wrap: anywhere;
 }
 
+:is(.refresh-cache-task-module, .craft-restock-task-module) .refresh-task-timing:empty {
+    display: none;
+}
+
 :is(.refresh-cache-task-module, .craft-restock-task-module) > .refresh-task-timing {
     padding-bottom: 14px;
 }
@@ -796,23 +848,29 @@ body[data-page] .task-select-option:focus-visible {
 
 .craft-restock-sources-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 10px;
+    gap: 16px;
+    margin-bottom: 12px;
+}
+
+.craft-restock-sources-head > .settings-copy > span:first-child {
+    color: var(--text);
+    font-size: 16px;
+    font-weight: 400;
 }
 
 .craft-restock-sources-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
 }
 
 .craft-restock-source-row {
     display: grid;
-    grid-template-columns: minmax(120px, 0.85fr) minmax(0, 1.55fr) auto;
+    grid-template-columns: minmax(130px, 0.85fr) minmax(0, 1.55fr) auto;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
 }
 
 .craft-restock-source-row .task-select-wrap {
@@ -821,14 +879,15 @@ body[data-page] .task-select-option:focus-visible {
 }
 
 .craft-restock-source-row select {
-    min-height: 40px;
-    padding: 0 10px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--theme-surface-soft, var(--surface));
-    color: var(--text);
+    height: 42px;
+    min-height: 42px;
+    padding: 0 14px;
+    border: 1px solid var(--input-border, var(--line));
+    border-radius: 9px;
+    background: var(--theme-input, var(--surface));
+    color: var(--select-text, var(--text));
     font: inherit;
-    font-size: 14px;
+    font-size: 16px;
 }
 
 .craft-restock-result {

@@ -19,11 +19,10 @@
     const file = byId("material-file");
     const destination = byId("material-destination");
     const boxedDelivery = Settings.switchControl(byId("material-boxed-delivery"));
-    const mixedBoxes = byId("material-mixed-boxes");
-    const pureBoxes = byId("material-pure-boxes");
+    const boxedMode = byId("material-boxed-mode");
     const boxedOptions = byId("material-boxed-options");
     const boxedSettings = Settings.optionalSection("按潜影盒交付",
-        "选择混杂盒交付或纯净盒交付", boxedDelivery, boxedOptions);
+        "将材料装入潜影盒后交付。", boxedDelivery, boxedOptions);
     byId("material-boxed-settings").replaceChildren(boxedSettings.root);
     const iceInsteadOfWater = Settings.switchControl(byId("material-ice-instead-of-water"));
     const skipWater = Settings.switchControl(byId("material-skip-water"));
@@ -296,14 +295,14 @@
             : warnings ? `${warnings} 种需人工处理${sourcePart}`
                 : sourceName || "未选择投影";
         const target = locations.get(destination.value) || "选择交付位置";
-        const method = deliveryMethod(boxedDelivery.checked, pureBoxes.checked);
+        const method = deliveryMethod(boxedDelivery.checked, boxedMode.value === "pure");
         byId("material-delivery-description").textContent = `${target} · ${method}`;
         const rules = [];
         if (iceInsteadOfWater.checked) rules.push("普通冰替代水桶");
         if (skipWater.checked) rules.push("不收集水桶");
         if (skipLava.checked) rules.push("不收集岩浆桶");
         if (skipMinecarts.checked) rules.push("不收集矿车");
-        byId("material-unstackable-description").textContent = rules.join(" · ") || "默认过滤（自动跳过潜影盒）";
+        byId("material-unstackable-description").textContent = rules.join(" · ") || "默认跳过潜影盒";
     }
 
     /** @returns {void} */
@@ -332,13 +331,6 @@
         controls();
     }
 
-    /** @param {boolean} pure @returns {void} */
-    function selectBoxedMode(pure) {
-        pureBoxes.checked = pure;
-        mixedBoxes.checked = !pure;
-        renderSummaries();
-    }
-
     /** @param {object|null} task @returns {void} */
     function fillForm(task) {
         const params = task?.steps[0].parameters;
@@ -351,16 +343,15 @@
         facilities.set({...policy, destinationRef: policy.destinationRef === params?.targetRef
             ? null : policy.destinationRef});
         boxedDelivery.checked = params?.boxedDelivery?.toLowerCase() === "true";
-        pureBoxes.checked = params?.singleMaterialBoxes?.toLowerCase() === "true";
-        mixedBoxes.checked = !pureBoxes.checked;
+        boxedMode.value = params?.singleMaterialBoxes?.toLowerCase() === "true" ? "pure" : "mixed";
         iceInsteadOfWater.checked = params?.iceInsteadOfWater?.toLowerCase() === "true";
         skipWater.checked = params?.skipWaterBuckets?.toLowerCase() === "true";
         skipLava.checked = params?.skipLava === undefined
             ? iceInsteadOfWater.checked : params.skipLava.toLowerCase() === "true";
         skipMinecarts.checked = params?.collectMinecarts?.toLowerCase() === "false";
         boxedSettings.refresh();
-        previewStatus.textContent = task ? "可上传新投影替换材料清单"
-            : "选择投影文件后自动解析材料";
+        previewStatus.textContent = task ? "可上传新投影替换清单。"
+            : "上传后自动解析所需材料。";
         showStatus(task ? "" : "上传投影、选择取货来源和交付位置后自动保存");
         renderPreview();
     }
@@ -667,7 +658,7 @@
                     ...(sourceZone.value ? {sourceZoneRef: sourceZone.value} : {}),
                     materials: JSON.stringify(materials),
                     boxedDelivery: String(boxedDelivery.checked),
-                    singleMaterialBoxes: String(pureBoxes.checked),
+                    singleMaterialBoxes: String(boxedMode.value === "pure"),
                     iceInsteadOfWater: String(iceInsteadOfWater.checked),
                     skipWaterBuckets: String(skipWater.checked),
                     skipLava: String(skipLava.checked),
@@ -805,8 +796,7 @@
     byId("refresh-move-tasks").addEventListener("click", () => void load());
     file.addEventListener("change", () => void parseFile());
     boxedDelivery.addEventListener("change", renderSummaries);
-    mixedBoxes.addEventListener("change", () => selectBoxedMode(false));
-    pureBoxes.addEventListener("change", () => selectBoxedMode(true));
+    boxedMode.addEventListener("change", renderSummaries);
     iceInsteadOfWater.addEventListener("change", () => {
         if (iceInsteadOfWater.checked) skipWater.checked = false;
         renderPreview();

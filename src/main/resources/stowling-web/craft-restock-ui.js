@@ -389,17 +389,17 @@
             workMain = workReady ? `工作区：${nameOf(draft.workAreaRef)}` : "未选择工作区范围";
         }
         const boxRef = String(draft?.boxPlacementAreaRef || "").trim();
-        const boxText = boxRef ? `放盒：${nameOf(boxRef)}` : "自动找空地放盒";
-        const workText = workReady
-            ? `${workMain} · ${boxText}`
-            : (boxRef ? `${workMain} · ${boxText}` : workMain);
+        const workText = boxRef ? `${workMain} · 放盒：${nameOf(boxRef)}` : workMain;
 
         const max = Number(draft?.maxBoxes);
         const maxText = Number.isSafeInteger(max) && max >= 1 ? `上限 ${max} 盒` : "上限未设置";
         const emptyRef = String(draft?.emptyBoxSourceRef || "").trim();
-        const emptyText = emptyRef ? `空盒：${nameOf(emptyRef)}` : "沿用全局空盒";
         const overflowRef = String(draft?.overflowRef || "").trim();
-        const overflowText = overflowRef ? `溢出：${nameOf(overflowRef)}` : "无额外溢出点";
+        const limitsParts = [
+            `${draft?.continuous ? "连续补货 · 每轮" : ""}${maxText}`,
+            emptyRef ? `空盒：${nameOf(emptyRef)}` : "",
+            overflowRef ? `溢出：${nameOf(overflowRef)}` : ""
+        ].filter(Boolean);
 
         const scheduleMode = schedule?.mode || "MANUAL";
         let scheduleText = "仅手动";
@@ -414,7 +414,7 @@
         return {
             supply: `${targetText} · ${sourceText}`,
             work: workText,
-            limits: `${draft?.continuous ? "连续补货 · 每轮" : ""}${maxText} · ${emptyText} · ${overflowText}`,
+            limits: limitsParts.join(" · "),
             schedule: scheduleText
         };
     }
@@ -961,15 +961,17 @@
             const schedule = schedules[taskId];
             const next = nextTimes.get(taskId);
             const zone = schedule?.zoneId || browserZone;
-            label.textContent = schedule?.mode === "DAILY" ? "每天 " + schedule.time
-                : schedule ? intervalLabel(schedule.intervalMinutes) : "仅手动";
-            label.title = schedule?.zoneId || "";
             if (schedule && enabledSchedules.has(taskId) && next) {
                 const formatted = new Intl.DateTimeFormat("zh-CN", {timeZone: zone,
                     month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"})
                     .format(new Date(next));
                 label.textContent = "下次触发 " + formatted;
                 label.title = zone;
+                label.hidden = false;
+            } else {
+                label.textContent = "";
+                label.title = "";
+                label.hidden = true;
             }
         }
     }

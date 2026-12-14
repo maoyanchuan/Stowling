@@ -89,18 +89,16 @@
                 overflow.enabled.setAttribute("aria-label", "溢出&不可分类");
                 if (robotDescription) {
                     robotDescription.textContent = total
-                        ? "优先接收已匹配分类且全满的溢出物品，装盒入库并记录位置；"
-                            + "仓库已满时转交溢出&不可分类。"
-                        : "仅接收已匹配分类且全满的溢出物品，装盒入库并记录位置；"
-                            + "不可分类物品不入库。";
+                        ? "满箱溢出物自动装盒入库，满了转溢出区。"
+                        : "满箱溢出物自动装盒入库，不收未分类物。";
                 }
                 if (overflowDescription) {
                     const lead = robotEnabled
-                        ? "接收不可分类物品及机器人仓库未接收的溢出余量；"
-                        : "接收不可分类物品及已确认满箱的溢出物品；";
+                        ? "收容未分类与仓库余量，"
+                        : "收容未分类与满箱溢出物，";
                     overflowDescription.textContent = total && context.packingEnabled
-                        ? lead + "先续装已有未满盒，再使用空盒，允许杂盒。"
-                        : lead + "未接收余量保留在来源。";
+                        ? lead + "自动装盒（允许混装）。"
+                        : lead + "放不下留原处。";
                 }
                 return;
             }

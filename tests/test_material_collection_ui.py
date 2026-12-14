@@ -75,8 +75,8 @@ const elements = new Map();
 /** @param {string} id @returns {Element} */
 function element(id) {
     if (!elements.has(id)) {
-        const input = ['material-mixed-boxes', 'material-pure-boxes'].includes(id);
-        const node = new Element(input ? 'input' : 'div');
+        const tag = id === 'material-boxed-mode' ? 'select' : 'div';
+        const node = new Element(tag);
         node.id = id;
         elements.set(id, node);
     }
@@ -157,8 +157,7 @@ globalThis.window = {
         }
     }
 };
-element('material-boxed-options').append(
-    element('material-mixed-boxes'), element('material-pure-boxes'));
+element('material-boxed-options').append(element('material-boxed-mode'));
 /** @returns {Element} */
 function boxedHeader() {
     return element('material-boxed-settings').children[0].children[0].children[0];
@@ -214,7 +213,7 @@ def test_preview_auto_skips_shulker_boxes_and_merges_water_potions() -> None:
     })""")
     assert result["closed"] is True
     assert result["delivery"] == "区域 · 自动收材料 · 混杂盒交付"
-    assert result["rules"] == "默认过滤（自动跳过潜影盒）"
+    assert result["rules"] == "默认跳过潜影盒"
     assert "17" in result["note"]
     assert result["headerTags"] == ["H3", "BUTTON", "INPUT"]
     expected = (CARTS | {"minecraft:stone", "minecraft:potion", "example:red_shulker_box"})
@@ -254,12 +253,14 @@ def test_boxed_submenu_folds_without_changing_the_selected_delivery_mode() -> No
         const initial = element('material-boxed-options').hidden;
         header.emit('click');
         const expanded = header.attributes['aria-expanded'];
-        toggle('material-pure-boxes', true);
-        const pure = {mixed: element('material-mixed-boxes').checked,
-            pure: element('material-pure-boxes').checked};
-        toggle('material-mixed-boxes', true);
-        const mixed = {mixed: element('material-mixed-boxes').checked,
-            pure: element('material-pure-boxes').checked};
+        element('material-boxed-mode').value = 'pure';
+        element('material-boxed-mode').emit('change');
+        element('material-task-form').emit('input');
+        const pure = element('material-boxed-mode').value;
+        element('material-boxed-mode').value = 'mixed';
+        element('material-boxed-mode').emit('change');
+        element('material-task-form').emit('input');
+        const mixed = element('material-boxed-mode').value;
         header.emit('click');
         const folded = {hidden: element('material-boxed-options').hidden,
             enabled: element('material-boxed-delivery').checked};
@@ -268,8 +269,8 @@ def test_boxed_submenu_folds_without_changing_the_selected_delivery_mode() -> No
     })()""")
     assert result["initial"] is True
     assert result["expanded"] == "true"
-    assert result["pure"] == {"mixed": False, "pure": True}
-    assert result["mixed"] == {"mixed": True, "pure": False}
+    assert result["pure"] == "pure"
+    assert result["mixed"] == "mixed"
     assert result["folded"] == {"hidden": True, "enabled": True}
     assert result["saved"]["boxedDelivery"] == "true"
     assert result["saved"]["singleMaterialBoxes"] == "false"
@@ -278,26 +279,23 @@ def test_boxed_submenu_folds_without_changing_the_selected_delivery_mode() -> No
 @pytest.mark.parametrize("single", [False, True])
 def test_boxed_switch_preserves_saved_mode_and_disables_both_choices_when_off(single: bool) -> None:
     result = run_ui("""(async () => {
-        const restored = {mixed: element('material-mixed-boxes').checked,
-            pure: element('material-pure-boxes').checked};
+        const restored = element('material-boxed-mode').value;
         toggle('material-boxed-delivery', false);
         const off = {hidden: element('material-boxed-options').hidden,
-            mixedDisabled: element('material-mixed-boxes').disabled,
-            pureDisabled: element('material-pure-boxes').disabled,
+            modeDisabled: element('material-boxed-mode').disabled,
             summary: element('material-delivery-description').textContent};
         toggle('material-boxed-delivery', true);
         const on = {hidden: element('material-boxed-options').hidden,
-            mixedDisabled: element('material-mixed-boxes').disabled,
-            pureDisabled: element('material-pure-boxes').disabled};
+            modeDisabled: element('material-boxed-mode').disabled};
         await waitForAutosave();
         return {restored, off, on, saved: posts[0].payload.steps[0].parameters};
     })()""", {"singleMaterialBoxes": str(single).lower()})
-    assert result["restored"] == {"mixed": not single, "pure": single}
+    assert result["restored"] == ("pure" if single else "mixed")
     assert result["off"] == {
-        "hidden": True, "mixedDisabled": True, "pureDisabled": True,
+        "hidden": True, "modeDisabled": True,
         "summary": "区域 · 自动收材料 · 散装交付",
     }
-    assert result["on"] == {"hidden": False, "mixedDisabled": False, "pureDisabled": False}
+    assert result["on"] == {"hidden": False, "modeDisabled": False}
     assert result["saved"]["boxedDelivery"] == "true"
     assert result["saved"]["singleMaterialBoxes"] == str(single).lower()
 

@@ -222,7 +222,7 @@ def test_total_overflow_packing_is_regular_and_keeps_saved_values(
     title = page.locator("#auto-overflow-packing-row .settings-copy > span:first-child")
     assert title.evaluate("node => getComputedStyle(node).fontSize") == "16px"
     assert title.evaluate("node => getComputedStyle(node).fontWeight") == "400"
-    assert "先续装已有未满盒" in page.locator("#auto-overflow-storage-settings").inner_text()
+    assert "先续装未满盒" in page.locator("#auto-overflow-storage-settings").inner_text()
     page.locator("#auto-overflow-storage-toggle").press("Space")
     settle(page)
     assert toggle.is_checked() and toggle.is_hidden()
@@ -464,9 +464,11 @@ def test_robot_warehouse_region_and_box_mode_survive_disabling_and_reload(
     row.locator(".task-select-trigger").click()
     page.get_by_role("option", name="容器区域 · 备用缓存").click()
     page.wait_for_function("backend.item.overflowDestinationRef === 'region:reserve'")
-    mode = page.get_by_role("switch", name="允许杂盒储存")
-    assert mode.is_checked()
-    mode.uncheck()
+    mode_select = page.locator("#robot-warehouse-box-mode")
+    mode_trigger = page.locator(".move-field:has(#robot-warehouse-box-mode) .task-select-trigger")
+    assert mode_select.input_value() == "mixed"
+    mode_trigger.click()
+    page.get_by_role("option", name="纯盒（单装一种）").click()
     page.wait_for_function("backend.item.robotWarehouseMixedBoxes === false")
     set_robot_warehouse(page, False)
     page.wait_for_function("backend.item.overflowEnabled === false")
@@ -475,11 +477,11 @@ def test_robot_warehouse_region_and_box_mode_survive_disabling_and_reload(
     page.wait_for_function("document.querySelector('#robot-warehouse-enabled').disabled === false")
     set_robot_warehouse(page, True)
     settle(page)
-    assert not mode.is_checked()
+    assert mode_select.input_value() == "pure"
     assert page.locator("#robot-warehouse-location").input_value() == "region:reserve"
     page.locator("#robot-warehouse-toggle").click()
     settle(page)
-    assert not mode.is_checked()
+    assert mode_select.input_value() == "pure"
     assert page.locator("#robot-warehouse-body").is_hidden()
 
 

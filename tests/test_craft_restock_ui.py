@@ -188,7 +188,7 @@ const names = new Map([
 const defaultSummary = model.summarizeSections(model.defaultDraft(), {mode: "MANUAL"}, names);
 assert.equal(defaultSummary.supply, "未选择目标 · 默认全局机器人仓库");
 assert.equal(defaultSummary.work, "未选择工作区范围");
-assert.equal(defaultSummary.limits, "上限 2 盒 · 沿用全局空盒 · 无额外溢出点");
+assert.equal(defaultSummary.limits, "上限 2 盒");
 assert.equal(defaultSummary.schedule, "仅手动");
 
 const areaSummary = model.summarizeSections(areaDraft, {mode: "DAILY", time: "04:00"}, names);
@@ -203,7 +203,7 @@ const stationSummary = model.summarizeSections(
     names
 );
 assert.equal(stationSummary.supply, "建材区、装饰区 等 3 个分类区 · 机器人仓库（已失效位置）");
-assert.equal(stationSummary.work, "工作台：合成台A · 切石机：切石机A · 自动找空地放盒");
+assert.equal(stationSummary.work, "工作台：合成台A · 切石机：切石机A");
 assert.equal(stationSummary.schedule, "每隔 2 小时");
 
 assert.equal(model.invalidSection({...areaDraft, targetRefs: []}, {mode: "MANUAL"}), "supply");
@@ -392,8 +392,8 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     assert.equal(element("craft-restock-limits-settings").open, false);
     assert.equal(element("craft-restock-schedule-settings").open, false);
     assert.equal(element("craft-restock-supply-description").textContent, "建材区 · 默认全局机器人仓库");
-    assert.equal(element("craft-restock-work-description").textContent, "工作区：合成间 · 自动找空地放盒");
-    assert.equal(element("craft-restock-limits-description").textContent, "上限 4 盒 · 沿用全局空盒 · 无额外溢出点");
+    assert.equal(element("craft-restock-work-description").textContent, "工作区：合成间");
+    assert.equal(element("craft-restock-limits-description").textContent, "上限 4 盒");
     assert.equal(element("craft-restock-schedule-description").textContent, "每天 05:30");
 
     // 验证位置下拉框均接入资源分组，且点位描述含文件夹与坐标

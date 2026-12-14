@@ -278,15 +278,17 @@
             const schedule = schedules[taskId];
             const next = nextTimes.get(taskId);
             const zone = schedule?.zoneId || browserZone;
-            label.textContent = schedule?.mode === "DAILY" ? "每天 " + schedule.time
-                : schedule ? intervalLabel(schedule.intervalMinutes) : "仅手动";
-            label.title = schedule?.zoneId || "";
             if (schedule && enabledSchedules.has(taskId) && next) {
                 const formatted = new Intl.DateTimeFormat("zh-CN", {timeZone: zone,
                     month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"})
                     .format(new Date(next));
                 label.textContent = "下次触发 " + formatted;
                 label.title = zone;
+                label.hidden = false;
+            } else {
+                label.textContent = "";
+                label.title = "";
+                label.hidden = true;
             }
         }
     }

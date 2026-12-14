@@ -38,7 +38,7 @@ const elements = {
     cacheMode: {value: "PACK_FIRST"}, cacheThreshold: {value: "80"},
     collectEnabled: {checked: true}, classifyEnabled: {checked: true},
     warehouseEnabled: {checked: true}, warehouse: {value: "warehouse:warehouse"},
-    warehouseMixed: {checked: true},
+    warehouseBoxMode: {value: "mixed"},
     overflowPacking: {checked: false},
     cacheEnabled: {checked: false}
 };
@@ -149,10 +149,10 @@ def test_overflow_boxes_are_not_used_when_the_robot_warehouse_is_unconfigured() 
 def test_robot_warehouse_saves_a_region_and_the_box_mode(mixed: bool) -> None:
     result = run_settings("""(async () => {
         elements.warehouse.value = "region:robot";
-        elements.warehouseMixed.checked = MIXED;
+        elements.warehouseBoxMode.value = MODE;
         await saveTask();
         return {requests, state};
-    })()""".replace("MIXED", json.dumps(mixed)))
+    })()""".replace("MODE", json.dumps("mixed" if mixed else "pure")))
     assert len(result["requests"]) == 1
     body = result["requests"][0]["body"]
     assert body["overflowDestinationRef"] == "region:robot"

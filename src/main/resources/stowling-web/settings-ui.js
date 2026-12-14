@@ -61,6 +61,26 @@
         return control;
     }
 
+    /** @returns {HTMLElement} */
+    function chevronElement() {
+        const arrow = UI.element("span", "settings-chevron", "");
+        arrow.setAttribute("aria-hidden", "true");
+        if (typeof document.createElementNS === "function") {
+            const ns = "http://www.w3.org/2000/svg";
+            const svg = document.createElementNS(ns, "svg");
+            for (const [name, value] of Object.entries({width: "18", height: "18",
+                viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+                "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round"})) {
+                svg.setAttribute(name, value);
+            }
+            const path = document.createElementNS(ns, "path");
+            path.setAttribute("d", "m6 9 6 6 6-6");
+            svg.append(path);
+            arrow.append(svg);
+        }
+        return arrow;
+    }
+
     /**
      * @param {string} title
      * @param {string} description
@@ -75,8 +95,7 @@
         const copy = UI.element("span", "settings-copy");
         const note = UI.element("span", "settings-description", description);
         copy.append(UI.element("strong", "", title), note);
-        const arrow = UI.element("span", "settings-chevron", "›");
-        arrow.setAttribute("aria-hidden", "true");
+        const arrow = chevronElement();
         summary.append(copy, arrow);
         content.classList.add("settings-detail");
         root.append(summary, content);
@@ -141,8 +160,7 @@
         const copy = UI.element("span", "settings-copy");
         copy.append(UI.element("strong", "", title),
             UI.element("span", "settings-description", description));
-        const arrow = UI.element("span", "settings-chevron", "›");
-        arrow.setAttribute("aria-hidden", "true");
+        const arrow = chevronElement();
         button.append(copy, arrow);
         switchControl(toggle, title);
         content.id ||= `settings-option-${++nextId}`;

@@ -393,6 +393,30 @@ def test_progress_messages_keep_actions_and_results_without_diagnostics() -> Non
     ]
 
 
+def test_refresh_count_stays_in_meter_and_keeps_skips_and_results_in_history() -> None:
+    result = _run_model(
+        """
+        (() => {
+            const monitor = window.StowlingTaskMonitorModel;
+            const logs = monitor.createLogBuffer();
+            function submit(state, message) {
+                logs.ingest([{runId: "r", taskName: "夜间盘点", state, message}]);
+            }
+            submit("RUNNING", "刷新「石材区」");
+            for (let i = 0; i <= 300; i++) {
+                submit("RUNNING", "刷新「石材区」 " + i + "/300");
+                submit("WAITING", "刷新「石材区」 " + i + "/300");
+            }
+            submit("RUNNING", "已跳过「木材区」区块未加载");
+            submit("RUNNING", "刷新「南区」 0/1");
+            submit("SUCCEEDED", "已刷新 300 个容器，跳过 1 个区域、1 个容器。「南区」(1, 2, 3) 打不开");
+            return logs.entries().map(monitor.progressMessage);
+        })()
+        """
+    )
+    assert result == ["已跳过「木材区」区块未加载", "已刷新 300 个容器，跳过 1 个区域、1 个容器"]
+
+
 def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
     tasks = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
     start = tasks.index("    function runScoreTime(run)")
@@ -464,6 +488,14 @@ def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
             renderTaskProgress();
             const cleared = snapshot();
 
+            state.runs = [{{runId: "r3", taskName: "夜间盘点", state: "WAITING",
+                message: "刷新「石材区」 100/300", totalSteps: 1}}];
+            renderTaskProgress();
+            const refresh = snapshot();
+            state.runs[0].message = "刷新「B区」 0/1";
+            renderTaskProgress();
+            const nextArea = snapshot();
+
             const meters = ["RUNNING", "WAITING", "FAILED", "CANCELLED", "INTERRUPTION_FAILED"]
                 .map(state => progressMeterState({{ state, completedSteps: 3, totalSteps: 8 }}, 8));
             const zero = progressMeterState({{ state: "RUNNING", completedSteps: 0, totalSteps: 8 }}, 8);
@@ -472,7 +504,7 @@ def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
                 completedSteps: 1, totalSteps: 4 }}, 8);
             const active = progressMeterState({{ state: "WAITING", message: "正在批量取出", totalSteps: 1 }}, 8);
             return {{ idle, runningOverWaiting, queuedOverHistory, latestCompleted, cleared, meters,
-                zero, failed, paused, active }};
+                zero, failed, paused, active, refresh, nextArea }};
         }})()
         """
     )
@@ -482,6 +514,8 @@ def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
         "queuedOverHistory": {"label": "刷新缓存", "value": "排队中", "state": "queued", "filled": 0, "detail": ""},
         "latestCompleted": {"label": "自动进食", "value": "已完成", "state": "succeeded", "filled": 8, "detail": "已进食"},
         "cleared": {"label": "暂无运行任务", "value": "空闲", "state": "idle", "filled": 0, "detail": ""},
+        "refresh": {"label": "刷新石材区", "value": "100/300", "state": "running", "filled": 2, "detail": ""},
+        "nextArea": {"label": "刷新B区", "value": "0/1", "state": "running", "filled": 0, "detail": ""},
         "meters": [
             {"tone": "running", "filled": 3, "label": "运行中 · 3 / 8"},
             {"tone": "warning", "filled": 3, "label": "等待中 · 3 / 8"},

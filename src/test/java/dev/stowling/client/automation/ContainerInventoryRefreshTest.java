@@ -247,6 +247,27 @@ class ContainerInventoryRefreshTest {
     }
 
     @Test
+    void showsOneCounterPerAreaWhileOpeningAndResetsAfterDeduplication() {
+        var first = region("石材区", 1, 3);
+        var second = region("木材区", 3, 4);
+        observe(area(1, 3), chest(1, 2), chest(2, 1), chest(3, null));
+        observe(area(3, 4), chest(3, null), chest(4, null));
+        waitingForReceipt = 3;
+        start(Map.of("targetRefs", new Gson().toJson(List.of(first, second))));
+        var progress = new ArrayList<String>();
+        for (int i = 0; i < 20 && manager.busy(); i++) {
+            manager.tick();
+            if (!manager.busy() || scanned.isEmpty()) continue;
+            var run = manager.status().orElseThrow();
+            if (run.state() == TaskRunState.WAITING) assertEquals("刷新「石材区」 1/2", run.message());
+            if (progress.isEmpty() || !progress.getLast().equals(run.message())) progress.add(run.message());
+        }
+        assertEquals(List.of("刷新「石材区」 0/2", "刷新「石材区」 1/2", "刷新「石材区」 2/2",
+                "刷新「木材区」", "刷新「木材区」 0/1", "刷新「木材区」 1/1"), progress);
+        assertEquals("已刷新 3 个容器", finish().message());
+    }
+
+    @Test
     void refreshesOrdinaryAndCategorySelectionsInOrderWithTheirStancesAndBothChestHalves() {
         var first = region("西区", 0, 1);
         var last = region("东区", 20, 21);
@@ -359,6 +380,8 @@ class ContainerInventoryRefreshTest {
         assertEquals(runId, manager.queued().getLast().runId());
         manager.cancel(second.runId());
         walkingTo = null;
+        for (int i = 0; i < 10 && opened.size() < 3; i++) manager.tick();
+        assertEquals("刷新「当前区域」 3/3", manager.status().orElseThrow().message());
         assertEquals("已刷新 3 个容器", finish().message());
         assertEquals(List.of(1, 2, 3), opened.stream().map(target -> target.position().x()).toList());
     }

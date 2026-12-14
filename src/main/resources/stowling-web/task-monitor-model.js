@@ -545,6 +545,18 @@
         return "—";
     }
 
+    // While the area is being scanned its container count is still unknown.
+    function refreshProgress(run) {
+        if (run.state !== "RUNNING" && run.state !== "WAITING") return null;
+        const match = /^刷新「(.+)」(?: (\d+)\/(\d+))?$/.exec(asText(run.message));
+        if (!match) return null;
+        return {
+            title: "刷新" + match[1],
+            done: Number(match[2] || 0),
+            total: Number(match[3] || 0)
+        };
+    }
+
     /**
      * @param {number} [limit]
      * @returns {object}
@@ -668,6 +680,8 @@
                     continue;
                 }
                 baseline.set(key, fingerprint);
+                // The live meter owns this row. Only exceptions and results go into history.
+                if (refreshProgress(item.snapshot)) continue;
                 append(makeRunEntry(
                     item.runId,
                     item.snapshot,
@@ -809,6 +823,13 @@
         const raw = asText(run.message);
         if (run.state === "QUEUED" || raw === RUN_STATE_LABELS[run.state]) return "";
         if (run.state === "INTERRUPTION_FAILED") return "队列已暂停，请检查收尾情况";
+        const refreshResult = raw.match(/^((?:已取消，)?已刷新 \d+ 个容器)，跳过 (\d+) 个区域、(\d+) 个容器/);
+        if (refreshResult) {
+            const skipped = [];
+            if (+refreshResult[2]) skipped.push(refreshResult[2] + " 个区域");
+            if (+refreshResult[3]) skipped.push(refreshResult[3] + " 个容器");
+            return refreshResult[1] + "，跳过 " + skipped.join("、");
+        }
         const summary = raw.match(/已分 (\d+) 件，异常 (\d+) 条/);
         if (summary) {
             const parts = ["已分 " + summary[1] + " 件"];
@@ -1062,6 +1083,7 @@
     window.StowlingTaskMonitorModel = Object.freeze({
         queueEntries,
         createLogBuffer,
+        refreshProgress,
         progressMessage,
         diagnosticMessage,
         exportDiagnostics,

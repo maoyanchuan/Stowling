@@ -1247,9 +1247,19 @@
     /**
      * @param {object} run
      * @param {number} segmentCount
-     * @returns {{tone: string, filled: number, label: string}}
+     * @returns {{tone: string, filled: number, label: string, title?: string}}
      */
     function progressMeterState(run, segmentCount) {
+        const refresh = Monitor.refreshProgress(run);
+        if (refresh) {
+            const { title, done, total } = refresh;
+            return {
+                title,
+                tone: total ? "running" : "flowing",
+                filled: total ? Math.floor(segmentCount * done / total) : 0,
+                label: total ? `${done}/${total}` : "扫描中"
+            };
+        }
         const label = progressStatusText(run);
         if (run.state === "QUEUED") return { tone: "queued", filled: 0, label };
         if (run.state === "SUCCEEDED") return { tone: "succeeded", filled: segmentCount, label };
@@ -1291,15 +1301,15 @@
             }
             return;
         }
-        elements.progressLabel.textContent = String(run.taskName || "当前任务");
-        const { tone, filled, label } = progressMeterState(run, segmentCount);
+        const { title, tone, filled, label } = progressMeterState(run, segmentCount);
+        elements.progressLabel.textContent = title || String(run.taskName || "当前任务");
         elements.progressValue.textContent = label;
         elements.progressSegments.dataset.state = tone;
         segments.forEach((segment, index) => {
             segment.classList.toggle("is-filled", index < filled);
         });
         if (elements.progressDetail) {
-            const detail = Monitor.progressMessage(run);
+            const detail = title ? "" : Monitor.progressMessage(run);
             elements.progressDetail.textContent = detail;
             elements.progressDetail.hidden = !detail;
         }

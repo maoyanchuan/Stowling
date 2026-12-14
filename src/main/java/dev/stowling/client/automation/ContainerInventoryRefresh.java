@@ -51,6 +51,7 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
     private String dimension;
     private CompletableFuture<WorldScanResult> scan;
     private WarehouseModule.Stocktake stocktake;
+    private int areaTotal;
     private int refreshed;
     private int skippedAreas;
     private int skippedContainers;
@@ -146,7 +147,7 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
                         ? failure.getCause() : failure;
                 return skipArea(cause.getMessage() == null ? cause.toString() : cause.getMessage());
             }
-            if (result == null) return TaskModuleResult.waiting("正在扫描「" + name + "」");
+            if (result == null) return TaskModuleResult.waiting(areaLabel());
             scan = null;
             if (!result.succeeded()) return skipArea(result.error());
             collect(result, section.binding());
@@ -155,9 +156,11 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
         }
         if (sections.isEmpty()) {
             visited.addAll(candidates.keySet());
+            areaTotal = candidates.size();
             beginStocktake();
+            return TaskModuleResult.running(areaProgress());
         }
-        return TaskModuleResult.running("正在刷新「" + name + "」");
+        return TaskModuleResult.running(areaLabel());
     }
 
     private TaskModuleResult select(ResourceReference ref) {
@@ -178,7 +181,7 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
             markers = zone.bindings().stream().map(CategoryBindingDefinition::markerArea).distinct().toList();
             for (var binding : zone.bindings()) sections.add(new Section(binding.storageArea(), binding));
         }
-        return TaskModuleResult.running("准备扫描「" + name + "」");
+        return TaskModuleResult.running(areaLabel());
     }
 
     private void collect(WorldScanResult result, CategoryBindingDefinition binding) {
@@ -228,9 +231,23 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
         return TaskModuleResult.running("已跳过" + detail);
     }
 
+    private String areaLabel() {
+        return "刷新「" + name + "」";
+    }
+
+    private String areaProgress() {
+        // After a yield, candidates contains only the remaining part of this area.
+        int processed = areaTotal - candidates.size() + stocktake.successfulCount() + stocktake.failures().size();
+        return areaLabel() + " " + processed + "/" + areaTotal;
+    }
+
     private TaskModuleResult pollStocktake() {
         var result = stocktake.tick();
-        if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) return result;
+        String progress = areaProgress();
+        if (result.state() == TaskModuleState.WAITING) return TaskModuleResult.waiting(progress);
+        if (result.state() == TaskModuleState.RUNNING) {
+            return result.message().startsWith("已跳过容器 ") ? result : TaskModuleResult.running(progress);
+        }
         refreshed += stocktake.successfulCount();
         for (var failure : stocktake.failures()) {
             candidates.remove(failure.target().physicalPosition());
@@ -246,7 +263,7 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
             draining = false;
         } else candidates.clear();
         previous.clear();
-        return stopping ? finish() : TaskModuleResult.running("已刷新 " + refreshed + " 个容器");
+        return stopping ? finish() : TaskModuleResult.running(progress);
     }
 
     private TaskModuleResult finish() {

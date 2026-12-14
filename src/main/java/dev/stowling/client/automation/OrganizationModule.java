@@ -11,12 +11,10 @@ import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import dev.stowling.v2.runtime.modules.WarehouseAccess;
-import dev.stowling.v2.runtime.modules.WarehouseDepositRange;
 import dev.stowling.v2.runtime.modules.WarehouseModule;
 import dev.stowling.v2.runtime.modules.WarehouseVisit;
 import java.util.ArrayDeque;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -42,8 +40,8 @@ final class OrganizationModule implements TaskModuleExecutor {
     private final List<ContainerTarget> overflow;
     private final List<ContainerTarget> empties;
     private final Set<BlockPosition> fullBoxes = new HashSet<>();
-    private final Map<String, Integer> emptyShells = new LinkedHashMap<>();
-    private WarehouseDepositRange<MinecraftContainerModule.StorageRequest> returning;
+    private final OrganizationCargo pending;
+    private boolean flushing;
     private boolean needSpace;
     private final Set<BlockPosition> skipped = new java.util.LinkedHashSet<>();
     private ContainerTarget source;
@@ -92,6 +90,7 @@ final class OrganizationModule implements TaskModuleExecutor {
         this.targets = new ArrayDeque<>(unique(targets, seen));
         this.empties = unique(empties, seen);
         this.overflow = unique(overflow, seen);
+        pending = new OrganizationCargo(context, storage, rearrange, fullBoxes, this.empties, this.overflow);
     }
 
     private List<ContainerTarget> unique(List<ContainerTarget> inputs, Set<BlockPosition> seen) {
@@ -103,10 +102,10 @@ final class OrganizationModule implements TaskModuleExecutor {
 
     public TaskModuleResult tick() {
         if (terminal != null) return terminal;
-        if (returning != null) return returnShells();
+        if (flushing) return flush();
         if (active == null) {
-            if (!emptyShells.isEmpty() && (stopping || source == null && targets.isEmpty())) {
-                return returnShells();
+            if (!pending.isEmpty() && (stopping || source == null && targets.isEmpty())) {
+                return flush();
             }
             if (stopping) return terminal = TaskModuleResult.failed("已停止整理");
             if (source == null) {
@@ -147,11 +146,9 @@ final class OrganizationModule implements TaskModuleExecutor {
             if (!transaction.restored()) return terminal = result;
             problem = result.message();
         }
-        if (ok && transaction != null && transaction.emptyShell() != null) {
-            emptyShells.merge(transaction.emptyShell(), 1, Math::addExact);
-        }
+        if (ok && transaction != null) pending.collect(trip, transaction);
         if (stopping) {
-            if (!emptyShells.isEmpty()) return returnShells();
+            if (!pending.isEmpty()) return flush();
             return terminal = TaskModuleResult.failed("已停止整理");
         }
         if (ok && transaction != null && transaction.sourceFinished()) {
@@ -159,31 +156,17 @@ final class OrganizationModule implements TaskModuleExecutor {
         }
         if (phase == Phase.MOVE) return TaskModuleResult.running("重新核对整理后的箱子");
         if (!ok || observed == null) return finishTarget(false, result.message());
-        if (needSpace) return returnShells();
+        if (needSpace) return flush();
         if (trip == null) return finishTarget(problem == null,
                 problem == null ? "已完成箱内整理" : problem);
         return move();
     }
 
-    private TaskModuleResult returnShells() {
-        if (returning == null) {
-            var available = empties.stream()
-                    .filter(t -> !fullBoxes.contains(t.physicalPosition())).toList();
-            returning = OrganizationTransaction.deliver(context, storage, available, fullBoxes, emptyShells);
-        }
-        var result = returning.tick();
-        if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) {
-            return result;
-        }
-        if (!result.unconfirmed().isEmpty()) return terminal = result;
-        int left = returning.remaining().values().stream().mapToInt(Integer::intValue).sum();
-        if (left > 0) {
-            return terminal = TaskModuleResult.failed("散货已补入原箱，空盒仓库未能接收，背包仍有 "
-                    + left + " 个空盒");
-        }
-        emptyShells.clear();
-        returning = null;
-        return TaskModuleResult.running("已批量归还空盒");
+    private TaskModuleResult flush() {
+        var result = pending.flush();
+        if (result.state() == TaskModuleState.FAILED) return terminal = result;
+        flushing = result.state() != TaskModuleState.SUCCEEDED;
+        return flushing ? result : TaskModuleResult.running(result.message());
     }
 
     private Optional<ContainerSlotMove> nextMove(List<ItemStack> slots) {
@@ -204,24 +187,34 @@ final class OrganizationModule implements TaskModuleExecutor {
         int cargo = pack.map(p -> p.cargoFreeSlots()).orElse(0);
         int hotbar = pack.map(p -> p.hotbarFreeSlots()).orElse(0);
         int unpack = cargo - (hotbar == 0 ? 1 : 0);
-        var jobs = OrganizationPlan.jobs(goal, source.storagePolicy(), Math.max(1, unpack));
+        // Check the whole next operation before letting carried stock force a partial unpack.
+        var jobs = OrganizationPlan.jobs(goal, source.storagePolicy(),
+                pending.isEmpty() ? Math.max(1, unpack) : 27);
         if (restoreQuota) jobs = OrganizationPlan.quotaJobs(jobs, goal, source.storagePolicy());
         if (jobs.isEmpty()) return null;
-        if (free == 0 && emptyShells.isEmpty()) return "背包已满，已完成箱内排序";
         for (var candidate : jobs) {
             boolean loose = candidate.kind() == OrganizationPlan.Kind.OVERFLOW_LOOSE;
             var allowed = candidate.overflow() ? overflow : empties;
             var destinations = loose ? allowed : allowed.stream()
                     .filter(t -> !fullBoxes.contains(t.physicalPosition())).toList();
             if ((candidate.overflow() || candidate.needsEmptyStore()) && destinations.isEmpty()) continue;
-            if (!emptyShells.isEmpty() && (free == 0 || candidate.opensBox() && hotbar == 0)) {
+            int stacks = Math.ceilDiv(candidate.count(), candidate.limit());
+            boolean merge = candidate.kind() == OrganizationPlan.Kind.MERGE && candidate.drainsBox();
+            boolean canKeepShell = !merge || free >= stacks + 2;
+            boolean fits = candidate.opensBox() ? hotbar > 0 && unpack >= stacks && canKeepShell
+                    : loose ? pack.map(p -> p.cargoRemainingCapacity(candidate.item(), candidate.limit()))
+                            .orElse(0) >= candidate.count() : free > 0;
+            if (!pending.isEmpty() && !fits) {
                 needSpace = true;
                 return null;
             }
-            if (candidate.opensBox() && unpack < 1 || loose && cargo == 0) continue;
+            if (candidate.opensBox() && unpack < 1) continue;
+            if (!candidate.opensBox() && !fits) continue;
             Map<String, Integer> batch = candidate.opensBox() ? Map.of()
+                    : loose && cargo == 0 ? Map.of(candidate.item(), candidate.count())
                     : OrganizationPlan.batch(jobs, candidate.kind(), loose ? cargo : free);
-            trip = new Trip(source, destinations, candidate, batch, observed, waiting);
+            trip = new Trip(source, destinations, candidate, batch, observed, waiting,
+                    !restoreQuota && canKeepShell);
             return null;
         }
         return "没有足够的背包空间或可用的接收箱";
@@ -248,5 +241,5 @@ final class OrganizationModule implements TaskModuleExecutor {
         if (active != null) active.requestStop();
     }
     public void cancel() { requestStop(); }
-    public boolean safeToStop() { return terminal != null || active == null && emptyShells.isEmpty(); }
+    public boolean safeToStop() { return terminal != null || active == null && pending.isEmpty(); }
 }

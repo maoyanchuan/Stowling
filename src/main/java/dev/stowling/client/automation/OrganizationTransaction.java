@@ -24,7 +24,8 @@ import net.minecraft.world.item.ItemStack;
 /** Finish a single batch or borrowed-box cycle before honoring a normal stop. */
 final class OrganizationTransaction implements TaskModuleExecutor {
     record Trip(ContainerTarget source, List<ContainerTarget> destinations, Job job,
-            Map<String, Integer> items, List<ItemStack> observed, QuotaDelivery waiting) {}
+            Map<String, Integer> items, List<ItemStack> observed, QuotaDelivery waiting,
+            boolean deferDelivery) {}
 
     private enum Phase { BORROW, PLACE, ACCESS, RECOVER, STORE, RETURN, TAKE_BATCH, DEPOSIT,
         FILL, ALIGN, UNDO_FILL, RESTORE }
@@ -47,6 +48,8 @@ final class OrganizationTransaction implements TaskModuleExecutor {
     private Map<String, Integer> batch;
     private WarehouseDepositRange<MinecraftContainerModule.StorageRequest> delivery;
     private final Job job;
+    private final boolean deferDelivery;
+    private Map<String, Integer> pickup = Map.of();
     private Phase phase;
     private TaskModuleExecutor active;
     private MinecraftContainerModule.StorageRequest transfer;
@@ -78,6 +81,7 @@ final class OrganizationTransaction implements TaskModuleExecutor {
         observed = trip.observed();
         batch = trip.items();
         job = trip.job();
+        deferDelivery = trip.deferDelivery();
         box = job.box();
         phase = job.opensBox() ? Phase.BORROW : Phase.TAKE_BATCH;
     }
@@ -86,6 +90,7 @@ final class OrganizationTransaction implements TaskModuleExecutor {
 
     boolean restored() { return restored; }
     String emptyShell() { return emptyShell; }
+    Map<String, Integer> pickup() { return pickup; }
     int deposited() { return deposited; }
     boolean sourceFinished() { return sourceFinished; }
 
@@ -156,6 +161,10 @@ final class OrganizationTransaction implements TaskModuleExecutor {
             case TAKE_BATCH -> {
                 batch = transfer.transferred();
                 if (batch.isEmpty()) return fail(ok ? "原箱已变化或背包无空间" : result.message());
+                if (ok && deferDelivery) {
+                    pickup = Map.copyOf(batch);
+                    return done();
+                }
                 if (!ok) failure = result.message();
                 phase = !ok ? Phase.RESTORE : prepareFill() ? Phase.FILL : Phase.STORE;
             }
@@ -297,7 +306,7 @@ final class OrganizationTransaction implements TaskModuleExecutor {
         var recovered = result.recoveredItems().getFirst();
         box = recovered.actualBoxItemKey();
         boolean drained = !receiving && job.drainsBox() && recovered.contents().isEmpty();
-        if (drained && job.kind() == Kind.REFILL) {
+        if (drained && deferDelivery) {
             emptyShell = box;
             return afterBox();
         }

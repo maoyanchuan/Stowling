@@ -118,6 +118,7 @@ class CraftRestockApiTest {
             assertEquals(List.of(second.id(), first.id()), decoded.targets().stream().map(ResourceReference::uuid).toList());
             assertEquals(2, decoded.maxBoxes());
             assertFalse(decoded.continuous());
+            assertTrue(decoded.boxStages().isEmpty());
             assertNull(decoded.emptyBoxSource());
             assertNull(decoded.sources().getFirst().ref());
             assertEquals(6, decoded.sources().size());
@@ -142,6 +143,7 @@ class CraftRestockApiTest {
             params.addProperty("boxPlacementAreaRef", regionRef);
             params.addProperty("maxBoxes", "5");
             params.addProperty("continuous", "true");
+            params.addProperty("boxStages", "[1,3,9,27]");
             params.addProperty("emptyBoxSourceRef", coordinateRef);
             params.addProperty("overflowRef", warehouseRef);
             body.add("revision", listed.get("revision"));
@@ -149,6 +151,7 @@ class CraftRestockApiTest {
             var task = new ConfigStore(directory.resolve("config.json")).read().config().tasks().getFirst();
             assertEquals(5, CraftRestockConfig.from(task.steps().getFirst().parameters()).maxBoxes());
             assertTrue(CraftRestockConfig.from(task.steps().getFirst().parameters()).continuous());
+            assertEquals(List.of(1,3,9,27), CraftRestockConfig.from(task.steps().getFirst().parameters()).boxStages());
             assertEquals(result, task.lastRestockResult());
             assertEquals(params, params(send(http, "GET", path, null, 200)));
             send(http, "DELETE", path, revision(edited), 200);
@@ -159,6 +162,8 @@ class CraftRestockApiTest {
     @Test void invalidSettingsAreRejectedBeforeSaving() throws Exception {
         String missing = UUID.randomUUID().toString();
         String[][] cases = {
+            {"boxStages", "[]", "阶段盒数"}, {"boxStages", "[9,9]", "阶段盒数"},
+            {"boxStages", "[1.5]", "阶段盒数"}, {"boxStages", "[0,2]", "阶段盒数"},
             {"targetRefs", null, "目标"}, {"sources", "[]", "来源"}, {"workAreaRef", null, "工作区"},
             {"maxBoxes", "0", "maxBoxes"}, {"maxBoxes", "-1", "maxBoxes"}, {"maxBoxes", "1.5", "maxBoxes"},
             {"targetRefs", "[\"category-zone:" + missing + "\"]", "分类区不存在"},

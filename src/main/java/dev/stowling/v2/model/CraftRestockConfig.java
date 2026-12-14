@@ -14,10 +14,44 @@ import static dev.stowling.v2.model.ResourceType.*;
 public record CraftRestockConfig(List<ResourceReference> targets, List<Source> sources,
         ResourceReference workArea, ResourceReference craftingTable, ResourceReference craftingStand,
         ResourceReference stonecutter, ResourceReference stonecutterStand, ResourceReference boxPlacementArea,
-        int maxBoxes, boolean continuous, ResourceReference emptyBoxSource, ResourceReference overflow) {
+        int maxBoxes, boolean continuous, ResourceReference emptyBoxSource, ResourceReference overflow,
+        List<Integer> boxStages) {
     public static final Set<String> PARAMETERS = Set.of("targetRefs", "sources", "workAreaRef",
             "craftingTableRef", "craftingStandRef", "stonecutterRef", "stonecutterStandRef",
-            "boxPlacementAreaRef", "maxBoxes", "continuous", "emptyBoxSourceRef", "overflowRef");
+            "boxPlacementAreaRef", "maxBoxes", "continuous", "emptyBoxSourceRef", "overflowRef", "boxStages");
+
+    public CraftRestockConfig {
+        boxStages = List.copyOf(boxStages);
+        int previous = 0;
+        for (int stage : boxStages) {
+            if (stage <= previous) throw new IllegalArgumentException("阶段盒数必须是依次递增的正整数");
+            previous = stage;
+        }
+    }
+
+    public CraftRestockConfig(List<ResourceReference> targets, List<Source> sources,
+            ResourceReference workArea, ResourceReference craftingTable, ResourceReference craftingStand,
+            ResourceReference stonecutter, ResourceReference stonecutterStand, ResourceReference boxPlacementArea,
+            int maxBoxes, boolean continuous, ResourceReference emptyBoxSource, ResourceReference overflow) {
+        this(targets, sources, workArea, craftingTable, craftingStand, stonecutter, stonecutterStand,
+                boxPlacementArea, maxBoxes, continuous, emptyBoxSource, overflow, List.of());
+    }
+
+    private static List<Integer> readStages(String raw) {
+        if (raw == null) return List.of();
+        try {
+            var stages = JsonParser.parseString(raw).getAsJsonArray();
+            if (stages.isEmpty()) throw new IllegalArgumentException();
+            var values = new ArrayList<Integer>();
+            for (var stage : stages) {
+                if (!stage.getAsJsonPrimitive().isNumber()) throw new IllegalArgumentException();
+                values.add(Integer.parseInt(stage.getAsString()));
+            }
+            return values;
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("阶段盒数必须是非空的正整数列表", e);
+        }
+    }
 
     public enum SourceKind { CHEST, ROBOT_WAREHOUSE, WAREHOUSE, REGION, CATEGORY_ZONE, FOLDER }
 
@@ -68,7 +102,7 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
         return new CraftRestockConfig(targets, sources, area, table, tableStand, cutter, cutterStand,
                 optional(params, "boxPlacementAreaRef", REGION), boxes, continuous,
                 optional(params, "emptyBoxSourceRef", COORDINATE, REGION),
-                optional(params, "overflowRef", COORDINATE, REGION, WAREHOUSE));
+                optional(params, "overflowRef", COORDINATE, REGION, WAREHOUSE), readStages(params.get("boxStages")));
     }
 
     private static List<Source> readSources(String encoded) {

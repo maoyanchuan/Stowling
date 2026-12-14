@@ -882,6 +882,23 @@ body[data-page] .task-select-option:focus-visible {
     gap: 10px;
 }
 
+.craft-restock-stage-row {
+    display: grid;
+    grid-template-columns: 1fr minmax(68px, 96px) auto auto;
+    align-items: center;
+    gap: 10px;
+}
+
+#craft-restock-stage-list input[type="number"] {
+    width: 100%;
+    min-width: 0;
+    text-align: center;
+}
+
+#add-craft-restock-stage {
+    flex-shrink: 0;
+}
+
 .craft-restock-source-row {
     display: grid;
     grid-template-columns: minmax(130px, 0.85fr) minmax(0, 1.55fr) auto;

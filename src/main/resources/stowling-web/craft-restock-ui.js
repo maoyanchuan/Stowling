@@ -45,6 +45,8 @@
             stonecutterStandRef: "",
             boxPlacementAreaRef: "",
             maxBoxes: 2,
+            staged: false,
+            boxStages: [9, 18, 27],
             continuous: false,
             emptyBoxSourceRef: "",
             overflowRef: ""
@@ -80,6 +82,11 @@
         });
     }
 
+    function validStages(stages) {
+        return Array.isArray(stages) && stages.length > 0 && stages.every((n, i) =>
+            Number.isSafeInteger(n) && n > (i ? stages[i - 1] : 0) && n <= 2147483647);
+    }
+
     /** @param {object} [parameters] @returns {object} */
     function settings(parameters = {}) {
         const base = defaultDraft();
@@ -105,6 +112,8 @@
             stonecutterStandRef,
             boxPlacementAreaRef: String(parameters.boxPlacementAreaRef || "").trim(),
             maxBoxes: Number.isSafeInteger(parsedMax) && parsedMax >= 1 ? parsedMax : 2,
+            staged: parameters.boxStages !== undefined,
+            boxStages: parameters.boxStages === undefined ? base.boxStages : JSON.parse(parameters.boxStages),
             continuous: parameters.continuous === "true",
             emptyBoxSourceRef: String(parameters.emptyBoxSourceRef || "").trim(),
             overflowRef: String(parameters.overflowRef || "").trim()
@@ -149,6 +158,10 @@
             maxBoxes: String(maxBoxes)
         };
         if (draft.continuous) out.continuous = "true";
+        if (draft.staged) {
+            if (!validStages(draft.boxStages)) throw new Error("阶段盒数必须是依次递增的正整数");
+            out.boxStages = JSON.stringify(draft.boxStages);
+        }
         if (workMode === "AREA") {
             const areaRef = String(draft?.workAreaRef || "").trim();
             if (!areaRef) {
@@ -398,6 +411,8 @@
         const emptyRef = String(draft?.emptyBoxSourceRef || "").trim();
         const overflowRef = String(draft?.overflowRef || "").trim();
         const limitsParts = [
+            draft?.staged ? (validStages(draft.boxStages)
+                ? "散货 → " + draft.boxStages.join(" → ") + " 盒" : "请检查阶段盒数") : "",
             `${draft?.continuous ? "连续补货 · 每轮" : ""}${maxText}`,
             emptyRef ? `空盒：${nameOf(emptyRef)}` : "",
             overflowRef ? `溢出：${nameOf(overflowRef)}` : ""
@@ -450,6 +465,7 @@
         }
         const max = Number(draft?.maxBoxes);
         if (!Number.isSafeInteger(max) || max < 1 || max > 2147483647) return "limits";
+        if (draft.staged && !validStages(draft.boxStages)) return "limits";
         if (schedule?.mode === "DAILY" && !String(schedule?.time || "").trim()) return "schedule";
         if (schedule?.mode === "INTERVAL") {
             const minutes = Number(schedule?.intervalMinutes);
@@ -503,6 +519,10 @@
     const stonecutterStandSelect = id("craft-restock-stonecutter-stand");
     const boxPlacementSelect = id("craft-restock-box-area");
     const maxBoxesInput = id("craft-restock-max-boxes");
+    const strategy = id("craft-restock-strategy");
+    const stageList = id("craft-restock-stage-list");
+    const addStage = id("add-craft-restock-stage");
+    let stageInputs = [];
     const continuousInput = id("craft-restock-continuous");
     const emptyBoxSelect = id("craft-restock-empty-box-source");
     const overflowSelect = id("craft-restock-overflow");
@@ -609,6 +629,8 @@
         return page.locate(text, [
             [/补货目标|目标分类区/, targetsSelect],
             [/原料|原材料|对应的位置/, refs[missing] || refs[0] || addSourceButton],
+            [/阶段盒数/, stageInputs.find((input, i) => !validStages([Number(input.value)])
+                || i > 0 && Number(input.value) <= Number(stageInputs[i - 1].value)) || addStage],
             [/盒数上限/, maxBoxesInput], [/工作区/, workAreaSelect], [/放盒/, boxPlacementSelect],
             [/工作台|工位/, craftingTableSelect], [/切石机/, stonecutterSelect],
             [/空盒/, emptyBoxSelect], [/溢出/, overflowSelect], [/间隔/, interval], [/每天|触发时间/, time]
@@ -853,6 +875,34 @@
         });
     }
 
+    function renderStages(values) {
+        stageList.replaceChildren();
+        stageInputs = values.map((value, i) => {
+            const row = S.element("div", "craft-restock-stage-row");
+            const input = S.element("input");
+            input.type = "number";
+            input.min = "1";
+            input.max = "2147483647";
+            input.step = "1";
+            input.value = String(value);
+            input.id = "craft-restock-stage-" + i;
+            const label = S.element("label", "", `第 ${i + 2} 阶段`);
+            label.htmlFor = input.id;
+            input.setAttribute("aria-label", label.textContent + "累计盒数");
+            const remove = S.element("button", "ghost compact", "移除");
+            remove.type = "button";
+            remove.disabled = values.length === 1;
+            remove.setAttribute("aria-label", "移除" + label.textContent);
+            remove.addEventListener("click", () => {
+                renderStages(stageInputs.filter(el => el !== input).map(el => el.value));
+                markDirty();
+            });
+            row.append(label, input, S.element("span", "", "盒"), remove);
+            stageList.append(row);
+            return input;
+        });
+    }
+
     /** @returns {object} */
     function readScheduleDraft() {
         return {
@@ -890,6 +940,8 @@
             stonecutterStandRef: stonecutterStandSelect.value,
             boxPlacementAreaRef: boxPlacementSelect.value,
             maxBoxes: Number(maxBoxesInput.value),
+            staged: strategy.value === "STAGED",
+            boxStages: stageInputs.map(input => Number(input.value)),
             continuous: continuousInput.checked,
             emptyBoxSourceRef: emptyBoxSelect.value,
             overflowRef: overflowSelect.value
@@ -932,6 +984,9 @@
         targetOrderNote.hidden = names.length < 2;
 
         const isArea = workModeSelect.value !== "STATIONS";
+        const staged = strategy.value === "STAGED";
+        void Settings.reveal(id("craft-restock-stages"), staged);
+        for (const input of stageInputs) input.disabled = !staged;
         void Settings.reveal(workAreaField, isArea);
         void Settings.reveal(stationsField, !isArea);
         workAreaSelect.disabled = !isArea;
@@ -1151,6 +1206,8 @@
         renderLocationSelects(draft);
         workModeSelect.value = draft.workMode;
         maxBoxesInput.value = String(draft.maxBoxes);
+        strategy.value = draft.staged ? "STAGED" : "ORDERED";
+        renderStages(draft.boxStages);
         continuousInput.checked = draft.continuous;
         renderSourcesEditor();
 
@@ -1461,6 +1518,13 @@
     page.bindEntry(add, () => current?.task === null, () => open());
     draftToggle.addEventListener("click", () => open());
     remove.addEventListener("click", () => void deleteTask());
+    addStage.addEventListener("click", () => {
+        const values = stageInputs.map(input => input.value);
+        renderStages([...values, Number(values.at(-1)) + 1]);
+        markDirty();
+        stageInputs.at(-1).focus();
+        stageInputs.at(-1).select();
+    });
     addSourceButton.addEventListener("click", () => {
         draftSources.push({kind: "CHEST", ref: ""});
         renderSourcesEditor();

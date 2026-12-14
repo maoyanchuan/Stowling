@@ -31,6 +31,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
     private final Consumer<CraftRestockResult> save;
     private final int boxesPerRound;
     private final boolean continuous;
+    private final RestockStages stages;
     private List<RestockWork.Target> configuredTargets = List.of();
     private boolean deliveredThisRound;
     private final Deque<Step> steps = new ArrayDeque<>();
@@ -68,6 +69,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         this.save = save;
         boxesPerRound = config.maxBoxes();
         continuous = config.continuous();
+        stages = config.boxStages().isEmpty() ? null : new RestockStages(config.boxStages());
         budget = BigInteger.valueOf(boxesPerRound);
         next("筛选目标分类箱", () -> {
             configuredTargets = List.copyOf(game.targets());
@@ -242,6 +244,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
                     return;
                 }
                 if (!stations.isEmpty()) craftable = game.crafting().prepare(book, stock.available(), stations);
+                if (stages != null) stages.order(targets, game);
                 next("按原料筛选补货目标", this::nextTarget);
             }
         }));
@@ -265,6 +268,10 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         }
         if (stock == null) {
             inspectSources();
+            return;
+        }
+        if (stages != null && !cargo.boxes.isEmpty() && targets.peekFirst() != target) {
+            clearStaged(this::nextTarget);
             return;
         }
         target = targets.removeFirst();
@@ -291,6 +298,10 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
     }
 
     private void selectChest() {
+        if (stages != null) {
+            inspectStage();
+            return;
+        }
         var candidates = target.candidates();
         var candidate = candidates.getFirst();
         if (candidates.size() > 1) {
@@ -321,6 +332,25 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
 
     private RestockTargets.Gap assess(Map<BlockPosition, RestockStock> reads) {
         return RestockTargets.assess(target.item(), target.limit(), target.candidates(), availableItems(size()), reads);
+    }
+
+    private void inspectStage() {
+        var chests = target.candidates().stream().map(RestockTargets.Candidate::target).toList();
+        action("盘点目标箱 " + target.item(), () -> game.inspect(chests, reads -> {
+            if (foodPause == FoodPause.REQUESTED || stopping) return;
+            var choice = stages.choose(target, reads, availableItems(size()));
+            if (!stages.ready(target, choice, targets)) {
+                if (!choice.reason().isEmpty()) note(choice.reason());
+                clearStaged(this::advanceTarget);
+                return;
+            }
+            targetReads = reads;
+            gap = choice.gap();
+            log((choice.stage() == 0 ? "补满散货" : "累计补到 " + choice.stage() + " 盒")
+                    + "，本箱可补 " + gap.capacity() + " 件");
+            if (gap.wantedItems() == 0) { skip(gap.reason()); return; }
+            next("按阶段缺口规划补货", this::plan);
+        }));
     }
 
     private void inspectTarget(RestockTargets.Candidate candidate, Map<BlockPosition, RestockStock> recorded) {
@@ -363,6 +393,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         next("确认工作区已清空", () -> {
             cargo = new RestockCargo();
             staged.clear();
+            if (stages != null) stock = null;
             settling = false;
             done.run();
         });
@@ -896,13 +927,19 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             credit();
             if (stopping) { clearStaged(() -> finish(stopReason.isEmpty() ? "已取消并完成收尾" : stopReason,Map.of())); return; }
             stock = null;
+            if (stages != null && foodPause == FoodPause.REQUESTED) stages.recheckAfterPause();
+            if (stages != null && budget.signum() > 0 && (completed || foodPause == FoodPause.REQUESTED)) {
+                targets.clear();
+                targets.addAll(configuredTargets);
+            }
             if (foodPause == FoodPause.REQUESTED) {
-                if (remainingGap && budget.signum() > 0 && targets.peekFirst() != target) targets.addFirst(target);
+                if (stages == null && remainingGap && budget.signum() > 0 && targets.peekFirst() != target)
+                    targets.addFirst(target);
                 clearStaged(this::suspendOrFinish);
                 return;
             }
             settling = false;
-            if (completed && retryTarget && budget.signum() > 0) targets.addFirst(target);
+            if (stages == null && completed && retryTarget && budget.signum() > 0) targets.addFirst(target);
             if (cargo.boxes.isEmpty()) target = null;
             nextTarget();
         });

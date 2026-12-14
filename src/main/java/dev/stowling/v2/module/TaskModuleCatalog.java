@@ -309,7 +309,7 @@ public final class TaskModuleCatalog {
             action(
                     dev.stowling.v2.model.TaskDefinition.AUTO_CRAFT_RESTOCK,
                     "自动合成补货",
-                    "从指定来源取料，在工作区或指定工位合成缺货物品，按顺序补入目标分类区。",
+                    "从指定来源取料，合成缺货物品，按顺序或分阶段补入目标分类区。",
                     List.of(
                             text(dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS, "补货目标分类区列表", true),
                             text("sources", "原材料来源列表", true),
@@ -319,6 +319,7 @@ public final class TaskModuleCatalog {
                             reference("stonecutterRef", "切石机", "coordinate-reference", false),
                             reference("stonecutterStandRef", "切石机站位", "coordinate-reference", false),
                             reference("boxPlacementAreaRef", "放盒空地", "region-reference", false),
+                            text("boxStages", "散货补满后的累计盒数阶段", false),
                             integer("maxBoxes", "每轮盒数上限", false, 1, Integer.MAX_VALUE, "2"),
                             booleanParameter("continuous", "连续补货", false),
                             reference("emptyBoxSourceRef", "打包空盒来源", "area-reference", false),

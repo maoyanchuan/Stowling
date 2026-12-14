@@ -26,6 +26,8 @@ def test_restock_yield_and_noninterruptible_pickup_controls() -> None:
     assert 'id="craft-restock-sources-list"' in html
     assert 'id="craft-restock-work-mode"' in html
     assert 'id="craft-restock-max-boxes"' in html
+    assert 'id="craft-restock-strategy"' in html
+    assert 'id="add-craft-restock-stage"' in html
     assert 'id="craft-restock-continuous"' in html
     assert 'id="craft-restock-empty-box-source"' in html
     assert 'id="craft-restock-overflow"' in html
@@ -82,6 +84,17 @@ assert.equal(parsedArea.workMode, "AREA");
 assert.deepEqual(parsedArea.targetRefs, ["category-zone:z1", "category-zone:z2"]);
 assert.equal(parsedArea.maxBoxes, 3);
 assert.equal(parsedArea.continuous, false);
+assert.equal(parsedArea.staged, false);
+assert.equal(areaParams.boxStages, undefined);
+assert.deepEqual(parsedArea.boxStages, [9, 18, 27]);
+const staged = {...parsedArea, staged: true, boxStages: [1, 3, 9, 27]};
+assert.equal(model.parameters(staged).boxStages, "[1,3,9,27]");
+assert.deepEqual(model.settings(model.parameters(staged)), staged);
+assert.match(model.summarizeSections(staged).limits, /散货 → 1 → 3 → 9 → 27 盒/);
+for (const boxStages of [[], [0], [2, 1], [3, 3], [1.1], [2147483648]]) {
+    assert.throws(() => model.parameters({...staged, boxStages}), /阶段盒数/);
+    assert.equal(model.invalidSection({...staged, boxStages}), "limits");
+}
 const continuousDraft = {...areaDraft, continuous: true};
 assert.equal(model.settings(model.parameters(continuousDraft)).continuous, true);
 assert.match(model.summarizeSections(continuousDraft).limits, /连续补货 · 每轮上限 3 盒/);
@@ -285,6 +298,7 @@ class Element {
     querySelectorAll() { return []; }
     closest() { return null; }
     focus() {}
+    select() {}
 }
 
 const elements = new Map();
@@ -421,6 +435,20 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     assert.equal(element("craft-restock-work-settings").open, false);
     assert.equal(element("craft-restock-limits-settings").open, false);
     assert.equal(element("craft-restock-schedule-settings").open, false);
+
+    const strategy = element("craft-restock-strategy");
+    const stages = element("craft-restock-stage-list");
+    assert.equal(strategy.value, "ORDERED");
+    assert.equal(element("craft-restock-stages").hidden, true);
+    strategy.value = "STAGED";
+    element("craft-restock-form").emit("input");
+    assert.equal(element("craft-restock-stages").hidden, false);
+    assert.deepEqual(stages.children.map(row => row.children[1].value), ["9","18","27"]);
+    stages.children[0].children[1].value = "3";
+    element("add-craft-restock-stage").emit("click");
+    assert.deepEqual(stages.children.map(row => row.children[1].value), ["3","18","27","28"]);
+    stages.children[1].children[3].emit("click");
+    assert.match(element("craft-restock-limits-description").textContent, /散货 → 3 → 27 → 28 盒/);
 
     // 3. 选好目标后保存但未选工作区：自动展开「工作区与工位」
     const targetOption = element("craft-restock-targets").options.find((o) => o.value === "category-zone:z1");

@@ -41,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemStack;
@@ -62,6 +63,7 @@ class OrganizeCategoryZonesTaskTest {
     private Boolean cachedOnly;
     private boolean extraChests;
     private int calls;
+    private int scans;
     private boolean failScan;
     private boolean sharedReceivers;
     private boolean stopped;
@@ -81,6 +83,25 @@ class OrganizeCategoryZonesTaskTest {
     }
 
     private TaskRunSnapshot run(boolean cancel) {
+        return run(cancel, zone, this::defaultScan);
+    }
+
+    private WorldScanResult defaultScan(RegionDefinition region) {
+        if (failScan) return new WorldScanResult("区块尚未加载", List.of(), List.of());
+        var hits = new java.util.ArrayList<>(List.of(hit(1, 0), hit(2, 3), hit(3, 2)));
+        if (extraChests) {
+            for (int x : List.of(4, 5)) hits.add(single(x));
+        }
+        return new WorldScanResult("", hits, List.of());
+    }
+
+    private static WorldScanResult.BlockHit single(int x) {
+        return new WorldScanResult.BlockHit("minecraft:chest",
+                new BlockPos(x, 64, 0), null, null, Map.of());
+    }
+
+    private TaskRunSnapshot run(boolean cancel, CategoryZoneDefinition selectedZone,
+            java.util.function.Function<RegionDefinition, WorldScanResult> scan) {
         var nav = new NavigationPort() {
             public NavigationStatus start(BlockPosition p) { throw new AssertionError(); }
             public NavigationStatus status(BlockPosition p) { throw new AssertionError(); }
@@ -94,15 +115,8 @@ class OrganizeCategoryZonesTaskTest {
                 base.categoryMarkerCache(), base.foodConsumption(), base.categoryZones(), StandardTaskModuleFactories.create());
         registry.setPickupScan(new PickupScan() {
             public WorldScanResult containers(RegionDefinition region, String dimension) {
-                if (failScan) return new WorldScanResult("区块尚未加载", List.of(), List.of());
-                var hits = new java.util.ArrayList<>(List.of(hit(1, 0), hit(2, 3), hit(3, 2)));
-                if (extraChests) {
-                    for (int x : List.of(4, 5)) {
-                        hits.add(new WorldScanResult.BlockHit("minecraft:chest",
-                                new BlockPos(x, 64, 0), null, null, Map.of()));
-                    }
-                }
-                return new WorldScanResult("", hits, List.of());
+                scans++;
+                return scan.apply(region);
             }
         });
         registry.setStorageAutomation(new StorageAutomationPort() {
@@ -135,7 +149,7 @@ class OrganizeCategoryZonesTaskTest {
         var step = TaskStep.action(UUID.randomUUID(), TaskDefinition.ORGANIZE_ZONES, parameters);
         var task = new TaskDefinition(UUID.randomUUID(), "整理分类区", List.of(step));
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(task),
-                List.of(overflow, empty), List.of(zone), List.of());
+                List.of(overflow, empty), List.of(selectedZone), List.of());
         ConfigValidator.requireValid(config);
         var manager = new TaskRunManager(nav, registry);
         var id = manager.start(task, config, null).runId();
@@ -145,6 +159,50 @@ class OrganizeCategoryZonesTaskTest {
         }
         assertFalse(manager.busy());
         return manager.runs().stream().filter(r -> r.runId().equals(id)).findFirst().orElseThrow();
+    }
+
+    private CategoryBindingDefinition section(int x) {
+        return new CategoryBindingDefinition(UUID.randomUUID(), area(0, 0), area(x, x),
+                ContainerContentsCategoryRule.ID, List.of(), List.of(),
+                x == 2 ? feet : area(7, 7), x == 2 ? policy : StoragePolicy.DEFAULT);
+    }
+
+    @Test void scans493SavedPositionsInEightBatchesWithoutOpeningBoxes() {
+        cachedOnly = true;
+        var large = new CategoryZoneDefinition(UUID.randomUUID(), "分类区B",
+                IntStream.rangeClosed(1, 493).mapToObj(this::section).toList());
+        var result = run(false, large, region -> new WorldScanResult("",
+                IntStream.rangeClosed(region.firstX(), region.secondX())
+                        .mapToObj(OrganizeCategoryZonesTaskTest::single).toList(), List.of()));
+        assertEquals(TaskRunState.SUCCEEDED, result.state(), result.message());
+        assertTrue(result.message().contains("无可用缓存 493 箱"));
+        assertEquals(8, scans);
+        assertEquals(0, calls);
+    }
+
+    @Test void mergedScanKeepsFirstStandingPointAndExcludesSamplesGapsAndMissingBoxes() {
+        var group = new CategoryZoneDefinition(UUID.randomUUID(), "分组",
+                List.of(section(2), section(1), section(3), section(5)));
+        var result = run(false, group, region -> {
+            assertEquals(1, region.firstX());
+            assertEquals(5, region.secondX());
+            return new WorldScanResult("", List.of(hit(1, 0), hit(3, 2), single(4)), List.of());
+        });
+        assertEquals(TaskRunState.SUCCEEDED, result.state(), result.message());
+        assertEquals(1, scans);
+        assertEquals(1, calls);
+    }
+
+    @Test void failedMergedScanStillUsesLoadedSectionsAndReportsOnlyRealFailures() {
+        var group = new CategoryZoneDefinition(UUID.randomUUID(), "分组",
+                List.of(section(2), section(35)));
+        var result = run(false, group, region -> region.secondX() == 35
+                ? new WorldScanResult("区块尚未加载", List.of(), List.of())
+                : new WorldScanResult("", List.of(hit(2, 3)), List.of()));
+        assertEquals(TaskRunState.FAILED, result.state());
+        assertTrue(result.message().contains("另有 1 项异常"));
+        assertEquals(3, scans);
+        assertEquals(1, calls);
     }
 
     @Test void delegatesOneCompleteBatchAndRetainsTheSummary() {

@@ -6,6 +6,7 @@ import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.category.ContainerContentsCategoryRule;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryStandingSubregions;
+import dev.stowling.v2.model.CategoryStandingSubregions.Segment;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CategoryZoneOptions;
 import dev.stowling.v2.model.ContainerCacheRefresh;
@@ -23,11 +24,16 @@ import java.util.Set;
 
 /** Resolve the storage range once. All movement, sorting and transfers belong to organize(). */
 final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
+    private static final int SECTIONS_PER_TICK = 64;
+    private static final int MERGED_BLOCK_LIMIT = 4096;
+    private static final long SCAN_BUDGET_NANOS = 2_000_000L;
+
     private final TaskExecutionContext context;
     private final Map<String, String> parameters;
     private final List<ResourceReference> zones;
     private final List<AreaBounds> samples;
-    private final ArrayDeque<CategoryStandingSubregions.Segment> sections = new ArrayDeque<>();
+    private final ArrayDeque<Segment> sections = new ArrayDeque<>();
+    private int retryIndividually;
     private final Map<BlockPosition, ContainerTarget> targets = new LinkedHashMap<>();
     private final List<ContainerTarget> selected = new ArrayList<>();
     private Iterator<ContainerTarget> remaining;
@@ -62,17 +68,22 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
         if (terminal != null) return terminal;
         if (organization != null) return report(organization.tick());
         if (stopping) return terminal = TaskModuleResult.succeeded("已停止整理分类区");
-        if (sections.isEmpty()) {
-            if (index == zones.size()) return beginOrganization();
-            var ref = zones.get(index++);
-            zone = context.categoryZones().get(ref.uuid());
-            if (zone == null) {
-                issues.add("分类区不存在 " + ref.encode());
-                return TaskModuleResult.running("跳过不存在的分类区");
+        if (sections.isEmpty() && index == zones.size()) return beginOrganization();
+        long started = System.nanoTime();
+        int budget = SECTIONS_PER_TICK;
+        do {
+            if (sections.isEmpty()) {
+                if (index == zones.size()) break;
+                var ref = zones.get(index++);
+                zone = context.categoryZones().get(ref.uuid());
+                if (zone == null) {
+                    issues.add("分类区不存在 " + ref.encode());
+                    return TaskModuleResult.running("跳过不存在的分类区");
+                }
+                sections.addAll(CategoryStandingSubregions.segments(zone, true));
             }
-            sections.addAll(CategoryStandingSubregions.segments(zone, true));
-        }
-        if (!sections.isEmpty()) scan(sections.removeFirst());
+            budget -= sections.isEmpty() ? 1 : scanBatch(budget);
+        } while (budget > 0 && System.nanoTime() - started < SCAN_BUDGET_NANOS);
         return TaskModuleResult.running("扫描分类区 " + index + "/" + zones.size() + "「" + zone.name()
                 + "」，已找到 " + targets.size() + " 个箱子");
     }
@@ -82,19 +93,56 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
                 && target.entrances().stream().noneMatch(p -> samples.stream().anyMatch(area -> area.contains(p)));
     }
 
-    private void scan(CategoryStandingSubregions.Segment segment) {
-        var binding = segment.binding();
+    private static AreaBounds merge(AreaBounds a, AreaBounds b) {
+        var area = new AreaBounds(Math.min(a.minX(), b.minX()), Math.min(a.minY(), b.minY()),
+                Math.min(a.minZ(), b.minZ()), Math.max(a.maxX(), b.maxX()),
+                Math.max(a.maxY(), b.maxY()), Math.max(a.maxZ(), b.maxZ()));
+        long width = (long) area.maxX() - area.minX() + 1;
+        long height = (long) area.maxY() - area.minY() + 1;
+        long depth = (long) area.maxZ() - area.minZ() + 1;
+        return width <= MERGED_BLOCK_LIMIT / height / depth ? area : null;
+    }
+
+    private int scanBatch(int budget) {
+        var pending = sections.iterator();
+        var binding = pending.next().binding();
         var area = binding.storageArea();
+        int count = 1;
+        while (retryIndividually == 0 && count < budget && pending.hasNext()) {
+            var merged = merge(area, pending.next().binding().storageArea());
+            if (merged == null) break;
+            area = merged;
+            count++;
+        }
         var region = new RegionDefinition(binding.id(), zone.name(), area.firstX(), area.firstY(), area.firstZ(),
                 area.secondX(), area.secondY(), area.secondZ());
         var result = context.pickupScan().containers(region, zone.scan() == null ? null : zone.scan().dimension());
-        if (!result.succeeded()) {
-            issues.add("「" + zone.name() + "」" + result.error());
-            return;
+        if (!result.succeeded() && count > 1) {
+            // A gap between two valid sections may be unloaded. Retry the original bounds.
+            retryIndividually = count;
+            return 1;
         }
+        if (retryIndividually > 0) retryIndividually--;
+        if (!result.succeeded()) {
+            sections.removeFirst();
+            issues.add("「" + zone.name() + "」" + result.error());
+            return 1;
+        }
+        var boxes = PickupScan.targets(result).stream().filter(this::isStorage).toList();
+        for (int i = 0; i < count; i++) collect(sections.removeFirst(), boxes);
+        return count;
+    }
+
+    private void collect(Segment segment, List<ContainerTarget> boxes) {
+        var binding = segment.binding();
+        var area = binding.storageArea();
         var policy = CategoryZoneOptions.classificationStoragePolicy(segment.options(), binding.storagePolicy(), true);
-        for (var target : PickupScan.targets(result)) {
-            if (!isStorage(target)) continue;
+        for (var target : boxes) {
+            if (!area.contains(target.position())) {
+                if (target.partner() == null || !area.contains(target.partner())) continue;
+                // Keep the entrance the original single-section scan would have returned.
+                target = new ContainerTarget(target.partner(), target.type(), null, null, target.position());
+            }
             targets.putIfAbsent(target.physicalPosition(),
                     target.withStandingArea(binding.standingArea(), policy).forClassificationStanding());
         }

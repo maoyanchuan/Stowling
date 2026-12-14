@@ -268,6 +268,110 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(Map.of(GLASS, 69), stock(BIN));
     }
 
+    private void yieldAfterWithdrawal(TaskModuleExecutor.Yieldable task, int visits) {
+        until(task, () -> offers(LEFT, true).size() == visits);
+        task.requestYield(false);
+        until(task, task::yielded);
+    }
+
+    @Test void resumeCombinesPickupWithRemainingStockOnEveryTurn() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, glass(64), glass(5));
+        lockAllBut(1, 1);
+        var task = (TaskModuleExecutor.Yieldable) world.classification(false);
+        yieldAfterWithdrawal(task, 1);
+        game.chest(LEFT, glass(17));
+        task.resumeTurn();
+        yieldAfterWithdrawal(task, 2);
+        assertEquals(List.of(Map.of(GLASS, 64), Map.of(GLASS, 17)), offers(BIN, false));
+        game.chest(SECOND, glass(8));
+        task.resumeTurn();
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(GLASS, 89), stock(BIN));
+        assertTrue(stock(LEFT).isEmpty() && stock(SECOND).isEmpty());
+        assertEquals(3, Collections.frequency(game.reads, LEFT));
+        assertEquals(1, Collections.frequency(game.reads, SECOND));
+        assertTrue(result.message().contains("已分 89 件，异常 0 条"), result::message);
+    }
+
+    @Test void resumePrepacksNewPickupTogetherWithExistingStacks() {
+        glassBin(mixed(1, false));
+        stoneBin();
+        game.chest(LEFT, new ItemStack(Items.STONE, 1));
+        game.chest(SECOND, stacks(26));
+        var task = (TaskModuleExecutor.Yieldable) world.classification(true);
+        yieldAfterWithdrawal(task, 1);
+        game.chest(LEFT, glass(64), box());
+        task.resumeTurn();
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(BIN));
+        assertTrue(stock(LEFT).isEmpty() && stock(SECOND).isEmpty());
+        assertTrue(result.message().contains("已分 1729 件，异常 0 条"), result::message);
+    }
+
+    @Test void resumeOnlyTakesNewUnitsOfReturnedItem() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, new ItemStack(Items.STONE, 7));
+        var task = (TaskModuleExecutor.Yieldable) world.classification(false);
+        yieldAfterWithdrawal(task, 1);
+        assertEquals(Map.of(STONE, 7), stock(LEFT));
+        game.chest(LEFT, new ItemStack(Items.STONE, 10), glass(12));
+        task.resumeTurn();
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(Map.of(STONE, 7), Map.of(STONE, 3, GLASS, 12)), offers(LEFT, true));
+        assertEquals(Map.of(STONE, 10), stock(LEFT));
+        assertTrue(result.message().contains("已分 12 件，异常 2 条"), result::message);
+        assertTrue(result.message().contains("已退回待分类区 {minecraft:stone=10}"), result::message);
+    }
+
+    @Test void resumeDoesNotFetchStaleStockWhenChestIsBlocked() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, glass(64), glass(5));
+        lockAllBut(1, 1);
+        var task = (TaskModuleExecutor.Yieldable) world.classification(false);
+        yieldAfterWithdrawal(task, 1);
+        world.blocked.addAll(List.of(LEFT, RIGHT));
+        game.chest(SECOND, glass(8));
+        task.resumeTurn();
+        var result = finish(task, TaskModuleState.FAILED);
+        assertEquals(List.of(Map.of(GLASS, 64)), offers(LEFT, true));
+        assertEquals(Map.of(GLASS, 72), stock(BIN));
+        assertTrue(result.message().contains("未核对来源箱"), result::message);
+    }
+
+    @Test void resumeKeepsReservedShellAndOnlyStoresNewSurplus() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, box(), box());
+        game.chest(EMPTY);
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), true, 1));
+        var task = (TaskModuleExecutor.Yieldable) world.classification(false);
+        yieldAfterWithdrawal(task, 1);
+        game.chest(LEFT, box(), box(), box());
+        task.resumeTurn();
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        String shell = MinecraftItemIdentity.key(box());
+        assertEquals(Map.of(shell, 1), stock(LEFT));
+        assertEquals(Map.of(shell, 3), stock(EMPTY));
+        assertTrue(result.message().contains("按上限保留空盒 1 个"), result::message);
+    }
+
+    @Test void resumeCanStopDuringStocktakeWithoutLosingProgress() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, glass(12));
+        var task = (TaskModuleExecutor.Yieldable) world.classification(false);
+        yieldAfterWithdrawal(task, 1);
+        game.chest(LEFT, glass(10));
+        game.chest(SECOND, glass(5));
+        task.resumeTurn();
+        until(task, () -> game.reads.contains(SECOND));
+        task.requestStop();
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertTrue(result.message().contains("分类已停止。已分 12 件"), result::message);
+        assertEquals(Map.of(GLASS, 10), stock(LEFT));
+        assertEquals(Map.of(GLASS, 5), stock(SECOND));
+    }
+
     private void stoneBin() {
         world.bind(NEXT, Blocks.STONE.defaultBlockState(), StoragePolicy.DEFAULT);
         game.chest(NEXT);

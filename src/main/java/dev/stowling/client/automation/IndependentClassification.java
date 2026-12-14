@@ -37,7 +37,7 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
     private final WorldScanModule scanner;
     private final String dimension;
     private final ArrayDeque<ResourceReference> remainingZones;
-    private final Map<ContainerTarget, ClassificationManifest> source = new LinkedHashMap<>();
+    private Map<ContainerTarget, ClassificationManifest> source;
     private final Map<UUID, CategoryRuleResult> zones = new LinkedHashMap<>();
     private List<ContainerTarget> candidates;
     private WarehouseModule.Stocktake stocktake;
@@ -47,6 +47,7 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
     private MinecraftContainerModule.StorageRequest sampleRead;
     private boolean stopping;
     private boolean stopSent;
+    private boolean refreshingSources;
     private final Set<BlockPosition> skipped = new LinkedHashSet<>();
     private TaskModuleResult terminal;
     private ClassificationRound round;
@@ -55,7 +56,13 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
         if (round != null) round.requestYield();
     }
     public boolean yielded() { return round != null && round.yielded(); }
-    public void resumeTurn() { round.resumeTurn(); }
+    public void resumeTurn() {
+        if (!yielded()) return;
+        round.resumeTurn();
+        refreshingSources = true;
+        candidates = null;
+        skipped.clear();
+    }
 
     IndependentClassification(Minecraft client, TaskExecutionContext context, TaskStep step,
             MinecraftWarehouseManagement warehouses, MinecraftContainerModule containers,
@@ -89,7 +96,7 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
     }
 
     private TaskModuleResult advance() {
-        if (round != null) {
+        if (round != null && !refreshingSources) {
             if (!context.navigation().isInDimension(dimension)) {
                 return terminal = round.finish("已离开分类任务所在维度", Map.of(), true);
             }
@@ -100,7 +107,7 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
         if (stopping) return settleStop();
         if (dimension == null || !context.navigation().isInDimension(dimension)) {
             cancel();
-            return terminal = TaskModuleResult.failed("已离开分类任务所在维度");
+            return terminal = preparationFailed(TaskModuleResult.failed("已离开分类任务所在维度"));
         }
         if (candidates == null) {
             var ref = ResourceReference.parse(step.parameters().get(ConfigValidator.CACHE_LOCATION_REF));
@@ -111,7 +118,10 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
             var result = stocktake.tick();
             if (pending(result)) return result;
             if (!result.unconfirmed().isEmpty() || stocktake.cancelled()
-                    || result.state() == TaskModuleState.FAILED && !stocktake.hasFailures()) return terminal = result;
+                    || result.state() == TaskModuleState.FAILED && !stocktake.hasFailures()) {
+                return terminal = preparationFailed(result);
+            }
+            source = new LinkedHashMap<>();
             var failed = new java.util.HashSet<ContainerTarget>();
             for (var failure : stocktake.failures()) {
                 failed.add(failure.target());
@@ -130,10 +140,19 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
         var plan = new Plan(java.util.Collections.unmodifiableMap(source), backpack,
                 java.util.Collections.unmodifiableMap(zones),
                 Boolean.parseBoolean(step.parameters().get("sourceBoxPreprocessingEnabled")));
+        if (refreshingSources) {
+            round.applyStocktake(plan, skipped);
+            refreshingSources = false;
+            return TaskModuleResult.running("待分类区已重新盘点，继续分类");
+        }
         round = new ClassificationRound(client, context, plan,
                 dev.stowling.v2.model.TaskCleanupRouting.fromParameters(step.parameters()),
                 warehouses, containers, boxes, placement, skipped);
         return TaskModuleResult.running("盘点完成，准备认领本轮分类货");
+    }
+
+    private TaskModuleResult preparationFailed(TaskModuleResult result) {
+        return round == null ? result : round.finish(result.message(), result.unconfirmed(), true);
     }
 
     private List<ContainerTarget> sourceContainers(ResourceReference sourceRef) {
@@ -225,8 +244,9 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
         if (active != null && !active.safeToStop()) {
             var result = active.tick();
             if (pending(result)) return result;
-            if (!result.unconfirmed().isEmpty()) return terminal = result;
+            if (!result.unconfirmed().isEmpty()) return terminal = preparationFailed(result);
         }
+        if (round != null) return terminal = round.finish("分类已停止", Map.of(), false);
         return terminal = TaskModuleResult.succeeded("分类已停止，尚未搬运物品");
     }
 

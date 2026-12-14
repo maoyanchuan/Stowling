@@ -19,23 +19,23 @@ final class ClassificationRound implements TaskModuleExecutor {
     private enum Stage { CATEGORY, LOCAL, ROBOT, OVERFLOW }
     private final Minecraft client;
     private final TaskExecutionContext context;
-    private final IndependentClassification.Plan plan;
-    private final ClassificationCargo cargo;
+    private IndependentClassification.Plan plan;
+    private ClassificationCargo cargo;
     private final ClassificationTransfers moves;
     private final MinecraftWarehouseManagement warehouses;
     private final WarehouseModule warehouse;
     private final ShulkerOperationsPort boxes;
     private final Function<ContainerTarget, PlacementConstraints> placement;
     private final TaskCleanupRouting routing;
-    private final List<ContainerTarget> sources;
+    private List<ContainerTarget> sources;
     private final Map<ResourceReference, List<ContainerTarget>> facilities = new LinkedHashMap<>();
     private final Set<BlockPosition> failedTargets = new HashSet<>();
     private final Map<BlockPosition, CacheSnapshot> observedBins = new HashMap<>();
     private final Set<BlockPosition> failedPlacementTargets = new HashSet<>();
     private final Map<String, Integer> returned = new LinkedHashMap<>();
-    private final Map<ContainerTarget, Map<String, Integer>> leftInPlace = new HashMap<>();
+    private final Map<BlockPosition, Map<String, Integer>> leftInPlace = new HashMap<>();
     private final Map<BlockPosition, Map<String, Integer>> sourceRemainders = new LinkedHashMap<>();
-    private final Set<BlockPosition> unverifiedSources;
+    private final Set<BlockPosition> unverifiedSources = new LinkedHashSet<>();
     private final Set<ContainerTarget> failedBoxSources = new HashSet<>();
     private final Map<String, Integer> stranded = new LinkedHashMap<>();
     private final Map<String, Integer> packedCredit = new HashMap<>();
@@ -52,6 +52,10 @@ final class ClassificationRound implements TaskModuleExecutor {
         claimBatch = true;
         observedBins.clear();
         failedTargets.clear();
+        surveyed.clear();
+        failedBoxSources.clear();
+        facilities.clear();
+        lastSource = null;
     }
 
     private Phase phase = Phase.LOADING;
@@ -78,18 +82,30 @@ final class ClassificationRound implements TaskModuleExecutor {
             ShulkerOperationsPort boxes, Function<ContainerTarget, PlacementConstraints> placement, Set<BlockPosition> skipped) {
         this.client = client;
         this.context = context;
-        this.plan = plan;
         this.routing = routing;
         this.warehouses = warehouses;
         this.boxes = boxes;
         this.placement = placement;
-        unverifiedSources = new LinkedHashSet<>(skipped);
-        anomalies = skipped.size();
+        warehouse = context.storageAutomation().warehouseManagement(context);
+        moves = new ClassificationTransfers(context, containers);
+        applyStocktake(plan, skipped);
+    }
+
+    void applyStocktake(IndependentClassification.Plan plan, Set<BlockPosition> skipped) {
+        this.plan = plan;
         cargo = new ClassificationCargo(context, plan);
         cargo.observeBackpack(client, plan.backpack());
         sources = List.copyOf(cargo.sources.keySet());
-        warehouse = context.storageAutomation().warehouseManagement(context);
-        moves = new ClassificationTransfers(context, containers);
+        anomalies += skipped.size();
+        unverifiedSources.addAll(skipped);
+        cargo.sources.forEach((target, counts) -> {
+            target.entrances().forEach(unverifiedSources::remove);
+            // Returned goods and retained shells are visible again. Only take the excess.
+            var excluded = leftInPlace.get(target.physicalPosition());
+            if (excluded == null) return;
+            excluded.replaceAll((item, n) -> Math.min(n, counts.getOrDefault(item, 0)));
+            excluded.forEach((item, n) -> counts.computeIfPresent(item, (k, total) -> total - n));
+        });
     }
 
     public TaskModuleResult start() { return tick(); }
@@ -294,7 +310,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             cargo.sources.remove(target);
             return "未核对来源箱";
         }
-        int excluded = leftInPlace.getOrDefault(target, Map.of()).getOrDefault(item, 0);
+        int excluded = leftInPlace.getOrDefault(target.physicalPosition(), Map.of()).getOrDefault(item, 0);
         int left = Math.max(0, snapshot.counts().getOrDefault(item, 0) - excluded);
         var pending = cargo.sources.get(target);
         if (moved == 0 && left > 0) {
@@ -1170,7 +1186,7 @@ final class ClassificationRound implements TaskModuleExecutor {
     }
 
     private void leaveInPlace(ContainerTarget target, String item, int count) {
-        leftInPlace.computeIfAbsent(target, t -> new HashMap<>()).merge(item, count, Math::addExact);
+        leftInPlace.computeIfAbsent(target.physicalPosition(), t -> new HashMap<>()).merge(item, count, Math::addExact);
     }
 
     private void settleEmpty(Map<String, Integer> carried) {

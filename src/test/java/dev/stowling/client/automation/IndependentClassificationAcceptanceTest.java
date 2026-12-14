@@ -518,6 +518,155 @@ class IndependentClassificationAcceptanceTest {
         assertTrue(result.message().contains("已分 81 件"), result::message);
     }
 
+    private void twoGlassZones(StoragePolicy first, StoragePolicy second) {
+        var a = new CategoryZoneDefinition(UUID.randomUUID(), "A", List.of(
+                world.binding(BIN, Blocks.GLASS.defaultBlockState(), first)));
+        var b = new CategoryZoneDefinition(UUID.randomUUID(), "B", List.of(
+                world.binding(NEXT, Blocks.GLASS.defaultBlockState(), second)));
+        world.zones.put(a.id(), a);
+        world.zones.put(b.id(), b);
+        world.parameters.put(ContainerCacheRefresh.TARGET_REFS,
+                "[\"category-zone:" + a.id() + "\",\"category-zone:" + b.id() + "\"]");
+        game.chest(NEXT);
+        game.chest(ROBOT);
+        world.parameters.put(TaskCleanupRouting.ROBOT_WAREHOUSE, world.point(ROBOT));
+        overflow();
+    }
+
+    private void filledMixedChest(ItemStack last) {
+        var chest = new net.minecraft.world.SimpleContainer(54);
+        for (int i = 0; i < 27; i++) chest.setItem(i, glass(64));
+        for (int i = 27; i < 53; i++) chest.setItem(i, box(stacks(27)));
+        chest.setItem(53, last);
+        game.containers.put(BIN, chest);
+    }
+
+    private StoragePolicy orderedMixed() {
+        return new StoragePolicy(StorageMode.MIXED, 50, true, null, false, 27, null, false, "fixed-loose");
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void exchangesFullBoxForMatchingPartialBeforeNextZone(boolean preprocess) {
+        twoGlassZones(orderedMixed(), new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        var partial = box(glass(37));
+        filledMixedChest(partial.copy());
+        var full = box(stacks(27));
+        game.chest(LEFT, full);
+        var result = complete(preprocess);
+        assertEquals(FULL, stock(BIN).get(GLASS));
+        assertEquals(Collections.nCopies(27, Map.of(GLASS, FULL)), boxesAt(BIN));
+        assertEquals(List.of(Map.of(GLASS, 37)), boxesAt(NEXT));
+        assertEquals(List.of(Map.of(MinecraftItemIdentity.key(partial), 1)), offers(BIN, true));
+        assertEquals(List.of(Map.of(MinecraftItemIdentity.key(full), 1)), offers(BIN, false));
+        assertEquals(1, Collections.frequency(game.reads, BIN));
+        assertTrue(world.placements.isEmpty() && game.backpack.isEmpty());
+        assertFalse(game.reads.contains(ROBOT));
+        assertTrue(stock(OVERFLOW).isEmpty());
+        assertTrue(result.message().contains("已分 1728 件，异常 0 条"), result::message);
+    }
+
+    @Test void routesFullBoxesPastAFullMatchingZoneAndKeepsExternalHalfStorage() {
+        twoGlassZones(orderedMixed(), new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null,
+                false, null, world.point(PARTIAL)));
+        game.chest(PARTIAL);
+        filledMixedChest(box(glass(17)));
+        game.chest(LEFT, box(stacks(27)), box(stacks(27)));
+        var result = complete(true);
+        assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(NEXT));
+        assertEquals(List.of(Map.of(GLASS, 17)), boxesAt(PARTIAL));
+        assertTrue(world.placements.isEmpty() && stock(ROBOT).isEmpty());
+        assertTrue(result.message().contains("已分 3456 件，异常 0 条"), result::message);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void mergesTwoPartialBoxesInFullMixedChest(boolean preprocess) {
+        twoGlassZones(orderedMixed(), new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        filledMixedChest(box(stacks(26)));
+        game.backpack.setItem(9, box(glass(64), glass(32)));
+        var result = complete(preprocess);
+        assertEquals(Collections.nCopies(27, Map.of(GLASS, FULL)), boxesAt(BIN));
+        assertEquals(List.of(Map.of(GLASS, 32)), boxesAt(NEXT));
+        assertEquals(List.of(Map.of(GLASS, 64)), offers(SITE, true));
+        assertEquals(2, world.placements.size());
+        assertTrue(stock(ROBOT).isEmpty() && game.backpack.isEmpty());
+        assertTrue(result.message().contains("已分 96 件，异常 0 条"), result::message);
+    }
+
+    @Test void returnsBorrowedHalfIfExchangeDepositFails() {
+        twoGlassZones(orderedMixed(), new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        filledMixedChest(box(glass(12)));
+        game.chest(LEFT, box(stacks(27)));
+        game.fault = new MaterialCollectionWorld.Fault(BIN, false, 0, 0, false);
+        var result = finish(world.classification(true), TaskModuleState.FAILED);
+        assertTrue(boxesAt(BIN).contains(Map.of(GLASS, 12)));
+        assertTrue(stock(NEXT).isEmpty() && stock(ROBOT).isEmpty());
+        assertEquals(1, game.backpack.countItem(Items.SHULKER_BOX));
+        assertTrue(result.message().contains("已分 0 件"), result::message);
+    }
+
+    @Test void routesOnlyLooseRemainderToSecondZoneBeforeRobot() {
+        twoGlassZones(StoragePolicy.DEFAULT, StoragePolicy.DEFAULT);
+        var first = stacks(27);
+        first[0] = glass(60);
+        game.chest(BIN, first);
+        game.chest(LEFT, glass(8));
+        var result = complete(true);
+        assertEquals(FULL, stock(BIN).get(GLASS));
+        assertEquals(4, stock(NEXT).get(GLASS));
+        assertTrue(stock(ROBOT).isEmpty() && game.backpack.isEmpty());
+        assertTrue(result.message().contains("已分 8 件，异常 0 条"), result::message);
+    }
+
+    @Test void keepsUnconfirmedExchangeOnSite() {
+        twoGlassZones(orderedMixed(), new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        filledMixedChest(box(glass(25)));
+        game.chest(LEFT, box(stacks(27)));
+        game.fault = new MaterialCollectionWorld.Fault(BIN, false, 0, 1, false);
+        var result = finish(world.classification(true), TaskModuleState.FAILED);
+        assertEquals(Map.of(MinecraftItemIdentity.key(box(stacks(27))), 1), result.unconfirmed());
+        assertEquals(1, offers(BIN, false).size());
+        assertEquals(2, game.backpack.countItem(Items.SHULKER_BOX));
+        assertTrue(stock(NEXT).isEmpty() && stock(ROBOT).isEmpty());
+    }
+
+    @Test void skipsUnrelatedPartialAndUsesRobotOnlyAfterBothZonesAreFull() {
+        twoGlassZones(orderedMixed(), new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        filledMixedChest(box(new ItemStack(Items.STONE, 10)));
+        game.chest(NEXT, Collections.nCopies(27, box(stacks(27))).toArray(ItemStack[]::new));
+        game.chest(LEFT, box(stacks(27)));
+        var result = complete(true);
+        assertTrue(offers(BIN, true).isEmpty() && offers(NEXT, true).isEmpty());
+        assertTrue(game.reads.indexOf(BIN) < game.reads.indexOf(NEXT));
+        assertTrue(game.reads.indexOf(NEXT) < game.reads.indexOf(ROBOT));
+        assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(ROBOT));
+        assertTrue(result.message().contains("已分 1728 件，异常 0 条"), result::message);
+    }
+
+    @Test void picksOneReceiverThatCanTakeTheWholePartial() {
+        glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        game.chest(BIN, box(stacks(26)), box(glass(30)));
+        game.chest(LEFT, box(glass(64), glass(12)));
+        overflow();
+        complete(true);
+        assertEquals(List.of(Map.of(GLASS, 26 * 64), Map.of(GLASS, 106)), boxesAt(BIN));
+        assertEquals(2, world.placements.size());
+        assertEquals(List.of(Map.of()), boxesAt(OVERFLOW));
+    }
+
+    @Test void partialSuppliesOnlyMissingLooseQuotaAndStoresRemainderIntact() {
+        glassBin(orderedMixed());
+        filledMixedChest(box(stacks(27)));
+        game.containers.get(BIN).setItem(0, glass(50));
+        game.containers.get(BIN).setItem(53, ItemStack.EMPTY);
+        game.chest(LEFT, box(glass(40)));
+        var result = complete(true);
+        assertEquals(FULL, stock(BIN).get(GLASS));
+        assertTrue(boxesAt(BIN).contains(Map.of(GLASS, 26)));
+        assertEquals(List.of(Map.of(GLASS, 14)), offers(SITE, true));
+        assertEquals(1, world.placements.size());
+        assertTrue(result.message().contains("已分 40 件，异常 0 条"), result::message);
+    }
+
     @Test void mergesIntoAnotherCategoryBinWithNoSpareCargoSlot() {
         var policy = new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null);
         glassBin(policy);

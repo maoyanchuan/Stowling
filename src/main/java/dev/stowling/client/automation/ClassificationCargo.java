@@ -2,11 +2,14 @@ package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ItemIdentity;
+import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.category.UnstackableCategoryRule;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.runtime.modules.ClassificationBatch;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,9 +18,10 @@ import net.minecraft.world.item.ItemStack;
 
 /** Surface quantities are kept separately from contents. A box can leave its source only once. */
 final class ClassificationCargo {
-    record Route(int zoneIndex, List<ContainerTarget> targets, ResourceReference localOverflow) {}
+    record Route(int zoneIndex, List<ContainerTarget> targets, ResourceReference localOverflow, Route next) {}
     final Map<ContainerTarget, Map<String, Integer>> sources = new LinkedHashMap<>();
     private final Map<String, ClassificationManifest.Entry> identities = new LinkedHashMap<>();
+    private final Map<String, Route> routes = new HashMap<>();
     private final IndependentClassification.Plan plan;
     private final TaskExecutionContext context;
 
@@ -71,6 +75,12 @@ final class ClassificationCargo {
     }
 
     Route route(String key, int stackLimit) {
+        return routes.computeIfAbsent(key, item -> resolve(item, stackLimit));
+    }
+
+    private Route resolve(String key, int stackLimit) {
+        var matches = new ArrayList<Route>();
+        var seen = new HashSet<BlockPosition>();
         int zoneIndex = 0;
         for (var zone : plan.zones().entrySet()) {
             var categories = zone.getValue().categories();
@@ -86,10 +96,16 @@ final class ClassificationCargo {
                 var options = context.categoryZones().get(zone.getKey()).categoryOptions();
                 var local = dedicated && options != null && !options.unstackableOverflowRef().isEmpty()
                         ? ResourceReference.parse(options.unstackableOverflowRef()) : null;
-                return new Route(zoneIndex, targets, local);
+                var unique = targets.stream().filter(t -> seen.add(t.physicalPosition())).toList();
+                if (!unique.isEmpty()) matches.add(new Route(zoneIndex, unique, local, null));
             }
             zoneIndex++;
         }
-        return new Route(zoneIndex, List.of(), null);
+        if (matches.isEmpty()) return new Route(zoneIndex, List.of(), null, null);
+        Route next = null;
+        for (var match : matches.reversed()) {
+            next = new Route(match.zoneIndex(), match.targets(), matches.getFirst().localOverflow(), next);
+        }
+        return next;
     }
 }

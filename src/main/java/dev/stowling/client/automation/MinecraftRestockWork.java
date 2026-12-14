@@ -3,7 +3,6 @@ package dev.stowling.client.automation;
 import dev.stowling.automation.*;
 import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.domain.BlockPosition;
-import dev.stowling.inventory.RecordedContainerCapacity;
 import dev.stowling.v2.model.*;
 import dev.stowling.v2.runtime.modules.*;
 import dev.stowling.v2.runtime.modules.CraftingExecutionRequest.Station;
@@ -11,9 +10,6 @@ import java.util.*;
 import java.util.concurrent.CompletionStage;
 import java.util.function.*;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
-import red.jackf.chesttracker.api.memory.MemoryBankAccess;
 
 final class MinecraftRestockWork implements RestockWork {
     private final Minecraft client;
@@ -27,8 +23,6 @@ final class MinecraftRestockWork implements RestockWork {
     private final String dimension;
     private final List<CategoryZoneDefinition> zones = new ArrayList<>();
     private final Map<WorkstationType, Station> stations = new EnumMap<>(WorkstationType.class);
-    // For chests accessed by this task, prefer warehouse receipts over earlier player memories.
-    private final Set<BlockPosition> visited = new HashSet<>();
     private final Set<BlockPosition> targetPositions = new HashSet<>();
 
     MinecraftRestockWork(Minecraft client, TaskExecutionContext context, CraftRestockConfig config,
@@ -142,21 +136,6 @@ final class MinecraftRestockWork implements RestockWork {
     }
 
     public Optional<RestockStock> recorded(ContainerTarget target) {
-        if (visited.contains(target.physicalPosition())) return RestockStock.recorded(context.workspace().warehouse(), target);
-        // The active bank also remembers chests opened by the player or in a previous session.
-        var bank = MemoryBankAccess.INSTANCE.getLoaded();
-        if (client.level != null && bank.isPresent()) {
-            for (var p : target.entrances()) {
-                var memory = bank.get().getMemory(client.level.dimension().identifier(), new BlockPos(p.x(), p.y(), p.z()));
-                if (memory.isEmpty() || memory.get().entityUuid() != null) continue;
-                var read = memory.get();
-                var type = read.container().map(b -> BuiltInRegistries.BLOCK.getKey(b).toString()).orElse("");
-                int slots = RecordedContainerCapacity.slots(type, 1 + read.otherPositions().size());
-                var stacks = read.fullItems().stream().filter(s -> !s.isEmpty()).toList();
-                if (slots > 0 && stacks.size() <= slots)
-                    return RestockStock.from(CacheSnapshot.from(slots, stacks));
-            }
-        }
         return RestockStock.recorded(context.workspace().warehouse(), target);
     }
 
@@ -171,8 +150,8 @@ final class MinecraftRestockWork implements RestockWork {
             read.failures().forEach(f -> failed.add(f.target().physicalPosition()));
             var fresh = new LinkedHashMap<BlockPosition,RestockStock>();
             for (var t : targets) if (!failed.contains(t.physicalPosition()))
-                RestockStock.recorded(context.workspace().warehouse(), t).ifPresent(s -> fresh.put(t.physicalPosition(), s));
-            visited.addAll(fresh.keySet());
+                context.workspace().warehouse().lastSlotRead(t).flatMap(RestockStock::from)
+                        .ifPresent(s -> fresh.put(t.physicalPosition(), s));
             done.accept(fresh);
             return TaskModuleResult.succeeded("已完成现场盘点");
         });
@@ -190,7 +169,6 @@ final class MinecraftRestockWork implements RestockWork {
     }
 
     public TaskModuleExecutor borrow(ContainerTarget source, String key) {
-        visited.add(source.physicalPosition());
         return warehouse.withdrawBox(source, key);
     }
     public TaskModuleExecutor giveBack(ContainerTarget source, String key) { return warehouse.returnBox(source, key); }
@@ -290,12 +268,12 @@ final class MinecraftRestockWork implements RestockWork {
     }
 
     public TaskModuleExecutor deposit(List<ContainerTarget> targets, String key, int n, IntConsumer done) {
-        var transfer = transfers.deposit(targets, Map.of(key,n), (req,r) -> visited.add(req.target().physicalPosition()));
+        var transfer = transfers.deposit(targets, Map.of(key,n), (req,r) -> {});
         return settled(transfer, r -> { done.accept(transfer.confirmed().getOrDefault(key,0)); return r; });
     }
 
     public TaskModuleExecutor depositBoxes(ContainerTarget target, Map<String,Integer> counts, Consumer<Map<String,Integer>> done) {
-        var transfer = transfers.deposit(List.of(target), counts, (req,r) -> visited.add(req.target().physicalPosition()));
+        var transfer = transfers.deposit(List.of(target), counts, (req,r) -> {});
         return settled(transfer, r -> { done.accept(transfer.confirmed()); return r; });
     }
 

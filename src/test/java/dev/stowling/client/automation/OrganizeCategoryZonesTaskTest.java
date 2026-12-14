@@ -59,7 +59,9 @@ class OrganizeCategoryZonesTaskTest {
                     ContainerContentsCategoryRule.ID, List.of(), List.of(), feet, policy, false, "石材")));
     private final RegionDefinition overflow = new RegionDefinition(UUID.randomUUID(), "溢出", 9, 64, 0, 9, 64, 0);
     private final RegionDefinition empty = new RegionDefinition(UUID.randomUUID(), "空盒", 10, 64, 0, 10, 64, 0);
-    private final WarehouseStock stock = new WarehouseStock();
+    private final Map<BlockPosition, CacheSnapshot> history = new LinkedHashMap<>();
+    private final WarehouseStock stock = new WarehouseStock(ContainerTarget::physicalPosition,
+            target -> java.util.Optional.ofNullable(history.get(target.physicalPosition())));
     private Boolean cachedOnly;
     private boolean extraChests;
     private int calls;
@@ -177,6 +179,40 @@ class OrganizeCategoryZonesTaskTest {
         assertEquals(TaskRunState.SUCCEEDED, result.state(), result.message());
         assertTrue(result.message().contains("无可用缓存 493 箱"));
         assertEquals(8, scans);
+        assertEquals(0, calls);
+    }
+
+    @Test void historicalDetailsFindOnlyTheAbnormalChestAfterRejoining() {
+        cachedOnly = true;
+        var sections = new java.util.ArrayList<CategoryBindingDefinition>();
+        sections.add(section(2));
+        history.put(chest(2).position(), CacheSnapshot.from(54, List.of(
+                new ItemStack(Items.STONE, 3), new ItemStack(Items.STONE, 5))));
+        for (int x = 20; x < 512; x++) {
+            sections.add(section(x));
+            history.put(chest(x).position(), CacheSnapshot.from(27, List.of()));
+        }
+        var result = run(false, new CategoryZoneDefinition(UUID.randomUUID(), "分类区B", sections), region ->
+                new WorldScanResult("", IntStream.rangeClosed(region.firstX(), region.secondX())
+                        .filter(x -> x == 2 || x >= 20).mapToObj(x -> x == 2 ? hit(2, 3) : single(x))
+                        .toList(), List.of()));
+        assertEquals(TaskRunState.SUCCEEDED, result.state(), result.message());
+        assertTrue(result.message().contains("发现 493 箱，异常 1 箱，正常 492 箱，无可用缓存 0 箱"));
+        assertEquals(1, calls);
+        assertTrue(stock.lastSlotRead(chest(2)).isEmpty());
+    }
+
+    @Test void unknownChestsAreNotReportedAsAllClear() {
+        cachedOnly = true;
+        stock.observe(chest(2), CacheSnapshot.from(27, List.of()));
+        var large = new CategoryZoneDefinition(UUID.randomUUID(), "分类区B",
+                IntStream.rangeClosed(1, 493).mapToObj(this::section).toList());
+        var result = run(false, large, region -> new WorldScanResult("",
+                IntStream.rangeClosed(region.firstX(), region.secondX())
+                        .mapToObj(OrganizeCategoryZonesTaskTest::single).toList(), List.of()));
+        assertTrue(result.message().contains("正常 1 箱，无可用缓存 492 箱"));
+        assertTrue(result.message().contains("可先刷新缓存"));
+        assertFalse(result.message().contains("无需开箱"));
         assertEquals(0, calls);
     }
 

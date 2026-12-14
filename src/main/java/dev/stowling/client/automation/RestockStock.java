@@ -36,12 +36,7 @@ public record RestockStock(int slots, List<Stack> stacks) implements ContainerSt
     }
 
     public static Optional<RestockStock> recorded(WarehouseStock warehouse, ContainerTarget target) {
-        // A transfer can update surface totals while retaining an older detailed read.
-        return warehouse.lastSlotRead(target)
-                .filter(read -> warehouse.capacity(target).filter(c -> c.slots() == read.slots()
-                        && c.occupied() == read.occupiedSlots()).isPresent())
-                .filter(read -> warehouse.contents(target).filter(read.counts()::equals).isPresent())
-                .flatMap(RestockStock::from);
+        return warehouse.recorded(target).flatMap(RestockStock::from);
     }
 }
 

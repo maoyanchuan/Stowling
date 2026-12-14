@@ -12,14 +12,10 @@ public enum CategoryOrganizationCheck {
     UNKNOWN, NORMAL, NEEDS_WORK;
 
     public static CategoryOrganizationCheck inspect(WarehouseStock stock, ContainerTarget target) {
-        if (!(stock.lastSlotRead(target).orElse(null) instanceof CacheSnapshot snapshot)) return UNKNOWN;
-        // A quantity-only transfer can retain the previous slot read while invalidating capacity.
-        var capacity = stock.capacity(target).orElse(null);
+        if (!(stock.recorded(target).orElse(null) instanceof CacheSnapshot snapshot)) return UNKNOWN;
         int slots = snapshot.slots();
         int expected = target.partner() == null ? 27 : 54;
-        if (capacity == null || slots != expected || capacity.slots() != slots
-                || capacity.occupied() != snapshot.occupiedSlots() || snapshot.occupiedSlots() > slots
-                || !snapshot.counts().equals(stock.contents(target).orElse(null))) return UNKNOWN;
+        if (slots != expected || snapshot.occupiedSlots() > slots) return UNKNOWN;
         if (snapshot.stacks().isEmpty()) return NORMAL;
         if (OrganizationLayout.merge(snapshot.stacks()).isPresent()) return NEEDS_WORK;
 

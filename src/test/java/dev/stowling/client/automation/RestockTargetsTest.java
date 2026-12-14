@@ -26,6 +26,18 @@ class RestockTargetsTest {
         return new RestockStock.Stack(BOX, 1, 1, Map.of(ITEM, n));
     }
 
+    @Test void restockUsesSharedHistoryUntilAnActualVisitOrInvalidation() {
+        var target = target(1, StoragePolicy.DEFAULT);
+        var old = read(27, loose(32, 64));
+        var stock = new WarehouseStock(ContainerTarget::physicalPosition, t -> Optional.of(old));
+        assertEquals(old, RestockStock.recorded(stock, target).orElseThrow());
+        var current = read(27, loose(45, 64));
+        stock.observe(target, current);
+        assertEquals(current, RestockStock.recorded(stock, target).orElseThrow());
+        stock.forget(target);
+        assertTrue(RestockStock.recorded(stock, target).isEmpty());
+    }
+
     @Test void shortlistKeepsCachedFullChestsAndPreservesZoneOrder() {
         var full = target(1, StoragePolicy.DEFAULT);
         var partial = target(2, StoragePolicy.DEFAULT);

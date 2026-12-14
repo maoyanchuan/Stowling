@@ -186,7 +186,7 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
             summary = "发现 " + targets.size() + " 箱，异常 " + selected.size() + " 箱，正常 " + normal
                     + " 箱，无可用缓存 " + unknown + " 箱，";
             if (selected.isEmpty()) {
-                String reason = unknown == targets.size() ? "本轮未开箱，可先刷新缓存" : "本轮无需开箱";
+                String reason = unknown > 0 ? "缺少明细的箱子已跳过，本轮未开箱，可先刷新缓存" : "本轮无需开箱";
                 return terminal = issues.isEmpty() ? TaskModuleResult.succeeded(summary + reason)
                         : TaskModuleResult.failed(summary + reason + details());
             }

@@ -13,6 +13,7 @@
     const next = document.querySelector("#inventory-next");
     const pageLabel = document.querySelector("#inventory-page");
     let snapshot = {containers: [], areas: []};
+    let partitions = new WeakMap();
     let page = 0;
     let busy = false;
     const expandedKeys = new Set();
@@ -94,17 +95,22 @@
                 S.element("small", "muted", item.itemId));
             heading.append(itemIcon(item), title);
             summary.append(heading, numberCell("总数量", item.total), numberCell("散装", item.loose),
-                numberCell("盒内", item.boxed), numberCell("容器", item.locations.length));
+                numberCell("盒子数量", item.boxCount), numberCell("存放容器", item.locations.length));
             const locations = S.element("div", "warehouse-locations");
             for (const location of item.locations) {
                 const container = location.container;
                 const position = container.positions[0];
                 const row = S.element("div", "warehouse-location");
-                row.append(S.element("strong", "", container.name),
+                if (!partitions.has(container)) {
+                    partitions.set(container, Model.partition(container, snapshot.areas, area.value));
+                }
+                const partition = S.element("strong", "", partitions.get(container));
+                partition.title = container.name;
+                row.append(partition,
                     S.element("span", "", `${position.x}, ${position.y}, ${position.z}`),
-                    S.element("span", "", `散装 ${format(location.loose)} · `
-                        + `盒内 ${format(location.boxed)}`),
-                    S.element("span", "muted compact-help", "记录时间："
+                    S.element("span", "", `散装 ${format(location.loose)}`),
+                    S.element("span", "", `盒子数量 ${format(location.boxCount)}`),
+                    S.element("span", "muted compact-help", "记录时间 "
                         + (container.recordedAt ? S.formatDate(container.recordedAt) : "未知")));
                 locations.append(row);
             }
@@ -145,7 +151,7 @@
         return Number(value).toLocaleString("zh-CN");
     }
 
-    area.addEventListener("change", () => {page = 0; render();});
+    area.addEventListener("change", () => {page = 0; partitions = new WeakMap(); render();});
     query.addEventListener("input", () => {page = 0; render();});
     previous.addEventListener("click", () => {page--; render();});
     next.addEventListener("click", () => {page++; render();});

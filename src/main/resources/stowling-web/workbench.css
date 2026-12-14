@@ -2079,6 +2079,8 @@ body[data-page="coordinates"] .coordinate-bookmark-folder > .ghost {
 }
 
 .warehouse-item {
+    --warehouse-columns: minmax(150px, 2fr) minmax(126px, 1fr) 1fr 1fr minmax(144px, 1fr);
+    container-type: inline-size;
     margin-bottom: 8px;
     border: 1px solid var(--line);
     border-radius: 10px;
@@ -2087,7 +2089,7 @@ body[data-page="coordinates"] .coordinate-bookmark-folder > .ghost {
 
 .warehouse-item > summary {
     display: grid;
-    grid-template-columns: minmax(180px, 2fr) repeat(4, minmax(70px, 1fr));
+    grid-template-columns: var(--warehouse-columns);
     align-items: center;
     gap: 16px;
     padding: 16px;
@@ -2145,8 +2147,10 @@ body[data-page="coordinates"] .coordinate-bookmark-folder > .ghost {
 
 .warehouse-location {
     display: grid;
-    grid-template-columns: minmax(100px, 1fr) minmax(180px, 1.5fr) 1fr 1fr;
-    gap: 12px;
+    grid-template-columns: var(--warehouse-columns);
+    align-items: center;
+    gap: 16px;
+    font-variant-numeric: tabular-nums;
     padding: 14px 0;
     border-top: 1px solid var(--line);
     font-size: 12px;
@@ -2161,16 +2165,7 @@ body[data-page="coordinates"] .coordinate-bookmark-folder > .ghost {
     margin-top: 18px;
 }
 
-@media (max-width: 780px) {
-    .warehouse-filters,
-    .warehouse-location {
-        grid-template-columns: 1fr;
-    }
-
-    .warehouse-metrics {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
+@container (max-width: 730px) {
     .warehouse-item > summary {
         grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 10px;
@@ -2178,6 +2173,29 @@ body[data-page="coordinates"] .coordinate-bookmark-folder > .ghost {
 
     .warehouse-item-heading {
         grid-column: 1 / -1;
+    }
+
+    .warehouse-location {
+        grid-template-columns: minmax(0, 1.3fr) minmax(110px, 1fr);
+        gap: 6px 12px;
+    }
+
+    .warehouse-location > strong {
+        text-wrap: balance;
+    }
+
+    .warehouse-location > :last-child {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 780px) {
+    .warehouse-filters {
+        grid-template-columns: 1fr;
+    }
+
+    .warehouse-metrics {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 }
 

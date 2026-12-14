@@ -16,15 +16,18 @@ const model = globalThis.StowlingWarehouseModel;
 const first = {id: 'chest', name: '箱子', dimension: 'minecraft:overworld',
     positions: [{x: 10,y: 64,z: 10}, {x: 11,y: 64,z: 10}],
     items: [{key: 'stone', itemId: 'minecraft:stone', name: '石头', loose: 64, boxed: 1728,
-        icon: 'stowling:custom_stone'},
+        boxCount: 1, icon: 'stowling:custom_stone'},
         {key: 'stone#named', itemId: 'minecraft:stone', name: '自定义石头', loose: 1, boxed: 0}]};
 const second = {id: 'barrel', name: '木桶', dimension: 'minecraft:overworld',
     positions: [{x: 30,y: 64,z: 10}],
     items: [{key: 'stone', itemId: 'minecraft:stone', name: '石头', loose: 32, boxed: 0}]};
 const nether = {...first, id: 'nether', dimension: 'minecraft:the_nether'};
-const snapshot = {state: 'READY', containers: [first, first, second, nether], areas: [{id: 'region',
+const snapshot = {state: 'READY', containers: [first, first, second, nether], areas: [{id: 'region', name: '普通区域',
     dimension: 'minecraft:overworld', bounds: [{firstX: 12, firstY: 65, firstZ: 11,
         secondX: 11, secondY: 63, secondZ: 9}]}]};
+snapshot.areas.push({...snapshot.areas[0], id: 'category-zone:1', name: '仓储布局 · 分类区B',
+    label: '分类区B', bindingNames: ['石材区']});
+snapshot.areas.push({...snapshot.areas[1], id: 'category-zone:2', label: '备用区', bindingNames: ['']});
 """
 MODEL_RUNNER = FIXTURES + r"""
 process.stdout.write(JSON.stringify(eval(process.argv[2])));
@@ -94,15 +97,22 @@ setImmediate(() => {
     const [image, hiddenFallback] = stone.children[0].children[0].children[0].children;
     const [missingImage, fallback] = named.children[0].children[0].children[0].children;
     const locations = stone.children[1].children.map(row => row.children[1].textContent);
+    const partitions = stone.children[1].children.map(row => row.children[0].textContent);
+    const counts = stone.children[1].children.map(row => row.children[3].textContent);
+    const summary = stone.children[0].children.slice(1).map(cell => cell.children.map(el => el.textContent));
     const requests = models.slice();
     const area = controls.get("#inventory-area");
     area.value = "region";
     area.listeners.change();
     const scopedLocations = list.children[0].children[1].children;
+    area.value = "category-zone:2";
+    area.listeners.change();
+    const other = list.children[0].children[1].children[0].children[0].textContent;
     process.stdout.write(JSON.stringify({
         requests, image: image.src, imageHidden: image.hidden, hiddenFallback: hiddenFallback.hidden,
         missingImageHidden: missingImage.hidden, fallback: fallback.textContent,
-        locations, scopedLocations: scopedLocations.map(row => row.children[1].textContent)
+        locations, partitions, counts, summary, other,
+        scopedLocations: scopedLocations.map(row => row.children[1].textContent)
     }));
 });
 """
@@ -133,6 +143,8 @@ def test_counts_combine_loose_and_box_contents_without_merging_different_compone
     assert len(rows) == 2
     assert rows[0]["loose"] == 160
     assert rows[0]["boxed"] == 3456
+    assert rows[0]["boxCount"] == 2
+    assert rows[1]["boxCount"] == 0
     assert rows[0]["total"] == 3616
     assert len(rows[0]["locations"]) == 3
     assert rows[1]["total"] == 2
@@ -143,7 +155,13 @@ def test_item_search_supports_localized_name_and_registry_identifier() -> None:
     assert len(evaluate("model.aggregate([first], 'minecraft:stone')")) == 2
 
 
-def test_storage_shows_item_icons_and_coordinates_only() -> None:
+def test_zone_name_takes_priority_and_region_is_a_fallback() -> None:
+    assert evaluate("model.partition(first, snapshot.areas.slice(0, 1))") == "普通区域"
+    assert evaluate("model.partition(first, snapshot.areas)") == "分类区B · 石材区"
+    assert evaluate("model.partition(nether, snapshot.areas)") == "未分区"
+
+
+def test_storage_shows_item_icons_box_counts_and_partitions() -> None:
     assert "inventory-dimension" not in (WEB / "storage.html").read_text(encoding="utf-8")
     result = subprocess.run(
         [str(NODE), "-e", UI_RUNNER, str(WEB / "warehouse-model.js"), str(WEB / "storage.js")],
@@ -156,6 +174,10 @@ def test_storage_shows_item_icons_and_coordinates_only() -> None:
         "hiddenFallback": True,
         "missingImageHidden": True,
         "fallback": "自定",
+        "summary": [["总数量", "3,616"], ["散装", "160"], ["盒子数量", "2"], ["存放容器", "3"]],
+        "partitions": ["分类区B · 石材区", "未分区", "未分区"],
+        "counts": ["盒子数量 1", "盒子数量 0", "盒子数量 1"],
+        "other": "备用区",
         "locations": ["10, 64, 10", "30, 64, 10", "10, 64, 10"],
         "scopedLocations": ["10, 64, 10"],
     }

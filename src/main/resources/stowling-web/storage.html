@@ -78,10 +78,8 @@
                 <div id="inventory-metrics" class="warehouse-metrics"></div>
                 <p id="storage-message" class="field-message" role="status" aria-live="polite"></p>
                 <p class="muted compact-help warehouse-help">
-                    物品数量＝散装＋潜影盒内物品，按属性分别统计。
-                    选择区域时，按角色当前所在世界的坐标范围筛选。
-                    未满盒与满盒的外壳计入盒子统计，空盒作为物品列出。
-                    刷新记录不会驱动机器人盘点；箱子被其他人改动后，请重新打开以更新记录。
+                    总数量包含散装和盒内的物品。盒子数量按装有该物品的潜影盒计，同一盒内多组只算一盒。
+                    展开物品可查看所属分区和坐标。刷新记录只重读已有库存，其他人改动过的箱子需要重新开箱核对。
                 </p>
                 <div id="inventory-list" aria-live="polite"></div>
                 <div class="warehouse-pagination">

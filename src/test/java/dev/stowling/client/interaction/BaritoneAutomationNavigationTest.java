@@ -17,6 +17,30 @@ import org.junit.jupiter.api.Test;
 
 class BaritoneAutomationNavigationTest {
     @Test
+    void recoveryRestartsGetStartupGraceAndExhaustionStopsWithoutAnotherNearRetry() {
+        var service = new RecordingNavigationService();
+        var player = new AtomicReference<>(new BlockPosition(0, 64, 0));
+        var navigation = navigationAt(service, player);
+        var target = new BlockPosition(10, 64, 0);
+        navigation.startNear(target, 2);
+        service.navigating = true;
+        assertEquals(NavigationStatus.NAVIGATING, navigation.status(target));
+        service.navigating = false;
+        service.update = NavigationService.RouteUpdate.RESTARTED;
+        assertEquals(NavigationStatus.NAVIGATING, navigation.status(target));
+        service.update = NavigationService.RouteUpdate.UNCHANGED;
+        assertEquals(NavigationStatus.NAVIGATING, navigation.status(target));
+        service.update = NavigationService.RouteUpdate.FAILED;
+        assertEquals(NavigationStatus.FAILED, navigation.status(target));
+        assertEquals(1, service.nearCalls);
+        assertEquals(1, service.cancellations);
+
+        navigation.start(target);
+        player.set(target);
+        assertEquals(NavigationStatus.ARRIVED, navigation.status(target));
+    }
+
+    @Test
     void arrivalDiagnosticsExplainWhetherTheExistingPathWasCancelledWithoutChangingBehavior() {
         RecordingNavigationService service = new RecordingNavigationService();
         service.withinInteractionRange = true;
@@ -466,6 +490,13 @@ class BaritoneAutomationNavigationTest {
 
     private static final class RecordingNavigationService
             implements NavigationService {
+        private RouteUpdate update = RouteUpdate.UNCHANGED;
+
+        @Override
+        public RouteUpdate refreshRoute() {
+            return update;
+        }
+
         private BlockPosition exactTarget;
         private BlockPosition nearTarget;
         private BlockPosition coordinateTarget;

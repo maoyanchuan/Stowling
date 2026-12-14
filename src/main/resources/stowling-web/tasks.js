@@ -27,6 +27,8 @@
         autoTaskCount: 0,
         autoEatTaskCount: 0,
         materialTaskCount: 0,
+        organizeCount: 0,
+        organizeDraft: false,
         refreshTaskCount: 0,
         craftRestockTaskCount: 0,
         refreshDraftActive: false,
@@ -58,7 +60,6 @@
         movePlaceholder: document.querySelector("#move-task-placeholder"),
         moveCoordinate: document.querySelector("#move-saved-coordinate"),
         moveNote: document.querySelector("#move-target-note"),
-        movePriority: document.querySelector("#move-priority"),
         moveMessage: document.querySelector("#move-task-message"),
         moveResourcesMessage: document.querySelector("#move-resources-message"),
         newMove: document.querySelector("#new-move-task"),
@@ -87,6 +88,20 @@
     const moveSelect = window.StowlingTaskSelect?.create(elements.moveForm);
     const moveSave = Autosave.create(elements.moveForm, saveMoveTask,
         () => state.moveBusy || state.moveLoading || state.moveSaving);
+    const page = window.StowlingTaskEditor.create({
+        source: "move", form: elements.moveForm, message: elements.moveMessage,
+        draftToggle: elements.moveDraftToggle, autosave: moveSave, problem,
+        expanded: () => state.moveFormOpen,
+        collapse() {
+            state.moveFormOpen = false;
+            syncMoveDisclosure();
+        }
+    });
+
+    function problem(reason) {
+        const text = reason || Move.validateDraft(state.moveDraft, state.coordinates)[0];
+        return text && /坐标|移动目标/.test(text) ? [elements.moveCoordinate, text] : null;
+    }
 
     const canManageRuntime = () => (typeof Stowling.canManageRuntime === "function"
         ? Stowling.canManageRuntime() : true);
@@ -319,35 +334,19 @@
         elements.moveForm.hidden = false;
         moveSelect?.refresh(true);
         elements.moveDraftCard.hidden = !newDraft;
-        void window.StowlingSettings.reveal(elements.moveDraftBody,
-            newDraft && state.moveFormOpen);
-        elements.moveDraftToggle.setAttribute("aria-expanded", String(
-            newDraft && state.moveFormOpen
-        ));
-        elements.moveDraftToggle.setAttribute("aria-label", state.moveFormOpen
-            ? "收起移动到坐标设置" : "展开移动到坐标设置");
+        page.disclose(elements.moveDraftToggle, elements.moveDraftBody,
+            newDraft && state.moveFormOpen, "移动到坐标");
         const savedCount = state.moveTasks.length + state.autoTaskCount + state.autoEatTaskCount
-            + state.materialTaskCount + state.refreshTaskCount + state.craftRestockTaskCount;
+            + state.materialTaskCount + state.organizeCount + state.refreshTaskCount + state.craftRestockTaskCount;
         elements.movePlaceholder.hidden = !state.moveResourcesReady || savedCount > 0 || newDraft
             || state.autoDraftActive || state.autoEatDraftActive || state.materialDraftActive
-            || state.refreshDraftActive || state.craftRestockDraftActive;
+            || state.organizeDraft || state.refreshDraftActive || state.craftRestockDraftActive;
         elements.moveCount.textContent = String(savedCount);
         for (const [id, row] of moveRows) {
             const selected = state.moveDraft.id === id;
             const expanded = selected && state.moveFormOpen;
-            row.button.setAttribute("aria-expanded", String(expanded));
-            row.button.setAttribute("aria-label", `${expanded ? "收起" : "展开"}任务设置`);
-            void window.StowlingSettings.reveal(row.body, expanded);
+            page.disclose(row.button, row.body, expanded, "任务");
         }
-    }
-
-    /**
-     * @returns {void}
-     */
-    function notifyMoveCardOpen() {
-        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
-            detail: {source: "move"}
-        }));
     }
 
     /**
@@ -361,14 +360,11 @@
         }
         if (task && state.moveDraft.id === task.id) {
             state.moveFormOpen = !state.moveFormOpen;
-            if (state.moveFormOpen) notifyMoveCardOpen();
+            if (state.moveFormOpen) page.claim();
             syncMoveDisclosure();
             return;
         }
-        if (state.moveDirty && !window.confirm("当前修改尚未保存，切换任务会丢弃修改。继续？")) {
-            return;
-        }
-        moveSave.cancel();
+        if (!page.switchDraft(state.moveDirty)) return;
         state.moveOriginal = task;
         state.moveDraftRevision = state.moveRevision;
         state.moveDraft = task
@@ -376,8 +372,8 @@
         state.moveDirty = false;
         state.moveDraftActive = !task;
         state.moveFormOpen = true;
-        notifyMoveCardOpen();
-        showMoveMessage(task ? "" : "选择目标后自动保存");
+        page.claim();
+        page.showMessage(task ? "" : "选择目标后自动保存");
         syncMoveForm();
         renderMoveTaskList();
         if (task) {
@@ -396,7 +392,7 @@
             return;
         }
         state.moveFormOpen = !state.moveFormOpen;
-        if (state.moveFormOpen) notifyMoveCardOpen();
+        if (state.moveFormOpen) page.claim();
         syncMoveDisclosure();
     }
 
@@ -405,7 +401,6 @@
      */
     function syncMoveForm() {
         const draft = state.moveDraft;
-        elements.movePriority.value = draft.priority;
         renderMoveCoordinates();
         updateMoveTarget();
         updateMoveControls();
@@ -417,7 +412,7 @@
     function readMoveForm() {
         state.moveDraft = {
             ...state.moveDraft,
-            priority: elements.movePriority.value,
+            priority: "NORMAL",
             coordinateId: elements.moveCoordinate.value
         };
     }
@@ -496,16 +491,6 @@
     }
 
     /**
-     * @param {string} text
-     * @param {boolean} [error]
-     * @returns {void}
-     */
-    function showMoveMessage(text, error = false) {
-        elements.moveMessage.textContent = text;
-        elements.moveMessage.classList.toggle("error", error);
-    }
-
-    /**
      * @param {object} response
      * @param {string} existingId
      * @returns {void}
@@ -546,19 +531,19 @@
         const original = state.moveDraft.id
             ? state.moveTasks.find((task) => task.id === state.moveDraft.id) : null;
         if (state.moveDraft.id && !original) {
-            showMoveMessage("任务已不存在或流程已更改，请重新选择任务。", true);
+            page.showMessage("任务已不存在或流程已更改，请重新选择任务。", true);
             return;
         }
         let task;
         try {
             task = Move.createTask(state.moveDraft, state.coordinates, original);
         } catch (error) {
-            showMoveMessage(String(error.message || error), true);
+            page.showMessage(String(error.message || error), true);
             return;
         }
         state.moveSaving = true;
         try {
-            showMoveMessage("正在自动保存…");
+            page.showMessage("正在自动保存…");
             const payload = Model.payloadTask(task);
             const endpoint = "/v1/tasks";
             const response = task.id
@@ -580,14 +565,13 @@
                     }
                 })
                 : new Event("stowling:tasks-changed"));
-            showMoveMessage(preserveDirty ? "未保存修改" : "已自动保存");
+            page.showMessage(preserveDirty ? "未保存修改" : "已自动保存");
         } catch (error) {
-            showMoveMessage(String(error.message || "自动保存失败，请刷新重试"), true);
+            page.showMessage(String(error.message || "自动保存失败，请刷新重试"), true);
             Stowling.handleError(error, "保存移动任务失败");
         } finally {
             state.moveSaving = false;
             updateMoveControls();
-            if (state.moveDirty) moveSave.schedule();
         }
     }
 
@@ -632,6 +616,7 @@
         } catch (error) {
             Stowling.handleError(error, enabled ? "开始移动任务失败" : "关闭移动任务失败");
             await loadRuns();
+            if (enabled) page.startFailed(row.run, error);
         } finally {
             state.movePendingRuns.delete(id);
             updateMoveControls();
@@ -648,7 +633,7 @@
         }
         const original = state.moveTasks.find((task) => task.id === state.moveDraft.id);
         if (!original || !Move.isMoveTask(original)) {
-            showMoveMessage("任务已不存在或流程已更改，请刷新任务列表。", true);
+            page.showMessage("任务已不存在或流程已更改，请刷新任务列表。", true);
             return;
         }
         const warning = state.moveDirty ? "未保存的修改也会丢弃。" : "";
@@ -682,7 +667,7 @@
             deleted = true;
             Stowling.showToast("移动任务已删除");
         } catch (error) {
-            showMoveMessage(String(error.message || "删除失败，请刷新重试"), true);
+            page.showMessage(String(error.message || "删除失败，请刷新重试"), true);
             Stowling.handleError(error, "删除移动任务失败");
         } finally {
             state.moveBusy = false;
@@ -947,9 +932,6 @@
             Stowling.element("span", "task-state-tag", runStateLabel(run.state))
         );
         const meta = Stowling.element("p", "task-run-meta");
-        meta.append(Stowling.element(
-            "span", "", `本次优先级：${Model.priorityLabel(run.priority)}`
-        ));
         if (Number(run.totalSteps) > 1) {
             meta.append(Stowling.element(
                 "span", "", `已完成 ${run.completedSteps} / ${run.totalSteps} 步`
@@ -1257,61 +1239,33 @@
      * @returns {string}
      */
     function progressStatusText(run) {
-        const label = runStateLabel(run.state);
-        const completed = Number.isFinite(Number(run.completedSteps))
-            ? Math.max(0, Number(run.completedSteps)) : 0;
-        const total = Number.isFinite(Number(run.totalSteps))
-            ? Math.max(0, Number(run.totalSteps)) : 0;
-        if (total > 1 && ["RUNNING", "WAITING", "INTERRUPTING"].includes(run.state)) {
-            return `${label} · ${completed} / ${total}`;
-        }
-        return label || "运行中";
+        if (run.state === "INTERRUPTION_FAILED") return "收尾失败";
+        if (run.state === "WAITING" && /已暂停|进食安全节点/.test(run.message)) return "已暂停";
+        return runStateLabel(run.state);
     }
 
     /**
      * @param {object} run
      * @param {number} segmentCount
-     * @returns {{tone: string, filled: number}}
+     * @returns {{tone: string, filled: number, label: string}}
      */
     function progressMeterState(run, segmentCount) {
-        const completed = Number.isFinite(Number(run.completedSteps))
-            ? Math.max(0, Number(run.completedSteps)) : 0;
-        const total = Number.isFinite(Number(run.totalSteps))
-            ? Math.max(0, Number(run.totalSteps)) : 0;
-        switch (run.state) {
-            case "SUCCEEDED":
-                return { tone: "succeeded", filled: segmentCount };
-            case "FAILED":
-            case "INTERRUPTION_FAILED":
-                return { tone: "failed", filled: segmentCount };
-            case "CANCELLED":
-            case "PREEMPTED":
-            case "SKIPPED":
-                return {
-                    tone: "cancelled",
-                    filled: total > 1 && completed > 0
-                        ? Math.min(segmentCount, Math.max(1, Math.round((completed / total) * segmentCount)))
-                        : Math.max(1, Math.floor(segmentCount / 2))
-                };
-            case "QUEUED":
-                return { tone: "queued", filled: 1 };
-            case "WAITING":
-            case "INTERRUPTING":
-                return {
-                    tone: "warning",
-                    filled: total > 1 && completed > 0
-                        ? Math.min(segmentCount - 1, Math.max(1, Math.round((completed / total) * segmentCount)))
-                        : Math.max(1, Math.floor(segmentCount / 2))
-                };
-            case "RUNNING":
-            default:
-                return {
-                    tone: "running",
-                    filled: total > 1 && completed > 0
-                        ? Math.min(segmentCount - 1, Math.max(1, Math.round((completed / total) * segmentCount)))
-                        : Math.max(1, Math.floor(segmentCount / 2))
-                };
-        }
+        const label = progressStatusText(run);
+        if (run.state === "QUEUED") return { tone: "queued", filled: 0, label };
+        if (run.state === "SUCCEEDED") return { tone: "succeeded", filled: segmentCount, label };
+        // A single step can contain an entire round, with no measurable fraction.
+        const total = run.totalSteps;
+        const done = run.completedSteps;
+        const known = Number.isInteger(total) && total > 1 && Number.isInteger(done) && done >= 0;
+        const completed = known ? Math.min(done, total) : 0;
+        const filled = known ? Math.floor(segmentCount * completed / total) : 0;
+        const tone = {
+            FAILED: "failed", INTERRUPTION_FAILED: "failed",
+            CANCELLED: "cancelled", PREEMPTED: "cancelled", SKIPPED: "cancelled",
+            WAITING: !known && /^正在/.test(run.message) ? "flowing" : "warning",
+            INTERRUPTING: "warning"
+        }[run.state] || (known ? "running" : "flowing");
+        return { tone, filled, label: known ? `${label} · ${completed} / ${total}` : label };
     }
 
     /**
@@ -1338,14 +1292,14 @@
             return;
         }
         elements.progressLabel.textContent = String(run.taskName || "当前任务");
-        elements.progressValue.textContent = progressStatusText(run);
-        const { tone, filled } = progressMeterState(run, segmentCount);
+        const { tone, filled, label } = progressMeterState(run, segmentCount);
+        elements.progressValue.textContent = label;
         elements.progressSegments.dataset.state = tone;
         segments.forEach((segment, index) => {
             segment.classList.toggle("is-filled", index < filled);
         });
         if (elements.progressDetail) {
-            const detail = String(runStateMessage(run) || "").trim();
+            const detail = Monitor.progressMessage(run);
             elements.progressDetail.textContent = detail;
             elements.progressDetail.hidden = !detail;
         }
@@ -1362,7 +1316,7 @@
         elements.exportLogs.disabled = !admin || (Monitor.exportRuns(state.runs).length === 0
             && state.scans.length === 0);
         elements.fullExportLogs.hidden = !admin;
-        elements.fullExportLogs.disabled = !admin || Monitor.exportRuns(state.runs).length === 0;
+        elements.fullExportLogs.disabled = !admin || Boolean(state.exportingArchive);
         const added = taskLogs.ingest(state.runs, state.queue);
         const scansAdded = taskLogs.ingestScans({session: state.scanSession, scans: state.scans});
         const revision = `${state.scanSession}:${state.scans.map(scan => scan.id).join(",")}`;
@@ -1393,7 +1347,16 @@
             elements.logList.scrollTop = 0;
             return;
         }
+        let previous;
         for (const entry of entries) {
+            const status = entry.kind === "scan" ? window.StowlingScanDiagnostics.label(entry)
+                : progressStatusText(entry);
+            const message = entry.kind === "scan" ? "" : Monitor.progressMessage(entry);
+            const showStatus = ["FAILED", "INTERRUPTION_FAILED", "CANCELLED", "PREEMPTED", "SKIPPED"]
+                .includes(entry.state) && message && !message.includes(status);
+            const detail = showStatus ? `${status} · ${message}` : message || status;
+            if (entry.runId && previous?.runId === entry.runId && previous.detail === detail) continue;
+            previous = { runId: entry.runId, detail };
             const row = Stowling.element("article", "rail-log-entry");
             row.classList.toggle("is-error", [
                 "FAILED", "INTERRUPTION_FAILED"
@@ -1403,24 +1366,12 @@
             time.textContent = new Date(entry.time).toLocaleTimeString(
                 "zh-CN", { hour12: false }
             );
-            const status = entry.kind === "scan" ? window.StowlingScanDiagnostics.label(entry)
-                : runStateLabel(entry.state);
-            const message = entry.kind === "scan" ? String(entry.message || "").trim()
-                : String(runStateMessage(entry) || "").trim();
             const taskName = String(entry.taskName || "").trim();
-            const detail = message || status;
             const summaryText = !taskName ? detail
                 : (!detail || detail === taskName) ? taskName
                 : detail.startsWith(taskName) ? detail
                 : `${taskName} · ${detail}`;
-            const titleParts = [];
-            if (status) titleParts.push(status);
-            if (entry.completedSteps !== undefined) {
-                titleParts.push(`${entry.completedSteps} / ${entry.totalSteps ?? "—"} 步`);
-            }
-            if (titleParts.length > 0) {
-                row.title = titleParts.join(" · ");
-            }
+            row.title = status;
             row.append(time, Stowling.element("strong", "", summaryText));
             if (entry.kind === "scan" && admin) {
                 const button = Stowling.element("button", "ghost rail-scan-export", "导出扫描日志");
@@ -1482,7 +1433,6 @@
             notifyTaskRuns();
             elements.exportLogs.disabled = Monitor.exportRuns(state.runs).length === 0
                 && state.scans.length === 0;
-            elements.fullExportLogs.disabled = Monitor.exportRuns(state.runs).length === 0;
             renderMonitorLogs();
             updateMoveControls();
         } catch (error) {
@@ -1509,21 +1459,37 @@
             catch (error) { Stowling.handleError(error, "导出扫描日志失败"); }
             return;
         }
-        if (!run) {
-            return;
-        }
-        const { runId } = run;
+        if (full ? state.exportingArchive : !run) return;
         try {
-            const batch = await Stowling.request(
-                `/v1/task-diagnostics/run/${encodeURIComponent(runId)}`);
-            const blob = full ? await Monitor.compressRunDiagnostics(batch, runId, run)
-                : new Blob([Monitor.exportCurrentRun(batch, runId, run)], { type: "text/plain;charset=utf-8" });
+            let blob, modVersion, prefix;
+            if (full) {
+                state.exportingArchive = true;
+                elements.fullExportLogs.disabled = true;
+                const response = await fetch("/v1/task-diagnostics/archive", { cache: "no-store" });
+                if (!response.ok || response.headers.get("Content-Type") !== "application/zip") {
+                    throw new Error("未能下载诊断包，请确认当前仍以管理员身份登录");
+                }
+                blob = await response.blob();
+                modVersion = response.headers.get("X-Stowling-Version");
+                prefix = "stowling-diagnostics";
+            } else {
+                const { runId } = run;
+                const batch = await Stowling.request(
+                    `/v1/task-diagnostics/run/${encodeURIComponent(runId)}`);
+                blob = new Blob([Monitor.exportCurrentRun(batch, runId, run)], { type: "text/plain;charset=utf-8" });
+                modVersion = batch.context?.versions?.stowling;
+                prefix = `stowling-task-log-${runId}`;
+            }
             const date = new Date().toISOString().replace(/[:.]/g, "-");
-            const version = String(batch.context?.versions?.stowling || "unknown")
-                .replace(/[^a-zA-Z0-9._-]/g, "_");
-            downloadLog(blob, `stowling-task-log-${runId}-${version}-${date}.${full ? "zip" : "txt"}`);
+            const version = String(modVersion || "unknown").replace(/[^a-zA-Z0-9._-]/g, "_");
+            downloadLog(blob, `${prefix}-${version}-${date}.${full ? "zip" : "txt"}`);
         } catch (error) {
             Stowling.handleError(error, "导出日志失败，请重试");
+        } finally {
+            if (full) {
+                state.exportingArchive = false;
+                elements.fullExportLogs.disabled = false;
+            }
         }
     }
 
@@ -1657,6 +1623,13 @@
         syncMoveDisclosure();
         syncTaskSelectionPanelVisibility();
     });
+    document.addEventListener("stowling:organize-task-count", ({detail}) => {
+        state.organizeCount = detail.count;
+        state.organizeDraft = detail.draftActive;
+        syncMoveDisclosure();
+        syncTaskSelectionPanelVisibility();
+    });
+    document.addEventListener("stowling:organize-tasks-changed", handleRelatedTasksChanged);
     document.addEventListener("stowling:refresh-task-count", (event) => {
         state.refreshTaskCount = event.detail.count;
         state.refreshDraftActive = event.detail.draftActive;
@@ -1697,29 +1670,19 @@
         }
         void loadRuns();
     });
-    document.addEventListener("stowling:task-card-open", (event) => {
-        if (event?.detail?.source === "move" || !state.moveFormOpen) return;
-        state.moveFormOpen = false;
-        syncMoveDisclosure();
-    });
     document.addEventListener("stowling:monitor-refresh", () => void loadRuns());
-    elements.newMove.addEventListener("click", () => selectMoveTask());
+    page.bindEntry(elements.newMove, () => state.moveDraftActive, () => selectMoveTask());
     elements.moveDraftToggle.addEventListener("click", toggleMoveDraft);
     elements.refreshMove.addEventListener("click", () => void loadMoveResources());
     elements.moveForm.addEventListener("input", () => {
         state.moveEditVersion += 1;
         readMoveForm();
         state.moveDirty = true;
-        showMoveMessage("未保存修改");
+        page.changed();
         updateMoveTarget();
         updateMoveControls();
-        moveSave.schedule();
     });
     elements.removeMove.addEventListener("click", () => void deleteMoveTask());
-    elements.moveForm.addEventListener("submit", (event) => {
-        event.preventDefault();
-        void moveSave.flush();
-    });
     elements.refreshRuns.addEventListener("click", () => void loadRuns());
     elements.exportLogs.addEventListener("click", () => exportMonitorLogs());
     elements.fullExportLogs.addEventListener("click", () => exportMonitorLogs(true));
@@ -1776,5 +1739,6 @@
         await Promise.all([loadAll(), loadMoveResources()]);
     });
     scheduleMonitorPoll();
-    Stowling.mountPage("tasks");
+    // 等后续任务脚本都注册好加载回调，避免连接过快时漏掉任务入口。
+    document.addEventListener("DOMContentLoaded", () => Stowling.mountPage("tasks"), {once: true});
 })();

@@ -27,12 +27,16 @@
     /** @param {HTMLElement} root @param {Function} read @param {Function} write
      * @param {() => object[]} readUnassigned @param {Function} validStations
      * @param {(point: object) => object} worldPoint
+     * @param {Function} recommend @param {Function} applyRecommendations @param {Function} showPlane
+     * @param {Function} toRegion
      * @returns {object} */
-    function create(root, read, write, readUnassigned, validStations, worldPoint) {
+    function create(root, read, write, readUnassigned, validStations, worldPoint,
+            recommend, applyRecommendations, showPlane, toRegion) {
         const figure = root.querySelector(".classic-slice");
         const svg = figure.querySelector(".classic-board svg");
         const palette = figure.querySelector(".classic-palette");
         const side = figure.querySelector(".area-sidebar");
+        const inspector = figure.querySelector(".station-inspector");
         const toolbar = figure.querySelector(".area-toolbar");
         const footer = figure.querySelector(".classic-footer");
         const modes = figure.querySelectorAll("[data-canvas-mode]");
@@ -55,10 +59,12 @@
         let region = null;
         let groupId = "";
         let stationKey = "";
+        let focusedGroup = "";
         let stationOrder = [];
         let tool = "marker";
         let gesture = null;
         let typingName = false;
+        let edgeNotes = new Map();
 
         /** @param {object[]} groups @returns {Map<string, object>} */
         function stations(groups) {
@@ -114,8 +120,8 @@
         }
 
         /** @param {object} group @param {string} kind @param {object} area
-         * @param {boolean} highlighted @returns {void} */
-        function drawBox(group, kind, area, highlighted) {
+         * @param {boolean} highlighted @param {number} groupNumber @returns {void} */
+        function drawBox(group, kind, area, highlighted, groupNumber) {
             if (!area) return;
             const base = origin();
             if (base.x < Math.min(area.first.x, area.second.x)
@@ -129,9 +135,10 @@
                 class: highlighted ? "active" : "muted"});
             const rect = svgNode("rect", {x: x + 1, y: y + 1, width: w - 2, height: h - 2});
             g.append(rect);
-            if (highlighted && mode === "areas") {
-                const label = svgNode("text", {x: x + 4, y: y + 11, "pointer-events": "none"});
-                label.textContent = titles[kind];
+            if (highlighted) {
+                const label = svgNode("text", {x: x + 3, y: groupNumber && kind === "storage" ? y + h - 3 : y + 10,
+                    "pointer-events": "none"});
+                label.textContent = groupNumber ? groupNumber + (kind === "marker" ? "识" : "储") : titles[kind];
                 g.append(label);
             }
             if (current) {
@@ -152,14 +159,18 @@
             shapes.replaceChildren();
             const points = stations(groups);
             const selected = mode === "stations" ? points.get(stationKey) : null;
-            for (const group of groups) {
+            for (const [i, group] of groups.entries()) {
                 const highlight = mode === "stations"
-                    ? selected?.ids.has(group.id) : group.id === groupId;
+                    ? selected?.ids.has(group.id) && (!focusedGroup || focusedGroup === group.id)
+                    : group.id === groupId;
                 if (!highlight && (mode === "stations" || !showOthers)) continue;
+                const point = mode !== "stations" ? null
+                    : group.standingPlan?.points?.find(p => pointKey(p) === stationKey);
                 for (const kind of ["marker", "storage"]) {
-                    const area = gesture && group.id === groupId && kind === tool
+                    let area = gesture && group.id === groupId && kind === tool
                         ? gesture.result : group[kind + "Region"];
-                    drawBox(group, kind, area, highlight);
+                    if (point?.[kind + "Area"] && point.subregionsEnabled !== false) area = toRegion(point[kind + "Area"]);
+                    drawBox(group, kind, area, highlight, mode === "stations" ? i + 1 : 0);
                 }
             }
             if (mode !== "stations") return;
@@ -204,15 +215,20 @@
             const previousList = side.querySelector(".area-list");
             const scroll = previousList?.scrollTop || 0;
             const focusKey = document.activeElement?.dataset.focusKey;
-            const linksScroll = side.querySelector(".station-links")?.scrollTop || 0;
+            const linksScroll = (inspector || side).querySelector(".station-links")?.scrollTop || 0;
             side.replaceChildren();
+            inspector?.replaceChildren();
             toolbar.replaceChildren();
             target.setAttribute("visibility", "hidden");
+            figure.append(status);
             if (mode === "stations") {
                 renderStations(groups, points);
             } else {
+                figure.dataset.hasStation = "false";
+                if (inspector) inspector.hidden = true;
                 renderAreas(groups, group, points);
             }
+            toolbar.hidden = !toolbar.childElementCount;
             const list = side.querySelector(".area-list");
             if (list) {
                 list.scrollTop = scroll;
@@ -222,7 +238,7 @@
                     list.scrollTop = picked.offsetTop;
                 }
             }
-            const links = side.querySelector(".station-links");
+            const links = (inspector || side).querySelector(".station-links");
             if (links) links.scrollTop = linksScroll;
             if (focusKey) {
                 figure.querySelector(`[data-focus-key="${CSS.escape(focusKey)}"]`)
@@ -358,29 +374,142 @@
                 && row >= 0 && row * unit < bounds.height;
         }
 
+        /** @param {string} title @param {string} desc @param {Function} action
+         * @returns {HTMLButtonElement} */
+        function autoAction(title, desc, action) {
+            const node = button(title, action);
+            node.className = "station-auto-action";
+            node.title = desc;
+            node.setAttribute("aria-label", title);
+            node.setAttribute("aria-description", desc);
+            node.dataset.focusKey = "auto-" + title;
+            return node;
+        }
+
         /** @param {object[]} groups @param {Map} points @returns {void} */
         function renderStations(groups, points) {
-            const list = html("div");
-            list.className = "area-list";
-            side.append(html("strong", `站位（${points.size}）`), list);
-            let index = 0;
-            for (const [key] of points) {
-                const b = button("站位 " + (++index), () => {
-                    placing = false; stationKey = key; refresh();
-                }, key === stationKey);
-                b.dataset.focusKey = "station-" + key;
-                list.append(b);
-            }
             const adding = placing && !stationKey;
             const add = button(adding ? "取消添加" : "添加站位", () => {
                 stationKey = "";
+                focusedGroup = "";
                 placing = !adding;
                 refresh();
             }, adding);
+            add.className = "station-add-btn";
             add.dataset.focusKey = "add-station";
-            side.append(add);
+            const panelHead = html("div");
+            panelHead.className = "station-panel-head";
+            panelHead.append(html("strong", `站位（${points.size}）`), add);
+            function autoAssign(replace) {
+                placing = false;
+                focusedGroup = "";
+                const result = recommend(replace);
+                if (replace) {
+                    edgeNotes = new Map(result.edgeNotes || []);
+                } else if (result.edgeNotes?.size) {
+                    for (const [id, note] of result.edgeNotes) edgeNotes.set(id, note);
+                }
+                const nextPoints = stations(read());
+                if (result.firstPosition) {
+                    const targetPos = worldPoint(result.firstPosition);
+                    const match = [...nextPoints.entries()].find(([, s]) =>
+                        samePosition(s.point.position, targetPos));
+                    if (match) stationKey = match[0];
+                    showPlane(result.firstPosition);
+                } else {
+                    refresh();
+                }
+                status.textContent = result.message;
+            }
+            const autoSection = html("div");
+            autoSection.className = "station-auto-section";
+            const fill = autoAction("补齐未配站位", "只给还没站位的组一键配好", () => autoAssign(false));
+            const replace = autoAction("重配全部站位", "重新计算并替换全部组的站位", () => autoAssign(true));
+            fill.disabled = replace.disabled = locked || !validStations();
+            autoSection.append(fill, replace);
+            const list = html("div");
+            list.className = "area-list";
+            side.append(panelHead, autoSection, list);
+            let index = 0;
+            for (const [key, station] of points) {
+                const name = "站位 " + (++index);
+                const linkedGroups = groups.filter(g => station.ids.has(g.id));
+                const summaryText = linkedGroups.map(g => g.name || "未命名绑定组").join("、")
+                    || "未关联绑定组";
+                const b = button("", () => {
+                    placing = false; focusedGroup = ""; stationKey = key;
+                    showPlane(worldPoint(station.point.position));
+                }, key === stationKey);
+                b.className = "station-item-button";
+                const head = html("span");
+                head.className = "station-item-head";
+                const label = html("span", name);
+                label.className = "station-item-title";
+                const count = html("span", linkedGroups.length ? `${linkedGroups.length} 组` : "未关联");
+                count.className = "station-item-count";
+                head.append(label, count);
+                const summary = html("small", summaryText);
+                summary.className = "station-item-groups";
+                b.append(head, summary);
+                b.title = `${name}：${summaryText}`;
+                b.setAttribute("aria-label", name);
+                b.setAttribute("aria-description", summaryText);
+                b.dataset.focusKey = "station-" + key;
+                list.append(b);
+            }
             const chosen = points.get(stationKey);
+            const linked = groups.filter(g => chosen?.ids.has(g.id));
+            if (!linked.some(g => g.id === focusedGroup)) focusedGroup = "";
+            figure.dataset.hasStation = String(Boolean(chosen));
+            if (inspector) inspector.hidden = !chosen;
             if (chosen) {
+                const number = stationOrder.indexOf(stationKey) + 1;
+                const keys = [...points.keys()];
+                const summaryText = `站位 ${number}${keys.length > 1 ? ` / ${keys.length}` : ""}`
+                    + ` · ${linked.length ? "关联 " + linked.length + " 组" : "未关联绑定组"}`;
+                if (keys.length > 1) {
+                    const nav = html("div");
+                    nav.className = "area-group-nav";
+                    const selectByOffset = delta => {
+                        const nextKey = keys[(number - 1 + delta + keys.length) % keys.length];
+                        const nextStation = points.get(nextKey);
+                        placing = false;
+                        focusedGroup = "";
+                        stationKey = nextKey;
+                        showPlane(worldPoint(nextStation.point.position));
+                    };
+                    const prev = button("‹", () => selectByOffset(-1));
+                    prev.setAttribute("aria-label", "上一个站位");
+                    prev.title = "上一个站位";
+                    prev.dataset.focusKey = "station-prev";
+                    const next = button("›", () => selectByOffset(1));
+                    next.setAttribute("aria-label", "下一个站位");
+                    next.title = "下一个站位";
+                    next.dataset.focusKey = "station-next";
+                    nav.append(prev, html("strong", summaryText), next);
+                    toolbar.append(nav);
+                } else {
+                    toolbar.append(html("strong", summaryText));
+                }
+                if (linked.length > 1) {
+                    const all = button("显示全部", () => { focusedGroup = ""; refresh(); }, !focusedGroup);
+                    toolbar.append(all);
+                }
+                for (const [i, group] of groups.entries()) {
+                    if (!chosen.ids.has(group.id)) continue;
+                    const label = `${i + 1} · ${group.name || "未命名绑定组"}`;
+                    toolbar.append(linked.length > 1 ? button(label, () => {
+                        focusedGroup = group.id; refresh();
+                    }, focusedGroup === group.id) : html("span", label));
+                }
+                if (linked.length) {
+                    const legend = html("small", "虚线「识」识别区　实线「储」储存区");
+                    legend.className = "station-area-legend";
+                    toolbar.append(legend);
+                }
+            }
+            if (chosen) {
+                const detailHost = inspector || side;
                 const pos = chosen.point.position;
                 const readout = html("output", coordinates(worldPoint(pos)));
                 readout.className = "station-position";
@@ -388,23 +517,44 @@
                 const move = button(placing ? "取消移动" : "移动站位", () => {
                     placing = !placing; refresh();
                 }, placing);
+                move.className = "station-move-btn";
                 move.dataset.focusKey = "move-station";
                 const number = stationOrder.indexOf(stationKey) + 1;
-                side.append(html("strong", `正在编辑：站位 ${number}`),
-                    html("span", "脚下方块坐标"), readout, move);
+                const detailHead = html("div");
+                detailHead.className = "station-inspector-head";
+                detailHead.append(html("strong", `正在编辑：站位 ${number}`));
+                const coordCard = html("div");
+                coordCard.className = "station-coord-card";
+                coordCard.append(html("span", "脚下方块坐标"), readout);
+                detailHost.append(detailHead, coordCard);
+                const activeEdge = linked.filter(g => (!focusedGroup || g.id === focusedGroup)
+                    && edgeNotes.has(g.id));
+                if (activeEdge.length) {
+                    const note = html("p");
+                    note.className = "station-edge-note";
+                    note.textContent = "提示：本站位位于箱子顶部（周围无可用地板），请确认上方留空且未踩展示物。";
+                    detailHost.append(note);
+                }
+                const moveBar = html("div");
+                moveBar.className = "station-move-bar";
                 const steps = html("div");
                 steps.className = "station-steps";
-                for (const [name, dy, dz] of [
-                    ["上移一格", 1, 0], ["下移一格", -1, 0],
-                    ["左移一格", 0, -1], ["右移一格", 0, 1]
+                for (const [name, arrow, dy, dz] of [
+                    ["上移一格", "↑", 1, 0], ["下移一格", "↓", -1, 0],
+                    ["左移一格", "←", 0, -1], ["右移一格", "→", 0, 1]
                 ]) {
                     const next = {...pos, y: pos.y + dy, z: pos.z + dz};
-                    const step = button(name, () => markStation(next));
+                    const step = button(arrow, () => markStation(next));
+                    step.className = "station-step-btn";
+                    step.setAttribute("aria-label", name);
+                    step.title = name;
+                    step.dataset.focusKey = name;
                     step.disabled = locked || !validStations() || !inside(next)
                         || Array.from(points.values()).some(({point}) =>
                             samePosition(point.position, next));
                     steps.append(step);
                 }
+                moveBar.append(move, steps);
                 const linksHeader = html("div");
                 linksHeader.className = "station-links-header";
                 const linkActions = html("div");
@@ -443,7 +593,7 @@
                 linksHeader.append(html("strong", `关联绑定组（${chosen.ids.size}）`), linkActions);
                 const links = html("div");
                 links.className = "station-links";
-                side.append(steps, linksHeader, links);
+                detailHost.append(moveBar, linksHeader, links);
                 for (const item of groups) {
                     const label = html("label");
                     const check = html("input");
@@ -473,7 +623,7 @@
                     check.dataset.focusKey = "link-" + item.id;
                     links.append(label);
                 }
-                side.append(button("删除此站位", () => {
+                const removeBtn = button("删除此站位", () => {
                     if (!validStations()) return;
                     const list = read();
                     for (const g of list) {
@@ -486,14 +636,19 @@
                     stationKey = "";
                     placing = false;
                     write(list, unassigned);
-                }));
+                });
+                removeBtn.className = "danger station-delete-btn";
+                const detailFooter = html("div");
+                detailFooter.className = "station-inspector-footer";
+                detailFooter.append(removeBtn);
+                detailHost.append(detailFooter);
             }
             if (!validStations()) status.textContent = "请先在下方补全已有站位的关联组。";
             else if (placing) status.textContent = chosen
                 ? `点击目标格移动站位，${chosen.ids.size} 个关联组将同步更新。Esc 取消。`
                 : "点击脚下方块新增站位，之后可按需勾选绑定组。Esc 取消。";
             else status.textContent = chosen ? "使用移动站位重新选点，或沿切面微调一格。"
-                : points.size ? "点击脚印或选择列表中的站位。" : "点击添加站位，再在图中选择脚下方块。";
+                : points.size ? "点图上的站位编号，查看它关联的绑定区。" : "点击添加站位，再在图中选择脚下方块。";
         }
 
         /** @param {object} a @param {object} b @returns {boolean} */
@@ -514,6 +669,7 @@
             const unassigned = readUnassigned();
             const chosen = points.get(stationKey);
             if (chosen) {
+                for (const id of chosen.ids) edgeNotes.delete(id);
                 for (const group of groups) {
                     for (const p of group.standingPlan?.points || []) {
                         if (pointKey(p) === stationKey) {
@@ -566,7 +722,7 @@
             if (mode === "stations") {
                 const key = event.target.closest("[data-station]")?.dataset.station;
                 if (placing) markStation(pos);
-                else if (key) { stationKey = key; refresh(); }
+                else if (key) { focusedGroup = ""; stationKey = key; refresh(); }
                 return;
             }
             const hit = event.target.closest("[data-group]");
@@ -635,7 +791,10 @@
                 event.preventDefault();
                 placing = false; refresh();
             }
-            if (event.key === "Escape" && gesture) { cancel(); refresh(); }
+            if (event.key === "Escape" && gesture) {
+                event.preventDefault();
+                cancel(); refresh();
+            }
         });
         for (const type of ["pointercancel", "lostpointercapture"]) {
             layer.addEventListener(type, event => {
@@ -648,6 +807,10 @@
             const enabled = mode !== "blocks";
             figure.dataset.canvasMode = mode;
             side.hidden = status.hidden = !enabled;
+            if (mode !== "stations") {
+                figure.dataset.hasStation = "false";
+                if (inspector) inspector.hidden = true;
+            }
             toolbar.hidden = mode !== "areas";
             footer.hidden = palette.hidden = enabled;
             for (const b of modes) {
@@ -667,6 +830,9 @@
                 cancel();
                 mode = b.dataset.canvasMode;
                 placing = false;
+                if (mode === "stations" && region && !stationKey) {
+                    stationKey = stations(read()).keys().next().value || "";
+                }
                 syncMode();
             });
         }
@@ -684,8 +850,9 @@
             cancel();
             mode = "blocks";
             placing = showOthers = false;
-            groupId = stationKey = "";
+            groupId = stationKey = focusedGroup = "";
             stationOrder = [];
+            edgeNotes = new Map();
             tool = "marker";
         }
         return {render, refresh, reset};

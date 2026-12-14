@@ -16,6 +16,26 @@
         return directory;
     }
 
+    /** @param {object} resources @param {string[]} types @returns {Array<{value: string, label: string}>} */
+    function folderOptions(resources, types = ["category-zone", "region"]) {
+        const catalog = resources.catalog || {};
+        const counts = new Map();
+        for (const [type, items] of [["category-zone", resources.categoryZones], ["region", resources.regions],
+            ["warehouse", catalog.warehouses]]) {
+            if (!types.includes(type)) continue;
+            for (const item of items || []) {
+                const folder = catalog.placements?.[type + ":" + item.id];
+                if (folder) counts.set(folder, (counts.get(folder) || 0) + 1);
+            }
+        }
+        const noun = types.length === 1 ? "分类区" : types.length === 2 ? "选区" : "来源";
+        const order = new Map((catalog.order || []).map((ref, index) => [ref, index]));
+        return (catalog.folders || []).filter(folder => counts.has(folder.id)).map(folder => ({
+            value: "folder:" + folder.id,
+            label: `文件夹 · ${folder.name}（${counts.get(folder.id)} 个${noun}）`
+        })).sort((a, b) => (order.get(a.value) ?? Infinity) - (order.get(b.value) ?? Infinity));
+    }
+
     /** @param {object} catalog @param {string} ref @returns {string} */
     function folderLabel(catalog, ref) {
         const folderId = catalog.placements?.[ref];
@@ -73,6 +93,12 @@
                 options.push(option.cloneNode(true));
                 continue;
             }
+            if (value.startsWith("folder:")) {
+                const choice = option.cloneNode(true);
+                choice.dataset.description = "每次运行按坐标页最新顺序展开";
+                options.push(choice);
+                continue;
+            }
             const ref = state.type ? state.type + ":" + value : value;
             const name = folderLabel(state.catalog, ref);
             if (!groups.has(name)) {
@@ -89,5 +115,5 @@
     document.querySelector("#refresh-move-tasks")?.addEventListener("click", () => {
         void load(true).catch(() => {});
     });
-    window.StowlingResourcePicker = Object.freeze({load, group, folderLabel});
+    window.StowlingResourcePicker = Object.freeze({load, group, folderLabel, folderOptions});
 })();

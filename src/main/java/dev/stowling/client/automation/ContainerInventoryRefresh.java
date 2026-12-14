@@ -26,7 +26,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.DyeColor;
 
 /** Scans a whole selection before handing its physical containers to the warehouse. */
-final class ContainerInventoryRefresh implements TaskModuleExecutor {
+final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
     interface Scanner {
         CompletableFuture<WorldScanResult> scan(String dimension, AreaBounds area, WorldScanModule.Targets types);
     }
@@ -55,6 +55,35 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor {
     private int skippedAreas;
     private int skippedContainers;
     private boolean stopping;
+    private boolean yielding;
+    private boolean paused;
+    private boolean draining;
+    private final Map<BlockPosition, dev.stowling.automation.ContainerStockSnapshot> previous = new LinkedHashMap<>();
+
+    public void requestYield(boolean immediate) {
+        // A queued task can already be waiting when this turn starts. Let an async
+        // section scan finish so resuming never cancels the same scan on every turn.
+        if (stopping || yielding || !immediate && scan != null) return;
+        yielding = true;
+        if (immediate && stocktake != null && !stocktake.safeToStop()) {
+            draining = true;
+            stocktake.requestStop();
+        }
+    }
+
+    public boolean yielded() { return paused; }
+
+    public void resumeTurn() {
+        yielding = paused = false;
+        if (stocktake == null && !candidates.isEmpty() && sections.isEmpty()) beginStocktake();
+    }
+
+    private void beginStocktake() {
+        previous.clear();
+        candidates.forEach((pos, target) -> previous.put(pos,
+                context.workspace().warehouse().lastSlotRead(target).orElse(null)));
+        stocktake = warehouse.stocktakeBestEffort(List.copyOf(candidates.values()));
+    }
     private TaskModuleResult terminal;
 
     ContainerInventoryRefresh(TaskExecutionContext context, List<ResourceReference> selections,
@@ -87,6 +116,14 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor {
     @Override
     public TaskModuleResult tick() {
         if (terminal != null) return terminal;
+        if (yielding && !stopping && !draining && (stocktake == null || stocktake.safeToStop())) {
+            if (scan != null) {
+                scan.cancel(false);
+                scan = null;
+            }
+            paused = true;
+            return TaskModuleResult.waiting("已暂停盘点，保留已刷新记录");
+        }
         if (stocktake != null) return pollStocktake();
         if (stopping) return finish();
         if (sections.isEmpty()) {
@@ -118,8 +155,7 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor {
         }
         if (sections.isEmpty()) {
             visited.addAll(candidates.keySet());
-            stocktake = warehouse.stocktakeBestEffort(List.copyOf(candidates.values()));
-            candidates.clear();
+            beginStocktake();
         }
         return TaskModuleResult.running("正在刷新「" + name + "」");
     }
@@ -197,11 +233,19 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor {
         if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) return result;
         refreshed += stocktake.successfulCount();
         for (var failure : stocktake.failures()) {
+            candidates.remove(failure.target().physicalPosition());
             var p = failure.target().position();
             issues.add("「" + name + "」(" + p.x() + ", " + p.y() + ", " + p.z() + ") " + failure.reason());
             skippedContainers++;
         }
         stocktake = null;
+        if (draining && !stopping) {
+            // The warehouse publishes a fresh slot snapshot for each confirmed read.
+            candidates.entrySet().removeIf(e -> context.workspace().warehouse().lastSlotRead(e.getValue())
+                    .filter(snapshot -> snapshot != previous.get(e.getKey())).isPresent());
+            draining = false;
+        } else candidates.clear();
+        previous.clear();
         return stopping ? finish() : TaskModuleResult.running("已刷新 " + refreshed + " 个容器");
     }
 

@@ -464,14 +464,15 @@ def test_refresh_dropdown_keyboard_and_upward_placement(refresh_page: Any) -> No
     target = page.locator("#refresh-cache-target + .task-select-trigger")
     target.press("ArrowDown")
     menu = page.locator(".task-select-menu:not([hidden])")
-    assert menu.get_by_role("option").count() == 3
+    assert menu.get_by_role("option").count() == 4
+    assert menu.get_by_role("option", name="文件夹 · 仓库资源").count() == 1
     assert "选择普通区域" not in menu.inner_text()
     assert menu.evaluate("node => getComputedStyle(node).rowGap") == "6px"
     menu.get_by_role("option", name="区域 · 备用仓选区").press("Enter")
     page.keyboard.press("Escape")
     assert target.evaluate("node => node === document.activeElement")
     page.wait_for_function(
-        "JSON.parse(backend.tasks[0].steps[0].parameters.targetRefs)"
+        "JSON.parse(backend.tasks[0].steps[0].parameters.targetRefs || '[]')"
         ".join(',') === 'region:stock,region:reserve'"
     )
     settle_refresh(page)
@@ -541,7 +542,7 @@ def test_refresh_multi_selection_survives_reopening_settings(
     menu.get_by_role("option", name="区域 · 备用仓选区").click()
     page.keyboard.press("Escape")
     page.wait_for_function(
-        "JSON.parse(backend.tasks[0].steps[0].parameters.targetRefs).length === 2"
+        "JSON.parse(backend.tasks[0].steps[0].parameters.targetRefs || '[]').length === 2"
     )
     settle_refresh(page)
     assert "主仓选区 → 区域 · 备用仓选区" in page.locator("#refresh-target-order").inner_text()
@@ -587,3 +588,15 @@ def test_refresh_reselect_appends_and_resource_refresh_preserves_order_and_delet
     page.locator("#refresh-move-tasks").click()
     settle_refresh(page)
     assert "主仓选区 → 区域 · 备用仓选区" in page.locator("#refresh-target-order").inner_text()
+
+
+def test_refresh_saves_folder_as_one_choice(refresh_page: Any) -> None:
+    page = refresh_page
+    open_refresh(page)
+    page.locator("#refresh-cache-target + .task-select-trigger").click()
+    page.get_by_role("option", name="文件夹 · 仓库资源").click()
+    page.keyboard.press("Escape")
+    page.wait_for_function("JSON.parse(backend.tasks[0].steps[0].parameters.targetRefs || '[]').length === 2")
+    assert json.loads(page.evaluate("backend.tasks[0].steps[0].parameters.targetRefs")) == [
+        "region:stock", "folder:warehouse-folder"
+    ]

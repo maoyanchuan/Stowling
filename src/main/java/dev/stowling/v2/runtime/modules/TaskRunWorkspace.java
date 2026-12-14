@@ -352,6 +352,21 @@ public final class TaskRunWorkspace {
         return inventoryAccount;
     }
 
+    // No restriction by default. An explicitly empty set must never expand to the full area.
+    private Set<BlockPosition> cleanupScope;
+
+    public void restrictCleanupTo(List<ContainerTarget> targets) {
+        cleanupScope = targets.stream().map(warehouse::position).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    public boolean restrictedCleanup() {
+        return cleanupScope != null;
+    }
+
+    public boolean allowsCleanup(ContainerTarget target) {
+        return cleanupScope == null || cleanupScope.contains(warehouse.position(target));
+    }
+
     public synchronized void configureCleanup(dev.stowling.v2.model.TaskCleanupPolicy policy) {
         cleanupPolicy = policy;
     }

@@ -61,6 +61,12 @@ public record TaskDefinition(
                 defaultInterruptionFlow, requeueAfterInterruption, folderId, null);
     }
 
+    public static final String ORGANIZE_ZONES = "ORGANIZE_CATEGORY_ZONES";
+
+    public static boolean isZoneOrganization(List<TaskStep> steps) {
+        return steps.size() == 1 && ORGANIZE_ZONES.equals(steps.getFirst().moduleId());
+    }
+
     public static final String AUTO_CRAFT_RESTOCK = "AUTO_CRAFT_RESTOCK";
 
     public boolean isCraftRestock() {

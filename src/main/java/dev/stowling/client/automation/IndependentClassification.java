@@ -23,7 +23,7 @@ import java.util.UUID;
 import net.minecraft.client.Minecraft;
 
 /** Independent task. All operations run on the client thread, one warehouse or sample visit at a time. */
-final class IndependentClassification implements TaskModuleExecutor {
+final class IndependentClassification implements TaskModuleExecutor.Yieldable {
     record Plan(Map<ContainerTarget, ClassificationManifest> source, ClassificationBatch backpack,
             Map<UUID, CategoryRuleResult> zones, boolean preprocessSourceBoxes) {}
 
@@ -50,6 +50,12 @@ final class IndependentClassification implements TaskModuleExecutor {
     private final Set<BlockPosition> skipped = new LinkedHashSet<>();
     private TaskModuleResult terminal;
     private ClassificationRound round;
+
+    public void requestYield(boolean immediate) {
+        if (round != null) round.requestYield();
+    }
+    public boolean yielded() { return round != null && round.yielded(); }
+    public void resumeTurn() { round.resumeTurn(); }
 
     IndependentClassification(Minecraft client, TaskExecutionContext context, TaskStep step,
             MinecraftWarehouseManagement warehouses, MinecraftContainerModule containers,

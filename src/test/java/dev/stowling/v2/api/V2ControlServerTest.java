@@ -796,6 +796,32 @@ class V2ControlServerTest {
     }
 
     @Test
+    void autoEatAcceptsOneSavedZoneAndRejectsConflictingOrUnknownSources() throws Exception {
+        try (var fixture = fixture()) {
+            var created = fixture.send("/v1/category-zones", "POST", categoryZone("Food"));
+            var zone = object(created).getAsJsonArray("categoryZones").get(0).getAsJsonObject();
+            String path = "/v1/auto-eat-tasks";
+            var payload = new JsonObject();
+            payload.add("revision", object(fixture.send(path, "GET", null)).get("revision"));
+            payload.addProperty("foodItemId", "minecraft:bread");
+            payload.addProperty("foodLevelThreshold", 14);
+            payload.addProperty("intervalSeconds", 4);
+            payload.addProperty("categoryZoneId", UUID.randomUUID().toString());
+            assertEquals(400, fixture.send(path, "POST", payload.toString()).statusCode());
+            payload.add("categoryZoneId", zone.get("id"));
+            payload.addProperty("coordinateId", UUID.randomUUID().toString());
+            assertEquals(400, fixture.send(path, "POST", payload.toString()).statusCode());
+            payload.remove("coordinateId");
+            var saved = fixture.send(path, "POST", payload.toString());
+            assertEquals(201, saved.statusCode(), saved.body());
+            var settings = object(fixture.send(path, "GET", null)).getAsJsonArray("items")
+                    .get(0).getAsJsonObject().getAsJsonObject("settings");
+            assertEquals(zone.get("id"), settings.get("categoryZoneId"));
+            assertTrue(settings.get("autoRefill").getAsBoolean());
+        }
+    }
+
+    @Test
     void acceptsAutoEatPriorityAndRefillOptionsAndRejectsInvalidValues() throws Exception {
         try (var fixture = fixture()) {
             var response = object(fixture.send("/v1/auto-eat-tasks", "GET", null));
@@ -805,6 +831,7 @@ class V2ControlServerTest {
             payload.addProperty("foodLevelThreshold", 16);
             payload.addProperty("intervalSeconds", 3);
             payload.addProperty("priority", "NORMAL");
+            payload.addProperty("special", false);
             payload.addProperty("autoRefill", false);
             payload.addProperty("refillCount", 23);
             var created = fixture.send("/v1/auto-eat-tasks", "POST", payload.toString());
@@ -816,6 +843,7 @@ class V2ControlServerTest {
                     .getAsJsonObject("settings");
             assertEquals("NORMAL", settings.get("priority").getAsString());
             assertEquals(23, settings.get("refillCount").getAsInt());
+            assertFalse(settings.get("special").getAsBoolean());
             assertFalse(settings.get("autoRefill").getAsBoolean());
             assertFalse(settings.has("preferInventory"));
             assertFalse(settings.has("storageExperiments"));
@@ -1378,6 +1406,28 @@ class V2ControlServerTest {
             String stop = new Gson().toJson(Map.of("revision", newRevision));
             assertEquals(200, fixture.send(path + "/stop", "POST", stop).statusCode());
             assertTrue(service.taskRuns().triggers().isEmpty());
+        }
+    }
+
+    @Test
+    void diagnosticArchiveIsDownloadedAsOneZip() throws Exception {
+        var store = new ConfigStore(directory.resolve("diagnostics.json"));
+        store.loadOrReset();
+        var runs = new TaskRunManager(new FailedNavigation());
+        runs.diagnostics().enableArchive(directory.resolve("logs"), "alpha.test");
+        try (var fixture = new Fixture(new V2ControlServiceImpl(store, runs, List::of))) {
+            var request = HttpRequest.newBuilder(URI.create(fixture.base + "/v1/task-diagnostics/archive"))
+                    .GET().build();
+            var result = fixture.client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, result.statusCode());
+            assertEquals("application/zip", result.headers().firstValue("Content-Type").orElseThrow());
+            assertEquals("alpha.test", result.headers().firstValue("X-Stowling-Version").orElseThrow());
+            assertTrue(result.body().length < 500_000);
+            try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(result.body()))) {
+                assertNotNull(zip.getNextEntry());
+            }
+        } finally {
+            runs.diagnostics().closeArchive();
         }
     }
 

@@ -11,6 +11,9 @@
         supply.size = 4;
         const packing = document.createElement("select");
         let supplyRow = null;
+        const yieldRow = options.yieldRow || null;
+        const yieldSelect = yieldRow?.querySelector?.("select") || null;
+        if (yieldRow) content.append(yieldRow);
         const row = document.createElement("label");
         row.className = "move-field";
         row.append(S.element("span", "", "中断存放位置"), destination);
@@ -20,7 +23,7 @@
         if (!options.fixedResumeMode && options.allowContinue !== false) {
             const mode = document.createElement("label");
             mode.className = "move-field";
-            mode.append(S.element("span", "", "被紧急任务中断后的恢复方式"), resume);
+            mode.append(S.element("span", "", "让位后的恢复方式"), resume);
             content.append(mode);
         }
         if (options.facilities) {
@@ -33,11 +36,31 @@
         }
         content.append(S.element("p", "auto-config-note", options.allowContinue === false
             ? "中断时回收潜影盒并存入指定位置，恢复后重新扫描。"
-            : "中断时回收潜影盒并归还物品；保留进度会在恢复后跳过已完成阶段。"));
+            : "中断时回收潜影盒并归还物品；保留进度可跳过已完成阶段。"));
+        if (options.queueNote) content.append(options.queueNote);
         const section = window.StowlingSettings.disclosure("中断与收尾设置",
             options.defaultLabel || "存放位置与恢复方式", content);
         section.root.classList.add("task-cleanup-section");
         host.append(section.root);
+        /** @param {HTMLSelectElement|null} select @returns {string} */
+        function selectedLabel(select) {
+            if (!select) return "";
+            const chosen = select.selectedOptions?.[0]
+                || Array.from(select.options || []).find(option => option.value === select.value);
+            return chosen?.textContent?.trim() || "";
+        }
+        /** @returns {void} */
+        function syncSummary() {
+            const destinationLabel = selectedLabel(destination)
+                || options.defaultLabel || "存放位置与恢复方式";
+            const activeYieldRow = yieldSelect?.closest?.(".move-field") || yieldRow;
+            const yieldLabel = activeYieldRow && !activeYieldRow.hidden
+                ? selectedLabel(yieldSelect) : "";
+            section.description.textContent = yieldLabel
+                ? `${yieldLabel} · ${destinationLabel}` : destinationLabel;
+        }
+        destination.addEventListener("change", syncSummary);
+        yieldSelect?.addEventListener?.("change", syncSummary);
         /** @param {Array<object>} points @param {Array<object>} regions @returns {void} */
         function resources(points, regions) {
             const previous = destination.value;
@@ -84,8 +107,7 @@
                 packing.value = policy?.packingPositionRef || "";
             }
             resume.value = policy?.resumeMode === "CONTINUE" ? "CONTINUE" : "RESTART";
-            section.description.textContent = destination.selectedOptions?.[0]?.textContent
-                || options.defaultLabel || "存放位置与恢复方式";
+            syncSummary();
             section.setExpanded(false);
         }
         /** @returns {object} */
@@ -104,7 +126,7 @@
             const row = supply.closest?.(".move-field") || supplyRow;
             if (row) row.hidden = !visible;
         }
-        return {resources, set, read, setSupplyVisible};
+        return {resources, set, read, setSupplyVisible, syncSummary};
     }
     window.StowlingTaskCleanupSettings = Object.freeze({create});
 })();

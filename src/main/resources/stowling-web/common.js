@@ -277,8 +277,12 @@
     function itemIcon(model) {
         if (!itemIcons.has(model)) {
             itemIcons.set(model, request(`/v1/player-inventory/icons/${model}`).then(source => {
-                return typeof source === "string" && source.startsWith("data:image/png;base64,")
-                    ? source : "";
+                const valid = typeof source === "string"
+                    && source.startsWith("data:image/png;base64,") ? source : "";
+                if (!valid) {
+                    itemIcons.delete(model);
+                }
+                return valid;
             }).catch(() => {
                 itemIcons.delete(model);
                 return null;

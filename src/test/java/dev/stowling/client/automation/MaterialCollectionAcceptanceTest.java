@@ -22,6 +22,8 @@ import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CoordinatePoint;
+import dev.stowling.v2.model.CoordinateCatalog;
+import dev.stowling.v2.model.TaskFolderDefinition;
 import dev.stowling.v2.model.MaterialRequirements;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskCleanupPolicy;
@@ -63,6 +65,10 @@ class MaterialCollectionAcceptanceTest {
             List.of(new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(1, 64, 0, 1, 64, 0),
                     new AreaBounds(1, 64, 0, 2, 64, 0), ContainerContentsCategoryRule.ID)));
     private static final CoordinatePoint TARGET = point("交付箱", DELIVERY), BOXES = point("空盒供应", SUPPLY);
+    private static final RegionDefinition DELIVERY_AREA = new RegionDefinition(UUID.randomUUID(), "交付区",
+            12, 64, 0, 13, 64, 0);
+    private static final RegionDefinition BOX_AREA = new RegionDefinition(UUID.randomUUID(), "空盒仓库",
+            14, 64, 0, 15, 64, 0);
     private final MaterialCollectionWorld world = new MaterialCollectionWorld();
     private final UUID taskId = UUID.randomUUID();
     @TempDir Path directory;
@@ -83,19 +89,131 @@ class MaterialCollectionAcceptanceTest {
     }
 
     private void save(String materials, String source, Map<String, String> options) {
+        save(materials, source, options, List.of(ZONE), CoordinateCatalog.EMPTY);
+    }
+
+    private void save(String materials, String source, Map<String, String> options,
+            List<CategoryZoneDefinition> zones, CoordinateCatalog catalog) {
+        save(materials, source, options, zones, catalog, new TaskCleanupPolicy(null, TaskResumeMode.RESTART,
+                List.of("coordinate:" + BOXES.id()), null));
+    }
+
+    private void save(String materials, String source, Map<String, String> options,
+            List<CategoryZoneDefinition> zones, CoordinateCatalog catalog, TaskCleanupPolicy policy) {
         var params = new LinkedHashMap<>(options);
         params.put("materials", materials);
-        params.put("targetRef", "coordinate:" + TARGET.id());
+        params.putIfAbsent("targetRef", "coordinate:" + TARGET.id());
         if (source != null) params.put("sourceZoneRef", source);
         var step = TaskStep.action(UUID.randomUUID(), MaterialRequirements.MODULE, params);
-        var policy = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of("coordinate:" + BOXES.id()), null);
         var task = new TaskDefinition(taskId, "自动收集材料", TaskPriority.NORMAL, false,
                 List.of(step), TaskInterruptionMode.NONE, null, false, false, null, policy);
         var store = new ConfigStore(directory.resolve("tasks.json"));
         var initial = store.loadOrReset();
         store.save(initial.revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
-                List.of(TARGET, BOXES), List.of(task), List.of(AREA), List.of(ZONE)));
+                List.of(TARGET, BOXES), List.of(task), List.of(AREA, BOX_AREA, DELIVERY_AREA), zones).withCoordinateCatalog(catalog));
         service = new V2ControlServiceImpl(store, manager, List::of);
+    }
+
+    @Test void folderCombinesTwoZonesAndIgnoresDuplicateSelectionAndSamples() {
+        var folder = new TaskFolderDefinition(UUID.randomUUID(), "材料");
+        var other = new CategoryZoneDefinition(UUID.randomUUID(), "副区",
+                List.of(new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(8, 64, 0, 8, 64, 0),
+                        new AreaBounds(9, 64, 0, 9, 64, 0), ContainerContentsCategoryRule.ID)));
+        String first = "category-zone:" + ZONE.id(), second = "category-zone:" + other.id();
+        var catalog = new CoordinateCatalog(List.of(folder), List.of(),
+                Map.of(first, folder.id(), second, folder.id()), List.of(first, second));
+        world.chest(SAMPLE, glass(64));
+        world.chest(SOURCE, glass(4));
+        world.chest(OUTSIDE, glass(9));
+        save("{\"minecraft:glass\":10}", null, Map.of("sourceZoneRefs",
+                "[\"folder:" + folder.id() + "\",\"" + first + "\"]"), List.of(ZONE, other), catalog);
+        run(TaskRunState.SUCCEEDED);
+        assertEquals(Map.of(GLASS, 10), stock(DELIVERY));
+        assertEquals(Map.of(), stock(SOURCE));
+        assertEquals(Map.of(GLASS, 3), stock(OUTSIDE));
+        assertTrue(offers(SAMPLE, true).isEmpty());
+    }
+
+    @Test void consecutiveRunsKeepTheirChestsSeparateAndReuseAnEmptiedChest() {
+        var second = MaterialCollectionWorld.at(13);
+        world.chest(second);
+        world.chest(SOURCE, glass(30));
+        save("{}", REGION, Map.of("deliveryMode", "INDEPENDENT", "manualMaterials", "{\"minecraft:glass\":10}",
+                "targetRef", "region:" + DELIVERY_AREA.id()));
+        run(TaskRunState.SUCCEEDED);
+        run(TaskRunState.SUCCEEDED);
+        assertEquals(Map.of(GLASS, 10), stock(DELIVERY));
+        assertEquals(Map.of(GLASS, 10), stock(second));
+        world.chest(DELIVERY);
+        run(TaskRunState.SUCCEEDED);
+        assertEquals(Map.of(GLASS, 10), stock(DELIVERY));
+        assertEquals(Map.of(GLASS, 10), stock(second));
+        var records = manager.materialHistory().forTask(taskId);
+        assertEquals(3, records.size());
+        assertEquals(DELIVERY, records.getFirst().chests().getFirst().position());
+        assertNotEquals(records.get(1).chests().getFirst().position(), records.get(2).chests().getFirst().position());
+    }
+
+    @Test void independentWaitsForEmptyChestAndDoesNotDeductOldItems() {
+        world.chest(DELIVERY, glass(18));
+        world.chest(SOURCE, glass(10));
+        save("{\"minecraft:glass\":10}", REGION, Map.of("deliveryMode", "INDEPENDENT"));
+        var id = service.runTask(taskId).runId();
+        for (int i = 0; i < 30; i++) manager.tick();
+        assertTrue(offers(SOURCE, true).isEmpty());
+        assertEquals(TaskRunState.QUEUED, manager.pendingTask(taskId).orElseThrow().state());
+        assertEquals(Map.of(GLASS, 18), stock(DELIVERY));
+        world.chest(DELIVERY);
+        for (int i = 0; i < 590; i++) manager.tick();
+        finish(id, TaskRunState.SUCCEEDED);
+        assertEquals(Map.of(GLASS, 10), stock(DELIVERY));
+        assertEquals(Map.of(), stock(SOURCE));
+    }
+
+    private UUID yieldAfterFirstDelivery() {
+        world.chest(SOURCE, glass(12), new ItemStack(Items.STONE, 9));
+        save("{\"minecraft:glass\":12,\"minecraft:stone\":9}", REGION, Map.of("deliveryMode", "INDEPENDENT"));
+        var id = service.runTask(taskId).runId();
+        var move = new TaskDefinition(UUID.randomUUID(), "等待任务", List.of(
+                TaskStep.action(UUID.randomUUID(), "MOVE_TO_COORDINATE", Map.of("targetRef", "coordinate:" + TARGET.id()))));
+        var other = manager.start(move, List.of(TARGET));
+        for (int i = 0; i < 100 && manager.status().orElseThrow().runId().equals(id); i++) manager.tick();
+        assertEquals(other.runId(), manager.status().orElseThrow().runId());
+        assertEquals(id, manager.queued().getFirst().runId());
+        assertEquals(1, stock(DELIVERY).size());
+        assertTrue(counts(world.backpack).isEmpty());
+        return id;
+    }
+
+    @Test void stagedHandoffWaitsWhenAnUnrelatedItemAppearsInTheOnlyChest() {
+        var id = yieldAfterFirstDelivery();
+        world.chest(DELIVERY, new ItemStack(Items.DIRT, 1));
+        for (int i = 0; i < 40; i++) manager.tick();
+        assertEquals(TaskRunState.QUEUED, manager.pendingTask(taskId).orElseThrow().state());
+        assertEquals(Map.of("minecraft:dirt", 1), stock(DELIVERY));
+        assertEquals(1, offers(SOURCE, true).size());
+        world.chest(DELIVERY);
+        for (int i = 0; i < 580; i++) manager.tick();
+        finish(id, TaskRunState.SUCCEEDED);
+        assertEquals(1, stock(DELIVERY).size());
+        assertEquals(2, offers(SOURCE, true).size());
+    }
+
+    @Test void stagedHandoffDeliversBeforeYieldAndDoesNotReplaceWhatPlayerTook() {
+        var id = yieldAfterFirstDelivery();
+        world.chest(DELIVERY);
+        finish(id, TaskRunState.SUCCEEDED);
+        assertEquals(1, stock(DELIVERY).size());
+        assertTrue(stock(SOURCE).isEmpty());
+        assertEquals(2, offers(SOURCE, true).size());
+    }
+
+    @Test void appendDeliversFullAmountDespiteExistingStock() {
+        world.chest(DELIVERY, glass(18));
+        world.chest(SOURCE, glass(10));
+        save("{\"minecraft:glass\":10}", REGION, Map.of("deliveryMode", "APPEND"));
+        run(TaskRunState.SUCCEEDED);
+        assertEquals(Map.of(GLASS, 28), stock(DELIVERY));
     }
 
     private void glassTask(int wanted, boolean boxed) {
@@ -208,6 +326,26 @@ class MaterialCollectionAcceptanceTest {
         assertBox(DELIVERY, empty, 8);
         assertEquals(Map.of(), stock(SUPPLY));
         assertEquals(List.of(Map.of(MinecraftItemIdentity.key(empty), 1)), offers(SUPPLY, true));
+    }
+
+    @Test void packsFromSharedSupplyRegionInIndependentMode() {
+        var empty = new ItemStack(Items.SHULKER_BOX);
+        world.chest(SUPPLY, empty);
+        world.chest(SOURCE, glass(8));
+        var policy = new TaskCleanupPolicy(null, TaskResumeMode.CONTINUE, List.of(), null,
+                new dev.stowling.v2.model.EmptyBoxWarehousePolicy(true, "region:" + BOX_AREA.id(), false, 0));
+        save("{\"minecraft:glass\":8}", REGION, Map.of("boxedDelivery", "true", "deliveryMode", "INDEPENDENT"),
+                List.of(ZONE), CoordinateCatalog.EMPTY, policy);
+        run(TaskRunState.SUCCEEDED);
+        assertBox(DELIVERY, empty, 8);
+        assertEquals(Map.of(), stock(SUPPLY));
+        var history = manager.materialHistory().forTask(taskId);
+        assertEquals(1, history.size());
+        var entry = history.getFirst();
+        assertEquals(Map.of(GLASS, 8), entry.delivered());
+        assertEquals(Map.of(), entry.remaining());
+        assertEquals(DELIVERY, entry.chests().getFirst().position());
+        assertEquals(Map.of(GLASS, 8), entry.chests().getFirst().items());
     }
 
     private void assertBox(BlockPosition at, ItemStack shell, int glass) {

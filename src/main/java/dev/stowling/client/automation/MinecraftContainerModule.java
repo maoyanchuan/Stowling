@@ -14,6 +14,7 @@ import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import net.minecraft.client.Minecraft;
@@ -22,6 +23,7 @@ import net.minecraft.world.item.ItemStack;
 /** Entry point for world container requests. Each operation owns its visit and confirmations. */
 public final class MinecraftContainerModule {
     interface StorageRequest extends ContainerTransferVisit {
+        default void useTargetLayout() {}
         List<ItemStack> contents();
         boolean hasFinalObservation();
         Map<String, Integer> remaining();
@@ -38,6 +40,11 @@ public final class MinecraftContainerModule {
 
     public MinecraftContainerModule(Minecraft minecraft) {
         this.minecraft = minecraft;
+    }
+
+    public TaskModuleExecutor rearrange(ContainerTarget target,
+            Function<List<ItemStack>, Optional<ContainerSlotMove>> next) {
+        return new MinecraftContainerRearrangement(minecraft, target, next);
     }
 
     public ContainerTransferPort deposits(ClientActionScheduler scheduler) {
@@ -125,6 +132,12 @@ public final class MinecraftContainerModule {
                 MinecraftStorageSession session, WithdrawalPlacement placement) {
             var operation = withdraw ? Operation.withdraw(placement) : Operation.DEPOSIT;
             return request(target, items, operation, null, null, session);
+        }
+
+        StorageRequest depositInOrder(ContainerTarget target, Map<String, Integer> items) {
+            var request = transfer(target, items, false, null);
+            if (target.storagePolicy().ordered()) request.useTargetLayout();
+            return request;
         }
 
         StorageRequest collect(ContainerTarget target, Function<List<ItemStack>, Map<String, Integer>> plan) {

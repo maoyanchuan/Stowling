@@ -59,6 +59,59 @@ class CraftRestockRoundTest {
         throw new AssertionError("补货未结束 " + world.events);
     }
 
+    @Test void incompleteStockWithoutStationsCannotFillAWholeBox() {
+        world.target(PRODUCT, TARGET.withStandingArea(null,
+                new StoragePolicy(StorageMode.MIXED, 0, false, null)), 1);
+        world.book(recipe(RAW, PRODUCT, 1, null));
+        world.stations = Set.of();
+        world.at(SOURCE).put(PRODUCT, 10);
+        var result = finish(round(1), TaskModuleState.SUCCEEDED);
+        assertTrue(result.skippedTargets().getFirst().reason().contains("现货不足"), result.toString());
+        assertEquals(10, world.at(SOURCE).get(PRODUCT));
+        assertTrue(world.bag.isEmpty());
+    }
+
+    @Test void ordinaryYieldFinishesOneBoxThenRechecksForExistingProducts() {
+        multilevel();
+        var round = round(2);
+        awaitAction(round, "小批制作");
+        round.requestYield(false);
+        awaitPause(round);
+        assertEquals(List.of(Map.of(PRODUCT, BOX_SIZE)), world.boxesAt(BOX_TARGET));
+        assertTrue(world.bag.isEmpty());
+        assertTrue(world.ground.isEmpty());
+        int crafts = world.crafts;
+        world.box(SOURCE, Map.of(PRODUCT, BOX_SIZE));
+        round.resumeTurn();
+        var result = finish(round, TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(PRODUCT, 2), result.restockedBoxes());
+        assertEquals(crafts, world.crafts);
+    }
+
+    @Test void deliversExistingLooseProductsBeforeCraftingTheGap() {
+        world.target(PRODUCT, TARGET, 1);
+        world.book(recipe(RAW, PRODUCT, 1, null));
+        world.at(SOURCE).put(PRODUCT, 10);
+        world.at(SOURCE).put(RAW, 20);
+        var result = finish(round(1), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(PRODUCT, 16), result.restockedItems());
+        assertEquals(14, world.at(SOURCE).get(RAW));
+        assertFalse(world.at(SOURCE).containsKey(PRODUCT));
+        assertTrue(world.bag.isEmpty());
+    }
+
+    @Test void deliversExistingProductsFromBoxEvenWithoutARecipe() {
+        world.target(PRODUCT, BOX_TARGET, 1);
+        world.book(recipe("other", "unrelated", 1, null));
+        world.stations = Set.of();
+        world.box(SOURCE, Map.of(PRODUCT, BOX_SIZE));
+        var result = finish(round(1), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(PRODUCT, BOX_SIZE), result.restockedItems());
+        assertEquals(0, world.crafts);
+        assertTrue(world.ground.isEmpty());
+        assertTrue(world.bag.isEmpty());
+    }
+
     private void multilevel() { multilevel(world); }
 
     static void multilevel(World world) {
@@ -244,13 +297,13 @@ class CraftRestockRoundTest {
         assertEquals(List.of(List.of(SOURCE),List.of(BOX_TARGET),List.of(SOURCE)),world.inspections);
     }
 
-    @Test void noStationEndsBeforeAnyInspection() {
+    @Test void noStationStillChecksSourcesForReadyProducts() {
         multilevel();
         world.stations = Set.of();
         var result = finish(round(1),TaskModuleState.SUCCEEDED);
         assertTrue(result.summary().contains("没有可用工作台或切石机"));
         assertTrue(result.skippedTargets().isEmpty());
-        assertTrue(world.events.isEmpty());
+        assertEquals(List.of(List.of(SOURCE)), world.inspections);
     }
 
     @Test void recipesForMissingStationsNeverVisitATarget() {
@@ -345,7 +398,8 @@ class CraftRestockRoundTest {
         assertEquals(Collections.nCopies(7, Map.of("redstone", 1728)), world.boxesAt(BOX_TARGET));
         assertEquals(6, world.boxShipments.size());
         assertTrue(world.boxShipments.stream().allMatch(shipment -> List.copyOf(shipment.values()).equals(List.of(1))));
-        assertEquals(Map.of("redstone", 5), result.surplus().robotWarehouse());
+        assertEquals(Map.of("redstone", 35), result.surplus().sources()); // 5 returned per delivery, then reused.
+        assertEquals(5, world.at(SOURCE).get("redstone"));
         assertEquals(List.of(Map.of("redstone_block", 418)), world.boxesAt(SOURCE));
         assertEquals(Map.of(EMPTY, 1), world.at(SUPPLY));
         assertTrue(world.ground.isEmpty());
@@ -443,6 +497,7 @@ class CraftRestockRoundTest {
 
     @Test void routesOnlyConfirmedRemaindersAcrossFourDestinationsAndReturnsLoans() {
         mixedSource();
+        world.capacity.put(SOURCE, Map.of(PRODUCT, 0));
         for (var t : List.of(TARGET,ROBOT,OVERFLOW)) {
             world.capacity.put(t,Map.of(PRODUCT,t.equals(TARGET) ? BOX_SIZE+2 : 2,"bucket",2));
         }
@@ -468,7 +523,7 @@ class CraftRestockRoundTest {
         assertEquals(Map.of(PRODUCT,1),result.restockedBoxes());
         assertEquals(Map.of(PRODUCT,BOX_SIZE),world.at(TARGET));
         assertEquals(Map.of("bucket",44),result.byproducts().robotWarehouse());
-        assertEquals(Map.of(PRODUCT,8),result.surplus().robotWarehouse());
+        assertEquals(Map.of(PRODUCT,8),result.surplus().sources());
     }
 
     @Test void cancellationRecoversEveryPlacedBoxBeforeReturningLooseMaterialsAndLoans() {
@@ -582,7 +637,7 @@ class CraftRestockRoundTest {
             round.tick();
         } while (world.crafts < 30);
         round.requestFoodPause();
-        assertEquals(List.of("craft"), world.stops);
+        assertTrue(world.stops.isEmpty(), "等待当前小批制作确认，不取消工位操作");
         awaitPause(round);
         assertEquals(List.of(Map.of(PRODUCT, BOX_SIZE)), world.boxesAt(BOX_TARGET));
         assertTrue(world.ground.isEmpty());

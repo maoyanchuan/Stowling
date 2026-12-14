@@ -67,6 +67,13 @@ def eat_page() -> Iterator[Any]:
                     const method = options.method || 'GET';
                     const body = options.body ? JSON.parse(options.body) : null;
                     backend.requests.push({path, method, body});
+                    if (path === '/v1/auto-eat-foods') return [
+                        {id: 'minecraft:bread', name: '面包'},
+                        {id: 'minecraft:golden_carrot', name: '金胡萝卜'},
+                        {id: 'minecraft:baked_potato', name: '烤马铃薯'},
+                        {id: 'one:pie', name: '馅饼'}, {id: 'two:pie', name: '馅饼'}
+                    ];
+                    if (path === '/v1/category-zones') return {categoryZones: [{id: 'zone1', name: '农场'}]};
                     if (path === '/v1/coordinates') return {coordinates: [
                         {id: 'food', name: '主仓食物箱', x: 10, y: 64, z: -20},
                         {id: 'reserve', name: '备用食物箱', x: 90, y: 70, z: 30}
@@ -78,8 +85,9 @@ def eat_page() -> Iterator[Any]:
                     } else if (method === 'PUT') {
                         Object.assign(backend.tasks[0].settings, {
                             foodItemId: body.foodItemId, coordinateId: body.coordinateId,
+                            categoryZoneId: body.categoryZoneId,
                             foodLevelThreshold: body.foodLevelThreshold,
-                            intervalSeconds: body.intervalSeconds, priority: body.priority,
+                            intervalSeconds: body.intervalSeconds, special: body.special,
                             autoRefill: body.autoRefill, refillCount: body.refillCount
                         });
                         taskId = backend.tasks[0].id;
@@ -171,6 +179,44 @@ def test_paused_task_remains_editable_and_autosaves_without_starting(eat_page: A
     assert writes[-1]["body"]["coordinateId"] is None
 
 
+def test_chinese_food_and_zone_persist_without_mixing_sources(eat_page: Any) -> None:
+    page = eat_page
+    open_settings(page)
+    food = page.locator("#auto-eat-food")
+    food.fill("馅饼")
+    food.press("Enter")
+    page.wait_for_function("document.querySelector('#auto-eat-message').textContent.includes('从列表选择')")
+    assert page.evaluate("backend.tasks[0].settings.foodItemId") == "minecraft:bread"
+    food.fill("萝卜")
+    match = page.locator("#auto-eat-suggestions option")
+    assert match.count() == 1
+    assert match.get_attribute("value") == "minecraft:golden_carrot"
+    food.fill("金胡萝卜")
+    page.wait_for_function("backend.tasks[0].settings.foodItemId === 'minecraft:golden_carrot'")
+    assert "金胡萝卜" in page.locator("#auto-eat-food-note").inner_text()
+    page.locator("#auto-eat-refill").check()
+    settle(page)
+    page.locator("#auto-eat-source + button").click()
+    page.locator(".task-select-menu:not([hidden])").get_by_text("分类区", exact=True).click()
+    assert page.locator("#auto-eat-coordinate-field").is_hidden()
+    page.locator("#auto-eat-zone + button").click()
+    page.locator(".task-select-menu:not([hidden])").get_by_text("农场").click()
+    page.wait_for_function("backend.tasks[0].settings.categoryZoneId === 'zone1'")
+    assert page.evaluate("backend.tasks[0].settings.coordinateId") is None
+    page.locator("#auto-eat-refill").uncheck()
+    page.wait_for_function("!backend.tasks[0].settings.autoRefill")
+    page.locator("#refresh-move-tasks").click()
+    page.locator("#auto-eat-refill").check()
+    settle(page)
+    assert page.locator("#auto-eat-zone").input_value() == "zone1"
+    page.locator("#auto-eat-source + button").click()
+    page.locator(".task-select-menu:not([hidden])").get_by_text("指定箱子").click()
+    page.locator("#auto-eat-coordinate + button").click()
+    page.locator(".task-select-menu:not([hidden])").get_by_text("主仓食物箱").click()
+    page.wait_for_function("backend.tasks[0].settings.coordinateId === 'food'")
+    assert page.evaluate("backend.tasks[0].settings.categoryZoneId") is None
+
+
 def test_refill_submenu_preserves_saved_options_when_disabled(eat_page: Any) -> None:
     page = eat_page
     open_settings(page)
@@ -214,19 +260,19 @@ def test_refill_submenu_preserves_saved_options_when_disabled(eat_page: Any) -> 
     assert page.locator("#cancel-auto-eat").count() == 0
 
 
-def test_priority_uses_keyboard_menu_and_updates_the_saved_task(eat_page: Any) -> None:
+def test_special_meal_uses_keyboard_menu_and_updates_the_saved_task(eat_page: Any) -> None:
     page = eat_page
     open_settings(page)
-    trigger = page.locator("#auto-eat-priority + .task-select-trigger")
+    trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.press("ArrowDown")
     menu = page.locator(".task-select-menu:not([hidden])")
-    assert menu.get_by_role("option").count() == 3
+    assert menu.get_by_role("option").count() == 2
     assert menu.get_by_role("option").last.get_attribute("aria-selected") == "true"
-    assert menu.locator("small").count() == 3
+    assert menu.locator("small").count() == 2
     menu.get_by_role("option").last.press("Home")
     menu.get_by_role("option").first.press("Enter")
     assert trigger.evaluate("node => node === document.activeElement")
-    page.wait_for_function("backend.tasks[0].settings.priority === 'BACKGROUND'")
+    page.wait_for_function("backend.tasks[0].settings.special === false")
     assert not page.locator("#auto-eat-list .pickup-task-header").get_by_role("switch").is_checked()
 
 
@@ -240,7 +286,7 @@ def test_rapid_disclosure_changes_keep_final_state_and_keyboard_focus(eat_page: 
     settle(page)
     body = page.locator("#auto-eat-list .pickup-task-body")
     assert body.is_visible() and not body.evaluate("node => node.inert")
-    trigger = page.locator("#auto-eat-priority + .task-select-trigger")
+    trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.press("ArrowDown")
     page.locator(".task-select-menu:not([hidden]) [role=option]").first.press("Escape")
     assert trigger.evaluate("node => node === document.activeElement")
@@ -269,7 +315,7 @@ def test_dropdown_opens_upwards_when_space_below_is_limited(eat_page: Any) -> No
     page.set_viewport_size({"width": 700, "height": 360})
     page.emulate_media(reduced_motion="reduce")
     open_settings(page)
-    trigger = page.locator("#auto-eat-priority + .task-select-trigger")
+    trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.evaluate("node => node.scrollIntoView({block: 'end'})")
     trigger.click()
     menu = page.locator(".task-select-menu:not([hidden])")
@@ -328,7 +374,7 @@ def test_template_layout_and_dropdown_fit_both_themes(
                        for control in controls.all()]
         assert max(right_edges) - min(right_edges) < 1
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    trigger = page.locator("#auto-eat-priority + .task-select-trigger")
+    trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.click()
     menu = page.locator(".task-select-menu:not([hidden])")
     bounds = menu.bounding_box()

@@ -14,10 +14,28 @@ import dev.stowling.v2.model.CategoryStandingPoint;
 import dev.stowling.v2.model.CategoryPositionDraft;
 import java.util.List;
 import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.phys.AABB;
 import org.junit.jupiter.api.Test;
 
 class BaritoneNavigationServiceTest {
+    @Test
+    void recoveryPrefersBackThenAnUnusedSideAndNeverMovesBlindly() {
+        var origin = new BlockPos(10, 66, 10);
+        var back = new BlockPosition(9, 64, 10);
+        var side = new BlockPosition(10, 64, 11);
+        Set<BlockPosition> safe = Set.of(back, side);
+        assertEquals(back, BaritoneNavigationService.selectStep(
+                origin, Direction.EAST, false, null, safe::contains).orElseThrow());
+        assertEquals(side, BaritoneNavigationService.selectStep(
+                origin, Direction.EAST, false, back, safe::contains).orElseThrow());
+        assertTrue(BaritoneNavigationService.selectStep(
+                origin, Direction.EAST, true, null, safe::contains).isEmpty());
+        assertTrue(BaritoneNavigationService.selectStep(
+                origin, Direction.EAST, false, null, pos -> false).isEmpty());
+    }
+
     @Test
     void configuredSupportBlockTargetsTheFeetAboveItIncludingNegativeHeights() {
         for (int supportY : List.of(-44, 0, 64)) {

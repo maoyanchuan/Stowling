@@ -20,7 +20,7 @@ def page() -> Iterator[Any]:
         page.set_content("""
             <html data-theme="green"><body data-page="tasks">
             <article class="pickup-task-module" style="max-width:700px">
-                <form id="form" class="auto-task-form" data-kind="PICKUP"><fieldset>
+                <form id="form" class="auto-task-form" data-kind="PICKUP" data-task-editor><fieldset>
                     <section class="auto-config-section auto-cache-submenu">
                         <div class="auto-phase-body"><div class="task-settings-inner">
                             <label id="point-row" class="move-field" for="point">

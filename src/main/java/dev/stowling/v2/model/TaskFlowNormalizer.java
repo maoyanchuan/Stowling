@@ -1238,12 +1238,17 @@ public final class TaskFlowNormalizer {
             TaskStep step,
             ResourceReference reference
     ) {
+        if (TaskDefinition.ORGANIZE_ZONES.equals(step.moduleId())) {
+            return TaskAreaSelection.references(step).contains(reference);
+        }
         if ((ContainerCacheRefresh.MODULE.equals(step.moduleId())
                 || AutoClassifyDefinition.CLASSIFICATION_MODULE.equals(step.moduleId()))
                 && step.parameters().containsKey(ContainerCacheRefresh.TARGET_REFS)
                 && ContainerCacheRefresh.readTargets(step.parameters()).contains(reference)) {
             return true;
         }
+        if (MaterialRequirements.MODULE.equals(step.moduleId())
+                && MaterialRequirements.sources(step.parameters()).contains(reference)) return true;
         if (TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId())) {
             return CraftRestockConfig.from(step.parameters()).references().anyMatch(reference::equals);
         }

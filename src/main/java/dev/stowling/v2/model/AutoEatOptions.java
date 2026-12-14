@@ -7,8 +7,18 @@ import java.util.UUID;
 public record AutoEatOptions(
         boolean autoRefill,
         UUID coordinateId,
-        int refillCount
+        int refillCount,
+        UUID categoryZoneId,
+        Boolean special
 ) {
+    public AutoEatOptions(boolean autoRefill, UUID coordinateId, int refillCount, UUID categoryZoneId) {
+        this(autoRefill, coordinateId, refillCount, categoryZoneId, true);
+    }
+
+    public AutoEatOptions(boolean autoRefill, UUID coordinateId, int refillCount) {
+        this(autoRefill, coordinateId, refillCount, null);
+    }
+
     public static final int DEFAULT_REFILL_COUNT = 64;
     public static final int MAX_REFILL_COUNT = 2304;
 
@@ -17,11 +27,15 @@ public record AutoEatOptions(
     }
 
     public AutoEatOptions {
+        if (special == null) special = true;
         if (refillCount < 1 || refillCount > MAX_REFILL_COUNT) {
             throw new IllegalArgumentException("拿取数量必须在 1 到 2304 之间");
         }
-        if (autoRefill && coordinateId == null) {
-            throw new IllegalArgumentException("请先选择食物箱坐标");
+        if (coordinateId != null && categoryZoneId != null) {
+            throw new IllegalArgumentException("食物箱和分类区只能选择一个");
+        }
+        if (autoRefill && coordinateId == null && categoryZoneId == null) {
+            throw new IllegalArgumentException("请选择食物箱或分类区");
         }
     }
 }

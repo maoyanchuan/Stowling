@@ -11,13 +11,19 @@ import java.util.UUID;
 /** Bounded in-memory anomaly feed displayed on the status overview page. */
 public final class TaskAnomalyLog {
     private final Runnable changed;
+    private final java.util.function.Consumer<TaskAnomalyRecord> onRecord;
 
     public TaskAnomalyLog() {
         this(() -> {});
     }
 
     public TaskAnomalyLog(Runnable changed) {
+        this(changed, ignored -> {});
+    }
+
+    TaskAnomalyLog(Runnable changed, java.util.function.Consumer<TaskAnomalyRecord> onRecord) {
         this.changed = changed;
+        this.onRecord = onRecord;
     }
 
     public static final int CAPACITY = 100;
@@ -68,6 +74,7 @@ public final class TaskAnomalyLog {
         var entry = new TaskAnomalyRecord(id, taskId, taskName, runId, location, dimension,
                 normalizedReason, occurredAt == null ? Instant.now() : occurredAt, severity, occurrences);
         records.addFirst(entry);
+        onRecord.accept(entry);
         while (records.size() > CAPACITY) {
             records.removeLast();
         }

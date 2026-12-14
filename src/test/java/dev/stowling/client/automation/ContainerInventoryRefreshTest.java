@@ -128,6 +128,10 @@ class ContainerInventoryRefreshTest {
         public NavigationStatus start(BlockPosition target) { throw new AssertionError("意外移动到 " + target); }
         public NavigationStatus status(BlockPosition target) { return NavigationStatus.NAVIGATING; }
         public void cancel() { stops++; }
+        public dev.stowling.schedule.StopOutcome requestStop() {
+            cancel();
+            return dev.stowling.schedule.StopOutcome.CLEAN;
+        }
         public boolean isWithinInteractionRange(BlockPosition pos, AreaBounds feet, boolean avoid, boolean designated) {
             assertEquals(feet != null, designated);
             return !blocked.contains(pos.x()) && !Integer.valueOf(pos.x()).equals(walkingTo);
@@ -334,6 +338,29 @@ class ContainerInventoryRefreshTest {
         assertEquals("已取消，已刷新 " + (duringOpen ? 2 : 1) + " 个容器", result.message());
         assertEquals(List.of(area(1, 4)), scanned);
         assertEquals(List.of("scan 1", "open 1", stage), events);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void yieldsToNextTaskWithoutReopeningConfirmedChests(boolean duringOpen) {
+        var selected = region("当前区域", 1, 4);
+        observe(area(1, 4), chest(1, null), chest(2, null), chest(3, null));
+        if (duringOpen) waitingForReceipt = 2;
+        else walkingTo = 2;
+        start(Map.of("targetRef", selected));
+        var stage = duringOpen ? "open 2" : "walk 2";
+        for (int i = 0; i < 20 && !events.contains(stage); i++) manager.tick();
+        assertTrue(events.contains(stage));
+        var next = new TaskDefinition(UUID.randomUUID(), "下一任务", List.of(
+                TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE, Map.of("targetRef", selected))));
+        var second = manager.start(next, List.of(), regions, zones);
+        for (int i = 0; i < 10 && manager.status().orElseThrow().runId().equals(runId); i++) manager.tick();
+        assertEquals(second.runId(), manager.status().orElseThrow().runId());
+        assertEquals(runId, manager.queued().getLast().runId());
+        manager.cancel(second.runId());
+        walkingTo = null;
+        assertEquals("已刷新 3 个容器", finish().message());
+        assertEquals(List.of(1, 2, 3), opened.stream().map(target -> target.position().x()).toList());
     }
 
     @Test

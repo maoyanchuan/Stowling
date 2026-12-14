@@ -3,6 +3,8 @@ package dev.stowling.client.automation;
 import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.automation.ClassificationOverflowCapacity;
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.v2.runtime.MaterialBatch;
+import dev.stowling.v2.model.MaterialRequirements;
 import dev.stowling.automation.ContainerVisitPlan;
 import dev.stowling.automation.DroppedItem;
 import dev.stowling.automation.PickupReceipt;
@@ -306,6 +308,30 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 containerAccess, shulkerOperations(context),
                 (anchor, area) -> placementConstraints(context, anchor, area, null));
         return new CraftRestockRound(context.workspace().runId(), config, game, save);
+    }
+
+    @Override
+    public TaskModuleExecutor organize(TaskExecutionContext context, List<ContainerTarget> targets,
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes) {
+        return new OrganizationModule(context, containerAccess, containerAccess::rearrange, shulkerOperations(context),
+                target -> placementConstraints(context, target, target.storagePolicy().packingArea(),
+                        locations.taskStorage(context).fallbackPackingPosition()),
+                targets, overflow, emptyBoxes);
+    }
+
+    @Override
+    public TaskModuleExecutor restoreQuota(TaskExecutionContext context, ContainerTarget target,
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes) {
+        return restoreQuota(context, target, overflow, emptyBoxes, null);
+    }
+
+    @Override
+    public TaskModuleExecutor restoreQuota(TaskExecutionContext context, ContainerTarget target,
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes, QuotaDelivery delivery) {
+        return new OrganizationModule(context, containerAccess, containerAccess::rearrange,
+                shulkerOperations(context), bin -> placementConstraints(context, bin,
+                        bin.storagePolicy().packingArea(), locations.taskStorage(context).fallbackPackingPosition()),
+                List.of(target), overflow, emptyBoxes).restoreQuotaOnly(delivery);
     }
 
     @Override
@@ -862,6 +888,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             var range = new WarehouseDepositRange<>(context.navigation(), targets, items, skipFailed,
                     (target, requested) -> {
                         prepareContainerVisit(target);
+                        if (this instanceof Cleanup && context.workspace().restrictedCleanup()) {
+                            return new CheckedDeposit(minecraft, context.workspace(), containerRequests, target, requested);
+                        }
                         return containerRequests.transfer(target, requested, false, containerSession);
                     },
                     this::observeVisit);
@@ -1502,13 +1531,26 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
     }
 
-    final class MaterialCollection implements TaskModuleExecutor {
+    final class MaterialCollection implements TaskModuleExecutor.Yieldable {
+        private boolean yieldRequested, paused, cancelledTake;
+        private int resumeDelay;
+        private WarehouseModule.Transfer withdrawal;
+
+        public void requestYield(boolean immediate) { yieldRequested = true; }
+        public boolean yielded() { return paused; }
+        public int delayTicks() { return resumeDelay; }
+        public boolean restartOnResume() { return true; }
+        public void resumeTurn() { /* A fresh preparation reads the same delivery ledger. */ }
+
         private final TaskExecutionContext context;
         private final MaterialCollectionPreparation preparation;
         private final String dimension;
         private MaterialCollectionPreparation.Result plan;
         private WarehouseModule warehouse;
         private List<ContainerTarget> sources;
+        private final Deque<ResourceReference> remainingSources = new ArrayDeque<>();
+        private final List<ContainerTarget> candidates = new ArrayList<>();
+        private final List<AreaBounds> sampleAreas = new ArrayList<>();
         private List<ContainerTarget> supplies;
         private final Set<BlockPosition> excluded = new LinkedHashSet<>();
         private CompletableFuture<WorldScanResult> scan;
@@ -1516,7 +1558,11 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private final Deque<String> pending = new ArrayDeque<>();
         private final Map<String, Integer> loose = new LinkedHashMap<>();
         private final Map<String, Integer> acquired = new LinkedHashMap<>();
-        private final Map<String, Map<String, Integer>> boxContents = new LinkedHashMap<>();
+        private final Map<String, Map<String, Integer>> boxContents;
+        private List<ContainerTarget> deliveryTargets;
+        private final boolean restrictCleanup;
+        private int spaceWait;
+        private Runnable retryDelivery;
         private MaterialDeliveryDemand demand;
         private ItemStack box = ItemStack.EMPTY;
         private IntakeStash packingStash;
@@ -1530,6 +1576,11 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         MaterialCollection(TaskExecutionContext context, TaskStep step) {
             this.context = context;
             dimension = minecraft.level == null ? null : minecraft.level.dimension().identifier().toString();
+            boxContents = MaterialBatch.of(context.workspace().progress()).boxContents;
+            restrictCleanup = MaterialRequirements.deliveryMode(step.parameters()) == MaterialRequirements.DeliveryMode.INDEPENDENT
+                    && step.parameters().get("targetRef") != null
+                    && step.parameters().get("targetRef").equals(context.workspace().cleanupPolicy().destinationRef());
+            if (restrictCleanup) context.workspace().restrictCleanupTo(List.of());
             preparation = MaterialCollectionPreparation.create(minecraft, context, step, locations);
             run(preparation, this::prepared);
         }
@@ -1551,13 +1602,35 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 if (stopReason != null && (action == null || !started)) {
                     return finish(TaskModuleResult.failed("已停止后续操作"));
                 }
+                if (retryDelivery != null) {
+                    if (--spaceWait > 0) return TaskModuleResult.waiting(MaterialCollectionPreparation.WAIT_FOR_SPACE);
+                    var resume = retryDelivery;
+                    retryDelivery = null;
+                    deliveryTargets = plan.deliveryArea();
+                    if (restrictCleanup) context.workspace().restrictCleanupTo(deliveryTargets);
+                    resume.run();
+                }
                 if (scan != null) {
                     if (!scan.isDone()) return TaskModuleResult.waiting("正在扫描取货区域");
-                    sources = MaterialCollectionPreparation.containers(scan.join(), excluded);
+                    candidates.addAll(MaterialCollectionPreparation.containers(scan.join(), excluded));
                     scan = null;
-                    nextBatch();
+                    resolveNextSource();
+                } else if (!remainingSources.isEmpty()) {
+                    resolveNextSource();
                 } else if (action != null) {
+                    // Stop only between visits, after the warehouse has returned any borrowed box.
+                    if (yieldRequested && withdrawal != null && !cancelledTake && withdrawal.safeToStop()
+                            && (!loose.isEmpty() || !withdrawal.quantities().confirmed().isEmpty())) {
+                        cancelledTake = true;
+                        withdrawal.requestStop();
+                    }
                     var result = started ? action.tick() : action.start();
+                    if (action == preparation && preparation.waitingForSpace()
+                            && !context.workspace().hasManagedItems()) {
+                        paused = true;
+                        resumeDelay = 600;
+                        return TaskModuleResult.waiting(MaterialCollectionPreparation.WAIT_FOR_SPACE);
+                    }
                     started = true;
                     if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) {
                         return result;
@@ -1565,6 +1638,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     action = null;
                     settled.accept(result);
                 }
+                if (paused) return TaskModuleResult.waiting("已交付本批材料，等待继续");
                 return terminal == null ? TaskModuleResult.running("正在收集材料") : terminal;
             } catch (RuntimeException e) {
                 return finish(TaskModuleResult.failed(e.getMessage() == null ? "材料收集失败" : e.getMessage()));
@@ -1580,26 +1654,51 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 return;
             }
             warehouse = context.storageAutomation().warehouseManagement(context).forUse(WarehouseModule.ItemUse.MATERIAL);
-            plan.destinations().forEach(target -> {
+            deliveryTargets = plan.destinations();
+            if (restrictCleanup) context.workspace().restrictCleanupTo(deliveryTargets);
+            plan.deliveryArea().forEach(target -> {
                 excluded.addAll(target.entrances());
                 demand.begin(context.workspace().warehouse().position(target));
             });
             supplies = locations.emptyBoxSources(context);
             supplies.forEach(target -> excluded.addAll(target.entrances()));
             excluded.addAll(locations.taskStorage(context).emptyBoxContainers());
-            if (plan.source().type() == ResourceType.CATEGORY_ZONE) {
-                sources = warehouse.sources(plan.source(), excluded);
-                nextBatch();
-            } else {
-                var region = context.regions().get(plan.source().uuid());
-                if (region == null) throw new IllegalStateException("取货区域不存在");
-                scan = MaterialCollectionPreparation.scanRegion(new WorldScanModule(minecraft)::scan, dimension, region);
+            remainingSources.addAll(plan.sources());
+            resolveNextSource();
+        }
+
+        private void resolveNextSource() {
+            // Resolve at most one new area per tick, even when every scan is synchronous.
+            if (!remainingSources.isEmpty()) {
+                var ref = remainingSources.removeFirst();
+                if (ref.type() == ResourceType.REGION) {
+                    var region = context.regions().get(ref.uuid());
+                    if (region == null) throw new IllegalStateException("取货区域不存在");
+                    scan = MaterialCollectionPreparation.scanRegion(
+                            new WorldScanModule(minecraft)::scan, dimension, region);
+                    return;
+                }
+                candidates.addAll(warehouse.sources(ref, excluded));
+                var zone = context.categoryZones().get(ref.uuid());
+                if (zone != null) {
+                    zone.bindings().forEach(binding -> sampleAreas.add(binding.markerArea()));
+                }
+                if (!remainingSources.isEmpty()) return;
             }
+            // A region may include the sample chest of a different selected zone.
+            sources = ContainerTarget.distinct(candidates.stream().filter(target ->
+                    target.entrances().stream().noneMatch(p -> sampleAreas.stream().anyMatch(a -> a.contains(p))))
+                    .toList());
+            nextBatch();
         }
 
         private void nextBatch() {
             if (demand.remaining().isEmpty()) {
                 finish(TaskModuleResult.succeeded("材料已备齐"));
+                return;
+            }
+            if (yieldRequested && !acquired.isEmpty() && loose.isEmpty() && box.isEmpty() && packingStash == null) {
+                paused = true;
                 return;
             }
             pending.clear();
@@ -1683,6 +1782,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 pending.removeIf(id -> keys.stream().noneMatch(key -> WarehouseModule.ItemUse.MATERIAL.matches(id, key)
                         && pack.cargoRemainingCapacity(key, stackLimit(id)) > 0));
             }
+            if (yieldRequested && !loose.isEmpty()) pending.clear();
             if (pending.isEmpty() || plan.singleMaterialBoxes() && !loose.isEmpty()) {
                 if (loose.isEmpty()) finish(TaskModuleResult.failed(shortage));
                 else if (plan.boxedDelivery() && box.isEmpty()) emptyBox(this::packLoose);
@@ -1703,14 +1803,16 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             var item = new WarehouseModule.Item(id, wanted, stackLimit(id));
             var before = context.workspace().managedItems();
             var take = warehouse.withdraw(sources, List.of(item));
+            withdrawal = take;
             run(take, result -> {
+                withdrawal = null;
                 int count = take.quantities().confirmed().getOrDefault(id, 0);
                 if (count > 0) acquired.merge(id, count, Math::addExact);
                 if (!result.unconfirmed().isEmpty() || stopReason != null) {
                     finish(result);
                     return;
                 }
-                if (result.state() != TaskModuleState.SUCCEEDED) {
+                if (!cancelledTake && result.state() != TaskModuleState.SUCCEEDED) {
                     // Transfer reports ordinary range/capacity exhaustion per item. A failed
                     // borrow or return must leave this loop even if some material was taken.
                     boolean rangeEnded = result.message().endsWith(id + " 候选容器已用尽");
@@ -1818,7 +1920,21 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
         private void deliver(Map<String, Integer> items, Runnable after) {
             var requests = warehouses.storage(context, containerAccess);
-            if (plan.destinations().size() == 1) {
+            if (plan.mode() == MaterialRequirements.DeliveryMode.INDEPENDENT) {
+                var range = new WarehouseDepositRange<>(context.navigation(), deliveryTargets, items, true,
+                        (target, wanted) -> new CheckedDeposit(minecraft, context.workspace(), requests, target, wanted),
+                        this::observeDelivery);
+                run(range, result -> {
+                    creditDeliveries();
+                    if (!proceed(result)) return;
+                    if (range.remaining().isEmpty()) {
+                        after.run();
+                    } else {
+                        spaceWait = 600;
+                        retryDelivery = () -> deliver(range.remaining(), after);
+                    }
+                });
+            } else if (plan.destinations().size() == 1) {
                 var target = plan.destinations().getFirst();
                 var access = requests.transfer(target, items, false, null);
                 run(new WarehouseVisit(context.navigation(), target, () -> access), result -> {
@@ -4417,6 +4533,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                         routing.overflowDestination());
             }
             targets = destinations.stream()
+                    .filter(context.workspace()::allowsCleanup)
                     .sorted(Comparator.comparingDouble(target -> distance(target.position())))
                     .toList();
             if (targets.isEmpty() && !routing.enabled()) {

@@ -5,6 +5,11 @@ import java.util.Set;
 public interface FoodConsumptionPort {
     FoodStatus observe();
 
+    /** Require a known food before requesting ordinary warehouse stock by item ID. */
+    default boolean isFood(String itemId) {
+        return false;
+    }
+
     default int maxStackSize(String itemId) {
         return 64;
     }

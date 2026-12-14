@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.v2.runtime.MaterialBatch;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.domain.BlockPosition;
@@ -125,6 +126,51 @@ class MaterialCollectionPreparationTest {
             }
         }
         throw new AssertionError("盘点未结束");
+    }
+
+    @Test
+    void catalogUsesActualStackSizeAndOmitsPackingShells() {
+        var catalog = MaterialCatalog.entries();
+        assertEquals(16, catalog.stream().filter(item -> item.id().equals("minecraft:ender_pearl"))
+                .findFirst().orElseThrow().stackSize());
+        assertTrue(catalog.stream().noneMatch(item -> item.id().endsWith("shulker_box")));
+    }
+
+    @Test
+    void singleDeliveryCannotAlsoSupplyBoxes() {
+        supplies.add(at(1));
+        var task = task(parameters("{\"minecraft:glass\":10}"));
+        assertTrue(finish(task).message().contains("重叠"));
+        assertTrue(opened.isEmpty());
+    }
+
+    @Test
+    void independentKeepsOccupiedDestinationsExcludedFromSourcesButNotAvailableForDelivery() {
+        var params = parameters("{\"minecraft:glass\":10}");
+        params.put("targetRef", REGION);
+        params.put("deliveryMode", "INDEPENDENT");
+        live.put(at(1), CacheSnapshot.from(List.of(new ItemStack(Items.GLASS, 10))));
+        live.put(at(8), CacheSnapshot.EMPTY);
+        scan.complete(new WorldScanResult("", List.of(hit("chest", 1, null), hit("barrel", 8, null)), List.of()));
+        var task = task(params);
+        assertEquals(TaskModuleState.SUCCEEDED, finish(task).state());
+        assertEquals(2, task.result().deliveryArea().size());
+        assertEquals(List.of(at(8)), task.result().destinations().stream().map(ContainerTarget::position).toList());
+        assertEquals(Map.of(GLASS, 10), task.result().remaining());
+    }
+
+    @Test
+    void continuationCountsItsBoxContentsEvenAfterCollectionByPlayer() {
+        var params = parameters("{\"minecraft:glass\":10}");
+        workspace.progress().recordDelivery(at(1), Map.of("boxKey", 1));
+        MaterialBatch.of(workspace.progress()).boxContents.put("boxKey", Map.of(GLASS, 7));
+        live.put(at(1), CacheSnapshot.EMPTY);
+        for (String mode : List.of("INDEPENDENT", "APPEND")) {
+            params.put("deliveryMode", mode);
+            var task = task(params);
+            assertEquals(TaskModuleState.SUCCEEDED, finish(task).state());
+            assertEquals(Map.of(GLASS, 3), task.result().remaining());
+        }
     }
 
     @Test

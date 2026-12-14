@@ -25,8 +25,13 @@ public record CraftRestockResult(UUID runId, long finishedAtEpochMilli, String s
     }
 
     public record Destinations(Map<String, Integer> target, Map<String, Integer> robotWarehouse,
-            Map<String, Integer> overflow, Map<String, Integer> inventory) {
+            Map<String, Integer> overflow, Map<String, Integer> inventory, Map<String, Integer> sources) {
+        public Destinations(Map<String, Integer> target, Map<String, Integer> robotWarehouse,
+                Map<String, Integer> overflow, Map<String, Integer> inventory) {
+            this(target, robotWarehouse, overflow, inventory, Map.of());
+        }
         public Destinations {
+            sources = sources == null ? Map.of() : Map.copyOf(sources);
             target = Map.copyOf(target);
             robotWarehouse = Map.copyOf(robotWarehouse);
             overflow = Map.copyOf(overflow);

@@ -8,8 +8,28 @@ public record StoragePolicy(
         boolean refillLoose,
         Integer looseSlots,
         String partialBoxDestinationRef,
-        boolean refillLooseFullBoxes
+        boolean refillLooseFullBoxes,
+        String arrangement
 ) {
+    public StoragePolicy(StorageMode mode, int loosePercent, boolean allowPartialBoxes,
+            AreaBounds packingArea, boolean refillLoose, Integer looseSlots,
+            String partialBoxDestinationRef, boolean refillLooseFullBoxes) {
+        this(mode, loosePercent, allowPartialBoxes, packingArea, refillLoose, looseSlots,
+                partialBoxDestinationRef, refillLooseFullBoxes, null);
+    }
+
+    public static String arrangementOrDefault(String value) {
+        return switch (value == null ? "none" : value) {
+            case "none", "fixed-loose", "fixed-box", "compact-loose", "compact-box" ->
+                    value == null ? "none" : value;
+            default -> throw new IllegalArgumentException("箱内排列方式无效");
+        };
+    }
+
+    public boolean ordered() { return mode == StorageMode.MIXED && !arrangement.equals("none"); }
+    public boolean boxesFirst() { return arrangement.endsWith("-box"); }
+    public boolean compact() { return arrangement.startsWith("compact-"); }
+
     public StoragePolicy(StorageMode mode, int loosePercent, boolean allowPartialBoxes,
             AreaBounds packingArea, boolean refillLoose, Integer looseSlots,
             String partialBoxDestinationRef) {
@@ -26,6 +46,7 @@ public record StoragePolicy(
             new StoragePolicy(StorageMode.NORMAL, 50, false, null);
 
     public StoragePolicy {
+        arrangement = arrangementOrDefault(arrangement);
         mode = mode == null ? StorageMode.NORMAL : mode;
         allowPartialBoxes = mode == StorageMode.BOX_ONLY || allowPartialBoxes;
         refillLooseFullBoxes = mode == StorageMode.MIXED && refillLoose && refillLooseFullBoxes;
@@ -57,6 +78,6 @@ public record StoragePolicy(
     public StoragePolicy shift(int x, int z) {
         return new StoragePolicy(mode, loosePercent, allowPartialBoxes,
                 packingArea == null ? null : packingArea.shift(x, 0, z), refillLoose,
-                looseSlots, partialBoxDestinationRef, refillLooseFullBoxes);
+                looseSlots, partialBoxDestinationRef, refillLooseFullBoxes, arrangement);
     }
 }

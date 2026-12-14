@@ -1,17 +1,29 @@
 package dev.stowling.client;
 
 import dev.stowling.Stowling;
+import dev.stowling.client.automation.ItemIconService;
 import java.io.IOException;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
+import net.fabricmc.fabric.api.resource.v1.reloader.ResourceReloaderKeys;
 import net.minecraft.client.Minecraft;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 
 public final class StowlingClient implements ClientModInitializer {
     private StowlingRuntime runtime;
 
     @Override
     public void onInitializeClient() {
+        var resources = ResourceLoader.get(PackType.CLIENT_RESOURCES);
+        var iconListener = Identifier.fromNamespaceAndPath(Stowling.MOD_ID, "item_icons");
+        ResourceManagerReloadListener reloadIcons =
+                manager -> ItemIconService.SHARED.invalidateForReload();
+        resources.registerReloadListener(iconListener, reloadIcons);
+        resources.addListenerOrdering(ResourceReloaderKeys.Client.MODELS, iconListener);
         dev.stowling.client.automation.WorkstationSpeed.register();
         try {
             runtime = StowlingRuntime.start(Minecraft.getInstance());
@@ -21,6 +33,7 @@ public final class StowlingClient implements ClientModInitializer {
         }
         ClientTickEvents.END_CLIENT_TICK.register(client -> runtime.tick());
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            ItemIconService.SHARED.closeRenderQueue();
             if (runtime != null) {
                 runtime.close();
                 runtime = null;

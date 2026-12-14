@@ -86,7 +86,7 @@ function syncForm() {}
 /** @returns {void} */
 function renderList() {}
 /** @param {string} text @param {boolean} [error] @returns {void} */
-function showMessage(text, error = false) {messages.push({text, error});}
+const page = {showMessage(text, error = false) {messages.push({text, error});}};
 const source = fs.readFileSync(process.argv[1] + "/auto-classify-ui.js", "utf8");
 for (const name of ["unavailable", "locked", "readForm", "applySave", "saveTask"]) {
     const marker = name === "saveTask" ? "async function " + name + "(" : "function " + name + "(";

@@ -61,7 +61,32 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class TaskRunManagerTest {
     @Test
-    void schedulesRestockOnceAndOrdersAllWaitingWorkBySource() {
+    void optionalMealStaysAtTailAndSpecialMealWaitsForMovement() {
+        var point = UUID.randomUUID();
+        var nav = new RecordingNavigation(NavigationStatus.NAVIGATING, NavigationStatus.NAVIGATING);
+        var manager = new TaskRunManager(nav);
+        var first = task(step(point));
+        var second = task(step(point));
+        var normalMeal = new TaskDefinition(UUID.randomUUID(), "普通进食", TaskPriority.URGENT, false,
+                List.of(TaskStep.action(UUID.randomUUID(), ConfigValidator.AUTO_EAT, Map.of())), null, null,
+                false, false, null, null, new dev.stowling.v2.model.AutoEatOptions(false, null, 64, null, false));
+        var special = task(new TaskStep(UUID.randomUUID(), ConfigValidator.AUTO_EAT, Map.of()));
+        manager.start(first, coordinates(point));
+        manager.tick();
+        manager.start(second, coordinates(point));
+        manager.start(normalMeal, coordinates(point));
+        var meal = manager.start(special, coordinates(point));
+        var queued = manager.diagnostics().readRun(meal.runId()).events().getFirst();
+        assertEquals("QUEUED", queued.operation());
+        assertTrue(queued.details().contains(manager.status().orElseThrow().runId().toString()));
+        assertEquals(first.id(), manager.status().orElseThrow().taskId());
+        assertEquals(TaskRunState.RUNNING, manager.status().orElseThrow().state());
+        assertEquals(List.of(special.id(), second.id(), normalMeal.id()),
+                manager.queued().stream().map(TaskRunSnapshot::taskId).toList());
+    }
+
+    @Test
+    void schedulesRestockOnceAndOrdersAllOrdinaryWorkByArrival() {
         var clock = new MutableClock();
         var point = UUID.randomUUID();
         var nav = new RecordingNavigation(NavigationStatus.NAVIGATING, NavigationStatus.NAVIGATING);
@@ -110,14 +135,14 @@ class TaskRunManagerTest {
         assertEquals(running.runId(), manager.status().orElseThrow().runId());
         assertEquals(TaskRunState.RUNNING, manager.status().orElseThrow().state());
         assertEquals(restockRun.runId(), manager.pendingTask(restock.id()).orElseThrow().runId());
-        assertEquals(List.of(manualRestock.id(), move.id(), restock.id(), pickup.id(), classify.id(), refresh.id()),
+        assertEquals(List.of(pickup.id(), classify.id(), refresh.id(), restock.id(), manualRestock.id(), move.id()),
                 manager.queued().stream().map(TaskRunSnapshot::taskId).toList());
         manager.start(meal, config, null);
         assertEquals(TaskRunState.INTERRUPTING, manager.status().orElseThrow().state());
         assertEquals(meal.id(), manager.queued().getFirst().taskId());
         manager.tick();
         assertEquals(meal.id(), manager.status().orElseThrow().taskId());
-        for (var task : List.of(meal, manualRestock, move)) {
+        for (var task : List.of(meal, pickup, classify, refresh)) {
             assertEquals(task.id(), manager.status().orElseThrow().taskId());
             manager.cancel(manager.status().orElseThrow().runId());
             manager.tick();
@@ -253,7 +278,7 @@ class TaskRunManagerTest {
     }
 
     @Test
-    void pickupDiagnosticsIncludeItsUserSettingsAndThePreparedCacheRegion() {
+    void pickupDiagnosticsIncludeItsUserSettingsAndThePreparedCacheRegion() throws Exception {
         var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 5, -43, 32);
         var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 3, -44, 32, 7, -43, 32);
         var definition = new AutoClassifyDefinition(UUID.randomUUID(), "Pickup settings", true,
@@ -273,6 +298,18 @@ class TaskRunManagerTest {
         assertEquals(List.of(cache), context.regions());
         assertEquals(List.of(point), context.coordinates());
         assertEquals(tasks.getLast().id(), context.interruptionTask().id());
+        try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(
+                manager.diagnostics().download().bytes()))) {
+            var files = new java.util.HashMap<String, String>();
+            for (var file = zip.getNextEntry(); file != null; file = zip.getNextEntry()) {
+                files.put(file.getName(), new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            }
+            String settings = files.get("启动配置.json");
+            assertTrue(settings.contains("Pickup settings"));
+            assertTrue(settings.contains("region:" + cache.id()));
+            assertFalse(settings.contains("\"categoryZones\"") || settings.contains("\"coordinates\""));
+            assertTrue(files.get("事件记录.tsv").contains("排队"));
+        }
     }
 
     @Test

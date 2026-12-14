@@ -116,7 +116,7 @@ def test_material_task_card_keeps_delete_in_editor_and_reports_autosave() -> Non
     assert "header.append(title, button, run);" in rows
     assert "card.append(header, result, body, state);" in rows
     assert "Settings.switchControl(" in rows
-    assert 'showStatus(current.dirty ? "未保存修改" : "已自动保存")' in source
+    assert 'page.showMessage(current.dirty ? "未保存修改" : "已自动保存")' in source
     assert 'S.showToast("材料收集任务已删除")' in source
 
 
@@ -132,7 +132,7 @@ def test_material_unstackable_submenu_keeps_liquids_and_adds_collection_switches
         assert f'id="{option}"' in submenu
     for label in ("不收集水桶", "不收集岩浆桶", "不收集矿车"):
         assert f"<span>{label}</span>" in submenu
-    assert "投影中的潜影盒一律自动跳过" in submenu
+    assert "自动跳过投影内潜影盒" in submenu
 
     source = read("material-collection-ui.js")
     assert "if (iceInsteadOfWater.checked) skipWater.checked = false;" in source
@@ -162,20 +162,18 @@ def test_material_editor_groups_source_delivery_and_unstackable_settings() -> No
 def test_material_boxed_delivery_has_a_switchable_submenu_and_two_radio_choices() -> None:
     html = read("tasks.html")
     options = between(html, 'id="material-boxed-options"', "</div>")
-    assert 'id="material-mixed-boxes"' in options
-    assert 'id="material-pure-boxes"' in options
-    assert options.count('type="radio"') == 2
-    assert options.count('name="material-boxed-mode"') == 2
-    assert 'role="radiogroup"' in options
-    assert "混杂盒交付" in options
-    assert "纯净盒交付" in options
+    assert 'id="material-boxed-mode"' in options
+    assert 'value="mixed"' in options
+    assert 'value="pure"' in options
+    assert "杂盒（允许混装）" in options
+    assert "纯盒（单装一种）" in options
 
     source = read("material-collection-ui.js")
     assert 'Settings.optionalSection("按潜影盒交付"' in source
     assert 'byId("material-boxed-settings").replaceChildren(boxedSettings.root);' in source
-    assert ('pureBoxes.checked = '
-            'params?.singleMaterialBoxes?.toLowerCase() === "true"') in source
-    assert "singleMaterialBoxes: String(pureBoxes.checked)" in source
+    assert ('boxedMode.value = '
+            'params?.singleMaterialBoxes?.toLowerCase() === "true" ? "pure" : "mixed"') in source
+    assert 'singleMaterialBoxes: String(boxedMode.value === "pure")' in source
 
 
 def test_refresh_only_rereads_task_runs() -> None:

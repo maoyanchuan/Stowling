@@ -1,9 +1,6 @@
-import base64
-import io
 import json
 import shutil
 import subprocess
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -122,34 +119,6 @@ def test_summary_keeps_decisions_quantities_and_failures_for_the_selected_run() 
     assert "收尾失败" in result
     assert "任务背包={minecraft:shulker_box#" in result
     assert "全物品" in result
-
-
-def test_full_zip_contains_the_summary_snapshot_and_only_the_selected_run_events() -> None:
-    result = _run_model(
-        """
-        (async () => {
-            const context = {versions: {stowling: "test"}, categoryZones: [{bindings: [{id: "raw-binding"}]}]};
-            const batch = { session: "s", events: [
-                { runId: "selected", sequence: 1, details: "PREVIOUS_CYCLE_DIAGNOSTICS" },
-                { runId: "other", sequence: 2, details: "OTHER_RUN" }
-            ] };
-            const archive = await window.StowlingTaskMonitorModel.compressRunDiagnostics(
-                {...batch, context}, "selected", {state: "FAILED", message: "失败原因"});
-            return { data: Buffer.from(await archive.arrayBuffer()).toString("base64"), context };
-        })()
-        """
-    )
-    with zipfile.ZipFile(io.BytesIO(base64.b64decode(result["data"]))) as archive:
-        assert archive.namelist() == ["任务摘要.txt", "启动配置.json", "事件记录.tsv"]
-        assert archive.testzip() is None
-        assert archive.getinfo("事件记录.tsv").compress_type == zipfile.ZIP_DEFLATED
-        assert json.loads(archive.read("启动配置.json")) == result["context"]
-        summary = archive.read("任务摘要.txt").decode()
-        assert "失败原因" in summary and "raw-binding" not in summary
-        rows = archive.read("事件记录.tsv").decode().splitlines()
-        assert len(rows) == 2 and rows[0].startswith("序号\t")
-        assert rows[1].endswith("PREVIOUS_CYCLE_DIAGNOSTICS")
-        assert "OTHER_RUN" not in summary + rows[1]
 
 
 def test_task_progress_stays_cleared_when_older_poll_responses_arrive() -> None:
@@ -300,6 +269,8 @@ def test_log_buffer_prefers_backend_run_timestamps_and_sorts_chronologically() -
 
 def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll() -> None:
     tasks = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
+    status_start = tasks.index("    function progressStatusText(run)")
+    status_fn = tasks[status_start:tasks.index("\n    }", status_start) + len("\n    }")]
     render_start = tasks.index("    function renderMonitorLogs()")
     render_end = tasks.index("\n    }", render_start) + len("\n    }")
     render_fn = tasks[render_start:render_end]
@@ -336,7 +307,8 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
                 handleError: () => {{}}
             }};
             const runStateLabel = s => ({{ SUCCEEDED: "已完成", RUNNING: "运行中" }}[s] || s);
-            const runStateMessage = entry => entry.message || "";
+            const Monitor = window.StowlingTaskMonitorModel;
+            {status_fn}
             {render_fn}
 
             taskLogs.ingest([
@@ -366,7 +338,16 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
             const readingOrder = logList.children.map(row => row.children[1].textContent);
             const readingScroll = logList.scrollTop;
 
-            return {{ initialOrder, initialChildTags, initialScroll, pinnedOrder, pinnedScroll, readingOrder, readingScroll }};
+            taskLogs.clear();
+            for (const [index, runId] of ["a", "a", "b"].entries()) {{
+                taskLogs.ingest([{{ runId, taskName: "分类", state: "RUNNING",
+                    message: "存入 {{minecraft:stone=64}}，位置 BlockPosition[x=" + index + ", y=2, z=3]",
+                    updatedAt: "2026-12-02T16:12:0" + index + "Z" }}]);
+            }}
+            renderMonitorLogs();
+            const compact = logList.children.map(row => row.children[1].textContent);
+            return {{ initialOrder, initialChildTags, initialScroll, pinnedOrder, pinnedScroll,
+                readingOrder, readingScroll, compact, rawCount: taskLogs.entries().length }};
         }})()
         """
     )
@@ -383,7 +364,33 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
             "旧任务 · 任务已完成",
         ],
         "readingScroll": 110,
+        "compact": ["分类 · 正在存入物品", "分类 · 正在存入物品"],
+        "rawCount": 3,
     }
+
+
+def test_progress_messages_keep_actions_and_results_without_diagnostics() -> None:
+    result = _run_model(
+        """
+        (() => {
+            const {progressMessage} = window.StowlingTaskMonitorModel;
+            return [
+                ["RUNNING", "取出 {minecraft:stone=32}，位置 BlockPosition[x=-7, y=64, z=2]"],
+                ["WAITING", "等待容器打开 BlockPosition[x=1, y=2, z=3]"],
+                ["RUNNING", "正在前往 北岸 (1, 64, 9)"],
+                ["RUNNING", "调用接口 NavigationPort.startInteraction(target=...)"],
+                ["FAILED", "第 1.2 步（MOVE_TO_COORDINATE）执行失败: 目标维度不匹配"],
+                ["FAILED", "storage.confirm: timeout"],
+                ["SUCCEEDED", "分类结束。已分 256 件，异常 0 条"],
+                ["FAILED", "分类结束。已分 12 件，异常 2 条，未核对来源箱 [BlockPosition[x=8, y=9, z=0]]"]
+            ].map(([state, message]) => progressMessage({state, message}));
+        })()
+        """
+    )
+    assert result == [
+        "正在取出物品", "等待开箱", "正在前往 北岸", "", "目标维度不匹配",
+        "请查看日志", "已分 256 件", "已分 12 件，异常 2 条，有物品待核对",
+    ]
 
 
 def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
@@ -400,7 +407,7 @@ def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
                 INTERRUPTING: "正在中断", INTERRUPTION_FAILED: "中断收尾失败，队列暂停",
                 SUCCEEDED: "已完成", FAILED: "失败", CANCELLED: "已取消"
             }}[s] || s);
-            const runStateMessage = run => String(run.message || "");
+            const Monitor = window.StowlingTaskMonitorModel;
             const segments = Array.from({{ length: 8 }}, () => ({{
                 filled: false,
                 classList: {{
@@ -457,16 +464,35 @@ def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
             renderTaskProgress();
             const cleared = snapshot();
 
-            return {{ idle, runningOverWaiting, queuedOverHistory, latestCompleted, cleared }};
+            const meters = ["RUNNING", "WAITING", "FAILED", "CANCELLED", "INTERRUPTION_FAILED"]
+                .map(state => progressMeterState({{ state, completedSteps: 3, totalSteps: 8 }}, 8));
+            const zero = progressMeterState({{ state: "RUNNING", completedSteps: 0, totalSteps: 8 }}, 8);
+            const failed = progressMeterState({{ state: "FAILED", completedSteps: 0, totalSteps: 1 }}, 8);
+            const paused = progressMeterState({{ state: "WAITING", message: "分类已暂停：正在进食",
+                completedSteps: 1, totalSteps: 4 }}, 8);
+            const active = progressMeterState({{ state: "WAITING", message: "正在批量取出", totalSteps: 1 }}, 8);
+            return {{ idle, runningOverWaiting, queuedOverHistory, latestCompleted, cleared, meters,
+                zero, failed, paused, active }};
         }})()
         """
     )
     assert result == {
         "idle": {"label": "暂无运行任务", "value": "空闲", "state": "idle", "filled": 0, "detail": ""},
-        "runningOverWaiting": {"label": "自动进食", "value": "运行中", "state": "running", "filled": 4, "detail": "正在进食"},
-        "queuedOverHistory": {"label": "刷新缓存", "value": "排队中", "state": "queued", "filled": 1, "detail": "排队等待"},
+        "runningOverWaiting": {"label": "自动进食", "value": "运行中", "state": "flowing", "filled": 0, "detail": "正在进食"},
+        "queuedOverHistory": {"label": "刷新缓存", "value": "排队中", "state": "queued", "filled": 0, "detail": ""},
         "latestCompleted": {"label": "自动进食", "value": "已完成", "state": "succeeded", "filled": 8, "detail": "已进食"},
         "cleared": {"label": "暂无运行任务", "value": "空闲", "state": "idle", "filled": 0, "detail": ""},
+        "meters": [
+            {"tone": "running", "filled": 3, "label": "运行中 · 3 / 8"},
+            {"tone": "warning", "filled": 3, "label": "等待中 · 3 / 8"},
+            {"tone": "failed", "filled": 3, "label": "失败 · 3 / 8"},
+            {"tone": "cancelled", "filled": 3, "label": "已取消 · 3 / 8"},
+            {"tone": "failed", "filled": 3, "label": "收尾失败 · 3 / 8"},
+        ],
+        "zero": {"tone": "running", "filled": 0, "label": "运行中 · 0 / 8"},
+        "failed": {"tone": "failed", "filled": 0, "label": "失败"},
+        "paused": {"tone": "warning", "filled": 2, "label": "已暂停 · 1 / 4"},
+        "active": {"tone": "flowing", "filled": 0, "label": "等待中"},
     }
 
 
@@ -663,6 +689,13 @@ def test_download_fetches_complete_run_data_and_names_the_file_with_the_mod_vers
             const state = {{ runs: [{{ runId: "selected", state: "SUCCEEDED" }}] }};
             const requests = [];
             let download;
+            const elements = {{fullExportLogs: {{}}}};
+            const fetch = async path => {{
+                requests.push(path);
+                return new Response("server-archive", {{headers: {{
+                    "Content-Type": "application/zip", "X-Stowling-Version": "0.1.0-alpha.302"
+                }}}});
+            }};
             const Stowling = {{ request: async path => {{
                 requests.push(path);
                 return {{ context: {{ versions: {{ stowling: "0.1.0-alpha.302" }} }},
@@ -670,16 +703,18 @@ def test_download_fetches_complete_run_data_and_names_the_file_with_the_mod_vers
             }}, handleError: error => {{ throw error; }} }};
             const downloadLog = (blob, name) => {{ download = {{ blob, name }}; }};
             {handler}
+            if ({json.dumps(full)}) state.runs = [];
             if ({json.dumps(full)}) state.scans = [{{ id: "recent", finishedAt: "2026-12-11T11:44:00Z" }}];
             await exportMonitorLogs({json.dumps(full)});
             return {{ requests, name: download.name, type: download.blob.type,
-                text: {json.dumps(full)} ? "" : await download.blob.text() }};
+                text: await download.blob.text() }};
         }})()
         """
     )
-    assert result["requests"] == ["/v1/task-diagnostics/run/selected"]
+    assert result["requests"] == ["/v1/task-diagnostics/archive" if full else "/v1/task-diagnostics/run/selected"]
     assert "0.1.0-alpha.302" in result["name"]
     if full:
+        assert result["text"] == "server-archive"
         assert result["name"].endswith(".zip") and result["type"] == "application/zip"
     else:
         assert result["name"].endswith(".txt") and "Stowling 版本：0.1.0-alpha.302" in result["text"]

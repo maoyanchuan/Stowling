@@ -280,6 +280,13 @@ public final class TaskModuleCatalog {
                             reference(ConfigValidator.CACHE_LOCATION_REF, "待分类区", "resource-reference", true),
                             text(dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS, "分类区列表", true),
                             refreshSwitch("sourceBoxPreprocessingEnabled", "待分类区整盒预处理", false))),
+            action(dev.stowling.v2.model.TaskDefinition.ORGANIZE_ZONES, "整理分类区",
+                    "按分类区已有的储存策略完整整理储存箱。", List.of(
+                            booleanParameter("allZones", "全部分类区", false),
+                            booleanParameter("cachedOnly", "仅整理缓存异常箱子", false),
+                            text("targetRefs", "分类区和文件夹", false),
+                            reference("overflowRef", "溢出区", "resource-reference", false),
+                            reference("emptyBoxRef", "空盒仓库", "resource-reference", false))),
             action(
                     dev.stowling.v2.model.ContainerCacheRefresh.MODULE,
                     "刷新缓存",
@@ -321,12 +328,14 @@ public final class TaskModuleCatalog {
             action(
                     dev.stowling.v2.model.MaterialRequirements.MODULE,
                     "自动收集材料",
-                    "从仓库批量取出投影材料并交付到指定容器或区域。",
+                    "从仓库按投影或手动清单取料并交付到指定容器或区域。",
                     List.of(
                             reference(ConfigValidator.TARGET_REF, "交付位置",
                                     "resource-reference", true),
                             text(dev.stowling.v2.model.MaterialRequirements.PARAMETER,
                                     "材料清单", true),
+                            text(dev.stowling.v2.model.MaterialRequirements.DELIVERY_MODE, "交付模式", false),
+                            text(dev.stowling.v2.model.MaterialRequirements.MANUAL, "手动材料", false),
                             booleanParameter(
                                     dev.stowling.v2.model.MaterialRequirements.BOXED_DELIVERY,
                                     "按潜影盒交付", false),

@@ -46,7 +46,7 @@
         CALL: "接口调用", RETURN: "接口返回", WAIT: "等待确认", RESULT: "步骤结果",
         STEP: "步骤开始", ERROR: "异常", TIMEOUT: "超时", RESYNC: "重新读取",
         INVENTORY: "背包核对", CONDITION: "条件判断", LOOP: "下一批次",
-        STOP: "停止动作", STATE: "任务状态", DECISION: "处理决策"
+        STOP: "停止动作", STATE: "任务状态", DECISION: "处理决策", ANOMALY: "异常记录"
     });
 
     /**
@@ -600,6 +600,7 @@
             serial += 1;
             const entry = {
                 id: `run:${runId}:${serial}`,
+                runId,
                 time,
                 kind: "run",
                 taskName: asText(run.taskName, "未命名任务"),
@@ -708,6 +709,7 @@
                     state: entry.state,
                     message: entry.message
                 };
+                if (entry.runId) copy.runId = entry.runId;
                 if (entry.scanId) {
                     copy.scanId = entry.scanId;
                     copy.operation = entry.operation;
@@ -800,6 +802,48 @@
                 return `；${label}：${counts.reduce((sum, count) => sum + count, 0)} 件`
                     + `（${counts.length} 项）`;
             }).replace(/#([a-f0-9]{8})[a-f0-9]{56}/g, "#$1");
+    }
+
+    // Progress is a display-only summary. Keep the original message for reports and task details.
+    function progressMessage(run) {
+        const raw = asText(run.message);
+        if (run.state === "QUEUED" || raw === RUN_STATE_LABELS[run.state]) return "";
+        if (run.state === "INTERRUPTION_FAILED") return "队列已暂停，请检查收尾情况";
+        const summary = raw.match(/已分 (\d+) 件，异常 (\d+) 条/);
+        if (summary) {
+            const parts = ["已分 " + summary[1] + " 件"];
+            if (+summary[2]) parts.push("异常 " + summary[2] + " 条");
+            if (/待核实|未核对|未处理来源物品|背包账面余货|未确认/.test(raw)) parts.push("有物品待核对");
+            else if (run.state === "FAILED") parts.push(/空间不足|没有可用空间/.test(raw) ? "空间不足" : "请查看日志");
+            else if (raw.includes("已退回待分类区")) parts.push("部分已退回");
+            return parts.join("，");
+        }
+        const restocked = raw.match(/已补 \d+ 件/);
+        if (restocked && run.state === "SUCCEEDED") return restocked[0];
+        const message = raw.replace(/^第 [\d.]+ 步（[^）]+）\s*(?:执行失败)?[：:]?\s*/, "")
+            .replace(/^等待安全节点进食.*$/, "准备进食")
+            .replace(/^进食已结束，从安全节点恢复.*$/, "进食结束后继续任务")
+            .replace(/^.*已暂停：正在进食$/, "正在进食")
+            .replace(/^补货已到进食安全节点$/, "准备进食")
+            .replace(/^(?:正在批量)?(取出|存入)(?:\s*\{.*|$)/, "正在$1物品")
+            .replace(/^(借出|拆装)潜影盒 .*/, "正在$1潜影盒")
+            .replace(/^等待容器打开.*/, "等待开箱")
+            .replace(/^正在前往未加载区块 .*/, "正在前往未加载区域")
+            .replace(/^盘点完成，准备认领本轮分类货$/, "准备分类")
+            .replace(/^等待(?:批量存取|容器槽位|箱内移动)同步$|^立即读取原容器服务器快照.*/, "正在核对箱内物品")
+            .replace(/回执/g, "结果")
+            .replace(/(?:，?(?:操作)?位置|到)?\s*(?:BlockPosition|AreaBounds)\[[^\]]*\]/g, "")
+            .replace(/[（(]?-?\d+\s*[,，]\s*-?\d+\s*[,，]\s*-?\d+[）)]?/g, "")
+            .trim();
+        if (/未确认|待核实|待核对/.test(message) && run.state === "FAILED") return "请核对操作结果";
+        // Use a short player-facing clause, never a raw operation, item ID or argument list.
+        const parts = message.split(/[，,；;。\n]/).map(part => part.trim())
+            .filter(part => /[\u4e00-\u9fff]/.test(part)
+                && !/接口|模块|[a-zA-Z]{2}|[{}\[\]=_]/.test(part));
+        const reason = run.state === "FAILED" && parts.find(part => /失败|不足|未能|无法|超时|已满|不匹配/.test(part));
+        const brief = reason || parts[0] || "";
+        if (!brief && run.state === "FAILED") return "请查看日志";
+        return brief.length > 22 ? brief.slice(0, 21) + "…" : brief;
     }
 
     function duration(first, last) {
@@ -962,65 +1006,6 @@
         return lines.join("\n");
     }
 
-    // ZIP32 with UTF-8 names. CompressionStream supplies raw DEFLATE when supported.
-    async function zipReports(files) {
-        const encoder = new TextEncoder();
-        const parts = [];
-        const directory = [];
-        let offset = 0;
-        const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
-            let crc = index;
-            for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
-            return crc;
-        });
-        for (const [filename, text] of files) {
-            const name = encoder.encode(filename);
-            const bytes = encoder.encode(text);
-            let crc = 0xffffffff;
-            for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
-            let compressor;
-            try { compressor = new CompressionStream("deflate-raw"); }
-            catch { /* Older browsers can still open a ZIP with stored entries. */ }
-            const data = compressor
-                ? await new Response(new Blob([bytes]).stream().pipeThrough(compressor)).blob() : new Blob([bytes]);
-            const local = new DataView(new ArrayBuffer(30));
-            local.setUint32(0, 0x04034b50, true);
-            local.setUint16(4, 20, true);
-            local.setUint16(6, 0x0800, true);
-            local.setUint16(8, compressor ? 8 : 0, true);
-            local.setUint16(12, 0x21, true); // Earliest representable DOS date, 1980-01-01.
-            local.setUint32(14, ~crc, true);
-            local.setUint32(18, data.size, true);
-            local.setUint32(22, bytes.length, true);
-            local.setUint16(26, name.length, true);
-            parts.push(local, name, data);
-            const entry = new DataView(new ArrayBuffer(46));
-            entry.setUint32(0, 0x02014b50, true);
-            entry.setUint16(4, 20, true);
-            new Uint8Array(entry.buffer, 6, 26).set(new Uint8Array(local.buffer, 4));
-            entry.setUint32(42, offset, true);
-            directory.push(entry, name);
-            offset += local.byteLength + name.length + data.size;
-        }
-        const index = new Blob(directory);
-        const end = new DataView(new ArrayBuffer(22));
-        end.setUint32(0, 0x06054b50, true);
-        end.setUint16(8, files.length, true);
-        end.setUint16(10, files.length, true);
-        end.setUint32(12, index.size, true);
-        end.setUint32(16, offset, true);
-        return new Blob([...parts, index, end], { type: "application/zip" });
-    }
-
-    async function compressRunDiagnostics(batch, runId, run = {}) {
-        const rows = asObjects(batch.events).filter(event => event.runId === runId).map(diagnosticRow);
-        return zipReports([
-            ["任务摘要.txt", exportCurrentRun(batch, runId, run)],
-            ["启动配置.json", JSON.stringify(batch.context ?? null, null, 2)],
-            ["事件记录.tsv", [DIAGNOSTIC_HEADER, ...rows].join("\n")]
-        ]);
-    }
-
     /**
      * @param {Array<object>} runs
      * @returns {Array<object>}
@@ -1077,10 +1062,10 @@
     window.StowlingTaskMonitorModel = Object.freeze({
         queueEntries,
         createLogBuffer,
+        progressMessage,
         diagnosticMessage,
         exportDiagnostics,
         exportCurrentRun,
-        compressRunDiagnostics,
         exportRuns,
         diagnosticLabel
     });

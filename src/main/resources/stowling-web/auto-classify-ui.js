@@ -8,7 +8,13 @@
     const endpoint = "/v1/auto-classify-tasks";
     const cleanup = window.StowlingTaskCleanupSettings.create(
         document.querySelector("#auto-cleanup-settings"),
-        {allowContinue: false, facilities: true, defaultLabel: "使用本任务缓存位置"});
+        {
+            allowContinue: false,
+            facilities: true,
+            defaultLabel: "使用本任务缓存位置",
+            yieldRow: document.querySelector("#classification-yield")?.closest(".move-field"),
+            queueNote: document.querySelector("#pickup-queue-note")
+        });
     const boxSettings = window.StowlingEmptyBoxSettings?.create(
         document.querySelector("#auto-empty-box-settings"));
     const remainderSettings = window.StowlingClassificationRemainders?.create(
@@ -65,7 +71,7 @@
         classifyHeader: document.querySelector("#auto-sort-toggle"),
         classifyBody: document.querySelector("#auto-sort-body"),
         classifyEnabled: document.querySelector("#auto-classify-enabled"),
-        priority: document.querySelector("#auto-collect-priority"),
+        yieldMode: document.querySelector("#classification-yield"),
         message: document.querySelector("#auto-task-message"),
         resourceMessage: document.querySelector("#auto-resources-message"),
         newTask: document.querySelector("#new-auto-task"),
@@ -101,6 +107,27 @@
     const phaseDisabledControls = new Map();
     const autosave = Autosave.create(elements.form, saveTask,
         () => state.busy || state.loading || state.saving || state.switching);
+    const page = window.StowlingTaskEditor.create({
+        source: "auto-classify", form: elements.form, message: elements.message,
+        draftToggle: elements.draftToggle, autosave, problem,
+        expanded: () => state.expanded,
+        collapse() {
+            state.expanded = false;
+            updateControls();
+        }
+    });
+
+    function problem(reason) {
+        const text = (reason || Auto.validateDraft(state.draft, state.resources)[0] || "").split("；")[0];
+        return page.locate(text, [
+            [/检测间隔/, "auto-detection-interval"], [/检测点|拾取点/, "auto-detection-point"],
+            [/半径/, "auto-pickup-radius"], [/倒计时|延时/, "auto-follow-up-delay"],
+            [/后续任务/, "auto-follow-up-task"], [/空盒保留/, "auto-empty-cache-limit"],
+            [/空盒仓库/, "auto-empty-warehouse-location"], [/机器人仓库/, "robot-warehouse-location"],
+            [/总溢出|溢出/, "auto-overflow-storage-location"], [/不可分类/, "auto-unclassifiable-location"],
+            [/物品来源|缓存位置|来源容器/, "auto-cache-location"], [/分类区|分类目标/, "auto-classification-targets"]
+        ]);
+    }
 
     /** @param {HTMLElement} content @returns {void} */
     function wrapSettingsContent(content) {
@@ -119,16 +146,6 @@
     function locked() {
         return state.loading || state.busy || state.saving || state.switching
             || !state.ready || !Stowling.isConnected();
-    }
-
-    /**
-     * @param {string} text
-     * @param {boolean} [error]
-     * @returns {void}
-     */
-    function showMessage(text, error = false) {
-        elements.message.textContent = text;
-        elements.message.classList.toggle("error", error);
     }
 
     const canView = () => (typeof Stowling.canViewTask === "function"
@@ -226,6 +243,13 @@
     function renderClassificationTargets() {
         const selected = new Set(state.draft.classificationAreas.map(area => area.categoryZoneId));
         elements.targets.replaceChildren();
+        if (state.draft.kind === "CLASSIFICATION") {
+            for (const {value, label} of Picker.folderOptions(state.resources, ["category-zone"])) {
+                const option = new Option(label, value);
+                option.selected = selected.delete(value);
+                elements.targets.append(option);
+            }
+        }
         for (const zone of state.resources.categoryZones) {
             const option = new Option(zone.name || "未命名分类区", zone.id);
             const unstackable = zone.bindings?.length
@@ -241,7 +265,7 @@
         }
         for (const id of selected) {
             if (!id) continue;
-            const missing = new Option("已删除的分类区", id);
+            const missing = new Option(id.startsWith("folder:") ? "文件夹已空或已删除" : "已删除的分类区", id);
             missing.selected = true;
             missing.dataset.description = "请取消选择，再选择已有的分类区";
             elements.targets.append(missing);
@@ -253,6 +277,7 @@
     /** @returns {void} */
     function renderClassificationOrder() {
         const ids = state.draft.classificationAreas.map(area => area.categoryZoneId).filter(Boolean);
+        elements.targets.dataset.selectionNoun = ids.some(id => id.startsWith("folder:")) ? "选项" : "分类区";
         const names = [];
         for (const option of elements.targets.options) {
             const index = ids.indexOf(option.value);
@@ -274,7 +299,8 @@
         elements.detectionInterval.value = draft.detectionIntervalSeconds;
         elements.followUpDelay.value = draft.followUpDelaySeconds ?? "30";
         elements.followUpEnabled.checked = draft.followUpEnabled === true;
-        elements.priority.value = "NORMAL";
+        elements.yieldMode.value = draft.facilities?.yieldMode || "STAGE";
+        cleanup.syncSummary?.();
         if (elements.sourceBoxPreprocessing) {
             elements.sourceBoxPreprocessing.checked = draft.sourceBoxPreprocessingEnabled === true;
         }
@@ -354,7 +380,7 @@
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
             },
-            facilities: {...cleanup.read(), ...(kind === "CLASSIFICATION" && boxSettings
+            facilities: {...cleanup.read(), yieldMode: kind === "CLASSIFICATION" ? elements.yieldMode.value : "NEVER", ...(kind === "CLASSIFICATION" && boxSettings
                 ? {emptyBoxWarehouse: boxSettings.read()} : {})},
             cleanupDestinationRef: cleanup.read().destinationRef || ""
         };
@@ -382,9 +408,9 @@
             const cache = Auto.cacheLocations(state.resources)
                 .find(loc => loc.id === draft.cacheLocationRef);
             const zoneNames = [...new Set(
-                draft.classificationAreas.map((area) => state.resources
-                    .categoryZones.find((zone) => zone.id === area.categoryZoneId)
-                    ?.name || "分类区已删除")
+                draft.classificationAreas.map(({categoryZoneId: id}) => id.startsWith("folder:")
+                    ? "文件夹 · " + (state.resources.catalog.folders.find(folder => "folder:" + folder.id === id)?.name || "已删除")
+                    : state.resources.categoryZones.find(zone => zone.id === id)?.name || "分类区已删除")
             )];
             const source = cache?.name || (item.kind === "CLASSIFICATION"
                 ? "物品来源已删除" : "缓存位置已删除");
@@ -394,9 +420,7 @@
             } else if (zoneNames.length > 0) {
                 description = source + " → " + zoneNames.join("、");
             }
-            const priority = "普通";
-            const priorityText = item.kind === "CLASSIFICATION" ? "后台"
-                : item.kind === "PICKUP" ? priority : priority + " / 后台";
+            const priorityText = classification && item.cleanupPolicy?.yieldMode !== "NEVER" ? "阶段让位" : "不可中断";
             let row = rows.get(item.id);
             if (!row || row.standard !== standard || row.classification !== classification) {
                 if (row && formHost === row.body) {
@@ -650,7 +674,10 @@
 
         const boxHost = document.querySelector("#auto-empty-box-settings");
         if (boxHost) boxHost.hidden = !classification;
+        elements.yieldMode.closest(".move-field").hidden = !classification;
+        document.querySelector("#pickup-queue-note").hidden = !pickup;
         cleanup.setSupplyVisible?.(!classification);
+        cleanup.syncSummary?.();
         boxSettings?.refresh();
         const remainderHost = document.querySelector("#auto-remainder-settings");
         if (remainderHost) remainderHost.hidden = pickup;
@@ -667,7 +694,8 @@
             draftSvg.setAttribute("viewBox", "0 0 32 32");
             draftSvg.replaceChildren(...Array.from(replacement.children));
         }
-        elements.draftRun.hidden = !classification;
+        elements.draftRun.hidden = !kind;
+        elements.draftRun.setAttribute("aria-label", classification ? "运行分类任务" : "开启掉落物拾取");
         elements.combinedPreview.hidden = Boolean(kind);
         elements.cacheLabel.textContent = classification ? "物品来源" : "缓存位置";
         elements.followUpField.hidden = !pickup;
@@ -728,10 +756,8 @@
         elements.draftToggle.disabled = disabled;
         const isNew = state.active && !state.draft.id;
         elements.draft.hidden = !isNew;
-        void window.StowlingSettings.reveal(elements.draftBody, isNew && state.expanded);
-        elements.draftToggle.setAttribute("aria-expanded", String(isNew && state.expanded));
-        elements.draftToggle.setAttribute("aria-label",
-            `${state.expanded ? "收起" : "展开"}${elements.draftTitle.textContent}设置`);
+        page.disclose(elements.draftToggle, elements.draftBody, isNew && state.expanded,
+            elements.draftTitle.textContent);
         elements.remove.hidden = !state.draft.id || !editAllowed;
         elements.remove.disabled = disabled || !editAllowed || editingRunning;
         for (const [id, row] of rows) {
@@ -750,8 +776,6 @@
             row.listening.disabled = disabled || pending || (!active && selected && state.dirty)
                 || (!active && !runAllowed) || stopBlocked;
             row.listening.setAttribute("aria-busy", String(pending));
-            row.button.setAttribute("aria-expanded", String(expanded));
-            row.button.setAttribute("aria-label", `${expanded ? "收起" : "展开"}${item.name}设置`);
             if (row.listening) {
                 const action = row.listening.checked ? "关闭" : "开始";
                 row.listening.setAttribute("aria-label", `${action}任务：${item.name}`);
@@ -760,7 +784,7 @@
                     : !active && selected && state.dirty
                         ? "修改保存后可开始任务" : `${action}任务`;
             }
-            void window.StowlingSettings.reveal(row.body, expanded);
+            page.disclose(row.button, row.body, expanded, item.name);
             row.status.textContent = pending ? "正在切换任务状态"
                 : active ? classification ? "排队或运行中" : "监听中"
                     : selected && state.dirty ? "未保存修改" : "已保存";
@@ -775,13 +799,6 @@
         }
     }
 
-    /** @returns {void} */
-    function notifyCardOpen() {
-        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
-            detail: {source: "auto-classify"}
-        }));
-    }
-
     /**
      * @param {object | null} [item]
      * @param {string} [kind]
@@ -793,21 +810,18 @@
         }
         if (item && state.draft.id === item.id) {
             state.expanded = !state.expanded;
-            if (state.expanded) notifyCardOpen();
+            if (state.expanded) page.claim();
             updateControls();
             return;
         }
-        if (state.dirty && !window.confirm("当前修改尚未保存，切换任务会丢弃修改。继续？")) {
-            return;
-        }
-        autosave.cancel();
+        if (!page.switchDraft(state.dirty)) return;
         state.original = item;
         state.draftRevision = state.revision;
         state.draft = item ? Auto.draftFromTask(item)
             : Auto.newDraft(kind);
         state.active = !item;
         state.expanded = true;
-        notifyCardOpen();
+        page.claim();
         state.dirty = false;
         state.phase.collection = false;
         state.phase.pickup = false;
@@ -816,7 +830,7 @@
         state.phase.warehouse = false;
         syncForm();
         renderList();
-        showMessage(item ? "" : "配置完整后自动保存");
+        page.showMessage(item ? "" : "配置完整后自动保存");
     }
 
     /**
@@ -899,6 +913,7 @@
                 : response.item.enabled ? "已开始监听"
                     : pickup ? "已停止监听并取消当前任务" : "已停止监听，已排队任务会继续执行");
         } catch (error) {
+            if (enabled) page.startFailed(row.listening, error);
             Stowling.handleError(error, "切换任务运行状态失败");
         } finally {
             state.switching = false;
@@ -962,12 +977,12 @@
             payload = Auto.payload(state.draft, state.resources);
             delete payload.enabled;
         } catch (error) {
-            showMessage(String(error.message || error), true);
+            page.showMessage(String(error.message || error), true);
             return;
         }
         state.saving = true;
         try {
-            showMessage("正在自动保存…");
+            page.showMessage("正在自动保存…");
             const id = state.draft.id;
             const response = id
                 ? await Autosave.write(`${endpoint}/${encodeURIComponent(id)}`, "PUT",
@@ -977,7 +992,7 @@
                 : await Autosave.write(endpoint, "POST", payload);
             const preserveDirty = state.editVersion !== version;
             applySave(response, preserveDirty);
-            showMessage(preserveDirty ? "未保存修改" : "已自动保存");
+            page.showMessage(preserveDirty ? "未保存修改" : "已自动保存");
             const detail = id ? {
                 source: "auto-classify",
                 action: "update",
@@ -991,12 +1006,11 @@
                 ? new CustomEvent("stowling:tasks-changed", {detail})
                 : new Event("stowling:tasks-changed"));
         } catch (error) {
-            showMessage(String(error.message || "保存失败，请刷新重试。"), true);
+            page.showMessage(String(error.message || "保存失败，请刷新重试。"), true);
             Stowling.handleError(error, "保存自动分类失败");
         } finally {
             state.saving = false;
             updateControls();
-            if (state.dirty) autosave.schedule();
         }
     }
 
@@ -1031,7 +1045,7 @@
             renderList();
             Stowling.showToast("自动分类任务已删除");
         } catch (error) {
-            showMessage(String(error.message || "操作失败，请刷新重试"), true);
+            page.showMessage(String(error.message || "操作失败，请刷新重试"), true);
             Stowling.handleError(error, "删除自动分类失败");
         } finally {
             state.busy = false;
@@ -1040,12 +1054,14 @@
         }
     }
 
-    elements.newTask.addEventListener("click", () => selectTask(null, "PICKUP"));
-    elements.newClassification.addEventListener("click", () => selectTask(null, "CLASSIFICATION"));
+    page.bindEntry(elements.newTask, () => state.active && state.draft.kind === "PICKUP",
+        () => selectTask(null, "PICKUP"));
+    page.bindEntry(elements.newClassification, () => state.active && state.draft.kind === "CLASSIFICATION",
+        () => selectTask(null, "CLASSIFICATION"));
     elements.draftToggle.addEventListener("click", () => {
         if (!unavailable()) {
             state.expanded = !state.expanded;
-            if (state.expanded) notifyCardOpen();
+            if (state.expanded) page.claim();
             updateControls();
         }
     });
@@ -1095,13 +1111,8 @@
         if (event.target === elements.targets) renderClassificationOrder();
         state.editVersion += 1;
         state.dirty = true;
-        showMessage("未保存修改");
+        page.changed();
         updateControls();
-        autosave.schedule();
-    });
-    elements.form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        void autosave.flush();
     });
     elements.remove.addEventListener("click", () => void deleteTask());
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
@@ -1124,11 +1135,6 @@
     });
     document.addEventListener("stowling:refresh-task-status", ({detail}) => {
         syncClassificationRuns(detail.pending || []);
-    });
-    document.addEventListener("stowling:task-card-open", (event) => {
-        if (event?.detail?.source === "auto-classify" || !state.expanded) return;
-        state.expanded = false;
-        updateControls();
     });
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {
         state.recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];

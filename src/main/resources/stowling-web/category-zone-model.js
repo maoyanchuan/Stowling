@@ -48,6 +48,7 @@
         return {
             mode: String(value?.mode || "NORMAL"),
             loosePercent: Number(value?.loosePercent ?? 50),
+            ...(value?.arrangement ? {arrangement: value.arrangement} : {}),
             allowPartialBoxes: Boolean(value?.allowPartialBoxes),
             refillLoose: Boolean(value?.refillLoose),
             refillLooseFullBoxes: Boolean(value?.refillLoose && value?.refillLooseFullBoxes),

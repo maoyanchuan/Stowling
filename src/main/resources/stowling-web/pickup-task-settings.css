@@ -1,4 +1,48 @@
-/* Approved task template shared by pickup, classification, coordinate, auto-eat and refresh. */
+/* Shared card, switch and settings layout for task editors. */
+.task-switch-help {
+    display: inline-flex;
+    flex: none;
+    border-radius: 20px;
+}
+
+.task-switch-help:has(> [hidden]) {
+    display: none;
+}
+
+.task-switch-help[role="button"] {
+    cursor: help;
+}
+
+.task-switch-help > input:disabled {
+    pointer-events: none;
+}
+
+.task-switch-help:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+
+body[data-page="tasks"] .task-issue {
+    margin: 4px 0 12px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--danger) 9%, transparent);
+    color: var(--danger);
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+body[data-page="tasks"] .pickup-task-header + .task-issue {
+    margin-inline: var(--pickup-padding);
+}
+
+body[data-page="tasks"] [data-task-editor] [aria-invalid="true"] {
+    outline: 2px solid var(--danger);
+    outline-offset: 2px;
+    scroll-margin: 24px;
+}
+
 body[data-page="tasks"] .pickup-task-module {
     --pickup-padding: 20px;
     --pickup-control-height: 42px;
@@ -17,8 +61,8 @@ body[data-page="tasks"] .pickup-task-module {
 .pickup-task-body[hidden],
 #auto-overflow-settings[hidden],
 #auto-unified-overflow-settings[hidden],
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form)[hidden],
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) [hidden],
+[data-task-editor][hidden],
+[data-task-editor] [hidden],
 .task-select-menu[hidden],
 .task-select-trigger[hidden] {
     display: none !important;
@@ -102,12 +146,12 @@ body[data-page="tasks"] .pickup-task-title {
     --tile-right: var(--tile-amber-right);
 }
 
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) {
+[data-task-editor] {
     min-width: 0;
     margin: 0;
 }
 
-:is(.coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) fieldset {
+[data-task-editor] fieldset {
     display: block;
     min-width: 0;
     margin: 0;
@@ -115,13 +159,13 @@ body[data-page="tasks"] .pickup-task-title {
     border: 0;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .settings-copy {
+[data-task-editor] .settings-copy {
     flex: 1;
     min-width: 0;
     color: var(--text);
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) :is(.settings-copy, .move-field > span:first-child) label {
+[data-task-editor] :is(.settings-copy, .move-field > span:first-child) label {
     color: var(--text);
     font: inherit;
 }
@@ -149,34 +193,10 @@ body[data-page="tasks"] .pickup-task-title {
     min-width: min(240px, 100%);
 }
 
-/* Optional-section rows and disclosure arrows follow one unified template across all tasks. */
-body[data-page="tasks"] .pickup-task-module .settings-option-header {
-    position: relative;
-    isolation: isolate;
+/* Submenu rows with switches share the approved template's arrow and control spacing. */
+body[data-page="tasks"] [data-task-editor]:not([data-kind="COMBINED"]) .settings-option-header,
+body[data-page="tasks"] #auto-remainder-settings .settings-option-header {
     gap: 16px;
-    min-height: 82px;
-}
-
-body[data-page="tasks"] .pickup-task-module .settings-option-header::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    inset: 4px -12px;
-    border-radius: 10px;
-    background: var(--theme-hover, #34363c);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 140ms ease-out;
-}
-
-@media (hover: hover) {
-    body[data-page="tasks"] .pickup-task-module .settings-option-header:hover::before {
-        opacity: 1;
-    }
-}
-
-body[data-page="tasks"] .pickup-task-module .settings-option-header > .settings-row::before {
-    display: none;
 }
 
 body[data-page="tasks"] #auto-unified-overflow-settings
@@ -187,6 +207,7 @@ body[data-page="tasks"] .auto-eat-task-form .auto-eat-switch-row[data-enabled="f
 }
 
 body[data-page="tasks"] .pickup-task-module :is(.settings-chevron, .move-task-chevron):has(> svg),
+body[data-page="tasks"] [data-task-editor]:not([data-kind="COMBINED"]) .task-option-chevron,
 body[data-page="tasks"] #auto-remainder-settings .classification-overflow-chevron {
     display: inline-flex;
     align-items: center;
@@ -200,43 +221,54 @@ body[data-page="tasks"] #auto-remainder-settings .classification-overflow-chevro
     transform: none;
 }
 
+body[data-page="tasks"] [data-task-editor]:not([data-kind="COMBINED"]) .task-option-chevron[hidden],
+body[data-page="tasks"] [data-task-editor]:not([data-kind="COMBINED"])
+    :is(.settings-option, .auto-config-section)[data-enabled="false"] .task-option-chevron,
+body[data-page="tasks"] .pickup-task-module .settings-option[data-enabled="false"] .settings-chevron,
 body[data-page="tasks"] #auto-remainder-settings .classification-overflow-chevron[hidden],
 body[data-page="tasks"] #auto-remainder-settings
-    .auto-config-section[data-enabled="false"] .classification-overflow-chevron,
-body[data-page="tasks"] .pickup-task-module .settings-option[data-enabled="false"] .settings-chevron {
+    .auto-config-section[data-enabled="false"] .classification-overflow-chevron {
     display: none;
 }
 
 body[data-page="tasks"] .pickup-task-module :is(.settings-chevron, .move-task-chevron) > svg,
-#auto-remainder-settings .classification-overflow-chevron svg {
+:is(.task-option-chevron, #auto-remainder-settings .classification-overflow-chevron) svg {
     width: 17px;
     height: 17px;
     transition: transform 150ms ease-out;
 }
 
+body[data-page="tasks"] .pickup-task-module [aria-expanded="true"] > :is(.settings-chevron, .move-task-chevron):has(> svg),
+body[data-page="tasks"] .pickup-task-module .settings-disclosure > summary[aria-expanded="true"] .settings-chevron:has(> svg),
+body[data-page="tasks"] .pickup-task-module .settings-disclosure[open] > summary .settings-chevron:has(> svg) {
+    transform: none;
+}
+
 body[data-page="tasks"] .pickup-task-module [aria-expanded="true"] > :is(.settings-chevron, .move-task-chevron) > svg,
 body[data-page="tasks"] .pickup-task-module .settings-disclosure > summary[aria-expanded="true"] .settings-chevron > svg,
-#auto-remainder-settings [aria-expanded="true"] > .classification-overflow-chevron svg {
+body[data-page="tasks"] .pickup-task-module .settings-disclosure[open] > summary .settings-chevron > svg,
+[aria-expanded="true"] > :is(.task-option-chevron, .classification-overflow-chevron) svg {
     transform: rotate(180deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
     body[data-page="tasks"] .pickup-task-module :is(.settings-chevron, .move-task-chevron) > svg,
-    #auto-remainder-settings .classification-overflow-chevron svg {
+    :is(.task-option-chevron, #auto-remainder-settings .classification-overflow-chevron) svg {
         transition: none;
     }
 }
 
-body[data-page] .auto-eat-task-form .move-field .pickup-task-expand {
+body[data-page] .auto-eat-task-form .move-field .pickup-task-expand,
+body[data-page] .auto-eat-task-form .move-field .pickup-task-expand:hover:not(:disabled) {
     background: transparent;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .field-message {
+[data-task-editor]:not([data-kind="COMBINED"]) .field-message {
     margin: 8px 0 0;
     font-size: 13px;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form, .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .field-message:empty {
+[data-task-editor] .field-message:empty {
     display: none;
 }
 
@@ -280,16 +312,14 @@ body[data-page] .pickup-task-body {
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) {
+    [data-task-editor]:not([data-kind="COMBINED"]) {
     padding: 4px 20px 14px;
     font-size: 16px;
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form)
-    :is(.move-field, .auto-phase-header, .settings-row) {
+    [data-task-editor]:not([data-kind="COMBINED"])
+    :is(.move-field, .auto-phase-header, .settings-option-header, .settings-row) {
     position: relative;
     isolation: isolate;
     display: flex;
@@ -306,15 +336,13 @@ body[data-page]
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form)
-    .auto-phase-header {
+    [data-task-editor]:not([data-kind="COMBINED"])
+    :is(.auto-phase-header, .settings-option-header) {
     padding: 0;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form)
-    :is(.move-field, .auto-phase-header, .settings-row)::before {
+[data-task-editor]:not([data-kind="COMBINED"])
+    :is(.move-field, .auto-phase-header, .settings-option-header, .settings-row)::before {
     content: "";
     position: absolute;
     z-index: -1;
@@ -326,25 +354,27 @@ body[data-page]
     transition: opacity 140ms ease-out;
 }
 
+[data-task-editor]:not([data-kind="COMBINED"])
+    .settings-option-header > .settings-row::before {
+    content: none;
+}
+
 @media (hover: hover) {
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form)
-        :is(.move-field, .auto-phase-header, .settings-row):hover::before {
+    [data-task-editor]:not([data-kind="COMBINED"])
+        :is(.move-field, .auto-phase-header, .settings-option-header, .settings-row):hover::before {
         opacity: 1;
     }
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form)
+    [data-task-editor]:not([data-kind="COMBINED"])
     :is(label.move-field, label.settings-row) {
     color: var(--text);
     font: inherit;
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form)
+    [data-task-editor]:not([data-kind="COMBINED"])
     :is(.move-field > span:first-child, .settings-row > .settings-copy,
         .auto-phase-toggle, .settings-copy > strong) {
     min-width: 0;
@@ -354,22 +384,19 @@ body[data-page]
     overflow-wrap: anywhere;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form)
+[data-task-editor]:not([data-kind="COMBINED"])
     :is(.move-field > span:first-child, .settings-row > .settings-copy) {
     flex: 1;
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .auto-phase-toggle {
+    [data-task-editor]:not([data-kind="COMBINED"]) .auto-phase-toggle {
     gap: 12px;
     min-height: 82px;
     padding: 14px 0;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form)
+[data-task-editor]:not([data-kind="COMBINED"])
     .auto-phase-toggle > strong {
     flex: 1;
     min-width: 0;
@@ -378,8 +405,7 @@ body[data-page]
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .auto-phase-copy strong {
+    [data-task-editor]:not([data-kind="COMBINED"]) .auto-phase-copy strong {
     color: var(--text);
     font-size: 16px;
     font-weight: 400;
@@ -391,20 +417,17 @@ body[data-page]
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .auto-phase-body,
+    [data-task-editor]:not([data-kind="COMBINED"]) .auto-phase-body,
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .settings-detail {
+    [data-task-editor]:not([data-kind="COMBINED"]) .settings-detail {
     min-width: 0;
     margin: 0;
     padding: 0;
     border: 0;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .task-settings-inner,
-.material-task-form .task-cleanup-fields {
+[data-task-editor]:not([data-kind="COMBINED"]) .task-settings-inner,
+body[data-page] .material-task-form .task-cleanup-fields.settings-detail {
     padding: 2px 0 18px 20px;
 }
 
@@ -424,49 +447,53 @@ body[data-page] .auto-task-form:not([data-kind="COMBINED"]) .storage-slot-counte
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form)
-    :is(.auto-config-note, .settings-description, .auto-phase-copy small) {
+    [data-task-editor]:not([data-kind="COMBINED"])
+    :is(.auto-config-note, .move-target-note, .settings-description, .auto-phase-copy small) {
     color: var(--muted);
     font-size: 14px;
     line-height: 1.6;
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .settings-disclosure,
+    [data-task-editor]:not([data-kind="COMBINED"]) .settings-disclosure,
 body[data-page="tasks"] :is(#auto-empty-box-settings, #auto-remainder-settings, #material-boxed-settings) .settings-option {
     border: 0;
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .settings-detail
+    [data-task-editor]:not([data-kind="COMBINED"]) .task-cleanup-section {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+
+body[data-page]
+    [data-task-editor]:not([data-kind="COMBINED"])
     .move-field:has(> small) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(min(240px, 100%), 38%);
+    align-content: center;
     gap: 5px 16px;
     padding: 14px 0;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .move-field:has(> small)
+[data-task-editor]:not([data-kind="COMBINED"]) .move-field:has(> small)
     > span:first-child {
     grid-column: 1;
     grid-row: 1;
     align-self: end;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .move-field:has(> small)
+[data-task-editor]:not([data-kind="COMBINED"]) .move-field:has(> small)
     > .task-select-wrap {
     grid-column: 2;
     grid-row: 1 / span 2;
     align-self: center;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .move-field > small {
+[data-task-editor]:not([data-kind="COMBINED"]) .move-field > small {
     grid-column: 1;
     grid-row: 2;
     align-self: start;
@@ -478,8 +505,7 @@ body[data-page]
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) input[type="number"],
+    [data-task-editor]:not([data-kind="COMBINED"]) input[type="number"],
 body[data-page] .auto-eat-task-form input[type="text"],
 body[data-page] :is(.refresh-cache-task-form, .craft-restock-task-form) input[type="time"] {
     flex: 0 0 38%;
@@ -531,8 +557,9 @@ body[data-page] .material-task-form input[type="file"] {
 
 body[data-page] .material-task-form #material-preview-items {
     margin: 0;
-    padding-left: 18px;
-    font-family: var(--mono);
+    padding-left: 0;
+    list-style: none;
+    font-family: inherit;
     font-size: 13px;
     line-height: 1.7;
     color: var(--text);
@@ -548,8 +575,7 @@ body[data-page] .pickup-task-module input.settings-switch {
     --switch-pad: 5px;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .auto-switch-track {
+[data-task-editor]:not([data-kind="COMBINED"]) .auto-switch-track {
     flex: 0 0 56px;
     width: 56px;
     min-width: 56px;
@@ -557,8 +583,7 @@ body[data-page] .pickup-task-module input.settings-switch {
     min-height: 32px;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .auto-switch-track::after {
+[data-task-editor]:not([data-kind="COMBINED"]) .auto-switch-track::after {
     top: 5px;
     left: 5px;
     width: 22px;
@@ -566,8 +591,7 @@ body[data-page] .pickup-task-module input.settings-switch {
 }
 
 body[data-page]
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form)
+    [data-task-editor]:not([data-kind="COMBINED"])
     .auto-phase-switch input:checked + .auto-switch-track::after {
     transform: translateX(24px);
 }
@@ -576,8 +600,7 @@ body[data-page]
     display: contents;
 }
 
-:is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-    .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .move-field > .task-select-wrap {
+[data-task-editor]:not([data-kind="COMBINED"]) .move-field > .task-select-wrap {
     flex: 0 0 38%;
     min-width: min(240px, 100%);
 }
@@ -717,20 +740,16 @@ body[data-page] .task-select-option:focus-visible {
 
 @media (max-width: 600px) {
     body[data-page]
-        :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-            .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .move-field {
+        [data-task-editor]:not([data-kind="COMBINED"]) .move-field {
         flex-wrap: wrap;
         padding: 14px 0;
     }
 
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .move-field > span:first-child,
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .move-field > .task-select-wrap,
+    [data-task-editor]:not([data-kind="COMBINED"]) .move-field > span:first-child,
+    [data-task-editor]:not([data-kind="COMBINED"]) .move-field > .task-select-wrap,
     .auto-task-form .robot-warehouse-mode,
     body[data-page]
-        :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-            .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) input[type="number"],
+        [data-task-editor]:not([data-kind="COMBINED"]) input[type="number"],
     body[data-page] .material-task-form input[type="file"],
     body[data-page] .auto-eat-task-form input[type="text"],
     body[data-page] :is(.refresh-cache-task-form, .craft-restock-task-form) input[type="time"] {
@@ -774,14 +793,12 @@ body[data-page] .task-select-option:focus-visible {
     }
 
     body[data-page]
-        :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-            .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .settings-detail
+        [data-task-editor]:not([data-kind="COMBINED"])
         .move-field:has(> small) {
         grid-template-columns: minmax(0, 1fr);
     }
 
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .move-field:has(> small)
+    [data-task-editor]:not([data-kind="COMBINED"]) .move-field:has(> small)
         > .task-select-wrap {
         grid-column: 1;
         grid-row: 3;
@@ -805,9 +822,8 @@ body[data-page] .task-select-option:focus-visible {
 }
 
 @media (max-width: 480px) {
-    :is(.auto-task-form:not([data-kind="COMBINED"]), .coordinate-task-form,
-        .auto-eat-task-form, .refresh-cache-task-form, .craft-restock-task-form, .material-task-form) .task-settings-inner,
-    .material-task-form .task-cleanup-fields {
+    [data-task-editor]:not([data-kind="COMBINED"]) .task-settings-inner,
+    body[data-page] .material-task-form .task-cleanup-fields.settings-detail {
         padding-left: 10px;
     }
 }
@@ -937,4 +953,110 @@ body[data-page] .task-select-option:focus-visible {
     .craft-restock-source-row {
         grid-template-columns: minmax(0, 1fr);
     }
+}
+
+#material-add-fields {
+    display: grid;
+    grid-template-columns: minmax(100px, 1fr) 84px 80px auto;
+    align-items: center;
+    gap: 8px;
+}
+
+body[data-page] #material-add-fields > :is(input, select, div, span) {
+    flex: initial;
+    width: 100%;
+    min-width: 0;
+}
+
+.material-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(3, minmax(50px, 16%)) 32px;
+    gap: 6px;
+    align-items: center;
+    padding: 8px 0;
+    font-variant-numeric: tabular-nums;
+    font-size: 13px;
+}
+
+li.material-line {
+    border-top: 1px solid var(--line);
+}
+
+.material-line > span:not(:first-child) {
+    text-align: right;
+}
+
+body[data-page] .material-line button {
+    min-height: 30px;
+    padding: 3px;
+    font-size: 13px;
+}
+
+.material-line .short {
+    color: var(--danger, #b65037);
+    font-weight: 600;
+}
+
+#material-stock-note, #material-add-note {
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+#material-add-note:empty {
+    display: none;
+}
+
+@media (max-width: 600px) {
+    #material-add-fields { grid-template-columns: 1fr 1fr auto; }
+    #material-query { grid-column: 1 / -1; }
+    .material-preview-panel { padding: 10px; }
+    .material-line { grid-template-columns: minmax(0, 1fr) repeat(3, minmax(38px, 17%)) 26px; gap: 3px; }
+}
+
+#material-history-list {
+    padding: 0 12px;
+    max-height: 450px;
+    overflow: auto;
+}
+
+.material-record {
+    padding: 10px 0;
+    line-height: 1.65;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.material-record + .material-record {
+    border-top: 1px solid var(--line);
+}
+
+.material-record summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.material-record p { margin: 4px 0; }
+.material-record strong { display: block; margin-top: 12px; }
+.material-record small { font-size: 12px; }
+
+body[data-page] .material-preview-head label {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+}
+
+body[data-page] #material-missing {
+    width: 16px;
+    height: 16px;
+    min-height: 0;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+body[data-page] .material-preview-head button {
+    min-height: 32px;
+    padding: 6px 10px;
+    font-size: 13px;
 }

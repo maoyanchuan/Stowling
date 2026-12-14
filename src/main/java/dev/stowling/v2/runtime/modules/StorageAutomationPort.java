@@ -184,6 +184,31 @@ public interface StorageAutomationPort {
         throw new UnsupportedOperationException("当前环境未提供仓库存取");
     }
 
+    default TaskModuleExecutor organize(TaskExecutionContext context, List<ContainerTarget> targets,
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes) {
+        return WarehouseVisit.declined("当前环境未提供容器整理");
+    }
+
+    default TaskModuleExecutor restoreQuota(TaskExecutionContext context, ContainerTarget target,
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes) {
+        return WarehouseVisit.declined("当前环境无法腾出预留格");
+    }
+
+    /** Optional loose cargo for the freed slots. Credit only the net confirmed deposit. */
+    record QuotaDelivery(String item, int count, int stackLimit, java.util.function.IntConsumer settled) {
+        public QuotaDelivery {
+            if (item == null || item.isBlank() || dev.stowling.automation.ItemIdentity.isBox(item)
+                    || count <= 0 || stackLimit <= 0 || settled == null) {
+                throw new IllegalArgumentException("需要有效的待存散货和确认方式");
+            }
+        }
+    }
+
+    default TaskModuleExecutor restoreQuota(TaskExecutionContext context, ContainerTarget target,
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes, QuotaDelivery delivery) {
+        return restoreQuota(context, target, overflow, emptyBoxes);
+    }
+
     record WithdrawalRequest(ContainerTarget target, Set<String> matchingItemIds, boolean classificationBatch,
             Set<String> fullBoxCategories, boolean skipFailedSource) {
         public WithdrawalRequest {

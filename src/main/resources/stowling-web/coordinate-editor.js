@@ -51,10 +51,20 @@
     let categoryMenuOpen = null;
     let renamingFolderId = "";
     let folderMenuState = null;
+    let libraryQuery = "";
+    let libraryKindFilter = "all";
     const reveals = new WeakMap();
     const workspace = document.querySelector("#workspace") || document.body;
+    const shell = document.querySelector(".coordinate-shell");
     const nodes = {
         list: document.querySelector("#coordinate-list"),
+        search: document.querySelector("#coordinate-search"),
+        kindFilterButtons: Array.from(document.querySelectorAll("#coordinate-kind-filter [data-filter-kind]")),
+        collapseLibrary: document.querySelector("#library-collapse-toggle"),
+        wideToggle: document.querySelector("#editor-wide-toggle"),
+        kindBadge: document.querySelector("#editor-kind-badge"),
+        stageBadge: document.querySelector("#editor-stage-badge"),
+        jumpApply: document.querySelector("#editor-jump-apply"),
         add: document.querySelector("#add-coordinate"),
         kind: document.querySelector("#coordinate-kind"),
         kindWrap: document.querySelector(".coordinate-kind-select"),
@@ -76,6 +86,7 @@
         pointOptions: document.querySelector("#point-options"),
         regionFields: document.querySelector("#region-fields"),
         categoryFields: document.querySelector("#category-zone-fields"),
+        categorySetupRow: document.querySelector("#category-setup-row"),
         categoryBindings: document.querySelector("#category-bindings"),
         addCategoryBinding: document.querySelector("#add-category-binding"),
         form: document.querySelector("#coordinate-form"),
@@ -131,7 +142,8 @@
         const fields = {};
         for (const key of ["scope-mode", "recognition-mode", "storage-method", "no-cache-row",
             "no-cache-location", "ignore-support", "support-expand", "support-block-row",
-            "support-block", "bulk-ratio-row", "bulk-stacks",
+            "support-block", "bulk-ratio-row", "bulk-stacks", "bulk-percent",
+            "quota-unit", "arrangement-row", "arrangement", "quota-summary", "chest-preview",
             "per-item-row", "per-item-stacks",
             "refill-loose-row", "refill-loose", "refill-full-row", "refill-full",
             "ignore-positions", "positions-expand", "positions-panel", "positions-list",
@@ -448,6 +460,9 @@
         fields["ignore-support"].checked = values.ignoreSupportBlock;
         fields["support-block"].value = values.supportBlock;
         fields["bulk-stacks"].value = String(values.bulkStacks);
+        fields["quota-unit"].value = values.bulkPercent == null ? "slots" : "percent";
+        fields["bulk-percent"].value = String(values.bulkPercent ?? 50);
+        fields["arrangement"].value = values.arrangement || "none";
         fields["refill-loose"].checked = Boolean(values.refillLoose);
         fields["refill-full"].checked = Boolean(values.refillLooseFullBoxes);
         context.supportExpanded = values.ignoreSupportBlock;
@@ -488,6 +503,8 @@
             multiItemBindingsEnabled: fields["multi-bindings"].checked,
             multiItemBindings: Array.from(fields["rules-list"].children, readItemBinding),
             bulkStacks: fields["bulk-stacks"].valueAsNumber,
+            bulkPercent: fields["quota-unit"].value === "percent" ? fields["bulk-percent"].valueAsNumber : null,
+            arrangement: fields["arrangement"].value,
             refillLoose: fields["refill-loose"].checked,
             refillLooseFullBoxes: fields["refill-full"].checked,
         };
@@ -500,7 +517,15 @@
         fields["per-item-stacks"].disabled = !perItemSelected || context.active === false;
         reveal(fields["per-item-row"], perItemSelected, animate);
         const mixedStorage = fields["storage-method"].value === "mixed";
-        fields["bulk-stacks"].disabled = !mixedStorage || context.active === false;
+        const percent = fields["quota-unit"].value === "percent";
+        const off = !mixedStorage || context.active === false;
+        fields["bulk-stacks"].hidden = percent;
+        fields["bulk-percent"].hidden = !percent;
+        fields["bulk-stacks"].disabled = off || percent;
+        fields["bulk-percent"].disabled = off || !percent;
+        fields["quota-unit"].disabled = fields["arrangement"].disabled = off;
+        reveal(fields["arrangement-row"], mixedStorage, animate);
+        showArrangement(fields);
         reveal(fields["bulk-ratio-row"], mixedStorage, animate);
         const refillEnabled = mixedStorage && fields["refill-loose"].checked;
         fields["refill-loose"].disabled = !mixedStorage || context.active === false;
@@ -573,7 +598,9 @@
         if (context.active === false) return true;
         const fields = context.fields;
         if (fields["storage-method"].value === "mixed") {
-            const stacks = fields["bulk-stacks"].valueAsNumber;
+            const percent = fields["quota-unit"].value === "percent";
+            const stacks = percent ? 0 : fields["bulk-stacks"].valueAsNumber;
+            if (percent && !fields["bulk-percent"].checkValidity()) return false;
             if (!Number.isInteger(stacks) || stacks < 0 || stacks > 54) {
                 setStatus("散货占比请填写 0 到 54 之间的整数组数。", "error");
                 return false;
@@ -1402,7 +1429,9 @@
         syncKindMenu(kind);
         if (coordinate) {
             if (!coordinate.saved) {
+                coordinate.kind = kind;
                 setStatus(`已创建${kindLabel(kind)}草稿，请保存${kindLabel(kind)}。`, "success");
+                renderLibrary();
             }
             populateEditor(coordinate);
         }
@@ -1412,8 +1441,20 @@
     /** @param {Coordinate} coordinate @returns {void} */
     function populateEditor(coordinate) {
         const kind = state.editorKind || coordinate.kind || "point";
+        nodes.form.dataset.editorKind = kind;
         nodes.kindPicker.hidden = !state.showKindPicker;
-        nodes.title.textContent = `${kindLabel(kind)}编辑`;
+        nodes.title.textContent = coordinate.name?.trim() || `${kindLabel(kind)}编辑`;
+        if (nodes.kindBadge) {
+            nodes.kindBadge.textContent = kindLabel(kind);
+            nodes.kindBadge.dataset.kind = kind;
+        }
+        if (nodes.stageBadge && kind !== "category-zone") {
+            nodes.stageBadge.hidden = true;
+            nodes.stageBadge.textContent = "";
+        }
+        if (nodes.jumpApply && kind !== "category-zone") {
+            nodes.jumpApply.hidden = true;
+        }
         syncKindMenu(kind);
         nodes.subtitle.textContent = kind === coordinate.kind
             ? coordinateSummary(coordinate)
@@ -1431,6 +1472,9 @@
         setFieldGroupEnabled(nodes.pointOptions, kind === "point");
         setFieldGroupEnabled(nodes.regionFields, kind === "region");
         setFieldGroupEnabled(nodes.categoryFields, kind === "category-zone");
+        if (nodes.categorySetupRow) {
+            setFieldGroupEnabled(nodes.categorySetupRow, kind === "category-zone");
+        }
         if (kind === "category-zone") {
             updateCategoryOptionState();
             for (const card of nodes.categoryBindings.children) {
@@ -1509,7 +1553,9 @@
             + `stroke-linejoin="round">${iconPath}</svg>`
             + `<span class="coordinate-item-copy"><strong></strong><span class="coordinate-item-meta"></span></span>`;
         item.querySelector("strong").textContent = coordinate.name;
-        item.querySelector(".coordinate-item-meta").textContent = kindLabel(coordinate.kind);
+        const meta = item.querySelector(".coordinate-item-meta");
+        meta.textContent = kindLabel(coordinate.kind);
+        meta.dataset.kind = coordinate.kind;
         item.addEventListener("click", () => {
             if (coordinate.id === state.selectedId || !leaveEditor()) return;
             state.selectedId = coordinate.id;
@@ -1792,14 +1838,30 @@
         items[index]?.focus();
     });
 
+    /** @param {Coordinate} coordinate @returns {boolean} */
+    function matchesLibraryFilter(coordinate) {
+        if (libraryKindFilter !== "all" && coordinate.kind !== libraryKindFilter) return false;
+        if (!libraryQuery) return true;
+        return String(coordinate.name || "").toLowerCase().includes(libraryQuery);
+    }
+
+    /** @returns {boolean} */
+    function isLibraryFiltered() {
+        return Boolean(libraryQuery) || libraryKindFilter !== "all";
+    }
+
     /** @param {object} folder @returns {void} */
     function renderFolder(folder) {
-        const items = coordinates.filter(value => value.folderId === folder.id);
+        const filtered = isLibraryFiltered();
+        const allItems = coordinates.filter(value => value.folderId === folder.id);
+        const items = filtered ? allItems.filter(matchesLibraryFilter) : allItems;
+        if (filtered && !items.length) return;
         const isRenaming = renamingFolderId === folder.id;
+        const collapsed = filtered ? false : Boolean(folder.collapsed);
         const section = document.createElement("section");
         section.className = "coordinate-folder";
         section.dataset.folderId = folder.id;
-        section.dataset.collapsed = String(folder.collapsed);
+        section.dataset.collapsed = String(collapsed);
         section.dataset.hasActive = String(items.some(value => value.id === state.selectedId));
 
         const row = document.createElement("div");
@@ -2049,21 +2111,97 @@
             nodes.footer.textContent = "";
             return;
         }
+        const filtered = isLibraryFiltered();
         folders.forEach(renderFolder);
         const root = document.createElement("div");
         root.className = "coordinate-root-list";
         bindRootDrop(root);
-        coordinates.filter(coordinate => !coordinate.folderId)
-            .forEach(coordinate => renderItem(coordinate, root));
-        if (!root.children.length) {
-            root.append(document.createElement("div"));
-            root.firstElementChild.className = "coordinate-root-empty";
-            root.firstElementChild.textContent = "根目录暂无坐标";
+        const rootItems = coordinates.filter(coordinate => !coordinate.folderId
+            && (!filtered || matchesLibraryFilter(coordinate)));
+        rootItems.forEach(coordinate => renderItem(coordinate, root));
+        if (!filtered && !root.children.length) {
+            const empty = document.createElement("div");
+            empty.className = "coordinate-root-empty";
+            empty.textContent = "根目录暂无坐标";
+            root.append(empty);
         }
-        nodes.list.append(root);
-        nodes.footer.textContent = `${coordinates.length} 个资源 · ${folders.length} 个文件夹`;
-
+        if (root.children.length || !filtered) nodes.list.append(root);
+        const matched = filtered ? coordinates.filter(matchesLibraryFilter).length : coordinates.length;
+        if (filtered && matched === 0) {
+            const empty = document.createElement("div");
+            empty.className = "coordinate-filter-empty";
+            const copy = document.createElement("p");
+            copy.textContent = "没有符合筛选条件的位置";
+            const reset = document.createElement("button");
+            reset.type = "button";
+            reset.className = "ghost";
+            reset.textContent = "清除筛选";
+            reset.addEventListener("click", () => {
+                libraryQuery = "";
+                libraryKindFilter = "all";
+                if (nodes.search) nodes.search.value = "";
+                nodes.kindFilterButtons.forEach(btn => {
+                    btn.setAttribute("aria-pressed", String(btn.dataset.filterKind === "all"));
+                });
+                renderLibrary();
+            });
+            empty.append(copy, reset);
+            nodes.list.append(empty);
+        }
+        nodes.footer.textContent = filtered
+            ? `显示 ${matched} / ${coordinates.length} 个资源 · ${folders.length} 个文件夹`
+            : `${coordinates.length} 个资源 · ${folders.length} 个文件夹`;
     }
+
+    let libraryAutoCollapsed = false;
+
+    /** @param {boolean} collapsed @param {{auto?: boolean}} [options] @returns {void} */
+    function setLibraryCollapsed(collapsed, {auto = false} = {}) {
+        if (!shell) return;
+        shell.dataset.libraryCollapsed = String(Boolean(collapsed));
+        if (nodes.wideToggle) {
+            nodes.wideToggle.setAttribute("aria-pressed", String(Boolean(collapsed)));
+            const label = nodes.wideToggle.querySelector("span");
+            if (label) label.textContent = collapsed ? "展开位置库" : "宽屏编辑";
+            else nodes.wideToggle.textContent = collapsed ? "展开位置库" : "宽屏编辑";
+        }
+        if (!auto) {
+            libraryAutoCollapsed = false;
+            try {
+                window.sessionStorage?.setItem("stowling:coordinates-library-collapsed", collapsed ? "1" : "0");
+            } catch (_) {}
+        }
+    }
+
+    try {
+        if (window.sessionStorage?.getItem("stowling:coordinates-library-collapsed") === "1") {
+            setLibraryCollapsed(true);
+        }
+    } catch (_) {}
+    nodes.collapseLibrary?.addEventListener("click", () => setLibraryCollapsed(true));
+    nodes.wideToggle?.addEventListener("click", () => {
+        setLibraryCollapsed(shell?.dataset.libraryCollapsed !== "true");
+    });
+    nodes.search?.addEventListener("input", () => {
+        libraryQuery = nodes.search.value.trim().toLowerCase();
+        renderLibrary();
+    });
+    nodes.kindFilterButtons.forEach(btn => {
+        btn.addEventListener("click", () => {
+            libraryKindFilter = btn.dataset.filterKind || "all";
+            nodes.kindFilterButtons.forEach(other => {
+                other.setAttribute("aria-pressed", String(other === btn));
+            });
+            renderLibrary();
+        });
+    });
+    nodes.name.addEventListener("input", () => {
+        if (nodes.title) {
+            const kind = state.editorKind || selectedCoordinate()?.kind || "point";
+            nodes.title.textContent = nodes.name.value.trim() || `${kindLabel(kind)}编辑`;
+        }
+        scanEditor?.syncTitle?.();
+    });
 
     /** @returns {void} */
     function render() {
@@ -2534,7 +2672,36 @@
     }
 
     /** @param {CategoryOptionsContext} context @returns {void} */
+    function showArrangement(fields) {
+        const order = fields["arrangement"].value;
+        const byPercent = fields["quota-unit"].value === "percent";
+        const amount = fields[byPercent ? "bulk-percent" : "bulk-stacks"].valueAsNumber;
+        const reserve = Math.min(54, Math.max(0, Math.floor(byPercent ? (amount || 0) * 54 / 100 : (amount || 0))));
+        const preview = fields["chest-preview"];
+        preview.hidden = order === "none";
+        fields["quota-summary"].textContent = `双箱 · 散货 ${reserve} 格 / 盒子 ${54 - reserve} 格`
+            + (preview.hidden ? "" : " · 绿为散货，紫为盒子");
+        preview.replaceChildren();
+        if (preview.hidden) return;
+        const boxesFirst = order.endsWith("-box");
+        const first = boxesFirst ? 54 - reserve : reserve;
+        const count = Math.ceil(first * 0.6);
+        const start = order.startsWith("fixed") ? first : count;
+        const end = start + Math.ceil((54 - first) * 0.6);
+        for (let i = 0; i < 54; i++) {
+            const cell = document.createElement("i");
+            if (i < count || (i >= start && i < end)) {
+                cell.className = (i < count) === boxesFirst ? "box" : "loose";
+            }
+            preview.append(cell);
+        }
+    }
+
     function bindCategoryOptions(context) {
+        context.fields["quota-unit"].addEventListener("change", () => updateCategoryOptionState(context, false));
+        for (const key of ["bulk-stacks", "bulk-percent", "arrangement"]) {
+            context.fields[key].addEventListener("input", () => showArrangement(context.fields));
+        }
         for (const control of context.selects) {
             bindCategorySelect(control, () => {
                 if ([context.fields["storage-method"], context.fields["recognition-mode"]]
@@ -2604,6 +2771,20 @@
 
     bindCategoryOptions(globalCategoryContext);
     scanEditor = window.StowlingCoordinateScan.create(nodes.categoryFields, {
+        setupRow: nodes.categorySetupRow,
+        getTitle: () => nodes.name.value.trim() || selectedCoordinate()?.name || "母版画布",
+        triggerSave: () => nodes.form.requestSubmit(),
+        onCanvasVisibilityChange: inCanvas => {
+            if (inCanvas) {
+                if (shell?.dataset.libraryCollapsed !== "true") {
+                    libraryAutoCollapsed = true;
+                    setLibraryCollapsed(true, {auto: true});
+                }
+            } else if (libraryAutoCollapsed) {
+                libraryAutoCollapsed = false;
+                setLibraryCollapsed(false, {auto: true});
+            }
+        },
         readRegion: () => readRegionFields(nodes.categoryOverall),
         readBindings: readCategoryBindings,
         writeBindings: renderCategoryBindings,
@@ -2631,7 +2812,7 @@
             }
         },
         reveal,
-        setSaveEnabled: (enabled, reason = "", tone = "") => {
+        setSaveEnabled: (enabled, reason = "", tone = "", meta = {}) => {
             const submit = nodes.form.querySelector("button[type=submit]");
             submit.disabled = !enabled;
             if (!enabled && reason) {
@@ -2641,7 +2822,24 @@
                 submit.removeAttribute("title");
                 if (nodes.status.dataset.scanBlocked === "true") setStatus("");
             }
+            if (nodes.jumpApply) {
+                nodes.jumpApply.hidden = !meta?.jumpToCanvas;
+            }
+            if (nodes.stageBadge) {
+                if (meta?.stageText) {
+                    nodes.stageBadge.hidden = false;
+                    nodes.stageBadge.textContent = meta.stageText;
+                    nodes.stageBadge.dataset.stage = meta.stageTone || "";
+                } else {
+                    nodes.stageBadge.hidden = true;
+                    nodes.stageBadge.textContent = "";
+                    delete nodes.stageBadge.dataset.stage;
+                }
+            }
         }
+    });
+    nodes.jumpApply?.addEventListener("click", () => {
+        scanEditor?.focusApply?.();
     });
     document.addEventListener("pointerdown", event => {
         if (kindMenuOpen && !nodes.kindWrap.contains(event.target)) setKindMenuOpen(false);

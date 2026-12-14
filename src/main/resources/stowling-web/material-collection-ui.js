@@ -17,6 +17,7 @@
     const draftToggle = byId("toggle-material-draft");
     const draftBody = byId("material-draft-body");
     const file = byId("material-file");
+    const mode = byId("material-mode");
     const destination = byId("material-destination");
     const boxedDelivery = Settings.switchControl(byId("material-boxed-delivery"));
     const boxedMode = byId("material-boxed-mode");
@@ -31,7 +32,47 @@
     const sourceZone = byId("material-source-zone");
     const facilities = window.StowlingTaskCleanupSettings.create(
         byId("material-storage-settings"),
-        {facilities: true, fixedResumeMode: "CONTINUE", defaultLabel: "使用本任务交付位置"});
+        {
+            facilities: true,
+            fixedResumeMode: "CONTINUE",
+            defaultLabel: "使用本任务交付位置",
+            yieldRow: byId("material-yield")?.closest(".move-field")
+        });
+    facilities.setSupplyVisible(false);
+    const supply = byId("material-supply");
+    let supplySelection = [];
+
+    function renderSupply(selected) {
+        supplySelection = [...selected];
+        supply.replaceChildren();
+        for (const [ref, name] of locations) {
+            const label = name.replace(/^区域 · /, "[容器区域] ").replace(/^容器坐标 · /, "[箱子坐标] ");
+            const option = new Option(label, ref);
+            option.selected = selected.includes(ref);
+            supply.append(option);
+        }
+        Picker.group(supply);
+    }
+
+    supply.addEventListener("input", () => {
+        const selected = Array.from(supply.selectedOptions, option => option.value);
+        const added = selected.find(ref => !supplySelection.includes(ref));
+        supplySelection = added?.startsWith("region:") ? [added]
+            : added ? selected.filter(ref => ref.startsWith("coordinate:")) : selected;
+        for (const option of supply.options) option.selected = supplySelection.includes(option.value);
+    });
+
+    function cleanupSettings() {
+        const settings = facilities.read();
+        settings.yieldMode = byId("material-yield").value;
+        const region = supplySelection.find(ref => ref.startsWith("region:"));
+        settings.emptyBoxRefs = region ? [] : supplySelection;
+        if (region) settings.emptyBoxWarehouse = {
+            enabled: boxedDelivery.checked, warehouseRef: region, retainInCache: false, cacheLimit: 0
+        };
+        return settings;
+    }
+
     const sourceSettings = Settings.bindDisclosure(byId("material-source-settings"),
         byId("material-source-summary"), byId("material-source-options"));
     const deliverySettings = Settings.bindDisclosure(byId("material-delivery-settings"),
@@ -47,11 +88,18 @@
     const add = byId("new-material-task");
     const remove = byId("delete-material-task");
     const selects = window.StowlingTaskSelect?.create(form);
+    const historyPanel = byId("material-history");
+    const historyList = byId("material-history-list");
+    const historyStatus = byId("material-history-status");
+    const historySettings = Settings.bindDisclosure(historyPanel, byId("material-history-toggle"), historyList);
+    let historyEntries = [];
+    let historyRequest = 0;
     const taskRows = new Map();
     let formHost = draftBody;
     let rows = [];
     let locations = new Map();
     let sourceLocations = new Map();
+    let sourceSelection = [];
     let recentRuns = [];
     let activeRunsByTask = new Map();
     let pendingRuns = new Map();
@@ -59,12 +107,49 @@
     let current = null;
     let materials = {};
     let unsupported = {};
+    let manual = {};
+    let directory = {};
+    let inventory;
+    let inventoryError = "";
+    let stockRequest = 0;
+    const catalog = new Map();
+    const query = byId("material-query");
+    const quantity = byId("material-quantity");
+    const unit = byId("material-unit");
+    const addNote = byId("material-add-note");
+    const missingOnly = byId("material-missing");
+    const hasList = () => Object.keys(materials).length + Object.keys(manual).length > 0;
     let ready = false;
     let loading = false;
     let busy = false;
     let saving = false;
     let editVersion = 0;
     const autosave = Autosave.create(form, save, () => busy || loading || saving);
+    const page = window.StowlingTaskEditor.create({
+        source: "material", form, message: saveStatus,
+        draftToggle, autosave, problem,
+        expanded: () => current?.expanded,
+        collapse() {
+            current.expanded = false;
+            controls();
+        }
+    });
+
+    function materialError() {
+        if (!hasList()) return "请添加材料或上传投影，空清单不会覆盖已保存任务";
+        if (Object.keys(requestedMaterials()).length && !sourceSelection.length) return "请选择取货分类区或区域";
+        if (!destination.value) return "请选择交付容器或区域";
+        if (boxedDelivery.checked && supplySelection.includes(destination.value)) return "交付位置与空盒仓库不能相同";
+        return "";
+    }
+
+    function problem(reason) {
+        return page.locate(reason || materialError(), [
+            [/空盒/, "material-supply"], [/交付|目的地/, "material-destination"],
+            [/取货|来源/, "material-source-zone"], [/投影文件/, "material-file"],
+            [/清单|添加材料/, "material-query"]
+        ]);
+    }
 
     /** @param {string} id @returns {boolean} */
     function isShulkerBoxId(id) {
@@ -76,18 +161,6 @@
     function isMinecartId(id) {
         return id === "minecraft:minecart"
             || (id.startsWith("minecraft:") && id.endsWith("_minecart"));
-    }
-
-    /**
-     * @param {HTMLElement} button
-     * @param {HTMLElement} body
-     * @param {boolean} expanded
-     * @returns {void}
-     */
-    function disclose(button, body, expanded) {
-        button.setAttribute("aria-expanded", String(expanded));
-        body.inert = !expanded;
-        void Settings.reveal(body, expanded);
     }
 
     const canView = () => (typeof S.canViewTask === "function"
@@ -165,9 +238,7 @@
         const isDraft = current?.id === null;
         draft.hidden = !isDraft;
         draftToggle.disabled = disabled;
-        draftToggle.setAttribute("aria-label",
-            `${isDraft && current.expanded ? "收起" : "展开"}自动收集材料设置`);
-        disclose(draftToggle, draftBody, isDraft && current.expanded);
+        page.disclose(draftToggle, draftBody, isDraft && current.expanded, "自动收集材料");
         for (const [id, row] of taskRows) {
             const selected = current?.id === id;
             const activeRuns = activeRunsByTask.get(id) || [];
@@ -176,8 +247,6 @@
             const stopBlocked = running && !admin;
             const unsaved = selected && current.dirty;
             row.button.disabled = disabled;
-            row.button.setAttribute("aria-label",
-                `${selected && current.expanded ? "收起" : "展开"}${row.name}设置`);
             row.run.checked = pending ?? running;
             row.run.disabled = disabled || pending !== undefined
                 || (!running && (unsaved || !runAllowed)) || stopBlocked;
@@ -198,7 +267,7 @@
             if (row.result.textContent !== resultText) {
                 row.result.textContent = resultText;
             }
-            disclose(row.button, row.body, selected && current.expanded);
+            page.disclose(row.button, row.body, selected && current.expanded, row.name);
         }
     }
 
@@ -224,19 +293,30 @@
         Picker.group(destination);
     }
 
-    /** @param {string} selected @returns {void} */
+    /** @param {string[]} selected @returns {void} */
     function renderSources(selected) {
-        sourceZone.replaceChildren(new Option("请选择取货分类区或区域", ""));
-        for (const [value, label] of sourceLocations) {
-            sourceZone.append(new Option(label, value));
+        sourceSelection = [...selected];
+        sourceZone.replaceChildren();
+        const options = new Map(sourceLocations);
+        for (const value of selected) {
+            if (!options.has(value)) options.set(value, "原取货来源已失效，请重新选择");
         }
-        if (selected && !sourceLocations.has(selected)) {
-            const missing = new Option("原取货来源已删除，请重新选择", selected);
-            missing.disabled = true;
-            sourceZone.append(missing);
+        for (const [value, label] of options) {
+            const option = new Option(label, value);
+            option.selected = selected.includes(value);
+            option.dataset.selectionOrder = String(selected.indexOf(value));
+            sourceZone.append(option);
         }
-        sourceZone.value = selected;
         Picker.group(sourceZone, undefined, "category-zones", false);
+    }
+
+    /** @returns {void} */
+    function updateSources() {
+        const selected = new Set(Array.from(sourceZone.selectedOptions, option => option.value));
+        sourceSelection = [...sourceSelection.filter(value => selected.delete(value)), ...selected];
+        for (const option of sourceZone.selectedOptions) {
+            option.dataset.selectionOrder = String(sourceSelection.indexOf(option.value));
+        }
     }
 
     /** @returns {{requested: Record<string, number>, skippedShulkers: number}} */
@@ -270,6 +350,7 @@
                 }
             }
         }
+        for (const [id, count] of Object.entries(manual)) requested[id] = (requested[id] || 0) + count;
         return {requested, skippedShulkers};
     }
 
@@ -288,13 +369,18 @@
         const {requested} = computeMaterials();
         const count = Object.keys(requested).length;
         const warnings = Object.keys(unsupported).length;
-        const sourceName = sourceLocations.get(sourceZone.value) || "";
+        const sourceName = sourceSelection.map(ref => sourceLocations.get(ref) || "已失效来源").join("、");
         const sourcePart = sourceName ? ` · ${sourceName}` : "";
-        byId("material-source-description").textContent = Object.keys(materials).length
+        byId("material-source-description").textContent = hasList()
             ? `${count} 种材料${warnings ? ` · ${warnings} 种需人工处理` : ""}${sourcePart}`
             : warnings ? `${warnings} 种需人工处理${sourcePart}`
-                : sourceName || "未选择投影";
+                : sourceName || "尚未添加材料";
         const target = locations.get(destination.value) || "选择交付位置";
+        byId("material-mode-note").textContent = ({
+            INDEPENDENT: "新批次只用空箱，无空箱时等待。",
+            TOP_UP: "盘点交付处，只补已有之外的缺口。",
+            APPEND: "按完整清单交付，允许与原物品混放。"
+        })[mode.value];
         const method = deliveryMethod(boxedDelivery.checked, boxedMode.value === "pure");
         byId("material-delivery-description").textContent = `${target} · ${method}`;
         const rules = [];
@@ -305,24 +391,243 @@
         byId("material-unstackable-description").textContent = rules.join(" · ") || "默认跳过潜影盒";
     }
 
-    /** @returns {void} */
+    function lastCheck(entry, position) {
+        const chest = inventory?.containers?.find(box => box.dimension === entry.dimension
+            && box.positions.some(p => p.x === position.x && p.y === position.y && p.z === position.z));
+        if (!chest || !chest.recordedAt || !Number.isFinite(Date.parse(chest.recordedAt))
+                || Date.parse(chest.recordedAt) < entry.time) return "交付后未核对";
+        const time = new Date(chest.recordedAt).toLocaleString("zh-CN");
+        return `${chest.occupiedSlots === 0 ? "已取空" : "箱内有物品"} · ${time} 核对`;
+    }
+
+    function renderHistory() {
+        const expanded = new Set(Array.from(historyList.children).filter(row => row.open).map(row => row.dataset.id));
+        const names = {INDEPENDENT: "独立交付", TOP_UP: "补齐交付", APPEND: "追加交付"};
+        const states = {SUCCEEDED: "已完成", CANCELLED: "已取消", FAILED: "未完成", PREEMPTED: "已中断", SKIPPED: "已跳过"};
+        const label = id => catalog.get(id)?.name || id;
+        historyList.replaceChildren();
+        for (const entry of historyEntries) {
+            const row = S.element("details", "material-record");
+            row.dataset.id = entry.id;
+            row.open = expanded.has(entry.id);
+            const date = new Date(entry.time).toLocaleString("zh-CN");
+            row.append(S.element("summary", "", `${date} · ${states[entry.state] || entry.state} · ${entry.chests.length} 个箱子`));
+            row.append(S.element("p", "muted", `${names[entry.mode]} · ${entry.packing} · ${Object.keys(entry.required).length} 种材料`));
+            for (const [id, count] of Object.entries(entry.required)) {
+                const already = entry.existing[id] ? ` · 原有 ${entry.existing[id]}` : "";
+                row.append(S.element("p", "", `${label(id)} · 需要 ${count}${already} · 已交 ${entry.delivered[id] || 0} · 未交 ${entry.remaining[id] || 0}`));
+            }
+            for (const chest of entry.chests) {
+                const {x, y, z} = chest.position;
+                const where = `箱子 (${x}, ${y}, ${z})`;
+                const contents = Object.entries(chest.items).map(([id, count]) => `${label(id)} × ${count}`).join("、");
+                row.append(S.element("strong", "", where), S.element("small", "muted", lastCheck(entry, chest.position)),
+                    S.element("p", "", contents));
+            }
+            historyList.append(row);
+        }
+    }
+
+    async function loadHistory() {
+        const id = current?.id;
+        const serial = ++historyRequest;
+        historyPanel.hidden = !id;
+        if (!id) return;
+        historyStatus.textContent = "正在读取交付记录…";
+        try {
+            const entries = await S.request("/v1/material-history/" + encodeURIComponent(id));
+            if (serial !== historyRequest || current?.id !== id) return;
+            historyEntries = entries;
+            historyStatus.textContent = entries.length
+                ? `当前世界和维度 · ${entries.length} 批 · 展开查看箱子位置` : "当前世界和维度暂无交付记录";
+            renderHistory();
+        } catch {
+            if (serial === historyRequest) historyStatus.textContent = "暂时无法读取交付记录";
+        }
+    }
+
+    async function loadCatalog() {
+        try {
+            const entries = await S.request("/v1/material-catalog");
+            for (const entry of entries) catalog.set(entry.id, entry);
+            suggest();
+            if (current) { renderPreview(); renderHistory(); }
+        } catch {
+            addNote.textContent = "物品目录暂不可用，可按完整物品 ID 添加单件数量";
+        }
+    }
+
+    function suggest() {
+        const text = query.value.trim().toLowerCase();
+        const choices = [];
+        for (const {id, name} of catalog.values()) {
+            if (text && !name.toLowerCase().includes(text) && !id.includes(text)) continue;
+            choices.push(new Option(name, id));
+            if (choices.length >= 40) break;
+        }
+        byId("material-suggestions").replaceChildren(...choices);
+    }
+
+    function addMaterial() {
+        const text = query.value.trim().toLowerCase();
+        const id = catalog.get(text)?.id || catalog.get("minecraft:" + text)?.id
+            || [...catalog.values()].find(entry => entry.name.toLowerCase() === text)?.id
+            || (!catalog.size && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(text) ? text : "");
+        if (!id || isShulkerBoxId(id) || id === "minecraft:air") {
+            addNote.textContent = "请选择一种可收集的材料";
+            return;
+        }
+        const size = catalog.get(id)?.stackSize;
+        const factor = unit.value === "box" ? size * 27 : unit.value === "stack" ? size : 1;
+        const count = Number(quantity.value);
+        const amount = count * factor;
+        if (!Number.isInteger(count) || count <= 0 || !Number.isSafeInteger(amount)
+                || amount + (requestedMaterials()[id] || 0) > 2147483647) {
+            addNote.textContent = "请填写有效的正整数，按组或盒添加需先读取物品目录";
+            return;
+        }
+        manual[id] = (manual[id] || 0) + amount;
+        addNote.textContent = `已添加 ${catalog.get(id)?.name || id} × ${amount}`;
+        query.value = "";
+        suggest();
+        markDirty();
+        renderPreview();
+        query.focus();
+    }
+
+    function contains(area, p) {
+        return ["X", "Y", "Z"].every(axis => {
+            const a = area["first" + axis], b = area["second" + axis];
+            const value = p[axis.toLowerCase()];
+            return Math.min(a, b) <= value && value <= Math.max(a, b);
+        });
+    }
+
+    function stockTotals() {
+        if (inventory?.state !== "READY") return null;
+        const selected = new Set(sourceSelection);
+        for (const [ref, folder] of Object.entries(directory.catalog?.placements || {})) {
+            if (selected.has("folder:" + folder)) selected.add(ref);
+        }
+        const areas = [], excluded = [];
+        const cleanup = cleanupSettings();
+        const blocked = new Set([destination.value, ...(cleanup.emptyBoxRefs || []),
+            cleanup.emptyBoxWarehouse?.enabled ? cleanup.emptyBoxWarehouse.warehouseRef : null]);
+        for (const region of directory.regions || []) {
+            const ref = "region:" + region.id;
+            if (selected.has(ref)) areas.push(region);
+            if (blocked.has(ref)) excluded.push(region);
+        }
+        for (const zone of directory.categoryZones || []) {
+            const include = selected.has("category-zone:" + zone.id);
+            for (const binding of zone.bindings || []) {
+                if (include) areas.push(binding.storageArea);
+                if (include || binding.ruleId === "MARKER_CONTAINER_CONTENTS") {
+                    excluded.push(binding.markerArea);
+                }
+            }
+        }
+        const points = (directory.coordinates || []).filter(p => blocked.has("coordinate:" + p.id)
+            && (!p.dimension || p.dimension === inventory.currentDimension));
+        const totals = new Map();
+        let known = 0;
+        for (const box of inventory.containers) {
+            if (box.dimension !== inventory.currentDimension) continue;
+            if (sourceSelection.length && !box.positions.some(p => areas.some(area => contains(area, p)))) continue;
+            if (box.positions.some(p => excluded.some(area => contains(area, p))
+                    || points.some(q => p.x === q.x && p.y === q.y && p.z === q.z))) continue;
+            known++;
+            for (const entry of box.items) {
+                if (entry.key?.endsWith("@stowling:named_item")) continue;
+                totals.set(entry.itemId, (totals.get(entry.itemId) || 0) + entry.loose + entry.boxed);
+            }
+        }
+        return known ? {totals, known} : null;
+    }
+
+    async function refreshStock(force = false) {
+        const serial = ++stockRequest;
+        inventory = null;
+        inventoryError = "正在读取库存记录…";
+        renderPreview();
+        try {
+            const response = await S.request("/v1/warehouse-inventory" + (force ? "?force=true" : ""));
+            if (serial !== stockRequest) return;
+            inventory = response;
+            inventoryError = response.state === "READY" ? "" : response.message || "暂时无法读取库存";
+        } catch (error) {
+            if (serial !== stockRequest) return;
+            inventoryError = "库存未知 · " + error.message;
+        }
+        if (current) { renderPreview(); renderHistory(); }
+    }
+
+    // Edit the total while retaining the projection portion up to its current amount.
+    function setCount(id, count) {
+        const raw = [id];
+        if (id === "minecraft:potion") raw.push("minecraft:potion[water]");
+        if (id === "minecraft:ice" && iceInsteadOfWater.checked) raw.push("minecraft:water_bucket");
+        for (const key of raw) {
+            const keep = Math.min(count, materials[key] || 0);
+            if (keep) materials[key] = keep;
+            else delete materials[key];
+            count -= keep;
+        }
+        if (count) manual[id] = count;
+        else delete manual[id];
+        markDirty();
+        renderPreview();
+    }
+
     function renderPreview() {
         const {requested, skippedShulkers} = computeMaterials();
-        const counts = Object.entries(requested);
-        const hasMaterials = Object.keys(materials).length > 0;
-        preview.hidden = !hasMaterials && !Object.keys(unsupported).length;
-        byId("material-preview-title").textContent = `材料清单 · ${counts.length} 种`;
+        const stock = hasList() ? stockTotals() : null;
+        const gap = id => Math.max(0, requested[id] - (stock?.totals.get(id) || 0));
+        const counts = Object.entries(requested).sort(([a], [b]) => stock ? gap(b) - gap(a) : 0);
+        const missing = counts.filter(([id]) => gap(id)).length;
+        preview.hidden = !hasList() && !Object.keys(unsupported).length;
+        byId("material-preview-title").textContent = `材料清单 · ${counts.length} 种`
+            + (stock ? ` · 预计缺 ${missing} 种` : " · 库存未知");
+        const scope = sourceSelection.length ? "所选来源" : "当前维度";
+        byId("material-stock-note").textContent = stock
+            ? `${scope} · 已记录 ${stock.known} 个容器，含盒内材料。未记录的箱子和后续变动未计入，刷新只重读记录。`
+            : inventoryError || scope + "暂无可用记录，库存和缺口未知";
+        missingOnly.disabled = !stock;
         if (previewNote) {
             previewNote.textContent = skippedShulkers
                 ? `已自动跳过 ${skippedShulkers} 种潜影盒` : "";
             previewNote.hidden = !skippedShulkers;
         }
         items.replaceChildren();
-        if (hasMaterials && counts.length === 0) {
-            items.append(S.element("li", "muted", "按当前设置无需收集材料"));
+        if (hasList() && !counts.length) items.append(S.element("li", "muted", "按当前设置无需收集材料"));
+        if (stock && missingOnly.checked && counts.length && !missing) {
+            items.append(S.element("li", "muted", "按库存记录，材料已充足"));
         }
         for (const [id, count] of counts) {
-            items.append(S.element("li", "", `${id} × ${count}`));
+            if (missingOnly.checked && stock && !gap(id)) continue;
+            const name = catalog.get(id)?.name || id;
+            const row = S.element("li", "material-line");
+            row.dataset.item = id;
+            row.dataset.count = String(count);
+            const label = S.element("span", "", name);
+            label.title = id + (manual[id] ? ` · 手动 ${manual[id]} 个` : "");
+            const edit = S.element("button", "", String(count));
+            edit.type = "button";
+            edit.setAttribute("aria-label", `修改${name}的需求数量，当前 ${count} 个`);
+            edit.addEventListener("click", () => {
+                const answer = window.prompt(`${name} · 需求总数（个）`, String(count));
+                if (answer === null) return;
+                const value = Number(answer);
+                if (Number.isInteger(value) && value > 0 && value <= 2147483647) setCount(id, value);
+                else S.showToast("请输入有效的正整数");
+            });
+            const del = S.element("button", "", "×");
+            del.type = "button";
+            del.setAttribute("aria-label", "删除" + name);
+            del.addEventListener("click", () => setCount(id, 0));
+            row.append(label, edit, S.element("span", "", stock ? String(stock.totals.get(id) || 0) : "—"),
+                S.element("span", stock && gap(id) ? "short" : "", stock ? String(gap(id) || "充足") : "—"), del);
+            items.append(row);
         }
         for (const [id, count] of Object.entries(unsupported)) {
             items.append(S.element("li", "muted", `需人工处理 · ${id} × ${count}`));
@@ -331,17 +636,51 @@
         controls();
     }
 
+    query.addEventListener("input", suggest);
+    for (const input of [query, quantity]) input.addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
+            addMaterial();
+        }
+    });
+    byId("material-add").addEventListener("click", addMaterial);
+    byId("material-refresh").addEventListener("click", () => void refreshStock(true));
+    missingOnly.addEventListener("change", renderPreview);
+    byId("material-clear").addEventListener("click", () => {
+        if (!window.confirm("清空投影和手动材料？重新添加材料后才会保存。")) return;
+        materials = {};
+        manual = {};
+        unsupported = {};
+        file.value = "";
+        previewStatus.textContent = "可选，支持单独手动添加";
+        addNote.textContent = "";
+        markDirty();
+        renderPreview();
+    });
+
     /** @param {object|null} task @returns {void} */
     function fillForm(task) {
         const params = task?.steps[0].parameters;
         materials = params ? JSON.parse(params.materials) : {};
+        mode.value = task ? params.deliveryMode || "TOP_UP" : "INDEPENDENT";
+        manual = JSON.parse(params?.manualMaterials || "{}");
+        query.value = "";
+        quantity.value = "1";
+        unit.value = "one";
+        missingOnly.checked = false;
+        addNote.textContent = "";
         unsupported = {};
         file.value = "";
         renderDestinations(params?.targetRef || "");
-        renderSources(params?.sourceZoneRef || "");
+        renderSources(params?.sourceZoneRefs ? JSON.parse(params.sourceZoneRefs)
+            : params?.sourceZoneRef ? [params.sourceZoneRef] : []);
         const policy = task?.cleanupPolicy || {};
+        byId("material-yield").value = policy.yieldMode || "STAGE";
+        renderSupply(policy.emptyBoxWarehouse?.warehouseRef
+            ? [policy.emptyBoxWarehouse.warehouseRef] : policy.emptyBoxRefs || []);
         facilities.set({...policy, destinationRef: policy.destinationRef === params?.targetRef
             ? null : policy.destinationRef});
+        facilities.syncSummary?.();
         boxedDelivery.checked = params?.boxedDelivery?.toLowerCase() === "true";
         boxedMode.value = params?.singleMaterialBoxes?.toLowerCase() === "true" ? "pure" : "mixed";
         iceInsteadOfWater.checked = params?.iceInsteadOfWater?.toLowerCase() === "true";
@@ -350,17 +689,15 @@
             ? iceInsteadOfWater.checked : params.skipLava.toLowerCase() === "true";
         skipMinecarts.checked = params?.collectMinecarts?.toLowerCase() === "false";
         boxedSettings.refresh();
-        previewStatus.textContent = task ? "可上传新投影替换清单。"
-            : "上传后自动解析所需材料。";
-        showStatus(task ? "" : "上传投影、选择取货来源和交付位置后自动保存");
-        renderPreview();
-    }
-
-    /** @returns {void} */
-    function notifyCardOpen() {
-        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
-            detail: {source: "material"}
-        }));
+        previewStatus.textContent = task ? "换投影会保留手动添加的材料"
+            : "可选，支持单独手动添加";
+        page.showMessage(task ? "" : "添加材料、选择取货来源和交付位置后自动保存");
+        historySettings.setExpanded(false);
+        historyEntries = [];
+        renderHistory();
+        void loadHistory();
+        void refreshStock();
+        if (!catalog.size) void loadCatalog();
     }
 
     /** @param {object|null} task @returns {void} */
@@ -370,9 +707,12 @@
         if (busy || saving || !S.isConnected() || !row) return;
         if (current?.id === id) {
             current.expanded = !current.expanded;
+            if (current.expanded) {
+                void refreshStock();
+                void loadHistory();
+            }
         } else {
-            if (current?.dirty && !window.confirm("当前修改尚未保存。仍要切换任务吗？")) return;
-            autosave.cancel();
+            if (!page.switchDraft(current?.dirty)) return;
             current = {id, revision, task, expanded: true, dirty: false};
             row.body.append(form);
             formHost = row.body;
@@ -381,7 +721,7 @@
             unstackableSettings.setExpanded(false);
             fillForm(task);
         }
-        if (current.expanded) notifyCardOpen();
+        if (current.expanded) page.claim();
         controls();
         notifyCount();
         row.button.focus();
@@ -548,6 +888,7 @@
         try {
             const [tasks, resources] = await Promise.all([S.request(endpoint), Picker.load()]);
             const {coordinates = [], regions = [], categoryZones = []} = resources;
+            directory = resources;
             locations = new Map();
             for (const point of coordinates) {
                 locations.set(`coordinate:${point.id}`, `容器坐标 · ${point.name}`);
@@ -556,6 +897,9 @@
                 locations.set(`region:${region.id}`, `区域 · ${region.name}`);
             }
             sourceLocations = new Map();
+            for (const {value, label} of Picker.folderOptions?.(resources) || []) {
+                sourceLocations.set(value, label);
+            }
             for (const zone of categoryZones) {
                 sourceLocations.set(`category-zone:${zone.id}`, `分类区 · ${zone.name}`);
             }
@@ -563,8 +907,9 @@
                 sourceLocations.set(`region:${region.id}`, `区域 · ${region.name}`);
             }
             facilities.resources(coordinates, regions);
+            renderSupply(supplySelection);
             renderDestinations(destination.value);
-            renderSources(sourceZone.value);
+            renderSources(sourceSelection);
             ready = true;
             applyTasks(tasks);
             renderSummaries();
@@ -580,7 +925,7 @@
     async function parseFile() {
         const selected = file.files[0];
         if (!selected || busy || !current) return;
-        const retained = Object.keys(materials).length ? "。已保留原材料清单" : "";
+        const retained = hasList() ? "。已保留原材料清单" : "";
         if (!selected.name.toLowerCase().endsWith(".litematic")
                 || selected.size > 8 * 1024 * 1024) {
             previewStatus.textContent = "请选择 8 MiB 以内的 .litematic 文件" + retained;
@@ -597,6 +942,7 @@
                 body: selected
             });
             materials = result.items;
+            void refreshStock();
             unsupported = result.unsupported;
             markDirty();
             const warnings = Object.keys(unsupported).length;
@@ -613,50 +959,35 @@
         }
     }
 
-    /** @param {string} text @param {boolean} [error] @returns {void} */
-    function showStatus(text, error = false) {
-        saveStatus.textContent = text;
-        saveStatus.classList.toggle("error", error);
-    }
-
     /** @returns {void} */
     function markDirty() {
         editVersion += 1;
         current.dirty = true;
-        showStatus("未保存修改");
+        page.changed();
         controls();
-        autosave.schedule();
     }
 
     /** @returns {Promise<void>} */
     async function save() {
         if (busy || loading || saving || !current?.dirty || !S.isConnected()) return;
-        if (!Object.keys(materials).length) {
-            showStatus("请先上传投影文件", true);
-            return;
-        }
-        const hasRequested = Object.keys(requestedMaterials()).length > 0;
-        if (hasRequested && !sourceZone.value) {
-            showStatus("请选择取货分类区或区域", true);
-            return;
-        }
-        if (!destination.value) {
-            showStatus("请选择交付容器或区域", true);
-            return;
-        }
+        const error = materialError();
+        if (error) return page.showMessage(error, true);
         const id = current.id;
         const previousRevision = revision;
         const version = editVersion;
         const targetRef = destination.value;
-        const cleanup = facilities.read();
+        const cleanup = cleanupSettings();
         const payload = {
             steps: [{
                 ...(id ? {id: current.task.steps[0].id} : {}),
                 moduleId: moduleId,
                 parameters: {
                     targetRef,
-                    ...(sourceZone.value ? {sourceZoneRef: sourceZone.value} : {}),
+                    deliveryMode: mode.value,
+                    ...(sourceSelection.length > 1 ? {sourceZoneRefs: JSON.stringify(sourceSelection)}
+                        : sourceSelection.length ? {sourceZoneRef: sourceSelection[0]} : {}),
                     materials: JSON.stringify(materials),
+                    ...(Object.keys(manual).length ? {manualMaterials: JSON.stringify(manual)} : {}),
                     boxedDelivery: String(boxedDelivery.checked),
                     singleMaterialBoxes: String(boxedMode.value === "pure"),
                     iceInsteadOfWater: String(iceInsteadOfWater.checked),
@@ -669,7 +1000,7 @@
             cleanupPolicy: {...cleanup, destinationRef: cleanup.destinationRef || targetRef}
         };
         saving = true;
-        showStatus("正在自动保存…");
+        page.showMessage("正在自动保存…");
         try {
             const response = id
                 ? await Autosave.write(`${endpoint}/${id}`, "PUT",
@@ -678,6 +1009,7 @@
                         (latest) => latest.tasks.find((task) => task.id === id)))
                 : await Autosave.write(endpoint, "POST", payload);
             current.id = response.taskId || id;
+            if (!id) void loadHistory();
             if (editVersion === version) {
                 current.dirty = false;
             }
@@ -688,13 +1020,12 @@
                 previousRevision,
                 revision: response.revision
             } : null);
-            showStatus(current.dirty ? "未保存修改" : "已自动保存");
+            page.showMessage(current.dirty ? "未保存修改" : "已自动保存");
         } catch (error) {
-            showStatus(error.message, true);
+            page.showMessage(error.message, true);
         } finally {
             saving = false;
             controls();
-            if (current?.dirty) autosave.schedule();
         }
     }
 
@@ -727,6 +1058,7 @@
             }
             document.dispatchEvent(new Event("stowling:monitor-refresh"));
         } catch (error) {
+            if (enabled) page.startFailed(row.run, error);
             S.handleError(error, enabled ? "运行材料任务失败" : "关闭材料任务失败");
             document.dispatchEvent(new Event("stowling:monitor-refresh"));
         } finally {
@@ -784,13 +1116,7 @@
         activeRunsByTask = grouped;
     }
 
-    add.addEventListener("click", () => {
-        if (current?.id === null && current.expanded) {
-            draftToggle.focus();
-        } else {
-            selectTask(null);
-        }
-    });
+    page.bindEntry(add, () => current?.id === null, () => selectTask(null));
     draftToggle.addEventListener("click", () => selectTask(null));
     remove.addEventListener("click", () => void deleteTask());
     byId("refresh-move-tasks").addEventListener("click", () => void load());
@@ -807,13 +1133,12 @@
     });
     skipLava.addEventListener("change", renderPreview);
     skipMinecarts.addEventListener("change", renderPreview);
+    sourceZone.addEventListener("input", updateSources);
     form.addEventListener("input", (event) => {
-        renderSummaries();
+        if ([query, quantity, unit, missingOnly, file].includes(event.target)
+                || event.target.closest?.("#material-preview-items")) return;
+        renderPreview();
         if (current && event.target !== file) markDirty();
-    });
-    form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        void autosave.flush();
     });
     document.addEventListener("stowling:tasks-changed", (event) => {
         const detail = event?.detail;
@@ -834,13 +1159,15 @@
         syncActiveRuns(pending);
         controls();
     });
-    document.addEventListener("stowling:task-card-open", (event) => {
-        if (event?.detail?.source === "material" || !current?.expanded) return;
-        current.expanded = false;
-        controls();
-    });
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {
+        const before = current?.id && latestRunFor(current.id);
         recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
+        const after = current?.id && latestRunFor(current.id);
+        if (after && !ACTIVE_STATES.has(after.state)
+                && (before?.runId !== after.runId || before?.state !== after.state)) {
+            void loadHistory();
+            void refreshStock();
+        }
         controls();
     });
     S.onConnected(load);

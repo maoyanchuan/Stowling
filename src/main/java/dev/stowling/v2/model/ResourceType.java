@@ -5,6 +5,7 @@ public enum ResourceType {
     REGION("region"),
     WAREHOUSE("warehouse"),
     CATEGORY_ZONE("category-zone"),
+    FOLDER("folder"),
     TASK("task"),
     OUTPUT("output");
 

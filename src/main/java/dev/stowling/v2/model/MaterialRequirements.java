@@ -9,6 +9,33 @@ import java.util.regex.Pattern;
 public final class MaterialRequirements {
     public static final String MODULE = "COLLECT_SCHEMATIC_MATERIALS";
     public static final String SOURCE_ZONE_REF = "sourceZoneRef";
+    public static final String SOURCE_ZONE_REFS = "sourceZoneRefs";
+
+    public static List<ResourceReference> sources(Map<String, String> parameters) {
+        String single = parameters.get(SOURCE_ZONE_REF);
+        String multiple = parameters.get(SOURCE_ZONE_REFS);
+        if (single != null && multiple != null) throw new IllegalArgumentException("取货来源重复设置");
+        var refs = multiple != null ? ContainerCacheRefresh.readReferences(multiple)
+                : single == null || single.isBlank() ? List.<ResourceReference>of()
+                : List.of(ResourceReference.parse(single));
+        if (refs.stream().anyMatch(ref -> !TaskAreaSelection.AREAS.contains(ref.type()))) {
+            throw new IllegalArgumentException("材料取货来源必须是分类区、普通区域或文件夹");
+        }
+        return refs;
+    }
+
+    public static final String DELIVERY_MODE = "deliveryMode";
+    public enum DeliveryMode { INDEPENDENT, TOP_UP, APPEND }
+
+    public static DeliveryMode deliveryMode(Map<String, String> parameters) {
+        try {
+            return DeliveryMode.valueOf(parameters.getOrDefault(DELIVERY_MODE, "TOP_UP"));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("材料交付模式无效", e);
+        }
+    }
+
+    public static final String MANUAL = "manualMaterials";
     public static final String PARAMETER = "materials";
     public static final String BOXED_DELIVERY = "boxedDelivery";
     public static final String SINGLE_MATERIAL_BOXES = "singleMaterialBoxes";
@@ -29,7 +56,25 @@ public final class MaterialRequirements {
     }
 
     public static Map<String, Integer> forCollection(Map<String, String> parameters) {
-        Map<String, Integer> original = parse(parameters.get(PARAMETER));
+        String manual = parameters.get(MANUAL);
+        String projection = parameters.get(PARAMETER);
+        if (manual == null) return filtered(parameters, parse(projection));
+        var items = new LinkedHashMap<>(filtered(parameters,
+                "{}".equals(projection) ? Map.of() : parse(projection)));
+        try {
+            parse(manual).forEach((id, count) -> {
+                if (id.equals(WATER_BOTTLE) || dev.stowling.automation.ItemIdentity.isBox(id)) {
+                    throw new IllegalArgumentException("手动清单不支持投影水瓶或潜影盒");
+                }
+                items.merge(id, count, Math::addExact);
+            });
+        } catch (ArithmeticException e) {
+            throw new IllegalArgumentException("材料合计数量过大", e);
+        }
+        return java.util.Collections.unmodifiableMap(items);
+    }
+
+    private static Map<String, Integer> filtered(Map<String, String> parameters, Map<String, Integer> original) {
         boolean ice = Boolean.parseBoolean(parameters.get(ICE_INSTEAD_OF_WATER));
         boolean skipWater = Boolean.parseBoolean(parameters.get(SKIP_WATER_BUCKETS));
         // Older tasks used a single setting for the ice substitution and the lava exclusion.

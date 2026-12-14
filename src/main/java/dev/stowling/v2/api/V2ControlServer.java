@@ -384,6 +384,29 @@ public final class V2ControlServer implements AutoCloseable {
             }
             return;
         }
+        if (path.startsWith("/v1/material-history/")) {
+            requireMethod(method, "GET");
+            requireEmpty(body);
+            var id = uuid(path.substring("/v1/material-history/".length()));
+            if (access != null) access.authorizeTask("GET", "/v1/tasks/" + id);
+            if (!dev.stowling.v2.model.MaterialRequirements.isCollectionTask(service.task(id).steps())) {
+                throw invalid("请选择自动收集材料任务");
+            }
+            sendJson(exchange, 200, taskRuns == null ? List.of() : taskRuns.materialHistory().forTask(id));
+            return;
+        }
+        if ("/v1/auto-eat-foods".equals(path)) {
+            requireMethod(method, "GET");
+            requireEmpty(body);
+            sendJson(exchange, 200, dev.stowling.client.automation.AutoEatFoodCatalog.entries());
+            return;
+        }
+        if ("/v1/material-catalog".equals(path)) {
+            requireMethod(method, "GET");
+            requireEmpty(body);
+            sendJson(exchange, 200, dev.stowling.client.automation.MaterialCatalog.entries());
+            return;
+        }
         if ("/v1/warehouse-inventory".equals(path)) {
             requireMethod(method, "GET");
             requireEmpty(body);
@@ -406,6 +429,21 @@ public final class V2ControlServer implements AutoCloseable {
             requireMethod(method, "GET");
             requireEmpty(body);
             sendJson(exchange, 200, service.categoryRules());
+            return;
+        }
+        if (path.equals("/v1/task-diagnostics/archive")) {
+            requireMethod(method, "GET");
+            requireEmpty(body);
+            if (access != null) throw WebAccess.forbidden();
+            var report = service.diagnosticDownload();
+            var headers = exchange.getResponseHeaders();
+            headers.set("Content-Type", "application/zip");
+            headers.set("Cache-Control", "no-store");
+            headers.set("X-Stowling-Version", report.version().replaceAll("[^a-zA-Z0-9._-]", "_"));
+            exchange.sendResponseHeaders(200, report.bytes().length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(report.bytes());
+            }
             return;
         }
         if (path.startsWith("/v1/task-diagnostics/run/")) {
@@ -1083,14 +1121,16 @@ public final class V2ControlServer implements AutoCloseable {
         if (!json.has("cleanupPolicy") || json.get("cleanupPolicy").isJsonNull()) return null;
         JsonObject policy = jsonObject(json.get("cleanupPolicy"), "cleanupPolicy");
         requireFieldsAny(policy, Set.of("destinationRef", "resumeMode", "emptyBoxRefs",
-                "packingPositionRef", "emptyBoxWarehouse", "storageExperiments"), Set.of());
+                "packingPositionRef", "emptyBoxWarehouse", "storageExperiments", "yieldMode"), Set.of());
+        String yieldMode = optionalString(policy, "yieldMode");
         String mode = optionalString(policy, "resumeMode");
         try {
             return new dev.stowling.v2.model.TaskCleanupPolicy(
                     optionalString(policy, "destinationRef"), mode == null || mode.isBlank() ? null
                             : dev.stowling.v2.model.TaskResumeMode.valueOf(mode),
                     policy.has("emptyBoxRefs") ? stringArray(policy, "emptyBoxRefs") : List.of(),
-                    optionalString(policy, "packingPositionRef"), emptyBoxWarehousePolicy(policy), storageExperiments(policy));
+                    optionalString(policy, "packingPositionRef"), emptyBoxWarehousePolicy(policy), storageExperiments(policy),
+                    yieldMode == null ? null : dev.stowling.v2.model.TaskCleanupPolicy.YieldMode.valueOf(yieldMode));
         } catch (IllegalArgumentException exception) {
             throw invalid("cleanupPolicy: " + exception.getMessage());
         }
@@ -1151,17 +1191,18 @@ public final class V2ControlServer implements AutoCloseable {
                 "intervalSeconds");
         requireFieldsAny(json, Set.of("revision", "name", "foodItemId", "coordinateId",
                 "foodLevelThreshold", "intervalSeconds", "priority", "autoRefill",
-                "refillCount"), required);
+                "refillCount", "categoryZoneId", "special"), required);
         UUID coordinate = optionalUuid(json, "coordinateId");
+        UUID zone = optionalUuid(json, "categoryZoneId");
         Boolean autoRefill = optionalBooleanValue(json, "autoRefill");
         Integer refillCount = optionalInteger(json, "refillCount");
         return new AutoEatTask.Settings(optionalString(json, "name"), string(json, "foodItemId"),
                 coordinate, integer(json, "foodLevelThreshold"),
                 integer(json, "intervalSeconds"), false,
-                optionalPriority(json, "priority"), autoRefill == null ? coordinate != null
+                optionalPriority(json, "priority"), autoRefill == null ? coordinate != null || zone != null
                         : autoRefill,
                 refillCount == null
-                        ? dev.stowling.v2.model.AutoEatOptions.DEFAULT_REFILL_COUNT : refillCount);
+                        ? dev.stowling.v2.model.AutoEatOptions.DEFAULT_REFILL_COUNT : refillCount, zone, optionalBooleanValue(json, "special"));
     }
 
     private static AutoClassifyTaskRequest autoClassifyRequest(
@@ -1575,7 +1616,7 @@ public final class V2ControlServer implements AutoCloseable {
         }
         JsonObject policy = jsonObject(value, "storagePolicy");
         requireFieldsAny(policy, Set.of("mode", "loosePercent", "allowPartialBoxes", "packingArea",
-                        "refillLoose", "refillLooseFullBoxes", "looseSlots",
+                        "refillLoose", "refillLooseFullBoxes", "looseSlots", "arrangement",
                         "partialBoxDestinationRef"),
                 Set.of("mode", "allowPartialBoxes"));
         return V2Json.gson().fromJson(policy, dev.stowling.v2.model.StoragePolicy.class);
@@ -2250,6 +2291,7 @@ public final class V2ControlServer implements AutoCloseable {
                         "/auto-eat-ui.js",
                         read("stowling-web/auto-eat-ui.js", js)
                 ),
+                Map.entry("/organize-zones-ui.js", read("stowling-web/organize-zones-ui.js", js)),
                 Map.entry("/refresh-cache-ui.js", read("stowling-web/refresh-cache-ui.js", js)),
                 Map.entry("/craft-restock-ui.js", read("stowling-web/craft-restock-ui.js", js)),
                 Map.entry(

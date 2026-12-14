@@ -282,6 +282,28 @@ def test_narrow_directory_expands_with_its_content_above_the_editor(
     assert bounds["pageWidth"] <= bounds["viewportWidth"]
 
 
+def test_ordered_chest_preview_and_local_override(editor_page: Any) -> None:
+    page = editor_page
+    choose(page.locator(".category-options").first, "storageMethod", "mixed")
+    page.locator("#category-arrangement").select_option("fixed-loose")
+    assert page.locator("#category-chest-preview i").count() == 54
+    assert page.locator("#category-chest-preview i").nth(27).get_attribute("class") == "box"
+    page.locator("#category-quota-unit").select_option("percent")
+    page.locator("#category-bulk-percent").fill("40")
+    card = page.locator(".category-binding-card").first
+    card.locator(".category-binding-enabled").check()
+    order = card.locator('[id$="category-arrangement"]')
+    assert order.input_value() == "fixed-loose"
+    order.select_option("compact-box")
+    page.locator('#coordinate-form button[type="submit"]').click()
+    page.wait_for_function("window.__editorState.categoryZones.length === 1")
+    saved = page.evaluate("window.__editorState.categoryZones[0]")
+    assert saved["categoryOptions"]["arrangement"] == "fixed-loose"
+    policy = saved["bindings"][0]["storagePolicy"]
+    assert policy["arrangement"] == "compact-box"
+    assert policy["loosePercent"] == 40 and policy.get("looseSlots") is None
+
+
 @pytest.mark.parametrize("independent", [False, True])
 def test_bulk_ratio_inherits_and_keeps_saved_and_copied_drafts(
     editor_page: Any, independent: bool,

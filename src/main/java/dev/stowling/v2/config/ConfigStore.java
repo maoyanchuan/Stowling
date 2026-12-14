@@ -323,7 +323,12 @@ public final class ConfigStore {
         JsonObject policy = requireObject(value, "cleanupPolicy");
         requireFields(policy, "cleanupPolicy",
                 Set.of("destinationRef", "resumeMode", "emptyBoxRefs", "packingPositionRef",
-                        "emptyBoxWarehouse", "storageExperiments"), Set.of());
+                        "emptyBoxWarehouse", "storageExperiments", "yieldMode"), Set.of());
+        var yieldMode = policy.get("yieldMode");
+        if (yieldMode != null && !yieldMode.isJsonNull() && (!yieldMode.isJsonPrimitive()
+                || !Set.of("NEVER", "STAGE", "IMMEDIATE").contains(yieldMode.getAsString()))) {
+            throw new V2ValidationException("任务中断方式无效");
+        }
         JsonElement experimentValue = policy.get("storageExperiments");
         if (experimentValue != null && !experimentValue.isJsonNull()) {
             var flags = requireObject(experimentValue, "storageExperiments");
@@ -377,8 +382,9 @@ public final class ConfigStore {
         removeRetiredErrorSettings(options);
         options.remove("preferInventory");
         options.remove("storageExperiments");
-        requireFields(options, "autoEatOptions", Set.of("autoRefill", "coordinateId", "refillCount"),
+        requireFields(options, "autoEatOptions", Set.of("autoRefill", "coordinateId", "refillCount", "categoryZoneId", "special"),
                 Set.of("autoRefill", "refillCount"));
+        requireOptionalBoolean(options, "special", "autoEatOptions");
         requireOptionalBoolean(options, "autoRefill", "autoEatOptions");
         JsonElement count = options.get("refillCount");
         try {

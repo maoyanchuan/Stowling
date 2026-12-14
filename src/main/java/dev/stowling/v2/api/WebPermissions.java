@@ -25,6 +25,7 @@ record WebPermissions(Map<String, String> pages, Map<String, String> tasks) {
         AUTO_CLASSIFY("tasks", "auto_classify", "掉落物拾取与自动分类", null),
         AUTO_EAT("tasks", "auto_eat", "自动进食", null),
         MATERIAL("tasks", "material_collection", "自动收集材料", MaterialRequirements.MODULE),
+        ORGANIZE("tasks", "organize_zones", "整理分类区", dev.stowling.v2.model.TaskDefinition.ORGANIZE_ZONES),
         REFRESH("tasks", "refresh_cache", "刷新缓存", ContainerCacheRefresh.MODULE),
         RESTOCK("tasks", "auto_craft_restock", "自动合成补货", dev.stowling.v2.model.TaskDefinition.AUTO_CRAFT_RESTOCK);
 

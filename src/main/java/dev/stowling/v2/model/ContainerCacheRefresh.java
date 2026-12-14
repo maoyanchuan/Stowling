@@ -32,8 +32,8 @@ public record ContainerCacheRefresh(List<ResourceReference> targets, boolean che
             throw new IllegalArgumentException("未选择需要刷新的区域或分类区");
         }
         if (targets.stream().anyMatch(target ->
-                target.type() != ResourceType.REGION && target.type() != ResourceType.CATEGORY_ZONE)) {
-            throw new IllegalArgumentException("请选择基础区域或仓储布局");
+                !TaskAreaSelection.AREAS.contains(target.type()))) {
+            throw new IllegalArgumentException("请选择区域、分类区或文件夹");
         }
         if (markerOnly
                 && (targets.size() != 1 || targets.getFirst().type() != ResourceType.CATEGORY_ZONE)) {
@@ -69,6 +69,10 @@ public record ContainerCacheRefresh(List<ResourceReference> targets, boolean che
             String single = parameters.get(TARGET_REF);
             return single == null || single.isBlank() ? List.of() : List.of(ResourceReference.parse(single));
         }
+        return readReferences(encoded);
+    }
+
+    static List<ResourceReference> readReferences(String encoded) {
         try {
             var result = new ArrayList<ResourceReference>();
             for (var value : JsonParser.parseString(encoded).getAsJsonArray()) {

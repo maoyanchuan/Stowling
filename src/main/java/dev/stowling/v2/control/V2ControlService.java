@@ -25,6 +25,9 @@ public interface V2ControlService {
         throw new V2NotFoundException("扫描日志不存在或已轮换");
     }
 
+    dev.stowling.v2.runtime.TaskDiagnosticArchive.Download diagnosticDownload()
+            throws java.io.IOException;
+
     default dev.stowling.v2.runtime.TaskDiagnosticLog.Batch taskDiagnostics(long after, int limit) {
         return new dev.stowling.v2.runtime.TaskDiagnosticLog.Batch("", 1, 0, 0, false, List.of());
     }

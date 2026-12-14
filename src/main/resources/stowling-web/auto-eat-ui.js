@@ -20,6 +20,14 @@
     const refillToggle = $("toggle-auto-eat-refill");
     const refillCount = $("auto-eat-refill-count");
     const coordinate = $("auto-eat-coordinate");
+    const sourceKind = $("auto-eat-source");
+    const zone = $("auto-eat-zone");
+    const food = $("auto-eat-food");
+    const foodNote = $("auto-eat-food-note");
+    const foods = new Map();
+    const foodNames = new Map();
+    let zones = [];
+    let loadingFoods = false;
     const message = $("auto-eat-message");
     const selects = window.StowlingTaskSelect.create(form);
     const rows = new Map();
@@ -41,6 +49,34 @@
     let refillExpanded = false;
     const autosave = Autosave.create(form, () => save(false),
         () => loading || busy || saving || switching);
+    const page = window.StowlingTaskEditor.create({
+        source: "auto-eat", form, message,
+        draftToggle, autosave, problem,
+        expanded: () => editor?.expanded,
+        collapse() {
+            editor.expanded = false;
+            updateControls();
+        }
+    });
+
+    function foodError() {
+        if (!selectedFood()) return "请从列表选择食物，或输入完整物品 ID";
+        if (source.checked && (sourceKind.value === "zone" ? !zone.value : !coordinate.value)) {
+            return sourceKind.value === "zone" ? "请选择分类区" : "请选择食物箱坐标";
+        }
+        return form.checkValidity() ? "" : "请填写有效的食物和进食设置";
+    }
+
+    function problem(reason) {
+        const text = reason || foodError();
+        const invalid = form.querySelector(":invalid:not(fieldset)");
+        return page.locate(text, [
+            [/分类区|食物箱|食物来源/, sourceKind.value === "zone" ? zone : coordinate],
+            [/间隔/, "auto-eat-interval"], [/阈值|饱食度/, "auto-eat-threshold"],
+            [/补给数量|拿取数量/, "auto-eat-refill-count"],
+            [/有效的食物和进食设置/, invalid], [/食物/, "auto-eat-food"]
+        ]);
+    }
 
     /** @returns {boolean} */
     function unavailable() {
@@ -50,18 +86,6 @@
     /** @returns {boolean} */
     function locked() {
         return loading || busy || saving || switching || !revision || !S.isConnected();
-    }
-
-    /**
-     * @param {HTMLElement} button
-     * @param {HTMLElement} body
-     * @param {boolean} expanded
-     * @returns {void}
-     */
-    function disclose(button, body, expanded) {
-        button.setAttribute("aria-expanded", String(expanded));
-        body.inert = !expanded;
-        void Settings.reveal(body, expanded);
     }
 
     const canView = () => (typeof S.canViewTask === "function" ? S.canViewTask("auto_eat") : true);
@@ -136,9 +160,7 @@
         updateSource();
         draftToggle.disabled = disabled;
         draft.hidden = !isDraft;
-        disclose(draftToggle, draftBody, isDraft && editor.expanded);
-        draftToggle.setAttribute("aria-label", editor?.expanded
-            ? "收起自动进食设置" : "展开自动进食设置");
+        page.disclose(draftToggle, draftBody, isDraft && editor.expanded, "自动进食");
         for (const [id, row] of rows) {
             const selected = editor?.id === id;
             const pending = pendingSwitch?.id === id;
@@ -152,9 +174,7 @@
                 : !row.enabled && !runAllowed ? "当前账号仅有查看权限"
                 : selected && editor.dirty ? "修改保存后可切换监听"
                 : row.listening.checked ? "停止饱食度监听" : "开始饱食度监听";
-            row.button.setAttribute("aria-label", selected && editor.expanded
-                ? `收起${row.name}设置` : `展开${row.name}设置`);
-            disclose(row.button, row.body, selected && editor.expanded);
+            page.disclose(row.button, row.body, selected && editor.expanded, row.name);
             row.status.textContent = selected && editor.dirty
                 ? "未保存修改"
                 : row.enabled ? "监听中" : "已暂停";
@@ -312,10 +332,12 @@
         loading = true;
         if (!ready) updateControls();
         try {
-            const [response, points] = await Promise.all([
+            const [response, points, areas] = await Promise.all([
                 S.request(endpoint),
-                S.request("/v1/coordinates")
+                S.request("/v1/coordinates"),
+                S.request("/v1/category-zones")
             ]);
+            zones = areas.categoryZones || [];
             revision = response.revision;
             tasks = response.items;
             coordinates = points.coordinates;
@@ -342,20 +364,67 @@
         }
     }
 
+    async function loadFoods() {
+        if (foods.size || loadingFoods) return;
+        loadingFoods = true;
+        try {
+            const entries = await S.request("/v1/auto-eat-foods");
+            for (const {id, name} of entries) {
+                foods.set(id, name);
+                // Duplicate translations must be disambiguated by the full ID.
+                foodNames.set(name, foodNames.has(name) ? null : id);
+            }
+            describeFood();
+            if (editor?.dirty) autosave.schedule();
+        } catch {
+            foodNote.textContent = "食物目录暂不可用，请输入完整物品 ID。";
+        } finally {
+            loadingFoods = false;
+        }
+    }
+
+    function selectedFood() {
+        const value = food.value.trim();
+        if (foodNames.has(value)) return foodNames.get(value);
+        const id = value.toLowerCase();
+        if (foods.has("minecraft:" + id)) return "minecraft:" + id;
+        return /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id) ? id : null;
+    }
+
+    function describeFood() {
+        const id = selectedFood();
+        const query = food.value.trim().toLowerCase();
+        const options = [];
+        for (const [key, name] of foods) {
+            if (name.toLowerCase().includes(query) || key.includes(query)) {
+                options.push(new Option(name, key));
+            }
+        }
+        $("auto-eat-suggestions").replaceChildren(...options);
+        foodNote.textContent = foods.has(id) ? foods.get(id) + " · " + id
+            : "输入中文名称或物品 ID 搜索。";
+    }
+
     /** @returns {void} */
     function updateSource() {
-        const useChest = source.checked;
+        const enabled = source.checked;
         const switchRow = source.closest?.(".auto-eat-switch-row");
-        if (switchRow) switchRow.dataset.enabled = String(useChest);
-        $("auto-eat-inventory-note").hidden = useChest;
-        coordinate.required = useChest;
-        coordinate.disabled = !useChest;
-        refillCount.disabled = !useChest;
-        refillToggle.hidden = !useChest;
-        refillToggle.disabled = !useChest || unavailable();
-        refillToggle.setAttribute("aria-label", useChest && refillExpanded
+        if (switchRow) switchRow.dataset.enabled = String(enabled);
+        const fromZone = sourceKind.value === "zone";
+        $("auto-eat-inventory-note").hidden = enabled;
+        $("auto-eat-coordinate-field").hidden = fromZone;
+        $("auto-eat-zone-field").hidden = !fromZone;
+        sourceKind.disabled = !enabled;
+        coordinate.required = enabled && !fromZone;
+        coordinate.disabled = !coordinate.required;
+        zone.required = enabled && fromZone;
+        zone.disabled = !zone.required;
+        refillCount.disabled = !enabled;
+        refillToggle.hidden = !enabled;
+        refillToggle.disabled = !enabled || unavailable();
+        refillToggle.setAttribute("aria-label", enabled && refillExpanded
             ? "收起自动补给设置" : "展开自动补给设置");
-        disclose(refillToggle, $("auto-eat-chest-settings"), useChest && refillExpanded);
+        page.disclose(refillToggle, $("auto-eat-chest-settings"), enabled && refillExpanded);
         selects.refresh(true);
     }
 
@@ -364,13 +433,25 @@
      * @returns {void}
      */
     function fillForm(settings) {
-        $("auto-eat-food").value = settings?.foodItemId ?? "minecraft:bread";
+        food.value = settings?.foodItemId ?? "minecraft:bread";
+        describeFood();
+        void loadFoods();
         $("auto-eat-threshold").value = settings?.foodLevelThreshold ?? 18;
         $("auto-eat-interval").value = settings?.intervalSeconds ?? 60;
-        $("auto-eat-priority").value = settings?.priority ?? "URGENT";
-        source.checked = settings?.autoRefill ?? Boolean(settings?.coordinateId);
+        $("auto-eat-special").value = String(settings?.special !== false);
+        source.checked = settings?.autoRefill ?? Boolean(settings?.coordinateId || settings?.categoryZoneId);
+        sourceKind.value = settings?.categoryZoneId ? "zone" : "coordinate";
+        zone.replaceChildren(new Option("请选择分类区", ""));
+        for (const area of zones) zone.append(new Option(area.name, area.id));
+        if (settings?.categoryZoneId && !zones.some(area => area.id === settings.categoryZoneId)) {
+            const missing = new Option("原分类区已不存在，请重新选择", settings.categoryZoneId);
+            missing.disabled = true;
+            zone.append(missing);
+        }
+        zone.value = settings?.categoryZoneId ?? "";
+        window.StowlingResourcePicker?.group(zone, "category-zone", "category-zones", false);
         refillCount.value = settings?.refillCount ?? 64;
-        refillExpanded = source.checked;
+        refillExpanded = false;
         coordinate.replaceChildren(new Option("请选择食物箱所在方块", ""));
         for (const point of coordinates) {
             coordinate.append(new Option(
@@ -383,17 +464,10 @@
             coordinate.append(missing);
         }
         coordinate.value = settings?.coordinateId ?? "";
-        window.StowlingResourcePicker?.group(coordinate, "coordinate");
+        window.StowlingResourcePicker?.group(coordinate, "coordinate", "coordinate-points", false);
         updateSource();
         remove.hidden = editor.id === null;
-        showMessage("");
-    }
-
-    /** @returns {void} */
-    function notifyCardOpen() {
-        document.dispatchEvent(new CustomEvent("stowling:task-card-open", {
-            detail: {source: "auto-eat"}
-        }));
+        page.showMessage("");
     }
 
     /**
@@ -407,18 +481,17 @@
         if (editor?.id === id) {
             editor.expanded = id === null || !editor.expanded;
         } else {
-            if (editor?.dirty && !window.confirm("当前修改尚未保存。仍要切换任务吗？")) return;
-            autosave.cancel();
+            if (!page.switchDraft(editor?.dirty)) return;
             editor = {id, revision, expanded: true, dirty: !task, original: task};
             fillForm(task?.settings);
             row.body.append(form);
             formHost = row.body;
             if (!task) {
-                message.textContent = "等待自动保存…";
+                page.showMessage("等待自动保存…");
                 autosave.schedule();
             }
         }
-        if (editor.expanded) notifyCardOpen();
+        if (editor.expanded) page.claim();
         updateControls();
         notifyTaskCount();
         row.button.focus();
@@ -460,6 +533,7 @@
             }));
             S.showToast(row.enabled ? "已开始饱食度监听" : "已停止饱食度监听");
         } catch (error) {
+            if (enabled) page.startFailed(row.listening, error);
             S.handleError(error, "切换自动进食监听失败");
         } finally {
             switching = false;
@@ -485,18 +559,17 @@
         const body = {revision: editor.revision};
         if (!deleting) {
             Object.assign(body, {
-                foodItemId: $("auto-eat-food").value.trim(),
-                coordinateId: coordinate.value || null,
+                foodItemId: selectedFood(),
+                coordinateId: sourceKind.value === "coordinate" ? coordinate.value || null : null,
+                categoryZoneId: sourceKind.value === "zone" ? zone.value || null : null,
                 foodLevelThreshold: $("auto-eat-threshold").valueAsNumber,
                 intervalSeconds: $("auto-eat-interval").valueAsNumber,
-                priority: $("auto-eat-priority").value,
+                special: $("auto-eat-special").value === "true",
                 autoRefill: source.checked,
                 refillCount: refillCount.valueAsNumber
             });
-            if (!body.foodItemId || !form.checkValidity()) {
-                showMessage("请填写有效的食物和进食设置", true);
-                return;
-            }
+            const error = foodError();
+            if (error) return page.showMessage(error, true);
         }
         if (deleting) {
             busy = true;
@@ -504,7 +577,7 @@
         } else {
             saving = true;
         }
-        showMessage(deleting ? "" : "正在自动保存…");
+        page.showMessage(deleting ? "" : "正在自动保存…");
         let focusTarget;
         try {
             const response = await Autosave.write(path, method, body, deleting ? undefined
@@ -518,7 +591,7 @@
                 original: saved} : null;
             if (saved) {
                 remove.hidden = false;
-                showMessage(stillDirty ? "未保存修改" : "已自动保存");
+                page.showMessage(stillDirty ? "未保存修改" : "已自动保存");
             }
             renderTasks();
             if (deleting) focusTarget = newTask;
@@ -532,37 +605,30 @@
                 : new Event("stowling:tasks-changed"));
             if (deleting) S.showToast("已删除自动进食任务");
         } catch (error) {
-            showMessage(String(error.message || error), true);
+            page.showMessage(String(error.message || error), true);
             S.handleError(error, deleting ? "删除自动进食任务失败" : "保存自动进食任务失败");
         } finally {
             busy = false;
             saving = false;
             updateControls();
-            if (editor?.dirty) autosave.schedule();
             focusTarget?.focus();
         }
     }
 
-    /** @param {string} text @param {boolean} [error] @returns {void} */
-    function showMessage(text, error = false) {
-        message.textContent = text;
-        message.classList.toggle("error", error);
-    }
-
-    newTask.addEventListener("click", () => selectTask());
+    page.bindEntry(newTask, () => editor?.id === null, () => selectTask());
     draftToggle.addEventListener("click", () => {
         if (!editor) return;
         editor.expanded = !editor.expanded;
-        if (editor.expanded) notifyCardOpen();
+        if (editor.expanded) page.claim();
         updateControls();
     });
+    food.addEventListener("input", describeFood);
     form.addEventListener("input", () => {
         if (!editor) return;
         editVersion += 1;
         editor.dirty = true;
-        showMessage("未保存修改");
+        page.changed();
         updateControls();
-        autosave.schedule();
     });
     source.addEventListener("change", () => {
         refillExpanded = source.checked;
@@ -571,10 +637,6 @@
     refillToggle.addEventListener("click", () => {
         refillExpanded = !refillExpanded;
         updateSource();
-    });
-    form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        void autosave.flush();
     });
     remove.addEventListener("click", () => {
         if (window.confirm("删除这个自动进食任务？")) void save(true);
@@ -596,11 +658,6 @@
         if (!busy && !saving && !switching) void load();
     }
 
-    document.addEventListener("stowling:task-card-open", (event) => {
-        if (event?.detail?.source === "auto-eat" || !editor?.expanded) return;
-        editor.expanded = false;
-        updateControls();
-    });
     document.addEventListener("stowling:task-runs-updated", ({detail}) => {
         recentRuns = Array.isArray(detail?.runs) ? detail.runs : [];
         updateControls();

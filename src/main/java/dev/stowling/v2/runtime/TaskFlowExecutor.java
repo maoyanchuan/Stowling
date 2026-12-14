@@ -50,6 +50,7 @@ public final class TaskFlowExecutor {
     private ActionState action;
     private boolean stopRequested;
     private boolean pauseRequested;
+    private boolean immediate;
     private boolean pausedAtSafeNode;
     private int completedTopLevelSteps;
 
@@ -130,7 +131,7 @@ public final class TaskFlowExecutor {
             TaskStep step = frame.steps.get(frame.index);
             if (action == null && pauseRequested && safePauseNode(frame, step)) {
                 pausedAtSafeNode = true;
-                return TaskModuleResult.waiting("任务已到进食安全节点");
+                return TaskModuleResult.waiting("当前阶段已完成，可以让位");
             }
             TaskModuleResult result = switch (step.kind()) {
                 case ACTION -> tickAction(frame, step);
@@ -159,6 +160,7 @@ public final class TaskFlowExecutor {
         if (stopping.frame.isRoot() && (AutoClassifyDefinition.isPickupRound(stopping.frame.steps)
                 || TaskDefinition.AUTO_CRAFT_RESTOCK.equals(stopping.step.moduleId()) && stopping.frame.steps.size() == 1
                 || AutoClassifyDefinition.isClassificationRound(stopping.frame.steps)
+                || TaskDefinition.isZoneOrganization(stopping.frame.steps)
                 || ContainerCacheRefresh.isManualRefresh(stopping.frame.steps))) return result;
         return result.state() == TaskModuleState.FAILED
                 ? failAt(stopping, result)
@@ -166,7 +168,8 @@ public final class TaskFlowExecutor {
     }
 
     public synchronized void requestStop() {
-        resumeFromPause();
+        pauseRequested = false;
+        pausedAtSafeNode = false;
         stopRequested = true;
         if (action != null) {
             traced(action.frame, () -> {
@@ -178,7 +181,21 @@ public final class TaskFlowExecutor {
     }
 
     public synchronized void requestPauseAtSafeNode() {
+        requestYield(false);
+    }
+
+    public synchronized void requestYield(boolean immediate) {
+        this.immediate = immediate;
         pauseRequested = true;
+    }
+
+    private TaskModuleExecutor.Yieldable yieldable() {
+        return action != null && action.executor instanceof TaskModuleExecutor.Yieldable work ? work : null;
+    }
+
+    public synchronized int delayTicks() {
+        var work = yieldable();
+        return work == null ? 0 : work.delayTicks();
     }
 
     public synchronized boolean pausedAtSafeNode() {
@@ -186,6 +203,11 @@ public final class TaskFlowExecutor {
     }
 
     public synchronized void resumeFromPause() {
+        var work = yieldable();
+        if (work != null && work.yielded()) {
+            if (work.restartOnResume()) action = null;
+            else work.resumeTurn();
+        }
         pauseRequested = false;
         pausedAtSafeNode = false;
     }
@@ -241,21 +263,18 @@ public final class TaskFlowExecutor {
                 return host.createAction(step);
             }));
         }
-        var pausable = action.executor instanceof TaskModuleExecutor.FoodPausable executor ? executor : null;
-        if (pausable != null) {
-            if (pauseRequested) pausable.requestFoodPause();
-            else if (pausable.pausedForFood()) pausable.resumeAfterFood();
-        }
+        var pausable = yieldable();
+        if (pauseRequested && pausable != null) pausable.requestYield(immediate);
         TaskModuleResult result = invokeAction();
-        pausedAtSafeNode = pauseRequested && pausable != null && pausable.pausedForFood()
-                && result.state() == TaskModuleState.WAITING;
+        pausedAtSafeNode = pausable != null && pausable.yielded() && result.state() == TaskModuleState.WAITING;
         if (result.state() == TaskModuleState.FAILED) {
             ActionState failed = action;
             action = null;
             return frame.isRoot() && (AutoEatOptions.isRound(frame.steps)
                     || TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId()) && frame.steps.size() == 1
                     || AutoClassifyDefinition.isClassificationRound(frame.steps)
-                || ContainerCacheRefresh.isManualRefresh(frame.steps)
+                    || TaskDefinition.isZoneOrganization(frame.steps)
+                    || ContainerCacheRefresh.isManualRefresh(frame.steps)
                     || AutoClassifyDefinition.isPickupRound(frame.steps)) ? result : failAt(failed, result);
         }
         if (result.state() == TaskModuleState.SKIPPED) {
@@ -277,6 +296,7 @@ public final class TaskFlowExecutor {
         return frame.isRoot() && (AutoEatOptions.isRound(frame.steps)
                 || TaskDefinition.AUTO_CRAFT_RESTOCK.equals(step.moduleId()) && frame.steps.size() == 1
                 || AutoClassifyDefinition.isClassificationRound(frame.steps)
+                || TaskDefinition.isZoneOrganization(frame.steps)
                 || ContainerCacheRefresh.isManualRefresh(frame.steps)
                 || MaterialRequirements.isCollectionTask(frame.steps)) ? result : null;
     }

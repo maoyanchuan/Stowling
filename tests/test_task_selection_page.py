@@ -66,7 +66,7 @@ def test_task_workbench_has_saved_task_disclosure_and_new_task_entry() -> None:
     assert 'id="move-task-fields"' in display
     for field_id in (
         "move-saved-coordinate",
-        "move-priority",
+        "move-queue-note",
     ):
         assert f'id="{field_id}"' in display
     assert "data-move-source=" not in display
@@ -191,6 +191,42 @@ def test_task_page_loads_model_monitor_and_fixed_move_stack() -> None:
         assert removed not in html
 
 
+def test_fast_connection_enables_all_task_choices_without_refresh() -> None:
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runtime:
+        try:
+            browser = runtime.chromium.launch()
+        except playwright.Error as error:
+            pytest.skip(f"Playwright Chromium is required: {error}")
+        page = browser.new_page()
+
+        def serve(route: Any) -> None:
+            asset = WEB / route.request.url.rsplit("/", 1)[-1]
+            if asset.is_file():
+                route.fulfill(path=asset)
+            else:
+                route.abort()
+
+        page.route("**/*", serve)
+        # Resolve before the next deferred script runs, even with a warm browser cache.
+        page.add_init_script("""
+            window.EventSource = undefined;
+            window.fetch = async () => ({
+                ok: true,
+                text: async () => JSON.stringify({
+                    revision: "1", tasks: [], items: [], coordinates: [], regions: [],
+                    categoryZones: [], runs: [], queue: [], triggers: [], scans: []
+                })
+            });
+        """)
+        page.goto("http://stowling.test/tasks.html")
+        playwright.expect(page.locator(".move-task-option:disabled")).to_have_count(0)
+        for name in ("material", "refresh-cache", "craft-restock"):
+            page.locator(f"#new-{name}-task").click(timeout=2000)
+            playwright.expect(page.locator(f"#{name}-draft-body")).to_be_visible()
+        browser.close()
+
+
 def test_move_resources_are_loaded_separately_from_monitoring() -> None:
     javascript = read("tasks.js")
     state = between(javascript, "const state = {", "};")
@@ -288,13 +324,13 @@ def test_move_save_and_queue_routes_use_explicit_task_ids() -> None:
     assert '"/v1/task-triggers"' not in javascript
 
 
-def test_move_form_preserves_coordinate_and_priority_without_cleanup_fields() -> None:
+def test_move_form_preserves_coordinate_without_priority_or_cleanup_fields() -> None:
     javascript = read("tasks.js")
     read_form = between(javascript, "function readMoveForm()", "function updateMoveTarget()")
 
     assert 'elements.moveForm.addEventListener("input", () => {' in javascript
     assert "coordinateId: elements.moveCoordinate.value" in read_form
-    assert "priority: elements.movePriority.value" in read_form
+    assert "elements.movePriority" not in read_form
     assert "cleanupPolicy" not in read_form
     assert "...state.moveDraft" in read_form
     assert "moveSources" not in javascript
@@ -316,15 +352,15 @@ def test_move_disclosure_uses_row_controls_and_guards_disconnected_actions() -> 
     controls = between(
         javascript,
         "function updateMoveControls()",
-        "function showMoveMessage(",
+        "function applyMoveSave(",
     )
 
     assert "elements.moveDraftCard.hidden = !newDraft;" in disclosure
-    assert "StowlingSettings.reveal(elements.moveDraftBody," in disclosure
+    assert "page.disclose(elements.moveDraftToggle, elements.moveDraftBody," in disclosure
     assert "elements.movePlaceholder.hidden = !state.moveResourcesReady || savedCount > 0 || newDraft" in disclosure
     same_task = selection.index("if (task && state.moveDraft.id === task.id)")
     dirty_confirm = selection.index(
-        "if (state.moveDirty && !window.confirm("
+        "if (!page.switchDraft(state.moveDirty))"
     )
     assert same_task < dirty_confirm
     for retained in (
@@ -397,6 +433,7 @@ def move_page() -> Iterator[Any]:
         for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
             page.add_style_tag(content=read(name))
         page.add_script_tag(content=r"""
+            window.StowlingScanDiagnostics = {history: async () => ({scans: []})};
             window.backend = {
                 requests: [], errors: [], handlers: [], revision: "1", runs: [],
                 failStart: false, holdStart: false,
@@ -519,7 +556,7 @@ def test_move_card_shows_latest_result_with_switch_off(move_page: Any) -> None:
 
 def test_move_header_uses_template_order_and_separate_controls(move_page: Any) -> None:
     page = move_page
-    card = page.locator(".coordinate-task-module")
+    card = page.locator("#move-task-list .coordinate-task-module")
     assert card.locator(".pickup-task-title").inner_text() == "移动到坐标"
     assert card.locator(".pickup-task-title svg").count() == 1
     assert card.locator(".move-task-summary, .move-task-overview").count() == 0
@@ -561,7 +598,8 @@ def test_move_run_switch_preserves_open_configuration_and_reports_failures(move_
     assert page.evaluate("backend.requests.some(request => "
                          "request.path === '/v1/task-runs/run%2F1/cancel')")
     page.evaluate("backend.holdStart = false; backend.failStart = true")
-    card.get_by_role("switch").check()
+    card.get_by_role("switch").click()
+    assert card.locator(".task-issue").inner_text() == "start failed"
     page.wait_for_function("backend.errors.includes('start failed')")
     page.wait_for_function("!document.querySelector('.coordinate-task-module input').checked")
     assert page.locator("#move-task-form").is_visible()
@@ -571,6 +609,7 @@ def test_move_run_switch_preserves_open_configuration_and_reports_failures(move_
 def test_move_stop_cancels_its_active_runs_and_keeps_dirty_settings(move_page: Any) -> None:
     page = move_page
     page.evaluate("""() => {
+        window.StowlingScanDiagnostics = {history: async () => ({scans: []})};
         backend.runs = [
             {runId:'active', taskId:'move/1', state:'RUNNING', priority:'NORMAL'},
             {runId:'queued', taskId:'move/1', state:'QUEUED', priority:'NORMAL'},
@@ -581,8 +620,8 @@ def test_move_stop_cancels_its_active_runs_and_keeps_dirty_settings(move_page: A
     card = page.locator(".coordinate-task-module")
     page.wait_for_function("document.querySelector('.coordinate-task-module input').checked")
     card.get_by_role("button", name="展开任务设置").click()
-    page.locator("#move-priority").evaluate("""select => {
-        select.value = 'URGENT';
+    page.locator("#move-saved-coordinate").evaluate("""select => {
+        select.value = 'mine';
         select.dispatchEvent(new Event('input', {bubbles:true}));
     }""")
     card.get_by_role("switch").uncheck()
@@ -591,7 +630,7 @@ def test_move_stop_cancels_its_active_runs_and_keeps_dirty_settings(move_page: A
                          ".map(r => r.path)") == [
         "/v1/task-runs/active/cancel", "/v1/task-runs/queued/cancel",
     ]
-    assert page.locator("#move-priority").input_value() == "URGENT"
+    assert page.locator("#move-saved-coordinate").input_value() == "mine"
     assert page.locator("#move-task-form").is_visible()
 
 
@@ -625,6 +664,7 @@ def test_move_new_draft_keeps_empty_target_until_selection(move_page: Any) -> No
     assert page.locator("#move-saved-coordinate").input_value() == ""
     assert page.locator("#move-task-form .task-cleanup-section").count() == 0
     target = page.locator("#move-saved-target .task-select-trigger")
+    page.wait_for_function("document.getAnimations().length === 0")
     target.click()
     page.locator(".task-select-menu:visible").get_by_role("option", name="仓库").click()
     page.wait_for_function("backend.tasks.length === 2")

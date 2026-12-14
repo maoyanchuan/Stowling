@@ -46,6 +46,7 @@ public record ResourceReference(ResourceType type, String key) {
             case "warehouse" -> ResourceType.WAREHOUSE;
             case "region" -> ResourceType.REGION;
             case "category-zone" -> ResourceType.CATEGORY_ZONE;
+            case "folder" -> ResourceType.FOLDER;
             case "task" -> ResourceType.TASK;
             case "output" -> ResourceType.OUTPUT;
             default -> throw new IllegalArgumentException(

@@ -187,7 +187,6 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
             if (active) cancel();
             return NavigationStatus.FAILED;
         }
-        if (active) navigationService.refreshRoute();
         if (nearNavigation
                 && isWithinInteractionRange(target, standingArea, avoidPickups,
                         classificationStanding)) {
@@ -210,6 +209,15 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
             if (retryDelayTicks == 0) {
                 return navigateNear(target, radius);
             }
+            return NavigationStatus.NAVIGATING;
+        }
+        var update = navigationService.refreshRoute();
+        if (update == NavigationService.RouteUpdate.FAILED) {
+            return failNavigation();
+        }
+        if (update == NavigationService.RouteUpdate.RESTARTED) {
+            pathObserved = false;
+            missingPathTicks = 0;
             return NavigationStatus.NAVIGATING;
         }
         if (navigationService.isNavigatingOrCalculating()) {

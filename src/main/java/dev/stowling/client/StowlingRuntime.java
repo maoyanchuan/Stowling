@@ -140,6 +140,8 @@ public final class StowlingRuntime implements AutoCloseable {
                 moduleRuntime,
                 worldObserver::observeWorld
         );
+        taskRuns.materialHistory().configure(configDirectory.resolve("stowling-material-history.json"),
+                () -> dev.stowling.client.automation.MaterialCatalog.currentScope(minecraft));
         Runnable warehouseChanged = () -> taskRuns.syncVersions().changed(Domain.WAREHOUSE);
         categoryMarkerCache.onChange(warehouseChanged);
         var warehouse = new dev.stowling.client.automation.ChestTrackerInventorySource(
@@ -156,6 +158,8 @@ public final class StowlingRuntime implements AutoCloseable {
                         mod.getMetadata().getVersion().getFriendlyString()));
         versions.put("java", System.getProperty("java.version"));
         taskRuns.configureDiagnostics(versions, () -> storageSettings.read().settings());
+        taskRuns.diagnostics().enableArchive(configDirectory.resolve("stowling-diagnostics"),
+                versions.getOrDefault("stowling", "unknown"));
         V2ControlService service = new V2ControlServiceImpl(
                 configs,
                 taskRuns,
@@ -196,6 +200,7 @@ public final class StowlingRuntime implements AutoCloseable {
         MinecraftContainerInteractions.onContainerCacheChange(null);
         if (taskRuns != null) {
             taskRuns.cancelAll();
+            taskRuns.diagnostics().closeArchive();
         }
         shutdownSequence.close();
     }

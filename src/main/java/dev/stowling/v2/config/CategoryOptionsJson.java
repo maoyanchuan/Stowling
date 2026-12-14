@@ -13,7 +13,7 @@ public final class CategoryOptionsJson {
         if (value == null || value.isJsonNull()) return;
         JsonObject options = object(value, Set.of("scopeMode", "recognitionMode", "storageMethod",
                 "noCacheLocation", "cacheDestination", "ignoreSupportBlock", "supportBlock",
-                "bulkStacks", "ignoreMarkerPositions",
+                "bulkStacks", "bulkPercent", "arrangement", "ignoreMarkerPositions",
                 "ignoredMarkerPositions", "ignoreRepeatedBlocks", "multiItemBindingsEnabled",
                 "multiItemBindings", "unstackableOverflowRef",
                 "refillLoose", "refillLooseFullBoxes", "perItemLooseStacks"));
@@ -26,6 +26,8 @@ public final class CategoryOptionsJson {
                 "noCacheLocation", "cacheDestination", "supportBlock", "unstackableOverflowRef")) {
             primitive(options.get(key), "string");
         }
+        primitive(options.get("arrangement"), "string");
+        integer(options.get("bulkPercent"));
         integer(options.get("bulkStacks"));
         if (present(options.get("bulkStacks"))) {
             int stacks = options.get("bulkStacks").getAsInt();

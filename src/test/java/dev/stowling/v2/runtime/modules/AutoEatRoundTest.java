@@ -190,6 +190,70 @@ class AutoEatRoundTest {
         assertEquals(List.of("未锁定"), game.events);
     }
 
+    @Test
+    void eatsCarriedFoodBeforeWithdrawingAcrossZoneChestsAndLockingTheResult() {
+        var game = new Game(directory);
+        game.level = 14;
+        game.items.put(FOOD, 1);
+        game.stock = 70;
+        game.listenZone(70);
+        for (int i = 0; i < 4; i++) game.runs.tick();
+        game.result(TaskRunState.SUCCEEDED, "已补给并进食");
+        assertEquals(List.of("未锁定", "移动", "取食64", "移动", "取食6", "锁定"), game.events);
+        assertEquals(69, game.items.get(FOOD));
+        assertFalse(game.registry.inventory().hasAbandonedAccounts());
+        assertEquals(2, game.registry.inventory().lockedSlots().size());
+    }
+
+    @Test
+    void cancelsBetweenChestsAndStillLocksConfirmedZoneFood() {
+        var game = new Game(directory);
+        game.stock = 70;
+        game.listenZone(70);
+        game.runs.tick();
+        game.stop();
+        game.runs.tick();
+        game.result(TaskRunState.CANCELLED, "已取消");
+        assertEquals(List.of("移动", "取食64"), game.events);
+        assertEquals(64, game.items.get(FOOD));
+        assertEquals(1, game.registry.inventory().lockedSlots().size());
+    }
+
+    @Test
+    void skipsZoneWhenOnlyHotbarSpaceIsAvailable() {
+        var game = new Game(directory);
+        game.items.put("minecraft:dirt", 9 * 64);
+        game.items.put("minecraft:stone", 27 * 64);
+        game.slots.snapshot(game.items);
+        game.items.remove("minecraft:dirt");
+        game.listenZone(10);
+        game.runs.tick();
+        game.result(TaskRunState.FAILED, "主背包空间不足，分类区补给需要主背包空位");
+        assertTrue(game.events.isEmpty());
+    }
+
+    @Test
+    void unloadedZoneDoesNotStartMovementOrFallBackToTheCoordinate() {
+        var game = new Game(directory);
+        game.zoneLoaded = false;
+        game.listenZone(10);
+        game.runs.tick();
+        game.result(TaskRunState.FAILED, "无法从分类区补给：储存区未完整加载");
+        assertTrue(game.events.isEmpty());
+    }
+
+    @Test
+    void partialZoneSupplyIsEatenOnceAndDoesNotRestartWarehouseSearch() {
+        var game = new Game(directory);
+        game.level = 15;
+        game.stock = 3;
+        game.listenZone(10);
+        for (int i = 0; i < 4; i++) game.runs.tick();
+        game.result(TaskRunState.SUCCEEDED, "已补给并进食（分类区少取 7 个）");
+        assertEquals(List.of("移动", "取食3", "移动", "取食0", "锁定"), game.events);
+        assertEquals(2, game.items.get(FOOD));
+    }
+
     private static final class Game implements DroppedItemObserverPort, FoodConsumptionPort,
             NavigationPort, CountedWithdrawalTestPort {
         final CoordinatePoint chest = new CoordinatePoint(UUID.randomUUID(), "食物箱", 3, 64, 7);
@@ -202,7 +266,7 @@ class AutoEatRoundTest {
         final V2ControlServiceImpl service;
         NavigationStatus navigationStatus = NavigationStatus.ARRIVED;
         int level = 10, requested, stock, unknown, stackSize = 64;
-        boolean available = true, delayReceipt, holdBite;
+        boolean available = true, zoneLoaded = true, delayReceipt, holdBite;
 
         Game(Path directory) {
             store = new ConfigStore(directory.resolve("meal.json"));
@@ -221,6 +285,44 @@ class AutoEatRoundTest {
             var saved = service.saveAutoEatTask(null, store.read().revision(), new AutoEatTask.Settings(
                     "午餐", FOOD, refill ? chest.id() : null, 15, 1, false, TaskPriority.NORMAL, refill, 100));
             service.setAutoEatListening(saved.taskId(), new RevisionRequest(saved.revision()), true);
+        }
+
+        void listenZone(int count) {
+            var zone = new CategoryZoneDefinition(UUID.randomUUID(), "食物区", List.of(
+                    new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(3, 65, 7, 5, 65, 7),
+                            new AreaBounds(3, 64, 7, 5, 64, 7), "DIRECT_BLOCK_ID")));
+            store.save(store.read().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                    List.of(chest), List.of(), List.of(), List.of(zone), List.of()));
+            var saved = service.saveAutoEatTask(null, store.read().revision(), new AutoEatTask.Settings(
+                    "午餐", FOOD, null, 15, 1, false, TaskPriority.NORMAL, true, count, zone.id()));
+            assertEquals(zone.id(), service.autoEatTasks().items().getFirst().settings().categoryZoneId());
+            service.setAutoEatListening(saved.taskId(), new RevisionRequest(saved.revision()), true);
+        }
+
+        public boolean isFood(String id) { return FOOD.equals(id); }
+
+        public WarehouseModule warehouseManagement(TaskExecutionContext context) {
+            return WarehouseModule.forContext(context, (target, request, use) -> {
+                assertEquals(FOOD, request.itemId());
+                assertEquals(WithdrawalPlacement.CARGO, request.placement());
+                int moved = Math.min(64, Math.min(stock, request.count()));
+                events.add("取食" + moved);
+                stock -= moved;
+                if (moved > 0) items.merge(FOOD, moved, Integer::sum);
+                var receipt = new ContainerInteractionReceipt(request, target,
+                        moved == 0 ? Map.of() : Map.of(FOOD, moved), Map.of());
+                return new TaskModuleExecutor() {
+                    public TaskModuleResult start() { return receipt.finish(TaskModuleResult.succeeded("已取食")); }
+                    public TaskModuleResult tick() { throw new AssertionError(); }
+                    public void cancel() {}
+                };
+            }, (target, key, withdraw, placement) -> { throw new AssertionError(); }, null, ref -> {
+                assertEquals(ResourceType.CATEGORY_ZONE, ref.type());
+                assertTrue(context.categoryZones().containsKey(ref.uuid()));
+                if (!zoneLoaded) throw new IllegalStateException("储存区未完整加载");
+                return List.of(new ContainerTarget(new BlockPosition(3, 64, 7), "container"),
+                        new ContainerTarget(new BlockPosition(5, 64, 7), "container"));
+            });
         }
 
         void stop() {
@@ -273,7 +375,7 @@ class AutoEatRoundTest {
         public void cancelEating() { events.add("停口"); }
         public NavigationStatus start(BlockPosition pos) { throw new AssertionError("不应返回原位"); }
         public NavigationStatus startInteraction(BlockPosition pos, AreaBounds area) {
-            assertEquals(new BlockPosition(3, 64, 7), pos);
+            assertTrue(List.of(new BlockPosition(3, 64, 7), new BlockPosition(5, 64, 7)).contains(pos));
             events.add("移动");
             return navigationStatus;
         }

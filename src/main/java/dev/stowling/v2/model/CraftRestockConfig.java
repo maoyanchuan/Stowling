@@ -19,12 +19,13 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
             "craftingTableRef", "craftingStandRef", "stonecutterRef", "stonecutterStandRef",
             "boxPlacementAreaRef", "maxBoxes", "continuous", "emptyBoxSourceRef", "overflowRef");
 
-    public enum SourceKind { CHEST, ROBOT_WAREHOUSE, WAREHOUSE, REGION, CATEGORY_ZONE }
+    public enum SourceKind { CHEST, ROBOT_WAREHOUSE, WAREHOUSE, REGION, CATEGORY_ZONE, FOLDER }
 
     public record Source(SourceKind kind, ResourceReference ref) {
         public Source {
             boolean valid = switch (kind) {
                 case ROBOT_WAREHOUSE -> ref == null || Set.of(COORDINATE, REGION, WAREHOUSE).contains(ref.type());
+                case FOLDER -> ref != null && ref.type() == ResourceType.FOLDER;
                 case CHEST -> ref != null && ref.type() == COORDINATE;
                 case WAREHOUSE -> ref != null && ref.type() == ResourceType.WAREHOUSE;
                 case REGION -> ref != null && ref.type() == ResourceType.REGION;
@@ -36,7 +37,7 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
 
     public static CraftRestockConfig from(Map<String, String> params) {
         var targets = ContainerCacheRefresh.readTargets(params);
-        if (targets.isEmpty() || targets.stream().anyMatch(ref -> ref.type() != CATEGORY_ZONE)) {
+        if (targets.isEmpty() || targets.stream().anyMatch(ref -> ref.type() != CATEGORY_ZONE && ref.type() != FOLDER)) {
             throw new IllegalArgumentException("请选择至少一个补货目标分类区");
         }
         var sources = readSources(params.get("sources"));

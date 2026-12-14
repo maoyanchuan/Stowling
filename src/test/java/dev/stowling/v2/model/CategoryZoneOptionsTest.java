@@ -11,6 +11,21 @@ import org.junit.jupiter.api.Test;
 
 class CategoryZoneOptionsTest {
     @Test
+    void mixedOrderAndRatioSurviveSaveAndShift() {
+        var gson = new com.google.gson.Gson();
+        var options = gson.fromJson("""
+                {"storageMethod":"mixed","bulkStacks":27,"bulkPercent":40,"arrangement":"fixed-box"}
+                """, CategoryZoneOptions.class);
+        var policy = options.storagePolicy(StoragePolicy.DEFAULT).shift(2, 3);
+        assertTrue(policy.ordered() && policy.boxesFirst() && !policy.compact());
+        assertEquals(10, StoragePackingPlanner.looseLimit(policy, 27, 1));
+        assertEquals(21, StoragePackingPlanner.looseLimit(policy, 54, 1));
+        assertEquals(policy, gson.fromJson(gson.toJson(policy), StoragePolicy.class));
+        assertEquals("none", bulkOptions(27).storagePolicy(null).arrangement());
+        assertThrows(IllegalArgumentException.class, () -> StoragePolicy.arrangementOrDefault("invalid"));
+    }
+
+    @Test
     void explicitMixedReservePacksOnlyTheTwoExcessItemsAndOneIncomingItem() {
         var previous = new StoragePolicy(StorageMode.MIXED, 50, false, null, false, 27, null);
         var policy = bulkOptions(27).storagePolicy(previous);

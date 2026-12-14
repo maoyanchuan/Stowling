@@ -285,7 +285,7 @@ public final class MinecraftDroppedItemObserver
 
     @Override
     public String playerItemIcon(String model) {
-        return MinecraftBackpackIcon.read(minecraft.getResourceManager(), model);
+        return ItemIconService.SHARED.request(model).join();
     }
 
     private static Optional<DroppedItem> droppedItem(

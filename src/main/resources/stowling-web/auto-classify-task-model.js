@@ -102,10 +102,8 @@
                 : {...DEFAULT_CACHE_POLICY, ...item?.cachePolicy},
             classificationAreas: Array.isArray(item?.classificationAreas)
                 ? item.classificationAreas.map((area) => ({
-                    categoryZoneId: referencedId(
-                        area?.categoryZoneRef,
-                        "category-zone"
-                    )
+                    categoryZoneId: referencedId(area?.categoryZoneRef, "folder")
+                        ? area.categoryZoneRef : referencedId(area?.categoryZoneRef, "category-zone")
                 }))
                 : [],
             collectionPriority: "NORMAL",
@@ -291,10 +289,8 @@
                 : {...DEFAULT_CACHE_POLICY, ...draft.cachePolicy},
             classificationAreas: draft.classificationAreas.filter(area => area.categoryZoneId)
                 .map((area) => ({
-                categoryZoneRef: reference(
-                    "category-zone",
-                    area.categoryZoneId
-                )
+                categoryZoneRef: area.categoryZoneId.startsWith("folder:")
+                    ? area.categoryZoneId : reference("category-zone", area.categoryZoneId)
             })),
             collectionPriority: "NORMAL",
             ...(draft.kind ? {kind: draft.kind} : {}),
@@ -389,8 +385,10 @@
         const zoneIds = new Set();
         for (const area of areas) {
             const zoneId = String(area?.categoryZoneId ?? "").trim();
-            const zone = resourceList(resources, "categoryZones")
-                .find((value) => String(value?.id ?? "") === zoneId);
+            const folderId = referencedId(zoneId, "folder");
+            const zone = folderId && draft.kind === "CLASSIFICATION"
+                ? resources?.catalog?.folders?.find(folder => folder.id === folderId)
+                : resourceList(resources, "categoryZones").find(value => String(value?.id ?? "") === zoneId);
             if (!zone) {
                 errors.push("所选目标分类区不存在，请重新选择");
                 continue;

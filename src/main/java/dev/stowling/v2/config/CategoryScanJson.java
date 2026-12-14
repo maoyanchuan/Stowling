@@ -140,7 +140,8 @@ public final class CategoryScanJson {
             if (present(policy)) {
                 var p = CategoryOptionsJson.object(policy, Set.of("mode", "loosePercent",
                         "allowPartialBoxes", "packingArea", "refillLoose", "refillLooseFullBoxes",
-                        "looseSlots", "partialBoxDestinationRef"));
+                        "looseSlots", "arrangement", "partialBoxDestinationRef"));
+                CategoryOptionsJson.primitive(p.get("arrangement"), "string");
                 CategoryOptionsJson.primitive(p.get("mode"), "string");
                 CategoryOptionsJson.primitive(p.get("partialBoxDestinationRef"), "string");
                 CategoryOptionsJson.integer(p.get("loosePercent"));

@@ -62,6 +62,8 @@ class Element {
     add(option) {this.append(option);}
     /** @returns {Element} */
     querySelector() {return element('fieldset');}
+    /** @returns {null} */
+    closest() {return null;}
     /** @param {string} selector @returns {Array<Element>} */
     querySelectorAll(selector) {
         const tags = selector.split(',').map(tag => tag.trim().toUpperCase());
@@ -127,12 +129,15 @@ globalThis.window = {
         load: async () => ({
             coordinates: [],
             regions: [{id: "delivery", name: "自动收材料"}, {id: "stock", name: "普通仓库"}],
-            categoryZones: [{id: "source", name: "主分类区"}]
+            categoryZones: [{id: "source", name: "主分类区", bindings:[{
+                storageArea:{firstX:2,secondX:1,firstY:1,secondY:1,firstZ:1,secondZ:1},
+                markerArea:{firstX:0,secondX:0,firstY:0,secondY:0,firstZ:0,secondZ:0}}]}]
         }),
+        folderOptions: () => [{value: "folder:main", label: "文件夹 · 材料库"}],
         group: () => {}
     },
     StowlingTaskCleanupSettings: {create: () => ({
-        set: () => {}, resources: () => {}, read: () => ({resumeMode: "CONTINUE"})
+        setSupplyVisible: () => {}, set: () => {}, resources: () => {}, read: () => ({resumeMode: "CONTINUE"})
     })},
     Stowling: {
         /** @returns {boolean} */ isConnected: () => true,
@@ -144,6 +149,18 @@ globalThis.window = {
         /** @param {Error} error @returns {void} */ handleError(error) {throw error;},
         /** @param {string} path @param {object} options @returns {Promise<object>} */
         async request(path, options) {
+            if (path.startsWith("/v1/material-history/")) return [{
+                id:"first",time:1000,dimension:"world",mode:"INDEPENDENT",packing:"散装",state:"SUCCEEDED",
+                chests:[{position:{x:1,y:1,z:1},items:{"minecraft:pearl":5}}],
+                required:{"minecraft:pearl":5},existing:{},delivered:{"minecraft:pearl":5},remaining:{}}];
+            if (path === "/v1/material-catalog") return [{id:"minecraft:pearl", name:"珍珠", stackSize:16}];
+            if (path === "/v1/schematic-materials") return {items:{"minecraft:pearl":2}, unsupported:{}};
+            if (path.startsWith("/v1/warehouse-inventory")) return {
+                state:"READY", currentDimension:"world", containers:[
+                    {dimension:"world",positions:[{x:1,y:1,z:1},{x:2,y:1,z:1}],items:[
+                        {itemId:"minecraft:pearl",loose:5,boxed:10},
+                        {itemId:"minecraft:pearl",loose:4,boxed:0,key:"custom@stowling:named_item"}]},
+                    {dimension:"other",positions:[{x:1,y:1,z:1}],items:[{itemId:"minecraft:pearl",loose:64,boxed:0}]}]};
             if (options) {
                 const payload = options.body ? JSON.parse(options.body) : {};
                 posts.push({path, method: options.method, payload});
@@ -163,7 +180,7 @@ function boxedHeader() {
     return element('material-boxed-settings').children[0].children[0].children[0];
 }
 /** @returns {Array<string>} */
-function preview() {return element('material-preview-items').children.map(row => row.textContent);}
+function preview() {return element('material-preview-items').children.map(row => row.dataset.item ? `${row.dataset.item} × ${row.dataset.count}` : row.textContent);}
 /** @param {string} id @param {boolean} checked @returns {void} */
 function toggle(id, checked) {
     element(id).checked = checked;
@@ -181,6 +198,7 @@ async function waitForAutosave() {
     vm.runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));
     await connected();
     element('material-task-list').children[0].children[0].children[1].emit('click');
+    await new Promise(resolve => setImmediate(resolve));
     return await eval(process.argv[2]);
 })().then(result => process.stdout.write(JSON.stringify(result))).catch(error => {
     process.stderr.write(error.stack); process.exitCode = 1;
@@ -232,6 +250,7 @@ def test_minecart_switch_filters_variants_and_preserves_original_materials_on_sa
         "minecraft:potion × 2",
         "example:red_shulker_box × 2",
     }
+    assert result["saved"]["deliveryMode"] == "TOP_UP"
     assert result["saved"]["collectShulkerBoxes"] == "false"
     assert result["saved"]["collectMinecarts"] == "false"
     assert result["saved"]["boxedDelivery"] == "true"
@@ -309,7 +328,9 @@ def test_water_options_stay_exclusive_and_source_accepts_regions_and_category_zo
         const skipped = {rows: preview(), ice: element('material-ice-instead-of-water').checked};
         toggle('material-ice-instead-of-water', true);
         const ice = {rows: preview(), skipWater: element('material-skip-water').checked};
-        element('material-source-zone').value = 'region:stock';
+        const source = element('material-source-zone');
+        source.selectedOptions = source.children.filter(option => option.value === 'region:stock');
+        source.emit('input');
         element('material-task-form').emit('input');
         await waitForAutosave();
         return {options, skipped, ice, saved: posts.at(-1).payload.steps[0].parameters};
@@ -355,3 +376,78 @@ def test_card_switch_starts_and_cancels_runs_and_displays_latest_result() -> Non
     ]
     assert result["runningText"] == "正在取货"
     assert result["doneText"] == "已交付 64 件"
+
+
+def test_material_source_preserves_mixed_folder_order() -> None:
+    result = run_ui("""(async () => {
+        const source = element('material-source-zone');
+        source.selectedOptions = source.children.filter(option => option.selected || option.value === 'folder:main');
+        source.emit('input');
+        element('material-task-form').emit('input');
+        await waitForAutosave();
+        return posts.at(-1).payload.steps[0].parameters;
+    })()""", {"materials": json.dumps({"minecraft:glass": 10})})
+    assert "sourceZoneRef" not in result
+    assert json.loads(result["sourceZoneRefs"]) == ["category-zone:source", "folder:main"]
+
+
+def test_manual_boxes_survive_replacing_projection_and_count_stock_once() -> None:
+    result = run_ui("""(async () => {
+        element("material-clear").emit("click");
+        element("material-query").value = "珍珠";
+        element("material-quantity").value = "2";
+        element("material-unit").value = "box";
+        element("material-add").emit("click");
+        await waitForAutosave();
+        const manual = posts.at(-1).payload.steps[0].parameters;
+        element("material-file").files = [{name:"test.litematic",size:1}];
+        element("material-file").emit("change");
+        await new Promise(resolve => setImmediate(resolve));
+        await waitForAutosave();
+        const row = element("material-preview-items").children[0];
+        return {manual, rows:preview(), stock: row.children[2].textContent, gap:row.children[3].textContent,
+            combined:posts.at(-1).payload.steps[0].parameters};
+    })()""")
+    assert result["manual"]["materials"] == "{}"
+    assert json.loads(result["manual"]["manualMaterials"]) == {"minecraft:pearl": 864}
+    assert result["combined"]["manualMaterials"] == result["manual"]["manualMaterials"]
+    assert result["rows"] == ["minecraft:pearl × 866"]
+    assert (result["stock"], result["gap"]) == ("15", "851")
+
+
+def test_new_material_task_defaults_to_independent_delivery() -> None:
+    result = run_ui("""(() => {
+        element("new-material-task").emit("click");
+        return element("material-mode").value;
+    })()""")
+    assert result == "INDEPENDENT"
+
+
+def test_select_region_for_packing_and_switch_back_to_points() -> None:
+    result = run_ui("""(async () => {
+        const supply = element("material-supply");
+        supply.options = supply.children;
+        supply.selectedOptions = supply.children.filter(option => option.value === "region:stock");
+        supply.emit("input");
+        element("material-task-form").emit("input");
+        await waitForAutosave();
+        const region = posts.at(-1).payload.cleanupPolicy;
+        supply.selectedOptions.push({value:"coordinate:p1"},{value:"coordinate:p2"});
+        supply.emit("input");
+        element("material-task-form").emit("input");
+        await waitForAutosave();
+        return {region, points:posts.at(-1).payload.cleanupPolicy};
+    })()""")
+    assert result["region"]["emptyBoxWarehouse"]["warehouseRef"] == "region:stock"
+    assert result["region"]["emptyBoxWarehouse"]["enabled"] is True
+    assert result["region"]["emptyBoxRefs"] == []
+    assert result["points"]["emptyBoxRefs"] == ["coordinate:p1", "coordinate:p2"]
+    assert "emptyBoxWarehouse" not in result["points"]
+
+
+def test_delivery_history_shows_the_chest_and_does_not_infer_pickup_without_a_timestamp() -> None:
+    lines = run_ui("""element('material-history-list').children[0].children.map(item => item.textContent)""")
+    assert "箱子 (1, 1, 1)" in lines
+    assert "交付后未核对" in lines
+    assert "珍珠 × 5" in lines
+    assert "珍珠 · 需要 5 · 已交 5 · 未交 0" in lines

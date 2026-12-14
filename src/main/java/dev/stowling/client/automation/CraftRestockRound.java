@@ -719,32 +719,32 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
                 return;
             }
         }
-        if (stages != null && !direct && room.unpackedSpace() == 0
-                && gap.wantedItems() >= 2 * size() && stock.available().getOrDefault(target.item(), 0) == 0) {
-            // Leave room for the working stacks and the loan currently being recovered.
+        boolean craftingBatch = !direct && !stock.available().containsKey(target.item());
+        int carryBoxes = 1;
+        if (stages != null && craftingBatch) {
             var space = game.haulSpace();
             if (space != null) {
+                // Leave room for working stacks and the loan currently being recovered.
                 int capacity = space.hotbarFree() + space.mainFree() - Math.min(4, space.mainFree()) - 1;
-                int boxes = Math.min(Math.min(gap.wantedItems() / size(), room.fullBoxes()), capacity);
-                wanted = Math.max(1, boxes) * size();
+                carryBoxes = Math.max(1, capacity);
+                if (room.unpackedSpace() == 0) {
+                    int boxes = Math.min(gap.wantedItems() / size(), room.fullBoxes());
+                    wanted = Math.max(1, Math.min(boxes, carryBoxes)) * size();
+                }
             }
         }
-        boolean craftingBatch = !direct && !stock.available().containsKey(target.item());
         if (craftingBatch && room.unpackedSpace() > 0) {
             int allowance = stages == null ? availableItems(size()) : stages.remaining(target);
-            wanted = Math.min(size(), allowance);
             var all = RestockTargets.assess(target.item(), target.limit(), target.candidates(), allowance, targetReads);
             long boxRoom = stages == null ? allowance : stageBoxRoom;
-            var batch = RestockTargets.unpackedBatch(gap, all.rooms(), wanted, allowance, boxRoom);
+            var batch = RestockTargets.unpackedBatch(gap, all.rooms(), carryBoxes, allowance, boxRoom);
+            wanted = batch.wantedItems();
             tailDestination = batch.tailDestination();
             // A whole-box-only mixed shelf can take its loose quota and a sealed shipment together.
             if (stages != null && room.loose() > 0 && room.loose() < size() && room.topUps().isEmpty()
                     && tailDestination == null && room.partialDestination() == null && room.fullBoxes() > 0 && boxRoom >= size()
-                    && allowance > room.loose() && batch.rooms().size() == 1) {
-                var space = game.haulSpace();
-                // Reserve the same working space as a sealed delivery and one more shell for loose goods.
-                int carry = space == null ? 0 : Math.max(0, space.hotbarFree() + space.mainFree()
-                        - Math.min(4, space.mainFree()) - 2);
+                    && allowance > room.loose() && batch.rooms().stream().filter(r -> r.unpackedSpace() > 0).count() == 1) {
+                int carry = carryBoxes - 1;
                 int boxes = (int) Math.min(Math.min(room.fullBoxes(), boxRoom / size()),
                         Math.min(carry, Math.ceilDiv(allowance - room.loose(), size())));
                 int total = Math.toIntExact((long) boxes * size() + room.loose());
@@ -790,15 +790,13 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             if (needed > available) {
                 if (tailDestination != null && chosen.cycles().size() == 1) {
                     tailDestination = null;
-                    var loose = game.plan(gap.withoutTail(), stock, book);
+                    var loose = game.plan(gap.withItemLimit(chosen.items()).withoutTail(), stock, book);
                     if (loose.carryLoose()) { schedule(loose); return; }
                 }
-                int carry = (int)Math.min(plan.cycles().getFirst().batch().pack(), gap.rooms().getFirst().unpackedSpace());
-                if (carry > 0 && carry < plan.items()) {
-                    var smaller = game.plan(gap.withItemLimit(carry), stock, book);
-                    if (smaller.carryLoose()) { retryTarget = true; schedule(smaller); return; }
-                }
-                skip("缺周转空盒，需要 " + missing + " 只");
+                // A workstation cycle can be tiny when intermediate materials fill the backpack.
+                // Never turn this cycle into a separate trip just because packing is unavailable.
+                skip(supplies.isEmpty() ? "缺周转空盒，请设置打包空盒来源"
+                        : "缺周转空盒，还需 " + (needed - available) + " 只，未取料");
                 return;
             }
             var batch = chosen;
@@ -1253,10 +1251,14 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
                 var box = cargo.boxes.stream().filter(b -> b.held && b.packed > 0).findFirst()
                         .orElseThrow(() -> new IllegalStateException("可交付成品与确认数量不符"));
                 openForHaul(box, destination, true);
-                unpackProduct(destination, box, amount);
+                int fromBox = Math.min(amount, box.packed);
+                int before = delivered;
+                unpackProduct(destination, box, fromBox);
                 next("核对储存区供货盒余量", () -> expand(() -> {
                     if (box.packed > 0 && tailDestination == null) drawTail(box);
                     recover(box, "回收储存区供货盒");
+                    if (amount > fromBox && delivered - before == fromBox)
+                        sendLoose(destination, amount - fromBox);
                 }));
             } else depositProduct(destination, n, () -> {
                 if (amount > n) sendLoose(destination, amount - n);

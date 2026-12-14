@@ -38,6 +38,7 @@ public final class RestockCraftBatches {
             }
         }
         int remaining = goal;
+        Batch repeatable = null;
         while (remaining > 0) {
             var available = new HashMap<>(raw);
             carry.forEach((k, n) -> available.merge(k, n, Math::addExact));
@@ -49,6 +50,11 @@ public final class RestockCraftBatches {
             int lower = 1;
             int mid = upper;
             Batch best = null;
+            if (repeatable != null && carry.isEmpty() && repeatable.pack() <= upper
+                    && repeatable.withdraw().entrySet().stream().allMatch(e -> raw.get(e.getKey()) >= e.getValue())) {
+                best = repeatable;
+                lower = upper + 1;
+            }
             while (lower <= upper) {
                 var candidate = batches.isEmpty() && mid == whole.requested() && whole.complete()
                         ? whole : plan.apply(mid, available);
@@ -60,6 +66,11 @@ public final class RestockCraftBatches {
                 mid = lower + (upper - lower) / 2;
             }
             if (best == null) return List.of();
+            // Reuse the largest validated cycle, never a smaller end-of-box tail.
+            // With a single raw ingredient and no carry in either direction the inputs are identical.
+            if (whole.steps().size() > 1 && raw.size() == 1 && carry.isEmpty()
+                    && best.carry().isEmpty() && best.release().isEmpty()
+                    && (repeatable == null || best.pack() > repeatable.pack())) repeatable = best;
             best.withdraw().forEach((k, n) -> raw.compute(k, (key, before) -> before - n));
             carry = best.carry();
             remaining -= best.pack();

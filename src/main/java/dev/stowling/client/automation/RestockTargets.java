@@ -150,7 +150,7 @@ public final class RestockTargets {
 
     /** Keep the current shelf first, then use other verified loose slots and existing partial boxes.
      * The production request may exceed the amount these destinations can actually accept. */
-    static Gap unpackedBatch(Gap selected, List<Room> verified, int request, int allowance, long boxRoom) {
+    static Gap unpackedBatch(Gap selected, List<Room> verified, int carryBoxes, int allowance, long boxRoom) {
         var first = selected.rooms().getFirst();
         var rooms = new ArrayList<Room>();
         rooms.add(first);
@@ -159,20 +159,33 @@ public final class RestockTargets {
         long loose = rooms.stream().mapToLong(Room::loose).sum();
         long unpacked = rooms.stream().mapToLong(Room::unpackedSpace).sum();
         long capacity = Math.min(allowance, Math.min(unpacked, loose + boxRoom));
-        ContainerTarget tail = null;
-        if (capacity < request && boxRoom >= request - loose) {
-            tail = verified.stream().filter(r -> r.fullBoxes() > 0 && r.partialDestination() != null)
-                    .map(Room::partialDestination).findFirst().orElse(null);
-        }
+        int size = boxSize(selected.stackLimit());
+        int tripLimit = Math.min(allowance, carryBoxes * size);
         // Reserve every shelf before filling partial boxes, so a first chest cannot spend
         // another shelf's space on boxed inventory beyond the current stage.
-        var unpackedOnly = new ArrayList<Room>();
+        var destinations = new ArrayList<Room>();
         for (var r : rooms) if (r.loose() > 0)
-            unpackedOnly.add(new Room(r.target(), r.loose(), List.of(), 0, null));
+            destinations.add(new Room(r.target(), r.loose(), List.of(), 0, null));
         if (boxRoom > 0) for (var r : rooms) if (!r.topUps().isEmpty())
-            unpackedOnly.add(new Room(r.target(), 0, r.topUps(), 0, null));
+            destinations.add(new Room(r.target(), 0, r.topUps(), 0, null));
+        // Reserve sealed shipments after loose items and top-ups. A last partial box
+        // needs its own remaining slot and must stay within the current stage.
+        long limit = Math.min(tripLimit, loose + boxRoom);
+        ContainerTarget tail = null;
+        for (var r : verified) {
+            if (r.fullBoxes() <= 0) continue;
+            int boxes = (int) Math.min(r.fullBoxes(), Math.max(0, limit - capacity) / size);
+            if (boxes > 0) {
+                destinations.add(new Room(r.target(), 0, List.of(), boxes, null));
+                capacity += (long) boxes * size;
+            }
+            if (boxes < r.fullBoxes() && tail == null) tail = r.partialDestination();
+        }
+        int request = (int) Math.min(tripLimit, Math.max(size, capacity));
+        if (tail != null && limit > capacity) request = Math.max(request, (int) limit);
+        if (request <= capacity || request > limit) tail = null;
         return new Gap(selected.item(), selected.stackLimit(), capacity, request, "",
-                List.copyOf(unpackedOnly), selected.unknown(), tail);
+                List.copyOf(destinations), selected.unknown(), tail);
     }
 
     /** fresh contains only successful reads from this visit, keyed by physical position. */

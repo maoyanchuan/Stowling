@@ -684,6 +684,78 @@ class CraftRestockRoundTest {
         assertTrue(world.ground.isEmpty() && world.bag.isEmpty());
     }
 
+    private void logToChest(int logBoxes, int emptyBoxes) {
+        var cells = new HashMap<Integer, Slot>();
+        for (int i = 0; i < 9; i++) if (i != 4) cells.put(i, new Slot(Map.of("planks", Optional.empty())));
+        world.book(recipe("log", "planks", 4, null),
+                new Recipe(Layout.SHAPED, 3, 3, cells, new Amount("chest", 1)));
+        world.space = new RestockPacking.Space(27, 8, 27);
+        for (int i = 0; i < logBoxes; i++) world.box(SOURCE, Map.of("log", 1728));
+        if (emptyBoxes > 0) world.at(SUPPLY).put(EMPTY, emptyBoxes);
+    }
+
+    @Test void oneStarterBoxCombinesThreeBoxesOfCraftedChestsForLooseShelves() {
+        var second = chest(11);
+        world.targets.add(new RestockWork.Target(UUID.randomUUID(), "chest", 64, List.of(
+                new RestockTargets.Candidate("chest",64,TARGET,false),
+                new RestockTargets.Candidate("chest",64,second,false))));
+        world.slots.put(TARGET,54);
+        world.slots.put(second,27);
+        logToChest(6,1);
+        world.mergeCapacity = 640;
+        var round = staged(3,true,9,18,27);
+        awaitAction(round, "在储存区拆盒");
+        assertEquals(24,world.crafts);
+        assertEquals(1,Collections.frequency(world.events,"supply"));
+        assertTrue(world.events.indexOf("supply") < world.events.indexOf("borrow"));
+        assertEquals(3,world.bag.values().stream().mapToInt(Integer::intValue).sum());
+        assertTrue(world.bag.keySet().stream().allMatch(k -> Map.of("chest",1728).equals(world.contents.get(k))));
+        var result = finish(round,TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of("chest",5184),result.restockedItems());
+        assertEquals(2,result.reusedSourceBoxes());
+        assertEquals(Map.of("chest",3456),world.at(TARGET));
+        assertEquals(Map.of("chest",1728),world.at(second));
+        assertEquals(Map.of(EMPTY,7),world.at(SUPPLY));
+        assertTrue(world.ground.isEmpty() && world.bag.isEmpty());
+    }
+
+    @Test void mixedShelfTakesThreeCraftedBoxesWithOneStarterAndNoMixedContents() {
+        var store = TARGET.withStandingArea(null,new StoragePolicy(StorageMode.MIXED,0,true,null,false,5,null));
+        world.target("chest",store,54);
+        logToChest(6,1);
+        var result = finish(staged(3,false,9),TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(3),world.plannedGaps);
+        assertEquals(Map.of("chest",5184),result.restockedItems());
+        assertEquals(320,world.at(store).get("chest"));
+        assertEquals(List.of(1408,1728,1728),world.boxesAt(store).stream()
+                .map(items -> items.get("chest")).sorted().toList());
+        assertEquals(Map.of(EMPTY,4),world.at(SUPPLY));
+        assertTrue(world.ground.isEmpty() && world.bag.isEmpty());
+    }
+
+    @Test void oneStarterBoxKeepsShortLogSupplyTogetherUntilAllLogsAreUsed() {
+        world.target("chest",TARGET,54);
+        logToChest(1,1);
+        world.at(TARGET).put("chest",302);
+        var result = finish(staged(3,true,9),TaskModuleState.SUCCEEDED);
+        assertEquals(4,world.crafts);
+        assertEquals(Map.of("chest",864),result.restockedItems());
+        assertEquals(1166,world.at(TARGET).get("chest"));
+        assertEquals(List.of(TARGET),world.mergeSites);
+        assertEquals(Map.of(EMPTY,2),world.at(SUPPLY));
+        assertTrue(world.ground.isEmpty() && world.bag.isEmpty());
+    }
+
+    @Test void missingStarterBoxDoesNotDispatchOneIntermediateBatch() {
+        world.target("chest",TARGET,54);
+        logToChest(1,0);
+        var result = finish(staged(3,true,9),TaskModuleState.SUCCEEDED);
+        assertEquals(0,world.crafts);
+        assertEquals(0,world.loanAttempts);
+        assertEquals(List.of(Map.of("log",1728)),world.boxesAt(SOURCE));
+        assertTrue(result.skippedTargets().stream().anyMatch(s -> s.reason().contains("周转空盒")));
+    }
+
     @Test void shortageOfEmptyBoxesShrinksTheShipmentBeforeTakingMaterials() {
         world.target(PRODUCT, BOX_TARGET, 9);
         world.book(recipe(RAW, PRODUCT, 16, null));

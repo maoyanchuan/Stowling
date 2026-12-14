@@ -175,7 +175,7 @@ final class MinecraftRestockWork implements RestockWork {
         context.inventory().observe();
         var pack = context.inventory().backpackContents().orElseThrow(() -> new IllegalStateException("无法读取背包"));
         int workspace = pack.cargoFreeSlots() - (pack.hotbarFreeSlots() == 0 ? 1 : 0);
-        if (!config.boxStages().isEmpty() && gap.rooms().getFirst().unpackedSpace() == 0) {
+        if (!config.boxStages().isEmpty()) {
             int boxes = Math.ceilDiv(gap.wantedItems(), 27 * gap.stackLimit());
             if (boxes > 1) workspace = Math.min(workspace, pack.freeSlots() - boxes - 1);
         }

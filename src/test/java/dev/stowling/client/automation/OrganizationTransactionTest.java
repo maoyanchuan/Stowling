@@ -87,8 +87,24 @@ class OrganizationTransactionTest {
         run(path, "BATCH_UNKNOWN");
     }
 
-    @Test void fullEmptyBoxWarehouseRestoresTheOriginalBox(@TempDir Path path) throws Exception {
+    @Test void fullEmptyBoxWarehouseLeavesOnlyShellInBackpack(@TempDir Path path) throws Exception {
         run(path, "REFILL_RETURN");
+    }
+
+    @Test void nineRailChestsShareEightFreeHotbarSlots(@TempDir Path path) throws Exception {
+        run(path, "REFILL_RAILS");
+    }
+
+    @Test void uncertainShellDeliveryNeverRepeatsRefill(@TempDir Path path) throws Exception {
+        run(path, "REFILL_UNKNOWN");
+    }
+
+    @Test void stopBetweenTwoRefillsStillReturnsPendingShells(@TempDir Path path) throws Exception {
+        run(path, "REFILL_STOP");
+    }
+
+    @Test void onlyRemainingShellsGoToSecondWarehouseChest(@TempDir Path path) throws Exception {
+        run(path, "REFILL_SPLIT");
     }
 
     private void run(Path path, String scenario) throws Exception {
@@ -112,12 +128,13 @@ class OrganizationTransactionTest {
         boolean stop = kind.equals("STOP");
         boolean full = kind.equals("FULL");
         boolean refill = kind.startsWith("REFILL") || stop || full;
+        boolean rails = kind.equals("REFILL_RAILS");
         boolean two = kind.equals("TWO");
         boolean batch = kind.startsWith("BATCH");
         boolean fill = kind.startsWith("BATCH_FILL");
         boolean overflow = kind.equals("OVERFLOW_BOX") || two || batch;
         var policy = new StoragePolicy(StorageMode.MIXED, 50, true, null, refill,
-                overflow ? 27 : 16, null, false, batch ? "compact-loose" : "none");
+                overflow || rails ? 27 : 16, null, rails, batch ? "compact-loose" : "none");
         world.bind(BIN, net.minecraft.world.level.block.Blocks.GLASS.defaultBlockState(), policy);
         world.configure(false);
         var context = world.context;
@@ -132,7 +149,27 @@ class OrganizationTransactionTest {
         if (kind.equals("REFILL_RETURN")) {
             for (int i = 0; i < 27; i++) game.containers.get(EMPTY).setItem(i, box(12));
         }
-        if (batch) {
+        var targets = List.of(source, source);
+        boolean multiple = kind.equals("REFILL_STOP") || kind.equals("REFILL_SPLIT");
+        if (multiple) {
+            game.chest(BIN, box(15), box(20), box(25));
+            game.chest(NEXT);
+            if (kind.equals("REFILL_SPLIT")) {
+                for (int i = 0; i < 25; i++) game.containers.get(EMPTY).setItem(i, box(12));
+            }
+        } else if (rails) {
+            game.backpack.setItem(0, new ItemStack(Items.GOLDEN_CARROT, 40));
+            var inventory = context.inventory();
+            inventory.observe();
+            inventory.setLocked(inventory.view(false, true, Map.of()).revision(), 0, true);
+            var railBox = new ItemStack(Items.SHULKER_BOX);
+            railBox.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(
+                    Collections.nCopies(27, new ItemStack(Items.RAIL, 64))));
+            targets = java.util.stream.IntStream.range(0, 9).mapToObj(i ->
+                    new ContainerTarget(i == 0 ? BIN : MaterialCollectionWorld.at(20 + i),
+                            "minecraft:barrel", null, policy)).toList();
+            for (var target : targets) game.chest(target.position(), railBox);
+        } else if (batch) {
             var chest = new SimpleContainer(54);
             game.containers.put(BIN, chest);
             var fullBox = new ItemStack(Items.SHULKER_BOX);
@@ -165,6 +202,9 @@ class OrganizationTransactionTest {
             game.chest(BIN, box(15), other);
         } else if (kind.equals("MERGE") || stop) game.chest(BIN, box(15), box(37));
         else game.chest(BIN, box(15));
+        if (kind.equals("REFILL_UNKNOWN")) {
+            game.fault = new MaterialCollectionWorld.Fault(EMPTY, false, 0, 1, false);
+        }
         var slots = game.containers.get(BIN).getItems();
         var job = OrganizationPlan.jobs(slots, policy, 27).getFirst();
         assertEquals(refill ? "REFILL" : overflow ? "OVERFLOW_BOX" : kind, job.kind().name());
@@ -179,34 +219,66 @@ class OrganizationTransactionTest {
             boolean moved;
             public TaskModuleResult start() { return tick(); }
             public TaskModuleResult tick() {
-                assertEquals(source, target);
-                var choice = next.apply(List.copyOf(slots));
+                var current = game.containers.get(target.position()).getItems();
+                var choice = next.apply(List.copyOf(current));
                 if (choice.isEmpty()) return TaskModuleResult.succeeded("排好");
                 if (!moved) sortPasses.add(game.visits.size());
                 moved = true;
-                var result = choice.get().apply(slots);
-                for (int i = 0; i < slots.size(); i++) slots.set(i, result.get(i));
+                var result = choice.get().apply(current);
+                for (int i = 0; i < current.size(); i++) current.set(i, result.get(i));
                 return TaskModuleResult.running("移动一格");
             }
             public void cancel() {}
         };
         var site = MinecraftStorageAutomation.constraints(context.shulkerPolicy(), DIMENSION, source,
                 null, null, Set.of(), Set.of());
-        var destinations = kind.equals("BATCH_SPLIT")
+        var destinations = kind.equals("BATCH_SPLIT") || kind.equals("REFILL_SPLIT")
                 ? List.of(dest, new ContainerTarget(NEXT, "minecraft:barrel")) : List.of(dest);
         var action = new OrganizationModule(context, containers, sort, port, target -> site,
-                List.of(source, source), overflow ? destinations : List.of(),
-                overflow ? List.of() : List.of(dest));
+                targets, overflow ? destinations : List.of(),
+                overflow ? List.of() : destinations);
         var receipts = new java.util.ArrayList<Integer>();
         if (fill) action.restoreQuotaOnly(new QuotaDelivery("minecraft:stick", 384, 64, receipts::add));
         else if (batch) action.restoreQuotaOnly();
         var result = action.start();
-        for (int i = 0; i < 150 && (result.state() == TaskModuleState.RUNNING
+        for (int i = 0; i < 400 && (result.state() == TaskModuleState.RUNNING
                 || result.state() == TaskModuleState.WAITING); i++) {
             if (kind.equals("OVERFLOW_BOX") && !game.backpack.isEmpty()) world.blocked.add(EMPTY);
             if (kind.equals("BATCH_STOP") && !game.visits.isEmpty()) action.requestStop();
             if (stop && game.containers.containsKey(MaterialCollectionWorld.SITE)) action.requestStop();
+            if (kind.equals("REFILL_STOP") && game.visits.size() >= 6) {
+                if (game.visits.size() == 6) assertFalse(action.safeToStop());
+                action.requestStop();
+            }
             result = action.tick();
+        }
+        if (multiple) {
+            boolean stopped = kind.equals("REFILL_STOP");
+            assertEquals(stopped ? TaskModuleState.FAILED : TaskModuleState.SUCCEEDED, result.state());
+            assertTrue(action.safeToStop());
+            assertTrue(game.backpack.isEmpty());
+            assertEquals(stopped ? 35 : 60, MaterialCollectionWorld.counts(game.containers.get(BIN))
+                    .get("minecraft:stick"));
+            var visits = game.visits.stream().filter(v -> v.at().equals(EMPTY) || v.at().equals(NEXT)).toList();
+            assertEquals(stopped ? 1 : 2, visits.size());
+            assertEquals(Map.of("minecraft:shulker_box", stopped ? 2 : 3), visits.getFirst().offered());
+            if (!stopped) assertEquals(Map.of("minecraft:shulker_box", 1), visits.getLast().offered());
+            return;
+        }
+        if (rails) {
+            assertEquals(TaskModuleState.SUCCEEDED, result.state(), result.message());
+            for (var target : targets) {
+                assertEquals(Map.of("minecraft:rail", 1728),
+                        MaterialCollectionWorld.counts(game.containers.get(target.position())));
+            }
+            var returns = game.visits.stream().filter(v -> v.at().equals(EMPTY)).toList();
+            assertEquals(List.of(8, 1), returns.stream().map(v -> v.offered()
+                    .values().stream().mapToInt(Integer::intValue).sum()).toList());
+            assertEquals(8, game.visits.stream().takeWhile(v -> !v.at().equals(EMPTY))
+                    .filter(v -> !v.withdrawal() && v.offered().containsKey("minecraft:rail")).count());
+            assertEquals(Map.of("minecraft:golden_carrot", 40), MaterialCollectionWorld.counts(game.backpack));
+            assertEquals(Set.of(0), context.inventory().lockedSlots());
+            return;
         }
         if (fill) {
             var stick = "minecraft:stick";
@@ -240,11 +312,15 @@ class OrganizationTransactionTest {
             verifyBatch(kind, game, sortPasses, result);
             return;
         }
-        if (kind.equals("REFILL_RETURN")) {
+        if (kind.equals("REFILL_RETURN") || kind.equals("REFILL_UNKNOWN")) {
             assertEquals(TaskModuleState.FAILED, result.state());
-            assertTrue(game.backpack.isEmpty());
-            assertEquals(Map.of(MinecraftItemIdentity.key(box(15)), 1),
+            assertEquals(Map.of("minecraft:shulker_box", 1), MaterialCollectionWorld.counts(game.backpack));
+            assertEquals(Map.of("minecraft:stick", 15),
                     MaterialCollectionWorld.counts(game.containers.get(BIN)));
+            assertEquals(kind.equals("REFILL_UNKNOWN") ? Map.of("minecraft:shulker_box", 1) : Map.of(),
+                    result.unconfirmed());
+            assertEquals(List.of(BIN, MaterialCollectionWorld.SITE, BIN, EMPTY),
+                    game.visits.stream().map(MaterialCollectionWorld.Visit::at).toList());
             return;
         }
         assertEquals(overflow && !two || stop || full ? TaskModuleState.FAILED : TaskModuleState.SUCCEEDED,

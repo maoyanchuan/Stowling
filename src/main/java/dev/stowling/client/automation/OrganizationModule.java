@@ -11,10 +11,12 @@ import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import dev.stowling.v2.runtime.modules.WarehouseAccess;
+import dev.stowling.v2.runtime.modules.WarehouseDepositRange;
 import dev.stowling.v2.runtime.modules.WarehouseModule;
 import dev.stowling.v2.runtime.modules.WarehouseVisit;
 import java.util.ArrayDeque;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -40,6 +42,9 @@ final class OrganizationModule implements TaskModuleExecutor {
     private final List<ContainerTarget> overflow;
     private final List<ContainerTarget> empties;
     private final Set<BlockPosition> fullBoxes = new HashSet<>();
+    private final Map<String, Integer> emptyShells = new LinkedHashMap<>();
+    private WarehouseDepositRange<MinecraftContainerModule.StorageRequest> returning;
+    private boolean needSpace;
     private final Set<BlockPosition> skipped = new java.util.LinkedHashSet<>();
     private ContainerTarget source;
     private Trip trip;
@@ -98,7 +103,11 @@ final class OrganizationModule implements TaskModuleExecutor {
 
     public TaskModuleResult tick() {
         if (terminal != null) return terminal;
+        if (returning != null) return returnShells();
         if (active == null) {
+            if (!emptyShells.isEmpty() && (stopping || source == null && targets.isEmpty())) {
+                return returnShells();
+            }
             if (stopping) return terminal = TaskModuleResult.failed("已停止整理");
             if (source == null) {
                 if (targets.isEmpty()) {
@@ -113,6 +122,7 @@ final class OrganizationModule implements TaskModuleExecutor {
             phase = Phase.SORT;
             observed = null;
             trip = null;
+            needSpace = false;
             sorting = problem != null;
             active = new WarehouseVisit(context.navigation(), source,
                     () -> rearrange.open(source, this::nextMove));
@@ -137,15 +147,43 @@ final class OrganizationModule implements TaskModuleExecutor {
             if (!transaction.restored()) return terminal = result;
             problem = result.message();
         }
-        if (stopping) return terminal = TaskModuleResult.failed("已停止整理");
+        if (ok && transaction != null && transaction.emptyShell() != null) {
+            emptyShells.merge(transaction.emptyShell(), 1, Math::addExact);
+        }
+        if (stopping) {
+            if (!emptyShells.isEmpty()) return returnShells();
+            return terminal = TaskModuleResult.failed("已停止整理");
+        }
         if (ok && transaction != null && transaction.sourceFinished()) {
             return finishTarget(true, "已就地补货并完成整理");
         }
         if (phase == Phase.MOVE) return TaskModuleResult.running("重新核对整理后的箱子");
         if (!ok || observed == null) return finishTarget(false, result.message());
+        if (needSpace) return returnShells();
         if (trip == null) return finishTarget(problem == null,
                 problem == null ? "已完成箱内整理" : problem);
         return move();
+    }
+
+    private TaskModuleResult returnShells() {
+        if (returning == null) {
+            var available = empties.stream()
+                    .filter(t -> !fullBoxes.contains(t.physicalPosition())).toList();
+            returning = OrganizationTransaction.deliver(context, storage, available, fullBoxes, emptyShells);
+        }
+        var result = returning.tick();
+        if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) {
+            return result;
+        }
+        if (!result.unconfirmed().isEmpty()) return terminal = result;
+        int left = returning.remaining().values().stream().mapToInt(Integer::intValue).sum();
+        if (left > 0) {
+            return terminal = TaskModuleResult.failed("散货已补入原箱，空盒仓库未能接收，背包仍有 "
+                    + left + " 个空盒");
+        }
+        emptyShells.clear();
+        returning = null;
+        return TaskModuleResult.running("已批量归还空盒");
     }
 
     private Optional<ContainerSlotMove> nextMove(List<ItemStack> slots) {
@@ -155,7 +193,7 @@ final class OrganizationModule implements TaskModuleExecutor {
         if (merge.isPresent()) return merge;
         var goal = OrganizationLayout.goal(slots, source.storagePolicy());
         problem = plan(goal);
-        sorting = trip == null;
+        sorting = trip == null && !needSpace;
         return sorting ? OrganizationLayout.arrange(slots, goal) : Optional.empty();
     }
 
@@ -164,19 +202,23 @@ final class OrganizationModule implements TaskModuleExecutor {
         var pack = context.inventory().backpackContents();
         int free = pack.map(p -> p.freeSlots()).orElse(0);
         int cargo = pack.map(p -> p.cargoFreeSlots()).orElse(0);
-        int unpack = cargo - (pack.map(p -> p.hotbarFreeSlots()).orElse(0) == 0 ? 1 : 0);
+        int hotbar = pack.map(p -> p.hotbarFreeSlots()).orElse(0);
+        int unpack = cargo - (hotbar == 0 ? 1 : 0);
         var jobs = OrganizationPlan.jobs(goal, source.storagePolicy(), Math.max(1, unpack));
         if (restoreQuota) jobs = OrganizationPlan.quotaJobs(jobs, goal, source.storagePolicy());
         if (jobs.isEmpty()) return null;
-        if (free == 0) return "背包已满，已完成箱内排序";
+        if (free == 0 && emptyShells.isEmpty()) return "背包已满，已完成箱内排序";
         for (var candidate : jobs) {
-            if (candidate.opensBox() && unpack < 1) continue;
             boolean loose = candidate.kind() == OrganizationPlan.Kind.OVERFLOW_LOOSE;
-            if (loose && cargo == 0) continue;
             var allowed = candidate.overflow() ? overflow : empties;
             var destinations = loose ? allowed : allowed.stream()
                     .filter(t -> !fullBoxes.contains(t.physicalPosition())).toList();
             if ((candidate.overflow() || candidate.needsEmptyStore()) && destinations.isEmpty()) continue;
+            if (!emptyShells.isEmpty() && (free == 0 || candidate.opensBox() && hotbar == 0)) {
+                needSpace = true;
+                return null;
+            }
+            if (candidate.opensBox() && unpack < 1 || loose && cargo == 0) continue;
             Map<String, Integer> batch = candidate.opensBox() ? Map.of()
                     : OrganizationPlan.batch(jobs, candidate.kind(), loose ? cargo : free);
             trip = new Trip(source, destinations, candidate, batch, observed, waiting);
@@ -206,5 +248,5 @@ final class OrganizationModule implements TaskModuleExecutor {
         if (active != null) active.requestStop();
     }
     public void cancel() { requestStop(); }
-    public boolean safeToStop() { return active == null; }
+    public boolean safeToStop() { return terminal != null || active == null && emptyShells.isEmpty(); }
 }

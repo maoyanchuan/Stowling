@@ -54,6 +54,7 @@ final class OrganizationTransaction implements TaskModuleExecutor {
     private CompletableFuture<RecoverResult> recovery;
     private PlacedBox placed;
     private String box;
+    private String emptyShell;
     private boolean receiving;
     private int carried;
     private String failure;
@@ -84,6 +85,7 @@ final class OrganizationTransaction implements TaskModuleExecutor {
     public TaskModuleResult start() { return tick(); }
 
     boolean restored() { return restored; }
+    String emptyShell() { return emptyShell; }
     int deposited() { return deposited; }
     boolean sourceFinished() { return sourceFinished; }
 
@@ -94,7 +96,8 @@ final class OrganizationTransaction implements TaskModuleExecutor {
         if (active == null) {
             active = switch (phase) {
                 case BORROW -> warehouse.withdrawBox(source, box);
-                case STORE -> deliver(job.opensBox() ? Map.of(box, 1) : batch);
+                case STORE -> delivery = deliver(context, storage, destinations, fullBoxes,
+                        job.opensBox() ? Map.of(box, 1) : batch);
                 case RETURN -> warehouse.returnBox(source, box);
                 case TAKE_BATCH -> takeBatch();
                 case FILL -> visit(storage.depositInOrder(source, Map.of(waiting.item(), planned)));
@@ -230,9 +233,11 @@ final class OrganizationTransaction implements TaskModuleExecutor {
                 ContainerSlotMove.matches(observed, slots) ? batch : Map.of(), placement));
     }
 
-    private TaskModuleExecutor deliver(Map<String, Integer> items) {
+    static WarehouseDepositRange<MinecraftContainerModule.StorageRequest> deliver(
+            TaskExecutionContext context, MinecraftContainerModule.Storage storage,
+            List<ContainerTarget> destinations, Set<BlockPosition> fullBoxes, Map<String, Integer> items) {
         var stock = context.workspace().warehouse();
-        delivery = new WarehouseDepositRange<>(context.navigation(), destinations, items, true,
+        return new WarehouseDepositRange<>(context.navigation(), destinations, items, true,
                 (target, left) -> storage.transfer(target, left, false, null),
                 (request, result) -> {
                     var target = request.target();
@@ -245,7 +250,6 @@ final class OrganizationTransaction implements TaskModuleExecutor {
                         }
                     }
                 });
-        return delivery;
     }
 
     private TaskModuleExecutor visit(MinecraftContainerModule.StorageRequest request) {
@@ -292,8 +296,12 @@ final class OrganizationTransaction implements TaskModuleExecutor {
         }
         var recovered = result.recoveredItems().getFirst();
         box = recovered.actualBoxItemKey();
-        phase = !receiving && job.drainsBox() && recovered.contents().isEmpty()
-                ? Phase.STORE : Phase.RETURN;
+        boolean drained = !receiving && job.drainsBox() && recovered.contents().isEmpty();
+        if (drained && job.kind() == Kind.REFILL) {
+            emptyShell = box;
+            return afterBox();
+        }
+        phase = drained ? Phase.STORE : Phase.RETURN;
         return TaskModuleResult.running("正在归还潜影盒");
     }
 
@@ -322,7 +330,7 @@ final class OrganizationTransaction implements TaskModuleExecutor {
         // Once a withdrawal is in progress, complete this one cycle including recovery.
         if (terminal == null && active == null && !receiving
                 && (phase == Phase.BORROW || phase == Phase.TAKE_BATCH)) {
-            terminal = TaskModuleResult.failed("已在取物前停止整理");
+            terminal = TaskModuleResult.succeeded("已在取物前停止整理");
         }
     }
 }

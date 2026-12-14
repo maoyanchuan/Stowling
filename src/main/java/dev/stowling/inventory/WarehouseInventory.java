@@ -20,7 +20,11 @@ public record WarehouseInventory(
     }
 
     public record Entry(String key, String itemId, String name, long loose, long boxed,
-            int stackSize, String icon) {
+            int stackSize, String icon, int boxCount) {
+        public Entry(String key, String itemId, String name, long loose, long boxed, int stackSize, String icon) {
+            this(key, itemId, name, loose, boxed, stackSize, icon, 0);
+        }
+
         public Entry(String key, String itemId, String name, long loose, long boxed, int stackSize) {
             this(key, itemId, name, loose, boxed, stackSize, itemId);
         }
@@ -49,9 +53,16 @@ public record WarehouseInventory(
         }
     }
 
-    public record Area(String id, String name, String dimension, List<AreaBounds> bounds) {
+    /** Binding names correspond to storage bounds in order. Extra marker bounds have no group. */
+    public record Area(String id, String name, String dimension, List<AreaBounds> bounds,
+            String label, List<String> bindingNames) {
         public Area {
             bounds = List.copyOf(bounds);
+            bindingNames = List.copyOf(bindingNames);
+        }
+
+        public Area(String id, String name, String dimension, List<AreaBounds> bounds) {
+            this(id, name, dimension, bounds, name, List.of());
         }
     }
 }

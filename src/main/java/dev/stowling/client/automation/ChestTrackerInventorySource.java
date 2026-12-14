@@ -1,6 +1,8 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.v2.control.SyncVersionTracker;
+import dev.stowling.automation.ContainerStockSnapshot;
+import dev.stowling.automation.ContainerTarget;
 import dev.stowling.client.interaction.ClientActionScheduler;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.inventory.RecordedContainerCapacity;
@@ -20,10 +22,13 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.ItemStack;
 import red.jackf.chesttracker.api.ClientBlockSource;
@@ -224,22 +229,33 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
         for (var region : config.regions()) {
             areas.add(new WarehouseInventory.Area("region:" + region.id(), "区域 · " + region.name(),
                     dimension, List.of(new AreaBounds(region.firstX(), region.firstY(),
-                            region.firstZ(), region.secondX(), region.secondY(), region.secondZ()))));
+                            region.firstZ(), region.secondX(), region.secondY(), region.secondZ())),
+                    region.name(), List.of()));
         }
         for (var zone : config.categoryZones()) {
-            List<AreaBounds> layout = new ArrayList<>(zone.bindings().stream()
-                    .map(CategoryBindingDefinition::storageArea).toList());
-            for (BlockPosition position : allowedMarkers) {
-                if (zone.bindings().stream().anyMatch(binding ->
-                        binding.markerArea().contains(position))) {
-                    layout.add(new AreaBounds(position.x(), position.y(), position.z(),
-                            position.x(), position.y(), position.z()));
-                }
-            }
-            areas.add(new WarehouseInventory.Area("category-zone:" + zone.id(),
-                    "仓储布局 · " + zone.name(), dimension, layout));
+            areas.add(zoneArea(zone, dimension, allowedMarkers));
         }
         return new WarehouseInventory(state, message, dimension, Instant.now(), containers, areas);
+    }
+
+    static WarehouseInventory.Area zoneArea(CategoryZoneDefinition zone, String dimension,
+            Set<BlockPosition> allowedMarkers) {
+        String scope = zone.scan() == null ? dimension : zone.scan().dimension();
+        List<AreaBounds> layout = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (var binding : zone.bindings()) {
+            layout.add(binding.storageArea());
+            names.add(binding.name());
+        }
+        if (dimension.equals(scope)) {
+            for (var p : allowedMarkers) {
+                if (zone.bindings().stream().anyMatch(binding -> binding.markerArea().contains(p))) {
+                    layout.add(new AreaBounds(p.x(), p.y(), p.z(), p.x(), p.y(), p.z()));
+                }
+            }
+        }
+        return new WarehouseInventory.Area("category-zone:" + zone.id(), "仓储布局 · " + zone.name(),
+                scope, layout, zone.name(), names);
     }
 
     private Visibility visibility(String dimension) {
@@ -285,6 +301,33 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
                         markerAreas.stream().anyMatch(area -> area.contains(position)));
     }
 
+    /** Look up only the requested block(s) in the active world's bank. */
+    static Optional<ContainerStockSnapshot> recorded(ClientLevel level, ContainerTarget target) {
+        var key = MemoryBankAccess.INSTANCE.getLoaded().flatMap(bank -> bank.getKey(level.dimension().identifier()));
+        if (key.isEmpty()) return Optional.empty();
+        var memories = key.get().getMemories();
+        for (var point : target.entrances()) {
+            var memory = memories.get(new BlockPos(point.x(), point.y(), point.z()));
+            if (memory != null) return recorded(target, point, memory);
+        }
+        return Optional.empty();
+    }
+
+    static Optional<ContainerStockSnapshot> recorded(ContainerTarget target, BlockPosition origin, Memory memory) {
+        if (memory.entityUuid() != null || memory.container().isEmpty()) return Optional.empty();
+        String type = BuiltInRegistries.BLOCK.getKey(memory.container().get()).toString();
+        if (!target.type().equals(type) && !target.type().equals("container")) return Optional.empty();
+        var positions = new HashSet<BlockPosition>();
+        positions.add(origin);
+        memory.otherPositions().forEach(pos -> positions.add(position(pos)));
+        if (!positions.equals(Set.copyOf(target.entrances()))) return Optional.empty();
+        int slots = RecordedContainerCapacity.slots(type, positions.size());
+        if (slots == 0) return Optional.empty();
+        var stacks = memory.fullItems().stream().filter(s -> !s.isEmpty()).toList();
+        if (stacks.size() > slots) return Optional.empty();
+        return Optional.of(CacheSnapshot.from(slots, stacks));
+    }
+
     static WarehouseInventory.Container container(String dimension,
             List<BlockPosition> positions, Memory memory, String blockId) {
         Map<String, WarehouseInventory.Entry> items = new LinkedHashMap<>();
@@ -300,11 +343,15 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
                 var content = MinecraftItemIdentity.contents(stack).nonEmptyItemCopyStream().toList();
                 if (content.isEmpty()) {
                     empty += stack.getCount();
-                    add(items, stack, false, 1);
+                    add(items, stack, false, 1, 0);
                 } else {
                     if (MinecraftItemIdentity.full(stack)) full += stack.getCount();
                     else partial += stack.getCount();
-                    content.forEach(inner -> add(items, inner, true, stack.getCount()));
+                    var counted = new HashSet<String>();
+                    for (var inner : content) {
+                        int copies = counted.add(MinecraftItemIdentity.key(inner)) ? stack.getCount() : 0;
+                        add(items, inner, true, stack.getCount(), copies);
+                    }
                     List<WarehouseInventory.Entry> boxItems = content.stream().map(inner ->
                             new WarehouseInventory.Entry(MinecraftItemIdentity.key(inner),
                                     MinecraftItemIdentity.base(inner),
@@ -317,7 +364,7 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
                     }
                 }
             } else {
-                add(items, stack, false, 1);
+                add(items, stack, false, 1, 0);
             }
         }
         var name = memory.renderName();
@@ -331,7 +378,7 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
     }
 
     private static void add(Map<String, WarehouseInventory.Entry> items, ItemStack stack,
-            boolean boxed, int multiplier) {
+            boolean boxed, int multiplier, int boxes) {
         String key = MinecraftItemIdentity.key(stack);
         long count = Math.multiplyExact((long) stack.getCount(), multiplier);
         var previous = items.get(key);
@@ -340,7 +387,7 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
         items.put(key, new WarehouseInventory.Entry(key, MinecraftItemIdentity.base(stack),
                 stack.getHoverName().getString(), loose + (boxed ? 0 : count),
                 packed + (boxed ? count : 0), stack.getMaxStackSize(),
-                MinecraftItemIdentity.iconModel(stack)));
+                MinecraftItemIdentity.iconModel(stack), (previous == null ? 0 : previous.boxCount()) + boxes));
     }
 
     private static String containerId(String dimension, List<BlockPosition> positions) {

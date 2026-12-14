@@ -253,7 +253,9 @@ public final class MinecraftWarehouseManagement {
         if (current == null) return workspace.warehouse();
         if (current != level) {
             level = current;
-            stock = new WarehouseStock(target -> MinecraftContainerRegionScanner.physicalPosition(current, target));
+            stock = new WarehouseStock(target -> MinecraftContainerRegionScanner.physicalPosition(current, target),
+                    target -> minecraft.level == current
+                            ? ChestTrackerInventorySource.recorded(current, target) : Optional.empty());
         }
         return stock;
     }

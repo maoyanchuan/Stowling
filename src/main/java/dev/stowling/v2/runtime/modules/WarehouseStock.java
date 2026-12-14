@@ -4,9 +4,11 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerStockSnapshot;
 import dev.stowling.domain.BlockPosition;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 
 /** Physical stock for one connected world and dimension. Access policy belongs to each request. */
@@ -14,6 +16,8 @@ public final class WarehouseStock {
     private final Map<BlockPosition, Observation> stock = new HashMap<>();
     private final Map<BlockPosition, Capacity> capacities = new HashMap<>();
     private final Function<ContainerTarget, BlockPosition> identity;
+    private final Function<ContainerTarget, Optional<ContainerStockSnapshot>> history;
+    private final Set<BlockPosition> invalidated = new HashSet<>();
 
     public record Capacity(int slots, int occupied) {}
 
@@ -22,8 +26,25 @@ public final class WarehouseStock {
         return record == null ? Optional.empty() : Optional.ofNullable(record.slots());
     }
 
+    /** Read-only planning. A historical read must never count as a successful physical visit. */
+    public Optional<ContainerStockSnapshot> recorded(ContainerTarget target) {
+        var key = position(target);
+        var current = stock.get(key);
+        var capacity = capacities.get(key);
+        if (current == null) {
+            if (capacity != null || invalidated.contains(key)) return Optional.empty();
+            return history.apply(target);
+        }
+        var snapshot = current.slots();
+        if (snapshot == null || capacity == null || capacity.slots() != snapshot.slots()
+                || capacity.occupied() != snapshot.occupiedSlots()
+                || !current.counts().equals(snapshot.counts())) return Optional.empty();
+        return Optional.of(snapshot);
+    }
+
     public void observe(ContainerTarget target, ContainerStockSnapshot snapshot) {
         var key = position(target);
+        invalidated.remove(key);
         stock.put(key, new Observation(new Object(), snapshot.counts(), snapshot));
         capacities.put(key, new Capacity(snapshot.slots(), snapshot.occupiedSlots()));
     }
@@ -43,7 +64,13 @@ public final class WarehouseStock {
     }
 
     public WarehouseStock(Function<ContainerTarget, BlockPosition> identity) {
+        this(identity, ignored -> Optional.empty());
+    }
+
+    public WarehouseStock(Function<ContainerTarget, BlockPosition> identity,
+            Function<ContainerTarget, Optional<ContainerStockSnapshot>> history) {
         this.identity = identity;
+        this.history = history;
     }
 
     public BlockPosition position(ContainerTarget target) {
@@ -63,6 +90,7 @@ public final class WarehouseStock {
 
     public void forget(ContainerTarget target) {
         var key = position(target);
+        invalidated.add(key);
         capacities.remove(key);
         stock.remove(key);
     }
@@ -99,6 +127,7 @@ public final class WarehouseStock {
             });
             // A newer observation can already include this transaction.
             var current = stock.get(position);
+            if (!delta.isEmpty() && current == null) invalidated.add(position);
             if (!delta.isEmpty() && baseline != null && current != null && current.source() == baseline.source()) {
                 capacities.remove(position);
                 Map<String, Integer> updated = new LinkedHashMap<>(current.counts());
@@ -106,6 +135,7 @@ public final class WarehouseStock {
                     int old = updated.getOrDefault(entry.getKey(), 0);
                     int count = Math.addExact(old, withdraw ? -entry.getValue() : entry.getValue());
                     if (count < 0) {
+                        invalidated.add(position);
                         stock.remove(position);
                         return Map.copyOf(delta);
                     }

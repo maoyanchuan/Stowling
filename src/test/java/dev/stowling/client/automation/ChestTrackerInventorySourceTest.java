@@ -88,6 +88,16 @@ class ChestTrackerInventorySourceTest {
                 markerBounds, storageBounds, markerBounds, Set.of(MARKER), Set.of()));
     }
 
+    @Test void groupNamesFollowStorageBoundsEvenWithVisibleMarkers() {
+        var binding = new CategoryBindingDefinition(UUID.randomUUID(), at(MARKER), at(STORAGE),
+                ContainerContentsCategoryRule.ID, List.of(), List.of(), null, null, false, "木材区");
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "分类区B", List.of(binding));
+        var area = ChestTrackerInventorySource.zoneArea(zone, OVERWORLD, Set.of(MARKER));
+        assertEquals("分类区B", area.label());
+        assertEquals(List.of("木材区"), area.bindingNames());
+        assertEquals(List.of(at(STORAGE), at(MARKER)), area.bounds());
+    }
+
     private static List<AreaBounds> markerAreas() {
         var contents = new CategoryBindingDefinition(UUID.randomUUID(), at(MARKER), at(STORAGE),
                 ContainerContentsCategoryRule.ID);

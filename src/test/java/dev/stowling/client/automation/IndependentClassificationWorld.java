@@ -103,6 +103,7 @@ final class IndependentClassificationWorld {
             public NavigationStatus startInteraction(BlockPosition p, AreaBounds area) { return start(p); }
             public NavigationStatus status(BlockPosition p) { return start(p); }
             public boolean isWithinInteractionRange(BlockPosition p) { return position.equals(p); }
+            public dev.stowling.schedule.StopOutcome requestStop() { return dev.stowling.schedule.StopOutcome.CLEAN; }
             public void cancel() {}
         };
         registry = new TaskModuleRuntimeRegistry(nav, original.droppedItems(), regions, original.containerTransfers(),

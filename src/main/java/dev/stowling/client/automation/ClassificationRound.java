@@ -57,10 +57,23 @@ final class ClassificationRound implements TaskModuleExecutor {
     private Consumer<TaskModuleResult> after;
     private TaskModuleResult terminal;
     private boolean yieldRequested, paused, worked;
+    private final Map<ContainerTarget, Optional<Map<String, Integer>>> pausedStock = new HashMap<>();
     void requestYield() { yieldRequested = true; }
     boolean yielded() { return paused; }
+    boolean sourcesChangedDuringPause() {
+        var stock = context.workspace().warehouse();
+        return pausedStock.entrySet().stream().anyMatch(e -> !stock.contents(e.getKey()).equals(e.getValue()));
+    }
+
+    private void pause() {
+        var stock = context.workspace().warehouse();
+        for (var source : sources) pausedStock.put(source, stock.contents(source));
+        paused = true;
+    }
+
     void resumeTurn() {
         paused = yieldRequested = worked = false;
+        pausedStock.clear();
         claimBatch = true;
         failedTargets.clear();
         failedBoxSources.clear();
@@ -202,7 +215,7 @@ final class ClassificationRound implements TaskModuleExecutor {
                 return;
             }
             phase = Phase.LOADING;
-            paused = true;
+            pause();
             return;
         }
         if (phase == Phase.DELIVERING) {
@@ -258,6 +271,10 @@ final class ClassificationRound implements TaskModuleExecutor {
         if (yieldRequested && !stopping) {
             // Unlike rejected overflow, these items must be eligible on the next stocktake.
             var handoff = moves.deposit(sources, carried, (request, result) -> {
+                // A meal can resume this very manifest without a new stocktake.
+                request.transferred().forEach((item, count) -> cargo.sources
+                        .computeIfAbsent(request.target(), ignored -> new LinkedHashMap<>())
+                        .merge(item, count, Math::addExact));
                 if (result.state() == TaskModuleState.FAILED) anomaly(request.target(), "让位暂存", result.message());
             });
             status = "暂存本批余货，准备让位";
@@ -269,7 +286,7 @@ final class ClassificationRound implements TaskModuleExecutor {
                 deferred.clear();
                 waitingForSpace.clear();
                 phase = Phase.LOADING;
-                paused = !stopping;
+                if (!stopping) pause();
             });
             return;
         }

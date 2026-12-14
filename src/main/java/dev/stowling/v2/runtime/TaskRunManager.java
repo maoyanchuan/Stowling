@@ -1777,7 +1777,7 @@ public final class TaskRunManager {
             active.navigationStopConfirmed = false;
             active.turnSequence = nextSequence;
             active.turnStarted = false;
-            active.flow.resumeFromPause();
+            active.flow.resumeFromPause(true);
             if (active.userCancelRequested) {
                 startTermination(TaskRunState.CANCELLED, "任务已取消");
             } else {

@@ -56,6 +56,13 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
         if (round != null) round.requestYield();
     }
     public boolean yielded() { return round != null && round.yielded(); }
+
+    public void resumeAfterFood() {
+        if (!yielded()) return;
+        if (round.sourcesChangedDuringPause()) resumeTurn();
+        else round.resumeTurn();
+    }
+
     public void resumeTurn() {
         if (!yielded()) return;
         round.resumeTurn();

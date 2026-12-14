@@ -268,6 +268,81 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(Map.of(GLASS, 69), stock(BIN));
     }
 
+    @Test void eatingAfterTheLastDeliveryEndsAtTheBinWithoutReopeningSources() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, glass(8));
+        game.chest(SECOND);
+        world.configure(false);
+        var sorting = new TaskDefinition(UUID.randomUUID(), "分类", List.of(world.step));
+        var meal = new TaskDefinition(UUID.randomUUID(), "进食", TaskPriority.URGENT, false,
+                List.of(TaskStep.action(UUID.randomUUID(), TaskModuleIds.EAT_FOOD, Map.of())),
+                null, null, false, false, null, null, new AutoEatOptions(false, null, 64));
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
+                List.of(sorting, meal), List.of(world.source), List.of(world.zone));
+        var factories = new ArrayList<>(StandardTaskModuleFactories.create());
+        factories.removeIf(f -> f.moduleId().equals(TaskModuleIds.EAT_FOOD));
+        var meals = new ArrayList<BlockPosition>();
+        factories.add(new TaskModuleRuntimeFactory() {
+            public String moduleId() { return TaskModuleIds.EAT_FOOD; }
+            public TaskModuleExecutor create(TaskStep step, TaskExecutionContext context) {
+                return new TaskModuleExecutor() {
+                    public TaskModuleResult start() { meals.add(world.position); return TaskModuleResult.succeeded("已进食"); }
+                    public TaskModuleResult tick() { return start(); }
+                    public void cancel() {}
+                };
+            }
+        });
+        var ports = world.registry;
+        var registry = new TaskModuleRuntimeRegistry(ports.navigation(), ports.droppedItems(), ports.containerRegions(),
+                ports.containerTransfers(), ports.containerWithdrawals(), ports.categoryZones(), factories);
+        registry.setStorageAutomation(ports.storageAutomation());
+        var manager = new dev.stowling.v2.runtime.TaskRunManager(ports.navigation(), registry);
+        manager.start(sorting, config, null);
+        for (int i = 0; i < 100 && offers(LEFT, true).isEmpty(); i++) manager.tick();
+        assertFalse(offers(LEFT, true).isEmpty());
+        manager.start(meal, config, null);
+        for (int i = 0; i < 150 && manager.pendingTask(sorting.id()).isPresent(); i++) manager.tick();
+        assertEquals(List.of(BIN), meals, () -> manager.runs().toString());
+        assertTrue(manager.runs().stream().anyMatch(r -> r.taskId().equals(sorting.id())
+                && r.state() == TaskRunState.SUCCEEDED), () -> manager.runs().toString());
+        assertEquals(1, Collections.frequency(game.reads, LEFT));
+        assertEquals(1, Collections.frequency(game.reads, SECOND));
+        assertEquals(Map.of(GLASS, 8), stock(BIN));
+        assertEquals(BIN, world.position);
+    }
+
+    @Test void mealResumeKeepsConfirmedTemporaryCargoWithoutRecountingIt() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(BIN, stacks(27));
+        game.chest(LEFT, glass(8));
+        overflow();
+        var task = (TaskModuleExecutor.Yieldable) world.classification(false);
+        yieldAfterWithdrawal(task, 1);
+        assertEquals(Map.of(GLASS, 8), stock(LEFT));
+        task.resumeAfterFood();
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(1, Collections.frequency(game.reads, LEFT));
+        assertEquals(Map.of(GLASS, 8), stock(OVERFLOW));
+        assertTrue(stock(LEFT).isEmpty() && game.backpack.isEmpty());
+        assertTrue(result.message().contains("已分 8 件，异常 0 条"), result::message);
+    }
+
+    @Test void rechecksTheSourceWhenFoodRestockChangedItsContents() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, glass(8));
+        game.chest(SECOND, glass(12));
+        var task = (TaskModuleExecutor.Yieldable) world.classification(false);
+        yieldAfterWithdrawal(task, 1);
+        game.chest(SECOND, glass(5));
+        world.context.workspace().warehouse().observe(new ContainerTarget(SECOND, "minecraft:barrel"), Map.of(GLASS, 5));
+        task.resumeAfterFood();
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(2, Collections.frequency(game.reads, SECOND));
+        assertEquals(List.of(Map.of(GLASS, 5)), offers(SECOND, true));
+        assertEquals(Map.of(GLASS, 13), stock(BIN));
+        assertTrue(result.message().contains("已分 13 件，异常 0 条"), result::message);
+    }
+
     private void yieldAfterWithdrawal(TaskModuleExecutor.Yieldable task, int visits) {
         until(task, () -> offers(LEFT, true).size() == visits);
         task.requestYield(false);

@@ -6,6 +6,7 @@ public interface TaskModuleExecutor {
         void requestYield(boolean immediate);
         boolean yielded();
         void resumeTurn();
+        default void resumeAfterFood() { resumeTurn(); }
         default int delayTicks() { return 0; }
         default boolean restartOnResume() { return false; }
     }

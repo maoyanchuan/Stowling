@@ -203,9 +203,14 @@ public final class TaskFlowExecutor {
     }
 
     public synchronized void resumeFromPause() {
+        resumeFromPause(false);
+    }
+
+    synchronized void resumeFromPause(boolean afterFood) {
         var work = yieldable();
         if (work != null && work.yielded()) {
             if (work.restartOnResume()) action = null;
+            else if (afterFood) work.resumeAfterFood();
             else work.resumeTurn();
         }
         pauseRequested = false;

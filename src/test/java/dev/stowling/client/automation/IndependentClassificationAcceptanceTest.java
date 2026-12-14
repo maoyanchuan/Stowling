@@ -912,6 +912,41 @@ class IndependentClassificationAcceptanceTest {
         assertTrue(result.message().contains("已分 132 件，异常 0 条"), result::message);
     }
 
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void deliversTheSecondLoadBeforeTakingTheCarriedBalanceToOverflow(boolean preprocess) {
+        glassBin(StoragePolicy.DEFAULT);
+        stoneBin();
+        overflow();
+        lockAllBut(2, 1);
+        var almostFull = stacks(27);
+        almostFull[0] = glass(58);
+        game.chest(BIN, almostFull);
+        game.chest(LEFT, glass(64), new ItemStack(Items.STONE, 64));
+        game.chest(SECOND, glass(6), new ItemStack(Items.STONE, 64), new ItemStack(Items.STONE, 4));
+        var result = complete(preprocess);
+        assertEquals(List.of(take(LEFT, Map.of(GLASS, 64, STONE, 64)), send(BIN, GLASS, 64),
+                send(NEXT, STONE, 64), take(SECOND, Map.of(GLASS, 6, STONE, 64)),
+                send(NEXT, STONE, 64), send(OVERFLOW, GLASS, 64),
+                take(SECOND, Map.of(STONE, 4)), send(NEXT, STONE, 4)), game.visits);
+        assertTrue(result.message().contains("已分 202 件，异常 0 条"), result::message);
+        assertTrue(world.context.workspace().managedItems().isEmpty());
+    }
+
+    @Test void returnsRejectedCargoTogetherAfterTheLastDirectStop() {
+        glassBin(StoragePolicy.DEFAULT);
+        stoneBin();
+        world.bind(PARTIAL, Blocks.OAK_LOG.defaultBlockState(), StoragePolicy.DEFAULT);
+        game.chest(PARTIAL);
+        world.blocked.addAll(List.of(BIN, NEXT));
+        game.chest(LEFT, glass(7), new ItemStack(Items.STONE, 4), new ItemStack(Items.OAK_LOG, 8));
+        var result = complete(false);
+        assertEquals(send(PARTIAL, "minecraft:oak_log", 8), game.visits.get(1));
+        assertEquals(List.of(Map.of(GLASS, 7, STONE, 4)), offers(LEFT, false));
+        assertEquals(Map.of(GLASS, 7, STONE, 4), stock(LEFT));
+        assertTrue(result.message().contains("已分 8 件"), result::message);
+        assertTrue(game.backpack.isEmpty());
+    }
+
     @Test void cancellationWithDeferredCargoDoesNotRefill() {
         glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
         stoneBin();
@@ -1110,10 +1145,48 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(send(NEXT, STONE, 64), game.visits.get(1));
         assertEquals(take(LEFT, Map.of(STONE, 6)), game.visits.get(2));
         assertEquals(take(LEFT, Map.of(MinecraftItemIdentity.key(box()), 1)), game.visits.get(3));
+        assertEquals(send(NEXT, STONE, 6), game.visits.get(4));
+        assertEquals(3, offers(LEFT, true).size());
         assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
         assertEquals(List.of(Map.of(STONE, 64), Map.of(STONE, 6)), offers(NEXT, false));
         assertEquals(1, world.recoveries.size());
         assertFalse(game.containers.containsKey(SITE));
+    }
+
+    @Test void finishesBothDirectLoadsBeforeDetouringToTheEmptyBoxWarehouse() {
+        glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        stoneBin();
+        lockAllBut(2, 1);
+        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 64), new ItemStack(Items.STONE, 6));
+        game.chest(EMPTY, box());
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
+        complete(true);
+        assertEquals(List.of(take(LEFT, Map.of(GLASS, 8, STONE, 64)), send(NEXT, STONE, 64),
+                take(LEFT, Map.of(STONE, 6)), send(NEXT, STONE, 6),
+                take(EMPTY, Map.of(MinecraftItemIdentity.key(box()), 1))), game.visits.subList(0, 5));
+        assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
+        assertTrue(world.context.workspace().managedItems().isEmpty());
+    }
+
+    @Test void returnsTheShellCollectedDuringRefillToItsOwnChestOnPlacementFailure() {
+        glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        stoneBin();
+        overflow();
+        lockAllBut(2, 1);
+        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 64));
+        game.chest(SECOND, new ItemStack(Items.STONE, 6), box());
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), true, 1));
+        noPlacementSite(BIN);
+        var result = complete(false);
+        var shell = Map.of(MinecraftItemIdentity.key(box()), 1);
+        assertEquals(List.of(shell), offers(SECOND, false));
+        assertEquals(shell, stock(SECOND));
+        assertEquals(Map.of(STONE, 70), stock(NEXT));
+        assertEquals(Map.of(GLASS, 8), stock(OVERFLOW));
+        assertTrue(result.message().contains("已分 78 件"), result::message);
+        anomaly(BIN, "借盒已归还");
     }
 
     @Test void prepacksAcrossChestsWithJustEnoughRoomForTheBoxAndItsLooseQuota() {

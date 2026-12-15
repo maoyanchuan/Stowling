@@ -576,7 +576,7 @@ public final class ConfigStore {
                     zone,
                     zonePath,
                     Set.of("id", "name", "bindings", "expansion", "categoryOptions", "overallArea",
-                            "scan"),
+                            "scan", "supportBlockAssignments"),
                     Set.of("id", "name", "bindings")
             );
             JsonElement expansion = zone.get("expansion");
@@ -587,6 +587,7 @@ public final class ConfigStore {
                 legacyScan.remove("preserveStationsOnRescan");
             }
             CategoryScanJson.validate(scan);
+            SupportBlockJson.read(zone);
             if (expansion != null && !expansion.isJsonNull()) {
                 JsonObject expansionObject = requireObject(
                         expansion,

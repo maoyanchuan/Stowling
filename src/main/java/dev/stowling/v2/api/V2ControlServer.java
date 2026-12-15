@@ -683,7 +683,7 @@ public final class V2ControlServer implements AutoCloseable {
                 requireFieldsAny(
                         json,
                         Set.of("name", "bindings", "expansion", "categoryOptions", "overallArea",
-                                "scan"),
+                                "scan", "supportBlockAssignments"),
                         Set.of("name", "bindings")
                 );
                 sendJson(
@@ -706,9 +706,10 @@ public final class V2ControlServer implements AutoCloseable {
                 requireFieldsAny(
                         json,
                         Set.of("revision", "name", "bindings", "expansion", "categoryOptions",
-                                "overallArea", "scan", "reverifyScanOnSave"),
+                                "overallArea", "scan", "reverifyScanOnSave", "supportBlockAssignments"),
                         Set.of("revision", "name", "bindings")
                 );
+                preserveCategorySettings(json, service.categoryZone(id));
                 sendJson(exchange, 200, service.updateCategoryZone(
                         id,
                         new CategoryZoneUpdateRequest(
@@ -718,7 +719,8 @@ public final class V2ControlServer implements AutoCloseable {
                                 categoryExpansion(json),
                                 categoryOptions(json),
                                 areaBounds(json, "overallArea"),
-                                categoryScan(json, "scan"), optionalBoolean(json, "reverifyScanOnSave")
+                                categoryScan(json, "scan"), optionalBoolean(json, "reverifyScanOnSave"),
+                                dev.stowling.v2.config.SupportBlockJson.read(json)
                         )
                 ));
             } else if ("DELETE".equals(method)) {
@@ -1485,6 +1487,37 @@ public final class V2ControlServer implements AutoCloseable {
         );
     }
 
+    // Legacy editors omit controls they do not understand. An explicit false or [] still wins.
+    private static void preserveCategorySettings(JsonObject json, dev.stowling.v2.model.CategoryZoneDefinition zone) {
+        preserveRecognition(json, zone.categoryOptions());
+        var prior = zone.scan() == null ? zone.bindings() : zone.scan().templates();
+        var entries = array(json, "bindings");
+        if (entries.size() != prior.size()) return;
+        for (int index = 0; index < prior.size(); index++) {
+            var binding = jsonObject(entries.get(index), "binding");
+            var previous = prior.get(index);
+            preserveRecognition(binding, previous.categoryOptions());
+            if (!binding.has("ignoredMarkerBlockIds")) {
+                binding.add("ignoredMarkerBlockIds", V2Json.gson().toJsonTree(previous.ignoredMarkerBlockIds()));
+            }
+            if (!binding.has("standingArea") && !binding.has("standingPlan") && previous.standingArea() != null) {
+                binding.add("standingArea", V2Json.gson().toJsonTree(previous.standingArea()));
+                binding.add("standingPlan", V2Json.gson().toJsonTree(previous.standingPlan()));
+            }
+        }
+    }
+
+    private static void preserveRecognition(JsonObject parent, dev.stowling.v2.model.CategoryZoneOptions previous) {
+        var raw = parent.get("categoryOptions");
+        if (previous == null || raw == null || !raw.isJsonObject()) return;
+        var options = raw.getAsJsonObject();
+        var prior = V2Json.gson().toJsonTree(previous).getAsJsonObject();
+        for (var key : List.of("ignoreSupportBlock", "supportBlock", "ignoreMarkerPositions",
+                "ignoredMarkerPositions", "ignoreRepeatedBlocks", "multiItemBindingsEnabled", "multiItemBindings")) {
+            if (!options.has(key) && prior.has(key)) options.add(key, prior.get(key));
+        }
+    }
+
     private static CategoryZoneRequest categoryZoneRequest(JsonObject json) {
         return new CategoryZoneRequest(
                 string(json, "name"),
@@ -1492,7 +1525,7 @@ public final class V2ControlServer implements AutoCloseable {
                 categoryExpansion(json),
                 categoryOptions(json),
                 areaBounds(json, "overallArea"),
-                categoryScan(json, "scan")
+                categoryScan(json, "scan"), dev.stowling.v2.config.SupportBlockJson.read(json)
         );
     }
 

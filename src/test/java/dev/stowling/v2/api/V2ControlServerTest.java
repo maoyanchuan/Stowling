@@ -462,6 +462,82 @@ class V2ControlServerTest {
         }
     }
 
+    @Test
+    void supportSelectionsSurviveLegacyStorageEditsAndOnlyExplicitRemovalClearsThem() throws Exception {
+        var file = directory.resolve("supports.json");
+        var store = new ConfigStore(file);
+        store.loadOrReset();
+        var world = dev.stowling.v2.scan.CategoryScanEngineTest.world(-1, -1);
+        var options = dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS;
+        var scan = dev.stowling.v2.scan.CategoryScanEngine.preview(world, options).scan();
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of)
+                .withCategoryScanner(area -> world);
+        var gson = new Gson();
+        var body = new JsonObject();
+        body.addProperty("name", "Supports");
+        body.add("overallArea", gson.toJsonTree(world.area()));
+        body.add("scan", gson.toJsonTree(scan));
+        body.add("bindings", scanBindings(body.getAsJsonObject("scan").getAsJsonArray("templates")));
+        var settings = gson.toJsonTree(options).getAsJsonObject();
+        settings.addProperty("ignoreSupportBlock", true);
+        settings.addProperty("supportBlock", "minecraft:quartz_block");
+        settings.addProperty("multiItemBindingsEnabled", true);
+        settings.add("multiItemBindings", com.google.gson.JsonParser.parseString("""
+                [{"name":"铁","targetType":"marker-id","markerId":"minecraft:dirt","itemIds":"minecraft:iron_ingot"}]
+                """));
+        body.add("categoryOptions", settings);
+        var group = body.getAsJsonArray("bindings").get(0).getAsJsonObject();
+        group.addProperty("optionsEnabled", true);
+        group.add("categoryOptions", settings.deepCopy());
+        group.add("standingArea", gson.toJsonTree(new dev.stowling.v2.model.AreaBounds(0, 64, 0, 0, 64, 0)));
+        String key = "supportBlockAssignments";
+        var selection = com.google.gson.JsonParser.parseString("""
+                {"itemId":"minecraft:stone","dimension":"minecraft:overworld","position":{"x":3,"y":64,"z":3}}
+                """).getAsJsonObject();
+        body.add(key, gson.toJsonTree(List.of(selection, selection)));
+        try (var fixture = new Fixture(service)) {
+            String path = "/v1/category-zones";
+            var saved = fixture.send(path, "POST", body.toString());
+            assertEquals(201, saved.statusCode(), saved.body());
+            var zone = store.read().config().categoryZones().getFirst();
+            assertEquals(1, zone.supportBlockAssignments().size());
+            path += "/" + zone.id();
+            body.add("scan", gson.toJsonTree(zone.scan()));
+            body.add("revision", object(saved).get("revision"));
+            body.remove(key);
+            group.remove("optionsEnabled");
+            group.remove("categoryOptions");
+            group.remove("standingArea");
+            for (var field : List.of("ignoreSupportBlock", "supportBlock", "multiItemBindingsEnabled",
+                    "multiItemBindings")) settings.remove(field);
+            settings.addProperty("storageMethod", "mixed");
+            settings.addProperty("bulkStacks", 18);
+            var updated = fixture.send(path, "PUT", body.toString());
+            assertEquals(200, updated.statusCode(), updated.body());
+            var restored = new ConfigStore(file).read().config().categoryZones().getFirst();
+            assertEquals(zone.supportBlockAssignments(), restored.supportBlockAssignments());
+            assertEquals(zone.scan().templates(), restored.scan().templates());
+            assertEquals(zone.categoryOptions().multiItemBindings(), restored.categoryOptions().multiItemBindings());
+            assertTrue(restored.categoryOptions().multiItemBindingsEnabled());
+            assertEquals(List.of("minecraft:quartz_block"), restored.categoryOptions().ignoredBlockIds());
+            assertEquals("mixed", restored.categoryOptions().storageMethod());
+            body.add("revision", object(updated).get("revision"));
+            selection.getAsJsonObject("position").addProperty("x", 6.5);
+            body.add(key, gson.toJsonTree(List.of(selection)));
+            assertEquals(400, fixture.send(path, "PUT", body.toString()).statusCode());
+            selection.getAsJsonObject("position").addProperty("x", 6);
+            body.add(key, gson.toJsonTree(List.of(selection)));
+            updated = fixture.send(path, "PUT", body.toString());
+            assertEquals(200, updated.statusCode(), updated.body());
+            assertEquals(body.get(key), object(fixture.send(path, "GET", null)).get(key));
+            body.add("revision", object(updated).get("revision"));
+            body.add(key, new JsonArray());
+            updated = fixture.send(path, "PUT", body.toString());
+            assertEquals(200, updated.statusCode(), updated.body());
+            assertTrue(store.read().config().categoryZones().getFirst().supportBlockAssignments().isEmpty());
+        }
+    }
+
     private static JsonArray scanBindings(JsonArray templates) {
         var bindings = new JsonArray();
         for (var raw : templates) {

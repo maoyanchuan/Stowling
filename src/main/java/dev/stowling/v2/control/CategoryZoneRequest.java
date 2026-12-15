@@ -8,8 +8,20 @@ public record CategoryZoneRequest(
         CategoryZoneExpansionRequest expansion,
         dev.stowling.v2.model.CategoryZoneOptions categoryOptions,
         dev.stowling.v2.model.AreaBounds overallArea,
-        dev.stowling.v2.scan.CategoryScanDefinition scan
+        dev.stowling.v2.scan.CategoryScanDefinition scan,
+        List<dev.stowling.v2.model.SupportBlockAssignment> supportBlockAssignments
 ) {
+    public CategoryZoneRequest(
+        String name,
+        List<CategoryBindingRequest> bindings,
+        CategoryZoneExpansionRequest expansion,
+        dev.stowling.v2.model.CategoryZoneOptions categoryOptions,
+        dev.stowling.v2.model.AreaBounds overallArea,
+        dev.stowling.v2.scan.CategoryScanDefinition scan
+    ) {
+        this(name, bindings, expansion, categoryOptions, overallArea, scan, null);
+    }
+
     public CategoryZoneRequest(String name, List<CategoryBindingRequest> bindings,
             CategoryZoneExpansionRequest expansion,
             dev.stowling.v2.model.CategoryZoneOptions categoryOptions,

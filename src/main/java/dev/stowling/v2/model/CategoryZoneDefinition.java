@@ -11,11 +11,22 @@ public record CategoryZoneDefinition(
         CategoryZoneExpansionDefinition expansion,
         CategoryZoneOptions categoryOptions,
         AreaBounds overallArea,
-        dev.stowling.v2.scan.CategoryScanDefinition scan
+        dev.stowling.v2.scan.CategoryScanDefinition scan,
+        List<SupportBlockAssignment> supportBlockAssignments
 ) {
+    public CategoryZoneDefinition(UUID id, String name, List<CategoryBindingDefinition> bindings,
+            CategoryZoneExpansionDefinition expansion, CategoryZoneOptions categoryOptions,
+            AreaBounds overallArea, dev.stowling.v2.scan.CategoryScanDefinition scan) {
+        this(id, name, bindings, expansion, categoryOptions, overallArea, scan, List.of());
+    }
+
     public CategoryZoneDefinition {
         id = Objects.requireNonNull(id, "id");
         name = requireName(name);
+        supportBlockAssignments = SupportBlockAssignment.normalize(supportBlockAssignments);
+        if (scan == null && !supportBlockAssignments.isEmpty()) {
+            throw new IllegalArgumentException("支撑方块指定位置仅适用于扫描生成的分类区");
+        }
         bindings = List.copyOf(
                 Objects.requireNonNull(bindings, "bindings")
         );

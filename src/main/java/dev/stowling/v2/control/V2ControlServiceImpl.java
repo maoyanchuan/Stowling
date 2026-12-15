@@ -204,7 +204,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
             }
             if (scan.equals(refreshed.scan()) && zone.bindings().equals(refreshed.bindings())) return zone;
             var replacement = new CategoryZoneDefinition(zone.id(), zone.name(), refreshed.bindings(),
-                    zone.expansion(), zone.categoryOptions(), zone.overallArea(), refreshed.scan());
+                    zone.expansion(), zone.categoryOptions(), zone.overallArea(), refreshed.scan(), zone.supportBlockAssignments());
             var saved = replaceCategoryZone(current, replacement);
             runs.diagnostics().append(runId, "TASK", "", "CATEGORY_SCAN", "RESULT", "BEFORE_TASK",
                     zone.name() + " 展示物已更新并保存，本次使用 " + replacement.bindings().size() + " 个有效绑定",
@@ -757,7 +757,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.expansion(),
                 request.categoryOptions(),
                 request.overallArea(),
-                request.scan(),
+                request.scan(), request.supportBlockAssignments(),
                 null, false
         ));
         return categoryZoneResponse(saveSpatialConfig(
@@ -794,7 +794,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.expansion(),
                 request.categoryOptions(),
                 request.overallArea(),
-                request.scan(),
+                request.scan(), request.supportBlockAssignments(),
                 existing, Boolean.TRUE.equals(request.reverifyScanOnSave())
         );
         return categoryZoneResponse(replaceCategoryZone(current, replacement));
@@ -2245,8 +2245,15 @@ public final class V2ControlServiceImpl implements V2ControlService {
             dev.stowling.v2.model.CategoryZoneOptions requestedOptions,
             dev.stowling.v2.model.AreaBounds requestedArea,
             dev.stowling.v2.scan.CategoryScanDefinition requestedScan,
+            List<dev.stowling.v2.model.SupportBlockAssignment> requestedAssignments,
             CategoryZoneDefinition existing, boolean reverifyScanOnSave
     ) {
+        var assignments = requestedAssignments == null && existing != null
+                ? existing.supportBlockAssignments()
+                : dev.stowling.v2.model.SupportBlockAssignment.normalize(requestedAssignments);
+        if (requestedScan == null && !assignments.isEmpty()) {
+            throw new V2ValidationException("请保留扫描布局，或先解除支撑方块指定位置");
+        }
         var options = requestedOptions != null ? requestedOptions
                 : existing == null ? null : existing.categoryOptions();
         var overallArea = requestedArea != null ? requestedArea
@@ -2280,7 +2287,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 throw new V2ValidationException("所有片均未通过核对，请校正母版后重新确认");
             }
             return new CategoryZoneDefinition(id, name, result.bindings(), null, options,
-                    overallArea, result.scan());
+                    overallArea, result.scan(), assignments);
         }
         if (requestedExpansion == null) {
             return new CategoryZoneDefinition(

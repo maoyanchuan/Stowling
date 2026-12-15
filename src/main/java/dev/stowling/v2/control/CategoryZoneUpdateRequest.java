@@ -10,8 +10,22 @@ public record CategoryZoneUpdateRequest(
         dev.stowling.v2.model.CategoryZoneOptions categoryOptions,
         dev.stowling.v2.model.AreaBounds overallArea,
         dev.stowling.v2.scan.CategoryScanDefinition scan,
-        Boolean reverifyScanOnSave
+        Boolean reverifyScanOnSave,
+        List<dev.stowling.v2.model.SupportBlockAssignment> supportBlockAssignments
 ) {
+    public CategoryZoneUpdateRequest(
+        String revision,
+        String name,
+        List<CategoryBindingRequest> bindings,
+        CategoryZoneExpansionRequest expansion,
+        dev.stowling.v2.model.CategoryZoneOptions categoryOptions,
+        dev.stowling.v2.model.AreaBounds overallArea,
+        dev.stowling.v2.scan.CategoryScanDefinition scan,
+        Boolean reverifyScanOnSave
+    ) {
+        this(revision, name, bindings, expansion, categoryOptions, overallArea, scan, reverifyScanOnSave, null);
+    }
+
     public CategoryZoneUpdateRequest(String revision, String name,
             List<CategoryBindingRequest> bindings, CategoryZoneExpansionRequest expansion,
             dev.stowling.v2.model.CategoryZoneOptions categoryOptions,

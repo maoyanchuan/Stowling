@@ -63,11 +63,13 @@ public final class TaskTracePorts {
                             .contains(method.getName());
             String input = args == null ? "" : Arrays.stream(args)
                     .map(TaskTraceValues::describe).toList().toString();
-            TaskTrace.event("CALL", operation, input, 0, polling);
+            boolean reach = operation.equals("NavigationPort.isWithinInteractionRange");
+            if (!reach) TaskTrace.event("CALL", operation, input, 0, polling);
             long started = System.nanoTime();
             try {
                 Object result = TaskTracePorts.invoke(delegate, method, args);
-                TaskTrace.event("RETURN", operation, TaskTraceValues.describe(result),
+                // The navigation service records coordinates, flags and result together.
+                if (!reach) TaskTrace.event("RETURN", operation, TaskTraceValues.describe(result),
                         (System.nanoTime() - started) / 1_000_000, polling);
                 if (result instanceof TaskModuleExecutor executor) {
                     return wrap(TaskModuleExecutor.class, executor);

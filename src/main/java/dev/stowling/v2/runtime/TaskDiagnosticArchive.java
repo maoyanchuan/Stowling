@@ -27,6 +27,8 @@ import java.util.zip.ZipOutputStream;
 /** Only the short incident window is written to disk. No I/O under the game log lock. */
 public final class TaskDiagnosticArchive implements AutoCloseable {
     private static final int KEEP = 10;
+    private static final int BEFORE = 60;
+    private static final int AFTER = 15;
     private static final int LIMIT = 500_000;
     private static final String SUMMARY = "异常汇总.txt";
     private static final String SCENE = "异常现场.tsv";
@@ -73,21 +75,24 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
         };
     }
 
-    // Several reports of one failure (port, module, task) share a single five-second tail.
+    // Several reports of one failure (port, module, task) share a single incident window.
     synchronized void observe(Event event, Deque<Event> history, TaskDiagnosticContext context,
             boolean rotated) {
         UUID id = event.runId();
         if (id == null) return;
-        if (!pending.isEmpty()) {
-            for (Window window : pending.values()) {
-                if (id.equals(window.cause.runId()) && !event.time().isAfter(window.cause.time().plusSeconds(5))) {
-                    window.events.add(event);
-                    return;
-                }
+        boolean secondary = false;
+        for (Window window : pending.values()) {
+            if (id.equals(window.cause.runId()) && !event.time().isAfter(window.cause.time().plusSeconds(AFTER))) {
+                window.events.add(event);
+                // A task's final state repeats the underlying error. Independent errors
+                // in the same task (including a failed cleanup) need their own scene.
+                secondary |= event.kind().equals("STATE")
+                        || (event.operation().startsWith("module.") && event.step().equals(window.cause.step())
+                        && event.time().isBefore(window.cause.time().plusMillis(250)));
             }
         }
-        if (!incident(event)) return;
-        Instant since = event.time().minusSeconds(30);
+        if (secondary || !incident(event)) return;
+        Instant since = event.time().minusSeconds(BEFORE);
         var rows = new ArrayList<Event>();
         for (var row : history) {
             if (id.equals(row.runId()) && !row.time().isBefore(since)) rows.add(row);
@@ -96,7 +101,7 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
         long key = event.sequence();
         pending.put(key, opened);
         if (pending.size() > KEEP) pending.remove(pending.keySet().iterator().next());
-        writer.schedule(() -> save(key), 5, TimeUnit.SECONDS);
+        writer.schedule(() -> save(key), AFTER, TimeUnit.SECONDS);
     }
 
     private void save(long key) {
@@ -128,14 +133,15 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
     }
 
     private static String filename(Window window) {
-        return "incident-" + window.cause.time().toEpochMilli() + "-" + window.cause.runId() + ".zip";
+        return "incident-" + window.cause.time().toEpochMilli() + "-" + window.cause.runId()
+                + "-" + "%020d".formatted(window.cause.sequence()) + ".zip";
     }
 
     private List<Path> archives() throws IOException {
         if (!Files.isDirectory(directory)) return List.of();
         try (var stream = Files.list(directory)) {
             return stream.filter(p -> p.getFileName().toString().matches(
-                    "incident-[0-9]{13}-[0-9a-f-]{36}\\.zip"))
+                    "incident-[0-9]{13}-[0-9a-f-]{36}(-[0-9]{20})?\\.zip"))
                     .sorted(Comparator.reverseOrder()).toList();
         }
     }
@@ -202,8 +208,14 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
         String title = cause.time() + "  " + (window.context == null ? "" : window.context.run().taskName())
                 + "  " + cause.runId() + "  " + cause.module() + "  " + cause.operation()
                 + "  " + cause.details().substring(0, Math.min(500, cause.details().length())) + "\n";
+        var highlights = window.events.stream().filter(e -> e.kind().equals("CAUSE")
+                || e.kind().equals("OUTCOME") || e.kind().equals("RESULT") && e.sequence() > cause.sequence())
+                .toList();
+        for (var e : highlights.reversed().stream().limit(4).toList().reversed()) {
+            title += "  " + e.operation() + "  " + e.details().substring(0, Math.min(240, e.details().length())) + "\n";
+        }
         if (window.rotated) title += "部分前序记录已轮换。\n";
-        if (now.isBefore(cause.time().plusSeconds(5))) title += "异常后不足 5 秒，仅含已记录的操作。\n";
+        if (now.isBefore(cause.time().plusSeconds(AFTER))) title += "异常后不足 15 秒，仅含已记录的操作。\n";
         files.put(SETTINGS, config(window.context));
         return fit(files, SCENE, window.events, cause, title, 340_000);
     }
@@ -232,13 +244,43 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
                 compact = true;
                 Event last = rows.getLast();
                 rows = rows.stream().filter(row -> row == cause || row == last
-                        || row.repeated() == 0 || incident(row)).toList();
+                        || important(row.kind(), row.operation()) || incident(row)
+                        || row.repeated() == 0 && !row.operation().startsWith("navigation.")).toList();
                 count = rows.size();
                 continue;
             }
             if (count <= 1) throw new IOException("诊断报告超过大小限制");
-            count /= 2;
+            int keep = count / 2;
+            // Never centre a cut on the error alone. The diagnosis can precede
+            // the failure and the receipt can arrive at the end of cleanup.
+            rows = trim(rows, cause, keep);
+            count = rows.size();
         }
+    }
+
+    private static boolean important(String kind, String operation) {
+        return switch (kind) {
+            case "ERROR", "TIMEOUT", "ANOMALY", "CAUSE", "OUTCOME", "RESULT", "WARN", "STOP" -> true;
+            default -> operation.equals("storage.confirm") || operation.equals("FAILED")
+                    || kind.equals("DECISION") && !operation.startsWith("navigation.");
+        };
+    }
+
+    private static List<Event> trim(List<Event> rows, Event cause, int keep) {
+        var selected = new java.util.HashSet<Long>();
+        if (cause != null) selected.add(cause.sequence());
+        if (selected.size() < keep) selected.add(rows.getLast().sequence());
+        for (var row : rows.reversed()) {
+            if (selected.size() >= keep) break;
+            if (row.kind().equals("CAUSE") || row.kind().equals("OUTCOME")) selected.add(row.sequence());
+        }
+        for (boolean priority : List.of(true, false)) {
+            for (var row : rows.reversed()) {
+                if (selected.size() >= keep) break;
+                if (!priority || important(row.kind(), row.operation())) selected.add(row.sequence());
+            }
+        }
+        return rows.stream().filter(e -> selected.contains(e.sequence())).toList();
     }
 
     private static byte[] zip(Map<String, String> files) throws IOException {
@@ -255,39 +297,80 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
 
     private static String read(ZipFile zip, String name) throws IOException {
         ZipEntry entry = zip.getEntry(name);
-        int max = name.equals(SCENE) ? 5_000_000 : name.equals(SETTINGS) ? 48_000 : 5000;
+        int max = name.equals(SCENE) ? 5_000_000 : name.equals(SETTINGS) ? 48_000 : 10_000;
         if (entry == null || entry.getSize() < 0 || entry.getSize() > max) throw new IOException("异常记录损坏");
         try (var input = zip.getInputStream(entry)) {
             return new String(input.readNBytes((int) entry.getSize()), StandardCharsets.UTF_8);
         }
     }
 
-    private String history(Map<String, String> files) {
+    // Give all incidents a share of the download. Old archives use the same TSV format.
+    private record Report(String title, String scene, String settings) {}
+
+    private static String includeReports(Map<String, String> files, List<Report> reports) throws IOException {
+        StringBuilder index = new StringBuilder();
+        int number = 0;
+        for (var report : reports) {
+            String prefix = ++number == 1 ? "" : "异常-" + number + "/";
+            String scene = report.scene();
+            String settings = report.settings();
+            index.append("[").append(prefix).append(SCENE).append("] ").append(report.title());
+            int budget = 340_000 / reports.size();
+            if (zip(Map.of(SCENE, scene, SETTINGS, settings)).length > budget) {
+                if (zip(Map.of(SETTINGS, settings)).length > budget / 3) {
+                    settings = "{\"说明\":\"配置过大，导出时已省略\"}";
+                }
+                var lines = scene.lines().skip(1).toList();
+                var priority = new ArrayList<Integer>();
+                var other = new ArrayList<Integer>();
+                var decisions = new ArrayList<Integer>();
+                String time = report.title().split(" ", 2)[0];
+                for (int i = lines.size() - 1; i >= 0; i--) {
+                    String[] row = lines.get(i).split("\t", 11);
+                    if (row.length < 11) continue;
+                    if (row[1].equals(time) && !row[6].equals("CALL")) priority.addFirst(i);
+                    else if (row[6].equals("CAUSE") || row[6].equals("OUTCOME") || i == lines.size() - 1) priority.add(i);
+                    else if (important(row[6], row[7])) decisions.add(i);
+                    else other.add(i);
+                }
+                priority.addAll(decisions);
+                priority.addAll(other);
+                int count = priority.size();
+                do {
+                    count = Math.max(1, count / 2);
+                    var text = new StringBuilder(HEADER);
+                    priority.stream().limit(count).sorted().forEach(i -> text.append(lines.get(i)).append('\n'));
+                    scene = text.toString();
+                } while (count > 1 && zip(Map.of(SCENE, scene, SETTINGS, settings)).length > budget);
+                index.append("  受大小限制，保留 ").append(count).append(" / ").append(lines.size()).append(" 条。\n");
+            }
+            files.put(prefix + SCENE, scene);
+            files.put(prefix + SETTINGS, settings);
+        }
+        return index.toString();
+    }
+
+    private String history(Map<String, String> files) throws IOException {
         List<Window> active;
         synchronized (this) {
             active = pending.values().stream().map(Window::snapshot).toList();
         }
         StringBuilder summary = new StringBuilder(warning);
-        int count = 0;
+        var reports = new ArrayList<Report>();
         try {
             for (Window window : active.reversed()) {
                 var report = new LinkedHashMap<String, String>();
                 scene(window, clock.instant(), report);
-                if (count++ == 0) files.putAll(report);
-                summary.append(report.get(SUMMARY));
+                if (!window.cause.time().isAfter(clock.instant().minus(Duration.ofDays(1)))) continue;
+                reports.add(new Report(report.get(SUMMARY), report.get(SCENE), report.get(SETTINGS)));
             }
             for (Path path : archives()) {
-                if (count >= KEEP) break;
+                if (reports.size() >= KEEP) break;
                 if (expired(path) || active.stream().anyMatch(w ->
                         filename(w).equals(path.getFileName().toString()))) continue;
                 try (var zip = new ZipFile(path.toFile())) {
                     String entry = read(zip, SUMMARY);
-                    if (count == 0) {
-                        files.put(SCENE, read(zip, SCENE));
-                        files.put(SETTINGS, read(zip, SETTINGS));
-                    }
-                    summary.append(entry);
-                    count++;
+                    reports.add(new Report(entry, read(zip, SCENE), read(zip, SETTINGS)));
                 } catch (IOException error) {
                     summary.append("一份本地异常记录无法读取。\n");
                 }
@@ -295,7 +378,8 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
         } catch (IOException | RuntimeException error) {
             summary.append("部分异常记录无法读取。\n");
         }
-        if (count == 0) summary.append("最近 24 小时内没有可用的异常记录。\n");
+        summary.append(includeReports(files, reports));
+        if (reports.isEmpty()) summary.append("最近 24 小时内没有可用的异常记录。\n");
         return summary.toString();
     }
 
@@ -303,7 +387,7 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
             TaskDiagnosticContext context) throws IOException {
         var files = new LinkedHashMap<String, String>();
         String version = archive == null ? "unknown" : archive.version;
-        String title = "Stowling " + version + " · 最近 24 小时最多 10 次异常，仅附最近一次现场。\n"
+        String title = "Stowling " + version + " · 最近 24 小时最多 10 次异常，每次独立附现场（异常前 60 秒、后 15 秒）。\n"
                 + "事件记录包含本次游戏最近 1000 条任务事件。时间为 UTC。\n\n"
                 + (archive == null ? "未启用本地异常保存。\n" : archive.history(files));
         if (context != null) {

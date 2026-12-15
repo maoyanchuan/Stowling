@@ -91,15 +91,27 @@ public final class TaskDiagnosticLog {
         details = CREDENTIAL.matcher(BEARER.matcher(details).replaceAll("Bearer [redacted]"))
                 .replaceAll("$1[redacted]");
         if (details.length() > 4000) details = details.substring(0, 4000) + "…";
-        var key = new RepetitionKey(runId, phase, step, kind, operation);
+        // Group alternating double-chest probes by target. Preserve the first position
+        // each second and every change in reach, path and standing status.
+        String signature = details;
+        String target = "";
+        if (repeatable && (operation.equals("navigation.reach") || operation.equals("navigation.standingRange"))) {
+            int player = details.indexOf("; player=");
+            int end = player < 0 ? -1 : details.indexOf(';', player + 2);
+            if (end > player) {
+                target = details.substring(0, player);
+                signature = details.substring(end);
+            }
+        }
+        var key = new RepetitionKey(runId, phase, step, module, kind, operation, target);
         Repetition prior = repetitions.get(key);
         int repeated = prior == null ? 0 : prior.repeated;
-        if (repeatable && prior != null && prior.details.equals(details)
+        if (repeatable && prior != null && prior.details.equals(signature)
                 && now.toEpochMilli() - prior.time.toEpochMilli() < 1000) {
             prior.repeated++;
             return;
         }
-        repetitions.put(key, new Repetition(details, now));
+        repetitions.put(key, new Repetition(signature, now));
         if (repetitions.size() > capacity) {
             repetitions.remove(repetitions.keySet().iterator().next());
         }
@@ -161,7 +173,7 @@ public final class TaskDiagnosticLog {
         }
     }
 
-    private record RepetitionKey(UUID runId, String phase, String step, String kind, String operation) {
+    private record RepetitionKey(UUID runId, String phase, String step, String module, String kind, String operation, String target) {
     }
 
     private static final class Repetition {

@@ -37,12 +37,12 @@ class TaskDiagnosticLogTest {
         log.enableArchive(path, "test");
         try {
             append(log, failed, "too early");
-            clock.millis += 31_000;
+            clock.millis += 61_000;
             append(log, failed, "just before");
             assertFalse(java.nio.file.Files.exists(path));
             log.append(failed, "TASK", "2", "STORE", "ERROR", "deposit", "失败 token=secret", 1, false);
-            assertTrue(unpack(log).get("异常汇总.txt").contains("不足 5 秒"));
-            clock.millis += 4900;
+            assertTrue(unpack(log).get("异常汇总.txt").contains("不足 15 秒"));
+            clock.millis += 14900;
             log.append(failed, "TASK", "", "RUN", "STATE", "FAILED", "confirmed", 1, false);
             clock.millis += 200;
             append(log, failed, "too late");
@@ -79,7 +79,7 @@ class TaskDiagnosticLogTest {
             var id = UUID.randomUUID();
             log.append(id, "TASK", "", "RUN", "INVENTORY", "inventory.missing", "余料缺失", 0, false);
             append(log, id, "已核对");
-            var deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(9);
+            var deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(22);
             while (System.nanoTime() < deadline) {
                 try (var paths = java.nio.file.Files.list(directory)) {
                     var file = paths.filter(p -> p.toString().endsWith(".zip")).findFirst();
@@ -117,6 +117,8 @@ class TaskDiagnosticLogTest {
             assertTrue(files.get("异常汇总.txt").contains("error-2"));
             assertFalse(files.get("异常汇总.txt").contains("error-0"));
             assertTrue(files.get("异常现场.tsv").contains("error-11"));
+            assertEquals(10, files.keySet().stream().filter(key -> key.endsWith("异常现场.tsv")).count());
+            assertTrue(files.get("异常-10/异常现场.tsv").contains("error-2"));
         } finally {
             log.closeArchive();
         }
@@ -271,6 +273,74 @@ class TaskDiagnosticLogTest {
         assertEquals("TASK", events.getLast().phase());
         assertEquals("2.1", events.getLast().step());
         assertFalse(TaskTrace.active());
+    }
+
+    @Test
+    void overlappingErrorsRetainTheirOwnCausesAndCleanup() throws Exception {
+        var clock = new MutableClock();
+        clock.millis = 1_800_000_000_000L;
+        var log = new TaskDiagnosticLog(100, clock);
+        log.enableArchive(directory, "test");
+        try {
+            var run = UUID.randomUUID();
+            log.append(run, "TASK", "1", "STORE", "CAUSE", "why", "无站位", 0, false);
+            log.append(run, "TASK", "1", "STORE", "ERROR", "first", "无法放置", 0, false);
+            clock.millis += 10000;
+            log.append(run, "CLEANUP", "1", "STORE", "ERROR", "second", "存入失败", 0, false);
+            log.append(run, "CLEANUP", "1", "STORE", "OUTCOME", "return", "已归还", 0, false);
+            var files = unpack(log);
+            assertTrue(files.get("异常汇总.txt").contains("已归还"));
+            assertTrue(files.get("异常汇总.txt").contains("无站位"));
+            assertTrue(files.get("异常-2/异常现场.tsv").contains("已归还"));
+        } finally {
+            log.closeArchive();
+        }
+    }
+
+    @Test
+    void movingBetweenTwoChestProbesKeepsOnlyStatusChangesAndHeartbeat() {
+        var log = new TaskDiagnosticLog(100, new MutableClock());
+        var run = UUID.randomUUID();
+        for (int i = 0; i < 30; i++) {
+            log.append(run, "TASK", "1", "MOVE", "DECISION", "navigation.reach",
+                    "target=" + (i % 2) + "; player=" + i + "; inRange=" + (i >= 28), 0, true);
+        }
+        assertEquals(4, log.readRun(run).events().size());
+    }
+
+    @Test
+    void denseReportsPreserveEveryTriggerAndOutcomeAfterRestart() throws Exception {
+        var clock = new MutableClock();
+        clock.millis = 1_800_000_000_000L;
+        var log = new TaskDiagnosticLog(4000, clock);
+        var random = new java.util.Random(2);
+        var bytes = new byte[1200];
+        log.enableArchive(directory, "test");
+        try {
+            for (int i = 0; i < 10; i++) {
+                var run = UUID.randomUUID();
+                for (int n = 0; n < 70; n++) {
+                    random.nextBytes(bytes);
+                    append(log, run, java.util.Base64.getEncoder().encodeToString(bytes));
+                }
+                clock.millis++;
+                log.append(run, "TASK", "1", "MOVE", "ERROR", "stuck", "受阻-" + i, 0, false);
+                clock.millis++;
+                log.append(run, "TASK", "1", "MOVE", "OUTCOME", "cancel", "停止-" + i, 0, false);
+            }
+        } finally {
+            log.closeArchive();
+        }
+        log.enableArchive(directory, "test");
+        try {
+            var files = unpack(log);
+            for (int i = 0; i < 10; i++) {
+                var scene = files.get((i == 9 ? "" : "异常-" + (10 - i) + "/") + "异常现场.tsv");
+                assertTrue(scene.contains("受阻-" + i) && scene.contains("停止-" + i));
+            }
+        } finally {
+            log.closeArchive();
+        }
     }
 
     private static void append(TaskDiagnosticLog log, UUID owner, String details) {

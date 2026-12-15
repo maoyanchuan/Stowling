@@ -2,14 +2,13 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
 internal sealed class Window : Form
 {
-    readonly string inbox = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "待更新 Mod");
+    readonly Inbox inbox = new Inbox(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "待更新 Mod"));
     readonly string settings = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "实例设置.txt");
     readonly NotifyIcon tray;
     readonly Button choose, pause;
@@ -17,8 +16,6 @@ internal sealed class Window : Form
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1200 };
     Game game;
     bool busy, paused;
-    string previous, handled;
-    int stable;
 
     [STAThread]
     static void Main()
@@ -57,18 +54,18 @@ internal sealed class Window : Form
         message.TextAlign = ContentAlignment.MiddleLeft;
         message.BackColor = Color.White;
         choose = ActionButton("选择启动脚本", 24, 138, delegate { Choose(); });
-        ActionButton("打开待更新文件夹", 172, 174, delegate { Process.Start(inbox); });
+        ActionButton("打开待更新文件夹", 172, 174, delegate { Process.Start(inbox.Folder); });
         pause = ActionButton("暂停", 356, 82, delegate {
             paused = !paused;
             pause.Text = paused ? "继续" : "暂停";
             Report(paused ? "已暂停，复制文件不会触发重启" : "正在等待新版 Mod");
-            previous = null;
+            inbox.Reset();
         });
         ActionButton("重试", 448, 80, delegate { Retry(); });
         Caption("最小化可留在托盘运行，关闭窗口会退出助手。", 26, 293, 500, 28).ForeColor = Color.SlateGray;
         var menu = new ContextMenuStrip();
         menu.Items.Add("显示助手", null, delegate { Restore(); });
-        menu.Items.Add("打开待更新文件夹", null, delegate { Process.Start(inbox); });
+        menu.Items.Add("打开待更新文件夹", null, delegate { Process.Start(inbox.Folder); });
         menu.Items.Add("退出", null, delegate { Close(); });
         tray = new NotifyIcon { Icon = Icon, Text = Text, Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += delegate { Restore(); };
@@ -76,8 +73,7 @@ internal sealed class Window : Form
         FormClosing += (s, e) => {
             if (busy && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
         };
-        FormClosed += delegate { timer.Stop(); tray.Dispose(); };
-        Directory.CreateDirectory(inbox);
+        FormClosed += delegate { timer.Stop(); inbox.Dispose(); tray.Dispose(); };
         pause.Enabled = false;
         Report("请在 HMCL 中为目标实例生成启动脚本，推荐选 PowerShell 格式。然后点下方「选择启动脚本」。");
         if (File.Exists(settings))
@@ -127,7 +123,7 @@ internal sealed class Window : Form
     void Retry()
     {
         if (game == null || busy) return;
-        previous = handled = null;
+        inbox.Reset();
         paused = false;
         pause.Text = "暂停";
         Report("正在等待新版 Mod");
@@ -151,7 +147,7 @@ internal sealed class Window : Form
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 var selected = new Game(dialog.FileName);
-                if (selected.Script.StartsWith(inbox + "\\", StringComparison.OrdinalIgnoreCase))
+                if (selected.Script.StartsWith(inbox.Folder + "\\", StringComparison.OrdinalIgnoreCase))
                     throw new IOException("请把启动脚本放在待更新文件夹以外的私人目录。");
                 if (MessageBox.Show(this, "确认只自动更新这个实例？\n\n" + selected.Version + "\n" +
                     selected.DirectoryPath + "\n\n只选择自己生成的脚本，只放入可信的 Mod。检测到新版会立即退出并重新启动游戏。",
@@ -169,19 +165,8 @@ internal sealed class Window : Form
         if (game == null || paused || busy) return;
         try
         {
-            Directory.CreateDirectory(inbox);
-            var files = global::Update.Pending(inbox);
-            string key = string.Join("|", files.Select(f => {
-                var info = new FileInfo(f);
-                return info.Name + ":" + info.Length + ":" + info.LastWriteTimeUtc.Ticks;
-            }));
-            if (files.Length == 0) { previous = handled = null; return; }
-            if (key == handled) return;
-            if (key != previous) { previous = key; stable = 0; Report("正在等待复制完成"); return; }
-            if (++stable < 3) return;
-            foreach (var file in files)
-                using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None)) { }
-            handled = key;
+            var files = inbox.Ready(() => Report("正在等待复制完成"));
+            if (files == null) return;
             busy = true;
             choose.Enabled = pause.Enabled = false;
             var update = new Update(game, text => Invoke(new Action(() => Report(text))));

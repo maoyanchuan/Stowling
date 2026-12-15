@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Test)
+param([switch]$Test, [switch]$InboxTest)
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..").Path
@@ -13,12 +13,13 @@ $assembly = "$output\Version.cs"
 Set-Content -LiteralPath $assembly -Encoding ascii -Value ('[assembly:System.Reflection.AssemblyVersion("' + $Matches[1] + '.' + $Matches[2] + '")]')
 $common = @('/nologo', '/codepage:65001', '/optimize+', '/warnaserror+', '/r:System.Management.dll',
     '/r:System.Web.Extensions.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll',
-    "$PSScriptRoot\Game.cs", "$PSScriptRoot\Package.cs", "$PSScriptRoot\Update.cs", $assembly)
-if ($Test) {
+    "$PSScriptRoot\Game.cs", "$PSScriptRoot\Package.cs", "$PSScriptRoot\Update.cs", "$PSScriptRoot\Inbox.cs", $assembly)
+if ($Test -or $InboxTest) {
     $testExe = "$output\UpdaterTests.exe"
     & $compiler /target:exe "/out:$testExe" @common "$PSScriptRoot\Tests.cs"
     if ($LASTEXITCODE) { throw 'Test compilation failed' }
-    & $testExe "$root\build\libs\stowling-$version.jar"
+    if ($InboxTest) { & $testExe --inbox }
+    else { & $testExe "$root\build\libs\stowling-$version.jar" }
     if ($LASTEXITCODE) { throw 'Updater tests failed' }
     return
 }

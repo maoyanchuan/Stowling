@@ -74,13 +74,54 @@ internal static class Tests
         var parent = Path.GetDirectoryName(Application.ExecutablePath);
         var root = Path.Combine(parent, "Stowling-Test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        try { Run(root, args[0]); return 0; }
+        try
+        {
+            CheckInbox(root);
+            if (args[0] != "--inbox") Run(root, args[0]);
+            return 0;
+        }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         finally
         {
             if (Path.GetFileName(root).StartsWith("Stowling-Test-") && Path.GetDirectoryName(root) == parent)
                 Directory.Delete(root, true);
         }
+    }
+
+    static void CheckInbox(string root)
+    {
+        string folder = Path.Combine(root, "待更新 Mod");
+        string jar = Path.Combine(folder, "incoming.jar");
+        using (var inbox = new Inbox(folder))
+        {
+            int copies = 0;
+            Func<string[]> poll = () => inbox.Ready(() => copies++);
+            Check(poll() == null && copies == 0, "empty inbox");
+            string temp = jar + ".part";
+            File.WriteAllText(temp, "first");
+            File.Move(temp, jar);
+            Check(SpinWait.SpinUntil(() => poll() == null && copies == 1, 3000), "rename wakes idle inbox");
+            using (var writer = File.Open(jar, FileMode.Append, FileAccess.Write, FileShare.Read))
+            {
+                writer.WriteByte(1);
+                writer.Flush();
+                Check(poll() == null && copies == 2 && poll() == null && poll() == null, "growth resets wait");
+                Reject(() => poll(), "writer still copying");
+            }
+            Check(poll().Single() == jar && poll() == null, "ready once after close");
+            var installed = new Package { FileName = jar };
+            using (var file = File.OpenRead(jar)) installed.Digest = Game.Hash(file);
+            Update.Consume(new[] { installed }, installed);
+            Check(Directory.GetFiles(folder).Length == 0, "consumed last jar and notified Explorer");
+            File.WriteAllText(jar, "second update");
+            Check(SpinWait.SpinUntil(() => poll() == null && copies == 3, 3000), "next drop after cleanup");
+            Check(poll() == null && poll() == null && poll().Single() == jar, "next drop ready");
+            Reject(() => Update.Consume(new[] { installed }, installed), "preserve replacement");
+            inbox.Reset();
+            Check(poll() == null && copies == 4, "retry existing package");
+        }
+        Directory.Delete(folder, true);
+        Check(!Directory.Exists(folder), "folder released");
     }
 
     static void Run(string root, string builtJar)

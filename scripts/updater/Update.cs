@@ -101,16 +101,31 @@ internal sealed class Update
                 }
                 throw new IOException(failure.Message + " 已恢复更新前的文件，修正后点「重试」。");
             }
-            // Never remove a replacement deposited while the game was restarting.
-            foreach (var p in packages.Where(p => p.Digest == incoming.Digest))
-            {
-                try { Verify(p.FileName, p.Digest); File.Delete(p.FileName); }
-                catch (IOException) { return "已启动 " + incoming.version + "，待更新文件有变化，已保留"; }
-                catch (UnauthorizedAccessException) { return "已启动 " + incoming.version + "，请手动移走待更新文件"; }
-            }
+            try { Consume(packages, incoming); }
+            catch (IOException) { return "已启动 " + incoming.version + "，待更新文件有变化，已保留"; }
+            catch (UnauthorizedAccessException) { return "已启动 " + incoming.version + "，请手动移走待更新文件"; }
             return "已启动 " + incoming.version + "，正在等待下一版";
         }
         finally { if (File.Exists(stage)) File.Delete(stage); }
+    }
+
+    internal static void Consume(Package[] packages, Package incoming)
+    {
+        bool removed = false;
+        try
+        {
+            // Never remove a replacement deposited while the game was restarting.
+            foreach (var p in packages.Where(p => p.Digest == incoming.Digest))
+            {
+                Verify(p.FileName, p.Digest);
+                File.Delete(p.FileName);
+                removed = true;
+            }
+        }
+        finally
+        {
+            if (removed) Inbox.Refresh(Path.GetDirectoryName(incoming.FileName));
+        }
     }
 
     static bool Same(string a, string b)

@@ -16,7 +16,6 @@ import dev.stowling.automation.ShulkerOperationsPort.RecoveryFailureReason;
 import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
-import java.util.function.IntConsumer;
 import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 import dev.stowling.domain.BlockPosition;
@@ -182,12 +181,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         BlockPos position = new BlockPos(resource.position.x(), resource.position.y(),
                 resource.position.z());
         if (!place && resource.receipt.begun() && minecraft.level.getBlockState(position).isAir()) {
-            if (!resource.broken) {
-                minecraft.gameMode.stopDestroyBlock();
-                restore();
-                ticks = 0;
-            }
-            resource.broken = true;
+            if (!resource.broken) finishMining();
             phase = 4;
         }
         if (++ticks > 600) {
@@ -389,12 +383,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             if (!sameBlock(position)) {
                 return fail("登记的潜影盒已变化，停止挖掘");
             }
-            if (constraints.excludeLockedSlots()) {
-                if (!prepareUnlockedMiningHand()) return failLockedHotbar();
-            } else {
-                int tool = findMiningToolSlot();
-                if (tool >= 0 && canSwap(tool)) swap(tool);
-            }
+            if (!prepareMiningHand()) return failLockedHotbar();
         }
         phase = 2;
         ticks = 0;
@@ -454,11 +443,21 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         return resource.placed;
     }
 
+    private void finishMining() {
+        minecraft.gameMode.stopDestroyBlock();
+        // Keep the mining hand through pickup, including later cancellation or pickup failure.
+        originalSelection = -1;
+        swapping = false;
+        resource.broken = true;
+        ticks = 0;
+    }
+
     private TaskModuleResult tickRecovery(BlockPos position) {
         if (!resource.broken) {
             if (constraints.excludeLockedSlots() && MinecraftContainerInteractions.locked(
-                    minecraft.player.getInventory().getSelectedSlot())) {
-                if (!prepareUnlockedMiningHand()) return failLockedHotbar();
+                    minecraft.player.getInventory().getSelectedSlot())
+                    && !minecraft.player.getMainHandItem().is(ItemTags.PICKAXES)) {
+                if (!prepareMiningHand()) return failLockedHotbar();
             }
             if (phase == 2) {
                 if (!sameBlock(position)) {
@@ -487,10 +486,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                 if (!minecraft.level.getBlockState(position).isAir()) {
                     return fail("潜影盒位置出现其他方块，停止操作");
                 }
-                resource.broken = true;
-                minecraft.gameMode.stopDestroyBlock();
-                restore();
-                ticks = 0;
+                finishMining();
                 phase = 4;
             } else {
                 minecraft.gameMode.continueDestroyBlock(position, Direction.UP);
@@ -806,35 +802,46 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         return -1;
     }
 
-    private boolean prepareUnlockedMiningHand() {
+    private boolean prepareMiningHand() {
         var inventory = minecraft.player.getInventory();
-        miningFailure = selectUnlockedMiningHand(inventory.getNonEquipmentItems(), MinecraftContainerInteractions::locked,
-                stack -> stack.is(ItemTags.PICKAXES), this::selectHand);
-        return miningFailure == null;
+        int hand = miningHotbarSlot(minecraft);
+        if (constraints.excludeLockedSlots() || hand >= 0 && MinecraftContainerInteractions.locked(hand)) {
+            if (hand < 0) return false;
+            if (hand != inventory.getSelectedSlot()) selectHand(hand);
+        } else {
+            int tool = findMiningToolSlot();
+            if (tool >= 0 && canSwap(tool)) swap(tool);
+        }
+        return true;
     }
 
     private TaskModuleResult failLockedHotbar() {
+        miningFailure = RecoveryFailureReason.HOTBAR_FULLY_LOCKED;
         originalSelection = -1;
-        return fail("快捷栏已全部锁定，无法使用未锁定格挖掘潜影盒，保留回收登记");
+        return fail("快捷栏已全部锁定且没有镐子，无法挖掘潜影盒，保留回收登记");
     }
 
-    static RecoveryFailureReason selectUnlockedMiningHand(List<ItemStack> inventory, IntPredicate locked,
-            Predicate<ItemStack> pickaxe, IntConsumer select) {
+    static int miningHotbarSlot(Minecraft minecraft) {
+        return miningHotbarSlot(minecraft.player.getInventory().getNonEquipmentItems(),
+                MinecraftContainerInteractions::locked, stack -> stack.is(ItemTags.PICKAXES));
+    }
+
+    static int miningHotbarSlot(List<ItemStack> inventory, IntPredicate locked, Predicate<ItemStack> pickaxe) {
+        int firstPickaxe = -1;
         int firstAvailable = -1;
         int firstEmpty = -1;
         for (int i = 0; i < 9; i++) {
-            if (locked.test(i)) continue;
             var stack = inventory.get(i);
-            if (pickaxe.test(stack)) {
-                select.accept(i);
-                return null;
+            if (locked.test(i)) {
+                if (pickaxe.test(stack)) return i;
+                continue;
             }
+            if (firstPickaxe < 0 && pickaxe.test(stack)) firstPickaxe = i;
             if (firstAvailable < 0) firstAvailable = i;
             if (firstEmpty < 0 && stack.isEmpty()) firstEmpty = i;
         }
-        if (firstAvailable < 0) return RecoveryFailureReason.HOTBAR_FULLY_LOCKED;
-        select.accept(firstEmpty >= 0 ? firstEmpty : firstAvailable);
-        return null;
+        if (firstPickaxe >= 0) return firstPickaxe;
+        return firstEmpty >= 0 ? firstEmpty : firstAvailable;
     }
 
     private int findMiningToolSlot() {

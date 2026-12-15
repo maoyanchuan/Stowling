@@ -394,8 +394,7 @@ public final class MinecraftShulkerOperations {
                 interruptActions();
                 if (stopping) stop(r);
                 else if (gate.status() == RecoverStatus.NEED_RECOVERY_SPACE && !box.broken
-                        && request.excludeLockedSlots() && java.util.stream.IntStream.range(0, 9)
-                                .allMatch(MinecraftContainerInteractions::locked)) {
+                        && request.excludeLockedSlots() && MinecraftShulkerAction.miningHotbarSlot(minecraft) < 0) {
                     fail(r, RecoveryFailureReason.HOTBAR_FULLY_LOCKED);
                 } else result.complete(gate);
                 return;

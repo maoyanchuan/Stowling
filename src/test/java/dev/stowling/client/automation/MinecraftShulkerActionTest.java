@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
@@ -348,46 +347,52 @@ class MinecraftShulkerActionTest {
     }
 
     @Test
-    void protectedMiningSwitchesFromLockedPickaxeToUnlockedEmptyHand() {
-        var hotbar = new java.util.ArrayList<>(Collections.nCopies(9, new ItemStack(Items.STONE)));
+    void lockedPickaxeBeatsAnEarlierUnlockedPickaxeAndEmptyHand() {
+        var hotbar = new java.util.ArrayList<>(Collections.nCopies(9, ItemStack.EMPTY));
         hotbar.set(0, new ItemStack(Items.DIAMOND_PICKAXE));
-        hotbar.set(8, ItemStack.EMPTY);
-        var selected = new java.util.concurrent.atomic.AtomicInteger(0);
+        hotbar.set(8, new ItemStack(Items.NETHERITE_PICKAXE));
 
-        assertNull(MinecraftShulkerAction.selectUnlockedMiningHand(hotbar, i -> i == 0,
-                stack -> stack.is(Items.DIAMOND_PICKAXE), selected::set));
-        assertEquals(8, selected.get());
+        assertEquals(8, MinecraftShulkerAction.miningHotbarSlot(hotbar, i -> i == 8,
+                stack -> stack.is(Items.DIAMOND_PICKAXE) || stack.is(Items.NETHERITE_PICKAXE)));
     }
 
     @Test
-    void protectedMiningChoosesUnlockedWoodenPickaxeOverLockedDiamondPickaxeAndEmptyHand() {
+    void unlockedPickaxeBeatsEmptyHandWhenOnlyFoodIsLocked() {
         var hotbar = new java.util.ArrayList<>(Collections.nCopies(9, ItemStack.EMPTY));
-        hotbar.set(0, new ItemStack(Items.DIAMOND_PICKAXE));
+        hotbar.set(0, new ItemStack(Items.GOLDEN_CARROT));
         hotbar.set(8, new ItemStack(Items.WOODEN_PICKAXE));
-        var selected = new java.util.concurrent.atomic.AtomicInteger(0);
 
-        assertNull(MinecraftShulkerAction.selectUnlockedMiningHand(hotbar, i -> i == 0,
-                stack -> stack.is(Items.DIAMOND_PICKAXE) || stack.is(Items.WOODEN_PICKAXE), selected::set));
-        assertEquals(8, selected.get());
+        assertEquals(8, MinecraftShulkerAction.miningHotbarSlot(hotbar, i -> i == 0,
+                stack -> stack.is(Items.WOODEN_PICKAXE)));
+    }
+
+    @Test
+    void noPickaxePrefersAnUnlockedEmptyHand() {
+        var hotbar = new java.util.ArrayList<>(Collections.nCopies(9, ItemStack.EMPTY));
+        hotbar.set(1, new ItemStack(Items.STONE));
+        assertEquals(2, MinecraftShulkerAction.miningHotbarSlot(hotbar, i -> i == 0,
+                stack -> stack.is(Items.DIAMOND_PICKAXE)));
     }
 
     @Test
     void protectedMiningUsesUnlockedOccupiedSlotWhenNoEmptySlotOrPickaxeIsAvailable() {
         var inventory = new java.util.ArrayList<>(Collections.nCopies(9, new ItemStack(Items.STONE)));
         inventory.add(new ItemStack(Items.DIAMOND_PICKAXE));
-        var selected = new java.util.concurrent.atomic.AtomicInteger(0);
-
-        assertNull(MinecraftShulkerAction.selectUnlockedMiningHand(inventory, i -> i != 6 && i != 9,
-                stack -> stack.is(Items.DIAMOND_PICKAXE), selected::set));
-        assertEquals(6, selected.get());
+        assertEquals(6, MinecraftShulkerAction.miningHotbarSlot(inventory, i -> i != 6 && i != 9,
+                stack -> stack.is(Items.DIAMOND_PICKAXE)));
     }
 
     @Test
-    void fullyLockedHotbarFailsBeforeEquippingAMiningHand() {
-        var hotbar = Collections.nCopies(9, new ItemStack(Items.DIAMOND_PICKAXE));
-        var reason = MinecraftShulkerAction.selectUnlockedMiningHand(hotbar, i -> true,
-                stack -> fail("examined a locked tool"), i -> fail("selected a locked slot"));
-        assertEquals(dev.stowling.automation.ShulkerOperationsPort.RecoveryFailureReason.HOTBAR_FULLY_LOCKED, reason);
+    void fullyLockedHotbarAllowsOnlyAPickaxeAndStillReservesLockedSpace() {
+        var hotbar = new java.util.ArrayList<>(Collections.nCopies(9, ItemStack.EMPTY));
+        hotbar.set(0, new ItemStack(Items.GOLDEN_CARROT));
+        assertEquals(-1, MinecraftShulkerAction.miningHotbarSlot(hotbar, i -> true,
+                stack -> stack.is(Items.NETHERITE_PICKAXE)));
+        hotbar.set(1, new ItemStack(Items.NETHERITE_PICKAXE));
+        assertEquals(1, MinecraftShulkerAction.miningHotbarSlot(hotbar, i -> true,
+                stack -> stack.is(Items.NETHERITE_PICKAXE)));
+        assertFalse(MinecraftShulkerAction.hasCapacity(hotbar, new ItemStack(Items.SHULKER_BOX),
+                true, i -> true));
     }
 
     @Test

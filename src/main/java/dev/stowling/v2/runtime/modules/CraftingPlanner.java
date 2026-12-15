@@ -3,6 +3,7 @@ package dev.stowling.v2.runtime.modules;
 import dev.stowling.automation.CraftingRecipeSnapshot;
 import dev.stowling.automation.CraftingRecipeSnapshot.Recipe;
 import dev.stowling.automation.CraftingRecipeSnapshot.Slot;
+import dev.stowling.automation.WorkstationType;
 import dev.stowling.v2.runtime.modules.CraftingPlan.Obstacle;
 import dev.stowling.v2.runtime.modules.CraftingPlan.Step;
 import java.util.ArrayDeque;
@@ -43,6 +44,22 @@ public final class CraftingPlanner {
 
     private enum Mode { PLAN, THRESHOLD, CAPACITY }
 
+    private CraftingRecipeSnapshot current;
+    private final LinkedHashMap<CraftingPlanningContext.RouteKey, CraftingPlanningContext.Routes> routes =
+            new LinkedHashMap<>(8, 0.75f, true);
+
+    synchronized CraftingPlanningContext prepare(CraftingRecipeSnapshot snapshot,
+            Map<String, Integer> stock, Set<WorkstationType> stations) {
+        if (current != snapshot) {
+            routes.clear();
+            current = snapshot;
+        }
+        var context = new CraftingPlanningContext(snapshot, stock, stations, routes);
+        // Keep recent ingredient sets for the whole order and its smaller batches.
+        if (routes.size() > 8) routes.pollFirstEntry();
+        return context;
+    }
+
     public CraftingPlan plan(CraftingRecipeSnapshot snapshot, CraftingPlanRequest request) {
         return solve(snapshot, request, Mode.PLAN).plan();
     }
@@ -54,7 +71,7 @@ public final class CraftingPlanner {
     }
 
     private Search solve(CraftingRecipeSnapshot snapshot, CraftingPlanRequest request, Mode mode) {
-        var context = new CraftingPlanningContext(snapshot, request.available(), request.workstations());
+        var context = prepare(snapshot, request.available(), request.workstations());
         var search = new Search(context, request.targetKey(), request.targetCount(), request.maxDepth(), mode);
         while (!search.finished()) search.advance(1024);
         return search;
@@ -126,6 +143,7 @@ public final class CraftingPlanner {
         long bestCount;
         final long ceiling;
         History best;
+        boolean batched;
         boolean unbounded;
 
         Search(CraftingPlanningContext context, String targetKey, int targetCount, int maxDepth, Mode mode) {
@@ -134,6 +152,10 @@ public final class CraftingPlanner {
             this.targetCount = targetCount;
             this.maxDepth = maxDepth;
             this.mode = mode;
+            if (mode == Mode.PLAN && tryBatch()) {
+                ceiling = bestCount;
+                return;
+            }
             ceiling = context.ceiling(targetKey);
             if (mode == Mode.THRESHOLD && ceiling < targetCount) return;
             pending.push(() -> {
@@ -141,6 +163,105 @@ public final class CraftingPlanner {
                 stock.remove(targetKey);
                 root(new State(stock, null), 0, null);
             });
+        }
+
+        // Try the preferred route once for the entire order. A failed guess cannot
+        // establish a shortage unless we can also prove the maximum attainable count.
+        private boolean tryBatch() {
+            var batch = new Batch();
+            if (!batch.make(targetKey, targetCount)) {
+                if (batch.shortage == null) return false;
+                var partial = affordable(batch);
+                if (partial == null) return false;
+                batch = partial;
+            }
+            best = batch.history;
+            bestCount = batch.stock.get(targetKey);
+            batched = true;
+            return true;
+        }
+
+        private Batch affordable(Batch failed) {
+            // For mixed routes only accept a plan reaching the proven upper bound.
+            if (!failed.fixed) {
+                long limit = context.ceiling(targetKey);
+                if (limit <= 0 || limit >= targetCount) return null;
+                var partial = new Batch();
+                if (!partial.make(targetKey, limit)) return null;
+                obstacles.add(new Obstacle(failed.shortage, "原料不足"));
+                return partial;
+            }
+            // Fixed demand is monotone. Find the last affordable batch in logarithmic time.
+            long low = 0, high = targetCount - 1;
+            Batch bestBatch = null;
+            while (low < high) {
+                long count = (low + high + 1) / 2;
+                var probe = new Batch();
+                if (probe.make(targetKey, count)) {
+                    low = probe.stock.get(targetKey);
+                    bestBatch = probe;
+                } else {
+                    if (!probe.fixed || probe.shortage == null) return null;
+                    failed = probe;
+                    high = count - 1;
+                }
+            }
+            if (bestBatch != null) obstacles.add(new Obstacle(failed.shortage, "原料不足"));
+            return bestBatch;
+        }
+
+        private final class Batch {
+            final Map<String, Long> stock = new HashMap<>(context.stock);
+            final Set<String> path = new HashSet<>();
+            History history;
+            String shortage;
+            boolean fixed = true;
+            int expansions;
+
+            Batch() {
+                stock.remove(targetKey);
+            }
+
+            boolean make(String key, long needed) {
+                if (path.size() >= maxDepth || ++expansions > 256 || !path.add(key)) return false;
+                var choices = context.recipes(key);
+                if (choices.isEmpty()) {
+                    shortage = key;
+                    return false;
+                }
+                fixed &= choices.size() == 1;
+                Recipe recipe = choices.getFirst();
+                long runs = Math.ceilDiv(needed, recipe.result().count());
+                if (runs > Integer.MAX_VALUE) return false;
+                var inputs = new LinkedHashMap<Integer, String>();
+                var demand = new LinkedHashMap<String, Long>();
+                for (int cell : recipe.cells().keySet().stream().sorted().toList()) {
+                    Slot slot = recipe.cells().get(cell);
+                    var options = context.inputs(slot);
+                    String input = options.size() == 1 ? options.getFirst()
+                            : inputOrder(recipe, cell, inputs, stock).getFirst();
+                    if (path.contains(input) || slot.alternatives().get(input).isPresent()) return false;
+                    if (context.canReturn(input)) fixed = false;
+                    for (String other : options) {
+                        if (!other.equals(input) && (slot.alternatives().get(other).isPresent()
+                                || !context.redundant(other, input))) fixed = false;
+                    }
+                    inputs.put(cell, input);
+                    add(demand, input, runs);
+                }
+                // Combine repeated cells before rounding. Siblings share leftover intermediates.
+                for (var entry : demand.entrySet()) {
+                    String input = entry.getKey();
+                    long count = entry.getValue();
+                    long missing = count - stock.getOrDefault(input, 0L);
+                    if (missing > 0 && !make(input, missing)) return false;
+                    add(stock, input, -count);
+                }
+                add(stock, key, runs * recipe.result().count());
+                history = new History(history, recipe, inputs, (int) runs);
+                path.remove(key);
+                return true;
+            }
         }
 
         boolean finished() {
@@ -357,7 +478,11 @@ public final class CraftingPlanner {
                     int runs = operation.crafts();
                     crafts += runs;
                     for (String key : inputs.values()) {
-                        long reused = Math.min(fresh.getOrDefault(key, 0L), runs);
+                        // Batch production happens before the entire consuming step. Reserve
+                        // existing intermediates first, even if rounding made spare new ones.
+                        long reused = batched
+                                ? Math.max(0, runs - (context.stock.getOrDefault(key, 0L) - base.getOrDefault(key, 0L)))
+                                : Math.min(fresh.getOrDefault(key, 0L), runs);
                         add(fresh, key, -reused);
                         if (runs > reused) add(base, key, runs - reused);
                     }

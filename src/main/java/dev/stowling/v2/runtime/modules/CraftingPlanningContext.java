@@ -17,14 +17,77 @@ import java.util.Set;
 public final class CraftingPlanningContext {
     final CraftingRecipeSnapshot snapshot;
     final Map<String, Long> stock;
-    private final Set<String> reachable;
-    private final Map<String, List<Recipe>> recipes = new HashMap<>();
-    private final Map<Slot, List<String>> inputs = new HashMap<>();
-    private final Map<String, List<String>> missing = new HashMap<>();
-    private final Set<String> known = new HashSet<>();
-    private final Map<String, List<String>> skipped = new HashMap<>();
-    private final Set<String> returned = new HashSet<>();
+    private final Routes routes;
     private final Map<String, Long> producedLimit = new HashMap<>();
+
+    // Positive stock identities determine reachable routes. Quantities only affect bounds
+    // and the actual plan, so a smaller backpack batch can share the same route index.
+    record RouteKey(Set<String> items, Set<WorkstationType> stations) {}
+
+    static final class Routes {
+        private final Set<String> reachable;
+        private final Map<String, List<Recipe>> recipes = new HashMap<>();
+        private final Map<Slot, List<String>> inputs = new HashMap<>();
+        private final Map<String, List<String>> missing = new HashMap<>();
+        private final Set<String> known = new HashSet<>();
+        private final Map<String, List<String>> skipped = new HashMap<>();
+        private final Set<String> returned = new HashSet<>();
+
+        Routes(CraftingRecipeSnapshot snapshot, Set<String> openingKeys, Set<WorkstationType> stations) {
+            var enabled = new ArrayList<Recipe>();
+            var dependents = new HashMap<String, List<Recipe>>();
+            for (Recipe recipe : snapshot.recipes()) {
+                known.add(recipe.result().itemKey());
+                if (!stations.contains(recipe.layout().workstation())) continue;
+                enabled.add(recipe);
+                var dependencies = new HashSet<String>();
+                recipe.cells().values().forEach(slot -> dependencies.addAll(slot.alternatives().keySet()));
+                dependencies.forEach(key -> dependents.computeIfAbsent(key, k -> new ArrayList<>()).add(recipe));
+            }
+            snapshot.skipped().forEach(skip -> skip.resultKey().ifPresent(key ->
+                    skipped.computeIfAbsent(key, k -> new ArrayList<>()).add(skip.reason())));
+
+            var reached = new HashSet<>(openingKeys);
+            var dirty = new ArrayDeque<>(enabled);
+            var queued = new HashSet<>(enabled);
+            while (!dirty.isEmpty()) {
+                Recipe recipe = dirty.remove();
+                queued.remove(recipe);
+                if (recipe.cells().values().stream().anyMatch(slot ->
+                        slot.alternatives().keySet().stream().noneMatch(reached::contains))) continue;
+                var outputs = new HashSet<String>();
+                outputs.add(recipe.result().itemKey());
+                recipe.cells().values().forEach(slot -> slot.alternatives().forEach((key, remainder) -> {
+                    if (reached.contains(key)) remainder.ifPresent(item -> outputs.add(item.itemKey()));
+                }));
+                for (String key : outputs) {
+                    if (!reached.add(key)) continue;
+                    for (Recipe dependent : dependents.getOrDefault(key, List.of())) {
+                        if (queued.add(dependent)) dirty.add(dependent);
+                    }
+                }
+            }
+            reachable = Set.copyOf(reached);
+            for (Recipe recipe : enabled) {
+                String result = recipe.result().itemKey();
+                boolean usable = true;
+                for (Slot slot : recipe.cells().values()) {
+                    var choices = inputs.computeIfAbsent(slot, s ->
+                            s.alternatives().keySet().stream().filter(reachable::contains).toList());
+                    if (choices.isEmpty()) {
+                        missing.computeIfAbsent(result, k -> new ArrayList<>()).addAll(slot.alternatives().keySet());
+                        usable = false;
+                    }
+                }
+                if (!usable) continue;
+                recipes.computeIfAbsent(result, k -> new ArrayList<>()).add(recipe);
+                recipe.cells().values().forEach(slot -> inputs.get(slot).forEach(key ->
+                        slot.alternatives().get(key).ifPresent(item -> returned.add(item.itemKey()))));
+            }
+            recipes.values().forEach(list -> list.sort(Comparator.comparing(
+                    recipe -> recipe.layout().workstation() != WorkstationType.STONECUTTER)));
+        }
+    }
 
     // A second bound accounts for competing routes spending the same opening stock.
     // Costs round down, so the cost of outputs never exceeds the cost of their inputs.
@@ -34,6 +97,11 @@ public final class CraftingPlanningContext {
 
     CraftingPlanningContext(CraftingRecipeSnapshot snapshot, Map<String, Integer> available,
             Set<WorkstationType> stations) {
+        this(snapshot, available, stations, null);
+    }
+
+    CraftingPlanningContext(CraftingRecipeSnapshot snapshot, Map<String, Integer> available,
+            Set<WorkstationType> stations, Map<RouteKey, Routes> cache) {
         this.snapshot = snapshot;
         var opening = new HashMap<String, Long>();
         available.forEach((key, count) -> {
@@ -41,64 +109,14 @@ public final class CraftingPlanningContext {
             if (count > 0) opening.put(key, count.longValue());
         });
         stock = Map.copyOf(opening);
-        var enabled = new ArrayList<Recipe>();
-        var dependents = new HashMap<String, List<Recipe>>();
-        for (Recipe recipe : snapshot.recipes()) {
-            known.add(recipe.result().itemKey());
-            if (!stations.contains(recipe.layout().workstation())) continue;
-            enabled.add(recipe);
-            var dependencies = new HashSet<String>();
-            recipe.cells().values().forEach(slot -> dependencies.addAll(slot.alternatives().keySet()));
-            dependencies.forEach(key -> dependents.computeIfAbsent(key, k -> new ArrayList<>()).add(recipe));
-        }
-        snapshot.skipped().forEach(skip -> skip.resultKey().ifPresent(key ->
-                skipped.computeIfAbsent(key, k -> new ArrayList<>()).add(skip.reason())));
-
-        var reached = new HashSet<>(stock.keySet());
-        var dirty = new ArrayDeque<>(enabled);
-        var queued = new HashSet<>(enabled);
-        while (!dirty.isEmpty()) {
-            Recipe recipe = dirty.remove();
-            queued.remove(recipe);
-            if (recipe.cells().values().stream().anyMatch(slot ->
-                    slot.alternatives().keySet().stream().noneMatch(reached::contains))) continue;
-            var outputs = new HashSet<String>();
-            outputs.add(recipe.result().itemKey());
-            recipe.cells().values().forEach(slot -> slot.alternatives().forEach((key, remainder) -> {
-                if (reached.contains(key)) remainder.ifPresent(item -> outputs.add(item.itemKey()));
-            }));
-            for (String key : outputs) {
-                if (!reached.add(key)) continue;
-                for (Recipe dependent : dependents.getOrDefault(key, List.of())) {
-                    if (queued.add(dependent)) dirty.add(dependent);
-                }
-            }
-        }
-        reachable = Set.copyOf(reached);
-        for (Recipe recipe : enabled) {
-            String result = recipe.result().itemKey();
-            boolean usable = true;
-            for (Slot slot : recipe.cells().values()) {
-                var choices = inputs.computeIfAbsent(slot, s ->
-                        s.alternatives().keySet().stream().filter(reachable::contains).toList());
-                if (choices.isEmpty()) {
-                    missing.computeIfAbsent(result, k -> new ArrayList<>()).addAll(slot.alternatives().keySet());
-                    usable = false;
-                }
-            }
-            if (!usable) continue;
-            recipes.computeIfAbsent(result, k -> new ArrayList<>()).add(recipe);
-            recipe.cells().values().forEach(slot -> inputs.get(slot).forEach(key ->
-                    slot.alternatives().get(key).ifPresent(item -> returned.add(item.itemKey()))));
-        }
-        recipes.values().forEach(list -> list.sort(Comparator.comparing(
-                recipe -> recipe.layout().workstation() != WorkstationType.STONECUTTER)));
-        computeBounds();
+        routes = cache == null ? new Routes(snapshot, stock.keySet(), stations)
+                : cache.computeIfAbsent(new RouteKey(stock.keySet(), Set.copyOf(stations)),
+                        key -> new Routes(snapshot, key.items(), key.stations()));
     }
 
     /** Includes opening stock and possible returns. Membership alone does not prove a quantity. */
     public Set<String> reachableItems() {
-        return reachable;
+        return routes.reachable;
     }
 
     /** Each call starts an independent net-new production query, with the usual depth limit. */
@@ -106,13 +124,27 @@ public final class CraftingPlanningContext {
         return new CraftingPlanner.Query(this, targetKey, targetCount);
     }
 
-    List<Recipe> recipes(String key) { return recipes.getOrDefault(key, List.of()); }
-    List<String> inputs(Slot slot) { return inputs.get(slot); }
-    List<String> missing(String key) { return missing.getOrDefault(key, List.of()); }
-    List<String> skipped(String key) { return skipped.getOrDefault(key, List.of()); }
-    boolean known(String key) { return known.contains(key); }
+    List<Recipe> recipes(String key) { return routes.recipes.getOrDefault(key, List.of()); }
+    List<String> inputs(Slot slot) { return routes.inputs.get(slot); }
+    List<String> missing(String key) { return routes.missing.getOrDefault(key, List.of()); }
+    List<String> skipped(String key) { return routes.skipped.getOrDefault(key, List.of()); }
+    boolean known(String key) { return routes.known.contains(key); }
 
-    long ceiling(String key) {
+    // An unstocked substitute made only by spending at least as many of the same
+    // ingredient cannot improve a shortage (for example, four logs into three wood).
+    boolean redundant(String substitute, String input) {
+        if (stock.containsKey(substitute) || routes.returned.contains(substitute)) return false;
+        var alternatives = recipes(substitute);
+        return !alternatives.isEmpty() && alternatives.stream().allMatch(recipe ->
+                recipe.cells().size() >= recipe.result().count()
+                && recipe.cells().values().stream().allMatch(slot ->
+                        inputs(slot).equals(List.of(input)) && slot.alternatives().get(input).isEmpty()));
+    }
+
+    boolean canReturn(String key) { return routes.returned.contains(key); }
+
+    synchronized long ceiling(String key) {
+        if (cost.isEmpty()) computeBounds();
         long bound = producedLimit.getOrDefault(key, 0L);
         long unitCost = cost.getOrDefault(key, 0L);
         if (unitCost == 0 || openingValue == Long.MAX_VALUE) return bound;
@@ -128,7 +160,7 @@ public final class CraftingPlanningContext {
         var remaining = new HashMap<String, Integer>();
         var consumers = new HashMap<String, List<String>>();
         var ready = new ArrayDeque<String>();
-        for (String key : reachable) {
+        for (String key : routes.reachable) {
             var upstream = new HashSet<String>();
             for (Recipe recipe : recipes(key)) recipe.cells().values().forEach(s -> upstream.addAll(inputs(s)));
             upstream.forEach(input -> consumers.computeIfAbsent(input, k -> new ArrayList<>()).add(key));
@@ -166,7 +198,7 @@ public final class CraftingPlanningContext {
                 long supply = 0;
                 for (String input : family.getKey()) {
                     long made = producedLimit.getOrDefault(input, Long.MAX_VALUE);
-                    supply = returned.contains(input) ? Long.MAX_VALUE
+                    supply = routes.returned.contains(input) ? Long.MAX_VALUE
                             : plus(supply, plus(stock.getOrDefault(input, 0L), made));
                 }
                 // MAX is also the sentinel for unknown supply, including replenishable inputs.
@@ -177,6 +209,6 @@ public final class CraftingPlanningContext {
             cheapest = Math.min(cheapest, expense / yield);
         }
         producedLimit.put(key, total);
-        cost.put(key, returned.contains(key) ? 0L : cheapest);
+        cost.put(key, routes.returned.contains(key) ? 0L : cheapest);
     }
 }

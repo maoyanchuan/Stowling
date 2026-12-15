@@ -43,6 +43,56 @@ class CraftingPlannerTest {
     }
 
     @Test
+    void threeBoxesOfEachWoodProductUseWholeRecipeRatios() {
+        var p = slot("plank");
+        var s = slot("stick");
+        var log = slot("log");
+        var snapshot = book(recipe(SHAPED, "wood", 3, log, log, log, log),
+                recipe(SHAPED, "plank", 4, slot("log", "wood")),
+                recipe(SHAPED, "stick", 4, p, p),
+                recipe(SHAPED, "slab", 6, p, p, p),
+                recipe(SHAPED, "stairs", 4, p, p, p, p, p, p),
+                recipe(SHAPED, "fence", 3, p, s, p, p, s, p),
+                recipe(SHAPED, "door", 3, p, p, p, p, p, p),
+                recipe(SHAPED, "trapdoor", 2, p, p, p, p, p, p));
+        Map.of("plank", 1296, "slab", 648, "stairs", 1944, "fence", 2160,
+                "door", 2592, "trapdoor", 3888).forEach((key, logs) -> {
+            var plan = planner.plan(snapshot, request(key, 5184, Map.of("log", logs)));
+            assertEquals(5184, plan.produced(), key);
+            assertEquals(Map.of("log", logs.longValue()), plan.baseMaterials(), key);
+            assertTrue(plan.leftovers().isEmpty(), key);
+            assertTrue(plan.steps().size() <= 3, key);
+        });
+        var partial = planner.plan(snapshot, request("slab", 5184, Map.of("log", 432)));
+        assertEquals(3456, partial.produced());
+        assertEquals(Map.of("log", 432L), partial.baseMaterials());
+        assertFalse(partial.obstacles().isEmpty());
+        var fence = planner.plan(snapshot, request("fence", 5184, Map.of("log", 1728, "unrelated", 9000)));
+        assertEquals(4146, fence.produced());
+        assertEquals(Map.of("log", 1728L), fence.baseMaterials());
+        assertEquals(Map.of("plank", 2L), fence.leftovers());
+        assertEquals(List.of(1728, 691, 1382), fence.steps().stream().map(CraftingPlan.Step::crafts).toList());
+    }
+
+    @Test
+    void batchRoutesShareOnlyRecipeDataAcrossReplans() {
+        var p = slot("plank");
+        var book = book(recipe(SHAPED, "plank", 4, slot("log")), recipe(SHAPED, "slab", 6, p, p, p));
+        var first = planner.prepare(book, Map.of("log", 648), Set.of(CRAFTING_TABLE));
+        var smaller = planner.prepare(book, Map.of("log", 1, "plank", 0), Set.of(CRAFTING_TABLE));
+        assertSame(first.recipes("slab"), smaller.recipes("slab"));
+        resolves(first.query("slab", 5184), true, 100);
+        resolves(smaller.query("slab", 12), false, 1);
+        var mixed = planner.plan(book, request("slab", 5183, Map.of("log", 648, "plank", 5)));
+        assertEquals(Map.of("plank", 5L, "log", 647L), mixed.baseMaterials());
+        assertEquals(Map.of("slab", 1L, "plank", 1L), mixed.leftovers());
+        assertEquals(24, planner.plan(book, request("slab", 24, Map.of("log", 3))).produced());
+        var changed = book(recipe(SHAPED, "plank", 2, slot("log")), recipe(SHAPED, "slab", 6, p, p, p));
+        assertEquals(12, planner.plan(changed, request("slab", 24, Map.of("log", 3))).produced());
+        assertEquals(0, planner.plan(changed, request("slab", 24, Map.of("log", 0))).produced());
+    }
+
+    @Test
     void pistonsUseExistingIntermediatesBeforeUnpackingAndKeepOpeningTargets() {
         var plank = slot("plank");
         var stone = slot("stone");

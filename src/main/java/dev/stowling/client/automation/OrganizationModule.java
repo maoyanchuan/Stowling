@@ -192,12 +192,19 @@ final class OrganizationModule implements TaskModuleExecutor {
                 pending.isEmpty() ? Math.max(1, unpack) : 27);
         if (restoreQuota) jobs = OrganizationPlan.quotaJobs(jobs, goal, source.storagePolicy());
         if (jobs.isEmpty()) return null;
+        int noDestination = 0;
+        dev.stowling.v2.runtime.TaskTrace.event("DECISION", "organize.plan",
+                "原箱=" + source.position() + "，候选=" + jobs.size() + "，主背包空格=" + cargo
+                        + "，快捷栏空格=" + hotbar + "，可拆盒格=" + unpack);
         for (var candidate : jobs) {
             boolean loose = candidate.kind() == OrganizationPlan.Kind.OVERFLOW_LOOSE;
             var allowed = candidate.overflow() ? overflow : empties;
             var destinations = loose ? allowed : allowed.stream()
                     .filter(t -> !fullBoxes.contains(t.physicalPosition())).toList();
-            if ((candidate.overflow() || candidate.needsEmptyStore()) && destinations.isEmpty()) continue;
+            if ((candidate.overflow() || candidate.needsEmptyStore()) && destinations.isEmpty()) {
+                noDestination++;
+                continue;
+            }
             int stacks = Math.ceilDiv(candidate.count(), candidate.limit());
             boolean merge = candidate.kind() == OrganizationPlan.Kind.MERGE && candidate.drainsBox();
             boolean canKeepShell = !merge || free >= stacks + 2;
@@ -205,6 +212,8 @@ final class OrganizationModule implements TaskModuleExecutor {
                     : loose ? pack.map(p -> p.cargoRemainingCapacity(candidate.item(), candidate.limit()))
                             .orElse(0) >= candidate.count() : free > 0;
             if (!pending.isEmpty() && !fits) {
+                dev.stowling.v2.runtime.TaskTrace.event("DECISION", "organize.space",
+                        "先送存随身物品，下一批需要=" + stacks + "组，主背包空格=" + cargo + "，快捷栏空格=" + hotbar);
                 needSpace = true;
                 return null;
             }
@@ -213,10 +222,15 @@ final class OrganizationModule implements TaskModuleExecutor {
             Map<String, Integer> batch = candidate.opensBox() ? Map.of()
                     : loose && cargo == 0 ? Map.of(candidate.item(), candidate.count())
                     : OrganizationPlan.batch(jobs, candidate.kind(), loose ? cargo : free);
+            dev.stowling.v2.runtime.TaskTrace.event("DECISION", "organize.select",
+                    "原箱=" + source.position() + "，操作=" + candidate.kind() + "，物品=" + candidate.item()
+                            + "，数量=" + candidate.count() + "，接收箱=" + destinations.size());
             trip = new Trip(source, destinations, candidate, batch, observed, waiting,
                     !restoreQuota && canKeepShell);
             return null;
         }
+        dev.stowling.v2.runtime.TaskTrace.event("CAUSE", "organize.skip",
+                "原箱=" + source.position() + "，无接收箱=" + noDestination + "，空间不足=" + (jobs.size() - noDestination));
         return "没有足够的背包空间或可用的接收箱";
     }
 

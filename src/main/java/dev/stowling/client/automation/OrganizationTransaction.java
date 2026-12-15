@@ -126,6 +126,12 @@ final class OrganizationTransaction implements TaskModuleExecutor {
         active = null;
         if (phase == Phase.FILL) deposited = transfer.transferred().getOrDefault(waiting.item(), 0);
         if (phase == Phase.UNDO_FILL) deposited -= transfer.transferred().getOrDefault(waiting.item(), 0);
+        if (phase == Phase.RETURN) {
+            String returned = !result.unconfirmed().isEmpty() ? "归还未确认"
+                    : result.state() == TaskModuleState.SUCCEEDED ? "已确认归还原箱" : "归还失败";
+            dev.stowling.v2.runtime.TaskTrace.event("OUTCOME", "organize.return",
+                    returned + "，原箱=" + source.position() + "，盒子=" + box + "，" + result.message(), 0, false);
+        }
         if (!result.unconfirmed().isEmpty()) return terminal = result;
         boolean ok = result.state() == TaskModuleState.SUCCEEDED;
         switch (phase) {
@@ -281,6 +287,8 @@ final class OrganizationTransaction implements TaskModuleExecutor {
                     Map.of(box, 1));
         }
         if (result.placed().isEmpty()) {
+            dev.stowling.v2.runtime.TaskTrace.event("CAUSE", "organize.placement",
+                    "放置失败，准备归还原箱 " + source.position() + "，原因=" + result.reason(), 0, false);
             failure = "无法放置潜影盒，已尝试归还";
             phase = Phase.RETURN;
         } else {

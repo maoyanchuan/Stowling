@@ -1406,6 +1406,83 @@ class IndependentClassificationAcceptanceTest {
         assertTrue(stock(SECOND).isEmpty() && stock(LEFT).isEmpty() && game.backpack.isEmpty());
     }
 
+    private static ItemStack mixedLoad(int glassStacks, int stoneStacks) {
+        var contents = new ArrayList<>(List.of(stacks(glassStacks)));
+        for (int i = 0; i < stoneStacks; i++) contents.add(new ItemStack(Items.STONE, 64));
+        return box(contents.toArray(ItemStack[]::new));
+    }
+
+    @Test void poolsRepeatedMixedLoadsBeforeVisitingEitherBin() {
+        glassBin(mixed(0, false));
+        stoneBin();
+        overflow();
+        game.chest(LEFT, mixedLoad(23, 4), mixedLoad(23, 4), box(), box());
+        game.chest(SECOND, mixedLoad(8, 2));
+        complete(true);
+
+        assertEquals(List.of(Map.of(GLASS, 23 * 64), Map.of(GLASS, 4 * 64),
+                Map.of(GLASS, 19 * 64), Map.of(GLASS, 8 * 64)), offers(SITE, true).subList(0, 4));
+        assertEquals(List.of(Map.of(GLASS, FULL), Map.of(GLASS, FULL)), boxesAt(BIN));
+        assertEquals(1, offers(BIN, false).size());
+        assertEquals(List.of(Map.of(STONE, 10 * 64)), offers(NEXT, false));
+        assertTrue(world.placements.stream().allMatch(p -> Set.of(LEFT, SECOND).contains(p.constraints().anchor())));
+        assertTrue(stock(LEFT).isEmpty() && stock(SECOND).isEmpty() && game.backpack.isEmpty());
+        assertEquals(world.placements.size(), world.recoveries.size());
+    }
+
+    @Test void reusesAnEmptiedRemainderWhenNoEmptyBoxesAreInStock() {
+        glassBin(mixed(0, false));
+        stoneBin();
+        overflow();
+        game.chest(LEFT, mixedLoad(23, 4), mixedLoad(23, 4));
+        game.chest(SECOND, box(stacks(8)));
+        complete(true);
+        assertEquals(List.of(Map.of(GLASS, FULL), Map.of(GLASS, FULL)), boxesAt(BIN));
+        assertEquals(1, offers(BIN, false).size());
+        assertEquals(List.of(Map.of(STONE, 8 * 64)), offers(NEXT, false));
+        assertTrue(world.placements.stream().allMatch(p -> Set.of(LEFT, SECOND).contains(p.constraints().anchor())));
+        assertTrue(stock(LEFT).isEmpty() && stock(SECOND).isEmpty() && game.backpack.isEmpty());
+    }
+
+    @Test void poolsMixedLoadsAcrossTripsWhenOnlyLooseStorageIsAllowed() {
+        glassBin(StoragePolicy.DEFAULT);
+        stoneBin();
+        overflow();
+        game.chest(LEFT, mixedLoad(23, 4), mixedLoad(23, 4));
+        game.containers.put(BIN, new net.minecraft.world.SimpleContainer(54));
+        complete(true);
+        assertEquals(List.of(Map.of(GLASS, FULL), Map.of(GLASS, 19 * 64)),
+                offers(BIN, false));
+        assertEquals(List.of(Map.of(STONE, 8 * 64)), offers(NEXT, false));
+        assertTrue(world.placements.stream().allMatch(p -> LEFT.equals(p.constraints().anchor())));
+        assertTrue(stock(LEFT).isEmpty() && game.backpack.isEmpty());
+    }
+
+    @Test void poolsSmallLooseLoadsAcrossBoxesAndKeepsUnknownContentsIntact() {
+        glassBin(StoragePolicy.DEFAULT);
+        overflow();
+        game.chest(LEFT, box(glass(25), new ItemStack(Items.STONE, 3)), box(glass(27)));
+        game.chest(SECOND, box(glass(12)));
+        complete(true);
+        assertEquals(List.of(Map.of(GLASS, 64)), offers(BIN, false));
+        assertTrue(boxesAt(OVERFLOW).contains(Map.of(STONE, 3)));
+        assertTrue(world.placements.stream().allMatch(p -> Set.of(LEFT, SECOND).contains(p.constraints().anchor())));
+        assertTrue(stock(LEFT).isEmpty() && stock(SECOND).isEmpty() && game.backpack.isEmpty());
+    }
+
+    @Test void poolsMatchingLooseCargoOnlyUpToRecoverySpace() {
+        glassBin(StoragePolicy.DEFAULT);
+        lockAllBut(3, 0);
+        overflow();
+        game.chest(LEFT, box(glass(48)), box(glass(48)));
+        game.chest(SECOND, box(glass(48)));
+        complete(true);
+        assertEquals(144, stock(BIN).get(GLASS));
+        assertTrue(offers(BIN, false).size() < 3);
+        assertEquals(world.placements.size(), world.recoveries.size());
+        assertTrue(stock(LEFT).isEmpty() && stock(SECOND).isEmpty());
+    }
+
     @Test void fullBoxPassesThroughIntactWhilePartialAndMixedBoxesSupplyTheNextFullBox() {
         glassBin(mixed(0, false));
         var full = box(stacks(27));

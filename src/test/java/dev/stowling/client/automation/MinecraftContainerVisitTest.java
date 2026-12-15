@@ -67,8 +67,13 @@ class MinecraftContainerVisitTest {
     @ValueSource(booleans = {false, true})
     void replacedBlockFailsEvenWhenSneaking(boolean sneaking) {
         var visit = visit("minecraft:chest");
-        var result = visit.openAt(POINT, Blocks.BARREL.defaultBlockState(), null, sneaking,
-                hand -> fail("unexpected interaction"));
+        var log = new dev.stowling.v2.runtime.TaskDiagnosticLog();
+        var result = dev.stowling.v2.runtime.TaskTrace.within(log, java.util.UUID.randomUUID(), "TASK", "1", "OPEN",
+                () -> visit.openAt(POINT, Blocks.BARREL.defaultBlockState(), null, sneaking,
+                        hand -> fail("unexpected interaction")));
+        var reason = log.read(0, 10).events().getLast();
+        assertEquals("CAUSE", reason.kind());
+        assertTrue(reason.details().contains("minecraft:barrel"));
         assertEquals(TaskModuleState.FAILED, result.state());
         assertTrue(result.message().contains("minecraft:chest"));
         assertTrue(result.message().contains("minecraft:barrel"));

@@ -69,25 +69,34 @@ final class MinecraftContainerVisit {
         if (menu != null) minecraft.player.closeContainer();
     }
 
+    private TaskModuleResult openFailure(String message) {
+        dev.stowling.v2.runtime.TaskTrace.event("CAUSE", "container.open",
+                message + "，目标=" + target.position() + "，入口=" + openRequested
+                        + "，等待刻数=" + visitTicks + "，打开等待=" + openTicks);
+        return TaskModuleResult.failed(message);
+    }
+
     TaskModuleResult tick() {
         if (requestedOpen()) {
             if (menus.ready()) {
                 return TaskModuleResult.succeeded("已打开容器 " + target.position());
             }
-            if (menus.ended()) return TaskModuleResult.failed("容器菜单已关闭或被替换");
+            if (menus.ended()) return openFailure("容器菜单已关闭或被替换");
         }
         if (minecraft.player == null || minecraft.gameMode == null || minecraft.level == null
                 || ++visitTicks > VISIT_TIMEOUT_TICKS) {
-            return TaskModuleResult.failed("容器访问中断或超时 " + target.position());
+            return openFailure("容器访问中断或超时 " + target.position());
         }
         if (openRequested != null) {
             if (menu() != null) return TaskModuleResult.waiting("等待容器槽位同步");
             if (++openTicks <= OPEN_TIMEOUT_TICKS) {
                 return TaskModuleResult.waiting("等待容器打开 " + openRequested);
             }
+            dev.stowling.v2.runtime.TaskTrace.event("DECISION", "container.retry",
+                    "打开超时，入口=" + openRequested + "，其他入口数=" + (entrances.size() - 1));
             entrances.remove(openRequested);
             if (entrances.isEmpty()) {
-                return TaskModuleResult.failed("容器未打开 " + target.position());
+                return openFailure("容器未打开 " + target.position());
             }
             openTicks = 0;
             openRequested = null;
@@ -103,6 +112,7 @@ final class MinecraftContainerVisit {
                 return open.apply(entrance);
             }
         }
+        dev.stowling.v2.runtime.TaskTrace.event("CAUSE", "container.reach", "当前位置够不到入口 " + entrances);
         return new TaskModuleResult(TaskModuleState.FAILED,
                 "当前位置够不到容器 " + target.position(), Map.of(), target.position());
     }
@@ -131,7 +141,7 @@ final class MinecraftContainerVisit {
             expectedBlockType = actualType;
         }
         if (!expectedBlockType.equals(actualType)) {
-            return TaskModuleResult.failed("目标方块不匹配 " + reached + "，预期 " + expectedBlockType + "，实际 " + actualType);
+            return openFailure("目标方块不匹配 " + reached + "，预期 " + expectedBlockType + "，实际 " + actualType);
         }
         if (sneaking) return TaskModuleResult.waiting("等待解除潜行后打开容器");
         openRequested = reached;

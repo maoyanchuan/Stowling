@@ -282,6 +282,9 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
                 accepted = observed.orElseThrow();
             }
             boolean partial = !accepted.equals(pendingMoves);
+            if (partial) dev.stowling.v2.runtime.TaskTrace.event("CAUSE", "container.partial",
+                    "目标=" + target.position() + "，本批计划=" + pendingMoves + "，实际确认=" + accepted
+                            + "，是否重读=" + serverReread + "，鼠标为空=" + cursorEmpty, 0, false);
             recordConfirmed(accepted);
             age = 0;
             if (emptyBoxReturn && !lostMenu) {
@@ -535,6 +538,13 @@ final class MinecraftStorageAccess implements MinecraftContainerModule.StorageRe
         }
         if (counted != null) {
             counted.finish(receipt.confirmed(), remaining.get(counted.request.itemId()), unresolved);
+        }
+        if (dev.stowling.v2.runtime.TaskTrace.active()) {
+            dev.stowling.v2.runtime.TaskTrace.event(result.state() == TaskModuleState.FAILED ? "CAUSE" : "RESULT",
+                    "container.receipt", result.message() + "，目标=" + target.position()
+                            + "，操作=" + (inspect ? "查看" : withdraw ? "取出" : "存入")
+                            + "，已确认=" + receipt.confirmed() + "，未确认=" + unresolved
+                            + "，待处理清单=" + remaining + "，有最终读数=" + finalObservation, 0, false);
         }
         return result;
     }

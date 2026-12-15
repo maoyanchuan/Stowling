@@ -43,6 +43,7 @@ class TaskAreaSelectionTest {
     @Test void restockFiltersTargetsAndDeduplicatesSourcesInOrder() {
         var step = TaskStep.action(UUID.randomUUID(), TaskDefinition.AUTO_CRAFT_RESTOCK, Map.of(
                 "targetRefs", "[\"" + folder + "\"]", "workAreaRef", region,
+                "emptyBoxSourceRef", point,
                 "sources", "[{\"kind\":\"REGION\",\"ref\":\"" + region
                         + "\"},{\"kind\":\"FOLDER\",\"ref\":\"" + folder + "\"}]"));
         var resolved = selection.resolve(step);

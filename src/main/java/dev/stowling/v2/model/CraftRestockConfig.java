@@ -111,7 +111,8 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
         };
         return new CraftRestockConfig(targets, sources, area, table, tableStand, cutter, cutterStand,
                 optional(params, "boxPlacementAreaRef", REGION), boxes, continuous,
-                optional(params, "emptyBoxSourceRef", COORDINATE, REGION),
+                params.getOrDefault("emptyBoxSourceRef", "").isBlank() ? null
+                        : optional(params, "emptyBoxSourceRef", COORDINATE, REGION),
                 optional(params, "overflowRef", COORDINATE, REGION, WAREHOUSE), readStages(params.get("boxStages")));
     }
 
@@ -146,6 +147,7 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
 
     public void requireSources() {
         if (sources.isEmpty()) throw new IllegalArgumentException("全局机器人仓库已停用，请重新选择原材料来源");
+        if (emptyBoxSource == null) throw new IllegalArgumentException("请在「补货策略与上限」里选择打包空盒来源");
     }
 
     private static ResourceReference optional(Map<String, String> params, String key, ResourceType... types) {

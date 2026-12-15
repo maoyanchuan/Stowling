@@ -64,6 +64,16 @@ class CraftRestockRoundTest {
         throw new AssertionError("补货未结束 " + world.events);
     }
 
+    @Test void missingSupplyContainersStopBeforeInspectingOrTakingMaterials() {
+        world.target(PRODUCT, TARGET, 1);
+        world.at(SOURCE).put(RAW, 16);
+        world.supplies = List.of();
+        var result = finish(round(1), TaskModuleState.FAILED);
+        assertTrue(result.summary().contains("打包空盒来源没有可用容器"), result.summary());
+        assertTrue(world.inspections.isEmpty());
+        assertEquals(Map.of(RAW, 16), world.at(SOURCE));
+    }
+
     @Test void directPassPrecedesEarlierCraftTargetAndReadsItsCacheOnlyAfterDelivery() {
         world.target(PRODUCT, TARGET, 1);
         var ready = chest(12);
@@ -1543,8 +1553,10 @@ class CraftRestockRoundTest {
         }
         public int stackLimit(String key) { return limit(key); }
         public Set<WorkstationType> stations() { stationChecks++; return stations; }
+        List<ContainerTarget> supplies = List.of(SUPPLY);
+        public List<ContainerTarget> sources(List<ContainerTarget> excluded) { return sources; }
         public List<ContainerTarget> sources() { return sources; }
-        public List<ContainerTarget> supplies() { return List.of(SUPPLY); }
+        public List<ContainerTarget> supplies() { return supplies; }
         public List<ContainerTarget> overflow() { return overflow; }
         public CraftingModule crafting() { return crafting; }
 

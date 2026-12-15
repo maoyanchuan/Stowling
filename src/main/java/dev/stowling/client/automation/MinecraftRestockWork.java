@@ -15,7 +15,6 @@ final class MinecraftRestockWork implements RestockWork {
     private final Minecraft client;
     private final TaskExecutionContext context;
     private final CraftRestockConfig config;
-    private final StorageAutomationSettings settings;
     private final ClassificationTransfers transfers;
     private final WarehouseModule warehouse;
     private final ShulkerOperationsPort boxes;
@@ -26,12 +25,11 @@ final class MinecraftRestockWork implements RestockWork {
     private final Set<BlockPosition> targetPositions = new HashSet<>();
 
     MinecraftRestockWork(Minecraft client, TaskExecutionContext context, CraftRestockConfig config,
-            StorageAutomationSettings settings, MinecraftContainerModule containers, ShulkerOperationsPort boxes,
+            MinecraftContainerModule containers, ShulkerOperationsPort boxes,
             BiFunction<ContainerTarget, AreaBounds, PlacementConstraints> placement) {
         this.client = client;
         this.context = context;
         this.config = config;
-        this.settings = settings;
         this.boxes = boxes;
         this.placement = placement;
         this.transfers = new ClassificationTransfers(context, containers);
@@ -108,22 +106,17 @@ final class MinecraftRestockWork implements RestockWork {
         return scan.containers();
     }
 
-    public List<ContainerTarget> sources() {
+    public List<ContainerTarget> sources(List<ContainerTarget> supplies) {
         var refs = config.sources().stream().map(CraftRestockConfig.Source::ref).toList();
-        return RestockSources.resolve(context, refs, zones, settings, supplies()).stream()
+        return RestockSources.resolve(context, refs, zones, supplies).stream()
                 .filter(t -> Collections.disjoint(t.entrances(), targetPositions)).toList();
     }
 
     public List<ContainerTarget> supplies() {
-        if (config.emptyBoxSource() != null) return scan(config.emptyBoxSource());
-        var result = new ArrayList<ContainerTarget>();
-        settings.emptyBoxContainers().forEach(p -> result.add(new ContainerTarget(p,"container")));
-        for (var id : settings.emptyBoxCoordinateIds()) {
-            var p = context.coordinates().get(id);
-            if (p != null && CacheLocations.inCurrentDimension(context, p))
-                result.addAll(scan(ResourceReference.of(ResourceType.COORDINATE, id)));
-        }
-        return ContainerTarget.distinct(result);
+        config.requireSources();
+        var result = CacheLocations.scan(context, config.emptyBoxSource(), TemporaryContainerResolver.TYPES, 1_000_000, true);
+        if (!result.succeeded()) throw new IllegalStateException("打包空盒来源：" + result.message());
+        return result.containers();
     }
 
     public List<ContainerTarget> overflow() {

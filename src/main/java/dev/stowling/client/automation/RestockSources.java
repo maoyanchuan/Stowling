@@ -17,15 +17,8 @@ public final class RestockSources {
     private RestockSources() {}
 
     public static List<ContainerTarget> resolve(TaskExecutionContext context, List<ResourceReference> sources,
-            List<CategoryZoneDefinition> targetZones, StorageAutomationSettings settings,
-            List<ContainerTarget> taskEmptyBoxSupplies) {
-        var forbidden = new HashSet<>(settings.emptyBoxContainers());
-        for (var id : settings.emptyBoxCoordinateIds()) {
-            var point = context.coordinates().get(id);
-            if (point == null) throw new IllegalArgumentException("空盒供应箱引用的坐标不存在");
-            if (CacheLocations.inCurrentDimension(context, point))
-                forbidden.add(new BlockPosition(point.x(), point.y(), point.z()));
-        }
+            List<CategoryZoneDefinition> targetZones, List<ContainerTarget> taskEmptyBoxSupplies) {
+        var forbidden = new HashSet<BlockPosition>();
         taskEmptyBoxSupplies.forEach(t -> forbidden.addAll(t.entrances()));
         var bounds = new ArrayList<AreaBounds>();
         targetZones.forEach(zone -> zone.bindings().forEach(b -> bounds.add(b.storageArea())));

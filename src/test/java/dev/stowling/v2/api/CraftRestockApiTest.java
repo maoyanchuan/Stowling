@@ -55,6 +55,7 @@ class CraftRestockApiTest {
                 Map.of("kind", "CHEST", "ref", coordinateRef), Map.of("kind", "WAREHOUSE", "ref", warehouseRef),
                 Map.of("kind", "REGION", "ref", regionRef), Map.of("kind", "CATEGORY_ZONE", "ref", "category-zone:" + first.id()))));
         params.addProperty("workAreaRef", regionRef);
+        params.addProperty("emptyBoxSourceRef", regionRef);
         return body;
     }
 
@@ -118,7 +119,7 @@ class CraftRestockApiTest {
             assertEquals(2, decoded.maxBoxes());
             assertFalse(decoded.continuous());
             assertTrue(decoded.boxStages().isEmpty());
-            assertNull(decoded.emptyBoxSource());
+            assertEquals(regionRef, decoded.emptyBoxSource().encode());
             assertEquals(coordinateRef, decoded.sources().getFirst().ref().encode());
             assertEquals(4, decoded.sources().size());
 
@@ -193,6 +194,32 @@ class CraftRestockApiTest {
         }
     }
 
+    @Test void missingEmptyBoxSourceKeepsOldTaskEditableButBlocksExecutionUntilRepaired() throws Exception {
+        var snapshot = store.read();
+        var config = snapshot.config();
+        var step = TaskStep.action(UUID.randomUUID(), TaskDefinition.AUTO_CRAFT_RESTOCK, Map.of(
+                "targetRefs", "[\"category-zone:" + first.id() + "\"]", "workAreaRef", regionRef,
+                "sources", "[{\"kind\":\"REGION\",\"ref\":\"" + regionRef + "\"}]", "maxBoxes", "3"));
+        var task = new TaskDefinition(UUID.randomUUID(), "自动合成补货", List.of(step));
+        store.save(snapshot.revision(), new AppConfig(config.schemaVersion(), config.coordinates(), List.of(task),
+                config.regions(), config.categoryZones()).withCoordinateCatalog(config.coordinateCatalog()));
+        var loaded = new ConfigStore(directory.resolve("config.json")).loadOrReset().config();
+        var saved = loaded.tasks().getFirst().steps().getFirst();
+        assertEquals(step.parameters(), saved.parameters());
+        var error = assertThrows(IllegalArgumentException.class, () -> new TaskAreaSelection(loaded).resolve(saved));
+        assertTrue(error.getMessage().contains("打包空盒来源"));
+        try (var http = server()) {
+            var body = request();
+            body.addProperty("revision", store.read().revision());
+            body.getAsJsonArray("steps").get(0).getAsJsonObject().add("parameters", V2Json.gson().toJsonTree(saved.parameters()));
+            params(body).addProperty("emptyBoxSourceRef", coordinateRef);
+            send(http, "PUT", "/v1/tasks/" + task.id(), body, 200);
+            var repaired = new TaskAreaSelection(store.read().config()).resolve(service.task(task.id()).steps().getFirst());
+            assertEquals(coordinateRef, repaired.parameters().get("emptyBoxSourceRef"));
+            assertEquals("3", repaired.parameters().get("maxBoxes"));
+        }
+    }
+
     @Test void invalidSettingsAreRejectedBeforeSaving() throws Exception {
         String missing = UUID.randomUUID().toString();
         String[][] cases = {
@@ -208,6 +235,7 @@ class CraftRestockApiTest {
             {"sources", "[{\"kind\":\"REGION\",\"ref\":\"" + coordinateRef + "\"}]", "来源"},
             {"workAreaRef", "region:" + missing, "region:" + missing},
             {"boxPlacementAreaRef", "region:" + missing, "region:" + missing},
+            {"emptyBoxSourceRef", null, "打包空盒来源"}, {"emptyBoxSourceRef", "  ", "打包空盒来源"},
             {"emptyBoxSourceRef", warehouseRef, "emptyBoxSourceRef"}, {"emptyBoxSourceRef", "region:" + missing, "region:" + missing},
             {"overflowRef", "warehouse:" + missing, "仓库不存在"}, {"stonecutterStandRef", coordinateRef, "站位"}
         };

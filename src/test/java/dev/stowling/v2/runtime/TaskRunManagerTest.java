@@ -429,7 +429,8 @@ class TaskRunManagerTest {
         var manager = new TaskRunManager(navigation, ports);
         var restock = task(new TaskStep(UUID.randomUUID(), TaskDefinition.AUTO_CRAFT_RESTOCK, Map.of(
                 "targetRefs", "[\"category-zone:" + UUID.randomUUID() + "\"]",
-                "sources", "[{\"kind\":\"ROBOT_WAREHOUSE\"}]",
+                "sources", "[{\"kind\":\"REGION\",\"ref\":\"region:" + UUID.randomUUID() + "\"}]",
+                "emptyBoxSourceRef", "region:" + UUID.randomUUID(),
                 "workAreaRef", "region:" + UUID.randomUUID())));
         var run = manager.start(restock, List.of());
         manager.tick();

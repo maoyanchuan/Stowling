@@ -266,7 +266,8 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         stations = null;
         craftable = null;
         supplies = game.supplies();
-        sources = game.sources();
+        if (supplies.isEmpty()) throw new IllegalStateException("打包空盒来源没有可用容器，请检查所选位置");
+        sources = game.sources(supplies);
         stock = null;
         direct = true;
         action("盘点原材料来源", () -> game.inspect(sources, reads -> {
@@ -795,8 +796,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
                 }
                 // A workstation cycle can be tiny when intermediate materials fill the backpack.
                 // Never turn this cycle into a separate trip just because packing is unavailable.
-                skip(supplies.isEmpty() ? "缺周转空盒，请设置打包空盒来源"
-                        : "缺周转空盒，还需 " + (needed - available) + " 只，未取料");
+                skip("缺周转空盒，还需 " + (needed - available) + " 只，未取料");
                 return;
             }
             var batch = chosen;
@@ -982,7 +982,6 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         action("归还来源盒或多余空盒", () -> {
             if (!b.held) return null;
             if (!b.contents.isEmpty()) return after(game.giveBack(b.origin,b.key), () -> b.held=false);
-            if (supplies.isEmpty()) throw new IllegalStateException("没有可归还的空盒仓库，空盒仍在背包");
             return exact(1,cb -> game.deposit(supplies,b.key,1,cb),n -> { if (n==1) b.held=false; });
         });
     }

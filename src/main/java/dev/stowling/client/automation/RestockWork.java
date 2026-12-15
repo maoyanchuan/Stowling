@@ -16,7 +16,7 @@ interface RestockWork {
     List<Target> targets();
     int stackLimit(String key);
     Set<WorkstationType> stations();
-    List<ContainerTarget> sources();
+    List<ContainerTarget> sources(List<ContainerTarget> supplies);
     List<ContainerTarget> supplies();
     List<ContainerTarget> overflow();
     Optional<RestockStock> recorded(ContainerTarget target);

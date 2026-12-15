@@ -41,6 +41,9 @@ def test_restock_yield_and_noninterruptible_pickup_controls() -> None:
 
 
 def test_craft_restock_model_round_trip_validation_and_result_card() -> None:
+    html = (WEB / "tasks.html").read_text(encoding="utf-8")
+    assert 'id="craft-restock-empty-box-source" required' in html
+    assert "打包空盒来源（必填）" in html
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js is needed to exercise the console model")
@@ -53,6 +56,7 @@ assert.equal(model.isRestockTask({steps: [{moduleId: "AUTO_CRAFT_RESTOCK"}]}), t
 assert.equal(model.isRestockTask({steps: [{moduleId: "REFRESH_CONTAINER_CACHE"}]}), false);
 
 assert.deepEqual(model.defaultDraft().sources, []);
+assert.equal(model.defaultDraft().emptyBoxSourceRef, "");
 assert.deepEqual(model.SOURCE_KINDS.map(s => s.kind), ["FOLDER", "CHEST", "WAREHOUSE", "REGION", "CATEGORY_ZONE"]);
 const legacy = ref => ({kind: "ROBOT_WAREHOUSE", ref});
 assert.deepEqual(model.settings({sources: JSON.stringify([legacy()])}).sources, []);
@@ -77,6 +81,12 @@ const areaDraft = {
     overflowRef: "warehouse:ov"
 };
 const areaParams = model.parameters(areaDraft);
+assert.equal(areaParams.emptyBoxSourceRef, "region:empty");
+for (const emptyBoxSourceRef of [undefined, "", "  "]) {
+    const missing = {...areaDraft, emptyBoxSourceRef};
+    assert.throws(() => model.parameters(missing), /打包空盒来源/);
+    assert.equal(model.invalidSection(missing, {mode: "MANUAL"}), "limits");
+}
 assert.equal(areaParams.targetRefs, '["category-zone:z1","category-zone:z2"]');
 assert.equal(areaParams.sources,
     '[{"kind":"CHEST","ref":"coordinate:c1"},{"kind":"CATEGORY_ZONE","ref":"category-zone:z3"}]');
@@ -118,6 +128,7 @@ const stationDraft = {
     craftingStandRef: "coordinate:ct-stand",
     stonecutterRef: "coordinate:sc",
     stonecutterStandRef: "",
+    emptyBoxSourceRef: "coordinate:empty",
     maxBoxes: 2
 };
 const stationParams = model.parameters(stationDraft);
@@ -219,7 +230,7 @@ const names = new Map([
 const defaultSummary = model.summarizeSections(model.defaultDraft(), {mode: "MANUAL"}, names);
 assert.equal(defaultSummary.supply, "未选择目标 · 未添加原料来源");
 assert.equal(defaultSummary.work, "未选择工作区范围");
-assert.equal(defaultSummary.limits, "上限 2 盒");
+assert.equal(defaultSummary.limits, "上限 2 盒 · 未选择打包空盒来源");
 assert.equal(defaultSummary.schedule, "仅手动");
 
 const areaSummary = model.summarizeSections(areaDraft, {mode: "DAILY", time: "04:00"}, names);
@@ -355,6 +366,7 @@ const savedTask = {
         parameters: {
             targetRefs: JSON.stringify(["category-zone:z1"]),
             sources: JSON.stringify([{kind: "ROBOT_WAREHOUSE"}]),
+            emptyBoxSourceRef: "coordinate:ct1",
             workAreaRef: "region:work",
             maxBoxes: "4"
         }
@@ -377,7 +389,13 @@ globalThis.window = {
         handleError: (err) => { throw err; },
         request: async () => ({
             revision: "rev-1",
-            tasks: [savedTask],
+            tasks: [savedTask, {
+                ...savedTask, id: "missing-box", name: "缺空盒来源",
+                steps: [{...savedTask.steps[0], parameters: {
+                    ...savedTask.steps[0].parameters, emptyBoxSourceRef: "",
+                    sources: JSON.stringify([{kind: "REGION", ref: "region:work"}])
+                }}]
+            }],
             schedules: {"t-saved": {mode: "DAILY", time: "05:30", zoneId: "UTC"}},
             enabledSchedules: []
         })
@@ -431,7 +449,7 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     assert.equal(element("craft-restock-schedule-settings").open, false);
     assert.equal(element("craft-restock-supply-description").textContent, "建材区 · 未添加原料来源");
     assert.equal(element("craft-restock-work-description").textContent, "工作区：合成间");
-    assert.equal(element("craft-restock-limits-description").textContent, "上限 4 盒");
+    assert.match(element("craft-restock-limits-description").textContent, /上限 4 盒 · 空盒：工作台A/);
     assert.equal(element("craft-restock-schedule-description").textContent, "每天 05:30");
 
     // 验证位置下拉框均接入资源分组，且点位描述含文件夹与坐标
@@ -443,8 +461,16 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     assert.equal(ctOption.textContent, "工作台A");
     assert.equal(ctOption.dataset.description, "工坊 · 1, 64, 2");
 
+    const missingBoxCard = element("craft-restock-list").children[1];
+    assert.match(missingBoxCard.children[1].textContent, /选择打包空盒来源/);
+    assert.equal(missingBoxCard.children[0].children[2].disabled, true);
+    missingBoxCard.children[0].children[1].emit("click");
+    assert.equal(element("craft-restock-limits-settings").open, true);
+    assert.equal(element("craft-restock-empty-box-source").value, "");
+    assert.equal(element("craft-restock-empty-box-source").options[0].textContent, "请选择打包空盒来源");
+
     // 2. 新建草稿：仅「目标与原料」默认展开，其余 3 组收起
-    element("new-craft-restock-task").emit("click");
+    await element("new-craft-restock-task").emit("click");
     assert.equal(element("craft-restock-supply-settings").open, true);
     assert.equal(element("craft-restock-work-settings").open, false);
     assert.equal(element("craft-restock-limits-settings").open, false);
@@ -482,6 +508,10 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     await element("craft-restock-form").emit("submit");
     assert.equal(element("craft-restock-work-settings").open, true);
     assert.equal(element("craft-restock-message").textContent, "请选择工作区范围");
+    element("craft-restock-work-area").value = "region:work";
+    await element("craft-restock-form").emit("submit");
+    assert.equal(element("craft-restock-limits-settings").open, true);
+    assert.match(element("craft-restock-message").textContent, /选择打包空盒来源/);
 })().catch((err) => {
     console.error(err);
     process.exit(1);

@@ -51,7 +51,8 @@ class V2ControlServiceImplTest {
                         "DIRECT_BLOCK_ID", List.of(), List.of())))).categoryZones().getFirst();
         var steps = List.of(new TaskStepRequest(null, "AUTO_CRAFT_RESTOCK", Map.of(
                 "targetRefs", "[\"category-zone:" + zone.id() + "\"]",
-                "sources", "[{\"kind\":\"ROBOT_WAREHOUSE\"}]",
+                "sources", "[{\"kind\":\"CHEST\",\"ref\":\"coordinate:" + createPoint(service, "原料箱").id() + "\"}]",
+                "emptyBoxSourceRef", "coordinate:" + createPoint(service, "空盒箱").id(),
                 "craftingTableRef", "coordinate:" + point.id())));
         var daily = new TaskSchedule(TaskSchedule.Mode.DAILY, "04:00", "Asia/Shanghai", null, null);
         var saved = service.createTask(new TaskRequest("补货", TaskPriority.NORMAL, false, steps,

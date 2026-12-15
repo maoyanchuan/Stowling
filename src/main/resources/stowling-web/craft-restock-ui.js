@@ -10,6 +10,7 @@
         {kind: "CATEGORY_ZONE", label: "分类区"}
     ]);
     const RESELECT_SOURCE = "此任务不再使用全局机器人仓库，请在「目标与原料」里重新选择原材料来源";
+    const SELECT_EMPTY_BOX_SOURCE = "请在「补货策略与上限」里选择打包空盒来源";
     const VALID_SOURCE_KINDS = new Set(SOURCE_KINDS.map((item) => item.kind));
     const runLabels = Object.freeze({
         QUEUED: "排队中",
@@ -191,7 +192,8 @@
         const boxPlacementAreaRef = String(draft?.boxPlacementAreaRef || "").trim();
         if (boxPlacementAreaRef) out.boxPlacementAreaRef = boxPlacementAreaRef;
         const emptyBoxSourceRef = String(draft?.emptyBoxSourceRef || "").trim();
-        if (emptyBoxSourceRef) out.emptyBoxSourceRef = emptyBoxSourceRef;
+        if (!emptyBoxSourceRef) throw new Error(SELECT_EMPTY_BOX_SOURCE);
+        out.emptyBoxSourceRef = emptyBoxSourceRef;
         const overflowRef = String(draft?.overflowRef || "").trim();
         if (overflowRef) out.overflowRef = overflowRef;
         return out;
@@ -412,7 +414,7 @@
                 ? "不足 27 组优先 → " + draft.boxStages.join(" → ") + " 盒" : "请检查阶段盒数") : "",
             draft?.staged ? `${draft.continuous ? "连续补货 · " : ""}每种每批${maxText}`
                 : `${draft?.continuous ? "连续补货 · 每轮" : ""}${maxText}`,
-            emptyRef ? `空盒：${nameOf(emptyRef)}` : "",
+            emptyRef ? `空盒：${nameOf(emptyRef)}` : "未选择打包空盒来源",
             overflowRef ? `溢出：${nameOf(overflowRef)}` : ""
         ].filter(Boolean);
 
@@ -464,6 +466,7 @@
         const max = Number(draft?.maxBoxes);
         if (!Number.isSafeInteger(max) || max < 1 || max > 2147483647) return "limits";
         if (draft.staged && !validStages(draft.boxStages)) return "limits";
+        if (!String(draft.emptyBoxSourceRef || "").trim()) return "limits";
         if (schedule?.mode === "DAILY" && !String(schedule?.time || "").trim()) return "schedule";
         if (schedule?.mode === "INTERVAL") {
             const minutes = Number(schedule?.intervalMinutes);
@@ -795,7 +798,7 @@
         fillSelect(stonecutterSelect, coords, draft.stonecutterRef, "不指定切石机");
         fillSelect(stonecutterStandSelect, coords, draft.stonecutterStandRef, "自动找站位");
         fillSelect(boxPlacementSelect, regions, draft.boxPlacementAreaRef, "自动在工作区附近放盒");
-        fillSelect(emptyBoxSelect, coordsAndRegions, draft.emptyBoxSourceRef, "沿用全局空盒仓库");
+        fillSelect(emptyBoxSelect, coordsAndRegions, draft.emptyBoxSourceRef, "请选择打包空盒来源");
         fillSelect(overflowSelect, overflowOptions, draft.overflowRef, "不指定额外溢出点");
 
         const Picker = window.StowlingResourcePicker;
@@ -1029,7 +1032,7 @@
             const savedTask = tasks.find((task) => task.id === taskId);
             const pending = pendingSwitch?.id === taskId;
             const stopBlocked = state.checked && !admin;
-            const needsSource = !state.checked && row.needsSource;
+            const needsSource = !state.checked && (row.needsSource || row.needsEmptyBox);
             row.button.disabled = disabled;
             row.toggle.checked = pending ? pendingSwitch.enabled : state.checked;
             row.toggle.disabled = disabled || pending || dirty || needsSource
@@ -1038,7 +1041,7 @@
             row.toggle.setAttribute("aria-busy", String(pending));
             row.toggle.title = stopBlocked ? "仅管理员可停止正在运行的任务"
                 : !state.checked && !runAllowed ? "当前账号仅有查看权限"
-                : needsSource ? RESELECT_SOURCE
+                : needsSource ? row.sourceNotice.textContent
                 : dirty ? "修改保存后可切换任务"
                 : state.checked ? "停止任务" : "启动任务";
             row.status.textContent = dirty ? "未保存修改" : state.label;
@@ -1159,7 +1162,7 @@
                 toggle.addEventListener("change", () => void setRunning(task.id, toggle.checked));
                 header.append(title, edit, toggle);
                 body.append(nextLabel);
-                const sourceNotice = S.element("p", "refresh-task-timing field-message", RESELECT_SOURCE);
+                const sourceNotice = S.element("p", "refresh-task-timing field-message");
                 card.append(header, sourceNotice, result, body, status);
                 row = {card, titleText, button: edit, body, toggle, status, nextLabel, result, sourceNotice};
                 savedCards.set(task.id, row);
@@ -1167,8 +1170,12 @@
                 row.titleText.textContent = task.name;
                 row.toggle.setAttribute("aria-label", "运行任务：" + task.name);
             }
-            row.needsSource = !parseSources(task.steps[0].parameters?.sources).length;
-            row.sourceNotice.hidden = !row.needsSource;
+            const params = task.steps[0].parameters;
+            row.needsSource = !parseSources(params?.sources).length;
+            row.needsEmptyBox = !String(params?.emptyBoxSourceRef || "").trim();
+            row.sourceNotice.textContent = [row.needsSource && RESELECT_SOURCE, row.needsEmptyBox && SELECT_EMPTY_BOX_SOURCE]
+                .filter(Boolean).join("。");
+            row.sourceNotice.hidden = !row.needsSource && !row.needsEmptyBox;
             if (current?.task?.id === task.id) {
                 targetHost = row.body;
             }
@@ -1212,7 +1219,7 @@
         interval.value = String(minutes / Number(unit.value));
         id("craft-restock-zone").textContent = current.zone;
         remove.hidden = !task;
-        page.showMessage(task ? "" : "填写目标、原料来源与工作区后自动保存");
+        page.showMessage(task ? "" : "填写目标、原料来源、工作区和打包空盒来源后自动保存");
     }
 
     /** @param {object|null} [task] @returns {void} */
@@ -1235,7 +1242,7 @@
             formHost = row.body;
             supplySettings.setExpanded(!task || row.needsSource);
             workSettings.setExpanded(false);
-            limitsSettings.setExpanded(false);
+            limitsSettings.setExpanded(Boolean(task && row.needsEmptyBox));
             scheduleSettings.setExpanded(false);
             cleanupSettings?.setExpanded(false);
             fillForm(task);

@@ -22,7 +22,6 @@ class RestockSourcesTest {
 
     @Test void realSourceReferencesUseCompleteScansAndCommonExclusionsIncludingOtherEntrance() {
         var point = ref(ResourceType.COORDINATE);
-        var global = ref(ResourceType.REGION);
         var saved = ref(ResourceType.WAREHOUSE);
         var region = ref(ResourceType.REGION);
         var classified = ref(ResourceType.CATEGORY_ZONE);
@@ -32,8 +31,6 @@ class RestockSourcesTest {
         var goal = new CategoryZoneDefinition(UUID.randomUUID(), "目标", List.of(targetBinding));
         var input = new CategoryZoneDefinition(classified.uuid(), "来源", List.of(new CategoryBindingDefinition(
                 UUID.randomUUID(), area(131), area(1), ContainerContentsCategoryRule.ID)));
-        var settings = new StorageAutomationSettings(false, List.of(), List.of(pos(121)), null, List.of(),
-                List.of(), null, List.of(), List.of(), List.of(), null, true, List.of(), List.of(global.uuid()));
         var disallowed = List.of(chest(100, 101), chest(110, 111), chest(120, 121), chest(130, 131), chest(140, 141));
         var nav = new NavigationPort() {
             public NavigationStatus start(BlockPosition p) { throw new AssertionError(); }
@@ -67,7 +64,7 @@ class RestockSourcesTest {
         };
         var members = ref(ResourceType.REGION);
         var regions = new HashMap<UUID, RegionDefinition>();
-        for (var e : Map.of(global, 3, members, 5, region, 7).entrySet()) {
+        for (var e : Map.of(members, 5, region, 7).entrySet()) {
             regions.put(e.getKey().uuid(), new RegionDefinition(e.getKey().uuid(), "区域", e.getValue(), 64, 0,
                     e.getValue() + 1, 64, 0));
         }
@@ -93,7 +90,7 @@ class RestockSourcesTest {
                 new PlayerInventoryManager(Optional::empty), warehouse, Map.of(saved.uuid(),
                 new CoordinateCatalog.Warehouse(saved.uuid(), "仓库", List.of(members.encode()))));
 
-        var resolved = RestockSources.resolve(context, sources, List.of(goal), settings, List.of(chest(141, 140)));
+        var resolved = RestockSources.resolve(context, sources, List.of(goal), List.of(chest(121, 120), chest(141, 140)));
         assertEquals(List.of(chest(1, 2), chest(5, 6), chest(7, 8), chest(9, 10)), resolved);
         assertEquals(List.of(1, 5, 7), visited);
         assertEquals(List.of(chest(110, 111)), RestockTargets.savedClaims(context, List.of(goal))

@@ -324,7 +324,7 @@ public final class TaskModuleCatalog {
                             text("boxStages", "散货补满后的累计盒数阶段", false),
                             integer("maxBoxes", "每轮盒数上限", false, 1, Integer.MAX_VALUE, "2"),
                             booleanParameter("continuous", "连续补货", false),
-                            reference("emptyBoxSourceRef", "打包空盒来源", "area-reference", false),
+                            reference("emptyBoxSourceRef", "打包空盒来源", "area-reference", true),
                             reference("overflowRef", "超产溢出点", "resource-reference", false)
                     )
             ),

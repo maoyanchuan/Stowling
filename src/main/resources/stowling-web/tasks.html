@@ -219,7 +219,7 @@
                                 </button>
                                 <input class="settings-switch" type="checkbox" role="switch"
                                        disabled aria-label="运行自动合成补货任务"
-                                       title="填写目标、原料来源与工作区并自动保存后可启动任务">
+                                       title="填写目标、原料来源、工作区和打包空盒来源并自动保存后可启动任务">
                             </div>
                             <div id="craft-restock-draft-body" class="pickup-task-body" hidden>
                                 <form id="craft-restock-form" class="craft-restock-task-form" data-task-editor novalidate>
@@ -443,12 +443,12 @@
 
                                                     <label class="move-field" for="craft-restock-empty-box-source">
                                                         <span class="settings-copy">
-                                                            <span>打包空盒来源（可选）</span>
+                                                            <span>打包空盒来源（必填）</span>
                                                             <span class="settings-description">
-                                                                优先复用空原料盒，不足再补领。
+                                                                优先复用空原料盒，不足时从这里领取，多余空盒归还到这里。
                                                             </span>
                                                         </span>
-                                                        <select id="craft-restock-empty-box-source"></select>
+                                                        <select id="craft-restock-empty-box-source" required></select>
                                                     </label>
 
                                                     <label class="move-field" for="craft-restock-overflow">

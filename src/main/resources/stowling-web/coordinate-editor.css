@@ -2380,3 +2380,1052 @@
 :root body[data-coordinate-editor] .category-binding-summary::after {
     content: none;
 }
+
+/* ==========================================================================
+   Coordinate Page Redesign (柔和工具风 · 4-Tab Workspace & Support Blocks)
+   ========================================================================== */
+
+:root body[data-coordinate-editor] .option-recommend-pill {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 6px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-style: normal;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent-strong);
+    background: var(--accent-soft);
+}
+
+:root body[data-coordinate-editor] .coord-paste-hint,
+:root body[data-coordinate-editor] .layout-page-hint {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+:root body[data-coordinate-editor] .layout-page-hint {
+    margin: 0 0 10px;
+}
+
+:root body[data-coordinate-editor] input.is-pasted {
+    animation: coord-paste-flash 420ms ease-out;
+}
+
+@keyframes coord-paste-flash {
+    0% {
+        background: var(--accent-soft);
+        border-color: var(--accent);
+    }
+    100% {
+        background: var(--theme-input, var(--panel-solid));
+    }
+}
+
+:root body[data-coordinate-editor] .coord-workspace-tabs--four {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    padding: 4px;
+}
+
+:root body[data-coordinate-editor] .coord-workspace-tabs--four button {
+    min-height: 36px;
+    padding: 6px 10px;
+    border-radius: 9px;
+    white-space: nowrap;
+}
+
+:root body[data-coordinate-editor] .zone-tab-panel {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+}
+
+/* Overview Tab */
+:root body[data-coordinate-editor] .overview-hero-card {
+    display: grid;
+    gap: 14px;
+}
+
+:root body[data-coordinate-editor] .overview-hero-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+}
+
+:root body[data-coordinate-editor] .overview-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+:root body[data-coordinate-editor] .overview-title-row strong {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+}
+
+:root body[data-coordinate-editor] .overview-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+:root body[data-coordinate-editor] .overview-pill[data-mode="scan"],
+:root body[data-coordinate-editor] .overview-pill[data-tone="good"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+}
+
+:root body[data-coordinate-editor] .overview-pill[data-tone="warning"] {
+    border-color: var(--warning, #c48a2c);
+    background: rgba(196, 138, 44, 0.12);
+    color: var(--warning, #9a6816);
+}
+
+:root body[data-coordinate-editor] .overview-subcopy {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+
+:root body[data-coordinate-editor] .overview-primary-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+:root body[data-coordinate-editor] .overview-primary-actions button {
+    min-height: 34px;
+    padding: 6px 12px;
+    font-size: 13px;
+}
+
+:root body[data-coordinate-editor] .overview-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+}
+
+:root body[data-coordinate-editor] .overview-stat-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 13px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: var(--bg);
+    min-width: 0;
+}
+
+:root body[data-coordinate-editor] .overview-stat-card[data-tone="good"] {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+    background: color-mix(in srgb, var(--accent-soft) 45%, var(--bg));
+}
+
+:root body[data-coordinate-editor] .overview-stat-card[data-tone="warning"] {
+    border-color: rgba(196, 138, 44, 0.55);
+    background: rgba(196, 138, 44, 0.08);
+}
+
+:root body[data-coordinate-editor] .overview-stat-label {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+:root body[data-coordinate-editor] .overview-stat-value {
+    color: var(--text);
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+}
+
+:root body[data-coordinate-editor] .overview-stat-meta {
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.4;
+}
+
+:root body[data-coordinate-editor] .overview-stat-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    margin-top: auto;
+    padding-top: 2px;
+}
+
+:root body[data-coordinate-editor] .overview-inline-link {
+    min-height: 0;
+    padding: 2px 6px;
+    border: 0;
+    background: transparent;
+    color: var(--accent-strong);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+:root body[data-coordinate-editor] .overview-inline-link:hover {
+    background: var(--accent-soft);
+}
+
+:root body[data-coordinate-editor] .overview-support-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 10px 13px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel-solid);
+}
+
+:root body[data-coordinate-editor] .overview-support-strip[data-tone="warning"] {
+    border-color: rgba(196, 138, 44, 0.55);
+    background: rgba(196, 138, 44, 0.08);
+}
+
+:root body[data-coordinate-editor] .overview-support-copy {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    font-size: 13px;
+}
+
+:root body[data-coordinate-editor] .overview-support-copy span {
+    color: var(--muted);
+}
+
+:root body[data-coordinate-editor] .overview-live-banner {
+    padding: 10px 13px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font-size: 13px;
+    line-height: 1.5;
+    background: var(--bg);
+    color: var(--text);
+}
+
+:root body[data-coordinate-editor] .overview-live-banner[data-tone="pending"] {
+    border-color: rgba(196, 138, 44, 0.5);
+    background: rgba(196, 138, 44, 0.1);
+}
+
+:root body[data-coordinate-editor] .overview-live-banner[data-tone="stale"] {
+    border-color: color-mix(in srgb, var(--danger) 50%, var(--line));
+    background: color-mix(in srgb, var(--danger) 9%, var(--bg));
+}
+
+:root body[data-coordinate-editor] .zone-collapsible-card {
+    padding: 0;
+    overflow: hidden;
+}
+
+:root body[data-coordinate-editor] .zone-collapsible-trigger {
+    width: 100%;
+    padding: 12px 14px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    text-align: left;
+}
+
+:root body[data-coordinate-editor] .zone-collapsible-body {
+    display: grid;
+    gap: 12px;
+    padding: 12px 14px 14px;
+    border-top: 1px solid var(--line);
+}
+
+:root body[data-coordinate-editor] .overview-issues-section {
+    display: grid;
+    gap: 8px;
+}
+
+:root body[data-coordinate-editor] .overview-issues-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+}
+
+:root body[data-coordinate-editor] .overview-issues-count {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+:root body[data-coordinate-editor] .overview-issues-list {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+:root body[data-coordinate-editor] .overview-issue-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--bg);
+    font-size: 12.5px;
+}
+
+:root body[data-coordinate-editor] .overview-issue-item button {
+    flex: none;
+    min-height: 28px;
+    padding: 3px 9px;
+    font-size: 12px;
+}
+
+:root body[data-coordinate-editor] .overview-issue-empty {
+    padding: 10px 12px;
+    border: 1px dashed var(--line);
+    border-radius: 9px;
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+/* Storage 4-Card Selector */
+:root body[data-coordinate-editor] .storage-page-card {
+    display: grid;
+    gap: 14px;
+}
+
+:root body[data-coordinate-editor] .storage-method-cards {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+}
+
+:root body[data-coordinate-editor] .storage-method-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-height: 76px;
+    padding: 12px 13px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--bg);
+    text-align: left;
+    transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+
+:root body[data-coordinate-editor] .storage-method-card:hover {
+    border-color: var(--accent);
+    background: var(--panel-solid);
+}
+
+:root body[data-coordinate-editor] .storage-method-card[aria-checked="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 1px var(--accent);
+}
+
+:root body[data-coordinate-editor] .storage-card-title {
+    color: var(--text);
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+:root body[data-coordinate-editor] .storage-method-card[aria-checked="true"] .storage-card-title {
+    color: var(--accent-strong);
+}
+
+:root body[data-coordinate-editor] .storage-method-card small {
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.4;
+}
+
+:root body[data-coordinate-editor] .storage-bulk-note {
+    margin: 0;
+    padding: 10px 13px;
+    border: 1px dashed var(--line);
+    border-radius: 10px;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+:root body[data-coordinate-editor] .category-scan-storage-body {
+    display: grid;
+    gap: 8px;
+}
+
+/* Support Blocks Manager (F2) */
+:root body[data-coordinate-editor] .support-blocks-card {
+    display: grid;
+    gap: 12px;
+}
+
+:root body[data-coordinate-editor] .support-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+:root body[data-coordinate-editor] .support-card-head strong {
+    display: block;
+    font-size: 14.5px;
+    font-weight: 600;
+}
+
+:root body[data-coordinate-editor] .support-card-head small {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+:root body[data-coordinate-editor] .support-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+:root body[data-coordinate-editor] .support-card-actions button {
+    min-height: 32px;
+    padding: 5px 11px;
+    font-size: 12.5px;
+}
+
+:root body[data-coordinate-editor] #support-preview-toggle[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-weight: 600;
+}
+
+:root body[data-coordinate-editor] .support-preview-bar {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px dashed var(--accent);
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg));
+}
+
+:root body[data-coordinate-editor] .support-preview-bar-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+:root body[data-coordinate-editor] .support-preview-tag {
+    color: var(--accent-strong);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+:root body[data-coordinate-editor] .support-preview-scenarios {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+:root body[data-coordinate-editor] .support-scenario-pill {
+    min-height: 28px;
+    padding: 3px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel-solid);
+    color: var(--text);
+    font-size: 12px;
+}
+
+:root body[data-coordinate-editor] .support-scenario-pill[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--theme-primary-text, #fffef8);
+    font-weight: 600;
+}
+
+:root body[data-coordinate-editor] .support-alert-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 11px 13px;
+    border: 1px solid rgba(196, 138, 44, 0.55);
+    border-radius: 10px;
+    background: rgba(196, 138, 44, 0.1);
+}
+
+:root body[data-coordinate-editor] .support-alert-copy strong {
+    display: block;
+    font-size: 13px;
+}
+
+:root body[data-coordinate-editor] .support-alert-copy p {
+    margin: 2px 0 0;
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+:root body[data-coordinate-editor] .support-info-banner {
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+
+:root body[data-coordinate-editor] .support-loading-banner {
+    padding: 8px 12px;
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+    border-radius: 10px;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-size: 12.5px;
+}
+
+:root body[data-coordinate-editor] .support-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+:root body[data-coordinate-editor] .support-search {
+    flex: 1 1 220px;
+    max-width: 340px;
+}
+
+:root body[data-coordinate-editor] .support-search input {
+    width: 100%;
+    min-height: 34px;
+    padding: 5px 10px 5px 32px;
+    border-radius: 9px;
+    font-size: 13px;
+    background: var(--bg);
+}
+
+:root body[data-coordinate-editor] .support-count-summary {
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+:root body[data-coordinate-editor] .support-add-panel {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: var(--bg);
+}
+
+:root body[data-coordinate-editor] .support-add-help {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+:root body[data-coordinate-editor] .support-preset-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+:root body[data-coordinate-editor] .support-preset-chip {
+    min-height: 28px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    background: var(--panel-solid);
+}
+
+:root body[data-coordinate-editor] .support-add-custom {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+:root body[data-coordinate-editor] .support-add-custom input {
+    flex: 1 1 240px;
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: 13px;
+}
+
+:root body[data-coordinate-editor] .support-blocks-list {
+    display: grid;
+    gap: 8px;
+}
+
+:root body[data-coordinate-editor] .support-feedback-note {
+    margin: 0;
+    padding: 8px 11px;
+    border-radius: 9px;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+:root body[data-coordinate-editor] .support-empty-state {
+    padding: 18px 14px;
+    border: 1px dashed var(--line);
+    border-radius: 10px;
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+}
+
+:root body[data-coordinate-editor] .support-item-card {
+    display: grid;
+    gap: 10px;
+    padding: 11px 13px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: var(--panel-solid);
+}
+
+:root body[data-coordinate-editor] .support-item-card[data-state="assigned"] {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+:root body[data-coordinate-editor] .support-item-card[data-state="problem"] {
+    border-color: rgba(196, 138, 44, 0.6);
+    background: rgba(196, 138, 44, 0.05);
+}
+
+:root body[data-coordinate-editor] .support-item-card.is-highlighted {
+    box-shadow: 0 0 0 2px var(--accent);
+}
+
+:root body[data-coordinate-editor] .support-item-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+}
+
+:root body[data-coordinate-editor] .support-item-identity {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 240px;
+}
+
+:root body[data-coordinate-editor] .support-item-icon {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--bg);
+}
+
+:root body[data-coordinate-editor] .support-item-icon svg {
+    width: 22px;
+    height: 22px;
+}
+
+:root body[data-coordinate-editor] .support-item-icon img {
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
+    image-rendering: pixelated;
+}
+
+:root body[data-coordinate-editor] .support-display-chips {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    vertical-align: middle;
+}
+
+:root body[data-coordinate-editor] .support-display-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg);
+    font-size: 11.5px;
+    color: var(--text);
+}
+
+:root body[data-coordinate-editor] .support-display-chip img {
+    width: 14px;
+    height: 14px;
+    object-fit: contain;
+    image-rendering: pixelated;
+}
+
+:root body[data-coordinate-editor] .support-item-conflict {
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.4;
+}
+
+:root body[data-coordinate-editor] .support-column-storage {
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+:root body[data-coordinate-editor] .support-column-tile.is-selected .support-column-storage {
+    color: var(--accent-strong);
+    font-weight: 500;
+}
+
+:root body[data-coordinate-editor] .support-item-copy {
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+}
+
+:root body[data-coordinate-editor] .support-item-title-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+:root body[data-coordinate-editor] .support-item-title-line strong {
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+:root body[data-coordinate-editor] .support-status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--bg);
+    color: var(--muted);
+    border: 1px solid var(--line);
+}
+
+:root body[data-coordinate-editor] .support-status-pill[data-tone="assigned"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+}
+
+:root body[data-coordinate-editor] .support-status-pill[data-tone="warning"] {
+    border-color: rgba(196, 138, 44, 0.55);
+    background: rgba(196, 138, 44, 0.14);
+    color: var(--warning, #9a6816);
+}
+
+:root body[data-coordinate-editor] .support-item-meta {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+}
+
+:root body[data-coordinate-editor] .support-item-meta.is-problem {
+    color: var(--warning, #9a6816);
+    font-weight: 500;
+}
+
+:root body[data-coordinate-editor] .support-item-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+:root body[data-coordinate-editor] .support-item-controls button {
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 12px;
+}
+
+:root body[data-coordinate-editor] .support-inline-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+}
+
+:root body[data-coordinate-editor] .support-inline-toggle input {
+    margin: 0;
+}
+
+/* Inline Actual-Position Column Picker */
+:root body[data-coordinate-editor] .support-picker-drawer,
+:root body[data-coordinate-editor] .support-unbind-confirm {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg);
+}
+
+:root body[data-coordinate-editor] .support-picker-head strong {
+    display: block;
+    font-size: 13px;
+}
+
+:root body[data-coordinate-editor] .support-picker-head small {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+:root body[data-coordinate-editor] .support-column-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+    gap: 8px;
+}
+
+:root body[data-coordinate-editor] .support-column-tile {
+    display: grid;
+    gap: 4px;
+    padding: 10px 11px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel-solid);
+    text-align: left;
+    transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+
+:root body[data-coordinate-editor] .support-column-tile:hover:not(:disabled) {
+    border-color: var(--accent);
+}
+
+:root body[data-coordinate-editor] .support-column-tile.is-selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 1px var(--accent);
+}
+
+:root body[data-coordinate-editor] .support-column-tile.is-unavailable {
+    border-style: dashed;
+    background: var(--bg);
+    opacity: 0.72;
+}
+
+:root body[data-coordinate-editor] .support-column-tile-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+:root body[data-coordinate-editor] .support-column-tile-top strong {
+    font-size: 13px;
+    color: var(--text);
+}
+
+:root body[data-coordinate-editor] .support-mini-badge {
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    background: var(--bg);
+    color: var(--muted);
+    border: 1px solid var(--line);
+}
+
+:root body[data-coordinate-editor] .support-column-coord {
+    font-size: 11.5px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+:root body[data-coordinate-editor] .support-column-display {
+    font-size: 12px;
+    color: var(--text);
+    line-height: 1.4;
+}
+
+:root body[data-coordinate-editor] .support-column-tile.is-unavailable .support-column-display {
+    color: var(--warning, #9a6816);
+}
+
+:root body[data-coordinate-editor] .support-picker-preview {
+    padding: 9px 11px;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+    border-radius: 9px;
+    background: var(--panel-solid);
+}
+
+:root body[data-coordinate-editor] .support-picker-preview strong {
+    display: block;
+    font-size: 12.5px;
+    color: var(--accent-strong);
+}
+
+:root body[data-coordinate-editor] .support-picker-preview p,
+:root body[data-coordinate-editor] .support-unbind-confirm p {
+    margin: 3px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+:root body[data-coordinate-editor] .support-unbind-confirm p {
+    margin: 0;
+    color: var(--text);
+}
+
+:root body[data-coordinate-editor] .support-picker-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+:root body[data-coordinate-editor] .classification-subblock {
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+}
+
+:root body[data-coordinate-editor] .classification-exceptions-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    font-size: 13px;
+}
+
+:root body[data-coordinate-editor] .classification-exceptions-list {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.6;
+}
+
+/* Unified Bottom Next-Step Bar */
+:root body[data-coordinate-editor] .editor-next-step {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding: 8px 11px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+:root body[data-coordinate-editor] .editor-next-step[data-tone="ready"] {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+    background: color-mix(in srgb, var(--accent-soft) 50%, var(--bg));
+}
+
+:root body[data-coordinate-editor] .editor-next-step[data-tone="pending"] {
+    border-color: rgba(196, 138, 44, 0.5);
+    background: rgba(196, 138, 44, 0.1);
+}
+
+:root body[data-coordinate-editor] .editor-next-step[data-tone="stale"],
+:root body[data-coordinate-editor] .editor-next-step[data-tone="error"] {
+    border-color: color-mix(in srgb, var(--danger) 50%, var(--line));
+    background: color-mix(in srgb, var(--danger) 9%, var(--bg));
+}
+
+:root body[data-coordinate-editor] .next-step-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--muted);
+}
+
+:root body[data-coordinate-editor] .editor-next-step[data-tone="ready"] .next-step-dot {
+    background: var(--accent);
+}
+
+:root body[data-coordinate-editor] .editor-next-step[data-tone="pending"] .next-step-dot {
+    background: var(--warning, #c48a2c);
+}
+
+:root body[data-coordinate-editor] .editor-next-step[data-tone="stale"] .next-step-dot,
+:root body[data-coordinate-editor] .editor-next-step[data-tone="error"] .next-step-dot {
+    background: var(--danger);
+}
+
+:root body[data-coordinate-editor] .editor-next-step-text {
+    margin: 0;
+    flex: 1 1 auto;
+    color: var(--text);
+}
+
+:root[data-theme="gray"] body[data-coordinate-editor] .overview-pill[data-tone="warning"],
+:root[data-theme="gray"] body[data-coordinate-editor] .support-status-pill[data-tone="warning"],
+:root[data-theme="gray"] body[data-coordinate-editor] .support-item-meta.is-problem,
+:root[data-theme="gray"] body[data-coordinate-editor] .support-column-tile.is-unavailable .support-column-display {
+    color: #e8b366;
+}
+
+@container workspace (max-width: 860px) {
+    :root body[data-coordinate-editor] .overview-stats-grid,
+    :root body[data-coordinate-editor] .storage-method-cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 600px) {
+    :root body[data-coordinate-editor] .coord-workspace-tabs--four {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    :root body[data-coordinate-editor] .overview-stats-grid,
+    :root body[data-coordinate-editor] .storage-method-cards {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

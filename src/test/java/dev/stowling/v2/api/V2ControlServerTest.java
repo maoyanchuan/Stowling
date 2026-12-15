@@ -619,6 +619,50 @@ class V2ControlServerTest {
     }
 
     @Test
+    void legacyBoxGroupOpensAndRescansWithoutWritingAnInventedQuota() throws Exception {
+        var file = directory.resolve("box-group.json");
+        var store = new ConfigStore(file);
+        var world = dev.stowling.v2.scan.CategoryScanEngineTest.world(-1, -1);
+        var options = dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS;
+        var scan = dev.stowling.v2.scan.CategoryScanEngine.preview(world, options).scan();
+        var first = scan.templates().getFirst();
+        var box = new dev.stowling.v2.model.CategoryZoneOptions("selection", "marker", "box",
+                "inside-box", "", false, "");
+        var special = new CategoryBindingDefinition(first.id(), first.markerArea(), first.storageArea(),
+                first.ruleId(), List.of(), List.of(), null, null, false, "只存盒", true, box);
+        var checked = dev.stowling.v2.scan.CategoryScanEngine.evaluate(world,
+                scan.withTemplates(List.of(special)), options);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Old", checked.bindings(),
+                null, options, world.area(), checked.scan());
+        store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                List.of(), List.of(), List.of(), List.of(zone)));
+        var before = Files.readString(file);
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of)
+                .withCategoryScanner(area -> world);
+        try (var fixture = new Fixture(service)) {
+            var directory = object(fixture.send("/v1/coordinate-resources", "GET", null,
+                    "X-Stowling-View", "zone:" + zone.id()));
+            var detail = directory.getAsJsonArray("categoryZones").get(0).getAsJsonObject();
+            var request = V2Json.gson().toJson(Map.of("area", world.area(), "categoryOptions", options,
+                    "previousScan", detail.get("scan")));
+            var response = fixture.send("/v1/category-zones/scan", "POST", request);
+            assertEquals(200, response.statusCode(), response.body());
+            for (var view : List.of(detail, object(response))) {
+                var group = view.getAsJsonObject("scan").getAsJsonArray("templates").get(0).getAsJsonObject();
+                assertTrue(group.get("optionsEnabled").getAsBoolean());
+                assertEquals("只存盒", group.get("name").getAsString());
+                assertFalse(group.getAsJsonObject("categoryOptions").has("bulkStacks"));
+                var binding = view.getAsJsonArray("bindings").get(0).getAsJsonObject();
+                assertFalse(binding.getAsJsonObject("categoryOptions").has("bulkStacks"));
+                assertEquals("BOX_ONLY", binding.getAsJsonObject("storagePolicy").get("mode").getAsString());
+            }
+            assertEquals(before, Files.readString(file));
+            assertNull(store.read().config().categoryZones().getFirst().scan().templates()
+                    .getFirst().categoryOptions().bulkStacks());
+        }
+    }
+
+    @Test
     void markerUpdatesPreserveTheResourceModeAndOnlyExplicitSavesReverify() throws Exception {
         var file = directory.resolve("refresh-scan.json");
         var store = new ConfigStore(file);

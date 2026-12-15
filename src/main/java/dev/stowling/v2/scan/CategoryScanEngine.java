@@ -43,6 +43,12 @@ public final class CategoryScanEngine {
 
     public static CategoryScanResult preview(CategoryScanSnapshot world, CategoryZoneOptions options,
             java.util.function.BiConsumer<String, Object> trace, List<SupportBlockAssignment> assignments) {
+        return preview(world, options, trace, assignments, null);
+    }
+
+    public static CategoryScanResult preview(CategoryScanSnapshot world, CategoryZoneOptions options,
+            java.util.function.BiConsumer<String, Object> trace, List<SupportBlockAssignment> assignments,
+            CategoryScanDefinition previous) {
         List<CategoryScanBlock> containers = world.blocks().stream()
                 .filter(CategoryScanBlock::container).toList();
         if (containers.isEmpty()) throw new IllegalArgumentException("总选区内没有储存容器");
@@ -67,7 +73,7 @@ public final class CategoryScanEngine {
         AreaBounds mother = CategoryScanDefinition.slab(world.area(), best.axis(), best.step(),
                 best.mother());
         return previewSlots(world, options == null ? new CategoryZoneOptions(null, null, null, null, null, false, null)
-                : options, trace, best, mother, assignments);
+                : options, trace, best, mother, assignments, previous);
     }
 
     private static List<Candidate> layoutCandidates(CategoryScanSnapshot world, List<CategoryScanBlock> containers) {
@@ -151,7 +157,7 @@ public final class CategoryScanEngine {
 
     private static CategoryScanResult previewSlots(CategoryScanSnapshot world, CategoryZoneOptions options,
             java.util.function.BiConsumer<String, Object> trace, Candidate layout, AreaBounds mother,
-            List<SupportBlockAssignment> assignments) {
+            List<SupportBlockAssignment> assignments, CategoryScanDefinition previous) {
         var pairs = layout.layout().stream().filter(block -> block.partner() != null).toList();
         var targets = pairs.isEmpty() ? layout.layout() : pairs;
         var storage = targets.stream().map(CategoryScanBlock::bounds).toList();
@@ -221,6 +227,13 @@ public final class CategoryScanEngine {
                 layout.step(), layout.mother(), layout.count(), templates, motherBlocks(world, mother),
                 List.of(), null, anchors, attachments, List.of(), facilities);
         var detected = observations.detectedSupports(scan);
+        if (previous != null) {
+            var restored = CategoryRescan.restore(scan, previous);
+            // Only new zones adopt recommendations automatically. Re-evaluate the restored rules
+            // on the very same observation, before determining valid slices and skipped slots.
+            var checked = evaluate(world, restored.scan(), options, trace, List.of(), assignments);
+            return new CategoryScanResult(checked.scan(), checked.bindings(), null, detected, null, restored.summary());
+        }
         var result = evaluate(world, scan, options, trace, detected, assignments);
         return new CategoryScanResult(result.scan(), result.bindings(), null, detected);
     }

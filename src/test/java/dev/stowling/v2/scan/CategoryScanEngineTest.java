@@ -137,6 +137,38 @@ public class CategoryScanEngineTest {
     }
 
     @Test
+    void rescanMatchesIndependentRulesByStorageEvenWithoutStationsAndRejectsAmbiguity() {
+        var layout = twoGroupScan();
+        var first = layout.templates().getFirst();
+        var second = layout.templates().getLast();
+        var box = new CategoryZoneOptions("selection", "marker", "box", "inside-box", "", false, "", 27);
+        var special = new CategoryBindingDefinition(UUID.randomUUID(), second.markerArea(), second.storageArea(),
+                second.ruleId(), List.of(), List.of(), null, null, false, "只存盒", true, box);
+        var old = layout.withTemplates(List.of(special, first));
+        var restored = CategoryRescan.restore(layout, old);
+        var result = CategoryScanEngine.evaluate(twoGroupWorld(layout), restored.scan(), OPTIONS);
+        assertFalse(result.scan().templates().getFirst().optionsEnabled());
+        assertEquals(box, result.scan().templates().getLast().categoryOptions());
+        assertEquals("只存盒", result.scan().templates().getLast().name());
+        var defaults = CategoryRescan.defaultsForSave(old, result.scan());
+        assertEquals(null, defaults.getFirst().categoryOptions());
+        assertEquals(box, defaults.getLast().categoryOptions());
+        assertTrue(result.bindings().stream().anyMatch(binding -> binding.optionsEnabled()));
+        for (var binding : result.bindings()) {
+            assertEquals(binding.storageArea().minZ() == 3 ? "BOX_ONLY" : "NORMAL",
+                    binding.storagePolicy().mode().name());
+        }
+        var duplicate = layout.withTemplates(List.of(special, second));
+        var missing = layout.withTemplates(List.of(first));
+        for (var conflict : List.of(duplicate, missing)) {
+            var error = assertThrows(IllegalArgumentException.class, () -> CategoryRescan.restore(conflict, old));
+            assertTrue(error.getMessage().contains("只存盒"));
+            assertTrue(error.getMessage().contains("无法唯一对应"));
+        }
+        assertThrows(IllegalArgumentException.class, () -> CategoryRescan.restore(layout, duplicate));
+    }
+
+    @Test
     void rescanReportsChangedDimensionAxisOrStepWithoutTransferringStations() {
         var base = twoGroupScan();
         var preview = CategoryScanEngine.evaluate(twoGroupWorld(base), base, OPTIONS);

@@ -64,7 +64,12 @@
         wideToggle: document.querySelector("#editor-wide-toggle"),
         kindBadge: document.querySelector("#editor-kind-badge"),
         stageBadge: document.querySelector("#editor-stage-badge"),
+        nextStep: document.querySelector("#editor-next-step"),
+        nextStepDot: document.querySelector("#editor-next-step-dot"),
+        nextStepText: document.querySelector("#editor-next-step-text"),
         jumpApply: document.querySelector("#editor-jump-apply"),
+        storageCards: Array.from(document.querySelectorAll("#storage-method-cards [data-storage-choice]")),
+        storageBulkNote: document.querySelector("#storage-bulk-note"),
         add: document.querySelector("#add-coordinate"),
         kind: document.querySelector("#coordinate-kind"),
         kindWrap: document.querySelector(".coordinate-kind-select"),
@@ -133,9 +138,11 @@
     const bindingOptions = new WeakMap();
     let standingEditor = null;
     let scanEditor = null;
-    const globalCategoryContext = createCategoryOptionsContext(
-        document.querySelector(".category-options")
-    );
+    let supportController = null;
+    let nextStepActionType = "";
+    const globalOptionsRoot = document.querySelector(".category-options");
+    const bindingOptionsTemplate = globalOptionsRoot.cloneNode(true);
+    const globalCategoryContext = createCategoryOptionsContext(globalOptionsRoot);
 
     /** @param {HTMLElement} root @returns {CategoryOptionsContext} */
     function createCategoryOptionsContext(root) {
@@ -536,6 +543,15 @@
         fields["no-cache-location"].disabled = !hasStorageLocation;
         context.selects.forEach(syncCategorySelect);
         reveal(fields["no-cache-row"], hasStorageLocation, animate);
+        if (context === globalCategoryContext) {
+            const currentMethod = fields["storage-method"].value;
+            nodes.storageCards.forEach(card => {
+                card.setAttribute("aria-checked", String(card.dataset.storageChoice === currentMethod));
+            });
+            if (nodes.storageBulkNote) {
+                nodes.storageBulkNote.hidden = currentMethod !== "bulk";
+            }
+        }
         const ignoreSupport = fields["ignore-support"].checked;
         fields["support-expand"].hidden = !ignoreSupport;
         fields["support-expand"].disabled = !ignoreSupport;
@@ -572,11 +588,25 @@
         localRecognition.inert = scanning || (!global && unstackable);
         for (const key of ["recognition-expand", "recognition-panel"]) {
             const element = context.fields[key];
-            if (key === "recognition-panel") {
+            if (!element) continue;
+            if (global) {
+                element.hidden = true;
+                element.inert = true;
+            } else if (key === "recognition-panel") {
                 reveal(element, !unstackable && context.recognitionExpanded, animate);
             } else {
                 element.hidden = unstackable;
                 element.inert = unstackable;
+            }
+        }
+        if (global) {
+            for (const selector of ["#support-blocks-section", "#classification-positions-card",
+                "#classification-bindings-card", "#classification-advanced-card"]) {
+                const section = document.querySelector(selector);
+                if (section) {
+                    section.hidden = unstackable;
+                    section.inert = unstackable;
+                }
             }
         }
         const bindingsRow = context.fields["multi-bindings"].closest(".category-option-row");
@@ -655,10 +685,61 @@
         return row;
     }
 
+    /** @param {string} raw @returns {number[]|null} */
+    function parseStrictCoordinateTriple(raw) {
+        const text = String(raw ?? "").trim();
+        if (!text) return null;
+        const cleaned = text.replace(/\b[xyz]\s*[:=：]?\s*/gi, " ").replace(/[()\[\]{}（）【】]/g, " ");
+        const tokens = cleaned.split(/[\s,，;；/]+/).filter(Boolean);
+        if (tokens.length !== 3) return null;
+        const values = [];
+        for (const token of tokens) {
+            if (!/^[+-]?\d+$/.test(token)) return null;
+            const parsed = Number(token);
+            if (!Number.isInteger(parsed) || parsed < -2147483648 || parsed > 2147483647) {
+                return null;
+            }
+            values.push(parsed);
+        }
+        return values;
+    }
+
+    /** @param {...HTMLInputElement} inputs @returns {void} */
+    function bindValidatedCoordinateTriple(...inputs) {
+        if (inputs.length !== 3 || inputs.some(input => !input)) return;
+        if (inputs.some(input => input.dataset.validatedTriple === "true")) return;
+        for (const input of inputs) {
+            input.dataset.validatedTriple = "true";
+            input.addEventListener("paste", event => {
+                const raw = event.clipboardData?.getData("text") || "";
+                const trimmed = raw.trim();
+                if (!trimmed || /^[+-]?\d+$/.test(trimmed)) return;
+                const values = parseStrictCoordinateTriple(trimmed);
+                if (!values) {
+                    event.preventDefault();
+                    setStatus("粘贴坐标需要包含 3 个有效整数（X Y Z），已保留原数值。", "error");
+                    return;
+                }
+                event.preventDefault();
+                inputs.forEach((control, index) => {
+                    control.value = String(values[index]);
+                    control.classList.remove("is-pasted");
+                    void control.offsetWidth;
+                    control.classList.add("is-pasted");
+                    control.dispatchEvent(new Event("input", {bubbles: true}));
+                    control.dispatchEvent(new Event("change", {bubbles: true}));
+                });
+                inputs[0].focus();
+                inputs[0].select?.();
+            });
+        }
+    }
+
     /** @param {CoordinateCorner} position @returns {HTMLElement} */
     function createRulePosition(position) {
         const row = document.createElement("div");
         row.className = "coordinate-corner-fields";
+        const controls = [];
         for (const axis of ["x", "y", "z"]) {
             const label = document.createElement("label");
             label.className = "field-label";
@@ -672,7 +753,9 @@
             label.htmlFor = input.id;
             label.append(input);
             row.append(label);
+            controls.push(input);
         }
+        bindValidatedCoordinateTriple(...controls);
         return row;
     }
 
@@ -1046,14 +1129,7 @@
 
     /** @param {CategoryBinding} binding @returns {CategoryOptionsContext} */
     function createBindingOptions(binding) {
-        const root = globalCategoryContext.root.cloneNode(true);
-        const scanStorage = document.querySelector("#category-scan-storage");
-        if (scanStorage?.childElementCount) {
-            const anchor = root.querySelector("#category-recognition-expand");
-            for (const child of Array.from(scanStorage.children)) {
-                anchor.before(child.cloneNode(true));
-            }
-        }
+        const root = bindingOptionsTemplate.cloneNode(true);
         root.querySelector("#category-standing-settings")?.remove();
         root.querySelectorAll(".category-rule-list").forEach(list => list.replaceChildren());
         const prefix = `binding-${binding.id}-`;
@@ -1115,7 +1191,7 @@
         }
         fieldset.append(legend, fields);
         for (const corner of ["first", "second"]) {
-            S.bindCoordinateInputs(...fields.querySelectorAll(
+            bindValidatedCoordinateTriple(...fields.querySelectorAll(
                 `[data-binding-corner="${corner}"]`));
         }
         host.append(fieldset);
@@ -1455,6 +1531,9 @@
         if (nodes.jumpApply && kind !== "category-zone") {
             nodes.jumpApply.hidden = true;
         }
+        if (nodes.nextStep && kind !== "category-zone") {
+            nodes.nextStep.hidden = true;
+        }
         syncKindMenu(kind);
         nodes.subtitle.textContent = kind === coordinate.kind
             ? coordinateSummary(coordinate)
@@ -1524,6 +1603,7 @@
         if (kind === "region") return {...coordinate, region: emptyRegion()};
         return {
             ...coordinate,
+            setupMode: "scan",
             overallRegion: emptyRegion(),
             bindings: [emptyBinding()],
             categoryOptions: defaultCategoryOptions()
@@ -2320,6 +2400,10 @@
             }
             try { Object.assign(coordinate, scanEditor.snapshot()); }
             catch (error) { setStatus(error.message, "error"); return; }
+            const realSupportAssignments = supportController?.getSaveAssignments?.();
+            if (Array.isArray(realSupportAssignments)) {
+                coordinate.supportBlockAssignments = realSupportAssignments;
+            }
         }
         await writeAction(async () => {
             const body = Model.payload(coordinate);
@@ -2341,6 +2425,22 @@
                     resourceRef: Model.ref({...coordinate, id}), folderId: source.folderId,
                     beforeRef: null
                 }, true);
+                await loadDirectory();
+                return;
+            }
+            const returnedFullZone = coordinate.kind === "category-zone"
+                && Array.isArray(response.categoryZones)
+                && response.categoryZones.some(item => item.id === id && !item.summary);
+            if (returnedFullZone && directory?.catalog) {
+                const drafts = coordinates.filter(item => !item.saved);
+                directory = {
+                    ...directory,
+                    revision: response.revision || directory.revision,
+                    categoryZones: response.categoryZones
+                };
+                coordinates.splice(0, coordinates.length, ...drafts, ...Model.resources(directory));
+                render();
+                return;
             }
             await loadDirectory();
         }, `${kindLabel(coordinate.kind)}已保存。`);
@@ -2365,6 +2465,10 @@
                         categoryOptions: readCategoryOptions(),
                         overallRegion: readRegionFields(nodes.categoryOverall),
                         name: `${nodes.name.value.trim() || source.name} 副本`});
+                    const currentAssignments = supportController?.getSaveAssignments?.();
+                    if (Array.isArray(currentAssignments)) {
+                        copy.supportBlockAssignments = Model.copy(currentAssignments);
+                    }
                 }
             } catch (error) { setStatus(error.message, "error"); return; }
         }
@@ -2406,6 +2510,7 @@
         if ((dirty || draft && !draft.saved)
                 && !window.confirm("当前有未保存的修改，放弃修改并继续？")) return false;
         dirty = false;
+        supportController?.invalidateQueries?.();
         return true;
     }
 
@@ -2608,8 +2713,14 @@
         }
     }
 
-    nodes.form.addEventListener("input", () => { dirty = true; });
-    nodes.form.addEventListener("change", () => { dirty = true; });
+    nodes.form.addEventListener("input", event => {
+        if (event.target?.closest?.("[data-preview-isolated='true'], [data-support-ui-only='true']")) return;
+        dirty = true;
+    });
+    nodes.form.addEventListener("change", event => {
+        if (event.target?.closest?.("[data-preview-isolated='true'], [data-support-ui-only='true']")) return;
+        dirty = true;
+    });
     S.guard?.(() => !busy && !dirty && !coordinates.some(item => !item.saved));
     window.addEventListener("beforeunload", event => {
         if (!dirty && !coordinates.some(item => !item.saved)) return;
@@ -2799,11 +2910,1227 @@
         fields["ignore-support"].addEventListener("change", () => {
             context.supportExpanded = fields["ignore-support"].checked;
             updateCategoryOptionState(context);
+            if (context === globalCategoryContext) supportController?.syncFromForm?.();
+        });
+        fields["support-block"].addEventListener("input", () => {
+            if (context === globalCategoryContext) supportController?.syncFromForm?.();
+        });
+    }
+
+    /** @returns {object} */
+    function createSupportBlocksController() {
+        const Adapter = window.StowlingSupportBlockAdapter;
+        const section = document.querySelector("#support-blocks-section");
+        if (!section || !Adapter) {
+            return {
+                beginSession() {},
+                syncFromZone() {},
+                syncFromForm() {},
+                applyLiveSelection() {},
+                invalidateQueries() {},
+                getQueryData: () => ({assignments: [], supportBlockIds: []}),
+                getSummary: () => null,
+                getSaveAssignments: () => null,
+                focusItem() {}
+            };
+        }
+        const searchInput = section.querySelector("#support-search");
+        const countEl = section.querySelector("#support-count-summary");
+        const toolbarRecheckBtn = section.querySelector("#support-toolbar-recheck");
+        const addToggleBtn = section.querySelector("#support-add-toggle");
+        const addPanel = section.querySelector("#support-add-panel");
+        const presetHost = section.querySelector("#support-preset-chips");
+        const customInput = section.querySelector("#support-custom-input");
+        const customAddBtn = section.querySelector("#support-custom-add");
+        const addCancelBtn = section.querySelector("#support-add-cancel");
+        const previewToggleBtn = section.querySelector("#support-preview-toggle");
+        const previewBar = section.querySelector("#support-preview-bar");
+        const previewScenariosHost = section.querySelector("#support-preview-scenarios");
+        const previewExitBtn = section.querySelector("#support-preview-exit");
+        const loadingBanner = section.querySelector("#support-loading-banner");
+        const zoneProblemEl = section.querySelector("#support-zone-problem");
+        const zoneProblemText = section.querySelector("#support-zone-problem-text");
+        const recheckBtn = section.querySelector("#support-recheck-btn");
+        const legacyNotice = section.querySelector("#support-legacy-notice");
+        const listHost = section.querySelector("#support-blocks-list");
+
+        let previewMode = false;
+        let activeScenarioId = "normal-warehouse";
+        let previewStates = new Map();
+        let sessionId = 0;
+        let realContext = {
+            sessionId: 0, zone: null, scanDraft: null, detectedSupportIds: [],
+            scanning: false, applied: false, valid: false
+        };
+        /** @type {Map<string, {itemId: string, dimension: string, position: {x: number, y: number, z: number}}>} */
+        let draftAssignments = new Map();
+        let draftTouched = false;
+        let manualQueryIds = new Set();
+        let legacyRemovedIds = new Set();
+        let liveSelection = null;
+        let liveReceived = false;
+        let wasAreaStale = false;
+        let queryPending = false;
+        let queryError = "";
+        let queryGeneration = 0;
+        let realState = null;
+        let searchQuery = "";
+        let addOpen = false;
+        let pickingItemId = "";
+        let pendingCandidatePos = null;
+        let pendingCandidateDim = "";
+        let unbindingItemId = "";
+        let highlightedItemId = "";
+        let feedbackMessage = "";
+
+        const zhToId = new Map(
+            Object.entries(Adapter.BLOCK_ZH_NAMES).map(([id, zh]) => [zh, id])
+        );
+
+        S.onLeave?.(() => {
+            queryGeneration++;
+            queryPending = false;
         });
 
+        /** @param {string} kind @returns {string} */
+        function blockIconSvg(kind) {
+            const svgs = {
+                quartz: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#f3efe6" stroke="#b6afa0" stroke-width="1.5"/><path d="M6 8h6M12 15h6" stroke="#d1cabd" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+                stairs: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4h8v16H4v-8h8V4Z" fill="#f3efe6" stroke="#a69e8e" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
+                slab: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="12" width="18" height="9" rx="2" fill="#f3efe6" stroke="#a69e8e" stroke-width="1.5"/></svg>`,
+                glass: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#dbe9f4" fill-opacity=".45" stroke="#7c98ae" stroke-width="1.5"/><path d="m7 14 7-7m-1 10 4-4" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+                wood: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#d9ad73" stroke="#996b38" stroke-width="1.5"/><path d="M3 9h18M3 15h18" stroke="#b27f44" stroke-width="1.3"/></svg>`,
+                stone: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#cfd3d6" stroke="#858c92" stroke-width="1.5"/><path d="M3 11h18M11 3v8M15 11v10" stroke="#9ea5ab" stroke-width="1.3"/></svg>`,
+                block: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#e6ece7" stroke="#8aa092" stroke-width="1.5"/><circle cx="12" cy="12" r="3" fill="#9db4a5"/></svg>`
+            };
+            return svgs[kind] || svgs.block;
+        }
+
+        /** @param {HTMLElement} host @param {string} itemId @returns {void} */
+        function attachLiveBlockIcon(host, itemId) {
+            if (previewMode || typeof S.itemIcon !== "function" || !Adapter.isResourceId(itemId)) return;
+            void S.itemIcon(itemId).then(source => {
+                if (!source || !host.isConnected) return;
+                const img = document.createElement("img");
+                img.src = source;
+                img.alt = "";
+                img.decoding = "async";
+                host.replaceChildren(img);
+            }).catch(() => {});
+        }
+
+        /** @param {string[]} items @returns {HTMLElement} */
+        function createDisplayItemsChips(items) {
+            const wrap = document.createElement("span");
+            wrap.className = "support-display-chips";
+            for (const raw of items || []) {
+                const chip = document.createElement("span");
+                chip.className = "support-display-chip";
+                const label = Adapter.displayNameForBlock(raw);
+                const text = document.createElement("span");
+                text.textContent = label;
+                chip.append(text);
+                if (!previewMode && typeof S.itemIcon === "function" && Adapter.isResourceId(raw)) {
+                    void S.itemIcon(raw).then(source => {
+                        if (!source || !chip.isConnected) return;
+                        const img = document.createElement("img");
+                        img.src = source;
+                        img.alt = "";
+                        img.decoding = "async";
+                        chip.prepend(img);
+                    }).catch(() => {});
+                }
+                wrap.append(chip);
+            }
+            return wrap;
+        }
+
+        /** @param {string[]} items @returns {string} */
+        function formatDisplayItemNames(items) {
+            return (items || []).map(raw => Adapter.displayNameForBlock(raw)).join("、");
+        }
+
+        /** @param {object} pos @returns {string} */
+        function formatPos(pos) {
+            return pos ? `X ${pos.x}, Y ${pos.y}, Z ${pos.z}` : "";
+        }
+
+        /** @param {object|null} cand @returns {string} */
+        function candidateHeading(cand) {
+            if (!cand) return "";
+            if (cand.sliceIndex === -1 || !cand.columnLabel) return formatPos(cand.position);
+            return cand.columnLabel;
+        }
+
+        /** @param {object} item @param {object|null} [pos] @param {string} [dim] @returns {object|null} */
+        function findMatchedCandidate(item, pos = item?.selectedPosition,
+            dim = item?.selectedDimension || item?.dimension) {
+            if (!pos || !Array.isArray(item?.candidates)) return null;
+            return item.candidates.find(c => Adapter.sameSelection(
+                c.position,
+                c.dimension || item.zoneDimension || item.dimension,
+                pos,
+                dim || item.dimension
+            )) || null;
+        }
+
+        /** @returns {string} */
+        function currentZoneDimension() {
+            return String(liveSelection?.dimension || realContext.zone?.dimension
+                || realContext.scanDraft?.dimension || "").trim();
+        }
+
+        /** @returns {Array<object>} */
+        function currentDraftAssignmentList() {
+            return Adapter.normalizeSupportAssignments(
+                Array.from(draftAssignments.values()),
+                currentZoneDimension()
+            );
+        }
+
+        /** @returns {string[]} */
+        function currentExtraQueryIds() {
+            const ids = new Set();
+            for (const id of manualQueryIds) ids.add(id);
+            for (const id of draftAssignments.keys()) ids.add(id);
+            return Array.from(ids);
+        }
+
+        /** @returns {object} */
+        function ensurePreviewScenario(id) {
+            if (!previewStates.has(id)) {
+                const scenarios = Adapter.previewScenarios();
+                const scenario = scenarios.find(s => s.id === id) || scenarios[0];
+                previewStates.set(scenario.id, Adapter.adaptSupportState({previewScenario: scenario}));
+            }
+            return previewStates.get(id);
+        }
+
+        /** @returns {boolean} */
+        function isAreaStale() {
+            return Boolean(realContext.scanning && realContext.scanDraft && !realContext.valid);
+        }
+
+        /** @returns {void} */
+        function clearStaleCandidatesAndPickers() {
+            liveSelection = null;
+            liveReceived = false;
+            pickingItemId = "";
+            pendingCandidatePos = null;
+            pendingCandidateDim = "";
+            unbindingItemId = "";
+            feedbackMessage = "";
+        }
+
+        /** @returns {object} */
+        function rebuildRealState() {
+            realState = Adapter.adaptSupportState({
+                zone: realContext.zone,
+                scanDraft: realContext.scanDraft,
+                options: readCategoryOptions(),
+                detectedIds: realContext.detectedSupportIds,
+                liveSelection,
+                draftAssignments: currentDraftAssignmentList(),
+                manualQueryIds: Array.from(manualQueryIds),
+                removedIds: Array.from(legacyRemovedIds),
+                areaStale: isAreaStale()
+            });
+            return realState;
+        }
+
+        /** @returns {object} */
+        function activeState() {
+            if (previewMode) return ensurePreviewScenario(activeScenarioId);
+            return rebuildRealState();
+        }
+
+        /** @param {string} itemId @param {boolean} ignored @returns {void} */
+        function setRealItemIgnored(itemId, ignored) {
+            if (previewMode) return;
+            const fields = globalCategoryContext.fields;
+            const currentIgnored = fields["ignore-support"].checked
+                ? Adapter.parseSupportBlockIds(fields["support-block"].value)
+                : [];
+            const nextSet = new Set(currentIgnored);
+            if (ignored) nextSet.add(itemId);
+            else nextSet.delete(itemId);
+            const nextList = Array.from(nextSet);
+            fields["ignore-support"].checked = nextList.length > 0;
+            fields["support-block"].value = nextList.join("\n");
+            updateCategoryOptionState(globalCategoryContext, false);
+            dirty = true;
+            scanEditor?.markChanged?.();
+        }
+
+        /** @param {string} raw @returns {string} */
+        function resolveBlockId(raw) {
+            const cleaned = String(raw || "").trim();
+            if (!cleaned) return "";
+            if (zhToId.has(cleaned)) return zhToId.get(cleaned);
+            if (/^[a-z0-9_.-]+:[a-z0-9_./-]+$/i.test(cleaned)) return cleaned.toLowerCase();
+            if (/^[a-z0-9_./-]+$/i.test(cleaned)) return `minecraft:${cleaned.toLowerCase()}`;
+            return "";
+        }
+
+        /** @param {{userTriggered?: boolean}} [opts] @returns {Promise<void>} */
+        async function queryLiveSelection({userTriggered = false} = {}) {
+            if (previewMode || !S.isConnected()) return;
+            const request = scanEditor?.buildSupportQueryRequest?.();
+            if (!request) {
+                if (userTriggered) {
+                    setStatus("请先在「布局编辑」完成总选区扫描后再核对支撑位置。", "");
+                }
+                return;
+            }
+            const reqGen = ++queryGeneration;
+            const reqSession = sessionId;
+            queryPending = true;
+            queryError = "";
+            renderSupport();
+            try {
+                const result = await S.request("/v1/category-zones/scan", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify(request)
+                });
+                if (reqGen !== queryGeneration || reqSession !== sessionId || previewMode) return;
+                const hasField = Boolean(
+                    result && Object.prototype.hasOwnProperty.call(result, "supportBlockSelection")
+                );
+                liveSelection = hasField && result.supportBlockSelection
+                    ? Model.copy(result.supportBlockSelection) : null;
+                liveReceived = true;
+                if (userTriggered && liveSelection?.supportSelectionAvailable && !liveSelection.problem) {
+                    feedbackMessage = "已重新核对当前仓库的支撑方块候选位置。";
+                }
+            } catch (error) {
+                if (reqGen !== queryGeneration || reqSession !== sessionId) return;
+                queryError = error?.message || "核对实际候选位置失败，请重试。";
+            } finally {
+                if (reqGen === queryGeneration && reqSession === sessionId) {
+                    queryPending = false;
+                    rebuildRealState();
+                    renderSupport();
+                    scanEditor?.refreshOverviewOnly?.();
+                }
+            }
+        }
+
+        /** @param {string} rawInput @returns {void} */
+        function addSupportBlock(rawInput) {
+            const itemId = resolveBlockId(rawInput);
+            if (!itemId) {
+                setStatus("请输入有效的方块中文名或完整方块 ID（例如：石英块 或 minecraft:quartz_block）。", "error");
+                return;
+            }
+            if (previewMode) {
+                const current = activeState();
+                const existing = current.items.find(item => item.itemId === itemId);
+                if (existing) {
+                    highlightedItemId = itemId;
+                    searchQuery = "";
+                    if (searchInput) searchInput.value = "";
+                    addOpen = false;
+                    renderSupport();
+                    return;
+                }
+                current.items.push({
+                    itemId,
+                    name: Adapter.displayNameForBlock(itemId),
+                    iconKind: Adapter.iconKindForBlock(itemId),
+                    source: "manual",
+                    dimension: current.dimension || "minecraft:overworld",
+                    zoneDimension: current.dimension || "minecraft:overworld",
+                    ignoreAsSupport: true,
+                    selectedPosition: null,
+                    selectedDimension: "",
+                    candidates: current.available
+                        ? [{sliceIndex: 15, columnLabel: "第 16 列",
+                            position: {x: 116, y: 64, z: 380},
+                            dimension: current.dimension || "minecraft:overworld",
+                            storagePositions: [{x: 116, y: 64, z: 378}],
+                            displayItems: [], available: true, reason: ""}]
+                        : null,
+                    problem: "",
+                    conflictNote: "",
+                    stale: false
+                });
+                highlightedItemId = itemId;
+                if (customInput) customInput.value = "";
+                addOpen = false;
+                renderSupport();
+                return;
+            }
+
+            legacyRemovedIds.delete(itemId);
+            manualQueryIds.add(itemId);
+            highlightedItemId = itemId;
+            searchQuery = "";
+            if (searchInput) searchInput.value = "";
+            if (customInput) customInput.value = "";
+            addOpen = false;
+            const canQueryLive = Boolean(scanEditor?.isScanningActive?.())
+                && (!liveReceived || Boolean(liveSelection?.supportSelectionAvailable));
+            if (canQueryLive) {
+                // Only queries live candidates; does NOT auto-write into categoryOptions.supportBlock.
+                rebuildRealState();
+                renderSupport();
+                void queryLiveSelection({userTriggered: false});
+            } else if (isAreaStale()) {
+                rebuildRealState();
+                renderSupport();
+            } else {
+                setRealItemIgnored(itemId, true);
+                rebuildRealState();
+                renderSupport();
+            }
+        }
+
+        /** @returns {void} */
+        function renderPreviewBar() {
+            if (!previewBar || !previewScenariosHost) return;
+            section.dataset.previewIsolated = String(previewMode);
+            previewBar.hidden = !previewMode;
+            previewToggleBtn?.setAttribute("aria-pressed", String(previewMode));
+            if (!previewMode) return;
+            previewScenariosHost.replaceChildren();
+            for (const scenario of Adapter.previewScenarios()) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "support-scenario-pill";
+                btn.dataset.scenarioId = scenario.id;
+                btn.setAttribute("aria-pressed", String(scenario.id === activeScenarioId));
+                btn.textContent = scenario.name;
+                btn.addEventListener("click", () => {
+                    activeScenarioId = scenario.id;
+                    pickingItemId = "";
+                    pendingCandidatePos = null;
+                    pendingCandidateDim = "";
+                    unbindingItemId = "";
+                    feedbackMessage = "";
+                    renderSupport();
+                });
+                previewScenariosHost.append(btn);
+            }
+        }
+
+        /** @returns {void} */
+        function renderPresets() {
+            if (!presetHost) return;
+            presetHost.replaceChildren();
+            const currentIds = new Set(activeState().items.map(item => item.itemId));
+            for (const blockId of Adapter.COMMON_SUPPORT_PRESETS) {
+                const chip = document.createElement("button");
+                chip.type = "button";
+                chip.className = "support-preset-chip";
+                chip.disabled = currentIds.has(blockId);
+                chip.textContent = Adapter.displayNameForBlock(blockId);
+                chip.addEventListener("click", () => addSupportBlock(blockId));
+                presetHost.append(chip);
+            }
+        }
+
+        /** @param {object} item @param {object} current @returns {HTMLElement} */
+        function renderPicker(item, current) {
+            const box = document.createElement("div");
+            box.className = "support-picker-drawer";
+            const candidates = Array.isArray(item.candidates) ? item.candidates : [];
+            const oldMatched = findMatchedCandidate(item, item.selectedPosition, item.selectedDimension);
+            const oldLabel = oldMatched
+                ? candidateHeading(oldMatched)
+                : (item.selectedPosition ? formatPos(item.selectedPosition) : "");
+            const header = document.createElement("div");
+            header.className = "support-picker-head";
+            const title = document.createElement("strong");
+            title.textContent = item.selectedPosition
+                ? `为「${item.name}」更换储存列` : `为「${item.name}」选择实际储存列`;
+            const hint = document.createElement("small");
+            hint.textContent = "仅作用于你选中的这一个实际位置，不会复制到母版的其他重复列。";
+            header.append(title, hint);
+            box.append(header);
+
+            if (!candidates.length) {
+                const empty = document.createElement("p");
+                empty.className = "support-picker-empty";
+                empty.textContent = "已核对现场，当前分类区未找到该材质的可用候选位置。";
+                const close = document.createElement("button");
+                close.type = "button";
+                close.className = "ghost";
+                close.textContent = "关闭";
+                close.addEventListener("click", () => {
+                    pickingItemId = "";
+                    pendingCandidatePos = null;
+                    pendingCandidateDim = "";
+                    renderSupport();
+                });
+                box.append(empty, close);
+                return box;
+            }
+
+            const strip = document.createElement("div");
+            strip.className = "support-column-strip";
+            strip.setAttribute("role", "listbox");
+            strip.setAttribute("aria-label", `${item.name}的实际候选列`);
+            for (const cand of candidates) {
+                const candDim = cand.dimension || current.dimension || item.zoneDimension || "";
+                const isSelected = Adapter.sameSelection(
+                    pendingCandidatePos, pendingCandidateDim || candDim, cand.position, candDim
+                );
+                const isCurrent = Boolean(item.selectedPosition) && Adapter.sameSelection(
+                    item.selectedPosition, item.selectedDimension || item.dimension,
+                    cand.position, candDim
+                );
+                const card = document.createElement("button");
+                card.type = "button";
+                card.className = "support-column-tile";
+                card.setAttribute("role", "option");
+                card.setAttribute("aria-selected", String(isSelected));
+                card.dataset.position = `${cand.position.x},${cand.position.y},${cand.position.z}`;
+                if (Array.isArray(cand.storagePositions) && cand.storagePositions.length) {
+                    card.dataset.storagePositions = JSON.stringify(cand.storagePositions);
+                }
+                card.disabled = !cand.available;
+                if (isSelected) card.classList.add("is-selected");
+                if (isCurrent) card.classList.add("is-current");
+                if (!cand.available) card.classList.add("is-unavailable");
+
+                const top = document.createElement("div");
+                top.className = "support-column-tile-top";
+                const col = document.createElement("strong");
+                col.textContent = candidateHeading(cand);
+                top.append(col);
+                if (isCurrent) {
+                    const tag = document.createElement("span");
+                    tag.className = "support-mini-badge";
+                    tag.textContent = cand.available ? "当前列" : "原列失效";
+                    top.append(tag);
+                }
+
+                const coord = document.createElement("span");
+                coord.className = "support-column-coord";
+                coord.textContent = formatPos(cand.position);
+
+                const display = document.createElement("span");
+                display.className = "support-column-display";
+                if (!cand.available) {
+                    display.textContent = `不可选：${cand.reason || "目标状态异常"}`;
+                } else if (cand.displayItems.length) {
+                    display.append(document.createTextNode("原有展示物："),
+                        createDisplayItemsChips(cand.displayItems));
+                } else {
+                    display.textContent = "无展示物（指定后仍保留该列）";
+                }
+                card.append(top, coord, display);
+                if (Array.isArray(cand.storagePositions) && cand.storagePositions.length) {
+                    const storageEl = document.createElement("span");
+                    storageEl.className = "support-column-storage";
+                    storageEl.textContent = `目标储存列：${cand.storagePositions.map(formatPos).join(" / ")}`;
+                    card.append(storageEl);
+                }
+                card.addEventListener("click", () => {
+                    if (!cand.available) return;
+                    pendingCandidatePos = {...cand.position};
+                    pendingCandidateDim = candDim;
+                    renderSupport();
+                });
+                strip.append(card);
+            }
+            box.append(strip);
+
+            const chosen = findMatchedCandidate(item, pendingCandidatePos, pendingCandidateDim);
+            const preview = document.createElement("div");
+            preview.className = "support-picker-preview";
+            if (chosen && chosen.available) {
+                const chosenDim = chosen.dimension || current.dimension || item.zoneDimension || "";
+                const chosenLabel = candidateHeading(chosen);
+                const isRebind = Boolean(item.selectedPosition)
+                    && !Adapter.sameSelection(
+                        item.selectedPosition, item.selectedDimension || item.dimension,
+                        chosen.position, chosenDim
+                    );
+                const headline = document.createElement("strong");
+                headline.textContent = isRebind
+                    ? `改绑预览：${oldLabel} → ${chosenLabel}（${formatPos(chosen.position)}）`
+                    : `预览：${item.name} → ${chosenLabel}（${formatPos(chosen.position)}）`;
+                const detail = document.createElement("p");
+                const displayCopy = chosen.displayItems.length
+                    ? `该列将同时接收「${formatDisplayItemNames(chosen.displayItems)}」与「${item.name}」。`
+                    : `该列目前没有展示物，确认后仍会保留该列接收「${item.name}」，不会被跳过。`;
+                const rebindCopy = isRebind
+                    ? `改绑后，${oldLabel}将不再因本条规则接收「${item.name}」。`
+                    : "";
+                const storageCopy = chosen.storagePositions?.length
+                    ? `目标储存列坐标：${chosen.storagePositions.map(formatPos).join(" / ")}。`
+                    : "";
+                detail.textContent = `${displayCopy}${rebindCopy}${storageCopy}仓库中其余作为支撑的「${item.name}」继续忽略。`;
+                preview.append(headline, detail);
+            } else {
+                const prompt = document.createElement("p");
+                prompt.textContent = "请从上方点选一个可用储存列查看预览，确认后再应用。";
+                preview.append(prompt);
+            }
+            box.append(preview);
+
+            const actions = document.createElement("div");
+            actions.className = "support-picker-actions";
+            const confirmBtn = document.createElement("button");
+            confirmBtn.type = "button";
+            confirmBtn.className = "primary";
+            confirmBtn.textContent = item.selectedPosition ? "确认更换" : "确认选位";
+            confirmBtn.disabled = !chosen || !chosen.available;
+            confirmBtn.addEventListener("click", () => {
+                if (!chosen || !chosen.available) return;
+                if (!previewMode && isAreaStale()) return;
+                const chosenDim = chosen.dimension || current.dimension || item.zoneDimension
+                    || item.dimension || "";
+                const chosenLabel = candidateHeading(chosen);
+                if (previewMode) {
+                    item.selectedPosition = {...chosen.position};
+                    item.selectedDimension = chosenDim;
+                    item.dimension = chosenDim || "minecraft:overworld";
+                    item.problem = "";
+                    item.stale = false;
+                } else {
+                    draftAssignments.set(item.itemId, {
+                        itemId: item.itemId,
+                        dimension: chosenDim,
+                        position: {x: chosen.position.x, y: chosen.position.y, z: chosen.position.z}
+                    });
+                    draftTouched = true;
+                }
+                pickingItemId = "";
+                pendingCandidatePos = null;
+                pendingCandidateDim = "";
+                feedbackMessage = `已设置「${item.name}」→ ${chosenLabel}（${formatPos(chosen.position)}）。`
+                    + (current.previewOnly ? "（演示模式，不会提交给游戏）" : "请前往「布局编辑」确认母版并保存。");
+                if (!previewMode) {
+                    dirty = true;
+                    rebuildRealState();
+                    scanEditor?.markChanged?.();
+                }
+                renderSupport();
+            });
+            const cancelBtn = document.createElement("button");
+            cancelBtn.type = "button";
+            cancelBtn.className = "ghost";
+            cancelBtn.textContent = "取消";
+            cancelBtn.addEventListener("click", () => {
+                pickingItemId = "";
+                pendingCandidatePos = null;
+                pendingCandidateDim = "";
+                renderSupport();
+            });
+            actions.append(confirmBtn, cancelBtn);
+            box.append(actions);
+            return box;
+        }
+
+        /** @param {object} item @param {object} current @returns {HTMLElement} */
+        function renderUnbindConfirm(item, current) {
+            const box = document.createElement("div");
+            box.className = "support-unbind-confirm";
+            const matched = findMatchedCandidate(item);
+            const where = matched && matched.sliceIndex !== -1 && matched.columnLabel
+                ? `${matched.columnLabel}（${formatPos(item.selectedPosition)}）`
+                : formatPos(item.selectedPosition);
+            const copyEl = document.createElement("p");
+            copyEl.textContent = `确认解除「${item.name}」在 ${where} 的指定？仅移除本条指定并恢复原有忽略设置，保留原有展示物与其他手动规则。`;
+            const actions = document.createElement("div");
+            actions.className = "support-picker-actions";
+            const confirmBtn = document.createElement("button");
+            confirmBtn.type = "button";
+            confirmBtn.className = "danger";
+            confirmBtn.textContent = "确认解除";
+            confirmBtn.addEventListener("click", () => {
+                if (previewMode) {
+                    item.selectedPosition = null;
+                    item.selectedDimension = "";
+                    item.problem = "";
+                    item.stale = false;
+                } else {
+                    draftAssignments.delete(item.itemId);
+                    draftTouched = true;
+                }
+                unbindingItemId = "";
+                feedbackMessage = `已解除「${item.name}」的指定位置，恢复原忽略设置。`
+                    + (current.previewOnly ? "（演示模式，不会提交给游戏）" : "");
+                if (!previewMode) {
+                    dirty = true;
+                    rebuildRealState();
+                    scanEditor?.markChanged?.();
+                }
+                renderSupport();
+            });
+            const cancelBtn = document.createElement("button");
+            cancelBtn.type = "button";
+            cancelBtn.className = "ghost";
+            cancelBtn.textContent = "取消";
+            cancelBtn.addEventListener("click", () => {
+                unbindingItemId = "";
+                renderSupport();
+            });
+            actions.append(confirmBtn, cancelBtn);
+            box.append(copyEl, actions);
+            return box;
+        }
+
+        /** @returns {void} */
+        function renderSupport() {
+            const current = activeState();
+            renderPreviewBar();
+            addPanel.hidden = !addOpen;
+            if (addOpen) renderPresets();
+
+            const showToolbarRecheck = !previewMode && Boolean(scanEditor?.isScanningActive?.());
+            if (toolbarRecheckBtn) {
+                toolbarRecheckBtn.hidden = !showToolbarRecheck;
+                toolbarRecheckBtn.disabled = queryPending;
+                toolbarRecheckBtn.textContent = queryPending ? "核对中…" : "重新核对";
+            }
+            if (loadingBanner) {
+                loadingBanner.hidden = previewMode || !queryPending;
+            }
+            const effectiveZoneProblem = previewMode
+                ? current.problem
+                : (queryError || current.problem);
+            if (zoneProblemEl && zoneProblemText) {
+                zoneProblemEl.hidden = !effectiveZoneProblem;
+                zoneProblemText.textContent = effectiveZoneProblem || "";
+            }
+            if (recheckBtn) {
+                if (!previewMode && current.areaStale) {
+                    recheckBtn.disabled = false;
+                    recheckBtn.textContent = "去重新扫描 →";
+                } else {
+                    recheckBtn.disabled = !previewMode && queryPending;
+                    recheckBtn.textContent = !previewMode && queryPending ? "核对中…" : "重新核对";
+                }
+            }
+            if (legacyNotice) {
+                if (previewMode) {
+                    legacyNotice.hidden = current.available;
+                } else if (current.areaStale || queryPending || queryError
+                        || !realContext.scanning || !realContext.scanDraft) {
+                    legacyNotice.hidden = true;
+                } else {
+                    legacyNotice.hidden = current.available;
+                }
+            }
+
+            const query = searchQuery.trim().toLowerCase();
+            const filtered = current.items.filter(item => !query
+                || item.name.toLowerCase().includes(query)
+                || item.itemId.toLowerCase().includes(query));
+            if (countEl) {
+                const assignedCount = current.items.filter(item => item.selectedPosition && !item.stale).length;
+                countEl.textContent = assignedCount > 0
+                    ? `${current.items.length} 种方块 · 已指定 ${assignedCount} 列`
+                    : `${current.items.length} 种方块`;
+            }
+
+            listHost.replaceChildren();
+            if (feedbackMessage) {
+                const note = document.createElement("p");
+                note.className = "support-feedback-note";
+                note.textContent = feedbackMessage;
+                listHost.append(note);
+            }
+            if (!filtered.length) {
+                const empty = document.createElement("div");
+                empty.className = "support-empty-state";
+                empty.textContent = current.items.length
+                    ? "没有匹配的支撑方块，可清除搜索词或手动添加。"
+                    : "尚未检测到支撑方块；完成扫描后会自动列出，也可点右上角「添加种类」或「演示样例」体验。";
+                listHost.append(empty);
+                return;
+            }
+
+            for (const item of filtered) {
+                const card = document.createElement("article");
+                card.className = "support-item-card";
+                card.dataset.itemId = item.itemId;
+                if (item.stale || item.problem) card.dataset.state = "problem";
+                else if (item.selectedPosition) card.dataset.state = "assigned";
+                if (highlightedItemId === item.itemId) card.classList.add("is-highlighted");
+
+                const row = document.createElement("div");
+                row.className = "support-item-main";
+
+                const identity = document.createElement("div");
+                identity.className = "support-item-identity";
+                const icon = document.createElement("span");
+                icon.className = "support-item-icon";
+                icon.innerHTML = blockIconSvg(item.iconKind);
+                attachLiveBlockIcon(icon, item.itemId);
+                const copyWrap = document.createElement("div");
+                copyWrap.className = "support-item-copy";
+                const titleLine = document.createElement("div");
+                titleLine.className = "support-item-title-line";
+                const nameEl = document.createElement("strong");
+                nameEl.textContent = item.name;
+                titleLine.append(nameEl);
+
+                const ignorePill = document.createElement("span");
+                ignorePill.className = "support-status-pill";
+                ignorePill.dataset.tone = item.ignoreAsSupport ? "muted" : "off";
+                ignorePill.textContent = item.ignoreAsSupport ? "其余忽略" : "未忽略";
+                titleLine.append(ignorePill);
+
+                const matched = findMatchedCandidate(item);
+                if (item.stale || item.problem) {
+                    const warnPill = document.createElement("span");
+                    warnPill.className = "support-status-pill";
+                    warnPill.dataset.tone = "warning";
+                    warnPill.textContent = "待核对";
+                    titleLine.append(warnPill);
+                } else if (item.selectedPosition) {
+                    const boundPill = document.createElement("span");
+                    boundPill.className = "support-status-pill";
+                    boundPill.dataset.tone = "assigned";
+                    boundPill.textContent = matched && matched.sliceIndex !== -1 && matched.columnLabel
+                        ? `已指定 · ${matched.columnLabel}` : "已指定实际位置";
+                    titleLine.append(boundPill);
+                }
+
+                const metaLine = document.createElement("div");
+                metaLine.className = "support-item-meta";
+                if (item.problem) {
+                    metaLine.classList.add("is-problem");
+                    const posPrefix = item.selectedPosition
+                        ? `实际位置：${formatPos(item.selectedPosition)}`
+                            + (item.selectedDimension && current.dimension
+                                && Adapter.normalizeDimension(item.selectedDimension)
+                                !== Adapter.normalizeDimension(current.dimension)
+                                ? `（维度：${item.selectedDimension}）` : "")
+                            + " · "
+                        : "";
+                    metaLine.textContent = `${posPrefix}${item.problem}`;
+                } else if (item.selectedPosition) {
+                    const dimSuffix = item.selectedDimension && current.dimension
+                        && Adapter.normalizeDimension(item.selectedDimension)
+                        !== Adapter.normalizeDimension(current.dimension)
+                        ? `（维度：${item.selectedDimension}）` : "";
+                    metaLine.append(document.createTextNode(
+                        `实际位置：${formatPos(item.selectedPosition)}${dimSuffix}`
+                    ));
+                    if (matched) {
+                        if (matched.displayItems.length) {
+                            metaLine.append(
+                                document.createTextNode(" · 原有展示物："),
+                                createDisplayItemsChips(matched.displayItems)
+                            );
+                        } else {
+                            metaLine.append(document.createTextNode(" · 无展示物（仍保留该列）"));
+                        }
+                    } else if (effectiveZoneProblem) {
+                        metaLine.append(document.createTextNode(" · 选区暂未就绪，待重新核对"));
+                    } else if (!previewMode && queryPending) {
+                        metaLine.append(document.createTextNode(" · 正在核对现场候选…"));
+                    }
+                } else if (current.areaStale) {
+                    metaLine.textContent = "总选区已变化，请前往「布局编辑」重新扫描后选择位置";
+                } else if (!current.available) {
+                    metaLine.textContent = item.ignoreAsSupport
+                        ? "当前作为支撑忽略（实际列选位暂不可用）"
+                        : "未启用忽略";
+                } else if (Array.isArray(item.candidates) && item.candidates.length === 0) {
+                    metaLine.textContent = "已核对现场，当前选区未找到该材质的候选储存列";
+                } else if (item.candidates === null) {
+                    metaLine.textContent = !previewMode && queryPending
+                        ? "正在查询该材质的候选储存列…"
+                        : "暂未读取到候选储存列，请待选区加载后重新核对";
+                } else {
+                    metaLine.textContent = item.ignoreAsSupport
+                        ? "未指定储存列，当前作为支撑方块全部忽略"
+                        : "未指定储存列（未加入忽略清单）";
+                }
+                copyWrap.append(titleLine, metaLine);
+                if (item.conflictNote) {
+                    const conflictLine = document.createElement("div");
+                    conflictLine.className = "support-item-conflict";
+                    conflictLine.textContent = `已有手动去向提示：${item.conflictNote}`;
+                    copyWrap.append(conflictLine);
+                }
+                identity.append(icon, copyWrap);
+
+                const controls = document.createElement("div");
+                controls.className = "support-item-controls";
+
+                const ignoreToggle = document.createElement("label");
+                ignoreToggle.className = "support-inline-toggle";
+                ignoreToggle.title = "作为支撑方块忽略（不影响下方已指定的单个储存列）";
+                const checkbox = document.createElement("input");
+                checkbox.type = "checkbox";
+                checkbox.checked = Boolean(item.ignoreAsSupport);
+                checkbox.dataset.supportUiOnly = "true";
+                checkbox.setAttribute("aria-label", `忽略支撑方块 ${item.name}`);
+                checkbox.addEventListener("change", () => {
+                    if (previewMode) {
+                        item.ignoreAsSupport = checkbox.checked;
+                    } else {
+                        setRealItemIgnored(item.itemId, checkbox.checked);
+                        rebuildRealState();
+                    }
+                    renderSupport();
+                });
+                const toggleText = document.createElement("span");
+                toggleText.textContent = "忽略支撑";
+                ignoreToggle.append(checkbox, toggleText);
+                controls.append(ignoreToggle);
+
+                if (current.areaStale) {
+                    const pickBtn = document.createElement("button");
+                    pickBtn.type = "button";
+                    pickBtn.className = item.selectedPosition && !item.stale ? "" : "primary";
+                    pickBtn.textContent = item.selectedPosition ? "重新选择位置" : "选择位置";
+                    pickBtn.disabled = true;
+                    pickBtn.title = "总选区已变化，请先在「布局编辑」重新扫描并核对布局";
+                    controls.append(pickBtn);
+                    if (item.selectedPosition) {
+                        const unbindBtn = document.createElement("button");
+                        unbindBtn.type = "button";
+                        unbindBtn.className = "ghost danger";
+                        unbindBtn.textContent = "解除";
+                        unbindBtn.addEventListener("click", () => {
+                            pickingItemId = "";
+                            pendingCandidatePos = null;
+                            pendingCandidateDim = "";
+                            unbindingItemId = unbindingItemId === item.itemId ? "" : item.itemId;
+                            renderSupport();
+                        });
+                        controls.append(unbindBtn);
+                    }
+                } else if (current.available) {
+                    const hasCandidates = Array.isArray(item.candidates);
+                    const pickBtn = document.createElement("button");
+                    pickBtn.type = "button";
+                    pickBtn.className = item.selectedPosition && !item.stale ? "" : "primary";
+                    pickBtn.textContent = item.stale
+                        ? "重新选择位置" : item.selectedPosition ? "更换" : "选择位置";
+                    pickBtn.disabled = !hasCandidates;
+                    if (!hasCandidates) {
+                        pickBtn.title = effectiveZoneProblem || "请先等待选区加载完成";
+                    }
+                    pickBtn.addEventListener("click", () => {
+                        unbindingItemId = "";
+                        if (pickingItemId === item.itemId) {
+                            pickingItemId = "";
+                            pendingCandidatePos = null;
+                            pendingCandidateDim = "";
+                        } else {
+                            pickingItemId = item.itemId;
+                            // Never auto-select the first candidate; only highlight current valid selection.
+                            const currentValid = findMatchedCandidate(item);
+                            if (currentValid && currentValid.available) {
+                                pendingCandidatePos = {...currentValid.position};
+                                pendingCandidateDim = currentValid.dimension || current.dimension || "";
+                            } else {
+                                pendingCandidatePos = null;
+                                pendingCandidateDim = "";
+                            }
+                        }
+                        renderSupport();
+                    });
+                    controls.append(pickBtn);
+
+                    if (item.selectedPosition) {
+                        const unbindBtn = document.createElement("button");
+                        unbindBtn.type = "button";
+                        unbindBtn.className = "ghost danger";
+                        unbindBtn.textContent = "解除";
+                        unbindBtn.addEventListener("click", () => {
+                            pickingItemId = "";
+                            pendingCandidatePos = null;
+                            pendingCandidateDim = "";
+                            unbindingItemId = unbindingItemId === item.itemId ? "" : item.itemId;
+                            renderSupport();
+                        });
+                        controls.append(unbindBtn);
+                    }
+                } else if (!previewMode && !item.selectedPosition) {
+                    const removeBtn = document.createElement("button");
+                    removeBtn.type = "button";
+                    removeBtn.className = "ghost danger";
+                    removeBtn.textContent = "移除";
+                    removeBtn.addEventListener("click", () => {
+                        manualQueryIds.delete(item.itemId);
+                        legacyRemovedIds.add(item.itemId);
+                        setRealItemIgnored(item.itemId, false);
+                        rebuildRealState();
+                        renderSupport();
+                    });
+                    controls.append(removeBtn);
+                } else if (previewMode) {
+                    const removeBtn = document.createElement("button");
+                    removeBtn.type = "button";
+                    removeBtn.className = "ghost danger";
+                    removeBtn.textContent = "移除";
+                    removeBtn.addEventListener("click", () => {
+                        current.items = current.items.filter(entry => entry.itemId !== item.itemId);
+                        renderSupport();
+                    });
+                    controls.append(removeBtn);
+                }
+
+                row.append(identity, controls);
+                card.append(row);
+
+                if (!current.areaStale && current.available && pickingItemId === item.itemId) {
+                    card.append(renderPicker(item, current));
+                }
+                if ((current.available || current.areaStale)
+                        && unbindingItemId === item.itemId && item.selectedPosition) {
+                    card.append(renderUnbindConfirm(item, current));
+                }
+                listHost.append(card);
+            }
+        }
+
+        function handleRecheckClick() {
+            if (previewMode) {
+                feedbackMessage = "演示模式：请靠近仓库待区块加载后重新核对，或切换至「正常仓库」样例查看加载后的选位。";
+                renderSupport();
+            } else if (isAreaStale()) {
+                scanEditor?.handleNextStepAction?.("layout-setup");
+            } else {
+                void queryLiveSelection({userTriggered: true});
+            }
+        }
+
+        searchInput?.addEventListener("input", () => {
+            searchQuery = searchInput.value;
+            renderSupport();
+        });
+        addToggleBtn?.addEventListener("click", () => {
+            addOpen = !addOpen;
+            renderSupport();
+            if (addOpen) customInput?.focus();
+        });
+        addCancelBtn?.addEventListener("click", () => {
+            addOpen = false;
+            renderSupport();
+        });
+        customAddBtn?.addEventListener("click", () => addSupportBlock(customInput?.value || ""));
+        customInput?.addEventListener("keydown", event => {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                addSupportBlock(customInput.value);
+            }
+        });
+        previewToggleBtn?.addEventListener("click", () => {
+            queryGeneration++;
+            queryPending = false;
+            previewMode = !previewMode;
+            pickingItemId = "";
+            pendingCandidatePos = null;
+            pendingCandidateDim = "";
+            unbindingItemId = "";
+            feedbackMessage = "";
+            renderSupport();
+        });
+        previewExitBtn?.addEventListener("click", () => {
+            queryGeneration++;
+            queryPending = false;
+            previewMode = false;
+            pickingItemId = "";
+            pendingCandidatePos = null;
+            pendingCandidateDim = "";
+            unbindingItemId = "";
+            feedbackMessage = "";
+            renderSupport();
+        });
+        recheckBtn?.addEventListener("click", handleRecheckClick);
+        toolbarRecheckBtn?.addEventListener("click", handleRecheckClick);
+
+        return {
+            beginSession(context) {
+                queryGeneration++;
+                queryPending = false;
+                queryError = "";
+                sessionId = context?.sessionId || (sessionId + 1);
+                realContext = {
+                    sessionId,
+                    zone: context?.zone || null,
+                    scanDraft: context?.scanDraft || null,
+                    detectedSupportIds: [...(context?.detectedSupportIds || [])],
+                    scanning: Boolean(context?.scanning),
+                    applied: Boolean(context?.applied),
+                    valid: Boolean(context?.valid)
+                };
+                previewMode = false;
+                pickingItemId = "";
+                pendingCandidatePos = null;
+                pendingCandidateDim = "";
+                unbindingItemId = "";
+                highlightedItemId = "";
+                feedbackMessage = "";
+                manualQueryIds = new Set();
+                legacyRemovedIds = new Set();
+                draftTouched = false;
+                liveSelection = realContext.zone?.supportBlockSelection
+                    ? Model.copy(realContext.zone.supportBlockSelection) : null;
+                liveReceived = Boolean(liveSelection);
+                wasAreaStale = isAreaStale();
+                if (wasAreaStale) {
+                    clearStaleCandidatesAndPickers();
+                }
+                draftAssignments = new Map();
+                const initialDim = realContext.zone?.dimension || realContext.scanDraft?.dimension || "";
+                const initialEntries = Adapter.normalizeSupportAssignments(
+                    realContext.zone?.supportBlockAssignments || [],
+                    initialDim
+                );
+                for (const entry of initialEntries) {
+                    draftAssignments.set(entry.itemId, entry);
+                }
+                rebuildRealState();
+                renderSupport();
+                if (realContext.scanning && realContext.scanDraft && realContext.valid) {
+                    void queryLiveSelection({userTriggered: false});
+                }
+            },
+            syncFromZone(context) {
+                if (!context) return;
+                if (context.sessionId && context.sessionId !== sessionId) {
+                    this.beginSession(context);
+                    return;
+                }
+                realContext = {
+                    ...realContext,
+                    zone: context.zone ?? realContext.zone,
+                    scanDraft: context.scanDraft ?? null,
+                    detectedSupportIds: [...(context.detectedSupportIds || [])],
+                    scanning: Boolean(context.scanning),
+                    applied: Boolean(context.applied),
+                    valid: Boolean(context.valid)
+                };
+                const nextStale = isAreaStale();
+                if (!realContext.scanning || !realContext.valid) {
+                    queryGeneration++;
+                    queryPending = false;
+                }
+                if (nextStale) {
+                    wasAreaStale = true;
+                    clearStaleCandidatesAndPickers();
+                } else if (wasAreaStale) {
+                    wasAreaStale = false;
+                    if (realContext.scanning && realContext.scanDraft && realContext.valid
+                            && !liveSelection) {
+                        rebuildRealState();
+                        if (!previewMode) renderSupport();
+                        void queryLiveSelection({userTriggered: false});
+                        return;
+                    }
+                }
+                rebuildRealState();
+                if (!previewMode) renderSupport();
+            },
+            applyLiveSelection(selection, {detectedSupportIds = [], hasField = true,
+                scanDraft = undefined, scanning = undefined, valid = undefined} = {}) {
+                queryGeneration++;
+                queryPending = false;
+                queryError = "";
+                if (Array.isArray(detectedSupportIds)) {
+                    realContext.detectedSupportIds = [...detectedSupportIds];
+                }
+                if (scanDraft !== undefined) realContext.scanDraft = scanDraft;
+                if (scanning !== undefined) realContext.scanning = Boolean(scanning);
+                if (valid !== undefined) realContext.valid = Boolean(valid);
+                if (isAreaStale()) {
+                    wasAreaStale = true;
+                    clearStaleCandidatesAndPickers();
+                    rebuildRealState();
+                    if (!previewMode) renderSupport();
+                    return;
+                }
+                wasAreaStale = false;
+                pickingItemId = "";
+                pendingCandidatePos = null;
+                pendingCandidateDim = "";
+                liveSelection = hasField && selection ? Model.copy(selection) : null;
+                liveReceived = true;
+                // Strictly preserve draftAssignments; never write response selectedPosition back to draft.
+                rebuildRealState();
+                if (!previewMode) renderSupport();
+            },
+            invalidateQueries({areaChanged = false} = {}) {
+                queryGeneration++;
+                queryPending = false;
+                if (areaChanged) {
+                    wasAreaStale = true;
+                    clearStaleCandidatesAndPickers();
+                }
+            },
+            syncFromForm() {
+                if (previewMode) return;
+                rebuildRealState();
+                renderSupport();
+            },
+            getQueryData() {
+                return {
+                    assignments: currentDraftAssignmentList(),
+                    supportBlockIds: currentExtraQueryIds()
+                };
+            },
+            getSummary() {
+                const stateNow = realState || rebuildRealState();
+                if (!stateNow) return null;
+                const problems = stateNow.items.filter(item => Boolean(item.problem || item.stale));
+                return {
+                    total: stateNow.items.length,
+                    assignedCount: stateNow.items.filter(item => item.selectedPosition && !item.stale).length,
+                    problemCount: problems.length,
+                    zoneProblem: queryError || stateNow.problem,
+                    problems
+                };
+            },
+            getSaveAssignments() {
+                if (!realContext.scanning) {
+                    if (Array.isArray(realContext.zone?.supportBlockAssignments)) {
+                        return Adapter.normalizeSupportAssignments(
+                            realContext.zone.supportBlockAssignments,
+                            realContext.zone.dimension || realContext.scanDraft?.dimension || ""
+                        );
+                    }
+                    return null;
+                }
+                if (liveSelection?.supportSelectionAvailable
+                        || draftTouched
+                        || Array.isArray(realContext.zone?.supportBlockAssignments)) {
+                    return currentDraftAssignmentList();
+                }
+                return null;
+            },
+            focusItem(itemId) {
+                queryGeneration++;
+                queryPending = false;
+                previewMode = false;
+                highlightedItemId = itemId;
+                renderSupport();
+                const target = listHost.querySelector(`[data-item-id="${CSS.escape(itemId)}"]`);
+                target?.scrollIntoView?.({behavior: "smooth", block: "center"});
+            }
+        };
     }
 
     bindCategoryOptions(globalCategoryContext);
+    supportController = createSupportBlocksController();
+    nodes.storageCards.forEach(card => {
+        card.addEventListener("click", () => {
+            const value = card.dataset.storageChoice;
+            const control = globalCategoryContext.selects.find(item => item.key === "storageMethod");
+            if (!value || !control) return;
+            if (control.select.value !== value) {
+                control.select.value = value;
+                syncCategorySelect(control);
+                updateCategoryOptionState(globalCategoryContext, true);
+                for (const bindingCard of nodes.categoryBindings.children) {
+                    updateCategoryOptionState(bindingOptions.get(bindingCard), false);
+                }
+                scanEditor?.markStorageChanged?.();
+            }
+        });
+    });
     scanEditor = window.StowlingCoordinateScan.create(nodes.categoryFields, {
         setupRow: nodes.categorySetupRow,
         getTitle: () => nodes.name.value.trim() || selectedCoordinate()?.name || "母版画布",
@@ -2821,6 +4148,17 @@
         },
         readRegion: () => readRegionFields(nodes.categoryOverall),
         readBindings: readCategoryBindings,
+        readBindingsCount: () => nodes.categoryBindings.children.length,
+        readGroupExceptions: () => Array.from(nodes.categoryBindings.children, (card, index) => {
+            const enabled = card.querySelector(".category-binding-enabled")?.checked;
+            if (!enabled) return null;
+            const name = card.querySelector(".category-binding-name")?.value.trim() || `绑定组 ${index + 1}`;
+            const ctx = bindingOptions.get(card);
+            const opts = ctx ? readCategoryOptions(ctx) : null;
+            const method = {bulk: "散货", mixed: "混合", "per-item": "自动打包", box: "纯盒"}[
+                opts?.storageMethod] || "独立规则";
+            return {name, summary: method};
+        }).filter(Boolean),
         writeBindings: renderCategoryBindings,
         readOptions: readCategoryOptions,
         writeOptions: options => writeCategoryOptions(options),
@@ -2839,6 +4177,22 @@
             return () => syncCategorySelect(control);
         },
         changed: () => { dirty = true; },
+        getSupportSummary: () => supportController?.getSummary?.() || null,
+        getSupportQueryData: () => supportController?.getQueryData?.()
+            || {assignments: [], supportBlockIds: []},
+        focusSupportItem: itemId => supportController?.focusItem?.(itemId),
+        onSessionStart: statePayload => {
+            supportController?.beginSession?.(statePayload);
+        },
+        onStateUpdated: statePayload => {
+            supportController?.syncFromZone?.(statePayload);
+        },
+        onSupportSelectionReceived: (selection, meta) => {
+            supportController?.applyLiveSelection?.(selection, meta);
+        },
+        onSupportInvalidate: meta => {
+            supportController?.invalidateQueries?.(meta);
+        },
         syncOptionState: () => {
             updateCategoryOptionState(globalCategoryContext, false);
             for (const card of nodes.categoryBindings.children) {
@@ -2856,8 +4210,22 @@
                 submit.removeAttribute("title");
                 if (nodes.status.dataset.scanBlocked === "true") setStatus("");
             }
+            const nextStep = meta?.nextStep || null;
+            nextStepActionType = nextStep?.actionType || "";
+            if (nodes.nextStep && nodes.nextStepText) {
+                if (nextStep && nextStep.text) {
+                    nodes.nextStep.hidden = false;
+                    nodes.nextStep.dataset.tone = nextStep.tone || "idle";
+                    nodes.nextStepText.textContent = nextStep.text;
+                } else {
+                    nodes.nextStep.hidden = true;
+                    nodes.nextStepText.textContent = "";
+                }
+            }
             if (nodes.jumpApply) {
-                nodes.jumpApply.hidden = !meta?.jumpToCanvas;
+                const showAction = Boolean(nextStep?.actionLabel && nextStep?.actionType);
+                nodes.jumpApply.hidden = !showAction;
+                if (showAction) nodes.jumpApply.textContent = nextStep.actionLabel;
             }
             if (nodes.stageBadge) {
                 if (meta?.stageText) {
@@ -2873,7 +4241,8 @@
         }
     });
     nodes.jumpApply?.addEventListener("click", () => {
-        scanEditor?.focusApply?.();
+        if (nextStepActionType) scanEditor?.handleNextStepAction?.(nextStepActionType);
+        else scanEditor?.focusApply?.();
     });
     document.addEventListener("pointerdown", event => {
         if (kindMenuOpen && !nodes.kindWrap.contains(event.target)) setKindMenuOpen(false);
@@ -2919,10 +4288,10 @@
     nodes.duplicate.addEventListener("click", duplicateCoordinate);
     nodes.remove.addEventListener("click", deleteCoordinate);
     nodes.radius.required = false;
-    S.bindCoordinateInputs(nodes.x, nodes.y, nodes.z);
+    bindValidatedCoordinateTriple(nodes.x, nodes.y, nodes.z);
     for (const fields of [nodes.region, nodes.categoryOverall]) {
         for (const corner of [fields.first, fields.second]) {
-            S.bindCoordinateInputs(corner.x, corner.y, corner.z);
+            bindValidatedCoordinateTriple(corner.x, corner.y, corner.z);
         }
     }
     render();

@@ -148,10 +148,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
             capture.observe(world);
             if (scan == null) {
                 result = dev.stowling.v2.scan.CategoryScanEngine.preview(world, options, capture::stage,
-                        request.supportBlockAssignments());
-                if (request.previousScan() != null) {
-                    result = dev.stowling.v2.scan.CategoryRescan.fromPrevious(result, request.previousScan());
-                }
+                        request.supportBlockAssignments(), request.previousScan());
             } else if (Boolean.TRUE.equals(request.refreshMarkers())) {
                 result = dev.stowling.v2.scan.CategoryScanEngine.refresh(world, scan, options, capture::stage,
                         request.supportBlockAssignments());
@@ -2292,7 +2289,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 throw new V2ValidationException("扫描配置不能混用自动铺满或应用到不同总选区");
             }
             var priorTemplates = existing != null && existing.scan() != null
-                    ? existing.scan().templates() : List.<CategoryBindingDefinition>of();
+                    ? dev.stowling.v2.scan.CategoryRescan.defaultsForSave(existing.scan(), requestedScan)
+                    : List.<CategoryBindingDefinition>of();
             var templates = bindings(requestedBindings, priorTemplates, options);
             dev.stowling.v2.scan.CategoryScanResult result;
             try {

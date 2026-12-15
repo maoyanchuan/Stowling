@@ -304,10 +304,10 @@
                                                      hidden>
                                                     <button type="button" role="option" tabindex="-1"
                                                             class="category-select-option"
-                                                            data-category-value="manual"
-                                                            aria-selected="true">
-                                                        <span>手动配置
-                                                            <small>自行设置区域与绑定</small>
+                                                            data-category-value="scan"
+                                                            aria-selected="false">
+                                                        <span>扫描生成 <em class="option-recommend-pill">推荐</em>
+                                                            <small>只填总选区，自动识别重复布局与展示物</small>
                                                         </span>
                                                         <svg aria-hidden="true" width="18" height="18"
                                                              viewBox="0 0 24 24" fill="none"
@@ -317,10 +317,10 @@
                                                     </button>
                                                     <button type="button" role="option" tabindex="-1"
                                                             class="category-select-option"
-                                                            data-category-value="scan"
-                                                            aria-selected="false">
-                                                        <span>扫描生成
-                                                            <small>只填总选区，自动生成配置</small>
+                                                            data-category-value="manual"
+                                                            aria-selected="true">
+                                                        <span>手动配置
+                                                            <small>自行设置区域与绑定</small>
                                                         </span>
                                                         <svg aria-hidden="true" width="18" height="18"
                                                              viewBox="0 0 24 24" fill="none"
@@ -396,6 +396,7 @@
                                         <input id="coordinate-radius" name="radius" type="number" min="0"
                                                max="128" step="1" required>
                                     </label>
+                                    <p class="coord-paste-hint">在 X / Y / Z 任意一格粘贴一整组三个整数坐标，校验有效后将自动填入。</p>
                                 </div>
                             </div>
 
@@ -442,30 +443,278 @@
                                         </div>
                                     </fieldset>
                                 </div>
+                                <p class="coord-paste-hint">每个角点均支持直接粘贴一整组 X Y Z 整数坐标。</p>
                             </div>
 
                             <div id="category-zone-fields" class="coordinate-kind-fields" hidden>
                                 <div class="coordinate-region-stack">
-                                    <div id="category-scan-tabs" class="coord-workspace-tabs" role="tablist"
-                                         aria-label="分类区扫描分区" hidden>
-                                        <button type="button" role="tab" id="scan-tab-setup"
-                                                data-scan-tab="setup" aria-selected="true">
-                                            <span class="tab-step">1</span>
-                                            <span>选区与扫描</span>
+                                    <div id="category-workspace-tabs" class="coord-workspace-tabs coord-workspace-tabs--four"
+                                         role="tablist" aria-label="分类区工作分区">
+                                        <button type="button" role="tab" id="zone-tab-overview"
+                                                data-zone-tab="overview" aria-selected="true"
+                                                aria-controls="zone-panel-overview">
+                                            <span>概览</span>
+                                            <span id="zone-tab-overview-badge" class="tab-pill" hidden></span>
                                         </button>
-                                        <button type="button" role="tab" id="scan-tab-canvas"
-                                                data-scan-tab="canvas" aria-selected="false">
-                                            <span class="tab-step">2</span>
-                                            <span>母版画布</span>
-                                            <span id="scan-tab-canvas-badge" class="tab-pill" hidden></span>
+                                        <button type="button" role="tab" id="zone-tab-classification"
+                                                data-zone-tab="classification" aria-selected="false"
+                                                aria-controls="zone-panel-classification">
+                                            <span>分类管理</span>
+                                            <span id="zone-tab-classification-badge" class="tab-pill" hidden></span>
                                         </button>
-                                        <button type="button" role="tab" id="scan-tab-rules"
-                                                data-scan-tab="rules" aria-selected="false">
-                                            <span class="tab-step">3</span>
-                                            <span>储存与规则</span>
+                                        <button type="button" role="tab" id="zone-tab-storage"
+                                                data-zone-tab="storage" aria-selected="false"
+                                                aria-controls="zone-panel-storage">
+                                            <span>储存设置</span>
+                                        </button>
+                                        <button type="button" role="tab" id="zone-tab-layout"
+                                                data-zone-tab="layout" aria-selected="false"
+                                                aria-controls="zone-panel-layout">
+                                            <span>布局编辑</span>
+                                            <span id="zone-tab-layout-badge" class="tab-pill" hidden></span>
                                         </button>
                                     </div>
 
+                                    <section id="zone-panel-overview" class="zone-tab-panel" role="tabpanel"
+                                             aria-labelledby="zone-tab-overview" data-zone-panel="overview">
+                                        <div class="coord-section-card overview-hero-card">
+                                            <div class="overview-hero-head">
+                                                <div>
+                                                    <div class="overview-title-row">
+                                                        <strong id="overview-heading">上次核对概览</strong>
+                                                        <span id="overview-mode-pill" class="overview-pill">扫描生成</span>
+                                                        <span id="overview-check-pill" class="overview-pill" hidden></span>
+                                                    </div>
+                                                    <p id="overview-stats-note" class="overview-subcopy">打开已有分类区即可查看上次核对记录与常用操作。</p>
+                                                </div>
+                                                <div class="overview-primary-actions">
+                                                    <button id="overview-refresh-markers" class="primary" type="button">更新展示物</button>
+                                                    <button id="overview-view-issues" type="button">查看异常</button>
+                                                    <button id="overview-open-layout" class="ghost" type="button">进入布局编辑</button>
+                                                </div>
+                                            </div>
+
+                                            <div id="overview-stats-grid" class="overview-stats-grid">
+                                                <div class="overview-stat-card" id="overview-card-valid">
+                                                    <span class="overview-stat-label" id="overview-valid-label">有效片数</span>
+                                                    <strong class="overview-stat-value" id="overview-valid-value">尚未核对</strong>
+                                                    <small class="overview-stat-meta" id="overview-valid-meta">按片统计</small>
+                                                </div>
+                                                <div class="overview-stat-card" id="overview-card-abnormal">
+                                                    <span class="overview-stat-label" id="overview-abnormal-label">异常片数</span>
+                                                    <strong class="overview-stat-value" id="overview-abnormal-value">—</strong>
+                                                    <small class="overview-stat-meta" id="overview-abnormal-meta">待核对后显示</small>
+                                                </div>
+                                                <div class="overview-stat-card" id="overview-card-skipped">
+                                                    <span class="overview-stat-label" id="overview-skipped-label">跳过展示位</span>
+                                                    <strong class="overview-stat-value" id="overview-skipped-value">—</strong>
+                                                    <small class="overview-stat-meta" id="overview-skipped-meta">按展示位单独统计</small>
+                                                </div>
+                                                <div class="overview-stat-card overview-stat-card--action" id="overview-card-storage">
+                                                    <span class="overview-stat-label">当前储存方式</span>
+                                                    <strong class="overview-stat-value" id="overview-storage-value">散货储存</strong>
+                                                    <div class="overview-stat-footer">
+                                                        <small class="overview-stat-meta" id="overview-storage-meta">直接存放散货</small>
+                                                        <button id="overview-open-storage" class="overview-inline-link" type="button">调整储存 →</button>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div id="overview-support-strip" class="overview-support-strip" hidden>
+                                                <div class="overview-support-copy">
+                                                    <strong id="overview-support-title">支撑方块规则</strong>
+                                                    <span id="overview-support-summary"></span>
+                                                </div>
+                                                <button id="overview-open-classification" class="ghost" type="button">管理支撑方块 →</button>
+                                            </div>
+
+                                            <div id="overview-live-banner" class="overview-live-banner" role="status" aria-live="polite" hidden></div>
+                                        </div>
+
+                                        <div id="overview-more-card" class="coord-section-card zone-collapsible-card">
+                                            <button id="overview-more-toggle" type="button"
+                                                    class="category-group-trigger category-option-row zone-collapsible-trigger"
+                                                    aria-expanded="false" aria-controls="overview-more-panel">
+                                                <span class="category-option-label">更新方式与异常详情
+                                                    <small id="overview-more-summary">按需展开查看展示物更新方式与异常片明细</small>
+                                                </span>
+                                                <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
+                                                     fill="none" stroke="currentColor" stroke-width="1.8">
+                                                    <path d="m6 9 6 6 6-6"/>
+                                                </svg>
+                                            </button>
+                                            <div id="overview-more-panel" class="zone-collapsible-body" hidden>
+                                                <div id="overview-refresh-mode-host"></div>
+                                                <div class="overview-issues-section">
+                                                    <div class="overview-issues-head">
+                                                        <strong>异常详情</strong>
+                                                        <span id="overview-issues-count" class="overview-issues-count">暂无异常</span>
+                                                    </div>
+                                                    <ul id="overview-issues-list" class="overview-issues-list"></ul>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </section>
+
+                                    <section id="zone-panel-classification" class="zone-tab-panel" role="tabpanel"
+                                             aria-labelledby="zone-tab-classification" data-zone-panel="classification" hidden>
+                                        <div id="classification-manual-mode-card" class="coord-section-card" hidden>
+                                            <div class="coord-section-head">
+                                                <strong>识别方式</strong>
+                                                <small>手动配置分类区可切换标识物、容器内物品或不可堆叠大类识别。</small>
+                                            </div>
+                                            <div id="classification-manual-mode-host"></div>
+                                        </div>
+
+                                        <div id="support-blocks-section" class="coord-section-card support-blocks-card">
+                                            <div class="support-card-head">
+                                                <div>
+                                                    <strong>支撑方块</strong>
+                                                    <small>选中一种支撑方块指定实际储存列；其余作为支撑的同材质方块继续忽略。</small>
+                                                </div>
+                                                <div class="support-card-actions">
+                                                    <button id="support-toolbar-recheck" class="ghost" type="button" hidden>重新核对</button>
+                                                    <button id="support-add-toggle" type="button">＋ 添加种类</button>
+                                                    <button id="support-preview-toggle" class="ghost" type="button"
+                                                            aria-pressed="false" title="使用独立演示样例预览选位、改绑、解除与异常状态">演示样例</button>
+                                                </div>
+                                            </div>
+
+                                            <div id="support-preview-bar" class="support-preview-bar" hidden>
+                                                <div class="support-preview-bar-top">
+                                                    <span class="support-preview-tag">仅界面演示 · 不会提交给游戏</span>
+                                                    <button id="support-preview-exit" class="ghost" type="button">退出演示</button>
+                                                </div>
+                                                <div id="support-preview-scenarios" class="support-preview-scenarios" role="group"
+                                                     aria-label="演示样例场景"></div>
+                                            </div>
+
+                                            <div id="support-loading-banner" class="support-loading-banner" role="status" aria-live="polite" hidden>
+                                                <span>正在读取当前选区的支撑方块候选位置…</span>
+                                            </div>
+
+                                            <div id="support-zone-problem" class="support-alert-banner" role="alert" hidden>
+                                                <div class="support-alert-copy">
+                                                    <strong id="support-zone-problem-title">当前无法核对实际候选位置</strong>
+                                                    <p id="support-zone-problem-text"></p>
+                                                </div>
+                                                <button id="support-recheck-btn" type="button">重新核对</button>
+                                            </div>
+
+                                            <div id="support-legacy-notice" class="support-info-banner" hidden>
+                                                <span>当前服务尚未开放支撑方块按实际列选位；已保留原有忽略设置，单箱指定可继续使用下方「额外接收物品」。</span>
+                                            </div>
+
+                                            <div class="support-toolbar">
+                                                <label class="library-search support-search">
+                                                    <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15"
+                                                         fill="none" stroke="currentColor" stroke-width="1.8"
+                                                         stroke-linecap="round" stroke-linejoin="round">
+                                                        <circle cx="11" cy="11" r="7"/>
+                                                        <path d="m20 20-3.5-3.5"/>
+                                                    </svg>
+                                                    <input id="support-search" type="search" data-support-ui-only="true"
+                                                           placeholder="搜索支撑方块（如：石英块、楼梯）…"
+                                                           aria-label="搜索支撑方块" autocomplete="off">
+                                                </label>
+                                                <span id="support-count-summary" class="support-count-summary">0 种方块</span>
+                                            </div>
+
+                                            <div id="support-add-panel" class="support-add-panel" hidden>
+                                                <p class="support-add-help">点击常用建筑材质快速加入，或输入方块名称/ID 手动补充：</p>
+                                                <div id="support-preset-chips" class="support-preset-chips"></div>
+                                                <div class="support-add-custom">
+                                                    <input id="support-custom-input" type="text" data-support-ui-only="true"
+                                                           placeholder="输入方块中文名或 ID，例如：平滑石英楼梯 或 minecraft:smooth_quartz_stairs"
+                                                           aria-label="手动添加支撑方块">
+                                                    <button id="support-custom-add" class="primary" type="button">添加</button>
+                                                    <button id="support-add-cancel" class="ghost" type="button">收起</button>
+                                                </div>
+                                            </div>
+
+                                            <div id="support-blocks-list" class="support-blocks-list" aria-live="polite"></div>
+                                        </div>
+
+                                        <div id="classification-positions-card" class="coord-section-card">
+                                            <div class="coord-section-head">
+                                                <strong>忽略位置</strong>
+                                                <small>仅排除指定坐标上的标记，不影响同类物品入库或单箱指定。</small>
+                                            </div>
+                                            <div id="classification-positions-host"></div>
+                                        </div>
+
+                                        <div id="classification-bindings-card" class="coord-section-card">
+                                            <div class="coord-section-head">
+                                                <strong>额外接收物品</strong>
+                                                <small>为单个容器或标记追加额外接收的物品，与原有展示物并存。</small>
+                                            </div>
+                                            <div id="classification-bindings-host"></div>
+                                        </div>
+
+                                        <div id="classification-advanced-card" class="coord-section-card zone-collapsible-card">
+                                            <button id="classification-advanced-toggle" type="button"
+                                                    class="category-group-trigger category-option-row zone-collapsible-trigger"
+                                                    aria-expanded="false" aria-controls="classification-advanced-panel">
+                                                <span class="category-option-label">重复方块判定与高级规则
+                                                    <small id="classification-advanced-summary">按需展开重复方块判定、旧版方块编号与组内例外</small>
+                                                </span>
+                                                <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
+                                                     fill="none" stroke="currentColor" stroke-width="1.8">
+                                                    <path d="m6 9 6 6 6-6"/>
+                                                </svg>
+                                            </button>
+                                            <div id="classification-advanced-panel" class="zone-collapsible-body" hidden>
+                                                <div id="classification-repeats-host"></div>
+                                                <div id="classification-legacy-support-host" class="classification-subblock"></div>
+                                                <div id="classification-group-exceptions" class="classification-subblock" hidden>
+                                                    <div class="classification-exceptions-head">
+                                                        <strong>组内独立规则</strong>
+                                                        <button id="classification-open-layout-groups" class="ghost" type="button">在布局编辑查看 →</button>
+                                                    </div>
+                                                    <ul id="classification-exceptions-list" class="classification-exceptions-list"></ul>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </section>
+
+                                    <section id="zone-panel-storage" class="zone-tab-panel" role="tabpanel"
+                                             aria-labelledby="zone-tab-storage" data-zone-panel="storage" hidden>
+                                        <div class="coord-section-card storage-page-card">
+                                            <div class="coord-section-head">
+                                                <strong>储存方式</strong>
+                                                <small>只修改储存设置无需重新核对母版，调整后可直接点击底部保存。</small>
+                                            </div>
+                                            <div id="storage-method-cards" class="storage-method-cards" role="radiogroup"
+                                                 aria-label="选择储存方式">
+                                                <button type="button" class="storage-method-card" role="radio"
+                                                        data-storage-choice="bulk" aria-checked="true">
+                                                    <span class="storage-card-title">散货储存</span>
+                                                    <small>直接以散货存入储存列</small>
+                                                </button>
+                                                <button type="button" class="storage-method-card" role="radio"
+                                                        data-storage-choice="mixed" aria-checked="false">
+                                                    <span class="storage-card-title">散货盒子混合</span>
+                                                    <small>按配额混存，支持排列与拆盒补货</small>
+                                                </button>
+                                                <button type="button" class="storage-method-card" role="radio"
+                                                        data-storage-choice="per-item" aria-checked="false">
+                                                    <span class="storage-card-title">自动打包</span>
+                                                    <small>单种物品超出保留组数后自动装盒</small>
+                                                </button>
+                                                <button type="button" class="storage-method-card" role="radio"
+                                                        data-storage-choice="box" aria-checked="false">
+                                                    <span class="storage-card-title">纯盒储存</span>
+                                                    <small>仅存放潜影盒装物品</small>
+                                                </button>
+                                            </div>
+                                            <p id="storage-bulk-note" class="storage-bulk-note">当前为散货储存，无需额外配置配额、排列或拆盒规则。</p>
+                                            <div id="category-scan-storage" class="category-scan-storage-body"></div>
+                                        </div>
+                                    </section>
+
+                                    <section id="zone-panel-layout" class="zone-tab-panel" role="tabpanel"
+                                             aria-labelledby="zone-tab-layout" data-zone-panel="layout" hidden>
+                                        <p id="layout-page-hint" class="layout-page-hint">调整总选区、箱子结构或站位时在这里编辑；日常刷新展示物可在「概览」直接操作。</p>
                                         <fieldset id="category-region-overall-card" class="coordinate-region-card">
                                             <legend>总选区</legend>
                                             <div class="coordinate-corner-fields">
@@ -507,12 +756,6 @@
                                                 </label>
                                             </div>
                                         </fieldset>
-                                        <div id="category-scan-storage" class="coord-section-card category-scan-storage" hidden>
-                                            <div class="coord-section-head">
-                                                <strong>储存策略</strong>
-                                                <small>调整储存方式或拆盒规则后可直接保存，无需重新核对母版。</small>
-                                            </div>
-                                        </div>
     <section id="category-scan-panel" class="category-scan-panel" hidden>
     <div id="category-scan-setup-card" class="coord-section-card category-scan-setup-card">
         <div id="category-scan-marker-refresh-row" class="category-option-row" hidden inert>
@@ -1285,10 +1528,17 @@
                                             <div id="category-bindings"></div>
                                         </div>
                                     </div>
+                                    </section>
                                 </div>
                             </div>
 
                             <div class="editor-footer">
+                                <div id="editor-next-step" class="editor-next-step" hidden>
+                                    <span id="editor-next-step-dot" class="next-step-dot" aria-hidden="true"></span>
+                                    <p id="editor-next-step-text" class="editor-next-step-text"></p>
+                                    <button id="editor-jump-apply" class="ghost editor-jump-apply"
+                                            type="button" hidden>去核对并应用 →</button>
+                                </div>
                                 <div class="editor-actions">
                                     <div class="editor-actions-main">
                                         <button class="primary" type="submit">保存坐标</button>
@@ -1301,8 +1551,6 @@
                                 <div class="editor-status-row">
                                     <p id="editor-status" class="editor-status" role="status" aria-live="polite">
                                     </p>
-                                    <button id="editor-jump-apply" class="ghost editor-jump-apply"
-                                            type="button" hidden>去确认母版 →</button>
                                 </div>
                             </div>
                         </form>

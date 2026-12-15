@@ -668,11 +668,12 @@ public final class V2ControlServer implements AutoCloseable {
             requireFieldsAny(json, Set.of("area", "scan", "categoryOptions", "refreshMarkers",
                     "previousScan", "supportBlockAssignments", "supportBlockIds", "supportSelectionOnly"), Set.of("area"));
             dev.stowling.v2.config.CategoryScanJson.area(json.get("area"));
-            sendJson(exchange, 200, service.scanCategoryZone(new dev.stowling.v2.control.CategoryScanRequest(
+            var result = service.scanCategoryZone(new dev.stowling.v2.control.CategoryScanRequest(
                     V2Json.gson().fromJson(json.get("area"), dev.stowling.v2.model.AreaBounds.class),
                     categoryScan(json, "scan"), categoryOptions(json), optionalBoolean(json, "refreshMarkers"),
                     categoryScan(json, "previousScan"), dev.stowling.v2.config.SupportBlockJson.read(json),
-                    stringArray(json, "supportBlockIds"), optionalBoolean(json, "supportSelectionOnly"))));
+                    stringArray(json, "supportBlockIds"), optionalBoolean(json, "supportSelectionOnly")));
+            sendJson(exchange, 200, WebViews.editorScan(result));
             return;
         }
         if ("/v1/category-zones".equals(path)) {
@@ -690,7 +691,7 @@ public final class V2ControlServer implements AutoCloseable {
                 sendJson(
                         exchange,
                         201,
-                        service.createCategoryZone(categoryZoneRequest(json))
+                        WebViews.savedZones(service.createCategoryZone(categoryZoneRequest(json)))
                 );
             } else {
                 throw methodNotAllowed("GET, POST");
@@ -711,8 +712,9 @@ public final class V2ControlServer implements AutoCloseable {
                         Set.of("revision", "name", "bindings")
                 );
                 dev.stowling.v2.config.CategoryStandingMigration.migrate(json);
-                preserveCategorySettings(json, service.categoryZone(id));
-                sendJson(exchange, 200, service.updateCategoryZone(
+                var scan = categoryScan(json, "scan");
+                preserveCategorySettings(json, service.categoryZone(id), scan);
+                var updated = service.updateCategoryZone(
                         id,
                         new CategoryZoneUpdateRequest(
                                 string(json, "revision"),
@@ -721,10 +723,11 @@ public final class V2ControlServer implements AutoCloseable {
                                 categoryExpansion(json),
                                 categoryOptions(json),
                                 areaBounds(json, "overallArea"),
-                                categoryScan(json, "scan"), optionalBoolean(json, "reverifyScanOnSave"),
+                                scan, optionalBoolean(json, "reverifyScanOnSave"),
                                 dev.stowling.v2.config.SupportBlockJson.read(json)
                         )
-                ));
+                );
+                sendJson(exchange, 200, WebViews.savedZones(updated));
             } else if ("DELETE".equals(method)) {
                 sendJson(exchange, 200, service.deleteCategoryZone(
                         id,
@@ -1490,9 +1493,11 @@ public final class V2ControlServer implements AutoCloseable {
     }
 
     // Legacy editors omit controls they do not understand. An explicit false or [] still wins.
-    private static void preserveCategorySettings(JsonObject json, dev.stowling.v2.model.CategoryZoneDefinition zone) {
+    private static void preserveCategorySettings(JsonObject json, dev.stowling.v2.model.CategoryZoneDefinition zone,
+            dev.stowling.v2.scan.CategoryScanDefinition scan) {
         preserveRecognition(json, zone.categoryOptions());
-        var prior = zone.scan() == null ? zone.bindings() : zone.scan().templates();
+        var prior = zone.scan() == null ? zone.bindings() : scan == null ? zone.scan().templates()
+                : dev.stowling.v2.scan.CategoryRescan.defaultsForSave(zone.scan(), scan);
         var entries = array(json, "bindings");
         if (entries.size() != prior.size()) return;
         for (int index = 0; index < prior.size(); index++) {

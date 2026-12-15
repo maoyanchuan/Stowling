@@ -1,12 +1,18 @@
 package dev.stowling.v2.api;
 
+import com.google.gson.JsonArray;
 import dev.stowling.inventory.WarehouseInventory;
 import dev.stowling.inventory.WarehouseInventory.Area;
 import dev.stowling.inventory.WarehouseInventory.Container;
 import dev.stowling.inventory.WarehouseInventory.Entry;
+import dev.stowling.v2.control.CategoryZoneListResponse;
 import dev.stowling.v2.control.RunListResponse;
 import dev.stowling.v2.control.V2ControlService.CoordinateDirectory;
+import dev.stowling.v2.model.CategoryBindingDefinition;
+import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.runtime.TaskRunSnapshot;
+import dev.stowling.v2.scan.CategoryScanDefinition;
+import dev.stowling.v2.scan.CategoryScanResult;
 import dev.stowling.v2.runtime.TaskRunState;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -81,9 +87,47 @@ final class WebViews {
         if (view != null && view.startsWith("zone:")) {
             var zone = data.categoryZones().stream().filter(item -> view.equals("zone:" + item.id()))
                     .findFirst().orElseThrow(() -> new V2ControlServer.RequestFailure(404, "not_found", "分类区已不存在"));
-            return Map.of("revision", data.revision(), "categoryZones", List.of(zone));
+            return Map.of("revision", data.revision(), "categoryZones", List.of(editorZone(zone)));
         }
         return data;
+    }
+
+    static Object savedZones(CategoryZoneListResponse response) {
+        return Map.of("revision", response.revision(), "categoryZones",
+                response.categoryZones().stream().map(WebViews::editorZone).toList());
+    }
+
+    static Object editorScan(CategoryScanResult result) {
+        return editorGroups(result, result.bindings(), result.scan());
+    }
+
+    private static Object editorZone(CategoryZoneDefinition zone) {
+        return editorGroups(zone, zone.bindings(), zone.scan());
+    }
+
+    // The editor infers an omitted quota from the policy, but treats an explicit null as invalid.
+    // Project only legacy groups, without filling in a quota in the stored or effective rules.
+    private static Object editorGroups(Object source, List<CategoryBindingDefinition> bindings,
+            CategoryScanDefinition scan) {
+        if (bindings.stream().noneMatch(WebViews::missingQuota)
+                && (scan == null || scan.templates().stream().noneMatch(WebViews::missingQuota))) return source;
+        var json = V2Json.gson().toJsonTree(source).getAsJsonObject();
+        omitMissingQuotas(json.getAsJsonArray("bindings"), bindings);
+        if (scan != null) omitMissingQuotas(json.getAsJsonObject("scan").getAsJsonArray("templates"), scan.templates());
+        return json;
+    }
+
+    private static boolean missingQuota(CategoryBindingDefinition group) {
+        var options = group.categoryOptions();
+        return options != null && options.bulkStacks() == null && options.bulkPercent() == null;
+    }
+
+    private static void omitMissingQuotas(JsonArray rows, List<CategoryBindingDefinition> groups) {
+        for (int i = 0; i < groups.size(); i++) {
+            if (missingQuota(groups.get(i))) {
+                rows.get(i).getAsJsonObject().getAsJsonObject("categoryOptions").remove("bulkStacks");
+            }
+        }
     }
 
     private static final class Row {

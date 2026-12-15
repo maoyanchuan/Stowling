@@ -247,6 +247,12 @@
                     : enclosingRegion(raw.bindings),
                 setupMode: raw.scan ? "scan" : "manual",
                 scan: raw.scan ? copy(raw.scan) : null,
+                ...(raw.dimension ? {dimension: String(raw.dimension)} : {}),
+                ...(raw.lastCheck !== undefined ? {lastCheck: copy(raw.lastCheck)} : {}),
+                ...(raw.supportBlockSelection
+                    ? {supportBlockSelection: copy(raw.supportBlockSelection)} : {}),
+                ...(Array.isArray(raw.supportBlockAssignments)
+                    ? {supportBlockAssignments: copy(raw.supportBlockAssignments)} : {}),
                 bindings: source.slice(0, count).map((binding, index) => ({
                     id: raw.scan ? binding.id : `${raw.id}-${index}`,
                     name: String(binding.name || ""),
@@ -422,13 +428,41 @@
             if (value.scan.attachmentSlots) result.scan.attachmentSlots = slots;
             delete result.scan.refreshMarkersWithTemplate;
             delete result.scan.preserveStationsOnRescan;
+            delete result.scan.supportBlockSelection;
+            delete result.scan.supportBlockAssignments;
+            delete result.scan.supportBlockIds;
+            delete result.scan.supportSelectionOnly;
             result.scan.markerRefreshMode = value.scan.markerRefreshMode === "before-task"
                 ? "before-task" : "manual";
             if (value.reverifyScanOnSave) {
                 result.reverifyScanOnSave = true;
             }
         }
+        if (Array.isArray(value.supportBlockAssignments)) {
+            result.supportBlockAssignments = normalizeSupportAssignments(
+                value.supportBlockAssignments, value.dimension || value.scan?.dimension || ""
+            );
+        }
         return result;
+    }
+
+    /** @param {Array<object>} entries @param {string} [defaultDimension] @returns {Array<object>} */
+    function normalizeSupportAssignments(entries, defaultDimension = "") {
+        const deduped = new Map();
+        for (const entry of entries || []) {
+            const itemId = String(entry?.itemId || "").trim();
+            const pos = entry?.position;
+            if (!itemId || !pos || !["x", "y", "z"].every(axis => Number.isInteger(pos[axis]))) {
+                continue;
+            }
+            const dimension = String(entry.dimension || defaultDimension || "").trim();
+            deduped.set(itemId, {
+                itemId,
+                ...(dimension ? {dimension} : {}),
+                position: {x: pos.x, y: pos.y, z: pos.z}
+            });
+        }
+        return Array.from(deduped.values());
     }
 
     /** @param {object} scan @returns {object[]} */
@@ -439,6 +473,607 @@
             optionsEnabled: Boolean(binding.optionsEnabled),
             categoryOptions: binding.categoryOptions ? copy(binding.categoryOptions) : null}));
     }
+
+    const BLOCK_ZH_NAMES = Object.freeze({
+        "minecraft:quartz_block": "石英块",
+        "minecraft:smooth_quartz": "平滑石英块",
+        "minecraft:quartz_stairs": "石英楼梯",
+        "minecraft:smooth_quartz_stairs": "平滑石英楼梯",
+        "minecraft:quartz_slab": "石英台阶",
+        "minecraft:smooth_quartz_slab": "平滑石英台阶",
+        "minecraft:chiseled_quartz_block": "雕纹石英块",
+        "minecraft:quartz_pillar": "石英柱",
+        "minecraft:quartz_bricks": "石英砖",
+        "minecraft:stone": "石头",
+        "minecraft:smooth_stone": "平滑石头",
+        "minecraft:smooth_stone_slab": "平滑石台阶",
+        "minecraft:cobblestone": "圆石",
+        "minecraft:stone_bricks": "石砖",
+        "minecraft:deepslate": "深板岩",
+        "minecraft:cobbled_deepslate": "深板岩圆石",
+        "minecraft:polished_deepslate": "磨制深板岩",
+        "minecraft:deepslate_bricks": "深板岩砖",
+        "minecraft:deepslate_tiles": "深板岩瓦",
+        "minecraft:oak_planks": "橡木木板",
+        "minecraft:spruce_planks": "云杉木板",
+        "minecraft:birch_planks": "白桦木板",
+        "minecraft:dark_oak_planks": "深色橡木木板",
+        "minecraft:glass": "玻璃",
+        "minecraft:tinted_glass": "遮光玻璃",
+        "minecraft:white_stained_glass": "白色染色玻璃",
+        "minecraft:light_gray_stained_glass": "淡灰色染色玻璃",
+        "minecraft:gray_stained_glass": "灰色染色玻璃",
+        "minecraft:white_concrete": "白色混凝土",
+        "minecraft:light_gray_concrete": "淡灰色混凝土",
+        "minecraft:gray_concrete": "灰色混凝土",
+        "minecraft:black_concrete": "黑色混凝土",
+        "minecraft:iron_block": "铁块",
+        "minecraft:sea_lantern": "海晶灯",
+        "minecraft:glowstone": "荧石",
+        "minecraft:shroomlight": "菌光体",
+        "minecraft:obsidian": "黑曜石",
+        "minecraft:sculk": "幽匿块",
+        "minecraft:sandstone": "砂岩",
+        "minecraft:smooth_sandstone": "平滑砂岩",
+        "minecraft:terracotta": "陶瓦",
+        "minecraft:bricks": "红砖块",
+        "minecraft:calcite": "方解石",
+        "minecraft:tuff": "凝灰岩",
+        "minecraft:andesite": "安山岩",
+        "minecraft:polished_andesite": "磨制安山岩",
+        "minecraft:diorite": "闪长岩",
+        "minecraft:polished_diorite": "磨制闪长岩",
+        "minecraft:granite": "花岗岩",
+        "minecraft:polished_granite": "磨制花岗岩",
+        "minecraft:blackstone": "黑石",
+        "minecraft:polished_blackstone": "磨制黑石",
+        "minecraft:basalt": "玄武岩",
+        "minecraft:end_stone": "末地石",
+        "minecraft:netherrack": "下界岩",
+        "minecraft:prismarine": "海晶石",
+        "minecraft:purpur_block": "紫珀块",
+        "minecraft:white_wool": "白色羊毛",
+        "minecraft:dirt": "泥土",
+        "minecraft:grass_block": "草方块",
+        "minecraft:sand": "沙子",
+        "minecraft:gravel": "沙砾",
+        "minecraft:ice": "冰",
+        "minecraft:packed_ice": "浮冰",
+        "minecraft:blue_ice": "蓝冰",
+        "minecraft:chest": "箱子",
+        "minecraft:trapped_chest": "陷阱箱",
+        "minecraft:barrel": "木桶",
+        "minecraft:hopper": "漏斗",
+        "minecraft:shulker_box": "潜影盒",
+        "minecraft:iron_ingot": "铁锭",
+        "minecraft:gold_ingot": "金锭",
+        "minecraft:copper_ingot": "铜锭",
+        "minecraft:netherite_ingot": "下界合金锭",
+        "minecraft:iron_nugget": "铁粒",
+        "minecraft:gold_nugget": "金粒",
+        "minecraft:diamond": "钻石",
+        "minecraft:emerald": "绿宝石",
+        "minecraft:redstone": "红石粉",
+        "minecraft:lapis_lazuli": "青金石",
+        "minecraft:coal": "煤炭",
+        "minecraft:charcoal": "木炭",
+        "minecraft:quartz": "下界石英",
+        "minecraft:glowstone_dust": "荧石粉",
+        "minecraft:blaze_rod": "烈焰棒",
+        "minecraft:ender_pearl": "末影珍珠",
+        "minecraft:bone": "骨头",
+        "minecraft:gunpowder": "火药",
+        "minecraft:string": "线",
+        "minecraft:arrow": "箭",
+        "minecraft:slime_ball": "黏液球",
+        "minecraft:stick": "木棍",
+        "minecraft:torch": "火把",
+        "minecraft:redstone_torch": "红石火把",
+        "minecraft:repeater": "红石中继器",
+        "minecraft:comparator": "红石比较器",
+        "minecraft:piston": "活塞",
+        "minecraft:sticky_piston": "黏性活塞",
+        "minecraft:observer": "侦测器",
+        "minecraft:dropper": "投掷器",
+        "minecraft:dispenser": "发射器",
+        "minecraft:clay_ball": "黏土球",
+        "minecraft:paper": "纸",
+        "minecraft:book": "书",
+        "minecraft:leather": "皮革",
+        "minecraft:wheat": "小麦",
+        "minecraft:sugar_cane": "甘蔗",
+        "minecraft:bamboo": "竹子",
+        "minecraft:oak_log": "橡木原木",
+        "minecraft:spruce_log": "云杉原木",
+        "minecraft:birch_log": "白桦原木",
+        "minecraft:dark_oak_log": "深色橡木原木",
+        "minecraft:iron_ore": "铁矿石",
+        "minecraft:gold_ore": "金矿石",
+        "minecraft:diamond_ore": "钻石矿石"
+    });
+
+    const COMMON_SUPPORT_PRESETS = Object.freeze([
+        "minecraft:quartz_block",
+        "minecraft:smooth_quartz",
+        "minecraft:quartz_stairs",
+        "minecraft:smooth_quartz_stairs",
+        "minecraft:quartz_slab",
+        "minecraft:smooth_quartz_slab",
+        "minecraft:smooth_stone",
+        "minecraft:glass",
+        "minecraft:white_concrete",
+        "minecraft:deepslate_bricks"
+    ]);
+
+    /** @param {string} value @returns {boolean} */
+    function isResourceId(value) {
+        return /^[a-z0-9_.-]+:[a-z0-9_./-]+$/i.test(String(value || "").trim());
+    }
+
+    /** @param {string} itemId @param {string} [explicitName] @returns {string} */
+    function displayNameForBlock(itemId, explicitName = "") {
+        const direct = String(explicitName || "").trim();
+        if (direct) return direct;
+        const raw = String(itemId || "").trim();
+        if (!raw) return "未命名物品";
+        if (!isResourceId(raw) && /[^\x00-\x7f]/.test(raw)) return raw;
+        const normalized = raw.toLowerCase();
+        if (BLOCK_ZH_NAMES[normalized]) return BLOCK_ZH_NAMES[normalized];
+        return normalized.replace(/^minecraft:/, "").replaceAll("_", " ") || "未命名物品";
+    }
+
+    /** @param {string} itemId @returns {string} */
+    function iconKindForBlock(itemId) {
+        const id = String(itemId || "").toLowerCase();
+        if (id.includes("stairs")) return "stairs";
+        if (id.includes("slab")) return "slab";
+        if (id.includes("glass")) return "glass";
+        if (id.includes("quartz")) return "quartz";
+        if (id.includes("planks") || id.includes("wood") || id.includes("log")) return "wood";
+        if (id.includes("stone") || id.includes("deepslate") || id.includes("brick")) return "stone";
+        return "block";
+    }
+
+    /** @param {string} text @returns {string[]} */
+    function parseSupportBlockIds(text) {
+        return [...new Set(String(text || "").split(/[\s,，;；]+/).map(s => s.trim()).filter(Boolean))];
+    }
+
+    /** @param {string|null|undefined} value @returns {string} */
+    function normalizeDimension(value) {
+        return String(value || "").trim().toLowerCase();
+    }
+
+    /** @param {object|null|undefined} a @param {object|null|undefined} b @returns {boolean} */
+    function samePosition(a, b) {
+        return Boolean(a && b && a.x === b.x && a.y === b.y && a.z === b.z);
+    }
+
+    /**
+     * Compare two selections by both dimension and XYZ coordinates.
+     * @param {object|null|undefined} aPos
+     * @param {string|null|undefined} aDim
+     * @param {object|null|undefined} bPos
+     * @param {string|null|undefined} bDim
+     * @returns {boolean}
+     */
+    function sameSelection(aPos, aDim, bPos, bDim) {
+        if (!samePosition(aPos, bPos)) return false;
+        const leftDim = normalizeDimension(aDim);
+        const rightDim = normalizeDimension(bDim);
+        if (!leftDim && !rightDim) return true;
+        return leftDim === rightDim;
+    }
+
+    /** @param {object|null|undefined} point @returns {object|null} */
+    function clonePosition(point) {
+        if (!point || !["x", "y", "z"].every(axis => Number.isInteger(point[axis]))) return null;
+        return {x: point.x, y: point.y, z: point.z};
+    }
+
+    /**
+     * Normalize last-check statistics cleanly, distinguishing unknown/unchecked from explicit 0.
+     * @param {object|null|undefined} zone
+     * @param {object|null|undefined} scanDraft
+     * @returns {{checked: boolean, totalSlices: number|null, validSlices: number|null,
+     *   abnormalSlices: number|null, skippedDisplaySlots: number|null, groupCount: number}}
+     */
+    function extractLastCheck(zone, scanDraft) {
+        const groupCount = scanDraft?.templates?.length || zone?.bindings?.length || 0;
+        if (zone?.lastCheck && typeof zone.lastCheck === "object") {
+            const total = Number.isInteger(zone.lastCheck.totalSlices) ? zone.lastCheck.totalSlices : null;
+            const valid = Number.isInteger(zone.lastCheck.validSlices) ? zone.lastCheck.validSlices : null;
+            const abnormal = Number.isInteger(zone.lastCheck.abnormalSlices)
+                ? zone.lastCheck.abnormalSlices
+                : (total !== null && valid !== null ? Math.max(0, total - valid) : null);
+            const skipped = Number.isInteger(zone.lastCheck.skippedDisplaySlots)
+                ? zone.lastCheck.skippedDisplaySlots : null;
+            return {checked: total !== null || valid !== null, totalSlices: total,
+                validSlices: valid, abnormalSlices: abnormal,
+                skippedDisplaySlots: skipped, groupCount};
+        }
+        const sliceSource = Array.isArray(scanDraft?.slices) && scanDraft.slices.length
+            ? scanDraft
+            : (Array.isArray(zone?.scan?.slices) && zone.scan.slices.length ? zone.scan : null);
+        const slices = sliceSource ? sliceSource.slices : [];
+        if (!slices.length) {
+            return {checked: false, totalSlices: null, validSlices: null,
+                abnormalSlices: null, skippedDisplaySlots: null, groupCount};
+        }
+        const total = Number.isInteger(sliceSource.sliceCount) ? sliceSource.sliceCount : slices.length;
+        const valid = slices.filter(slice => !slice.reason).length;
+        const abnormal = slices.filter(slice => Boolean(slice.reason)).length;
+        const skipped = slices.reduce(
+            (sum, slice) => sum + (slice.skippedTemplateIds?.length || 0), 0
+        );
+        return {checked: true, totalSlices: total, validSlices: valid,
+            abnormalSlices: abnormal, skippedDisplaySlots: skipped, groupCount};
+    }
+
+    /**
+     * Independent preview-only scenarios mirroring examples.json.
+     * Tagged previewOnly: true and strictly isolated from game save requests.
+     * @returns {Array<object>}
+     */
+    function previewScenarios() {
+        return copy([
+            {
+                id: "normal-warehouse",
+                previewOnly: true,
+                name: "正常仓库",
+                dimension: "minecraft:overworld",
+                supportSelectionAvailable: true,
+                lastCheck: {totalSlices: 16, validSlices: 16, skippedDisplaySlots: 0},
+                items: [
+                    {
+                        itemId: "minecraft:quartz_block",
+                        name: "石英块",
+                        ignoreAsSupport: true,
+                        selectedPosition: {x: 108, y: 64, z: 380},
+                        candidates: [
+                            {columnLabel: "第 8 列", position: {x: 108, y: 64, z: 380},
+                                displayItems: ["铁锭"], available: true},
+                            {columnLabel: "第 12 列", position: {x: 112, y: 64, z: 380},
+                                displayItems: [], available: true}
+                        ]
+                    },
+                    {
+                        itemId: "minecraft:smooth_quartz",
+                        name: "平滑石英块",
+                        ignoreAsSupport: true,
+                        selectedPosition: {x: 109, y: 64, z: 380},
+                        candidates: [
+                            {columnLabel: "第 9 列", position: {x: 109, y: 64, z: 380},
+                                displayItems: [], available: true},
+                            {columnLabel: "第 13 列", position: {x: 113, y: 64, z: 380},
+                                displayItems: [], available: true}
+                        ]
+                    },
+                    {
+                        itemId: "minecraft:quartz_stairs",
+                        name: "石英楼梯",
+                        ignoreAsSupport: true,
+                        selectedPosition: {x: 110, y: 64, z: 380},
+                        candidates: [
+                            {columnLabel: "第 10 列", position: {x: 110, y: 64, z: 380},
+                                displayItems: [], available: true},
+                            {columnLabel: "第 14 列", position: {x: 114, y: 64, z: 380},
+                                displayItems: [], available: true}
+                        ]
+                    },
+                    {
+                        itemId: "minecraft:smooth_quartz_stairs",
+                        name: "平滑石英楼梯",
+                        ignoreAsSupport: true,
+                        selectedPosition: null,
+                        candidates: [
+                            {columnLabel: "第 11 列", position: {x: 111, y: 64, z: 380},
+                                displayItems: [], available: true},
+                            {columnLabel: "第 15 列", position: {x: 115, y: 64, z: 380},
+                                displayItems: [], available: true}
+                        ]
+                    }
+                ]
+            },
+            {
+                id: "legacy-warehouse",
+                previewOnly: true,
+                name: "旧版仓库",
+                dimension: "minecraft:overworld",
+                supportSelectionAvailable: false,
+                lastCheck: null,
+                items: [
+                    {
+                        itemId: "minecraft:quartz_block",
+                        name: "石英块",
+                        ignoreAsSupport: true,
+                        selectedPosition: null,
+                        candidates: null
+                    }
+                ]
+            },
+            {
+                id: "material-changed",
+                previewOnly: true,
+                name: "目标材质变化",
+                dimension: "minecraft:overworld",
+                supportSelectionAvailable: true,
+                lastCheck: {totalSlices: 16, validSlices: 15, skippedDisplaySlots: 0},
+                items: [
+                    {
+                        itemId: "minecraft:quartz_block",
+                        name: "石英块",
+                        ignoreAsSupport: true,
+                        selectedPosition: {x: 108, y: 64, z: 380},
+                        candidates: [
+                            {columnLabel: "第 8 列", position: {x: 108, y: 64, z: 380},
+                                displayItems: ["铁锭"], available: false, reason: "方块材质已变化"},
+                            {columnLabel: "第 12 列", position: {x: 112, y: 64, z: 380},
+                                displayItems: [], available: true}
+                        ],
+                        problem: "第 8 列已换成平滑石英块，请重新选择石英块的位置。"
+                    }
+                ]
+            },
+            {
+                id: "selection-unloaded",
+                previewOnly: true,
+                name: "选区未加载",
+                dimension: "minecraft:overworld",
+                supportSelectionAvailable: true,
+                lastCheck: null,
+                problem: "请靠近仓库，等选区完整加载后再核对。",
+                items: [
+                    {
+                        itemId: "minecraft:smooth_quartz",
+                        name: "平滑石英块",
+                        ignoreAsSupport: true,
+                        selectedPosition: {x: 109, y: 64, z: 380},
+                        candidates: null
+                    }
+                ]
+            }
+        ]);
+    }
+
+    /**
+     * Adapt either real backend zone data or an explicit preview scenario into one unified UI model.
+     * Draft assignments are kept strictly separate from server query results so stale responses
+     * can never overwrite user edits or cleared selections.
+     * @param {object} params
+     * @returns {object}
+     */
+    function adaptSupportState({zone = null, scanDraft = null, options = null,
+        detectedIds = [], previewScenario = null, liveSelection = undefined,
+        draftAssignments = undefined, manualQueryIds = [], removedIds = [],
+        areaStale = false} = {}) {
+        if (previewScenario) {
+            const dim = String(previewScenario.dimension || "minecraft:overworld");
+            const items = (previewScenario.items || []).map(item => normalizeSupportItem(item, dim));
+            return {
+                previewOnly: true,
+                scenarioId: previewScenario.id || "",
+                scenarioName: previewScenario.name || "演示样例",
+                available: Boolean(previewScenario.supportSelectionAvailable),
+                received: true,
+                areaStale: false,
+                dimension: dim,
+                problem: String(previewScenario.problem || ""),
+                lastCheck: extractLastCheck(previewScenario, null),
+                items
+            };
+        }
+        const staleArea = Boolean(areaStale);
+        const backend = staleArea
+            ? null
+            : (liveSelection !== undefined
+                ? liveSelection
+                : (zone?.supportBlockSelection || scanDraft?.supportBlockSelection || null));
+        const dimension = String(backend?.dimension || zone?.dimension || scanDraft?.dimension || "").trim();
+        const available = !staleArea && Boolean(backend?.supportSelectionAvailable);
+        const liveById = new Map();
+        for (const rawItem of backend?.items || []) {
+            const normalized = normalizeSupportItem(rawItem, dimension);
+            if (normalized.itemId) liveById.set(normalized.itemId, normalized);
+        }
+        const hasExplicitDraft = Array.isArray(draftAssignments);
+        const sourceAssignments = hasExplicitDraft
+            ? draftAssignments
+            : (Array.isArray(zone?.supportBlockAssignments)
+                ? zone.supportBlockAssignments
+                : (Array.isArray(scanDraft?.supportBlockAssignments)
+                    ? scanDraft.supportBlockAssignments : []));
+        const draftById = new Map();
+        for (const entry of normalizeSupportAssignments(sourceAssignments)) {
+            draftById.set(entry.itemId, entry);
+        }
+        const ignoreEnabled = Boolean(options?.ignoreSupportBlock);
+        const configuredIds = parseSupportBlockIds(options?.supportBlock || "");
+        const ignoredSet = new Set(ignoreEnabled ? configuredIds : []);
+        const removedSet = new Set(available ? [] : (removedIds || []));
+        const orderedIds = [];
+        const seen = new Set();
+        const addId = raw => {
+            const id = String(raw || "").trim();
+            if (!id || seen.has(id) || removedSet.has(id)) return;
+            seen.add(id);
+            orderedIds.push(id);
+        };
+        for (const id of liveById.keys()) addId(id);
+        for (const id of draftById.keys()) addId(id);
+        for (const id of configuredIds) addId(id);
+        for (const id of detectedIds || []) addId(id);
+        for (const id of manualQueryIds || []) addId(id);
+
+        const items = orderedIds.map(itemId => {
+            const live = liveById.get(itemId) || null;
+            const draft = draftById.get(itemId) || null;
+            const selectedPosition = draft ? clonePosition(draft.position) : null;
+            const selectedDimension = draft ? String(draft.dimension || "").trim() : "";
+            const effectiveDimension = selectedDimension || live?.dimension || dimension;
+            const candidates = live ? live.candidates : null;
+            const matched = selectedPosition && Array.isArray(candidates)
+                ? candidates.find(candidate => sameSelection(
+                    candidate.position,
+                    candidate.dimension || dimension,
+                    selectedPosition,
+                    effectiveDimension
+                )) || null
+                : null;
+            const crossDimension = Boolean(
+                selectedPosition && selectedDimension && dimension
+                && normalizeDimension(selectedDimension) !== normalizeDimension(dimension)
+            );
+            const serverEvaluatedDraft = Boolean(live && (
+                selectedPosition
+                    ? (sameSelection(live.selectedPosition, live.dimension || dimension,
+                        selectedPosition, effectiveDimension)
+                        || (samePosition(live.selectedPosition, selectedPosition)
+                            && Boolean(live.problem || live.stale)))
+                    : !live.selectedPosition
+            ));
+            let problem = "";
+            let stale = false;
+            if (staleArea) {
+                if (selectedPosition) {
+                    problem = "总选区已变化，请重新扫描后核对当前指定位置。";
+                    stale = true;
+                }
+            } else {
+                if (serverEvaluatedDraft) {
+                    problem = String(live.problem || (matched && !matched.available ? matched.reason : "") || "");
+                    stale = Boolean(live.stale || problem || (matched && !matched.available));
+                }
+                if (crossDimension && !problem) {
+                    problem = `已指定位置位于维度 ${selectedDimension}，与当前选区维度 ${dimension} 不一致，请重新选择位置。`;
+                    stale = true;
+                } else if (!serverEvaluatedDraft && selectedPosition && matched && !matched.available) {
+                    problem = matched.reason || "当前目标位置不可选";
+                    stale = true;
+                }
+            }
+            const ignoreAsSupport = options
+                ? ignoredSet.has(itemId)
+                : (live ? live.ignoreAsSupport : false);
+            return {
+                itemId,
+                name: displayNameForBlock(itemId, live?.name),
+                iconKind: iconKindForBlock(itemId),
+                source: live ? "live" : draft ? "saved"
+                    : (manualQueryIds?.includes(itemId) ? "manual" : "detected"),
+                dimension: effectiveDimension,
+                zoneDimension: dimension,
+                ignoreAsSupport,
+                selectedPosition,
+                selectedDimension,
+                candidates,
+                problem,
+                conflictNote: live ? live.conflictNote : "",
+                stale
+            };
+        });
+        return {
+            previewOnly: false,
+            scenarioId: "",
+            scenarioName: "",
+            available,
+            received: !staleArea && Boolean(backend),
+            areaStale: staleArea,
+            dimension,
+            problem: staleArea
+                ? "总选区已变化，旧候选位置已失效，请前往「布局编辑」重新扫描并核对布局。"
+                : String(backend?.problem || ""),
+            lastCheck: extractLastCheck(zone, scanDraft),
+            items
+        };
+    }
+
+    /** @param {object} raw @param {string} defaultDimension @returns {object} */
+    function normalizeSupportItem(raw, defaultDimension) {
+        const itemId = String(raw?.itemId || "").trim();
+        const itemDimension = String(raw?.dimension || defaultDimension || "").trim();
+        const selectedPosition = clonePosition(raw?.selectedPosition);
+        const candidates = Array.isArray(raw?.candidates)
+            ? raw.candidates.map(candidate => {
+                const storagePositions = Array.isArray(candidate?.storagePositions)
+                    ? candidate.storagePositions.map(clonePosition).filter(Boolean)
+                    : [];
+                const sliceIndex = Number.isInteger(candidate?.sliceIndex)
+                    ? candidate.sliceIndex : null;
+                return {
+                    sliceIndex,
+                    columnLabel: String(candidate?.columnLabel || ""),
+                    position: clonePosition(candidate?.position),
+                    dimension: String(candidate?.dimension || defaultDimension || itemDimension || "").trim(),
+                    storagePositions,
+                    displayItems: Array.isArray(candidate?.displayItems)
+                        ? candidate.displayItems.map(entry => String(entry || "").trim()).filter(Boolean)
+                        : [],
+                    available: candidate?.available !== false,
+                    reason: String(candidate?.reason || "")
+                };
+            }).filter(candidate => Boolean(candidate.position))
+            : null;
+        const matched = selectedPosition && candidates
+            ? candidates.find(candidate => sameSelection(
+                candidate.position, candidate.dimension || itemDimension,
+                selectedPosition, itemDimension
+            )) || null
+            : null;
+        const problem = String(raw?.problem || (matched && !matched.available ? matched.reason : "") || "");
+        return {
+            itemId,
+            name: displayNameForBlock(itemId, raw?.name),
+            iconKind: iconKindForBlock(itemId),
+            source: String(raw?.source || "detected"),
+            dimension: itemDimension,
+            zoneDimension: String(defaultDimension || "").trim(),
+            ignoreAsSupport: raw?.ignoreAsSupport !== false,
+            selectedPosition,
+            selectedDimension: selectedPosition ? itemDimension : "",
+            candidates,
+            problem,
+            conflictNote: String(raw?.conflictNote || ""),
+            stale: Boolean(raw?.stale || problem || (matched && !matched.available))
+        };
+    }
+
+    /**
+     * Extract saveable real-mode assignments (never returns data for previewOnly states).
+     * @param {object} state
+     * @returns {Array<object>|null}
+     */
+    function toSaveAssignments(state) {
+        if (!state || state.previewOnly || !state.available) return null;
+        return normalizeSupportAssignments(
+            (state.items || [])
+                .filter(item => item.selectedPosition)
+                .map(item => ({
+                    itemId: item.itemId,
+                    dimension: item.selectedDimension || item.dimension || state.dimension || "",
+                    position: item.selectedPosition
+                })),
+            state.dimension || ""
+        );
+    }
+
+    window.StowlingSupportBlockAdapter = Object.freeze({
+        BLOCK_ZH_NAMES,
+        COMMON_SUPPORT_PRESETS,
+        isResourceId,
+        displayNameForBlock,
+        iconKindForBlock,
+        parseSupportBlockIds,
+        normalizeDimension,
+        samePosition,
+        sameSelection,
+        extractLastCheck,
+        previewScenarios,
+        adaptSupportState,
+        normalizeSupportItem,
+        normalizeSupportAssignments,
+        toSaveAssignments
+    });
 
     window.StowlingCoordinateEditorModel = Object.freeze({resources, payload, ref, route, copy,
         scanBindings});

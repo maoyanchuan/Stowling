@@ -58,8 +58,7 @@ class SupportBlockRoutingTest {
             verify(zone, world);
             var refreshed = CategoryScanEngine.refresh(world, zone.scan(), OPTIONS, (s, d) -> {}, choices);
             verify(zone(refreshed, choices, OPTIONS), world);
-            var preview = CategoryScanEngine.preview(world, OPTIONS, (s, d) -> {}, choices);
-            var rescanned = CategoryRescan.fromPrevious(preview, zone.scan());
+            var rescanned = CategoryScanEngine.preview(world, OPTIONS, (s, d) -> {}, choices, zone.scan());
             verify(zone(rescanned, choices, OPTIONS), world);
         }
         var cleared = checked(world, List.of());

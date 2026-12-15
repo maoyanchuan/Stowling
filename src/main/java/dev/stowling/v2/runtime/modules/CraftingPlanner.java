@@ -498,6 +498,11 @@ public final class CraftingPlanner {
                 steps.add(new Step(recipe.layout().workstation(), inputs, recipe.result(), crafts, returned, recipe.displayId()));
             }
             add(fresh, targetKey, -Math.min(targetCount, bestCount));
+            if (dev.stowling.v2.runtime.TaskTrace.active()) {
+                dev.stowling.v2.runtime.TaskTrace.event("DECISION", "craft.plan",
+                        "目标=" + targetKey + "，需求=" + targetCount + "，可制作=" + bestCount
+                                + "，限制=" + obstacles.stream().limit(4).toList() + "，原料=" + base);
+            }
             return new CraftingPlan(context.snapshot.generation(), targetKey, targetCount, bestCount,
                     grouped(runsByRecipe, base, steps), base, fresh, allReturns, List.copyOf(obstacles));
         }

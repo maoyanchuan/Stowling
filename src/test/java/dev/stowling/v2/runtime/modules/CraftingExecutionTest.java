@@ -240,7 +240,14 @@ class CraftingExecutionTest {
         responder = req -> repeated(receipt);
         var execution = start();
         execution.poll();
-        var stopped = execution.poll();
+        var log = new dev.stowling.v2.runtime.TaskDiagnosticLog();
+        var stopped = dev.stowling.v2.runtime.TaskTrace.within(log, UUID.randomUUID(), "TASK", "1", "CRAFT",
+                execution::poll);
+        var cause = log.read(0, 20).events().stream().filter(e -> e.operation().equals("craft.receipt"))
+                .findFirst().orElseThrow();
+        assertEquals("CAUSE", cause.kind());
+        assertTrue(cause.details().contains("未确认=" + unknown));
+        assertTrue(cause.details().contains("残留=" + residues));
         assertEquals(FAILED, stopped.state());
         assertSame(stopped, execution.poll());
         assertSame(stopped, execution.cancel());

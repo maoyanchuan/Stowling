@@ -93,13 +93,22 @@ public final class CraftingExecution {
         step.inputs().values().forEach(key -> inputs.merge(key, 1, Integer::sum));
         for (var input : inputs.entrySet()) {
             upper = Math.min(upper, available.getOrDefault(input.getKey(), 0) / input.getValue());
-            if (upper == 0) return stop(State.FAILED, "未锁定原料不足：" + input.getKey());
+            if (upper == 0) {
+                dev.stowling.v2.runtime.TaskTrace.event("CAUSE", "craft.input",
+                        "原料=" + input.getKey() + "，单次需要=" + input.getValue()
+                                + "，未锁定=" + available.getOrDefault(input.getKey(), 0));
+                return stop(State.FAILED, "未锁定原料不足：" + input.getKey());
+            }
         }
         var slots = observation.get().snapshot().slots();
         int crafts = fittingCrafts(step, contents, slots, upper);
         if (crafts < upper && step.returned().isEmpty() && !inputs.containsKey(step.resultPerCraft().itemKey())) {
             crafts = continuousCrafts(step, inputs, contents, slots, crafts, upper);
         }
+        dev.stowling.v2.runtime.TaskTrace.event("DECISION", "craft.batch",
+                "工位=" + step.workstation() + " " + station.position() + "，单次产出=" + step.resultPerCraft()
+                        + "，按原料和批量上限=" + upper + "，主背包空格=" + contents.cargoFreeSlots()
+                        + "，本批可做=" + crafts + "，每次用料=" + inputs, 0, false);
         if (crafts == 0) return stop(State.FAILED, "主背包放不下本次成品和返还物");
         requestedCrafts = crafts;
         batch = workstations.start(new WorkstationInteractionRequest(station.dimension(), station.position(),
@@ -171,6 +180,15 @@ public final class CraftingExecution {
 
     private CraftingExecutionResult receive(WorkstationInteractionResult receipt) {
         if (receipt.state() == WorkstationInteractionResult.State.PENDING) return pending(receipt.reason());
+        if (dev.stowling.v2.runtime.TaskTrace.active()) {
+            boolean clean = receipt.state() == WorkstationInteractionResult.State.SUCCEEDED
+                    && receipt.unconfirmedCrafts() == 0 && receipt.residues().isEmpty();
+            dev.stowling.v2.runtime.TaskTrace.event(clean ? "RESULT" : "CAUSE", "craft.receipt",
+                    receipt.reason() + "，请求次数=" + requestedCrafts + "，确认=" + receipt.confirmedCrafts()
+                            + "，剩余=" + receipt.remainingCrafts() + "，未确认=" + receipt.unconfirmedCrafts()
+                            + "，残留=" + receipt.residues() + "，消耗=" + receipt.consumed()
+                            + "，产出=" + receipt.products() + "，返还=" + receipt.byproducts(), 0, false);
+        }
         batch = null;
         var account = request.account();
         account.confirmDeposit("managed", receipt.consumed(), Map.of());
@@ -236,6 +254,9 @@ public final class CraftingExecution {
     }
 
     private CraftingExecutionResult stop(State state, String reason) {
+        dev.stowling.v2.runtime.TaskTrace.event(state == State.FAILED ? "CAUSE" : "OUTCOME", "craft.stop",
+                reason + "，目标=" + request.plan().targetKey() + "，已完成步骤=" + stepIndex
+                        + "，已确认制作次数=" + confirmed + "，累计产出=" + products, 0, false);
         terminal = new CraftingExecutionResult(state, reason, stepIndex, confirmed, 0,
                 consumed, products, byproducts, List.of());
         return terminal;

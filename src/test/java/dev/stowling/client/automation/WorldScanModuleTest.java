@@ -27,6 +27,22 @@ class WorldScanModuleTest {
     private final List<String> reads = new ArrayList<>();
     private final Set<Integer> loadedX = Set.of(-1, 0);
 
+    @Test
+    void emptyScanAndMissingChunkHaveDifferentDiagnostics() {
+        var log = new dev.stowling.v2.runtime.TaskDiagnosticLog();
+        var bounds = ScanBounds.around(new BlockPosition(1, 64, 1), 1);
+        var targets = new WorldScanModule.Targets(Set.of("minecraft:chest"), Set.of(), false);
+        dev.stowling.v2.runtime.TaskTrace.within(log, java.util.UUID.randomUUID(), "TASK", "1", "SCAN", () -> {
+            WorldScanModule.recordScan("overworld", bounds, targets, new WorldScanResult("", List.of(), List.of()));
+            WorldScanModule.recordScan("overworld", bounds, targets, WorldScanResult.failure("区块未加载 1,2"));
+            return null;
+        });
+        var events = log.read(0, 10).events();
+        assertTrue(events.getFirst().details().contains("匹配方块=0"));
+        assertEquals("CAUSE", events.getLast().kind());
+        assertTrue(events.getLast().details().contains("区块未加载 1,2"));
+    }
+
     @BeforeAll
     static void bootstrap() {
         MinecraftTestBootstrap.initialize();

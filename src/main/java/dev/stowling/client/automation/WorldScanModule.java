@@ -61,14 +61,28 @@ public final class WorldScanModule {
     private CompletableFuture<WorldScanResult> submit(String dimension, Supplier<ScanBounds> scope,
             Targets targets) {
         return scheduler.submit(() -> {
+            ScanBounds bounds = null;
+            WorldScanResult result;
             try {
-                return read(dimension, scope.get(), targets);
+                bounds = scope.get();
+                result = read(dimension, bounds, targets);
             } catch (RuntimeException failure) {
                 String detail = failure.getMessage();
-                return WorldScanResult.failure(detail == null || detail.isBlank()
+                result = WorldScanResult.failure(detail == null || detail.isBlank()
                         ? "扫描失败：" + failure.getClass().getSimpleName() : detail);
             }
+            recordScan(dimension, bounds, targets, result);
+            return result;
         });
+    }
+
+    static void recordScan(String dimension, ScanBounds bounds, Targets targets, WorldScanResult result) {
+        if (!dev.stowling.v2.runtime.TaskTrace.active()) return;
+        String outcome = result.succeeded() ? "匹配方块=" + result.blocks().size() + "，实体=" + result.entities().size()
+                : "失败原因=" + result.error();
+        dev.stowling.v2.runtime.TaskTrace.event(result.succeeded() ? "SCAN" : "CAUSE", "world.scan",
+                outcome + "，维度=" + dimension + "，范围=" + (bounds == null ? "无效" : bounds.cells())
+                        + "，目标=" + targets);
     }
 
     private WorldScanResult read(String dimension, ScanBounds bounds, Targets targets) {

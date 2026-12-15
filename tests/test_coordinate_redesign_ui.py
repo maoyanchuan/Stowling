@@ -1588,4 +1588,77 @@ def test_support_picker_direct_coordinate_input_paste_storage_and_nearest(
     assert page.evaluate("window.__saveRequests.length") == 0
 
 
+def test_support_picker_candidate_strip_many_tiles_do_not_overlap(
+    redesign_page: Any,
+) -> None:
+    page = redesign_page
+    install_real_support_backend(page)
+
+    page.evaluate("""() => {
+        const orig = window.Stowling.request.bind(window.Stowling);
+        window.Stowling.request = async (path, options = {}) => {
+            const res = await orig(path, options);
+            if (path === '/v1/category-zones/scan' && res.supportBlockSelection?.items) {
+                const qb = res.supportBlockSelection.items.find(i => i.itemId === 'minecraft:quartz_block');
+                if (qb) {
+                    qb.candidates = Array.from({length: 36}, (_, idx) => ({
+                        position: {x: 63436, y: 206, z: 63540 + idx},
+                        sliceIndex: 500 + idx,
+                        columnLabel: `第 ${501 + idx} 列`,
+                        storagePositions: [{x: 63435, y: 206, z: 63540 + idx}],
+                        displayItems: idx % 3 === 0 ? ['minecraft:iron_ingot', 'minecraft:redstone'] : [],
+                        available: idx !== 5,
+                        reason: idx === 5 ? '方块材质已变化' : ''
+                    }));
+                }
+            }
+            return res;
+        };
+    }""")
+
+    page.locator('[data-coordinate-id="scan-zone-1"]').click()
+    page.wait_for_function("window.__scanRequests.length === 1")
+    page.locator("#zone-tab-classification").click()
+
+    qb_card = page.locator('[data-item-id="minecraft:quartz_block"]')
+    qb_card.get_by_role("button", name="更换").click()
+    qb_card.locator(".support-picker-list-toggle").click()
+
+    layout = qb_card.locator(".support-column-strip").evaluate("""(strip) => {
+        const tiles = [...strip.querySelectorAll('.support-column-tile')];
+        const cols = getComputedStyle(strip).gridTemplateColumns.split(' ').length;
+        const overflowed = [];
+        for (let i = 0; i < tiles.length; i++) {
+            const r = tiles[i].getBoundingClientRect();
+            const last = tiles[i].lastElementChild.getBoundingClientRect();
+            if (last.bottom > r.bottom + 0.5) {
+                overflowed.push({index: i, bottomDiff: last.bottom - r.bottom});
+            }
+        }
+        const overlaps = [];
+        for (let i = 0; i + cols < tiles.length; i++) {
+            const upper = tiles[i].getBoundingClientRect();
+            const lower = tiles[i + cols].getBoundingClientRect();
+            if (upper.bottom > lower.top + 0.5) {
+                overlaps.push({index: i, upperBottom: upper.bottom, lowerTop: lower.top});
+            }
+        }
+        return {
+            count: tiles.length,
+            scrollHeight: strip.scrollHeight,
+            clientHeight: strip.clientHeight,
+            firstTileHeight: tiles[0].getBoundingClientRect().height,
+            overflowed,
+            overlaps
+        };
+    }""")
+
+    assert layout["count"] == 36
+    assert layout["scrollHeight"] > layout["clientHeight"]
+    assert layout["firstTileHeight"] >= 90
+    assert layout["overflowed"] == []
+    assert layout["overlaps"] == []
+
+
+
 

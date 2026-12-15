@@ -477,7 +477,15 @@ public final class WarehouseModule {
             if (stopping || itemIndex == items.size()) return finish();
             var item = items.get(itemIndex);
             if (candidates == null) {
-                candidates = query(allowed, item.itemId()).stream().sorted(Comparator.comparingInt(c ->
+                var available = query(allowed, item.itemId());
+                if (dev.stowling.v2.runtime.TaskTrace.active()) {
+                    long unknown = available.stream().filter(c -> c.recordedCount().isEmpty()).count();
+                    long stocked = available.stream().filter(c -> c.recordedCount().orElse(0) > 0).count();
+                    dev.stowling.v2.runtime.TaskTrace.event("DECISION", "warehouse.order",
+                            "物品=" + item.itemId() + "，优先有货=" + stocked + "，其次未知=" + unknown
+                                    + "，最后无货=" + (available.size() - stocked - unknown));
+                }
+                candidates = available.stream().sorted(Comparator.comparingInt(c ->
                         c.recordedCount().isEmpty() ? 1 : c.recordedCount().getAsInt() > 0 ? 0 : 2))
                         .map(Candidate::target).toList();
                 next = 0;
@@ -495,11 +503,16 @@ public final class WarehouseModule {
                 if (wanted == 0) return nextItem("背包没有可用容量");
                 var box = sourceBoxes.removeFirst();
                 target = box.source();
+                dev.stowling.v2.runtime.TaskTrace.event("DECISION", "warehouse.unpack",
+                        "散货不足，来源箱=" + target.position() + "，盒子=" + box.key() + "，需求=" + wanted);
                 unpacking = packed.unpack(target, box.key(), item, wanted, use);
                 return settleBox(unpacking.start());
             }
             target = candidates.get(next++);
             sent = Math.min(remaining.get(item.itemId()), withdrawalCapacity(contents.get(), item, use.withdrawalPlacement()));
+            dev.stowling.v2.runtime.TaskTrace.event("DECISION", "warehouse.withdraw",
+                    "目标=" + target.position() + "，候选序号=" + next + "/" + candidates.size()
+                            + "，物品=" + item.itemId() + "，剩余需求=" + remaining.get(item.itemId()) + "，本次可取=" + sent);
             if (sent == 0) return nextItem("背包没有可用容量");
             var request = new ContainerInteraction(operation, ResourceReference.output("storage"),
                     item.itemId(), sent, use.withdrawalPlacement());
@@ -527,12 +540,18 @@ public final class WarehouseModule {
             var accepted = acceptedItems.get(stock.position(target));
             var targetUse = accepted != null && use == ItemUse.STORAGE ? ItemUse.CLASSIFIED_STORAGE : use;
             if (depositPlan(contents.get().unlockedItems(), accepted, targetUse).isEmpty()) {
+                boolean excluded = accepted != null && remaining.keySet().stream().noneMatch(accepted::contains);
+                dev.stowling.v2.runtime.TaskTrace.event("DECISION", "warehouse.skip",
+                        "跳过=" + target.position() + (excluded ? "，分类规则不接收" : "，没有匹配的未锁定物品")
+                                + "，剩余=" + remaining);
                 return TaskModuleResult.running("当前容器没有可存入的物品");
             }
             visit = new WarehouseVisit(context.navigation(), target, () -> {
                 context.inventory().observe();
                 var plan = depositPlan(context.inventory().unlockedItems(), accepted, targetUse);
                 if (plan.isEmpty()) return WarehouseVisit.declined("背包没有可存入的物品");
+                dev.stowling.v2.runtime.TaskTrace.event("DECISION", "warehouse.deposit",
+                        "按指定顺序存入=" + target.position() + "，本次=" + plan);
                 return depositBatch(plan);
             });
             return settle(visit.start());
@@ -605,6 +624,8 @@ public final class WarehouseModule {
                 return result;
             }
             boolean interactionStarted = visit.interactionStarted();
+            dev.stowling.v2.runtime.TaskTrace.event("DECISION", "warehouse.visit",
+                    "目标=" + target.position() + "，已开始交互=" + interactionStarted + "，结果=" + result.message());
             visit = null;
             if (!interactionStarted) {
                 reasons.add(result.message());
@@ -690,6 +711,7 @@ public final class WarehouseModule {
             String message = (operation == Operation.DEPOSIT ? "已存入 " : "已取出 ") + confirmed
                     + "，确定剩余 " + remaining + "，未确认 " + unconfirmed;
             if (!complete && !reasons.isEmpty()) message += "。" + String.join("；", reasons);
+            dev.stowling.v2.runtime.TaskTrace.event(complete ? "RESULT" : "CAUSE", "warehouse.settle", message, 0, false);
             terminal = new TaskModuleResult(complete ? TaskModuleState.SUCCEEDED : TaskModuleState.FAILED,
                     message, unconfirmed);
             return terminal;

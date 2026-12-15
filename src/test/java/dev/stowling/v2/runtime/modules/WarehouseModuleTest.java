@@ -693,7 +693,13 @@ class WarehouseModuleTest {
         game.carried = 64;
         var request = game.warehouse().deposit(List.of(B, A), ORDER,
                 Map.of(B, Set.of("minecraft:dirt")));
-        assertEquals(TaskModuleState.FAILED, finish(request).state());
+        var log = new dev.stowling.v2.runtime.TaskDiagnosticLog();
+        var result = dev.stowling.v2.runtime.TaskTrace.within(log, java.util.UUID.randomUUID(), "TASK", "1", "STORE",
+                () -> finish(request));
+        assertEquals(TaskModuleState.FAILED, result.state());
+        var events = log.read(0, 100).events();
+        assertTrue(events.stream().anyMatch(e -> e.details().contains("分类规则不接收")));
+        assertTrue(events.getLast().details().contains("候选容器已用尽"));
         assertEquals(List.of(A), game.opens);
         assertEquals(Map.of(STONE, 44), request.quantities().remaining());
     }

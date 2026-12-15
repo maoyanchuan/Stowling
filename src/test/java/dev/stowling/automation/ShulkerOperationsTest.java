@@ -95,6 +95,40 @@ class ShulkerOperationsTest {
         }
     }
 
+    @Test void rollbackRequiresFreshInventoryExactCountOriginalHandAndEmptySite() {
+        var intent = new ShulkerPlacementIntent();
+        var batch = batch(PlacementMode.TEMPORARY, "box");
+        intent.sent(2);
+        assertFalse(intent.confirmRollback(false, true, true, OptionalInt.of(2)));
+        assertFalse(intent.confirmRollback(true, false, true, OptionalInt.of(2)));
+        assertFalse(intent.confirmRollback(true, true, false, OptionalInt.of(2)));
+        assertFalse(intent.confirmRollback(true, true, true, OptionalInt.empty()));
+        assertFalse(intent.confirmRollback(true, true, true, OptionalInt.of(1)));
+        assertFalse(intent.confirmRollback(true, true, true, OptionalInt.of(3)));
+        assertFalse(batch.retryRollback(intent));
+        assertEquals(ShulkerPlacementIntent.State.CLICK_SENT, intent.state());
+        assertTrue(intent.settle(true, OptionalInt.of(1), () -> {}));
+        assertFalse(intent.confirmRollback(true, true, true, OptionalInt.of(2)));
+    }
+
+    @Test void rollbackNeverDebitsOrRegistersAndRetriesTwicePerBox() {
+        var batch = batch(PlacementMode.TEMPORARY, "box", "box");
+        for (int box = 0; box < 2; box++) {
+            for (int attempt = 0; attempt < 3; attempt++) {
+                var intent = new ShulkerPlacementIntent();
+                intent.sent(1);
+                assertTrue(intent.confirmRollback(true, true, true, OptionalInt.of(1)));
+                assertFalse(intent.settle(true, OptionalInt.of(0), () -> fail("double debit")));
+                assertEquals(attempt < 2, batch.retryRollback(intent));
+                assertEquals(box, registered.size());
+            }
+            var stopped = batch.finish(true, null, null);
+            assertNull(stopped.unconfirmed());
+            assertEquals(2 - box, stopped.unplaced().size());
+            if (box == 0) confirm(batch);
+        }
+    }
+
     @Test void recoveryChecksDimensionThenExistingReceiptBeforeAskingForSpace() {
         var placed = batch(PlacementMode.TEMPORARY, "a", "b", "c");
         while (!placed.complete()) confirm(placed);

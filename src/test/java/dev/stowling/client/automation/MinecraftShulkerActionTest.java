@@ -50,6 +50,20 @@ class MinecraftShulkerActionTest {
     }
 
     @Test
+    void refreshOnlyBindsTheRequestedContainerAndNeverAnAdjacentOrPlacedBox() {
+        var anchor = new BlockPosition(63426, 206, 63567);
+        var site = new BlockPosition(63430, 201, 63569);
+        var chest = new net.minecraft.world.level.block.entity.ChestBlockEntity(
+                new BlockPos(anchor.x(), anchor.y(), anchor.z()), Blocks.CHEST.defaultBlockState());
+        var target = MinecraftShulkerAction.refreshTarget(anchor, site, chest);
+        assertEquals(List.of(anchor), target.entrances());
+        assertEquals("minecraft:chest", target.type());
+        assertNull(MinecraftShulkerAction.refreshTarget(anchor.offset(1, 0, 0), site, chest));
+        assertNull(MinecraftShulkerAction.refreshTarget(anchor, anchor, chest));
+        assertNull(MinecraftShulkerAction.refreshTarget(anchor, site, null));
+    }
+
+    @Test
     void missingDropLeavesTheBoxRegisteredForAnotherRecoveryAttempt() {
         var workspace = new TaskRunWorkspace();
         var anomalies = new TaskAnomalyLog();

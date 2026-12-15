@@ -34,6 +34,7 @@ import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
@@ -49,6 +50,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -138,6 +140,10 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     private final Predicate<UUID> ownsDrop;
     private final CoordinateStandRoute stands;
     private final ContainerApproach recoveryApproach;
+    private static final int REFRESH_AFTER_TICKS = 60;
+    private Supplier<MinecraftContainerSnapshot> openTarget;
+    private MinecraftContainerSnapshot refresh;
+    private boolean stopping;
 
     MinecraftShulkerAction(Minecraft minecraft, Access context,
             Resource resource, boolean place, Constraints constraints, Predicate<BlockPosition> recheckSite) {
@@ -185,6 +191,9 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             phase = 4;
         }
         if (++ticks > 600) {
+            if (place && resource.intent.state() == ShulkerPlacementIntent.State.CLICK_SENT) {
+                traceNearbyBoxes();
+            }
             return fail(place ? "潜影盒放置未确认" : resource.broken
                     ? "潜影盒已挖掉，回收物尚未确认；请检查掉落物与背包空间"
                     : "潜影盒挖掘未确认");
@@ -390,6 +399,44 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
         return waitFor("等待手持物品同步");
     }
 
+    void bindRefreshTarget(MinecraftContainerModule containers, BlockPosition anchor) {
+        // A packing anchor can also be a workstation or the player's feet.
+        var pos = blockPos(anchor);
+        if (!minecraft.level.hasChunkAt(pos)) return;
+        var entity = minecraft.level.getBlockEntity(pos);
+        var target = refreshTarget(anchor, resource.position, entity);
+        if (target == null) return;
+        openTarget = () -> {
+            if (minecraft.level.getBlockEntity(pos) != entity || minecraft.gui.screen() != null
+                    || minecraft.player != handOwner || minecraft.player.isSecondaryUseActive()
+                    || !minecraft.player.isWithinBlockInteractionRange(pos, 0.0D)) return null;
+            TaskTrace.event("DECISION", "shulker.refresh", "只读打开本次目标容器=" + anchor);
+            return containers.snapshot(target, false);
+        };
+    }
+
+    static ContainerTarget refreshTarget(BlockPosition anchor, BlockPosition site, BlockEntity entity) {
+        if (anchor.equals(site) || entity == null || !entity.getBlockPos().equals(blockPos(anchor))) {
+            return null;
+        }
+        if (!(entity instanceof net.minecraft.world.Container && entity instanceof net.minecraft.world.MenuProvider)
+                && !(entity instanceof net.minecraft.world.level.block.entity.EnderChestBlockEntity)) return null;
+        String type = BuiltInRegistries.BLOCK.getKey(entity.getBlockState().getBlock()).toString();
+        return new ContainerTarget(anchor, type);
+    }
+
+    private void traceNearbyBoxes() {
+        String type = MinecraftItemIdentity.base(resource.original);
+        var scan = new WorldScanModule(minecraft).scan(minecraft.level.dimension().identifier().toString(),
+                resource.position, 2, new WorldScanModule.Targets(Set.of(type), Set.of("minecraft:item"), false)).join();
+        if (!scan.succeeded()) return;
+        TaskTrace.event("DECISION", "shulker.nearby", "附近同色盒位置="
+                + scan.blocks().stream().map(WorldScanResult.BlockHit::position).toList()
+                + "，同色盒掉落物=" + scan.entities().stream()
+                        .filter(hit -> hit.item() != null && type.equals(hit.item().type()))
+                        .map(WorldScanResult.EntityHit::cell).toList());
+    }
+
     private TaskModuleResult tickPlacement(BlockPos position) {
         String key = MinecraftItemIdentity.key(resource.original);
         if (phase == 2) {
@@ -430,19 +477,50 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
             ticks = 0;
             return waitFor("等待服务器确认潜影盒放置");
         }
-        if (ticks >= 4 && settlePlacement()) {
+        if (refresh == null && ticks >= 4 && settlePlacement()) {
             terminal = TaskModuleResult.succeeded("潜影盒已放置并登记");
             return terminal;
+        }
+        if (ticks == REFRESH_AFTER_TICKS && !stopping && openTarget != null) {
+            refresh = openTarget.get();
+        }
+        if (refresh != null) {
+            var result = refresh.tick(stopping);
+            if (result.status() == MinecraftContainerSnapshot.Status.WAITING) {
+                return waitFor("等待目标容器同步背包");
+            }
+            refresh = null;
+            var observed = inventoryCount(key);
+            var hand = minecraft.player.getMainHandItem();
+            boolean returned = resource.intent.confirmRollback(
+                    result.status() == MinecraftContainerSnapshot.Status.READ,
+                    minecraft.level.hasChunkAt(position) && minecraft.level.getBlockState(position).isAir(),
+                    !hand.isEmpty() && MinecraftItemIdentity.key(hand).equals(key), observed);
+            TaskTrace.event("DECISION", "shulker.refresh", "目标容器同步=" + result.status()
+                    + "，放盒位置=" + resource.position + "，方块=" + minecraft.level.getBlockState(position)
+                    + "，背包同款盒数=" + observed.orElse(-1) + "，已确认回退=" + returned);
+            if (returned) {
+                restore();
+                return terminal = TaskModuleResult.failed("放盒已回退，潜影盒仍在背包");
+            }
         }
         return waitFor("等待方块与背包同步确认放置");
     }
 
     boolean settlePlacement() {
+        cancelRefresh();
         String key = MinecraftItemIdentity.key(resource.original);
         resource.placed = resource.intent.settle(sameBlock(blockPos(resource.position)), inventoryCount(key),
                 () -> context.workspace().consumeDeposit("managed", Map.of(key, 1), Map.of()));
         if (resource.placed) restore();
         return resource.placed;
+    }
+
+    private void cancelRefresh() {
+        if (refresh != null) {
+            refresh.cancel();
+            refresh = null;
+        }
     }
 
     private void finishMining() {
@@ -927,6 +1005,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     }
 
     private TaskModuleResult fail(String message) {
+        cancelRefresh();
         TaskTrace.event(verifiedSiteChanged ? "DECISION" : "CAUSE", place ? "shulker.place" : "shulker.recover",
                 message + "，位置=" + resource.position);
         stands.cancel();
@@ -954,11 +1033,12 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
 
     @Override
     public void requestStop() {
-        // Wait for the registered placement or recovery before handing it to cleanup.
+        stopping = true;
     }
 
     @Override
     public void cancel() {
+        cancelRefresh();
         stands.cancel();
         recoveryApproach.cancel();
         if (terminal != null) {

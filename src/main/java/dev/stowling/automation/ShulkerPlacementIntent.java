@@ -4,7 +4,7 @@ import java.util.OptionalInt;
 
 /** One placement click, including the inventory observation made before sending it. */
 public final class ShulkerPlacementIntent {
-    public enum State { PLANNED, CLICK_SENT, CONFIRMED_PLACED }
+    public enum State { PLANNED, CLICK_SENT, CONFIRMED_PLACED, ROLLED_BACK }
     private State state = State.PLANNED;
     private int before;
 
@@ -23,5 +23,14 @@ public final class ShulkerPlacementIntent {
             state = State.CONFIRMED_PLACED;
         }
         return state == State.CONFIRMED_PLACED;
+    }
+
+    /** Only a fresh server inventory after this click can release the pending box. */
+    public boolean confirmRollback(boolean synced, boolean emptySite, boolean heldMatches,
+            OptionalInt observedCount) {
+        if (state != State.CLICK_SENT || !synced || !emptySite || !heldMatches
+                || observedCount.orElse(-1) != before) return false;
+        state = State.ROLLED_BACK;
+        return true;
     }
 }

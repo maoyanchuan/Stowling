@@ -9,14 +9,23 @@ import java.util.function.Supplier;
 public final class ShulkerPlacementBatch {
     private final PlaceRequest request;
     private final List<PlacedBox> placed = new ArrayList<>();
+    private int rollbackRetries;
 
     public ShulkerPlacementBatch(PlaceRequest request) { this.request = request; }
     public String current() { return request.boxes().get(placed.size()); }
     public boolean complete() { return placed.size() == request.boxes().size(); }
 
+    public boolean retryRollback(ShulkerPlacementIntent intent) {
+        if (intent.state() != ShulkerPlacementIntent.State.ROLLED_BACK
+                || complete() || rollbackRetries >= 2) return false;
+        rollbackRetries++;
+        return true;
+    }
+
     public void confirmed(ContainerTarget target, Supplier<ShulkerHandle> register) {
         var handle = request.placementMode() == PlacementMode.TEMPORARY ? register.get() : null;
         placed.add(new PlacedBox(current(), target, request.constraints().dimensionId(), handle));
+        rollbackRetries = 0;
     }
 
     public PlaceResult finish(boolean stopped, PlacementFailure failure, ContainerTarget pendingClick) {

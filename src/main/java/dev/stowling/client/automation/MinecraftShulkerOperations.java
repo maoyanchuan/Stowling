@@ -326,11 +326,23 @@ public final class MinecraftShulkerOperations {
             if (action == null) {
                 action = new MinecraftShulkerAction(minecraft, context, box, true, actionConstraints(c, false),
                         site -> search.stillValid(candidate));
+                action.bindRefreshTarget(containers, c.anchor());
             }
+            if (stopping) action.requestStop();
             var state = action.tick().state();
             if (state == TaskModuleState.WAITING || state == TaskModuleState.RUNNING) return;
             if (!box.placed) {
-                if (!stopping && !clicked() && action.verifiedSiteChanged && c.reselectOnPreClickInvalid()) reject();
+                if (box.intent.state() == State.ROLLED_BACK) {
+                    if (stopping || !batch.retryRollback(box.intent)) {
+                        finish(PlacementFailure.NO_VALID_SITE);
+                        return;
+                    }
+                    TaskTrace.event("DECISION", "shulker.retry", "放盒已回退，重新选位，原位置=" + box.position);
+                    candidate = null;
+                    action = null;
+                    box = null;
+                    search = null;
+                } else if (!stopping && !clicked() && action.verifiedSiteChanged && c.reselectOnPreClickInvalid()) reject();
                 else finish(action.placementFailure);
                 return;
             }

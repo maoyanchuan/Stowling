@@ -542,7 +542,7 @@ class CraftRestockRoundTest {
         assertEquals(32,world.at(mixed).get(PRODUCT));
         assertEquals(48,world.at(second).get(PRODUCT));
         assertEquals(BOX_SIZE,world.boxesAt(mixed).stream().mapToInt(box -> box.get(PRODUCT)).sum());
-        assertEquals(Map.of(PRODUCT,BOX_SIZE-112),result.surplus().overflow());
+        assertEquals(Map.of(PRODUCT,BOX_SIZE-112),result.surplus().sources());
     }
 
     @Test void finalStageDoesNotStoreSurplusBeyondItsBoxGoal() {
@@ -553,7 +553,7 @@ class CraftRestockRoundTest {
         world.book(recipe(RAW,PRODUCT,16,null));
         var result = finish(staged(1,true,1), TaskModuleState.SUCCEEDED);
         assertEquals(List.of(Map.of(PRODUCT,BOX_SIZE)),world.boxesAt(BOX_TARGET));
-        assertEquals(Map.of(PRODUCT,16),result.surplus().overflow());
+        assertEquals(Map.of(PRODUCT,16),result.surplus().sources());
         assertEquals(Map.of(PRODUCT,BOX_SIZE-16),result.restockedItems());
     }
 
@@ -669,7 +669,7 @@ class CraftRestockRoundTest {
         assertTrue(world.bag.isEmpty());
     }
 
-    @Test void singleIngredientGroupsPrecedeCombinedIngredientsAcrossStages() {
+    @Test void globalRankingIncludesMultilevelCombinedRecipesBeforeStockedSimpleProducts() {
         var high = chest(11).withStandingArea(null, BOX_TARGET.storagePolicy());
         var torch = chest(12).withStandingArea(null, BOX_TARGET.storagePolicy());
         world.target("high", high, 9);
@@ -687,10 +687,82 @@ class CraftRestockRoundTest {
         assertEquals(Map.of("torch", 3, "dust", 3, "high", 3), result.restockedBoxes());
         assertEquals(List.of(3, 3, 3), world.boxShipments.stream()
                 .map(m -> m.values().stream().mapToInt(Integer::intValue).sum()).toList());
-        assertEquals(List.of("high", "dust", "torch"),
+        assertEquals(List.of("dust", "torch", "high"),
                 result.targetNotes().stream().filter(n -> n.message().startsWith("实际交付"))
                         .map(CraftRestockResult.TargetNote::itemId).toList());
         assertEquals(1, Collections.frequency(world.inspections, List.of(SOURCE)));
+        assertTrue(world.ground.isEmpty() && world.bag.isEmpty());
+    }
+
+    @Test void globalLowestTotalWinsWithinStageAndDepletedRecipesNeverOpenTheirChest() {
+        var torch = chest(12);
+        world.target("composter", TARGET, 54);
+        world.at(TARGET).put("composter", 64 * 18);
+        world.target("torch", torch, 54);
+        world.at(torch).put("torch", 64 * 2);
+        world.book(recipe("log", "planks", 4, null), recipe("planks", "composter", 1, null),
+                new Recipe(Layout.SHAPED, 1, 2, Map.of(0, new Slot(Map.of("planks", Optional.empty())),
+                        1, new Slot(Map.of("dust", Optional.empty()))), new Amount("torch", 1)));
+        world.at(SOURCE).put("log", 1);
+        world.at(SOURCE).put("dust", 4);
+        var result = finish(staged(3, false, 9, 18, 27), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of("torch", 4), result.restockedItems());
+        assertEquals(List.of(List.of(SOURCE), List.of(torch)), world.inspections);
+        assertTrue(world.cacheQueries.contains(TARGET));
+    }
+
+    @Test void globalStockIncludesBoxesAndReordersWhenCacheIsStale() {
+        var low = chest(12);
+        world.target("barrel", BOX_TARGET, 27);
+        world.observe(BOX_TARGET);
+        for (int i = 0; i < 5; i++) world.box(BOX_TARGET, Map.of("barrel", 1728));
+        world.target("chest", low, 27);
+        world.at(low).put("chest", 10 * 64);
+        world.book(recipe(RAW, "barrel", 64, null), recipe(RAW, "chest", 64, null));
+        world.at(SOURCE).put(RAW, 27);
+        world.at(SUPPLY).put(EMPTY, 1);
+        var result = finish(staged(1, false, 9, 18, 27), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of("chest", 17 * 64), result.restockedItems());
+        assertEquals(List.of(SOURCE), world.inspections.getFirst());
+        assertEquals(List.of(BOX_TARGET), world.inspections.get(1));
+        assertEquals(List.of(low), world.inspections.get(2));
+        assertEquals(5, world.boxesAt(BOX_TARGET).size());
+    }
+
+    @Test void stagedLooseReadyStockIsDeliveredFirstWithoutShrinkingTheCraftBatch() {
+        world.target("chest", TARGET, 27);
+        world.at(SOURCE).put("chest", 18 * 64);
+        logToChest(6, 1);
+        var result = finish(staged(3, false, 9, 18, 27), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of("chest", 1728), result.restockedItems());
+        assertEquals(Map.of("chest", 5184 - 9 * 64), result.surplus().sources());
+        assertTrue(world.events.indexOf("deposit") < world.events.indexOf("craft"));
+        assertTrue(world.ground.isEmpty() && world.bag.isEmpty());
+    }
+
+    @Test void stagedNineStackGapMakesThreeBoxesAndReturnsTheRest() {
+        world.target("chest", TARGET, 27);
+        world.at(TARGET).put("chest", 18 * 64);
+        logToChest(6, 1);
+        var result = finish(staged(3, false, 9, 18, 27), TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(3), world.plannedGaps);
+        assertEquals(Map.of("chest", 9 * 64), result.restockedItems());
+        assertEquals(Map.of("chest", 5184 - 9 * 64), result.surplus().sources());
+        assertEquals(2, world.boxesAt(SOURCE).size());
+        assertEquals(18 * 64, world.at(SOURCE).get("chest"));
+        assertTrue(world.ground.isEmpty() && world.bag.isEmpty());
+    }
+
+    @Test void stagedLastBoxReturnsTwoSealedBoxesForTheNextReadyPass() {
+        world.target("chest", BOX_TARGET, 54);
+        for (int i = 0; i < 26; i++) world.box(BOX_TARGET, Map.of("chest", 1728));
+        logToChest(6, 1);
+        var result = finish(staged(3, true, 9, 18, 27), TaskModuleState.SUCCEEDED);
+        assertEquals(27, world.boxesAt(BOX_TARGET).size());
+        assertEquals(Map.of("chest", 1728), result.restockedItems());
+        assertEquals(Map.of("chest", 3456), result.surplus().sources());
+        assertEquals(Collections.nCopies(2, Map.of("chest", 1728)), world.boxesAt(SOURCE));
+        assertEquals(List.of(3), world.plannedGaps);
         assertTrue(world.ground.isEmpty() && world.bag.isEmpty());
     }
 
@@ -786,12 +858,14 @@ class CraftRestockRoundTest {
         world.at(SUPPLY).put(EMPTY, 4);
         var result = finish(staged(3, false, 9), TaskModuleState.SUCCEEDED);
         assertEquals(192, world.at(mixed).get("torch"));
-        assertEquals(3, world.boxesAt(mixed).size());
+        assertEquals(2, world.boxesAt(mixed).size());
         assertEquals(1, world.boxShipments.size());
-        assertEquals(84 * 64, result.restockedItems().get("torch"));
+        assertEquals(3 * 64 + 2 * 1728, result.restockedItems().get("torch"));
+        assertEquals(1728 - 192, result.surplus().sources().get("torch"));
+        assertEquals(3, world.at(SOURCE).get(RAW));
     }
 
-    @Test void continuousBatchesRotateWithoutReopeningSourcesOrOvershootingStages() {
+    @Test void continuousBatchesRerankWithoutSplittingAtIntermediateStages() {
         var second = chest(11).withStandingArea(null, BOX_TARGET.storagePolicy());
         world.target(PRODUCT, BOX_TARGET, 12);
         world.target("second", second, 12);
@@ -799,9 +873,9 @@ class CraftRestockRoundTest {
         world.at(SOURCE).put(RAW, 12 * 27);
         world.at(SUPPLY).put(EMPTY, 12);
         var result = finish(staged(3, true, 5, 6), TaskModuleState.SUCCEEDED);
-        assertEquals(List.of(3, 3, 2, 2, 1, 1), world.boxShipments.stream()
+        assertEquals(List.of(3, 3, 3, 3), world.boxShipments.stream()
                 .map(m -> m.values().stream().mapToInt(Integer::intValue).sum()).toList());
-        assertEquals(List.of(PRODUCT, "second", PRODUCT, "second", PRODUCT, "second"),
+        assertEquals(List.of(PRODUCT, "second", PRODUCT, "second"),
                 result.targetNotes().stream().filter(n -> n.message().startsWith("实际交付"))
                         .map(CraftRestockResult.TargetNote::itemId).toList());
         assertEquals(Map.of(PRODUCT, 6, "second", 6), result.restockedBoxes());
@@ -831,7 +905,7 @@ class CraftRestockRoundTest {
         assertTrue(world.bag.isEmpty());
     }
 
-    @Test void stagedUsesBothDeliveriesForNineBeforeStartingEighteen() {
+    @Test void stagedCraftCrossesNineWithTheConfiguredBatch() {
         var second = chest(11).withStandingArea(null, BOX_TARGET.storagePolicy());
         world.target(PRODUCT, BOX_TARGET, 27);
         world.target("second", second, 27);
@@ -840,13 +914,13 @@ class CraftRestockRoundTest {
             world.box(second, Map.of("second", 1728));
         }
         world.book(recipe(RAW, PRODUCT, 16, null), recipe(RAW, "second", 64, null));
-        world.box(SOURCE, Map.of(RAW, 81));
-        world.at(SUPPLY).put(EMPTY, 3);
+        world.box(SOURCE, Map.of(RAW, 108));
+        world.at(SUPPLY).put(EMPTY, 4);
         var result = finish(staged(2, false, 9, 18, 27), TaskModuleState.SUCCEEDED);
-        assertEquals(Map.of(PRODUCT, 1, "second", 1), result.restockedBoxes());
-        assertFalse(result.reachedBoxLimit()); // Each item only used one of its two boxes.
-        assertEquals(9, world.boxesAt(BOX_TARGET).size());
-        assertEquals(9, world.boxesAt(second).size());
+        assertEquals(Map.of(PRODUCT, 2, "second", 2), result.restockedBoxes());
+        assertTrue(result.reachedBoxLimit());
+        assertEquals(10, world.boxesAt(BOX_TARGET).size());
+        assertEquals(10, world.boxesAt(second).size());
         assertTrue(world.ground.isEmpty());
     }
 

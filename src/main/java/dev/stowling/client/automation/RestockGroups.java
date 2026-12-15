@@ -36,7 +36,7 @@ final class RestockGroups {
 
     boolean complete() { return index == pending.size(); }
     Target candidate() { return pending.get(index); }
-    void reject() { pending.remove(index); }
+    void removeCandidate() { pending.remove(index); }
 
     boolean reuse() {
         var materials = inputs.get(candidate().item());

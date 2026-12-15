@@ -69,7 +69,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
     private boolean retryTarget, stopping, settling, unsafe, multiLevel;
     private RestockCargo.Box recovering;
     private boolean cleaningAfterFailure;
-    private int reused, delivered, plannedItems;
+    private int reused, delivered, plannedItems, batchItems;
     private List<ContainerTarget> supplies = List.of();
     private Map<BlockPosition,RestockStock> targetReads = Map.of();
     private final Map<ContainerTarget,RestockCargo.LooseRoom> spareRooms = new LinkedHashMap<>();
@@ -165,7 +165,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
             if (ClassificationTransfers.pending(r)) {
                 String progress = label;
                 if (target != null && !hauling && stages != null && plannedItems > 0)
-                    progress += " · " + target.item() + " · " + stages.progress(target, plannedItems);
+                    progress += " · " + target.item() + " · " + stages.progress(target, Math.max(plannedItems, batchItems));
                 return new TaskModuleResult(r.state(), progress + " · " + r.message());
             }
             active = null;
@@ -375,7 +375,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
             queuePhase(craftTargets);
             groups.reset(targets);
             targets.clear();
-            next("按原料筛选可合成物品", this::beginGroup);
+            next("筛选可合成物品", this::beginGroup);
             return;
         }
         target = targets.removeFirst();
@@ -391,7 +391,15 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
             clearStaged(this::advanceTarget);
             return;
         }
-        selectChest();
+        if (!direct && stages != null) {
+            // Earlier batches may have consumed a shared ingredient since the initial shortlist.
+            if (craftable == null) craftable = game.crafting().prepare(book, stock.available(), stations);
+            checkMaterials(craftable.query(target.item(), 1), () ->
+                    action("盘点储存箱 " + target.item(), () -> game.inspect(RestockGroups.chests(List.of(target)), reads -> {
+                        verified = Set.copyOf(reads.keySet());
+                        next("核实库存优先级", this::selectChest);
+                    })));
+        } else selectChest();
     }
 
     private void beginGroup() {
@@ -418,7 +426,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
     }
 
     private void classifyNext() {
-        steps.add(new Step("按原料筛选可合成物品", () -> {
+        steps.add(new Step("筛选可合成物品", () -> {
             if (groups.complete()) {
                 if (groups.remaining() == 0) { checkNext(); return null; }
                 queuePhase(groups.take());
@@ -442,7 +450,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
 
     private void rejectCandidate(RestockWork.Target t, String reason) {
         note(t, reason);
-        groups.reject();
+        groups.removeCandidate();
         if (turnDue) requestFoodPause();
         classifyNext();
     }
@@ -452,7 +460,10 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
             case COMPUTING -> next("核对候选物品原料", () -> classify(t, query));
             case INSUFFICIENT -> rejectCandidate(t, "原料不足，无法制作所需数量");
             case ENOUGH -> {
-                groups.include(game.crafting().plan(book,
+                if (stages != null) {
+                    stages.queueCraft(t, readTargets(t, true));
+                    groups.removeCandidate();
+                } else groups.include(game.crafting().plan(book,
                         new CraftingPlanRequest(t.item(), 1, stock.available(), stations)));
                 classifyNext();
             }
@@ -474,15 +485,11 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                     candidates.subList(1, candidates.size())));
             target = new RestockWork.Target(target.zone(), target.item(), target.limit(), List.of(candidates.getFirst()));
         }
-        var recorded = new HashMap<BlockPosition,RestockStock>();
-        for (var candidate : target.candidates()) {
-            remember(candidate.target(), recorded);
-            for (var dest : candidate.partialDestinations()) remember(dest, recorded);
-        }
+        var recorded = readTargets(target, direct);
         targetReads = recorded;
         if (stages != null) {
-            var choice = stages.choose(target, recorded);
-            if (!stages.ready(target, choice, targets)) {
+            var choice = direct ? stages.choose(target, recorded) : stages.chooseCraft(target, recorded);
+            if (!(direct ? stages.ready(target, choice, targets) : stages.readyToCraft(target, choice))) {
                 if (!choice.reason().isEmpty()) note(choice.reason());
                 // Reordering an unchecked stage is not a completed turn.
                 clearStaged(choice.gap() == null ? this::advanceTarget : () -> {
@@ -493,7 +500,8 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
             }
             gap = choice.gap();
             stageBoxRoom = choice.boxRoom();
-            log((choice.stage() == 0 ? "优先补不足 27 组的物品" : "累计补到 " + choice.stage() + " 盒")
+            log((direct ? "缓存" : "现场") + "库存合计 " + choice.total() + " 件，"
+                    + (choice.stage() == 0 ? "优先补不足 27 组的物品" : "第 " + choice.stage() + " 盒阶段")
                     + "，可补 " + gap.capacity() + " 件");
         } else {
             gap = RestockTargets.assess(target.item(), target.limit(), target.candidates(), availableItems(size()), recorded);
@@ -526,10 +534,14 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         }
     }
 
-    private void remember(ContainerTarget chest, Map<BlockPosition,RestockStock> recorded) {
-        // A failed visit must never resurrect a stale cached slot list.
-        if (direct || verified.contains(chest.physicalPosition()))
-            recorded.computeIfAbsent(chest.physicalPosition(), p -> game.recorded(chest).orElse(null));
+    private Map<BlockPosition,RestockStock> readTargets(RestockWork.Target t, boolean cached) {
+        var recorded = new HashMap<BlockPosition,RestockStock>();
+        for (var chest : RestockGroups.chests(List.of(t))) {
+            // A failed visit must never resurrect a stale cached slot list.
+            if (cached || verified.contains(chest.physicalPosition()))
+                recorded.computeIfAbsent(chest.physicalPosition(), p -> game.recorded(chest).orElse(null));
+        }
+        return recorded;
     }
 
     private void note(RestockWork.Target t, String reason) {
@@ -575,12 +587,8 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
             if (++checked > 36 || stages == null && remaining.signum() <= 0) break;
             if (unavailable.contains(new Destination(t.zone(), t.item()))
                     || !stock.available().containsKey(t.item())) continue;
-            var reads = new HashMap<BlockPosition,RestockStock>();
             var candidates = stages == null ? t.candidates().subList(0, 1) : t.candidates();
-            for (var c : candidates) {
-                remember(c.target(), reads);
-                for (var dest : c.partialDestinations()) remember(dest, reads);
-            }
+            var reads = readTargets(new RestockWork.Target(t.zone(), t.item(), t.limit(), candidates), true);
             if (stages != null) {
                 var choice = stages.choose(t, reads);
                 if (choice.stage() != stages.stage(target)) continue;
@@ -742,40 +750,26 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                 return;
             }
         }
-        boolean craftingBatch = !direct && !stock.available().containsKey(target.item());
-        int carryBoxes = 1;
+        boolean craftingBatch = !direct && (stock.available().getOrDefault(target.item(), 0) == 0
+                || stages != null && room.unpackedSpace() == 0 && stock.available().getOrDefault(target.item(), 0) < size());
         if (stages != null && craftingBatch) {
             var space = game.haulSpace();
-            if (space != null) {
-                // Leave room for working stacks and the loan currently being recovered.
-                int capacity = space.hotbarFree() + space.mainFree() - Math.min(4, space.mainFree()) - 1;
-                carryBoxes = Math.max(1, capacity);
-                if (room.unpackedSpace() == 0) {
-                    int boxes = Math.min(gap.wantedItems() / size(), room.fullBoxes());
-                    wanted = Math.max(1, Math.min(boxes, carryBoxes)) * size();
-                }
-            }
-        }
-        if (craftingBatch && room.unpackedSpace() > 0) {
-            int allowance = stages == null ? availableItems(size()) : stages.remaining(target);
+            int carryBoxes = space == null ? 1 : Math.max(1,
+                    space.hotbarFree() + space.mainFree() - Math.min(4, space.mainFree()) - 1);
+            int allowance = stages.remaining(target);
             var all = RestockTargets.assess(target.item(), target.limit(), target.candidates(), allowance, targetReads);
-            long boxRoom = stages == null ? allowance : stageBoxRoom;
-            var batch = RestockTargets.unpackedBatch(gap, all.rooms(), carryBoxes, allowance, boxRoom);
+            // Storage capacity limits the delivery, never the requested production batch.
+            var batch = RestockTargets.unpackedBatch(gap, all.rooms(), carryBoxes, allowance, stageBoxRoom);
+            wanted = Math.min(allowance, carryBoxes * size());
+            gap = new RestockTargets.Gap(target.item(), target.limit(), batch.capacity(), wanted, "",
+                    batch.rooms(), batch.unknown(), batch.tailDestination());
+            tailDestination = batch.tailDestination();
+        } else if (craftingBatch && room.unpackedSpace() > 0) {
+            int allowance = availableItems(size());
+            var all = RestockTargets.assess(target.item(), target.limit(), target.candidates(), allowance, targetReads);
+            var batch = RestockTargets.unpackedBatch(gap, all.rooms(), 1, allowance, allowance);
             wanted = batch.wantedItems();
             tailDestination = batch.tailDestination();
-            // A whole-box-only mixed shelf can take its loose quota and a sealed shipment together.
-            if (stages != null && room.loose() > 0 && room.loose() < size() && room.topUps().isEmpty()
-                    && tailDestination == null && room.partialDestination() == null && room.fullBoxes() > 0 && boxRoom >= size()
-                    && allowance > room.loose() && batch.rooms().stream().filter(r -> r.unpackedSpace() > 0).count() == 1) {
-                int carry = carryBoxes - 1;
-                int boxes = (int) Math.min(Math.min(room.fullBoxes(), boxRoom / size()),
-                        Math.min(carry, Math.ceilDiv(allowance - room.loose(), size())));
-                int total = Math.toIntExact((long) boxes * size() + room.loose());
-                if (boxes > 0) {
-                    batch = new RestockTargets.Gap(target.item(), target.limit(), total, total, "", List.of(room), List.of());
-                    wanted = total;
-                }
-            }
             retryTarget = gap.wantedItems() > wanted || gap.capacity() > batch.capacity();
             gap = batch;
         }
@@ -844,6 +838,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         if (book != null) recipeCheck = game.crafting().watch(book, plan.cycles().stream()
                 .flatMap(c -> c.batch().craft().steps().stream()).toList());
         var primary = RestockTargets.deliver(gap, plan.items(), Map.of(), Map.of());
+        batchItems = plan.items();
         plannedItems = Math.toIntExact(plan.items() - primary.remainder().getOrDefault(target.item(), 0L));
         if (plan.carryLoose() || plan.items() <= plannedItems) tailDestination = null;
         int ready = plan.cycles().stream().filter(c -> c.batch().craft().steps().isEmpty()).mapToInt(c -> c.batch().pack()).sum();
@@ -1318,7 +1313,16 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         for (var b : cargo.boxes) if (b.held && b.packed>0) {
             // An untouched direct shipment can go back to its own chest intact.
             if (b.loan && !b.reused && b.packed == size()) continue;
-            next("拆出未入箱成品", () -> expand(() -> unpackRemainder(b)));
+            if (!direct && stages != null && b.packed == size()) {
+                action("整盒余货送回原料区", () -> game.deposit(sources, b.key, 1, moved -> {
+                    if (moved != 1) return;
+                    add(surplus.sources, target.item(), b.packed);
+                    log("整盒送回原料区 " + target.item() + " × " + b.packed);
+                    b.held = false;
+                    b.packed = 0;
+                }));
+            }
+            next("拆出未入箱成品", () -> { if (b.held) expand(() -> unpackRemainder(b)); });
         }
         next("分流超产和副产物", () -> expand(() -> {
             for (var e : Map.copyOf(cargo.products).entrySet()) route(e.getKey(),e.getValue(),cargo.products,surplus);
@@ -1355,7 +1359,8 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                 return;
             }
             settling = false;
-            if ((wasHauling || completed && (retryTarget || stages != null)) && budget.signum() > 0) targets.addFirst(target);
+            if (completed && !direct && stages != null) stages.queueCraft(target, readTargets(target, false));
+            else if ((wasHauling || completed && (retryTarget || stages != null)) && budget.signum() > 0) targets.addFirst(target);
             if (cargo.boxes.isEmpty()) target = null;
             nextTarget();
         });
@@ -1407,8 +1412,9 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                     });
                 });
             }
-        } else {
-            action("送回原料区 " + key, () -> game.deposit(sources, key, left[0], moved -> {
+        }
+        if (routed != byproducts && (!product || stages != null)) {
+            action("送回原料区 " + key, () -> left[0] == 0 ? null : game.deposit(sources, key, left[0], moved -> {
                 left[0] -= moved;
                 add(held, key, -moved);
                 add(routed.sources, key, moved);
@@ -1439,7 +1445,12 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         int size = 27 * t.limit();
         int boxes = itemCounts.getOrDefault(t.item(), 0) / size;
         if (boxes > 0) restocked.put(t.item(), boxes);
-        if (stages != null) stages.delivered(t, count);
+        if (stages != null) {
+            // Only the confirmed deposit goes into the result. A completed production run
+            // also spends the part of the batch that went back to the source warehouse.
+            boolean completed = !direct && count >= plannedItems && !stopping && foodPause == FoodPause.NONE;
+            stages.delivered(t, completed ? Math.max(count, batchItems) : count);
+        }
         else budget = budget.subtract(unitsPerBox.divide(BigInteger.valueOf(size)).multiply(BigInteger.valueOf(count)));
     }
 
@@ -1447,6 +1458,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         if (target == null || plannedItems == 0) return;
         int main = tailDestination == null ? Math.min(delivered, plannedItems) : delivered;
         received(target, main);
+        batchItems = 0;
         add(surplus.target, target.item(), delivered-main);
         plannedItems = 0;
         delivered = 0;

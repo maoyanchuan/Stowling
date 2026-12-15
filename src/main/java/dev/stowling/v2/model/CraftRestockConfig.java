@@ -15,12 +15,13 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
         ResourceReference workArea, ResourceReference craftingTable, ResourceReference craftingStand,
         ResourceReference stonecutter, ResourceReference stonecutterStand, ResourceReference boxPlacementArea,
         int maxBoxes, boolean continuous, ResourceReference emptyBoxSource, ResourceReference overflow,
-        List<Integer> boxStages) {
+        List<Integer> boxStages, int totalBoxes) {
     public static final Set<String> PARAMETERS = Set.of("targetRefs", "sources", "workAreaRef",
             "craftingTableRef", "craftingStandRef", "stonecutterRef", "stonecutterStandRef",
-            "boxPlacementAreaRef", "maxBoxes", "continuous", "emptyBoxSourceRef", "overflowRef", "boxStages");
+            "boxPlacementAreaRef", "maxBoxes", "totalBoxes", "continuous", "emptyBoxSourceRef", "overflowRef", "boxStages");
 
     public CraftRestockConfig {
+        if (maxBoxes < 1 || totalBoxes < 1) throw new IllegalArgumentException("合成上限必须是正整数");
         boxStages = List.copyOf(boxStages);
         int previous = 0;
         for (int stage : boxStages) {
@@ -29,12 +30,22 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
         }
     }
 
+    private static int limit(Map<String, String> params, String name, int fallback) {
+        try {
+            int value = Integer.parseInt(params.getOrDefault(name, Integer.toString(fallback)));
+            if (value > 0) return value;
+        } catch (NumberFormatException ignored) {
+            // Report the same error for fractional and out-of-range limits.
+        }
+        throw new IllegalArgumentException(name + " 必须是正整数");
+    }
+
     public CraftRestockConfig(List<ResourceReference> targets, List<Source> sources,
             ResourceReference workArea, ResourceReference craftingTable, ResourceReference craftingStand,
             ResourceReference stonecutter, ResourceReference stonecutterStand, ResourceReference boxPlacementArea,
             int maxBoxes, boolean continuous, ResourceReference emptyBoxSource, ResourceReference overflow) {
         this(targets, sources, workArea, craftingTable, craftingStand, stonecutter, stonecutterStand,
-                boxPlacementArea, maxBoxes, continuous, emptyBoxSource, overflow, List.of());
+                boxPlacementArea, maxBoxes, continuous, emptyBoxSource, overflow, List.of(), 9);
     }
 
     private static List<Integer> readStages(String raw) {
@@ -97,13 +108,8 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
         if (tableStand != null && table == null || cutterStand != null && cutter == null) {
             throw new IllegalArgumentException("工位站位需要对应的工作台或切石机");
         }
-        int boxes;
-        try {
-            boxes = Integer.parseInt(params.getOrDefault("maxBoxes", "2"));
-        } catch (NumberFormatException exception) {
-            throw new IllegalArgumentException("maxBoxes 必须是正整数", exception);
-        }
-        if (boxes < 1) throw new IllegalArgumentException("maxBoxes 必须是正整数");
+        int boxes = limit(params, "maxBoxes", 3);
+        int total = limit(params, "totalBoxes", 9);
         boolean continuous = switch (params.getOrDefault("continuous", "false")) {
             case "true" -> true;
             case "false" -> false;
@@ -113,7 +119,7 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
                 optional(params, "boxPlacementAreaRef", REGION), boxes, continuous,
                 params.getOrDefault("emptyBoxSourceRef", "").isBlank() ? null
                         : optional(params, "emptyBoxSourceRef", COORDINATE, REGION),
-                optional(params, "overflowRef", COORDINATE, REGION, WAREHOUSE), readStages(params.get("boxStages")));
+                optional(params, "overflowRef", COORDINATE, REGION, WAREHOUSE), readStages(params.get("boxStages")), total);
     }
 
     private static List<Source> readSources(String encoded) {
@@ -147,7 +153,7 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
 
     public void requireSources() {
         if (sources.isEmpty()) throw new IllegalArgumentException("全局机器人仓库已停用，请重新选择原材料来源");
-        if (emptyBoxSource == null) throw new IllegalArgumentException("请在「补货策略与上限」里选择打包空盒来源");
+        if (emptyBoxSource == null) throw new IllegalArgumentException("请在「补货策略与空盒」里选择打包空盒来源");
     }
 
     private static ResourceReference optional(Map<String, String> params, String key, ResourceType... types) {

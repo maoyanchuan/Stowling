@@ -378,10 +378,10 @@
                                             <summary id="craft-restock-limits-summary"
                                                      class="settings-row">
                                                 <span class="settings-copy">
-                                                    <strong>补货策略与上限</strong>
+                                                    <strong>补货策略与空盒</strong>
                                                     <span id="craft-restock-limits-description"
                                                           class="settings-description">
-                                                        上限 2 盒
+                                                        按顺序补满
                                                     </span>
                                                 </span>
                                                 <span class="settings-chevron"
@@ -400,7 +400,7 @@
                                                     <label class="move-field" for="craft-restock-strategy">
                                                         <span class="settings-copy">
                                                             <span>补货策略</span>
-                                                            <span class="settings-description">先送现货。阶段性补货会比较所有可合成物品的库存，只开箱核实选中的物品。</span>
+                                                            <span class="settings-description">先送现货，再合成。</span>
                                                         </span>
                                                         <select id="craft-restock-strategy">
                                                             <option value="ORDERED" data-description="按配置顺序逐个补满">按顺序补满</option>
@@ -412,40 +412,18 @@
                                                             <span class="settings-copy">
                                                                 <span>第 1 阶段 · 库存不足 27 组</span>
                                                                 <span class="settings-description">
-                                                                    散货和盒内物品合计不足 27 组时优先补。同阶段先合成库存最少的物品。最后一阶段限制盒装入库量，多做的送回原料区。
+                                                                    同阶段优先补库存最少的物品。
                                                                 </span>
                                                             </span>
                                                             <button id="add-craft-restock-stage" class="ghost compact" type="button">＋ 添加阶段</button>
                                                         </div>
                                                         <div id="craft-restock-stage-list" class="craft-restock-sources-list"></div>
                                                     </div>
-                                                    <label class="move-field" for="craft-restock-max-boxes">
-                                                        <span class="settings-copy">
-                                                            <span id="craft-restock-limit-label">每轮补货上限（盒）</span>
-                                                            <span class="settings-description">
-                                                                按顺序补满时共用额度。阶段性补货时，原料和空间够就按设定批量合成，哪怕只缺几组。连续补货每批重新比较库存。
-                                                            </span>
-                                                        </span>
-                                                        <input id="craft-restock-max-boxes" type="number"
-                                                               min="1" max="1000" step="1" value="2" required>
-                                                    </label>
-
-                                                    <label class="move-field" for="craft-restock-continuous">
-                                                        <span class="settings-copy">
-                                                            <span>连续补货</span>
-                                                            <span class="settings-description">
-                                                                循环补货，直到目标补满或原料不足。
-                                                            </span>
-                                                        </span>
-                                                        <input id="craft-restock-continuous" class="settings-switch"
-                                                               type="checkbox" role="switch">
-                                                    </label>
-
                                                     <label class="move-field" for="craft-restock-empty-box-source">
                                                         <span class="settings-copy">
                                                             <span>打包空盒来源（必填）</span>
                                                             <span class="settings-description">
-                                                                优先复用空原料盒，不足时从这里领取，多余空盒归还到这里。
+                                                                缺盒时领取，多余空盒集中归还。
                                                             </span>
                                                         </span>
                                                         <select id="craft-restock-empty-box-source" required></select>
@@ -455,10 +433,59 @@
                                                         <span class="settings-copy">
                                                             <span>超产与副产物溢出点（可选）</span>
                                                             <span class="settings-description">
-                                                                多余成品和副产物先送储存箱，放不下再送到这里。选用原料区可供后续合成使用。
+                                                                储存箱放不下时送到这里。
                                                             </span>
                                                         </span>
                                                         <select id="craft-restock-overflow"></select>
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </details>
+
+                                        <details id="craft-restock-quota-settings"
+                                                 class="settings-disclosure">
+                                            <summary id="craft-restock-quota-summary"
+                                                     class="settings-row">
+                                                <span class="settings-copy">
+                                                    <strong>合成上限</strong>
+                                                    <span id="craft-restock-quota-description"
+                                                          class="settings-description">
+                                                        单种 3 盒 · 每轮 9 盒
+                                                    </span>
+                                                </span>
+                                                <span class="settings-chevron"
+                                                      aria-hidden="true">
+                                                    <svg width="18" height="18" viewBox="0 0 24 24"
+                                                         fill="none" stroke="currentColor"
+                                                         stroke-width="1.8" stroke-linecap="round"
+                                                         stroke-linejoin="round">
+                                                        <path d="m6 9 6 6 6-6" />
+                                                    </svg>
+                                                </span>
+                                            </summary>
+                                            <div id="craft-restock-quota-options"
+                                                 class="settings-detail" hidden>
+                                                <div class="task-settings-inner">
+                                                    <label class="move-field" for="craft-restock-max-boxes">
+                                                        <span class="settings-copy">单种上限（盒）</span>
+                                                        <input id="craft-restock-max-boxes" type="number"
+                                                               min="1" max="2147483647" step="1" value="3" required>
+                                                    </label>
+                                                    <label class="move-field" for="craft-restock-total-boxes">
+                                                        <span class="settings-copy">
+                                                            <span>每轮总上限（盒）</span>
+                                                            <span class="settings-description">只计合成，现货不计。</span>
+                                                        </span>
+                                                        <input id="craft-restock-total-boxes" type="number"
+                                                               min="1" max="2147483647" step="1" value="9" required>
+                                                    </label>
+                                                    <label class="move-field" for="craft-restock-continuous">
+                                                        <span class="settings-copy">
+                                                            <span>连续补货</span>
+                                                            <span class="settings-description">本轮结束后自动开始下一轮。</span>
+                                                        </span>
+                                                        <input id="craft-restock-continuous" class="settings-switch"
+                                                               type="checkbox" role="switch">
                                                     </label>
                                                 </div>
                                             </div>

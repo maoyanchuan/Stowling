@@ -26,6 +26,8 @@ def test_restock_yield_and_noninterruptible_pickup_controls() -> None:
     assert 'id="craft-restock-sources-list"' in html
     assert 'id="craft-restock-work-mode"' in html
     assert 'id="craft-restock-max-boxes"' in html
+    assert 'id="craft-restock-quota-settings"' in html
+    assert 'id="craft-restock-total-boxes"' in html
     assert 'id="craft-restock-strategy"' in html
     assert 'id="add-craft-restock-stage"' in html
     assert 'id="craft-restock-continuous"' in html
@@ -92,6 +94,12 @@ assert.equal(areaParams.sources,
     '[{"kind":"CHEST","ref":"coordinate:c1"},{"kind":"CATEGORY_ZONE","ref":"category-zone:z3"}]');
 assert.equal(areaParams.workAreaRef, "region:work");
 assert.equal(areaParams.maxBoxes, "3");
+assert.equal(areaParams.totalBoxes, "9");
+assert.equal(model.settings(model.parameters({...areaDraft, totalBoxes: 8})).totalBoxes, 8);
+for (const totalBoxes of [0, -1, 1.2, 2147483648]) {
+    assert.throws(() => model.parameters({...areaDraft, totalBoxes}), /每轮总上限/);
+    assert.equal(model.invalidSection({...areaDraft, totalBoxes}), "quota");
+}
 assert.equal(areaParams.craftingTableRef, undefined);
 const folderDraft = {...areaDraft, targetRefs: ["folder:main", "category-zone:z1"],
     sources: [{kind: "FOLDER", ref: "folder:supply"}]};
@@ -109,15 +117,15 @@ assert.deepEqual(parsedArea.boxStages, [9, 18, 27]);
 const staged = {...parsedArea, staged: true, boxStages: [1, 3, 9, 27]};
 assert.equal(model.parameters(staged).boxStages, "[1,3,9,27]");
 assert.deepEqual(model.settings(model.parameters(staged)), staged);
-assert.match(model.summarizeSections(staged).limits, /不足 27 组优先 → 1 → 3 → 9 → 27 盒/);
-assert.match(model.summarizeSections(staged).limits, /每种每批上限 3 盒/);
+assert.match(model.summarizeSections(staged).limits, /阶段 1 → 3 → 9 → 27 盒/);
+assert.match(model.summarizeSections(staged).quota, /单种 3 盒 · 每轮 9 盒/);
 for (const boxStages of [[], [0], [2, 1], [3, 3], [1.1], [2147483648]]) {
     assert.throws(() => model.parameters({...staged, boxStages}), /阶段盒数/);
     assert.equal(model.invalidSection({...staged, boxStages}), "limits");
 }
 const continuousDraft = {...areaDraft, continuous: true};
 assert.equal(model.settings(model.parameters(continuousDraft)).continuous, true);
-assert.match(model.summarizeSections(continuousDraft).limits, /连续补货 · 每轮上限 3 盒/);
+assert.match(model.summarizeSections(continuousDraft).quota, /单种 3 盒 · 每轮 9 盒 · 连续/);
 
 // 2. 单独工位模式往返与校验
 const stationDraft = {
@@ -189,7 +197,7 @@ assert.equal(doneCard.tone, "idle");
 assert.ok(doneCard.chips.includes("已补：stone 2 盒"));
 assert.ok(doneCard.chips.includes("已触发多级合成"));
 assert.ok(doneCard.chips.includes("复用原料盒 1 只"));
-assert.ok(doneCard.chips.includes("已达单次盒数上限"));
+assert.ok(doneCard.chips.includes("已达合成上限"));
 assert.ok(doneCard.details.some((line) => line.includes("超产去向") && line.includes("机器人仓库：stone 7 件")));
 assert.ok(doneCard.details.some((line) => line.includes("副产物去向") && line.includes("溢出点：bucket 1 件")));
 assert.ok(doneCard.details.some((line) => line.includes("建材区") && line.includes("原料不足 1 盒")));
@@ -230,13 +238,13 @@ const names = new Map([
 const defaultSummary = model.summarizeSections(model.defaultDraft(), {mode: "MANUAL"}, names);
 assert.equal(defaultSummary.supply, "未选择目标 · 未添加原料来源");
 assert.equal(defaultSummary.work, "未选择工作区范围");
-assert.equal(defaultSummary.limits, "上限 2 盒 · 未选择打包空盒来源");
+assert.equal(defaultSummary.limits, "按顺序补满 · 未选择打包空盒来源");
 assert.equal(defaultSummary.schedule, "仅手动");
 
 const areaSummary = model.summarizeSections(areaDraft, {mode: "DAILY", time: "04:00"}, names);
 assert.equal(areaSummary.supply, "建材区、装饰区 · 原木箱 等 2 个来源");
 assert.equal(areaSummary.work, "工作区：合成间 · 放盒：空地A");
-assert.equal(areaSummary.limits, "上限 3 盒 · 空盒：空盒区 · 溢出：杂物仓");
+assert.equal(areaSummary.limits, "按顺序补满 · 空盒：空盒区 · 溢出：杂物仓");
 assert.equal(areaSummary.schedule, "每天 04:00");
 
 const stationSummary = model.summarizeSections(
@@ -252,7 +260,7 @@ assert.equal(model.invalidSection({...areaDraft, targetRefs: []}, {mode: "MANUAL
 assert.equal(model.invalidSection({...areaDraft, sources: [{kind: "CHEST", ref: ""}]}, {mode: "MANUAL"}), "supply");
 assert.equal(model.invalidSection({...areaDraft, workAreaRef: ""}, {mode: "MANUAL"}), "work");
 assert.equal(model.invalidSection({...stationDraft, craftingTableRef: "", stonecutterRef: ""}, {mode: "MANUAL"}), "work");
-assert.equal(model.invalidSection({...areaDraft, maxBoxes: 0}, {mode: "MANUAL"}), "limits");
+assert.equal(model.invalidSection({...areaDraft, maxBoxes: 0}, {mode: "MANUAL"}), "quota");
 assert.equal(model.invalidSection(areaDraft, {mode: "DAILY", time: ""}), "schedule");
 assert.equal(model.invalidSection(areaDraft, {mode: "INTERVAL", intervalMinutes: 0}), "schedule");
 assert.equal(model.invalidSection(areaDraft, {mode: "MANUAL"}), null);
@@ -449,7 +457,8 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     assert.equal(element("craft-restock-schedule-settings").open, false);
     assert.equal(element("craft-restock-supply-description").textContent, "建材区 · 未添加原料来源");
     assert.equal(element("craft-restock-work-description").textContent, "工作区：合成间");
-    assert.match(element("craft-restock-limits-description").textContent, /上限 4 盒 · 空盒：工作台A/);
+    assert.match(element("craft-restock-limits-description").textContent, /按顺序补满 · 空盒：工作台A/);
+    assert.equal(element("craft-restock-quota-description").textContent, "单种 4 盒 · 每轮 9 盒");
     assert.equal(element("craft-restock-schedule-description").textContent, "每天 05:30");
 
     // 验证位置下拉框均接入资源分组，且点位描述含文件夹与坐标
@@ -488,7 +497,7 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     element("add-craft-restock-stage").emit("click");
     assert.deepEqual(stages.children.map(row => row.children[1].value), ["3","18","27","28"]);
     stages.children[1].children[3].emit("click");
-    assert.match(element("craft-restock-limits-description").textContent, /不足 27 组优先 → 3 → 27 → 28 盒/);
+    assert.match(element("craft-restock-limits-description").textContent, /阶段 3 → 27 → 28 盒/);
 
     // 缺少来源时不能保存。选择指定箱子后才继续检查工作区。
     const targetOption = element("craft-restock-targets").options.find((o) => o.value === "category-zone:z1");

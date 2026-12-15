@@ -322,7 +322,8 @@ public final class TaskModuleCatalog {
                             reference("stonecutterStandRef", "切石机站位", "coordinate-reference", false),
                             reference("boxPlacementAreaRef", "放盒空地", "region-reference", false),
                             text("boxStages", "散货补满后的累计盒数阶段", false),
-                            integer("maxBoxes", "每轮盒数上限", false, 1, Integer.MAX_VALUE, "2"),
+                            integer("maxBoxes", "单种合成上限", false, 1, Integer.MAX_VALUE, "3"),
+                            integer("totalBoxes", "每轮合成总上限", false, 1, Integer.MAX_VALUE, "9"),
                             booleanParameter("continuous", "连续补货", false),
                             reference("emptyBoxSourceRef", "打包空盒来源", "area-reference", true),
                             reference("overflowRef", "超产溢出点", "resource-reference", false)

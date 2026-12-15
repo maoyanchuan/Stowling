@@ -10,7 +10,7 @@
         {kind: "CATEGORY_ZONE", label: "分类区"}
     ]);
     const RESELECT_SOURCE = "此任务不再使用全局机器人仓库，请在「目标与原料」里重新选择原材料来源";
-    const SELECT_EMPTY_BOX_SOURCE = "请在「补货策略与上限」里选择打包空盒来源";
+    const SELECT_EMPTY_BOX_SOURCE = "请在「补货策略与空盒」里选择打包空盒来源";
     const VALID_SOURCE_KINDS = new Set(SOURCE_KINDS.map((item) => item.kind));
     const runLabels = Object.freeze({
         QUEUED: "排队中",
@@ -45,7 +45,8 @@
             craftingStandRef: "",
             stonecutterStandRef: "",
             boxPlacementAreaRef: "",
-            maxBoxes: 2,
+            maxBoxes: 3,
+            totalBoxes: 9,
             staged: false,
             boxStages: [9, 18, 27],
             continuous: false,
@@ -87,6 +88,10 @@
         return sources;
     }
 
+    function validLimit(n) {
+        return Number.isSafeInteger(n) && n >= 1 && n <= 2147483647;
+    }
+
     function validStages(stages) {
         return Array.isArray(stages) && stages.length > 0 && stages.every((n, i) =>
             Number.isSafeInteger(n) && n > (i ? stages[i - 1] : 0) && n <= 2147483647);
@@ -105,7 +110,7 @@
             ? "AREA"
             : (craftingTableRef || stonecutterRef ? "STATIONS" : "AREA");
         const parsedMax = parameters.maxBoxes === undefined || parameters.maxBoxes === ""
-            ? 2 : Number(parameters.maxBoxes);
+            ? base.maxBoxes : Number(parameters.maxBoxes);
         return {
             targetRefs: parseTargetRefs(parameters.targetRefs),
             sources: parseSources(parameters.sources),
@@ -116,7 +121,8 @@
             craftingStandRef,
             stonecutterStandRef,
             boxPlacementAreaRef: String(parameters.boxPlacementAreaRef || "").trim(),
-            maxBoxes: Number.isSafeInteger(parsedMax) && parsedMax >= 1 ? parsedMax : 2,
+            maxBoxes: Number.isSafeInteger(parsedMax) && parsedMax >= 1 ? parsedMax : base.maxBoxes,
+            totalBoxes: Number(parameters.totalBoxes ?? base.totalBoxes),
             staged: parameters.boxStages !== undefined,
             boxStages: parameters.boxStages === undefined ? base.boxStages : JSON.parse(parameters.boxStages),
             continuous: parameters.continuous === "true",
@@ -150,14 +156,19 @@
             return {kind, ref};
         });
         const maxBoxes = Number(draft?.maxBoxes);
-        if (!Number.isSafeInteger(maxBoxes) || maxBoxes < 1 || maxBoxes > 2147483647) {
-            throw new Error("每轮盒数上限需为正整数");
+        if (!validLimit(maxBoxes)) {
+            throw new Error("单种合成上限需为正整数");
+        }
+        const totalBoxes = Number(draft?.totalBoxes ?? 9);
+        if (!validLimit(totalBoxes)) {
+            throw new Error("每轮总上限需为正整数");
         }
         const workMode = draft?.workMode === "STATIONS" ? "STATIONS" : "AREA";
         const out = {
             targetRefs: JSON.stringify(targetRefs),
             sources: JSON.stringify(sources),
-            maxBoxes: String(maxBoxes)
+            maxBoxes: String(maxBoxes),
+            totalBoxes: String(totalBoxes)
         };
         if (draft.continuous) out.continuous = "true";
         if (draft.staged) {
@@ -305,7 +316,7 @@
             if (Number(saved.reusedSourceBoxes) > 0) {
                 chips.push(`复用原料盒 ${saved.reusedSourceBoxes} 只`);
             }
-            if (saved.reachedBoxLimit) chips.push("已达单次盒数上限");
+            if (saved.reachedBoxLimit) chips.push("已达合成上限");
             const details = [];
             const surplusLine = formatRoutedLine("超产去向", saved.surplus);
             if (surplusLine) details.push(surplusLine);
@@ -360,7 +371,7 @@
      * @param {object} draft
      * @param {object|null|undefined} schedule
      * @param {Map<string, string>} [names]
-     * @returns {{supply: string, work: string, limits: string, schedule: string}}
+     * @returns {{supply: string, work: string, quota: string, limits: string, schedule: string}}
      */
     function summarizeSections(draft, schedule, names = new Map()) {
         const nameOf = (ref) => names.get(ref) || "已失效位置";
@@ -406,14 +417,14 @@
         const workText = boxRef ? `${workMain} · 放盒：${nameOf(boxRef)}` : workMain;
 
         const max = Number(draft?.maxBoxes);
-        const maxText = Number.isSafeInteger(max) && max >= 1 ? `上限 ${max} 盒` : "上限未设置";
+        const total = Number(draft?.totalBoxes ?? 9);
+        const quota = [max, total].every(validLimit)
+            ? `单种 ${max} 盒 · 每轮 ${total} 盒${draft?.continuous ? " · 连续" : ""}` : "请检查合成上限";
         const emptyRef = String(draft?.emptyBoxSourceRef || "").trim();
         const overflowRef = String(draft?.overflowRef || "").trim();
         const limitsParts = [
             draft?.staged ? (validStages(draft.boxStages)
-                ? "不足 27 组优先 → " + draft.boxStages.join(" → ") + " 盒" : "请检查阶段盒数") : "",
-            draft?.staged ? `${draft.continuous ? "连续补货 · " : ""}每种每批${maxText}`
-                : `${draft?.continuous ? "连续补货 · 每轮" : ""}${maxText}`,
+                ? "阶段 " + draft.boxStages.join(" → ") + " 盒" : "请检查阶段盒数") : "按顺序补满",
             emptyRef ? `空盒：${nameOf(emptyRef)}` : "未选择打包空盒来源",
             overflowRef ? `溢出：${nameOf(overflowRef)}` : ""
         ].filter(Boolean);
@@ -431,6 +442,7 @@
         return {
             supply: `${targetText} · ${sourceText}`,
             work: workText,
+            quota,
             limits: limitsParts.join(" · "),
             schedule: scheduleText
         };
@@ -439,7 +451,7 @@
     /**
      * @param {object} draft
      * @param {object|null|undefined} schedule
-     * @returns {"supply" | "work" | "limits" | "schedule" | null}
+     * @returns {"supply" | "work" | "quota" | "limits" | "schedule" | null}
      */
     function invalidSection(draft, schedule) {
         const targets = Array.isArray(draft?.targetRefs)
@@ -464,7 +476,7 @@
             if ((!ct && !sc) || (ctStand && !ct) || (scStand && !sc)) return "work";
         }
         const max = Number(draft?.maxBoxes);
-        if (!Number.isSafeInteger(max) || max < 1 || max > 2147483647) return "limits";
+        if (!validLimit(max) || !validLimit(Number(draft.totalBoxes ?? 9))) return "quota";
         if (draft.staged && !validStages(draft.boxStages)) return "limits";
         if (!String(draft.emptyBoxSourceRef || "").trim()) return "limits";
         if (schedule?.mode === "DAILY" && !String(schedule?.time || "").trim()) return "schedule";
@@ -519,6 +531,7 @@
     const stonecutterSelect = id("craft-restock-stonecutter");
     const stonecutterStandSelect = id("craft-restock-stonecutter-stand");
     const boxPlacementSelect = id("craft-restock-box-area");
+    const totalBoxesInput = id("craft-restock-total-boxes");
     const maxBoxesInput = id("craft-restock-max-boxes");
     const strategy = id("craft-restock-strategy");
     const stageList = id("craft-restock-stage-list");
@@ -554,6 +567,11 @@
         id("craft-restock-limits-summary"),
         id("craft-restock-limits-options")
     );
+    const quotaSettings = Settings.bindDisclosure(
+        id("craft-restock-quota-settings"),
+        id("craft-restock-quota-summary"),
+        id("craft-restock-quota-options")
+    );
     const scheduleSettings = Settings.bindDisclosure(
         id("craft-restock-schedule-settings"),
         id("craft-restock-schedule-summary"),
@@ -570,6 +588,7 @@
         supply: supplySettings,
         work: workSettings,
         limits: limitsSettings,
+        quota: quotaSettings,
         schedule: scheduleSettings,
         cleanup: cleanupSettings
     };
@@ -632,7 +651,7 @@
             [/原料|原材料|对应的位置/, refs[missing] || refs[0] || addSourceButton],
             [/阶段盒数/, stageInputs.find((input, i) => !validStages([Number(input.value)])
                 || i > 0 && Number(input.value) <= Number(stageInputs[i - 1].value)) || addStage],
-            [/盒数上限/, maxBoxesInput], [/工作区/, workAreaSelect], [/放盒/, boxPlacementSelect],
+            [/每轮总上限/, totalBoxesInput], [/单种合成上限/, maxBoxesInput], [/工作区/, workAreaSelect], [/放盒/, boxPlacementSelect],
             [/工作台|工位/, craftingTableSelect], [/切石机/, stonecutterSelect],
             [/空盒/, emptyBoxSelect], [/溢出/, overflowSelect], [/间隔/, interval], [/每天|触发时间/, time]
         ]);
@@ -911,6 +930,7 @@
         const summary = summarizeSections(readDraftFromForm(), readScheduleDraft(), resourceNames);
         if (supplyDescription) supplyDescription.textContent = summary.supply;
         if (workDescription) workDescription.textContent = summary.work;
+        id("craft-restock-quota-description").textContent = summary.quota;
         if (limitsDescription) limitsDescription.textContent = summary.limits;
         if (scheduleDescription) scheduleDescription.textContent = summary.schedule;
         if (cleanupDescription && yieldSelect) {
@@ -933,6 +953,7 @@
             stonecutterStandRef: stonecutterStandSelect.value,
             boxPlacementAreaRef: boxPlacementSelect.value,
             maxBoxes: Number(maxBoxesInput.value),
+            totalBoxes: Number(totalBoxesInput.value),
             staged: strategy.value === "STAGED",
             boxStages: stageInputs.map(input => Number(input.value)),
             continuous: continuousInput.checked,
@@ -978,7 +999,6 @@
 
         const isArea = workModeSelect.value !== "STATIONS";
         const staged = strategy.value === "STAGED";
-        id("craft-restock-limit-label").textContent = staged ? "每种每批上限（盒）" : "每轮补货上限（盒）";
         void Settings.reveal(id("craft-restock-stages"), staged);
         for (const input of stageInputs) input.disabled = !staged;
         void Settings.reveal(workAreaField, isArea);
@@ -1206,6 +1226,7 @@
         renderTargetOptions();
         renderLocationSelects(draft);
         workModeSelect.value = draft.workMode;
+        totalBoxesInput.value = String(draft.totalBoxes);
         maxBoxesInput.value = String(draft.maxBoxes);
         strategy.value = draft.staged ? "STAGED" : "ORDERED";
         renderStages(draft.boxStages);
@@ -1242,6 +1263,7 @@
             formHost = row.body;
             supplySettings.setExpanded(!task || row.needsSource);
             workSettings.setExpanded(false);
+            quotaSettings.setExpanded(false);
             limitsSettings.setExpanded(Boolean(task && row.needsEmptyBox));
             scheduleSettings.setExpanded(false);
             cleanupSettings?.setExpanded(false);

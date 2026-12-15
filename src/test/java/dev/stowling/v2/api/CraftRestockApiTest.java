@@ -116,7 +116,8 @@ class CraftRestockApiTest {
             assertTrue(saved.get("lastRestockResult").isJsonNull());
             var decoded = CraftRestockConfig.from(service.task(id).steps().getFirst().parameters());
             assertEquals(List.of(second.id(), first.id()), decoded.targets().stream().map(ResourceReference::uuid).toList());
-            assertEquals(2, decoded.maxBoxes());
+            assertEquals(3, decoded.maxBoxes());
+            assertEquals(9, decoded.totalBoxes());
             assertFalse(decoded.continuous());
             assertTrue(decoded.boxStages().isEmpty());
             assertEquals(regionRef, decoded.emptyBoxSource().encode());
@@ -142,6 +143,7 @@ class CraftRestockApiTest {
                 params.addProperty(key, coordinateRef);
             params.addProperty("boxPlacementAreaRef", regionRef);
             params.addProperty("maxBoxes", "5");
+            params.addProperty("totalBoxes", "8");
             params.addProperty("continuous", "true");
             params.addProperty("boxStages", "[1,3,9,27]");
             params.addProperty("emptyBoxSourceRef", coordinateRef);
@@ -150,6 +152,7 @@ class CraftRestockApiTest {
             var edited = send(http, "PUT", path, body, 200);
             var task = new ConfigStore(directory.resolve("config.json")).read().config().tasks().getFirst();
             assertEquals(5, CraftRestockConfig.from(task.steps().getFirst().parameters()).maxBoxes());
+            assertEquals(8, CraftRestockConfig.from(task.steps().getFirst().parameters()).totalBoxes());
             assertTrue(CraftRestockConfig.from(task.steps().getFirst().parameters()).continuous());
             assertEquals(List.of(1,3,9,27), CraftRestockConfig.from(task.steps().getFirst().parameters()).boxStages());
             assertEquals(result, task.lastRestockResult());
@@ -228,6 +231,7 @@ class CraftRestockApiTest {
             {"sources", "[{\"kind\":\"ROBOT_WAREHOUSE\"}]", "重新选择原材料来源"},
             {"sources", "[{\"kind\":\"CHEST\"}]", "来源"},
             {"targetRefs", null, "目标"}, {"sources", "[]", "来源"}, {"workAreaRef", null, "工作区"},
+            {"totalBoxes", "0", "totalBoxes"}, {"totalBoxes", "1.5", "totalBoxes"},
             {"maxBoxes", "0", "maxBoxes"}, {"maxBoxes", "-1", "maxBoxes"}, {"maxBoxes", "1.5", "maxBoxes"},
             {"targetRefs", "[\"category-zone:" + missing + "\"]", "分类区不存在"},
             {"sources", "[{\"kind\":\"CHEST\",\"ref\":\"coordinate:" + missing + "\"}]", "coordinate:" + missing},

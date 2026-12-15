@@ -24,10 +24,16 @@ public final class RestockCraftBatches {
         var raw = new LinkedHashMap<String, Integer>();
         whole.baseMaterials().forEach((k, n) -> raw.put(k, Math.toIntExact(n)));
         var reusable = new HashSet<String>();
-        whole.steps().forEach(s -> reusable.addAll(s.inputs().values()));
+        boolean sharedInput = false;
+        for (var step : whole.steps()) {
+            for (String key : new HashSet<>(step.inputs().values())) {
+                if (!reusable.add(key)) sharedInput = true;
+            }
+        }
         Map<String, Integer> carry = Map.of();
         var batches = new ArrayList<Batch>();
-        int productCap = Math.multiplyExact(workspace, limit.applyAsInt(whole.targetKey()));
+        int stackSize = limit.applyAsInt(whole.targetKey());
+        int productCap = Math.multiplyExact(workspace, stackSize);
         if (whole.steps().size() == 1) {
             var step = whole.steps().getFirst();
             if (step.inputs().size() == 1 && step.returned().isEmpty()) {
@@ -44,9 +50,10 @@ public final class RestockCraftBatches {
             carry.forEach((k, n) -> available.merge(k, n, Math::addExact));
             int upper = Math.min(remaining, productCap);
             if (whole.steps().size() > 1 || !whole.returned().isEmpty()) {
-                int boxSize = 27 * limit.applyAsInt(whole.targetKey());
+                int boxSize = 27 * stackSize;
                 upper = Math.min(upper, boxSize - (goal - remaining) % boxSize);
             }
+            int wanted = upper;
             int lower = 1;
             int mid = upper;
             Batch best = null;
@@ -66,6 +73,17 @@ public final class RestockCraftBatches {
                 mid = lower + (upper - lower) / 2;
             }
             if (best == null) return List.of();
+            // When two steps share an ingredient, size both from the same whole stacks
+            // of finished goods. Let the recipe planner deduct stock and round each yield.
+            if (sharedInput && best.pack() < wanted && best.pack() % stackSize != 0
+                    && best.pack() > stackSize) {
+                int aligned = best.pack() / stackSize * stackSize;
+                var candidate = plan.apply(aligned, available);
+                if (candidate.complete()) {
+                    var batch = measure(candidate, carry, reusable, remaining, limit);
+                    if (batch.peakSlots() <= workspace && batch.pack() == aligned) best = batch;
+                }
+            }
             // Reuse the largest validated cycle, never a smaller end-of-box tail.
             // With a single raw ingredient and no carry in either direction the inputs are identical.
             if (whole.steps().size() > 1 && raw.size() == 1 && carry.isEmpty()
@@ -107,11 +125,29 @@ public final class RestockCraftBatches {
         for (var step : plan.steps()) {
             if (step.returned().isEmpty()) {
                 int wave = step.inputs().values().stream().mapToInt(limit).min().orElseThrow();
+                var inputs = new HashMap<String, Integer>();
+                step.inputs().values().forEach(key -> inputs.merge(key, 1, Integer::sum));
                 for (int remaining = step.crafts(); remaining > 0;) {
                     int n = Math.min(remaining, wave);
-                    step.inputs().values().forEach(k -> held.compute(k, (key, count) -> count == n ? null : count - n));
+                    int partialSlots = 0;
+                    for (var input : inputs.entrySet()) {
+                        String key = input.getKey();
+                        int before = held.get(key);
+                        int used = n * input.getValue();
+                        int left = before - used;
+                        if (left == 0) {
+                            held.remove(key);
+                        } else {
+                            held.put(key, left);
+                            // Full stacks may be consumed first. A partial stack in another
+                            // slot does not disappear just because the totals could merge.
+                            int size = limit.applyAsInt(key);
+                            int occupied = Math.ceilDiv(before, size) - used / size;
+                            partialSlots += occupied - Math.ceilDiv(left, size);
+                        }
+                    }
                     held.merge(step.resultPerCraft().itemKey(), n * step.resultPerCraft().count(), Math::addExact);
-                    peak = Math.max(peak, slots(held, limit));
+                    peak = Math.max(peak, slots(held, limit) + partialSlots);
                     remaining -= n;
                 }
                 continue;

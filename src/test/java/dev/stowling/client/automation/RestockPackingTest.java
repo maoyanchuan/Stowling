@@ -35,7 +35,9 @@ class RestockPackingTest {
         };
         var module = new CraftingModule(() -> book, nav, new PlayerInventoryManager(Optional::empty),
                 request -> { throw new AssertionError(); }, RestockPackingTest::limit);
-        return RestockPacking.plan(module, book, Set.of(WorkstationType.CRAFTING_TABLE),
+        var stations = EnumSet.noneOf(WorkstationType.class);
+        for (var recipe : recipes) stations.add(recipe.layout().workstation());
+        return RestockPacking.plan(module, book, stations,
                 new RestockTargets.Gap(target, limit(target), (long)count * 27 * limit(target),
                         count * 27 * limit(target), "", List.of(new RestockTargets.Room(
                             CHEST.withStandingArea(null, new dev.stowling.v2.model.StoragePolicy(
@@ -44,6 +46,63 @@ class RestockPackingTest {
     }
 
     private static int limit(String key) { return key.equals("bucket") ? 16 : 64; }
+
+    private static final Recipe PLANKS = recipe("plank", 4, "log");
+    private static final Recipe SLABS = recipe("slab", 6, "plank", "plank", "plank");
+    private static final Recipe BARREL = recipe("barrel", 1,
+            "plank", "slab", "plank", "plank", "plank", "plank", "slab", "plank");
+
+    @Test void sharedPlanksAreSplitInTheRecipeRatioForEachFullBatch() {
+        var space = new RestockPacking.Space(27, 7, 27);
+        var cut = new Recipe(Layout.STONECUTTING, 1, 1,
+                recipe("slab", 2, "plank").cells(), new Amount("slab", 2));
+        for (var slabs : List.of(SLABS, cut)) {
+            var plan = plan("barrel", 3, inventory(Collections.nCopies(6,
+                    box(Map.of("log", 1728))).toArray(RestockStock.Stack[]::new)),
+                    space, PLANKS, slabs, BARREL);
+            assertEquals(5184, plan.items());
+            assertEquals(27, plan.cycles().size());
+            for (var cycle : plan.cycles()) {
+                var batch = cycle.batch();
+                assertEquals(Map.of("log", 336), batch.withdraw());
+                assertEquals(List.of(1344L, 384L, 192L), batch.craft().steps().stream()
+                        .map(CraftingPlan.Step::produced).toList());
+                assertEquals(24, batch.peakSlots());
+                assertTrue(batch.carry().isEmpty());
+                assertTrue(batch.release().isEmpty());
+            }
+            verifyPhysicalDraws(plan, space);
+        }
+    }
+
+    @Test void partialPlankStackCannotBeCountedAsFreedBeforeTheLastSlabs() {
+        var space = new RestockPacking.Space(27, 7, 27);
+        var stock = inventory(box(Map.of("log", 373)));
+        var plan = plan("barrel", 1, stock, space, PLANKS, SLABS, BARREL);
+        assertEquals(List.of(192, 21), plan.cycles().stream().map(c -> c.batch().pack()).toList());
+        assertEquals(Map.of("plank", 1), plan.cycles().getLast().batch().release());
+        verifyPhysicalDraws(plan, space);
+    }
+
+    @Test void existingSlabsAndPlanksReduceOnlyTheMissingIngredients() {
+        var space = new RestockPacking.Space(25, 1, 25);
+        var stock = inventory(box(Map.of("log", 288, "plank", 96, "slab", 192)));
+        var plan = plan("barrel", 1, stock, space, PLANKS, SLABS, BARREL);
+        assertEquals(192, plan.items());
+        assertEquals(1, plan.cycles().size());
+        var batch = plan.cycles().getFirst().batch();
+        assertEquals(25, batch.peakSlots());
+        assertEquals(stock.available(), batch.withdraw());
+        assertEquals(List.of(1152L, 192L, 192L), batch.craft().steps().stream()
+                .map(CraftingPlan.Step::produced).toList());
+        verifyPhysicalDraws(plan, space);
+
+        var tight = new RestockPacking.Space(24, 1, 24);
+        var split = plan("barrel", 1, stock, tight, PLANKS, SLABS, BARREL);
+        assertEquals(192, split.items());
+        assertEquals(2, split.cycles().size());
+        verifyPhysicalDraws(split, tight);
+    }
 
     @Test void shortageAndPartialSecondBoxPackAllAvailableItems() {
         var recipe = recipe("product", 9, "block");

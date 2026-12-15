@@ -398,7 +398,7 @@ class TaskRunManagerTest {
 
     @ParameterizedTest
     @EnumSource(value = TaskRunState.class, names = {"SUCCEEDED", "FAILED", "CANCELLED"})
-    void craftRestockFinishesInPlaceWithGlobalCleanupEnabled(TaskRunState expected) {
+    void craftRestockHoldsUnverifiedReceiptsEvenWithGlobalCleanupEnabled(TaskRunState expected) {
         var navigation = new RecordingNavigation();
         var ports = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
         var pending = Map.of("minecraft:stone", 2);
@@ -438,7 +438,7 @@ class TaskRunManagerTest {
         if (expected == TaskRunState.CANCELLED) manager.cancel(run.runId());
         manager.tick();
         var finished = manager.runs().getFirst();
-        assertEquals(expected, finished.state());
+        assertEquals(expected == TaskRunState.SUCCEEDED ? expected : TaskRunState.INTERRUPTION_FAILED, finished.state());
         assertEquals(expected == TaskRunState.SUCCEEDED ? Map.of() : pending, finished.storageToVerify());
         assertTrue(navigation.positions().isEmpty());
     }
@@ -675,7 +675,7 @@ class TaskRunManagerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {ConfigValidator.DROPPED_ITEM_PICKUP, AutoClassifyDefinition.CLASSIFICATION_MODULE,
-            TaskDefinition.ORGANIZE_ZONES})
+            TaskDefinition.ORGANIZE_ZONES, TaskDefinition.AUTO_CRAFT_RESTOCK})
     void failedCargoRoundSettlesBeforeNextRunEvenWhenQueueWasEmpty(String module) {
         var nav = new RecordingNavigation();
         var base = TaskModuleRuntimeRegistry.unavailablePorts(nav);
@@ -722,7 +722,12 @@ class TaskRunManagerTest {
                 };
             }
         });
-        var step = TaskStep.action(UUID.randomUUID(), module, Map.of("allZones", "true"));
+        var parameters = TaskDefinition.AUTO_CRAFT_RESTOCK.equals(module) ? Map.of(
+                "targetRef", "category-zone:" + UUID.randomUUID(), "workAreaRef", "region:" + UUID.randomUUID(),
+                "emptyBoxSourceRef", "region:" + UUID.randomUUID(),
+                "sources", "[{\"kind\":\"REGION\",\"ref\":\"region:" + UUID.randomUUID() + "\"}]")
+                : Map.of("allZones", "true");
+        var step = TaskStep.action(UUID.randomUUID(), module, parameters);
         var task = new TaskDefinition(UUID.randomUUID(), "搬运", TaskPriority.NORMAL, false, List.of(step),
                 dev.stowling.v2.model.TaskInterruptionMode.NONE, null, false, false, null,
                 dev.stowling.v2.model.TaskCleanupPolicy.DEFAULT.withDestination(destination));

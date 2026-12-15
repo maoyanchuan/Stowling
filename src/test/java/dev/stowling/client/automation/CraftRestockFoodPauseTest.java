@@ -102,6 +102,17 @@ class CraftRestockFoodPauseTest {
         assertEquals(meal.id(), manager.status().orElseThrow().taskId());
     }
 
+    @Test void workstationResidueBlocksCleanupEvenWithoutQueuedTasks() {
+        world.residue = true;
+        navigationStop = StopOutcome.CLEAN;
+        var run = manager.start(restock, config, null);
+        for (int i = 0; i < 500; i++) manager.tick();
+        assertEquals(TaskRunState.INTERRUPTION_FAILED, state(run.runId()));
+        assertTrue(manager.status().orElseThrow().message().contains("工位残留"));
+        assertEquals("craft", world.events.getLast());
+        assertEquals(1, world.crafts);
+    }
+
     @Test void uncertainDeliveryBlocksHandoffToMeal() {
         world.uncertainDelivery = true;
         navigationStop = StopOutcome.CLEAN;

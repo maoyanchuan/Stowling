@@ -377,6 +377,42 @@ class MaterialCollectionAcceptanceTest {
         assertBox(SOURCE, original, 44);
     }
 
+    @Test void failedPartialDeliveryOnlySendsTheConfirmedRemainderWithoutAnotherTask() {
+        world.backpack.setItem(1, new ItemStack(Items.DIRT, 5));
+        world.chest(SOURCE, glass(30));
+        world.fault = new Fault(DELIVERY, false, 3, 0, false);
+        save("{\"minecraft:glass\":10}", REGION, Map.of(), List.of(ZONE), CoordinateCatalog.EMPTY,
+                new TaskCleanupPolicy("coordinate:" + TARGET.id(), TaskResumeMode.RESTART));
+        var result = run(TaskRunState.FAILED);
+        reports(result, "余货和临时盒已收尾", "收尾后累计交付 {minecraft:glass=10}");
+        assertEquals(List.of(Map.of(GLASS, 10)), offers(SOURCE, true));
+        assertEquals(List.of(Map.of(GLASS, 10), Map.of(GLASS, 7)), offers(DELIVERY, false));
+        assertEquals(Map.of(GLASS, 10), stock(DELIVERY));
+        assertEquals(Map.of("minecraft:dirt", 5), counts(world.backpack));
+        assertEquals(Map.of(GLASS, 10), manager.materialHistory().forTask(taskId).getFirst().delivered());
+    }
+
+    @Test void fullChestIsRetriedWhenSpaceBecomesAvailableWhileIdle() {
+        world.chest(SOURCE, glass(10));
+        save("{\"minecraft:glass\":10}", REGION, Map.of(), List.of(ZONE), CoordinateCatalog.EMPTY,
+                new TaskCleanupPolicy("coordinate:" + TARGET.id(), TaskResumeMode.RESTART));
+        var id = service.runTask(taskId).runId();
+        for (int i = 0; i < 60 && counts(world.backpack).isEmpty(); i++) manager.tick();
+        assertEquals(Map.of(GLASS, 10), counts(world.backpack));
+        var full = new ItemStack[27];
+        java.util.Arrays.setAll(full, i -> new ItemStack(Items.DIRT, 64));
+        world.chest(DELIVERY, full);
+        for (int i = 0; i < 80 && manager.busy()
+                && !manager.status().orElseThrow().message().contains("稍后重试"); i++) manager.tick();
+        var pending = manager.status().orElseThrow();
+        assertTrue(pending.message().contains("稍后重试"), pending::message);
+        world.chest(DELIVERY);
+        reports(finish(id, TaskRunState.FAILED), "余货和临时盒已收尾");
+        assertEquals(List.of(Map.of(GLASS, 10)), offers(SOURCE, true));
+        assertEquals(Map.of(GLASS, 10), stock(DELIVERY));
+        assertTrue(manager.status().isEmpty());
+    }
+
     @Test void cancelDuringDeliverySettlesInFlightReceiptAndDoesNotCollectAgain() {
         world.chest(SOURCE, glass(30));
         world.fault = new Fault(DELIVERY, false, 3, 0, true);
@@ -415,7 +451,7 @@ class MaterialCollectionAcceptanceTest {
         world.chest(SOURCE, glass(30));
         world.fault = new Fault(withdrawal ? SOURCE : DELIVERY, withdrawal, 3, 2, false);
         glassTask(10, false);
-        var result = run(TaskRunState.FAILED);
+        var result = run(TaskRunState.INTERRUPTION_FAILED);
         assertEquals(Map.of(GLASS, 2), result.storageToVerify());
         if (withdrawal) {
             reports(result, "待核实", "本次已取 {minecraft:glass=3}", "已交 {}");
@@ -433,7 +469,7 @@ class MaterialCollectionAcceptanceTest {
         returned.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(List.of(glass(44))));
         world.fault = new Fault(SOURCE, false, 0, 1, false);
         glassTask(20, false);
-        var result = run(TaskRunState.FAILED);
+        var result = run(TaskRunState.INTERRUPTION_FAILED);
         assertEquals(Map.of(MinecraftItemIdentity.key(returned), 1), result.storageToVerify());
         reports(result, "归还原箱数量未确认", "本次已取 {minecraft:glass=20}", "已交 {}");
         assertEquals(List.of(Map.of(), Map.of(MinecraftItemIdentity.key(box), 1)), offers(SOURCE, true));

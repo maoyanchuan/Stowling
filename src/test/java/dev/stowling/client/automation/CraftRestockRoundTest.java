@@ -1213,6 +1213,21 @@ class CraftRestockRoundTest {
         assertEquals(0,world.crafts);
     }
 
+    @Test void failedLoanReturnRetriesOnlyHeldBoxesWithoutStartingAnotherCraft() {
+        mixedSource();
+        var round = round(1);
+        for (int i = 0; i < 100 && world.bag.getOrDefault(RAW, 0) == 0; i++) round.tick();
+        assertTrue(world.bag.getOrDefault(RAW, 0) > 0);
+        world.failOneReturn = true;
+        round.requestStop();
+        var result = finish(round, TaskModuleState.FAILED);
+        assertTrue(result.summary().contains("原箱暂时不可达"));
+        assertEquals(1, Collections.frequency(world.events, "return"));
+        assertTrue(world.ground.isEmpty());
+        assertTrue(world.bag.isEmpty());
+        assertEquals(0, world.crafts);
+    }
+
     @Test void uncertainCraftStopsWithGroundLocationAndNeverRepeatsTheBatch() {
         multilevel();
         world.uncertain = true;
@@ -1645,7 +1660,13 @@ class CraftRestockRoundTest {
             if (contents.getOrDefault(key,Map.of()).containsKey("block")) blockLoansAfterShipments.add(boxShipments.size());
             return action("borrow",() -> { change(at(from),key,-1); change(bag,key,1); observe(from); });
         }
+        boolean failOneReturn;
         public TaskModuleExecutor giveBack(ContainerTarget to, String key) {
+            if (failOneReturn) {
+                failOneReturn = false;
+                return MinecraftRestockWork.settled(action("blocked", () -> {}),
+                        r -> TaskModuleResult.failed("原箱暂时不可达"));
+            }
             return action("return",() -> { change(bag,key,-1); change(at(to),key,1); observe(to); });
         }
         public TaskModuleExecutor supply(List<ContainerTarget> from, int n, Consumer<Map<String,Integer>> done) {

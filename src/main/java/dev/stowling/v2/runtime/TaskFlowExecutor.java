@@ -25,6 +25,17 @@ public final class TaskFlowExecutor {
     private static final int DEFAULT_MAX_ITERATIONS = 1024;
     private static final int OPERATION_BUDGET = 64;
 
+    /** Some failed work (e.g. a stack on the cursor) has no inventory quantity to verify. */
+    public interface SiteCheck {
+        boolean needsSiteCheck();
+    }
+
+    private boolean needsSiteCheck;
+
+    synchronized boolean needsSiteCheck() {
+        return needsSiteCheck;
+    }
+
     public interface Host {
         TaskModuleExecutor createAction(TaskStep step);
 
@@ -324,6 +335,9 @@ public final class TaskFlowExecutor {
             String method = action.started ? "tick" : "start";
             TaskTrace.event("CALL", "module." + method, "", 0, action.started);
             TaskModuleResult result = action.started ? action.executor.tick() : startAction();
+            if (result.state() == TaskModuleState.FAILED && action.executor instanceof SiteCheck check) {
+                needsSiteCheck = check.needsSiteCheck();
+            }
             if (result.containerReceipt() != null) {
                 context.workspace().recordContainerReceipt(result.containerReceipt());
             }

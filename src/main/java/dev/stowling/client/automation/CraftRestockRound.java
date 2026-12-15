@@ -8,6 +8,7 @@ import dev.stowling.automation.WorkstationInteractionResult.Residue;
 import dev.stowling.automation.WorkstationType;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.*;
+import dev.stowling.v2.runtime.TaskFlowExecutor;
 import dev.stowling.v2.runtime.modules.*;
 import java.math.BigInteger;
 import java.util.*;
@@ -15,7 +16,7 @@ import java.util.function.*;
 import static dev.stowling.client.automation.RestockCargo.add;
 
 /** Runs one confirmed operation at a time. A tick never restarts an in-flight request. */
-final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
+final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFlowExecutor.SiteCheck {
     private enum FoodPause { NONE, REQUESTED, PAUSED }
     // One box is 27 stacks. Keep the remaining fraction exact across different stack limits.
     private BigInteger budget, unitsPerBox = BigInteger.ONE;
@@ -186,10 +187,19 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             if (!cleaningAfterFailure) {
                 cleaningAfterFailure = true;
                 stopping = true;
-                stopReason = why;
+                stopReason = stopReason.isEmpty() ? why : stopReason + "；" + why;
                 steps.clear();
                 for (var b : cargo.boxes) if (b.placed != null && b != recovering) recover(b);
-                next("记录未完成的交付和归还", () -> finish(stopReason, Map.of()));
+                next("归还已确认余料和借盒", () -> {
+                    // Rebuild from the current ledger, never replay a withdrawal, craft or delivery.
+                    if (cargo.boxes.stream().noneMatch(b -> b.placed != null)) {
+                        returnLooseMaterials();
+                        for (var b : cargo.boxes) {
+                            if (b.held && b.packed == 0 && (b.contents.isEmpty() || b.origin != null)) returnBox(b);
+                        }
+                    }
+                    next("记录未完成的交付和归还", () -> finish(stopReason, Map.of()));
+                });
             } else stopReason += "；" + why;
             return TaskModuleResult.running("核对并回收其余地面盒");
         }
@@ -206,6 +216,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
         if (active != null && (label.equals("小批制作") || label.startsWith("盘点"))) active.requestStop();
     }
     public boolean safeToStop() { return terminal != null; }
+    public boolean needsSiteCheck() { return unsafe; }
     public void cancel() { requestStop(); }
 
     @Override public void requestYield(boolean special) {
@@ -1313,11 +1324,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             for (var e : Map.copyOf(cargo.products).entrySet()) route(e.getKey(),e.getValue(),cargo.products,surplus);
             for (var e : Map.copyOf(cargo.returns).entrySet()) route(e.getKey(),e.getValue(),cargo.returns,byproducts);
         }));
-        for (var e : Map.copyOf(cargo.raw).entrySet()) {
-            var origin = e.getKey();
-            action("归还剩余散料", () -> exact(e.getValue(),cb ->
-                    game.deposit(List.of(origin.source()),origin.key(),e.getValue(),cb),n -> add(cargo.raw,origin,-n)));
-        }
+        returnLooseMaterials();
         boolean another = retryTarget && delivered > 0 && delivered >= plannedItems
                 && !stopping && foodPause == FoodPause.NONE;
         boolean keepEmpty = another;
@@ -1352,6 +1359,14 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             if (cargo.boxes.isEmpty()) target = null;
             nextTarget();
         });
+    }
+
+    private void returnLooseMaterials() {
+        for (var e : Map.copyOf(cargo.raw).entrySet()) {
+            var origin = e.getKey();
+            action("归还剩余散料", () -> exact(e.getValue(),cb ->
+                    game.deposit(List.of(origin.source()),origin.key(),e.getValue(),cb),n -> add(cargo.raw,origin,-n)));
+        }
     }
 
     private void unpackRemainder(RestockCargo.Box b) {
@@ -1456,7 +1471,9 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
                 reused,surplus.result(),byproducts.result(),List.copyOf(skipped),itemCounts,notes);
         terminal = new TaskModuleResult(failed ? TaskModuleState.FAILED : TaskModuleState.SUCCEEDED,summary,unknown);
         try { save.accept(result); }
-        catch (RuntimeException e) { terminal = TaskModuleResult.failed(summary + "；结果保存失败：" + e.getMessage()); }
+        catch (RuntimeException e) {
+            terminal = new TaskModuleResult(TaskModuleState.FAILED, summary + "；结果保存失败：" + e.getMessage(), unknown);
+        }
         return terminal;
     }
 }

@@ -821,7 +821,8 @@ public final class TaskRunManager {
                 return;
             }
             if (result.state() == TaskModuleState.FAILED
-                    && (finishesWithoutStorage(active.prepared) || cargoRound(active.prepared))) {
+                    && (finishesWithoutStorage(active.prepared) || cargoRound(active.prepared)
+                            || MaterialRequirements.isCollectionTask(active.prepared.steps))) {
                 active.unconfirmedStorage = result.unconfirmed();
                 startTermination(TaskRunState.FAILED, result.message());
                 if (currentFlow.safeToStop()) tickInterrupting();
@@ -834,15 +835,9 @@ public final class TaskRunManager {
                 markInterruptionFailed("让位前请核对存取数量、背包和临时盒", true);
                 return;
             }
-            if ((AutoEatOptions.isRound(active.prepared.steps) || AutoClassifyDefinition.isPickupRound(active.prepared.steps)
-                    || AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
-                    || TaskDefinition.isZoneOrganization(active.prepared.steps)
-                    || ContainerCacheRefresh.isManualRefresh(active.prepared.steps)
-                    || active.prepared.task.isCraftRestock())
-                    && (result.state() == TaskModuleState.SUCCEEDED || result.state() == TaskModuleState.FAILED)) {
-                active.unconfirmedStorage = result.unconfirmed();
-                finishRun(result.state() == TaskModuleState.SUCCEEDED ? TaskRunState.SUCCEEDED : TaskRunState.FAILED,
-                        result.message());
+            if (result.state() == TaskModuleState.SUCCEEDED && (AutoEatOptions.isRound(active.prepared.steps)
+                    || ContainerCacheRefresh.isManualRefresh(active.prepared.steps) || cargoRound(active.prepared))) {
+                finishRun(TaskRunState.SUCCEEDED, result.message());
                 return;
             }
             switch (result.state()) {
@@ -901,7 +896,12 @@ public final class TaskRunManager {
     private static boolean cargoRound(PreparedRun run) {
         return AutoClassifyDefinition.isPickupRound(run.steps)
                 || AutoClassifyDefinition.isClassificationRound(run.steps)
-                || TaskDefinition.isZoneOrganization(run.steps);
+                || TaskDefinition.isZoneOrganization(run.steps) || run.task.isCraftRestock();
+    }
+
+    private boolean settlingCargo() {
+        return cargoRound(active.prepared) || MaterialRequirements.isCollectionTask(active.prepared.steps)
+                && (active.terminalState == TaskRunState.FAILED || !active.unconfirmedStorage.isEmpty());
     }
 
     private static boolean finishesWithoutStorage(PreparedRun run) {
@@ -1052,7 +1052,11 @@ public final class TaskRunManager {
                 return;
             }
         }
-        if (cargoRound(active.prepared)) {
+        if (settlingCargo()) {
+            if (active.flow != null && active.flow.needsSiteCheck()) {
+                markInterruptionFailed("请先核对工位、光标和临时盒，确认安全后重试收尾", true);
+                return;
+            }
             if (!active.unconfirmedStorage.isEmpty()) {
                 markInterruptionFailed("请先核对存取数量 " + active.unconfirmedStorage, true);
                 return;
@@ -1063,8 +1067,8 @@ public final class TaskRunManager {
                 return;
             }
         }
-        if ((ContainerCacheRefresh.isManualRefresh(active.prepared.steps)
-                && active.terminalState != TaskRunState.FAILED) || active.prepared.task.isCraftRestock()) {
+        if (ContainerCacheRefresh.isManualRefresh(active.prepared.steps)
+                && active.terminalState != TaskRunState.FAILED) {
             String message = active.terminalMessage;
             if (!active.stopWarning.isBlank()) message += "；" + active.stopWarning;
             finishRun(active.terminalState, message);
@@ -1107,16 +1111,12 @@ public final class TaskRunManager {
     }
 
     private void beginInterruption() {
-        if (active.terminalState == TaskRunState.FAILED && finishesWithoutStorage(active.prepared)
-                && !active.workspace.hasManagedItems() && !hasPendingTemporaryResources()) {
-            finishTerminated();
-            return;
-        }
         if (!active.unconfirmedStorage.isEmpty()) {
             markInterruptionFailed("仍有未确认的存取数量 " + active.unconfirmedStorage + "，请核对后再办理收尾", false);
             return;
         }
-        if (cargoRound(active.prepared) && !active.workspace.hasManagedItems() && !hasPendingTemporaryResources()) {
+        if ((settlingCargo() || active.terminalState == TaskRunState.FAILED && finishesWithoutStorage(active.prepared))
+                && !active.workspace.hasManagedItems() && !hasPendingTemporaryResources()) {
             finishTerminated();
             return;
         }
@@ -1127,6 +1127,11 @@ public final class TaskRunManager {
         }
         if (requiresGlobalCleanup()) {
             registry.inventory().observe();
+            // Only pickup and classification may intentionally unload unrelated unlocked stacks.
+            if (MaterialRequirements.isCollectionTask(active.prepared.steps)
+                    || TaskDefinition.isZoneOrganization(active.prepared.steps) || active.prepared.task.isCraftRestock()) {
+                registry.inventory().reconcileUnassignedItems();
+            }
             if (!hasPendingTemporaryResources()) {
                 registry.inventory().claimForCleanup(active.workspace.inventoryAccount());
             }
@@ -1138,7 +1143,7 @@ public final class TaskRunManager {
                     List.of(TaskStep.action(UUID.randomUUID(), "GLOBAL_INVENTORY_CLEANUP",
                             TaskCleanupRouting.fromSteps(active.prepared.steps).parameters())));
         }
-        if (cleanup == null && cargoRound(active.prepared) && active.workspace.hasManagedItems()) {
+        if (cleanup == null && settlingCargo() && active.workspace.hasManagedItems()) {
             if (registry.inventory().observe().isPresent())
                 registry.inventory().reconcileMissingItems(active.workspace.inventoryAccount());
             if (active.workspace.hasManagedItems()) {
@@ -1190,7 +1195,16 @@ public final class TaskRunManager {
                     } else if (hasPendingTemporaryResources()) {
                         failInterruption("中断收尾结束但仍有临时潜影盒或暂存物待处理");
                     } else {
-                        if (active.terminalState == TaskRunState.FAILED) active.terminalMessage += "；余货和临时盒已收尾";
+                        if (active.terminalState == TaskRunState.FAILED) {
+                            active.terminalMessage = "报错时：" + active.terminalMessage + "；余货和临时盒已收尾";
+                            if (MaterialRequirements.isCollectionTask(active.prepared.steps)) {
+                                var progress = active.workspace.progress();
+                                var delivered = new LinkedHashMap<String, Integer>();
+                                MaterialBatch.of(progress).byPosition(progress).values().forEach(items ->
+                                        items.forEach((key, count) -> delivered.merge(key, count, Math::addExact)));
+                                active.terminalMessage += "；收尾后累计交付 " + delivered;
+                            }
+                        }
                         finishTerminated();
                     }
                 }

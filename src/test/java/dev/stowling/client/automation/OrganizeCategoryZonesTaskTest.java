@@ -159,7 +159,7 @@ class OrganizeCategoryZonesTaskTest {
             manager.tick();
             if (cancel && calls > 0 && !stopped) manager.cancel(id);
         }
-        assertFalse(manager.busy());
+        assertEquals(!outcome.unconfirmed().isEmpty(), manager.busy());
         return manager.runs().stream().filter(r -> r.runId().equals(id)).findFirst().orElseThrow();
     }
 
@@ -355,8 +355,9 @@ class OrganizeCategoryZonesTaskTest {
     @Test void uncertainItemsStopTheRun() {
         outcome = TaskModuleResult.unconfirmed("核对箱子", Map.of("minecraft:stone", 2));
         var result = run(false);
-        assertEquals(TaskRunState.FAILED, result.state());
-        assertEquals(outcome.message(), result.message());
+        assertEquals(TaskRunState.INTERRUPTION_FAILED, result.state());
+        assertEquals(outcome.unconfirmed(), result.storageToVerify());
+        assertTrue(result.message().contains(outcome.message()));
         assertEquals(1, calls);
     }
 

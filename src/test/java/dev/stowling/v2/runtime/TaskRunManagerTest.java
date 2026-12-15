@@ -481,7 +481,8 @@ class TaskRunManagerTest {
         if (cancel) runs.cancel(run.runId());
         runs.tick();
         var finished = runs.runs().stream().filter(r -> r.runId().equals(run.runId())).findFirst().orElseThrow();
-        assertEquals(cancel ? TaskRunState.CANCELLED : TaskRunState.FAILED, finished.state());
+        assertEquals(TaskRunState.INTERRUPTION_FAILED, finished.state());
+        assertTrue(runs.busy());
         assertEquals(unknown, finished.storageToVerify());
         assertTrue(finished.message().contains("核对来源箱"));
     }
@@ -655,10 +656,10 @@ class TaskRunManagerTest {
         if (outcome.equals("已取消")) runs.cancelTask(pickup.id());
         runs.tick();
         var finished = runs.runs().stream().filter(r -> r.runId().equals(run.runId())).findFirst().orElseThrow();
-        assertEquals(outcome, finished.message());
+        assertTrue(finished.message().contains(outcome), finished::message);
         assertEquals(switch (outcome) {
             case "已取消" -> TaskRunState.CANCELLED;
-            case "存箱数量待核实" -> TaskRunState.FAILED;
+            case "存箱数量待核实" -> TaskRunState.INTERRUPTION_FAILED;
             default -> TaskRunState.SUCCEEDED;
         }, finished.state());
         assertEquals(outcome.equals("存箱数量待核实") ? unknown : Map.of(), finished.storageToVerify());
@@ -670,6 +671,72 @@ class TaskRunManagerTest {
         assertEquals(outcome.startsWith("范围内") || outcome.startsWith("已拾取") ? 1 : 0,
                 runs.runs().stream().filter(r -> r.taskId().equals(classification.id())
                         && r.state() == TaskRunState.SUCCEEDED && r.message().equals("盘点结束")).count());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {ConfigValidator.DROPPED_ITEM_PICKUP, AutoClassifyDefinition.CLASSIFICATION_MODULE,
+            TaskDefinition.ORGANIZE_ZONES})
+    void failedCargoRoundSettlesBeforeNextRunEvenWhenQueueWasEmpty(String module) {
+        var nav = new RecordingNavigation();
+        var base = TaskModuleRuntimeRegistry.unavailablePorts(nav);
+        var actions = new ArrayList<String>();
+        var job = new TaskModuleRuntimeFactory() {
+            public String moduleId() { return module; }
+            public TaskModuleExecutor create(TaskStep step, TaskExecutionContext context) {
+                return new TaskModuleExecutor() {
+                    public TaskModuleResult start() {
+                        actions.add("取货");
+                        context.workspace().recordManagedAcquired("minecraft:stone", 3);
+                        return TaskModuleResult.failed("操作受阻");
+                    }
+                    public TaskModuleResult tick() { throw new AssertionError("不应重新取货"); }
+                    public void cancel() {}
+                };
+            }
+        };
+        var factories = new ArrayList<>(dev.stowling.v2.runtime.modules.StandardTaskModuleFactories.create());
+        factories.removeIf(f -> f.moduleId().equals(module));
+        factories.add(job);
+        var ports = new TaskModuleRuntimeRegistry(nav, base.droppedItems(), base.containerRegions(),
+                base.containerTransfers(), base.containerWithdrawals(), base.categoryZones(), factories);
+        var point = UUID.randomUUID();
+        var destination = "coordinate:" + point;
+        ports.setStorageAutomation(new StorageAutomationPort() {
+            public boolean hasTemporaryResources(UUID id) { return actions.size() == 1; }
+            public TaskModuleExecutor deposit(TaskExecutionContext ctx, ContainerTarget target,
+                    Map<String, Integer> items) { throw new AssertionError(); }
+            public TaskModuleExecutor cleanup(TaskExecutionContext ctx) {
+                assertEquals(destination, ctx.workspace().cleanupPolicy().destinationRef());
+                return new TaskModuleExecutor() {
+                    public TaskModuleResult start() {
+                        actions.add("收盒");
+                        return TaskModuleResult.running("已收盒");
+                    }
+                    public TaskModuleResult tick() {
+                        assertEquals(Map.of("minecraft:stone", 3), ctx.workspace().managedItems());
+                        ctx.workspace().consumeManaged("minecraft:stone", 3);
+                        actions.add("存货");
+                        return TaskModuleResult.succeeded("已归还");
+                    }
+                    public void cancel() {}
+                };
+            }
+        });
+        var step = TaskStep.action(UUID.randomUUID(), module, Map.of("allZones", "true"));
+        var task = new TaskDefinition(UUID.randomUUID(), "搬运", TaskPriority.NORMAL, false, List.of(step),
+                dev.stowling.v2.model.TaskInterruptionMode.NONE, null, false, false, null,
+                dev.stowling.v2.model.TaskCleanupPolicy.DEFAULT.withDestination(destination));
+        var manager = new TaskRunManager(nav, ports);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "分类区", List.of(
+                new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(0, 64, 0, 0, 64, 0),
+                        new AreaBounds(1, 64, 0, 1, 64, 0), "DIRECT_BLOCK_ID")));
+        manager.startOnce(task, new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), List.of(task),
+                List.of(), List.of(zone), List.of()));
+        for (int i = 0; i < 10; i++) manager.tick();
+        assertEquals(List.of("取货", "收盒", "存货"), actions, manager.runs().getFirst()::message);
+        assertFalse(manager.busy());
+        assertEquals(TaskRunState.FAILED, manager.runs().getFirst().state());
+        assertTrue(manager.runs().getFirst().message().contains("操作受阻"));
     }
 
     private static final class MutableClock extends Clock {

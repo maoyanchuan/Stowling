@@ -820,7 +820,8 @@ public final class TaskRunManager {
                 pauseAtBoundary();
                 return;
             }
-            if (result.state() == TaskModuleState.FAILED && finishesWithoutStorage(active.prepared)) {
+            if (result.state() == TaskModuleState.FAILED
+                    && (finishesWithoutStorage(active.prepared) || cargoRound(active.prepared))) {
                 active.unconfirmedStorage = result.unconfirmed();
                 startTermination(TaskRunState.FAILED, result.message());
                 if (currentFlow.safeToStop()) tickInterrupting();
@@ -895,6 +896,12 @@ public final class TaskRunManager {
                 startTermination(TaskRunState.FAILED, message);
             }
         }
+    }
+
+    private static boolean cargoRound(PreparedRun run) {
+        return AutoClassifyDefinition.isPickupRound(run.steps)
+                || AutoClassifyDefinition.isClassificationRound(run.steps)
+                || TaskDefinition.isZoneOrganization(run.steps);
     }
 
     private static boolean finishesWithoutStorage(PreparedRun run) {
@@ -1045,12 +1052,19 @@ public final class TaskRunManager {
                 return;
             }
         }
-        if (AutoClassifyDefinition.isPickupRound(active.prepared.steps)
-                || AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
-                || TaskDefinition.isZoneOrganization(active.prepared.steps)
-                || ContainerCacheRefresh.isManualRefresh(active.prepared.steps)
-                        && active.terminalState != TaskRunState.FAILED
-                || active.prepared.task.isCraftRestock()) {
+        if (cargoRound(active.prepared)) {
+            if (!active.unconfirmedStorage.isEmpty()) {
+                markInterruptionFailed("请先核对存取数量 " + active.unconfirmedStorage, true);
+                return;
+            }
+            if (!active.workspace.hasManagedItems() && !hasPendingTemporaryResources()) {
+                if (active.flow != null) active.flow.cancel();
+                finishTerminated();
+                return;
+            }
+        }
+        if ((ContainerCacheRefresh.isManualRefresh(active.prepared.steps)
+                && active.terminalState != TaskRunState.FAILED) || active.prepared.task.isCraftRestock()) {
             String message = active.terminalMessage;
             if (!active.stopWarning.isBlank()) message += "；" + active.stopWarning;
             finishRun(active.terminalState, message);
@@ -1102,6 +1116,10 @@ public final class TaskRunManager {
             markInterruptionFailed("仍有未确认的存取数量 " + active.unconfirmedStorage + "，请核对后再办理收尾", false);
             return;
         }
+        if (cargoRound(active.prepared) && !active.workspace.hasManagedItems() && !hasPendingTemporaryResources()) {
+            finishTerminated();
+            return;
+        }
         if (active.workspace.retainsPickupCargoOnFailure()
                 && !hasPendingTemporaryResources()) {
             finishTerminated();
@@ -1119,6 +1137,14 @@ public final class TaskRunManager {
             cleanup = new TaskDefinition(UUID.randomUUID(), "全局物品收尾",
                     List.of(TaskStep.action(UUID.randomUUID(), "GLOBAL_INVENTORY_CLEANUP",
                             TaskCleanupRouting.fromSteps(active.prepared.steps).parameters())));
+        }
+        if (cleanup == null && cargoRound(active.prepared) && active.workspace.hasManagedItems()) {
+            if (registry.inventory().observe().isPresent())
+                registry.inventory().reconcileMissingItems(active.workspace.inventoryAccount());
+            if (active.workspace.hasManagedItems()) {
+                markInterruptionFailed("没有可用的收尾位置，请手动归还后重试 " + active.workspace.managedItems(), true);
+                return;
+            }
         }
         if (cleanup == null || !active.workspace.hasManagedItems()
                 && !hasPendingTemporaryResources()) {
@@ -1164,6 +1190,7 @@ public final class TaskRunManager {
                     } else if (hasPendingTemporaryResources()) {
                         failInterruption("中断收尾结束但仍有临时潜影盒或暂存物待处理");
                     } else {
+                        if (active.terminalState == TaskRunState.FAILED) active.terminalMessage += "；余货和临时盒已收尾";
                         finishTerminated();
                     }
                 }

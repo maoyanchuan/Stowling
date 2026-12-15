@@ -21,15 +21,22 @@ public final class CategoryZoneClassifier {
             CategoryZoneOptions options,
             UUID scopeId,
             List<CategoryMarker> markers,
-            List<ContainerTarget> containers
+            List<ContainerTarget> containers,
+            List<String> supportItems
     ) {
+        public Scan(CategoryBindingDefinition binding, CategoryZoneOptions options, UUID scopeId,
+                List<CategoryMarker> markers, List<ContainerTarget> containers) {
+            this(binding, options, scopeId, markers, containers, List.of());
+        }
+
         public Scan {
+            supportItems = List.copyOf(supportItems);
             markers = List.copyOf(markers);
             containers = List.copyOf(containers);
         }
 
         private Scan withMarkers(List<CategoryMarker> values) {
-            return new Scan(binding, options, scopeId, values, containers);
+            return new Scan(binding, options, scopeId, values, containers, supportItems);
         }
     }
 
@@ -83,7 +90,18 @@ public final class CategoryZoneClassifier {
             }
             result.categories().forEach((id, targets) -> append(categories, id, targets));
             layout.addAll(result.layout());
+            // Explicit supports coexist with a frame, but never count as competing display evidence.
+            // Apply before the caller decides whether an empty display slot should be skipped.
+            for (String item : scan.supportItems()) {
+                var targets = scan.containers().stream().filter(target ->
+                        !categories.getOrDefault(item, List.of()).contains(target)).toList();
+                if (targets.isEmpty()) continue;
+                append(categories, item, targets);
+                layout.add(new ClassificationLayoutEntry(item, targets));
+            }
         }
+        var supportIds = new LinkedHashSet<String>();
+        resolvedScans.forEach(scan -> supportIds.addAll(scan.supportItems()));
         Map<UUID, List<Scan>> scopes = new LinkedHashMap<>();
         for (Scan scan : resolvedScans) {
             scopes.computeIfAbsent(scan.scopeId(), ignored -> new ArrayList<>()).add(scan);
@@ -99,8 +117,12 @@ public final class CategoryZoneClassifier {
                             + "」没有匹配到有效标记或储存容器，请检查目标与识别排除设置");
                 }
                 for (String id : rule.itemIdList()) {
-                    append(categories, id, targets);
-                    layout.add(new ClassificationLayoutEntry(id, targets));
+                    var additional = !supportIds.contains(id) ? targets : targets.stream()
+                            .filter(target -> !categories.getOrDefault(id, List.of()).contains(target)).toList();
+                    if (!additional.isEmpty()) {
+                        append(categories, id, additional);
+                        layout.add(new ClassificationLayoutEntry(id, additional));
+                    }
                 }
             }
         }

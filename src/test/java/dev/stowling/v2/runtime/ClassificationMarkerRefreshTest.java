@@ -145,6 +145,24 @@ class ClassificationMarkerRefreshTest {
         assertEquals(0, reads);
     }
 
+    @Test
+    void automaticRefreshRetainsSelectedCellAndSuppressesOtherSupportsOnReopen() throws Exception {
+        var saved = scanZone("before-task");
+        var assignment = new dev.stowling.v2.model.SupportBlockAssignment("minecraft:stone",
+                world.dimension(), new BlockPosition(3, 64, 3));
+        var zone = new CategoryZoneDefinition(saved.id(), saved.name(), saved.bindings(), null,
+                OPTIONS, world.area(), saved.scan(), List.of(assignment));
+        connect(zone, () -> world);
+        classify(zone, AutoClassifyDefinition.Kind.CLASSIFICATION);
+        var reopened = new ConfigStore(directory.resolve("config.json")).read().config().categoryZones().getFirst();
+        assertEquals(List.of(assignment), reopened.supportBlockAssignments());
+        assertEquals(List.of(reopened, reopened), resolved);
+        var destinations = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(
+                reopened, world, null).categories().get("minecraft:stone");
+        assertEquals(List.of(new BlockPosition(3, 64, 1)),
+                destinations.stream().map(dev.stowling.automation.ContainerTarget::position).toList());
+    }
+
     private CategoryZoneDefinition scanZone(String mode) {
         var mother = CategoryScanEngine.preview(world, OPTIONS).scan();
         var scan = withMode(mother, mode);

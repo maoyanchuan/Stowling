@@ -202,6 +202,10 @@ public final class MinecraftCategoryZoneResolver
     interface BindingMarkers {
         List<CategoryMarker> read(CategoryBindingDefinition binding, Set<CategoryMarkerSource> sources,
                 Set<BlockPosition> excluded);
+
+        default List<String> supportItems(CategoryBindingDefinition binding) {
+            return List.of();
+        }
     }
 
     static BindingMarkers bindingMarkers(CategoryZoneDefinition zone,
@@ -209,8 +213,11 @@ public final class MinecraftCategoryZoneResolver
             BindingMarkers manual) {
         var scan = zone.scan();
         if (scan == null) return manual;
-        var roles = new RoleSlotObservation(physicalWorld.get());
-        return (binding, sources, excluded) -> {
+        var world = physicalWorld.get();
+        var roles = new RoleSlotObservation(world);
+        var routes = new dev.stowling.v2.scan.SupportBlockRoutes(world, scan, zone.categoryOptions(),
+                zone.supportBlockAssignments());
+        BindingMarkers reader = (binding, sources, excluded) -> {
             if (!DirectBlockIdCategoryRule.ID.equals(binding.ruleId())) {
                 return manual.read(binding, sources, excluded);
             }
@@ -224,7 +231,8 @@ public final class MinecraftCategoryZoneResolver
                     ? owner.markerArea().minX() - template.markerArea().minX()
                     : owner.markerArea().minZ() - template.markerArea().minZ();
             var candidates = roles.groupItems(scan, template, delta);
-            var selected = candidates.stream().filter(marker -> binding.markerArea().contains(marker.position()))
+            var selected = candidates.stream().filter(routes::keepDisplay)
+                    .filter(marker -> binding.markerArea().contains(marker.position()))
                     .filter(marker -> zone.bindings().stream().noneMatch(stored ->
                             stored.storageArea().contains(marker.position())))
                     .filter(marker -> sources.contains(marker.source()))
@@ -232,6 +240,18 @@ public final class MinecraftCategoryZoneResolver
             var conflict = RoleSlotObservation.conflict(scan, template, delta, selected, excluded);
             if (conflict != null) throw new IllegalArgumentException(conflict);
             return selected;
+        };
+        return new BindingMarkers() {
+            @Override
+            public List<CategoryMarker> read(CategoryBindingDefinition binding, Set<CategoryMarkerSource> sources,
+                    Set<BlockPosition> excluded) {
+                return reader.read(binding, sources, excluded);
+            }
+
+            @Override
+            public List<String> supportItems(CategoryBindingDefinition binding) {
+                return routes.forBinding(binding);
+            }
         };
     }
 
@@ -278,7 +298,7 @@ public final class MinecraftCategoryZoneResolver
                     segment.scopeId(), markers,
                     storageScan.containers().stream().map(target ->
                             target.withStandingArea(binding.standingArea(), policy))
-                            .toList()));
+                            .toList(), reader.supportItems(binding)));
         }
         CategoryRuleResult resolved = CategoryZoneClassifier.resolve(scans, rules, markerSources);
         if (!resolved.succeeded()) {

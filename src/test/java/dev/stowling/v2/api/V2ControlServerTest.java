@@ -525,11 +525,39 @@ class V2ControlServerTest {
             selection.getAsJsonObject("position").addProperty("x", 6.5);
             body.add(key, gson.toJsonTree(List.of(selection)));
             assertEquals(400, fixture.send(path, "PUT", body.toString()).statusCode());
+            selection.getAsJsonObject("position").addProperty("x", 4);
+            body.add(key, gson.toJsonTree(List.of(selection)));
+            var rejected = fixture.send(path, "PUT", body.toString());
+            assertEquals(400, rejected.statusCode(), rejected.body());
+            assertEquals(restored, store.read().config().categoryZones().getFirst());
             selection.getAsJsonObject("position").addProperty("x", 6);
             body.add(key, gson.toJsonTree(List.of(selection)));
             updated = fixture.send(path, "PUT", body.toString());
             assertEquals(200, updated.statusCode(), updated.body());
             assertEquals(body.get(key), object(fixture.send(path, "GET", null)).get(key));
+            var reopened = new ConfigStore(file).read().config().categoryZones().getFirst();
+            for (var mode : List.of("confirm", "refresh", "rescan")) {
+                var preview = new JsonObject();
+                preview.add("area", body.get("overallArea"));
+                preview.add("categoryOptions", gson.toJsonTree(reopened.categoryOptions()));
+                preview.add("rescan".equals(mode) ? "previousScan" : "scan", gson.toJsonTree(reopened.scan()));
+                if ("refresh".equals(mode)) preview.addProperty("refreshMarkers", true);
+                preview.add(key, body.get(key));
+                var reply = fixture.send("/v1/category-zones/scan", "POST", preview.toString());
+                assertEquals(200, reply.statusCode(), reply.body());
+                var items = object(reply).getAsJsonObject("supportBlockSelection").getAsJsonArray("items");
+                var selected = items.asList().stream().map(JsonElement::getAsJsonObject)
+                        .filter(item -> item.get("itemId").getAsString().equals("minecraft:stone"))
+                        .findFirst().orElseThrow();
+                assertFalse(selected.get("stale").getAsBoolean());
+                assertEquals(selection.get("position"), selected.get("selectedPosition"));
+                assertEquals(reopened, store.read().config().categoryZones().getFirst());
+            }
+            var actual = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(
+                    reopened, world, null);
+            assertEquals(List.of(new BlockPosition(6, 64, 1)), actual.categories().get("minecraft:stone").stream()
+                    .map(dev.stowling.automation.ContainerTarget::position).toList());
+            assertEquals(actual.categories().get("minecraft:dirt"), actual.categories().get("minecraft:iron_ingot"));
             body.add("revision", object(updated).get("revision"));
             body.add(key, new JsonArray());
             updated = fixture.send(path, "PUT", body.toString());

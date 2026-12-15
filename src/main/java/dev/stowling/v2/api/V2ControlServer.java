@@ -710,6 +710,7 @@ public final class V2ControlServer implements AutoCloseable {
                                 "overallArea", "scan", "reverifyScanOnSave", "supportBlockAssignments"),
                         Set.of("revision", "name", "bindings")
                 );
+                dev.stowling.v2.config.CategoryStandingMigration.migrate(json);
                 preserveCategorySettings(json, service.categoryZone(id));
                 sendJson(exchange, 200, service.updateCategoryZone(
                         id,
@@ -1520,6 +1521,7 @@ public final class V2ControlServer implements AutoCloseable {
     }
 
     private static CategoryZoneRequest categoryZoneRequest(JsonObject json) {
+        dev.stowling.v2.config.CategoryStandingMigration.migrate(json);
         return new CategoryZoneRequest(
                 string(json, "name"),
                 categoryBindings(json),
@@ -1577,7 +1579,6 @@ public final class V2ControlServer implements AutoCloseable {
     private static List<CategoryBindingRequest> categoryBindings(
             JsonObject json
     ) {
-        dev.stowling.v2.config.CategoryStandingMigration.migrate(json);
         List<CategoryBindingRequest> result = new ArrayList<>();
         for (JsonElement value : array(json, "bindings")) {
             JsonObject binding = jsonObject(value, "binding");

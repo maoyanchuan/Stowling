@@ -5,6 +5,7 @@ import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.category.CategoryRuleRegistry;
 import dev.stowling.v2.category.CategoryZoneClassifier;
 import dev.stowling.v2.model.AreaBounds;
+import dev.stowling.v2.model.SupportBlockAssignment;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneOptions;
 import java.nio.charset.StandardCharsets;
@@ -37,6 +38,11 @@ public final class CategoryScanEngine {
 
     public static CategoryScanResult preview(CategoryScanSnapshot world, CategoryZoneOptions options,
             java.util.function.BiConsumer<String, Object> trace) {
+        return preview(world, options, trace, List.of());
+    }
+
+    public static CategoryScanResult preview(CategoryScanSnapshot world, CategoryZoneOptions options,
+            java.util.function.BiConsumer<String, Object> trace, List<SupportBlockAssignment> assignments) {
         List<CategoryScanBlock> containers = world.blocks().stream()
                 .filter(CategoryScanBlock::container).toList();
         if (containers.isEmpty()) throw new IllegalArgumentException("总选区内没有储存容器");
@@ -61,7 +67,7 @@ public final class CategoryScanEngine {
         AreaBounds mother = CategoryScanDefinition.slab(world.area(), best.axis(), best.step(),
                 best.mother());
         return previewSlots(world, options == null ? new CategoryZoneOptions(null, null, null, null, null, false, null)
-                : options, trace, best, mother);
+                : options, trace, best, mother, assignments);
     }
 
     private static List<Candidate> layoutCandidates(CategoryScanSnapshot world, List<CategoryScanBlock> containers) {
@@ -144,7 +150,8 @@ public final class CategoryScanEngine {
     }
 
     private static CategoryScanResult previewSlots(CategoryScanSnapshot world, CategoryZoneOptions options,
-            java.util.function.BiConsumer<String, Object> trace, Candidate layout, AreaBounds mother) {
+            java.util.function.BiConsumer<String, Object> trace, Candidate layout, AreaBounds mother,
+            List<SupportBlockAssignment> assignments) {
         var pairs = layout.layout().stream().filter(block -> block.partner() != null).toList();
         var targets = pairs.isEmpty() ? layout.layout() : pairs;
         var storage = targets.stream().map(CategoryScanBlock::bounds).toList();
@@ -155,6 +162,17 @@ public final class CategoryScanEngine {
         var observations = new RoleSlotObservation(world);
         var ignoredIds = Set.copyOf(options.ignoredBlockIds());
         var excluded = Set.copyOf(options.excludedMarkerPositions());
+        var selected = new HashSet<BlockPosition>();
+        if (!assignments.isEmpty()) {
+            var observed = new HashMap<BlockPosition, String>();
+            world.blocks().stream().filter(block -> !block.container())
+                    .forEach(block -> observed.put(block.position(), block.blockId()));
+            for (var assignment : assignments) {
+                if (assignment.dimension().equals(world.dimension())
+                        && assignment.itemId().equals(observed.get(assignment.position()))
+                        && !excluded.contains(assignment.position())) selected.add(assignment.position());
+            }
+        }
         var candidates = new ArrayList<List<RoleSlotObservation.CandidateSlot>>();
         var classic = layout.step() == 1 ? ClassicDisplayLayout.match(targets, layout.axis(), mother,
                 observations.attachedCells()) : Map.<AreaBounds, ClassicDisplayLayout.Slot>of();
@@ -165,7 +183,8 @@ public final class CategoryScanEngine {
                 if (facilityCells.contains(main)) continue;
                 var reserved = slot != null && slot.support().equals(main) ? slot.attachment() : null;
                 var candidate = observations.candidate(main, reserved, target.bounds(), layout.axis(),
-                        layout.step(), layout.count(), layout.mother(), mother, storage, facilityCells, ignoredIds, excluded);
+                        layout.step(), layout.count(), layout.mother(), mother, storage, facilityCells,
+                        ignoredIds, excluded, selected);
                 group.add(candidate);
             }
             if (group.isEmpty()) throw new IllegalArgumentException("储存容器无可用展示位：" + formatPosition(target.position()));
@@ -202,7 +221,7 @@ public final class CategoryScanEngine {
                 layout.step(), layout.mother(), layout.count(), templates, motherBlocks(world, mother),
                 List.of(), null, anchors, attachments, List.of(), facilities);
         var detected = observations.detectedSupports(scan);
-        var result = evaluate(world, scan, options, trace, detected);
+        var result = evaluate(world, scan, options, trace, detected, assignments);
         return new CategoryScanResult(result.scan(), result.bindings(), null, detected);
     }
 
@@ -279,11 +298,17 @@ public final class CategoryScanEngine {
     public static CategoryScanResult evaluate(CategoryScanSnapshot world,
             CategoryScanDefinition requested, CategoryZoneOptions global,
             java.util.function.BiConsumer<String, Object> trace) {
-        return evaluate(world, requested, global, trace, List.of());
+        return evaluate(world, requested, global, trace, List.of(), List.of());
     }
 
     public static CategoryScanResult refresh(CategoryScanSnapshot world, CategoryScanDefinition scan,
             CategoryZoneOptions options, java.util.function.BiConsumer<String, Object> trace) {
+        return refresh(world, scan, options, trace, List.of());
+    }
+
+    public static CategoryScanResult refresh(CategoryScanSnapshot world, CategoryScanDefinition scan,
+            CategoryZoneOptions options, java.util.function.BiConsumer<String, Object> trace,
+            List<SupportBlockAssignment> assignments) {
         var cells = new LinkedHashSet<BlockPosition>();
         scan.markerAnchors().values().forEach(cells::addAll);
         cells.addAll(scan.attachmentSlots().values());
@@ -314,7 +339,7 @@ public final class CategoryScanEngine {
                 scan.templateIndex(), scan.sliceCount(), scan.templates(), List.copyOf(blocks.values()),
                 scan.slices(), scan.canvasSize(), scan.markerAnchors(), scan.attachmentSlots(),
                 scan.unassignedStations(), scan.facilities(), scan.markerRefreshMode());
-        var result = evaluate(world, refreshed, options, trace);
+        var result = evaluate(world, refreshed, options, trace, List.of(), assignments);
         int valid = 0;
         int recovered = 0;
         int skipped = 0;
@@ -333,9 +358,9 @@ public final class CategoryScanEngine {
                 new CategoryScanResult.RefreshSummary(valid, scan.sliceCount(), recovered, skipped, updated), null);
     }
 
-    private static CategoryScanResult evaluate(CategoryScanSnapshot world, CategoryScanDefinition requested,
+    public static CategoryScanResult evaluate(CategoryScanSnapshot world, CategoryScanDefinition requested,
             CategoryZoneOptions global, java.util.function.BiConsumer<String, Object> trace,
-            List<String> detected) {
+            List<String> detected, List<SupportBlockAssignment> assignments) {
         var templates = requested.templates().stream().map(template -> {
             var options = template.optionsEnabled() ? template.categoryOptions() : global;
             if (options == null) return template;
@@ -354,14 +379,15 @@ public final class CategoryScanEngine {
         }).toList();
         var compiled = requested.withTemplates(templates);
         trace.accept("FINAL_TEMPLATE", compiled);
-        var result = evaluateCompiled(world, compiled, global, trace);
+        var routes = new SupportBlockRoutes(world, compiled, global, assignments);
+        var result = evaluateCompiled(world, compiled, global, trace, routes);
         trace.accept("SLICE_RESULTS", result.scan().slices());
         return result;
     }
 
     private static CategoryScanResult evaluateCompiled(CategoryScanSnapshot world,
             CategoryScanDefinition scan, CategoryZoneOptions global,
-            java.util.function.BiConsumer<String, Object> trace) {
+            java.util.function.BiConsumer<String, Object> trace, SupportBlockRoutes routes) {
         if (!sameArea(world.area(), scan.area()) || !world.dimension().equals(scan.dimension())) {
             throw new IllegalArgumentException("总选区或游戏维度已改变，请重新扫描");
         }
@@ -414,7 +440,8 @@ public final class CategoryScanEngine {
                 }
                 var options = template.optionsEnabled() ? template.categoryOptions() : global;
                 var groupMarkers = observations.groupItems(scan, template, delta);
-                var effectiveMarkers = groupMarkers.stream().filter(marker -> shifted.stream()
+                var effectiveMarkers = groupMarkers.stream().filter(routes::keepDisplay)
+                        .filter(marker -> shifted.stream()
                         .noneMatch(block -> block.bounds().contains(marker.position()))).toList();
                 var excluded = options == null ? List.<BlockPosition>of() : options.excludedMarkerPositions();
                 var conflict = RoleSlotObservation.conflict(scan, template, delta, effectiveMarkers, excluded);
@@ -428,7 +455,8 @@ public final class CategoryScanEngine {
                     groupScans.add(new CategoryZoneClassifier.Scan(binding, options,
                             template.optionsEnabled() ? template.id() : null, effectiveMarkers,
                             List.of(new ContainerTarget(target.position(), target.blockId(),
-                                    binding.standingArea(), binding.storagePolicy(), target.partner()))));
+                                    binding.standingArea(), binding.storagePolicy(), target.partner())),
+                            routes.forBinding(binding)));
                 }
             }
             if (!failures.containsKey(index)) planned.put(index, groupScans);

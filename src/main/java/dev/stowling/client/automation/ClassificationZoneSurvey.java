@@ -119,7 +119,7 @@ final class ClassificationZoneSurvey {
                         excluded);
             }
             sections.add(new Section(new CategoryZoneClassifier.Scan(physicalOverrides(binding, storage),
-                    options, segment.scopeId(), markers, storage), boxes));
+                    options, segment.scopeId(), markers, storage, reader.supportItems(binding)), boxes));
         }
     }
 
@@ -264,7 +264,7 @@ final class ClassificationZoneSurvey {
                         CategoryMarkerSource.CONTAINER_CONTENTS, i));
             }
             scans.add(new CategoryZoneClassifier.Scan(scan.binding(), scan.options(), scan.scopeId(),
-                    markers, scan.containers()));
+                    markers, scan.containers(), scan.supportItems()));
         }
         var result = CategoryZoneClassifier.resolve(scans, CategoryRuleRegistry.standard(), null);
         if (!result.succeeded()) throw new IllegalStateException(zone.name() + "：" + result.message());

@@ -144,22 +144,26 @@ public final class V2ControlServiceImpl implements V2ControlService {
         try {
             dev.stowling.v2.scan.CategoryScanDefinition.validateArea(area);
             if (categoryScanner == null) throw new V2ValidationException("当前未连接游戏扫描服务");
-            var world = categoryScanner.apply(area, null);
+            var world = categoryScanner.apply(area, scan == null ? null : scan.dimension());
             capture.observe(world);
             if (scan == null) {
-                result = dev.stowling.v2.scan.CategoryScanEngine.preview(world, options, capture::stage);
+                result = dev.stowling.v2.scan.CategoryScanEngine.preview(world, options, capture::stage,
+                        request.supportBlockAssignments());
                 if (request.previousScan() != null) {
                     result = dev.stowling.v2.scan.CategoryRescan.fromPrevious(result, request.previousScan());
                 }
             } else if (Boolean.TRUE.equals(request.refreshMarkers())) {
-                result = dev.stowling.v2.scan.CategoryScanEngine.refresh(world, scan, options, capture::stage);
+                result = dev.stowling.v2.scan.CategoryScanEngine.refresh(world, scan, options, capture::stage,
+                        request.supportBlockAssignments());
             } else {
-                result = dev.stowling.v2.scan.CategoryScanEngine.evaluate(world, scan, options, capture::stage);
+                result = dev.stowling.v2.scan.CategoryScanEngine.evaluate(world, scan, options, capture::stage,
+                        List.of(), request.supportBlockAssignments());
             }
             result = new dev.stowling.v2.scan.CategoryScanResult(result.scan(), result.bindings(),
                     capture.id(), result.detectedSupportBlockIds(), result.refreshSummary(), result.stationPreservation(),
                     dev.stowling.v2.scan.SupportBlockSelection.inspect(world, result.scan(), options,
-                            request.supportBlockAssignments(), request.supportBlockIds()));
+                            request.supportBlockAssignments(), request.supportBlockIds()).afterVerification(result.scan()));
+            result.supportBlockSelection().checkPreviousColumns(request.previousScan(), request.supportBlockAssignments());
             return result;
         } catch (RuntimeException exception) {
             failure = exception;
@@ -212,7 +216,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
             try {
                 if (categoryScanner == null) throw new IllegalStateException("当前未连接游戏扫描服务");
                 var world = categoryScanner.apply(scan.area(), scan.dimension());
-                refreshed = CategoryScanEngine.refresh(world, scan, zone.categoryOptions(), (stage, data) -> {});
+                refreshed = CategoryScanEngine.refresh(world, scan, zone.categoryOptions(), (stage, data) -> {},
+                        zone.supportBlockAssignments());
             } catch (RuntimeException e) {
                 logSkippedRefresh(runId, zone, "选区未完整加载或不可用：" + e.getMessage());
                 return zone;
@@ -2302,7 +2307,10 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 result = performCategoryScan(new CategoryScanRequest(overallArea,
                         requestedScan.withTemplates(templates), options, reverifyScanOnSave, null,
                         assignments, List.of(), false), "SAVE");
-                result.supportBlockSelection().validateChanges(existing == null ? List.of() : existing.supportBlockAssignments());
+                var previous = existing == null ? List.<dev.stowling.v2.model.SupportBlockAssignment>of()
+                        : existing.supportBlockAssignments();
+                result.supportBlockSelection().validateChanges(previous);
+                if (existing != null) result.supportBlockSelection().checkPreviousColumns(existing.scan(), previous);
             }
             if (result.bindings().isEmpty()) {
                 throw new V2ValidationException("所有片均未通过核对，请校正母版后重新确认");

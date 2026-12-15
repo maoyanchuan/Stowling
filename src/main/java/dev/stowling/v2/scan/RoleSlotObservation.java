@@ -165,7 +165,7 @@ public final class RoleSlotObservation {
 
     CandidateSlot candidate(BlockPosition main, BlockPosition reserved, AreaBounds box, String axis, int step, int count,
             int mother, AreaBounds slab, List<AreaBounds> storage, Set<BlockPosition> facilities,
-            Set<String> ignoredIds, Set<BlockPosition> excluded) {
+            Set<String> ignoredIds, Set<BlockPosition> excluded, Set<BlockPosition> selected) {
         var items = new HashSet<String>();
         var forms = new HashSet<CategoryMarkerSource>();
         var observedSlots = new LinkedHashSet<BlockPosition>();
@@ -202,7 +202,9 @@ public final class RoleSlotObservation {
                     forms.add(marker.source());
                 }
             }
-            if (!evidence.isEmpty() || !attached.isEmpty()) occupied++;
+            // A confirmed physical support is evidence of a slot even if every frame was removed.
+            // Its item is assigned later, only for the actual cell.
+            if (!evidence.isEmpty() || !attached.isEmpty() || selected.contains(base)) occupied++;
         }
         boolean varies = items.size() > 1 || forms.size() > 1 || occupied > 1 && occupied < count;
         // Variety outranks occupancy: fixed wiring can alternate between two items in every slice.

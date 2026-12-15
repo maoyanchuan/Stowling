@@ -73,6 +73,9 @@ public record SupportBlockSelection(boolean supportSelectionAvailable, String di
                     var candidate = survey.candidate(p, id);
                     if (candidate != null) candidates.add(candidate);
                 }
+                if (assignment == null && candidates.isEmpty() && ignored.contains(id)) {
+                    issue = "选区内未找到已保存的支撑种类，请核对位置和材质";
+                }
                 if (assignment != null) {
                     var match = candidates.stream().filter(c -> c.position().equals(position)).findFirst().orElse(null);
                     if (!dimension.equals(scan.dimension())) issue = "指定位置维度与当前分类区不符";
@@ -83,7 +86,11 @@ public record SupportBlockSelection(boolean supportSelectionAvailable, String di
                                 ? "指定方块材质已变化，当前为 " + block.blockId() : "指定位置已不属于该布局的展示位";
                     } else issue = match.reason();
                     if (match == null && dimension.equals(scan.dimension())) {
-                        candidates.add(new Candidate(position, -1, "", List.of(), List.of(), false, issue));
+                        var old = scan.area().contains(position) ? survey.candidate(position, id) : null;
+                        candidates.add(old == null
+                                ? new Candidate(position, -1, "", List.of(), List.of(), false, issue)
+                                : new Candidate(position, old.sliceIndex(), old.columnLabel(), old.storagePositions(),
+                                        old.displayItems(), false, issue));
                     }
                     if (match != null && match.available()) note = survey.otherRoutes(id, match);
                 }
@@ -92,6 +99,58 @@ public record SupportBlockSelection(boolean supportSelectionAvailable, String di
                     survey == null ? null : List.copyOf(candidates), issue, note, !issue.isEmpty()));
         }
         return new SupportBlockSelection(true, scan.dimension(), problem, List.copyOf(items));
+    }
+
+    /** Only a freshly checked scan can disqualify a choice because of another fault in the slice. */
+    public SupportBlockSelection afterVerification(CategoryScanDefinition verified) {
+        var updated = new ArrayList<Item>();
+        for (var item : items) {
+            if (item.stale() || item.selectedPosition() == null) {
+                updated.add(item);
+                continue;
+            }
+            var reason = verified.slices().get(sliceIndex(verified, item.selectedPosition())).reason();
+            if (reason.isEmpty()) {
+                updated.add(item);
+                continue;
+            }
+            var candidates = item.candidates().stream().map(candidate ->
+                    !candidate.position().equals(item.selectedPosition()) ? candidate
+                            : new Candidate(candidate.position(), candidate.sliceIndex(), candidate.columnLabel(),
+                                    candidate.storagePositions(), candidate.displayItems(), false, reason)).toList();
+            updated.add(new Item(item.itemId(), item.ignoreAsSupport(), item.dimension(), item.selectedPosition(),
+                    candidates, reason, item.conflictNote(), true));
+        }
+        return new SupportBlockSelection(supportSelectionAvailable, dimension, problem, List.copyOf(updated));
+    }
+
+    /** A layout edit must never move an unchanged selection to another physical bank. */
+    public void checkPreviousColumns(CategoryScanDefinition prior, List<SupportBlockAssignment> previous) {
+        if (prior == null || previous.isEmpty()) return;
+        for (var item : items) {
+            if (item.selectedPosition() == null || item.stale()) continue;
+            var p = item.selectedPosition();
+            if (!prior.area().contains(p) || !prior.dimension().equals(item.dimension())
+                    || !previous.contains(new SupportBlockAssignment(item.itemId(), item.dimension(), p))) continue;
+            var selected = item.candidates().stream().filter(c -> c.position().equals(p)).findFirst().orElseThrow();
+            int delta = prior.delta(sliceIndex(prior, p));
+            var local = CategoryScanEngine.shift(p, prior.axis(), -delta);
+            var owners = prior.templates().stream().filter(group -> owns(prior, group, local)).toList();
+            if (owners.size() != 1) continue;
+            var oldStorage = CategoryScanEngine.shift(owners.getFirst().storageArea(), prior.axis(), delta);
+            if (selected.storagePositions().stream().noneMatch(oldStorage::contains)) {
+                throw new IllegalArgumentException("指定位置 " + p + " 对应的储存列已改变，已停止自动改绑，请先核对原列或解除指定");
+            }
+        }
+    }
+
+    private static int sliceIndex(CategoryScanDefinition scan, BlockPosition p) {
+        return (scan.axis().equals("X") ? p.x() - scan.area().minX() : p.z() - scan.area().minZ()) / scan.step();
+    }
+
+    private static boolean owns(CategoryScanDefinition scan, CategoryBindingDefinition group, BlockPosition local) {
+        var anchors = scan.markerAnchors().get(group.id());
+        return group.markerArea().contains(local) && (anchors == null || anchors.contains(local));
     }
 
     public void validateChanges(List<SupportBlockAssignment> previous) {
@@ -121,22 +180,18 @@ public record SupportBlockSelection(boolean supportSelectionAvailable, String di
             for (var block : world.blocks()) {
                 cells.put(block.position(), block);
                 if (block.partner() != null) cells.put(block.partner(), block);
-                if (block.container() || !scan.area().contains(block.position())) continue;
+                if (block.container() || !scan.area().contains(block.position())
+                        || block.blockId().equals("minecraft:item_frame")
+                        || block.blockId().equals("minecraft:glow_item_frame")) continue;
                 byMaterial.computeIfAbsent(block.blockId(), ignored -> new ArrayList<>()).add(block.position());
             }
         }
 
-        private boolean owns(CategoryBindingDefinition group, BlockPosition local) {
-            var anchors = scan.markerAnchors().get(group.id());
-            return group.markerArea().contains(local) && (anchors == null || anchors.contains(local));
-        }
-
         Candidate candidate(BlockPosition p, String id) {
-            int index = (scan.axis().equals("X") ? p.x() - scan.area().minX()
-                    : p.z() - scan.area().minZ()) / scan.step();
+            int index = sliceIndex(scan, p);
             int delta = scan.delta(index);
             var local = CategoryScanEngine.shift(p, scan.axis(), -delta);
-            var owners = scan.templates().stream().filter(group -> owns(group, local)).toList();
+            var owners = scan.templates().stream().filter(group -> owns(scan, group, local)).toList();
             if (owners.isEmpty()) return null;
             if (owners.size() != 1) {
                 return new Candidate(p, index, "", List.of(), List.of(), false, "位置同时属于多个组，无法确定储存列");
@@ -165,6 +220,10 @@ public record SupportBlockSelection(boolean supportSelectionAvailable, String di
             } else if (targets.stream().anyMatch(block -> scan.templates().stream()
                     .filter(other -> other.storageArea().contains(block.bounds())).count() != 1)) {
                 reason = "储存容器归属不唯一";
+            } else if (group.standingPlan().enabled() && targets.stream().anyMatch(target ->
+                    group.standingPlan().points().stream().noneMatch(point -> !point.usesSubregions()
+                            || point.markerArea().contains(local) && point.storageArea().contains(target.bounds())))) {
+                reason = "指定位置与储存箱不在同一站位子区";
             } else if (group.containerOverrides().stream().anyMatch(rule ->
                     rule.mode() == CategoryContainerOverrideMode.REPLACE && !rule.itemIds().contains(id))) {
                 reason = "该列已有单箱替换规则，请先核对";

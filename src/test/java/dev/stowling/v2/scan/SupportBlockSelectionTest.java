@@ -86,6 +86,24 @@ class SupportBlockSelectionTest {
     }
 
     @Test
+    void overlappingOwnersAndIndependentExceptionsAreNotOverwritten() {
+        var scan = layout();
+        var world = warehouse(false, -1, -1, -1);
+        var previous = scan.templates().getFirst();
+        var independent = new CategoryBindingDefinition(UUID.randomUUID(), previous.markerArea(),
+                previous.storageArea(), previous.ruleId(), List.of(), List.of(), null, null, false, "例外", true,
+                new CategoryZoneOptions("selection", "marker", "bulk", "inside-box", "", false, ""));
+        var choice = List.of(new SupportBlockAssignment(QUARTZ, DIM, pos(7)));
+        for (var groups : List.of(List.of(independent), List.of(previous, independent))) {
+            var view = SupportBlockSelection.inspect(world, scan.withTemplates(groups), OPTIONS, choice, List.of());
+            var item = view.items().getFirst();
+            assertTrue(item.stale());
+            assertTrue(item.problem().contains(groups.size() == 1 ? "独立" : "多个组"));
+            assertThrows(IllegalArgumentException.class, () -> view.validateChanges(List.of()));
+        }
+    }
+
+    @Test
     void exclusionsMissingTargetsAndWrongDimensionsAreNeverSubstituted() {
         var scan = layout();
         var world = warehouse(false, 7, 8, 9);

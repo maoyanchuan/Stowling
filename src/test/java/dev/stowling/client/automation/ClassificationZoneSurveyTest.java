@@ -96,6 +96,47 @@ class ClassificationZoneSurveyTest {
                 UnstackableCategoryRule.familyCategory("minecraft:minecart")).getFirst().standingArea());
     }
 
+    @Test
+    void actualSurveyHonorsOnlyTheSelectedSupportEvenWithoutAFrameAndStopsOnUnloadedChunks() {
+        var id = UUID.randomUUID();
+        var area = new AreaBounds(0, 64, 0, 2, 64, 2);
+        var options = new CategoryZoneOptions("selection", "marker", "bulk", "inside-box", "",
+                true, "minecraft:quartz_block");
+        var template = new CategoryBindingDefinition(id, new AreaBounds(0, 64, 0, 0, 64, 1),
+                new AreaBounds(0, 64, 2, 0, 64, 2), "DIRECT_BLOCK_ID", options.ignoredBlockIds(), List.of());
+        var slices = List.of(0, 1, 2).stream().map(x -> new dev.stowling.v2.scan.CategoryScanSlice(x,
+                new BlockPosition(x, 64, 0), "")).toList();
+        var block = new dev.stowling.v2.scan.CategoryScanBlock(new BlockPosition(0, 64, 2),
+                "minecraft:chest", "single", "north", null, 0, false);
+        var scan = new CategoryScanDefinition(area, DIMENSION, "X", 1, 0, 3, List.of(template),
+                List.of(block), slices, null, Map.of(id, List.of(new BlockPosition(0, 64, 1))),
+                Map.of(id, new BlockPosition(0, 64, 0)), List.of());
+        var hits = new java.util.ArrayList<WorldScanResult.BlockHit>();
+        for (int x = 0; x < 3; x++) {
+            hits.add(chest(x, 2, null));
+            hits.add(new WorldScanResult.BlockHit("minecraft:quartz_block", new BlockPos(x, 64, 1),
+                    Blocks.QUARTZ_BLOCK.defaultBlockState(), null, Map.of()));
+        }
+        var world = new WorldScanResult("", hits, List.of(frame(0, "minecraft:iron_ingot"),
+                frame(1, "minecraft:iron_ingot")));
+        for (int x : List.of(1, 2)) {
+            var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Supports",
+                    dev.stowling.v2.scan.CategoryScanEngine.savedBindings(scan), null, options, area, scan,
+                    List.of(new SupportBlockAssignment("minecraft:quartz_block", DIMENSION, new BlockPosition(x, 64, 1))));
+            var survey = new ClassificationZoneSurvey((dimension, bounds, types) ->
+                    CompletableFuture.completedFuture(world), zone, DIMENSION, -64, 319);
+            assertTrue(survey.samples().isEmpty());
+            var categories = survey.resolve().categories();
+            assertEquals(2, categories.get("minecraft:iron_ingot").size());
+            assertEquals(List.of(new BlockPosition(x, 64, 2)), categories.get("minecraft:quartz_block")
+                    .stream().map(dev.stowling.automation.ContainerTarget::position).toList());
+            var error = assertThrows(IllegalStateException.class, () -> new ClassificationZoneSurvey(
+                    (dimension, bounds, types) -> CompletableFuture.completedFuture(WorldScanResult.failure("区块未加载")),
+                    zone, DIMENSION, -64, 319));
+            assertTrue(error.getMessage().contains("未加载"));
+        }
+    }
+
     private static CategoryBindingDefinition binding(List<CategoryContainerOverrideDefinition> overrides) {
         var points = List.of(0, 5).stream().map(x -> new CategoryStandingPoint(new CategoryPositionDraft(x, 63, 1),
                 new AreaBounds(x, 64, 0, x, 64, 0), new AreaBounds(x, 64, 2, x, 64, 2),

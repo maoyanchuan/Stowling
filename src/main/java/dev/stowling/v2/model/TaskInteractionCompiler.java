@@ -41,6 +41,12 @@ public final class TaskInteractionCompiler {
                 Objects.requireNonNull(triggers, "triggers")
         );
         List<TaskStep> steps = compileSteps(task, task.steps(), frozenTriggers);
+        // Resolve this only on the runnable copy. An inherited destination must follow future edits.
+        var cleanup = task.cleanupPolicy();
+        if (task.isCraftRestock() && cleanup.destinationRef() == null) {
+            String overflow = steps.getFirst().parameters().get("overflowRef");
+            if (overflow != null && !overflow.isBlank()) cleanup = cleanup.withDestination(overflow);
+        }
         return new TaskDefinition(
                 task.id(),
                 task.name(),
@@ -52,7 +58,7 @@ public final class TaskInteractionCompiler {
                 task.defaultInterruptionFlow(),
                 task.requeueAfterInterruption(),
                 task.folderId(),
-                task.cleanupPolicy(),
+                cleanup,
                 task.autoEatOptions()
         );
     }

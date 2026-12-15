@@ -38,6 +38,7 @@ def test_restock_yield_and_noninterruptible_pickup_controls() -> None:
     assert 'id="pickup-queue-note"' in html
     assert 'id="auto-collect-priority"' not in html
     assert 'id="craft-restock-yield"' in html
+    assert 'id="craft-restock-cleanup-destination"' in html
     assert 'id="refresh-yield"' in html
 
 
@@ -368,6 +369,7 @@ const groupedSelects = [];
 const savedTask = {
     id: "t-saved",
     name: "补货一号",
+    cleanupPolicy: {destinationRef: "region:work"},
     steps: [{
         id: "s1",
         moduleId: "AUTO_CRAFT_RESTOCK",
@@ -460,6 +462,7 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     assert.match(element("craft-restock-limits-description").textContent, /按顺序补满 · 空盒：工作台A/);
     assert.equal(element("craft-restock-quota-description").textContent, "单种 4 盒 · 每轮 9 盒");
     assert.equal(element("craft-restock-schedule-description").textContent, "每天 05:30");
+    assert.equal(element("craft-restock-cleanup-destination").value, "region:work");
 
     // 验证位置下拉框均接入资源分组，且点位描述含文件夹与坐标
     assert.ok(groupedSelects.some((g) => g.id === "craft-restock-work-area"));
@@ -486,6 +489,7 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     assert.equal(element("craft-restock-schedule-settings").open, false);
 
     const strategy = element("craft-restock-strategy");
+    assert.equal(element("craft-restock-cleanup-destination").value, "");
     const stages = element("craft-restock-stage-list");
     assert.equal(strategy.value, "ORDERED");
     assert.equal(element("craft-restock-stages").hidden, true);

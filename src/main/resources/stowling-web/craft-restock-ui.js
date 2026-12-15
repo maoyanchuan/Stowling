@@ -552,6 +552,7 @@
     const scheduleDescription = id("craft-restock-schedule-description");
     const cleanupDescription = id("craft-restock-cleanup-description");
     const yieldSelect = id("craft-restock-yield");
+    const cleanupDestination = id("craft-restock-cleanup-destination");
     const supplySettings = Settings.bindDisclosure(
         id("craft-restock-supply-settings"),
         id("craft-restock-supply-summary"),
@@ -819,6 +820,7 @@
         fillSelect(boxPlacementSelect, regions, draft.boxPlacementAreaRef, "自动在工作区附近放盒");
         fillSelect(emptyBoxSelect, coordsAndRegions, draft.emptyBoxSourceRef, "请选择打包空盒来源");
         fillSelect(overflowSelect, overflowOptions, draft.overflowRef, "不指定额外溢出点");
+        fillSelect(cleanupDestination, overflowOptions, draft.cleanupRef || "", "沿用溢出点");
 
         const Picker = window.StowlingResourcePicker;
         Picker?.group(workAreaSelect, undefined, "coordinate-regions", false);
@@ -829,6 +831,7 @@
         Picker?.group(boxPlacementSelect, undefined, "coordinate-regions", false);
         Picker?.group(emptyBoxSelect, undefined, "coordinate-points", false);
         Picker?.group(overflowSelect, undefined, "coordinate-points", false);
+        Picker?.group(cleanupDestination, undefined, "coordinate-points", false);
     }
 
     /** @returns {void} */
@@ -958,7 +961,8 @@
             boxStages: stageInputs.map(input => Number(input.value)),
             continuous: continuousInput.checked,
             emptyBoxSourceRef: emptyBoxSelect.value,
-            overflowRef: overflowSelect.value
+            overflowRef: overflowSelect.value,
+            cleanupRef: cleanupDestination.value
         };
     }
 
@@ -1218,6 +1222,7 @@
     /** @param {object|null} task @returns {void} */
     function fillForm(task) {
         const draft = task ? settings(task.steps?.[0]?.parameters) : defaultDraft();
+        draft.cleanupRef = task?.cleanupPolicy?.destinationRef || "";
         id("craft-restock-yield").value = task?.cleanupPolicy?.yieldMode || "STAGE";
         const schedule = task && schedules[task.id];
         current.zone = schedule?.zoneId || browserZone;
@@ -1408,6 +1413,7 @@
             if (error) throw new Error(error);
             const payload = {
                 cleanupPolicy: {...current.task?.cleanupPolicy,
+                    destinationRef: draft.cleanupRef || null,
                     yieldMode: id("craft-restock-yield").value},
                 schedule: schedulePayload(scheduleDraft),
                 steps: [{

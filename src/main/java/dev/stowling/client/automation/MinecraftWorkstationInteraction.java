@@ -61,8 +61,7 @@ public final class MinecraftWorkstationInteraction implements WorkstationInterac
         private final ClientLevel level = client.level;
         private final boolean stonecutting;
         private final String station;
-        private final Object recipes = player == null ? null : player.getRecipeBook().getCollections();
-        private final Object cuttingRecipes = level == null ? null : level.recipeAccess();
+        private final WorkstationRecipeGuard recipes;
         private AbstractContainerMenu menu;
         private WorkbenchInteraction work;
         private StonecutterInteraction cutter;
@@ -73,6 +72,8 @@ public final class MinecraftWorkstationInteraction implements WorkstationInterac
             this.request = request;
             stonecutting = request.type() == WorkstationType.STONECUTTER;
             station = stonecutting ? "切石机" : "工作台";
+            recipes = player == null || level == null ? null : new WorkstationRecipeGuard(request,
+                    player.getRecipeBook().getCollections(), level.recipeAccess(), SlotDisplayContext.fromLevel(level));
             var p = request.position();
             pos = new BlockPos(p.x(), p.y(), p.z());
         }
@@ -80,8 +81,8 @@ public final class MinecraftWorkstationInteraction implements WorkstationInterac
         private String siteFailure() {
             if (player == null || level == null || player != client.player || level != client.level
                     || client.gameMode == null) return "工作站所在世界或玩家已切换";
-            if (recipes != player.getRecipeBook().getCollections() || cuttingRecipes != level.recipeAccess())
-                return "制作期间配方已刷新";
+            if (!recipes.valid(player.getRecipeBook().getCollections(), level.recipeAccess()))
+                return "制作期间当前配方已变化或无法核对";
             if (!request.dimension().equals(level.dimension().identifier().toString())) return "目标维度不匹配";
             if (!player.isWithinBlockInteractionRange(pos, 0)) return "当前位置够不到" + station;
             if (!level.getBlockState(pos).is(stonecutting ? Blocks.STONECUTTER : Blocks.CRAFTING_TABLE)) {

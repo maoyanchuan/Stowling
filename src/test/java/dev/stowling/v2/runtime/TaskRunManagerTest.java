@@ -677,6 +677,21 @@ class TaskRunManagerTest {
     @ValueSource(strings = {ConfigValidator.DROPPED_ITEM_PICKUP, AutoClassifyDefinition.CLASSIFICATION_MODULE,
             TaskDefinition.ORGANIZE_ZONES, TaskDefinition.AUTO_CRAFT_RESTOCK})
     void failedCargoRoundSettlesBeforeNextRunEvenWhenQueueWasEmpty(String module) {
+        checkFailedCargoCleanup(module, true, true);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void failedRestockUsesOverflowWithOrWithoutGroundBoxes(boolean boxes) {
+        checkFailedCargoCleanup(TaskDefinition.AUTO_CRAFT_RESTOCK, false, boxes);
+    }
+
+    @Test
+    void failedRestockPrefersExplicitDestinationOverOverflow() {
+        checkFailedCargoCleanup(TaskDefinition.AUTO_CRAFT_RESTOCK, true, false);
+    }
+
+    private void checkFailedCargoCleanup(String module, boolean explicit, boolean boxes) {
         var nav = new RecordingNavigation();
         var base = TaskModuleRuntimeRegistry.unavailablePorts(nav);
         var actions = new ArrayList<String>();
@@ -702,15 +717,15 @@ class TaskRunManagerTest {
         var point = UUID.randomUUID();
         var destination = "coordinate:" + point;
         ports.setStorageAutomation(new StorageAutomationPort() {
-            public boolean hasTemporaryResources(UUID id) { return actions.size() == 1; }
+            public boolean hasTemporaryResources(UUID id) { return boxes && actions.size() == 1; }
             public TaskModuleExecutor deposit(TaskExecutionContext ctx, ContainerTarget target,
                     Map<String, Integer> items) { throw new AssertionError(); }
             public TaskModuleExecutor cleanup(TaskExecutionContext ctx) {
                 assertEquals(destination, ctx.workspace().cleanupPolicy().destinationRef());
                 return new TaskModuleExecutor() {
                     public TaskModuleResult start() {
-                        actions.add("收盒");
-                        return TaskModuleResult.running("已收盒");
+                        if (boxes) actions.add("收盒");
+                        return TaskModuleResult.running("准备存货");
                     }
                     public TaskModuleResult tick() {
                         assertEquals(Map.of("minecraft:stone", 3), ctx.workspace().managedItems());
@@ -723,6 +738,7 @@ class TaskRunManagerTest {
             }
         });
         var parameters = TaskDefinition.AUTO_CRAFT_RESTOCK.equals(module) ? Map.of(
+                "overflowRef", explicit ? "region:" + UUID.randomUUID() : destination,
                 "targetRef", "category-zone:" + UUID.randomUUID(), "workAreaRef", "region:" + UUID.randomUUID(),
                 "emptyBoxSourceRef", "region:" + UUID.randomUUID(),
                 "sources", "[{\"kind\":\"REGION\",\"ref\":\"region:" + UUID.randomUUID() + "\"}]")
@@ -730,7 +746,7 @@ class TaskRunManagerTest {
         var step = TaskStep.action(UUID.randomUUID(), module, parameters);
         var task = new TaskDefinition(UUID.randomUUID(), "搬运", TaskPriority.NORMAL, false, List.of(step),
                 dev.stowling.v2.model.TaskInterruptionMode.NONE, null, false, false, null,
-                dev.stowling.v2.model.TaskCleanupPolicy.DEFAULT.withDestination(destination));
+                dev.stowling.v2.model.TaskCleanupPolicy.DEFAULT.withDestination(explicit ? destination : null));
         var manager = new TaskRunManager(nav, ports);
         var zone = new CategoryZoneDefinition(UUID.randomUUID(), "分类区", List.of(
                 new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(0, 64, 0, 0, 64, 0),
@@ -738,7 +754,9 @@ class TaskRunManagerTest {
         manager.startOnce(task, new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point), List.of(task),
                 List.of(), List.of(zone), List.of()));
         for (int i = 0; i < 10; i++) manager.tick();
-        assertEquals(List.of("取货", "收盒", "存货"), actions, manager.runs().getFirst()::message);
+        assertEquals(boxes ? List.of("取货", "收盒", "存货") : List.of("取货", "存货"),
+                actions, manager.runs().getFirst()::message);
+        assertEquals(explicit ? destination : null, task.cleanupPolicy().destinationRef());
         assertFalse(manager.busy());
         assertEquals(TaskRunState.FAILED, manager.runs().getFirst().state());
         assertTrue(manager.runs().getFirst().message().contains("操作受阻"));

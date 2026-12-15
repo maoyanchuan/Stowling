@@ -48,12 +48,13 @@ public final class MinecraftItemIdentity {
         String base = base(stack);
         boolean box = !stack.isEmpty() && ItemIdentity.isBox(base);
         DataComponentPatch patch = normalizedPatch(stack, box);
-        if (patch.isEmpty()) return base;
+        if (patch.isEmpty() || !box && patch.entrySet().stream().allMatch(e ->
+                e.getKey() == DataComponents.BLOCK_STATE || e.getKey() == DataComponents.CUSTOM_DATA
+                        || e.getKey() == DataComponents.LORE)) return base;
         return VARIANT_KEYS.computeIfAbsent(new Variant(base, patch), variant -> {
-            String category = box ? boxCategory(stack)
-                    : excludedByCustomName(stack) ? ItemIdentity.NAMED_ITEM_CATEGORY : "";
+            String category = category(stack);
             return variant.base() + "#s" + SESSION + "-" + Long.toString(NEXT_ID.incrementAndGet(), 36)
-                    + (category.isEmpty() ? "" : "@" + category);
+                    + (category.equals(base) ? "" : "@" + category);
         });
     }
 
@@ -77,9 +78,7 @@ public final class MinecraftItemIdentity {
     }
 
     private static DataComponentPatch normalizedPatch(ItemStack stack, boolean box) {
-        if (!box || stack.get(DataComponents.CONTAINER) != null) {
-            return stack.getComponentsPatch();
-        }
+        if (!box || stack.has(DataComponents.CONTAINER)) return stack.getComponentsPatch();
         ItemStack normalized = stack.copy();
         normalized.set(DataComponents.CONTAINER, ItemContainerContents.EMPTY);
         return normalized.getComponentsPatch();
@@ -116,17 +115,15 @@ public final class MinecraftItemIdentity {
     }
 
     public static String category(ItemStack stack) {
-        if (isBox(stack)) {
-            String contents = boxCategory(stack);
-            return contents.isEmpty() ? base(stack) : contents;
-        }
-        return excludedByCustomName(stack)
-                ? ItemIdentity.NAMED_ITEM_CATEGORY : base(stack);
+        if (excludedByCustomName(stack)) return ItemIdentity.NAMED_ITEM_CATEGORY;
+        String contents = boxCategory(stack);
+        return contents.isEmpty() ? base(stack) : contents;
     }
 
     static boolean excludedByCustomName(ItemStack stack) {
-        return stack.has(DataComponents.CUSTOM_NAME)
-                && stack.getMaxStackSize() > 1 && !isBox(stack);
+        return !isBox(stack) && (stack.getMaxStackSize() > 1 && stack.has(DataComponents.CUSTOM_NAME)
+                || stack.hasNonDefault(DataComponents.ITEM_NAME) || stack.hasNonDefault(DataComponents.ITEM_MODEL)
+                || stack.hasNonDefault(DataComponents.CUSTOM_MODEL_DATA));
     }
 
     public static ItemContainerContents contents(ItemStack stack) {

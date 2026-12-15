@@ -196,10 +196,9 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
             case TAKE_RESULT -> {
                 int slot = menu.getResultSlot().index;
                 var result = current.slots().get(slot);
-                boolean wrongCount = batchLeft > 0 && request.resultPerCraft() > 0
-                        && result.getCount() != request.resultPerCraft();
-                if (!matches(result, request.resultKey()) || wrongCount) {
-                    stop(State.FAILED, resultMismatch(result, wrongCount));
+                boolean sameItem = matches(result, request.resultKey());
+                if (!sameItem || request.resultPerCraft() > 0 && result.getCount() != request.resultPerCraft()) {
+                    stop(State.FAILED, resultMismatch(result, sameItem));
                 } else if (batchLeft > 0) takeBatch(current, result, locked);
                 else if (room(current, result, locked) < result.getCount()) stop(State.FAILED, "主背包放不下成品");
                 else {
@@ -224,21 +223,10 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         }
     }
 
-    private String resultMismatch(ItemStack actual, boolean wrongCount) {
+    private String resultMismatch(ItemStack actual, boolean sameItem) {
         String expected = request.resultKey();
-        String difference;
-        if (actual.isEmpty()) {
-            difference = "成品格为空";
-        } else {
-            var reasons = new ArrayList<String>();
-            if (!MinecraftItemIdentity.base(actual).equals(ItemIdentity.base(expected))) {
-                reasons.add("物品种类不同");
-            } else if (!matches(actual, expected)) {
-                reasons.add("物品附加属性不同");
-            }
-            if (wrongCount) reasons.add("单次产量不同");
-            difference = String.join("、", reasons);
-        }
+        String difference = actual.isEmpty() ? "成品格为空" : sameItem ? "单次产量不同"
+                : MinecraftItemIdentity.base(actual).equals(ItemIdentity.base(expected)) ? "物品附加属性不同" : "物品种类不同";
         String yield = request.resultPerCraft() > 0 ? " × " + request.resultPerCraft() : "（数量未指定）";
         return "工作台结果与请求不符（" + difference + "），预期=" + expected + yield
                 + "，判定时=" + describeResult(actual)
@@ -270,6 +258,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         Map<String, Integer> demand = new LinkedHashMap<>();
         inputs.values().forEach(key -> demand.merge(key, 1, Integer::sum));
         Map<String, Integer> stock = new LinkedHashMap<>();
+        var samples = new LinkedHashMap<String, ItemStack>();
         int crafts = request.requestedCrafts() - confirmed;
         for (Slot slot : menu.slots) {
             if (!available(slot, locked, 0)) continue;
@@ -278,6 +267,8 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
             String key = MinecraftItemIdentity.key(stack);
             if (!demand.containsKey(key)) continue;
             if (stack.getItem().getCraftingRemainder() != null) return 0;
+            // The same material can occupy incompatible stacks. Never combine them in one cell.
+            if (!ItemStack.isSameItemSameComponents(samples.computeIfAbsent(key, k -> stack), stack)) crafts = 1;
             stock.merge(key, stack.getCount(), Integer::sum);
             crafts = Math.min(crafts, stack.getMaxStackSize());
         }
@@ -417,7 +408,8 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
             return;
         }
         var expected = new ArrayList<>(before.slots());
-        boolean quick = possible == gridCrafts && simulateQuickMove(expected, product, gridCrafts, locked);
+        boolean quick = possible == gridCrafts
+                && WorkstationBurst.simulateQuickMove(menu, inventory, locked, 10, expected, product, gridCrafts);
         var clicks = new ArrayList<Integer>();
         int resultSlot = menu.getResultSlot().index;
         int crafts = gridCrafts;
@@ -479,38 +471,6 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         }
         return ItemStack.matches(product.copyWithCount(carried), after.cursor())
                 && ItemStack.listMatches(expected, after.slots());
-    }
-
-    // CraftingMenu moves each result through [10, 46) backwards, merges first, then uses one empty slot.
-    private boolean simulateQuickMove(List<ItemStack> slots, ItemStack product, int crafts, Set<Integer> locked) {
-        for (int i = 10; i < 46; i++) {
-            var slot = menu.getSlot(i);
-            int index = slot.getContainerSlot();
-            var stack = slots.get(i);
-            if (index < 9 && stack.isEmpty() || locked.contains(index)
-                    && ItemStack.isSameItemSameComponents(stack, product)
-                    && stack.getCount() < slot.getMaxStackSize(product)) return false;
-        }
-        for (int craft = 0; craft < crafts; craft++) {
-            int left = product.getCount();
-            for (int pass = 0; pass < 2 && left > 0; pass++) {
-                for (int i = 45; i >= 10 && left > 0; i--) {
-                    var slot = menu.getSlot(i);
-                    var stack = slots.get(i);
-                    if (pass == 0) {
-                        if (!product.isStackable() || !ItemStack.isSameItemSameComponents(stack, product)) continue;
-                    } else if (!stack.isEmpty() || !slot.mayPlace(product)) continue;
-                    int moved = Math.min(left, slot.getMaxStackSize(product) - stack.getCount());
-                    if (moved <= 0) continue;
-                    if (!available(slot, locked, 9)) return false;
-                    slots.set(i, product.copyWithCount(stack.getCount() + moved));
-                    left -= moved;
-                    if (pass == 1) break;
-                }
-            }
-            if (left != 0) return false;
-        }
-        return true;
     }
 
     private boolean recordOutput(Snapshot before, Snapshot after, ItemStack product, WorkstationCargo cargo) {

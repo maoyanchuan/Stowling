@@ -241,7 +241,8 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
             return;
         }
         var slots = new ArrayList<>(settled.slots());
-        boolean quick = possible == inputs && simulateQuickMove(slots, product, inputs, locked);
+        boolean quick = possible == inputs
+                && WorkstationBurst.simulateQuickMove(menu, inventory, locked, 2, slots, product, inputs);
         var clicks = new ArrayList<Pickup>();
         int crafts = inputs;
         if (quick) {
@@ -261,38 +262,6 @@ final class StonecutterInteraction implements WorkstationInteractionPort.Batch {
         if (inputs == crafts) slots.set(RESULT_SLOT, ItemStack.EMPTY);
         activity = quick ? "取成品，快取1次，共" + crafts + "份" : "取成品，连取" + crafts + "次";
         sendWave(clicks, quick, new Snapshot(slots, ItemStack.EMPTY), inputs == crafts ? Step.LOAD : Step.TAKE, cargo);
-    }
-
-    // StonecutterMenu moves each yield to [2,38) in reverse, merging first, then filling ONE empty slot.
-    private boolean simulateQuickMove(List<ItemStack> slots, ItemStack product, int crafts, Set<Integer> locked) {
-        for (int i = 2; i < 38; i++) {
-            int index = menu.getSlot(i).getContainerSlot();
-            var stack = slots.get(i);
-            if (index < 9 && stack.isEmpty() || locked.contains(index)
-                    && ItemStack.isSameItemSameComponents(stack, product)
-                    && stack.getCount() < menu.getSlot(i).getMaxStackSize(product)) return false;
-        }
-        for (int craft = 0; craft < crafts; craft++) {
-            int left = product.getCount();
-            for (int pass = 0; pass < 2 && left > 0; pass++) {
-                for (int i = 37; i >= 2 && left > 0; i--) {
-                    var slot = menu.getSlot(i);
-                    var stack = slots.get(i);
-                    if (pass == 0) {
-                        if (!product.isStackable() || stack.isEmpty()
-                                || !ItemStack.isSameItemSameComponents(stack, product)) continue;
-                    } else if (!stack.isEmpty() || !slot.mayPlace(product)) continue;
-                    int moved = Math.min(left, slot.getMaxStackSize(product) - stack.getCount());
-                    if (moved <= 0) continue;
-                    if (!WorkstationCargo.available(slot, inventory, locked, 9)) return false;
-                    slots.set(i, product.copyWithCount(stack.getCount() + moved));
-                    left -= moved;
-                    if (pass == 1) break;
-                }
-            }
-            if (left != 0) return false;
-        }
-        return true;
     }
 
     private void sendWave(List<Pickup> clicks, boolean quick, Snapshot expected, Step next, WorkstationCargo cargo) {

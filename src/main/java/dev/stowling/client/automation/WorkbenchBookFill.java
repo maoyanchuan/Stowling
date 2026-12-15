@@ -112,8 +112,6 @@ final class WorkbenchBookFill {
             removed.merge(MinecraftItemIdentity.key(old), old.getCount() - now.getCount(), Integer::sum);
         }
         placed.replaceAll((key, n) -> n * count);
-        var output = after.slots().get(menu.getResultSlot().index);
-        return removed.equals(placed) && !output.isEmpty() && output.getCount() == request.resultPerCraft()
-                && MinecraftItemIdentity.key(output).equals(request.resultKey()) ? layout : null;
+        return removed.equals(placed) && !after.slots().get(menu.getResultSlot().index).isEmpty() ? layout : null;
     }
 }

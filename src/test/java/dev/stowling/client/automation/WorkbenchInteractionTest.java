@@ -23,6 +23,8 @@ import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.BlockItemStateProperties;
+import net.minecraft.world.item.component.CustomData;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -237,6 +239,37 @@ class WorkbenchInteractionTest {
         assertTrue(reason.contains("单次产量不同"));
         assertTrue(reason.contains("判定时=minecraft:sugar × 2"));
         assertFalse(reason.contains("物品附加属性不同"));
+    }
+
+    @Test
+    void serverMetadataDoesNotChangeTheProductOrAllowIncompatibleMerges() {
+        var output = new ItemStack(Items.NOTE_BLOCK);
+        output.set(DataComponents.BLOCK_STATE, new BlockItemStateProperties(Map.of("note", "0")));
+        output.set(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
+        bag.setItem(9, new ItemStack(Items.NOTE_BLOCK, 4));
+        var grid = new HashMap<Integer, String>();
+        for (int i = 0; i < 9; i++) {
+            var stack = new ItemStack(i == 4 ? Items.REDSTONE : Items.BIRCH_PLANKS, 2);
+            grid.put(i, MinecraftItemIdentity.base(stack));
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
+            bag.setItem(10 + i, stack);
+        }
+        start(new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
+                WorkstationType.CRAFTING_TABLE, grid, "minecraft:note_block", 1, 2), output);
+        assertEquals(Map.of("minecraft:note_block", 2), finish().products());
+        assertEquals(4, bag.getItem(9).getCount());
+        assertTrue(ItemStack.matches(output.copyWithCount(2), bag.getItem(10)));
+    }
+
+    @Test
+    void ordinaryMaterialsWithDifferentServerDataDoNotShareACell() {
+        var cane = new ItemStack(Items.SUGAR_CANE, 2);
+        cane.set(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
+        bag.setItem(9, cane);
+        bag.setItem(10, new ItemStack(Items.SUGAR_CANE, 2));
+        start(4, Map.of(INPUT, "minecraft:sugar_cane"), new ItemStack(Items.SUGAR));
+        work.production(burstSender(new ArrayList<>()), null);
+        assertEquals(Map.of(SUGAR, 4), finish().products());
     }
 
     @Test

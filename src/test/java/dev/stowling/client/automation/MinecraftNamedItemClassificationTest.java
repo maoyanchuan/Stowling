@@ -259,6 +259,9 @@ class MinecraftNamedItemClassificationTest {
         empty.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         var loaded = named(box(List.of(stone, sample, bucket)), "Supplies");
         var use = WarehouseModule.ItemUse.MATERIAL;
+        var paper = new ItemStack(Items.PAPER);
+        paper.set(DataComponents.ITEM_MODEL, new ItemStack(Items.BOOK).get(DataComponents.ITEM_MODEL));
+        assertFalse(use.matches("minecraft:paper", MinecraftItemIdentity.key(paper)));
         assertFalse(use.matches("minecraft:stone", MinecraftItemIdentity.key(sample)));
         assertFalse(use.matches("minecraft:bucket", MinecraftItemIdentity.key(bucket)));
         assertTrue(use.matches("minecraft:diamond_pickaxe", MinecraftItemIdentity.key(pick)));

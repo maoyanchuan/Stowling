@@ -105,6 +105,7 @@ final class WorkstationBurst {
                 if (!WorkstationCargo.available(source, inventory, locked, 0)) continue;
                 var stack = slots.get(source.index);
                 if (stack.isEmpty() || !MinecraftItemIdentity.key(stack).equals(cell.getValue())) continue;
+                if (needed < count && !ItemStack.isSameItemSameComponents(slots.get(cell.getKey()), stack)) continue;
                 int move = Math.min(needed, stack.getCount());
                 for (var part : ContainerClickPlan.exact(stack.getCount(), move))
                     pickup(part.source() ? source.index : cell.getKey(), part.button());
@@ -128,7 +129,7 @@ final class WorkstationBurst {
         // Seed only as many empty main-inventory stacks as will make the reverse vanilla merge safe.
         while (left > 0) {
             var merged = new ArrayList<>(slots);
-            if (quickMove(merged, left)) {
+            if (quickMove(menu, inventory, locked, firstBagSlot, merged, product, left)) {
                 actions.add(new Action(result, 0, ContainerInput.QUICK_MOVE));
                 slots = merged;
                 break;
@@ -153,7 +154,21 @@ final class WorkstationBurst {
         return true;
     }
 
-    private boolean quickMove(List<ItemStack> expected, int count) {
+    static boolean simulateQuickMove(AbstractContainerMenu menu, Inventory inventory, Set<Integer> locked,
+            int firstBagSlot, List<ItemStack> slots, ItemStack product, int count) {
+        for (int i = firstBagSlot; i < firstBagSlot + 36; i++) {
+            var slot = menu.getSlot(i);
+            int index = slot.getContainerSlot();
+            var stack = slots.get(i);
+            if (index < 9 && stack.isEmpty() || locked.contains(index)
+                    && ItemStack.isSameItemSameComponents(stack, product)
+                    && stack.getCount() < slot.getMaxStackSize(product)) return false;
+        }
+        return quickMove(menu, inventory, locked, firstBagSlot, slots, product, count);
+    }
+
+    private static boolean quickMove(AbstractContainerMenu menu, Inventory inventory, Set<Integer> locked,
+            int firstBagSlot, List<ItemStack> expected, ItemStack product, int count) {
         // Vanilla merges existing stacks in reverse slot order before considering the first empty slot.
         for (int craft = 0; craft < count; craft++) {
             int left = product.getCount();

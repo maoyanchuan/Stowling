@@ -149,7 +149,7 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
         if (nearRadius == null) {
             if (classificationStanding) {
                 if (!navigationService.navigateToStandingRange(target, standingArea,
-                        rejectedStances, avoidPickups)) return failNavigation();
+                        rejectedStances, avoidPickups)) return failNavigation(target, "没有可用的指定站位");
                 return NavigationStatus.NAVIGATING;
             }
             navigationService.interactionFeet().ifPresent(rejectedStances::add);
@@ -159,7 +159,7 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
                     : navigationService.navigateToInteractionRange(target, standingArea,
                             rejectedStances, avoidPickups);
             if (!started) {
-                return failNavigation();
+                return failNavigation(target, "找不到可交互的落脚点");
             }
         } else {
             navigationService.navigateToNear(target, radius == null ? nearRadius : radius);
@@ -184,6 +184,8 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
         Objects.requireNonNull(target, "target");
         WorldObservation world = worldObserver.observeWorld();
         if (!world.connected() || !world.alive() || world.playerPosition().isEmpty()) {
+            TaskTrace.event("CAUSE", "navigation.world", "目标=" + target + "，已连接=" + world.connected()
+                    + "，存活=" + world.alive() + "，玩家位置=" + world.playerPosition());
             if (active) cancel();
             return NavigationStatus.FAILED;
         }
@@ -202,6 +204,7 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
             return arrive();
         }
         if (!active) {
+            TaskTrace.event("CAUSE", "navigation.inactive", "寻路已停止，玩家=" + current + "，目标=" + target);
             return NavigationStatus.FAILED;
         }
         if (retryDelayTicks > 0) {
@@ -213,7 +216,7 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
         }
         var update = navigationService.refreshRoute();
         if (update == NavigationService.RouteUpdate.FAILED) {
-            return failNavigation();
+            return failNavigation(target, "路线刷新或脱困失败");
         }
         if (update == NavigationService.RouteUpdate.RESTARTED) {
             pathObserved = false;
@@ -327,6 +330,8 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
     private NavigationStatus retryNearOrFail(BlockPosition target, BlockPosition current) {
         if (nearNavigation && nearPathRetries < NEAR_PATH_RETRIES) {
             nearPathRetries++;
+            TaskTrace.event("DECISION", "navigation.retry", (pathObserved ? "路线中断" : "寻路启动超时")
+                    + "，重试=" + nearPathRetries + "/" + NEAR_PATH_RETRIES + "，玩家=" + current + "，目标=" + target);
             Stowling.LOGGER.warn(
                     "Near navigation failed; retrying {} of {} from {} to {}",
                     nearPathRetries,
@@ -338,10 +343,12 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
             retryDelayTicks = NEAR_RETRY_DELAY_TICKS;
             return NavigationStatus.NAVIGATING;
         }
-        return failNavigation();
+        return failNavigation(target, pathObserved ? "路线中断，尚未到位" : "等待寻路启动超时");
     }
 
-    private NavigationStatus failNavigation() {
+    private NavigationStatus failNavigation(BlockPosition target, String reason) {
+        TaskTrace.event("CAUSE", "navigation.failed", reason + "，目标=" + target + "，指定站位=" + standingArea
+                + "，已重试=" + nearPathRetries + "，已排除站位=" + rejectedStances.size(), 0, false);
         active = false;
         nearNavigation = false;
         nearPathRetries = 0;

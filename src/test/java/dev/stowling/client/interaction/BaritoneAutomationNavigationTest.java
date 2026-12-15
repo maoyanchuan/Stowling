@@ -352,7 +352,11 @@ class BaritoneAutomationNavigationTest {
         navigation.startWithinRadius(target, 1);
         assertEquals(NavigationStatus.NAVIGATING, navigation.status(target));
         service.navigating = false;
-        assertEquals(NavigationStatus.FAILED, navigation.status(target));
+        var log = new dev.stowling.v2.runtime.TaskDiagnosticLog();
+        var result = dev.stowling.v2.runtime.TaskTrace.within(log, java.util.UUID.randomUUID(), "TASK", "1", "MOVE",
+                () -> navigation.status(target));
+        assertEquals(NavigationStatus.FAILED, result);
+        org.junit.jupiter.api.Assertions.assertTrue(log.read(0, 10).events().getLast().details().contains("路线中断"));
         assertEquals(1, service.cancellations);
     }
 

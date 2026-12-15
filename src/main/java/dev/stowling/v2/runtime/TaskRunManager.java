@@ -517,11 +517,18 @@ public final class TaskRunManager {
             throw new IllegalStateException("当前运行没有失败的收尾流程");
         }
         if (active.prepared.interruptionTask == null && !requiresGlobalCleanup()
-                && !active.stopFailurePending) {
+                && !active.stopFailurePending && active.unconfirmedStorage.isEmpty()) {
             throw new IllegalStateException("当前运行没有可重试的收尾流程");
         }
         if (!active.unconfirmedStorage.equals(restoredStorage)) {
             throw new IllegalStateException("请先核对并还原未确认的存取数量 " + active.unconfirmedStorage);
+        }
+        if (!active.unconfirmedStorage.isEmpty() && AutoEatOptions.isRound(active.prepared.steps)
+                && !active.stopFailurePending) {
+            active.unconfirmedStorage = Map.of();
+            active.terminalMessage += "；已人工核对补给";
+            finishTerminated();
+            return;
         }
         active.interruptionFailed = false;
         active.cleanupRetries = 0;
@@ -547,6 +554,9 @@ public final class TaskRunManager {
         }
         if (!active.interruptionFailed) {
             throw new IllegalStateException("当前运行没有失败的收尾流程");
+        }
+        if (!active.unconfirmedStorage.isEmpty()) {
+            throw new IllegalStateException("仍有未确认数量，请核对后重试收尾");
         }
         if (active.flow != null && !active.flow.safeToStop()) {
             throw new IllegalStateException("仍有在途动作，不能跳过中断收尾");
@@ -810,6 +820,12 @@ public final class TaskRunManager {
                 pauseAtBoundary();
                 return;
             }
+            if (result.state() == TaskModuleState.FAILED && finishesWithoutStorage(active.prepared)) {
+                active.unconfirmedStorage = result.unconfirmed();
+                startTermination(TaskRunState.FAILED, result.message());
+                if (currentFlow.safeToStop()) tickInterrupting();
+                return;
+            }
             if (yielding && (result.state() == TaskModuleState.FAILED || result.state() == TaskModuleState.SUCCEEDED)
                     && (!result.unconfirmed().isEmpty() || hasUnsettledCargo())) {
                 active.unconfirmedStorage = result.unconfirmed();
@@ -879,6 +895,11 @@ public final class TaskRunManager {
                 startTermination(TaskRunState.FAILED, message);
             }
         }
+    }
+
+    private static boolean finishesWithoutStorage(PreparedRun run) {
+        return AutoEatOptions.isRound(run.steps) || ContainerCacheRefresh.isManualRefresh(run.steps)
+                || run.steps.size() == 1 && TaskModuleIds.MOVE_TO_COORDINATE.equals(run.steps.getFirst().moduleId());
     }
 
     private void startTermination(TaskRunState state, String message) {
@@ -1003,6 +1024,15 @@ public final class TaskRunManager {
             update(TaskRunState.INTERRUPTING, "等待在途操作确认");
             return;
         }
+        if (AutoEatOptions.isRound(active.prepared.steps)) {
+            if (active.flow != null) active.flow.cancel();
+            if (!active.unconfirmedStorage.isEmpty()) {
+                markInterruptionFailed("请核对食物补给 " + active.unconfirmedStorage, false);
+            } else {
+                finishTerminated();
+            }
+            return;
+        }
         if (active.prepared.task.isCraftRestock() && active.navigationStopRequested) {
             var outcome = requestOrPollNavigationStop();
             if (outcome == StopOutcome.PENDING) {
@@ -1019,14 +1049,11 @@ public final class TaskRunManager {
                 || AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
                 || TaskDefinition.isZoneOrganization(active.prepared.steps)
                 || ContainerCacheRefresh.isManualRefresh(active.prepared.steps)
+                        && active.terminalState != TaskRunState.FAILED
                 || active.prepared.task.isCraftRestock()) {
             String message = active.terminalMessage;
             if (!active.stopWarning.isBlank()) message += "；" + active.stopWarning;
             finishRun(active.terminalState, message);
-            return;
-        }
-        if (AutoEatOptions.isRound(active.prepared.steps)) {
-            finishTerminated();
             return;
         }
         StopOutcome outcome = requestOrPollNavigationStop();
@@ -1066,6 +1093,11 @@ public final class TaskRunManager {
     }
 
     private void beginInterruption() {
+        if (active.terminalState == TaskRunState.FAILED && finishesWithoutStorage(active.prepared)
+                && !active.workspace.hasManagedItems() && !hasPendingTemporaryResources()) {
+            finishTerminated();
+            return;
+        }
         if (!active.unconfirmedStorage.isEmpty()) {
             markInterruptionFailed("仍有未确认的存取数量 " + active.unconfirmedStorage + "，请核对后再办理收尾", false);
             return;

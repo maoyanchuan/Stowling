@@ -109,23 +109,21 @@ class AutoEatRoundTest {
     }
 
     @Test
-    void partialRefillOnlyRunsOnceAndKeepsUnknownQuantityOnSuccess() {
+    void unknownRefillPausesBeforeAnotherBiteOrRefillUntilVerified() {
         var game = new Game(directory);
         game.level = 15;
         game.stock = 1;
         game.unknown = 2;
         game.listen(true);
-        game.runs.tick();
-        game.runs.tick();
-        game.runs.tick();
-        game.result(TaskRunState.SUCCEEDED, "已补给并进食（食物箱已空，另有 2 个未确认）");
-        game.level = 10;
+        for (int i = 0; i < 60; i++) game.runs.tick();
+        var run = game.runs.status().orElseThrow();
+        assertEquals(TaskRunState.INTERRUPTION_FAILED, run.state());
+        assertEquals(Map.of(FOOD, 2), run.storageToVerify());
+        assertEquals(List.of("移动", "取食"), game.events);
+        game.runs.retryInterruption(run.runId(), run.storageToVerify());
+        assertTrue(game.runs.status().isEmpty());
         game.nextRound();
-        game.runs.tick();
-        game.runs.tick();
-        game.runs.tick();
-        game.result(TaskRunState.FAILED, "已补给并进食，但饱食度仍未超过阈值（食物箱已空，另有 2 个未确认）");
-        assertEquals(List.of("移动", "取食", "锁定", "移动", "取食", "锁定"), game.events);
+        assertEquals("锁定", game.events.getLast());
     }
 
     @Test

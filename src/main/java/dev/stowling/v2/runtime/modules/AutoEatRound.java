@@ -114,7 +114,10 @@ final class AutoEatRound implements TaskModuleExecutor {
     private TaskModuleResult bite(FoodConsumptionResult result) {
         eating = result.state() == ContainerTransferState.PENDING;
         if (eating) return TaskModuleResult.waiting(result.message());
-        if (result.state() == ContainerTransferState.FAILED) return TaskModuleResult.failed(result.message());
+        if (result.state() == ContainerTransferState.FAILED) {
+            context.foodConsumption().cancelEating();
+            return TaskModuleResult.failed(result.message());
+        }
         ate = true;
         var status = context.foodConsumption().observe();
         if (!status.connected()) return TaskModuleResult.failed("无法读取当前饱食度");
@@ -124,7 +127,11 @@ final class AutoEatRound implements TaskModuleExecutor {
     private TaskModuleResult move() {
         return switch (approach.tick()) {
             case NAVIGATING -> TaskModuleResult.running("正在前往食物箱");
-            case FAILED -> TaskModuleResult.failed("无法到达食物箱");
+            case FAILED -> {
+                approach.cancel();
+                approach = null;
+                yield TaskModuleResult.failed("无法到达食物箱");
+            }
             case ARRIVED -> {
                 approach = null;
                 withdrawal = context.storageAutomation().withdrawUpTo(context, target,
@@ -142,23 +149,25 @@ final class AutoEatRound implements TaskModuleExecutor {
         if (completed instanceof WarehouseModule.Transfer transfer) {
             return settleZone(transfer.quantities(), outcome);
         }
-        if (receipt == null) return TaskModuleResult.failed("食物箱取出回执未确认：" + outcome.message());
+        if (receipt == null) return TaskModuleResult.unconfirmed("食物箱取出回执未确认：" + outcome.message(),
+                outcome.unconfirmed().isEmpty() ? Map.of(food, requested) : outcome.unconfirmed());
         if (!receipt.items().isEmpty()) {
             var inventory = context.inventory();
             inventory.observe();
-            if (inventory.backpackContents().isEmpty()) return TaskModuleResult.failed("背包不可用，无法锁定补给");
+            if (inventory.backpackContents().isEmpty())
+                return TaskModuleResult.unconfirmed("背包不可用，无法锁定补给", Map.of(food, requested));
             receipt.inventorySlots().forEach(this::lock);
             refilled = true;
         }
+        if (!receipt.unconfirmed().isEmpty()) return TaskModuleResult.unconfirmed("食物箱补给未确认", receipt.unconfirmed());
+        if (!outcome.unconfirmed().isEmpty()) return outcome;
         if (stopped) return TaskModuleResult.succeeded("已取消");
         if (receipt.items().isEmpty()) return TaskModuleResult.failed(outcome.message());
         var notes = new ArrayList<String>();
-        int unknown = receipt.unconfirmed().values().stream().mapToInt(Integer::intValue).sum();
-        if (receipt.remaining() > unknown) {
+        if (receipt.remaining() > 0) {
             if (outcome.message().contains("用尽") || outcome.message().contains("箱已空")) notes.add("食物箱已空");
-            else notes.add("少取 " + (receipt.remaining() - unknown) + " 个");
+            else notes.add("少取 " + receipt.remaining() + " 个");
         }
-        if (unknown > 0) notes.add("另有 " + unknown + " 个未确认");
         if (!notes.isEmpty()) refillNote = "（" + String.join("，", notes) + "）";
         return TaskModuleResult.running("已补给，正在检查饱食度");
     }
@@ -175,7 +184,7 @@ final class AutoEatRound implements TaskModuleExecutor {
             var inventory = context.inventory();
             var observed = inventory.observe();
             if (observed.isEmpty() || inventory.backpackContents().isEmpty()) {
-                return TaskModuleResult.failed("背包不可用，无法锁定补给");
+                return TaskModuleResult.unconfirmed("背包不可用，无法锁定补给", Map.of(food, requested));
             }
             // No target food was carried when this refill started. Match the exact keys
             // recorded by the warehouse and never claim unrelated or unconfirmed stacks.
@@ -190,17 +199,17 @@ final class AutoEatRound implements TaskModuleExecutor {
             }
             if (found.values().stream().mapToInt(Integer::intValue).sum() != received
                     || !acquired.entrySet().containsAll(found.entrySet())) {
-                return TaskModuleResult.failed("分类区补给数量与背包不符，请核对食物");
+                return TaskModuleResult.unconfirmed("分类区补给数量与背包不符，请核对食物", Map.of(food, requested));
             }
             slots.forEach(this::lock);
             // Protected supplies are no longer warehouse cargo awaiting cleanup.
             found.forEach(context.workspace()::consumeManaged);
             refilled = true;
         }
-        if (stopped) return TaskModuleResult.succeeded("已取消");
         if (!amounts.unconfirmed().isEmpty()) {
             return TaskModuleResult.unconfirmed("分类区补给未确认，请核对", amounts.unconfirmed());
         }
+        if (stopped) return TaskModuleResult.succeeded("已取消");
         if (received == 0) return TaskModuleResult.failed("分类区未取到目标食物。" + result.message());
         int missing = amounts.remaining().getOrDefault(food, 0);
         if (result.state() == TaskModuleState.FAILED && missing == 0) return result;

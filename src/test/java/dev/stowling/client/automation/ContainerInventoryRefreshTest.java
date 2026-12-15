@@ -394,6 +394,7 @@ class ContainerInventoryRefreshTest {
         start(Map.of("targetRef", selected));
         var result = finish();
         assertEquals(TaskRunState.FAILED, result.state());
+        assertTrue(stops > 0);
         assertEquals("已刷新 0 个容器，跳过 0 个区域、1 个容器。「坏箱区」(2, 64, 0) 打不开", result.message());
     }
 

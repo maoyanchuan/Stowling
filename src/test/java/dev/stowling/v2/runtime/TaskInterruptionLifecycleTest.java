@@ -479,6 +479,57 @@ class TaskInterruptionLifecycleTest {
         assertEquals(TaskRunState.CANCELLED, runState(manager, run.runId()));
     }
 
+    @Test
+    void globalCleanupRetriesOnlyConfirmedFailuresAndReleasesQueueOnSuccess() {
+        for (String outcome : List.of("恢复", "持续失败", "数量不明")) {
+            var nav = new RecordingNavigation();
+            var ports = registry(nav);
+            var visits = new AtomicInteger();
+            var unknown = Map.of("minecraft:iron_ingot", 1);
+            ports.setStorageAutomation(new dev.stowling.v2.runtime.modules.StorageAutomationPort() {
+                public boolean cleanupEnabled() { return true; }
+                public TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
+                        Map<String, Integer> items) { throw new AssertionError(); }
+                public TaskModuleExecutor cleanup(TaskExecutionContext context) {
+                    return new TestAction(context) {
+                        public TaskModuleResult start() {
+                            int attempt = visits.incrementAndGet();
+                            if (outcome.equals("数量不明")) return TaskModuleResult.unconfirmed("核对", unknown);
+                            if (attempt == 1 || outcome.equals("持续失败"))
+                                return TaskModuleResult.unreachable(new BlockPosition(1, 2, 3));
+                            context.workspace().consumeManaged("minecraft:iron_ingot", 1);
+                            return TaskModuleResult.succeeded("已归还");
+                        }
+                    };
+                }
+            });
+            var manager = new TaskRunManager(nav, ports);
+            var run = manager.start(task("收尾", TaskPriority.NORMAL, TaskInterruptionMode.NONE,
+                    actionStep(ADD_MANAGED), actionStep(SLOW)), List.of());
+            manager.tick();
+            manager.cancel(run.runId());
+            var next = manager.start(task("队列", TaskPriority.NORMAL, TaskInterruptionMode.NONE,
+                    actionStep(NOOP)), List.of());
+            for (int i = 0; i < 20; i++) manager.tick();
+            assertEquals(1, visits.get());
+            assertEquals(TaskRunState.QUEUED, runState(manager, next.runId()));
+            for (int i = 0; i < 160; i++) manager.tick();
+            if (outcome.equals("恢复")) {
+                assertEquals(2, visits.get());
+                assertEquals(TaskRunState.CANCELLED, runState(manager, run.runId()));
+                assertEquals(TaskRunState.SUCCEEDED, runState(manager, next.runId()));
+            } else {
+                assertEquals(outcome.equals("数量不明") ? 1 : 3, visits.get());
+                assertEquals(TaskRunState.INTERRUPTION_FAILED, runState(manager, run.runId()));
+                assertEquals(TaskRunState.QUEUED, runState(manager, next.runId()));
+                if (outcome.equals("数量不明")) {
+                    assertEquals(unknown, manager.status().orElseThrow().storageToVerify());
+                    assertThrows(IllegalStateException.class, () -> manager.retryInterruption(run.runId()));
+                }
+            }
+        }
+    }
+
     private static final String ADD_MANAGED = "TEST_ADD_MANAGED";
     private static final String CLEAR_MANAGED = "TEST_CLEAR_MANAGED";
     private static final String SLOW = "TEST_SLOW";

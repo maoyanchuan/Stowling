@@ -51,6 +51,9 @@ import java.util.UUID;
 import java.util.function.BiFunction;
 
 public final class TaskRunManager {
+    private static final int MAX_CLEANUP_RETRIES = 2;
+    private static final int CLEANUP_RETRY_TICKS = 40;
+
     private enum QueueTier { FOOD, MANUAL, AUTOMATIC }
 
     private BiFunction<UUID, CategoryZoneDefinition, CategoryZoneDefinition> markerRefresh;
@@ -517,11 +520,11 @@ public final class TaskRunManager {
                 && !active.stopFailurePending) {
             throw new IllegalStateException("当前运行没有可重试的收尾流程");
         }
-        if (active.workspace.cleanupPolicy().storageExperiments().verifyCleanupRetry()
-                && !active.unconfirmedStorage.equals(restoredStorage)) {
+        if (!active.unconfirmedStorage.equals(restoredStorage)) {
             throw new IllegalStateException("请先核对并还原未确认的存取数量 " + active.unconfirmedStorage);
         }
         active.interruptionFailed = false;
+        active.cleanupRetries = 0;
         active.unconfirmedStorage = Map.of();
         active.stopRequested = true;
         active.interruptionRunning = false;
@@ -959,6 +962,12 @@ public final class TaskRunManager {
     }
 
     private void tickInterrupting() {
+        if (active.retryAtTick != 0) {
+            if (ticks < active.retryAtTick) return;
+            active.retryAtTick = 0;
+            beginInterruption();
+            return;
+        }
         if (active.interruptionRecovery) {
             tickInterruptionRecovery();
             return;
@@ -1073,7 +1082,8 @@ public final class TaskRunManager {
             }
         }
         TaskDefinition cleanup = active.prepared.interruptionTask;
-        if (requiresGlobalCleanup()) {
+        active.globalCleanup = requiresGlobalCleanup();
+        if (active.globalCleanup) {
             cleanup = new TaskDefinition(UUID.randomUUID(), "全局物品收尾",
                     List.of(TaskStep.action(UUID.randomUUID(), "GLOBAL_INVENTORY_CLEANUP",
                             TaskCleanupRouting.fromSteps(active.prepared.steps).parameters())));
@@ -1104,6 +1114,7 @@ public final class TaskRunManager {
                 );
                 case FAILED -> {
                     rememberCleanupReceipt(result);
+                    active.retryableCleanup = active.globalCleanup && retryableCleanup(result);
                     failInterruption("中断收尾失败: " + result.message());
                 }
                 case SUCCEEDED, SKIPPED -> {
@@ -1132,9 +1143,16 @@ public final class TaskRunManager {
         }
     }
 
+    // Storage can report exhausted destinations as a plain failure after settling every visit.
+    // Never replay a custom flow, an ambiguous receipt, or an arbitrary exception.
+    private static boolean retryableCleanup(TaskModuleResult result) {
+        return result.unconfirmed().isEmpty() && (result.unreachableTarget() != null
+                || result.message().contains("储存操作失败：任务指定存放位置未能接收剩余")
+                || result.message().contains("无法读取真实背包，收尾核对已停止"));
+    }
+
     private void rememberCleanupReceipt(TaskModuleResult result) {
-        if (active.workspace.cleanupPolicy().storageExperiments().verifyCleanupRetry()
-                && !result.unconfirmed().isEmpty()) {
+        if (!result.unconfirmed().isEmpty()) {
             active.unconfirmedStorage = result.unconfirmed();
         }
     }
@@ -1161,6 +1179,7 @@ public final class TaskRunManager {
         active.interruptionRunning = false;
         active.interruptionRecovery = false;
         active.interruptionFailed = true;
+        active.retryableCleanup = false;
         active.stopFailurePending = stopFailure;
         String warning = active.stopWarning == null || active.stopWarning.isBlank()
                 ? ""
@@ -1218,6 +1237,15 @@ public final class TaskRunManager {
         active.stopFailurePending = false;
         if (active.interruptionFlow != null) {
             active.interruptionFlow.cancel();
+        }
+        if (active.retryableCleanup && active.unconfirmedStorage.isEmpty()
+                && active.cleanupRetries < MAX_CLEANUP_RETRIES) {
+            active.retryableCleanup = false;
+            active.interruptionFlow = null;
+            active.retryAtTick = ticks + CLEANUP_RETRY_TICKS;
+            update(TaskRunState.INTERRUPTING, active.interruptionFailureMessage
+                    + "；稍后重试收尾 " + (++active.cleanupRetries) + "/" + MAX_CLEANUP_RETRIES);
+            return;
         }
         if (active.retryAfterRecovery) {
             active.retryAfterRecovery = false;
@@ -1896,10 +1924,7 @@ public final class TaskRunManager {
                 message,
                 old.startedAt(),
                 Instant.now(),
-                state == TaskRunState.INTERRUPTION_FAILED && (active.workspace.cleanupPolicy().storageExperiments().verifyCleanupRetry()
-                        || AutoClassifyDefinition.isClassificationRound(active.prepared.steps)
-                        || MaterialRequirements.isCollectionTask(active.prepared.steps))
-                        ? active.unconfirmedStorage : Map.of()
+                state == TaskRunState.INTERRUPTION_FAILED ? active.unconfirmedStorage : Map.of()
         );
         replaceRetained(active.snapshot);
     }
@@ -2153,6 +2178,10 @@ public final class TaskRunManager {
         private boolean interruptionRunning;
         private boolean interruptionRecovery;
         private boolean retryAfterRecovery;
+        private boolean globalCleanup;
+        private boolean retryableCleanup;
+        private int cleanupRetries;
+        private long retryAtTick;
         private boolean stopFailurePending;
         private boolean interruptionFailed;
         private Map<String, Integer> unconfirmedStorage = Map.of();

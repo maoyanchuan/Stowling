@@ -1,6 +1,7 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerClickPlan;
+import dev.stowling.automation.ItemIdentity;
 import dev.stowling.automation.WorkstationInteractionPort;
 import dev.stowling.automation.WorkstationInteractionRequest;
 import dev.stowling.automation.WorkstationInteractionResult;
@@ -155,6 +156,7 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
         }
         if (step == Step.START) {
             if (tick.getAsLong() < nextRound) return;
+            sync.lastPreviewPacket = null;
             batchLeft = batchSize(current, locked);
             if (terminal != null) return;
             if (batchLeft > 0 && !needsFreedSlot && book != null && book.start(current, locked, batchLeft)) {
@@ -194,9 +196,11 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
             case TAKE_RESULT -> {
                 int slot = menu.getResultSlot().index;
                 var result = current.slots().get(slot);
-                if (!matches(result, request.resultKey()) || batchLeft > 0 && request.resultPerCraft() > 0
-                        && result.getCount() != request.resultPerCraft()) stop(State.FAILED, "工作台结果与请求不符");
-                else if (batchLeft > 0) takeBatch(current, result, locked);
+                boolean wrongCount = batchLeft > 0 && request.resultPerCraft() > 0
+                        && result.getCount() != request.resultPerCraft();
+                if (!matches(result, request.resultKey()) || wrongCount) {
+                    stop(State.FAILED, resultMismatch(result, wrongCount));
+                } else if (batchLeft > 0) takeBatch(current, result, locked);
                 else if (room(current, result, locked) < result.getCount()) stop(State.FAILED, "主背包放不下成品");
                 else {
                     observedProduct = result;
@@ -218,6 +222,42 @@ final class WorkbenchInteraction implements WorkstationInteractionPort.Batch {
             }
             default -> throw new IllegalStateException(step.name());
         }
+    }
+
+    private String resultMismatch(ItemStack actual, boolean wrongCount) {
+        String expected = request.resultKey();
+        String difference;
+        if (actual.isEmpty()) {
+            difference = "成品格为空";
+        } else {
+            var reasons = new ArrayList<String>();
+            if (!MinecraftItemIdentity.base(actual).equals(ItemIdentity.base(expected))) {
+                reasons.add("物品种类不同");
+            } else if (!matches(actual, expected)) {
+                reasons.add("物品附加属性不同");
+            }
+            if (wrongCount) reasons.add("单次产量不同");
+            difference = String.join("、", reasons);
+        }
+        String yield = request.resultPerCraft() > 0 ? " × " + request.resultPerCraft() : "（数量未指定）";
+        return "工作台结果与请求不符（" + difference + "），预期=" + expected + yield
+                + "，判定时=" + describeResult(actual)
+                + "，本轮最近一次成品格单独同步=" + describeResult(sync.lastPreviewPacket)
+                + "，当前摆料剩余份数=" + Math.max(1, batchLeft);
+    }
+
+    private static String describeResult(ItemStack stack) {
+        if (stack == null) return "未收到";
+        if (stack.isEmpty()) return "空";
+        var patch = stack.getComponentsPatch();
+        String item = MinecraftItemIdentity.key(stack) + " × " + stack.getCount();
+        if (patch.isEmpty()) return item;
+        // Only log component names, never custom text or nested item data.
+        var changes = patch.entrySet().stream()
+                .map(e -> (e.getValue().isPresent() ? "+" : "-")
+                        + BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(e.getKey()))
+                .sorted().limit(8).toList();
+        return item + "，附加属性=" + changes + (patch.size() > 8 ? "等共" + patch.size() + "项" : "");
     }
 
     private boolean available(Slot slot, Set<Integer> locked, int lower) {

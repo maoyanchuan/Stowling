@@ -184,6 +184,61 @@ class WorkbenchInteractionTest {
         throw new AssertionError("工作台未结束");
     }
 
+    private String mismatch(ItemStack actual, ItemStack preview) {
+        bag.setItem(9, new ItemStack(Items.SUGAR_CANE, 64));
+        var request = new WorkstationInteractionRequest("minecraft:overworld", new BlockPosition(0, 0, 0),
+                WorkstationType.CRAFTING_TABLE, Map.of(INPUT, "minecraft:sugar_cane"), SUGAR, 1, 64);
+        start(request, actual);
+        poll();
+        if (preview != null) {
+            WorkstationSyncObserver.slot(menu, menu.getResultSlot().index, preview);
+        }
+        answerWave();
+        var failed = finish();
+        assertEquals(State.FAILED, failed.state());
+        assertEquals(0, failed.confirmedCrafts());
+        assertEquals(64, failed.remainingCrafts());
+        assertEquals(64, input().getItem().getCount());
+        assertFalse(clicks.contains(menu.getResultSlot().index));
+        assertTrue(failed.reason().contains("预期=minecraft:sugar × 1"), failed.reason());
+        return failed.reason();
+    }
+
+    @Test
+    void mismatchLogsEmptyResultAndEarlierPreview() {
+        String reason = mismatch(ItemStack.EMPTY, new ItemStack(Items.SUGAR));
+        assertTrue(reason.contains("成品格为空"));
+        assertTrue(reason.contains("判定时=空"));
+        assertTrue(reason.contains("单独同步=minecraft:sugar × 1"));
+        assertFalse(reason.contains("单次产量不同"));
+    }
+
+    @Test
+    void mismatchLogsComponentNamesWithoutPrivateValues() {
+        var named = new ItemStack(Items.SUGAR);
+        named.set(DataComponents.CUSTOM_NAME, Component.literal("private label"));
+        String reason = mismatch(named, null);
+        assertTrue(reason.contains("物品附加属性不同"));
+        assertTrue(reason.contains("+minecraft:custom_name"));
+        assertFalse(reason.contains("private label"));
+    }
+
+    @Test
+    void mismatchLogsWrongItemAndMissingPreviewPacket() {
+        String reason = mismatch(new ItemStack(Items.PAPER), null);
+        assertTrue(reason.contains("物品种类不同"));
+        assertTrue(reason.contains("判定时=minecraft:paper × 1"));
+        assertTrue(reason.contains("单独同步=未收到"));
+    }
+
+    @Test
+    void mismatchLogsActualYield() {
+        String reason = mismatch(new ItemStack(Items.SUGAR, 2), null);
+        assertTrue(reason.contains("单次产量不同"));
+        assertTrue(reason.contains("判定时=minecraft:sugar × 2"));
+        assertFalse(reason.contains("物品附加属性不同"));
+    }
+
     @Test
     void singleCellLoadsOnceThenDepositsTheCombinedResult() {
         bag.setItem(0, new ItemStack(Items.SUGAR_CANE, 12));

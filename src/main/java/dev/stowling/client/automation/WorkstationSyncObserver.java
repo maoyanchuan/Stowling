@@ -17,6 +17,8 @@ public final class WorkstationSyncObserver {
     record Snapshot(List<ItemStack> slots, ItemStack cursor) {}
 
     Snapshot latest;
+    // A full menu reply may overwrite the separate crafting preview. Diagnostic only.
+    ItemStack lastPreviewPacket;
     Consumer<Snapshot> nextFull;
     Consumer<Snapshot> nextResult;
 
@@ -56,6 +58,9 @@ public final class WorkstationSyncObserver {
         if (observer == null || observer.latest == null) return;
         var slots = new ArrayList<>(observer.latest.slots());
         var previous = slots.set(slot, item.copy());
+        if (menu instanceof CraftingMenu table && slot == table.getResultSlot().index) {
+            observer.lastPreviewPacket = slots.get(slot);
+        }
         observer.latest = new Snapshot(List.copyOf(slots), observer.latest.cursor());
         if (menu instanceof StonecutterMenu && (slot == StonecutterMenu.RESULT_SLOT
                 || slot == StonecutterMenu.INPUT_SLOT && !ItemStack.matches(previous, item))) observer.resultUpdated();

@@ -405,6 +405,7 @@ def test_support_blocks_f2_preview_scenarios_and_legacy_fallback(redesign_page: 
     # Assign 平滑石英楼梯 to 第 11 列 (no display items -> kept, not skipped)
     stairs_card = page.locator('[data-item-id="minecraft:smooth_quartz_stairs"]')
     stairs_card.get_by_role("button", name="选择位置").click()
+    stairs_card.locator(".support-picker-list-toggle").click()
     stairs_card.locator(".support-column-tile", has_text="第 11 列").click()
     assert "不会被跳过" in stairs_card.locator(".support-picker-preview").text_content()
     stairs_card.get_by_role("button", name="确认选位").click()
@@ -417,6 +418,7 @@ def test_support_blocks_f2_preview_scenarios_and_legacy_fallback(redesign_page: 
     # Rebind 石英块 from 第 8 列 -> 第 12 列, verify old->new diff preview, then unbind
     quartz_card = page.locator('[data-item-id="minecraft:quartz_block"]')
     quartz_card.get_by_role("button", name="更换").click()
+    quartz_card.locator(".support-picker-list-toggle").click()
     quartz_card.locator(".support-column-tile", has_text="第 12 列").click()
     assert "第 8 列 → 第 12 列" in quartz_card.locator(".support-picker-preview").text_content()
     quartz_card.get_by_role("button", name="确认更换").click()
@@ -432,6 +434,7 @@ def test_support_blocks_f2_preview_scenarios_and_legacy_fallback(redesign_page: 
     changed_card = page.locator('[data-item-id="minecraft:quartz_block"]')
     assert "第 8 列已换成平滑石英块" in changed_card.text_content()
     changed_card.get_by_role("button", name="重新选择位置").click()
+    changed_card.locator(".support-picker-list-toggle").click()
     assert changed_card.locator(".support-column-tile", has_text="第 8 列").is_disabled()
     changed_card.locator(".support-column-tile", has_text="第 12 列").click()
     changed_card.get_by_role("button", name="确认更换").click()
@@ -794,8 +797,9 @@ def test_real_backend_support_query_four_quartz_rebind_refresh_rescan_and_save(
     # 1) quartz_block -> 第 8 列 (has minecraft:iron_ingot display item -> rendered as 铁锭 + icon)
     qb_card = page.locator('[data-item-id="minecraft:quartz_block"]')
     qb_card.get_by_role("button", name="更换").click()
-    # Must NOT auto-select first candidate (confirm disabled until user clicks a tile)
+    # Must NOT auto-select first candidate (confirm disabled until user inputs/clicks a candidate)
     assert qb_card.get_by_role("button", name="确认更换").is_disabled()
+    qb_card.locator(".support-picker-list-toggle").click()
     tile8 = qb_card.locator(".support-column-tile", has_text="第 8 列")
     assert "铁锭" in tile8.text_content()
     assert "X 107, Y 64, Z 378" in tile8.text_content()
@@ -816,6 +820,7 @@ def test_real_backend_support_query_four_quartz_rebind_refresh_rescan_and_save(
     sq_card = page.locator('[data-item-id="minecraft:smooth_quartz"]')
     sq_card.get_by_role("button", name="选择位置").click()
     assert sq_card.get_by_role("button", name="确认选位").is_disabled()
+    sq_card.locator(".support-picker-list-toggle").click()
     sq_card.locator(".support-column-tile", has_text="第 9 列").click()
     assert "不会被跳过" in sq_card.locator(".support-picker-preview").text_content()
     sq_card.get_by_role("button", name="确认选位").click()
@@ -823,6 +828,7 @@ def test_real_backend_support_query_four_quartz_rebind_refresh_rescan_and_save(
     # 3) quartz_stairs -> 第 10 列 (minecraft:diamond -> 钻石)
     qs_card = page.locator('[data-item-id="minecraft:quartz_stairs"]')
     qs_card.get_by_role("button", name="选择位置").click()
+    qs_card.locator(".support-picker-list-toggle").click()
     qs_card.locator(".support-column-tile", has_text="第 10 列").click()
     assert "钻石" in qs_card.locator(".support-picker-preview").text_content()
     qs_card.get_by_role("button", name="确认选位").click()
@@ -830,11 +836,13 @@ def test_real_backend_support_query_four_quartz_rebind_refresh_rescan_and_save(
     # 4) smooth_quartz_stairs -> 第 11 列, then rebind ONLY smooth_quartz_stairs to 第 15 列
     sqs_card = page.locator('[data-item-id="minecraft:smooth_quartz_stairs"]')
     sqs_card.get_by_role("button", name="选择位置").click()
+    sqs_card.locator(".support-picker-list-toggle").click()
     sqs_card.locator(".support-column-tile", has_text="第 11 列").click()
     sqs_card.get_by_role("button", name="确认选位").click()
     assert "已指定 · 第 11 列" in sqs_card.text_content()
 
     sqs_card.get_by_role("button", name="更换").click()
+    sqs_card.locator(".support-picker-list-toggle").click()
     sqs_card.locator(".support-column-tile", has_text="第 15 列").click()
     assert "第 11 列 → 第 15 列" in sqs_card.locator(".support-picker-preview").text_content()
     assert "金锭" in sqs_card.locator(".support-picker-preview").text_content()
@@ -922,6 +930,7 @@ def test_manual_add_block_recheck_unbind_all_new_zone_and_stale_discard(
     slab_card = page.locator('[data-item-id="minecraft:smooth_quartz_slab"]')
     assert slab_card.is_visible()
     slab_card.get_by_role("button", name="选择位置").click()
+    slab_card.locator(".support-picker-list-toggle").click()
     assert "第 13 列" in slab_card.text_content()
     assert "绿宝石" in slab_card.text_content()
     slab_card.get_by_role("button", name="取消").click()
@@ -995,6 +1004,7 @@ def test_manual_add_block_recheck_unbind_all_new_zone_and_stale_discard(
     page.locator("#zone-tab-classification").click()
     new_qb = page.locator('[data-item-id="minecraft:quartz_block"]')
     new_qb.get_by_role("button", name="选择位置").click()
+    new_qb.locator(".support-picker-list-toggle").click()
     new_qb.locator(".support-column-tile", has_text="第 12 列").click()
     new_qb.get_by_role("button", name="确认选位").click()
     # Switch tabs while still unsaved -> draft preserved!
@@ -1057,6 +1067,7 @@ def test_anomaly_states_dimension_mismatch_conflict_note_unloaded_and_save_failu
     assert "the_nether" in qb_card.text_content()
     assert "待核对" in qb_card.text_content()
     qb_card.get_by_role("button", name="重新选择位置").click()
+    qb_card.locator(".support-picker-list-toggle").click()
     tile8 = qb_card.locator(".support-column-tile", has_text="第 8 列")
     assert "当前列" not in tile8.text_content()
     qb_card.get_by_role("button", name="取消").click()
@@ -1075,6 +1086,7 @@ def test_anomaly_states_dimension_mismatch_conflict_note_unloaded_and_save_failu
     assert "已指定" not in page.locator("#support-count-summary").text_content()
     # sliceIndex === -1 shows raw coordinates and disabled unavailable candidate
     qb_card.get_by_role("button", name="重新选择位置").click()
+    qb_card.locator(".support-picker-list-toggle").click()
     bad_tile = qb_card.locator('.support-column-tile[data-position="107,64,380"]')
     assert bad_tile.is_disabled()
     assert "X 107, Y 64, Z 380" in bad_tile.text_content()
@@ -1105,6 +1117,7 @@ def test_anomaly_states_dimension_mismatch_conflict_note_unloaded_and_save_failu
     req_before_preview = page.evaluate("window.__scanRequests.length")
     page.locator("#support-preview-toggle").click()
     page.locator('[data-item-id="minecraft:smooth_quartz_stairs"]').get_by_role("button", name="选择位置").click()
+    page.locator('[data-item-id="minecraft:smooth_quartz_stairs"] .support-picker-list-toggle').click()
     page.locator('[data-item-id="minecraft:smooth_quartz_stairs"] .support-column-tile', has_text="第 11 列").click()
     page.locator('[data-item-id="minecraft:smooth_quartz_stairs"]').get_by_role("button", name="确认选位").click()
     page.locator("#support-preview-exit").click()
@@ -1112,6 +1125,7 @@ def test_anomaly_states_dimension_mismatch_conflict_note_unloaded_and_save_failu
 
     # Save failure -> displays exact error.message and preserves ALL draft changes
     qb_card.get_by_role("button", name="重新选择位置").click()
+    qb_card.locator(".support-picker-list-toggle").click()
     qb_card.locator(".support-column-tile", has_text="第 12 列").click()
     qb_card.get_by_role("button", name="确认更换").click()
     page.locator("#zone-tab-layout").click()
@@ -1354,9 +1368,10 @@ def test_area_change_invalidates_old_candidates_and_blocks_confirm(
     assert qb_card.get_by_role("button", name="更换").is_enabled()
     assert page.evaluate("window.__scanRequests.length") == 1
 
-    # Case A & C: open picker drawer and click old 第 12 列 (X=111), THEN shrink overall X2 to 104!
+    # Case A & C: open picker drawer and pick old 第 12 列 (X=111), THEN shrink overall X2 to 104!
     qb_card.get_by_role("button", name="更换").click()
     assert qb_card.locator(".support-picker-drawer").is_visible()
+    qb_card.locator(".support-picker-list-toggle").click()
     qb_card.locator(".support-column-tile", has_text="第 12 列").click()
     assert qb_card.get_by_role("button", name="确认更换").is_enabled()
 
@@ -1398,6 +1413,7 @@ def test_area_change_invalidates_old_candidates_and_blocks_confirm(
     assert page.locator("#support-zone-problem").is_hidden()
     assert "待核对" in qb_card.text_content()
     qb_card.get_by_role("button", name="重新选择位置").click()
+    qb_card.locator(".support-picker-list-toggle").click()
     assert qb_card.locator(".support-column-tile").count() == 1
     assert "第 3 列" in qb_card.locator(".support-column-tile").text_content()
     assert "第 12 列" not in qb_card.text_content()
@@ -1418,5 +1434,158 @@ def test_area_change_invalidates_old_candidates_and_blocks_confirm(
             "position": {"x": 102, "y": 64, "z": 380},
         }
     ]
+
+
+def test_support_picker_direct_coordinate_input_paste_storage_and_nearest(
+    redesign_page: Any,
+) -> None:
+    page = redesign_page
+    install_real_support_backend(page)
+
+    # Inject a larger unsorted candidate set for quartz_block to verify sorting, filtering,
+    # direct coordinate entry, F3+C paste, storage-coord auto-match, and nearest-3 suggestions.
+    page.evaluate("""() => {
+        const orig = window.Stowling.request.bind(window.Stowling);
+        window.Stowling.request = async (path, options = {}) => {
+            const res = await orig(path, options);
+            if (path === '/v1/category-zones/scan' && res.supportBlockSelection?.items) {
+                const qb = res.supportBlockSelection.items.find(i => i.itemId === 'minecraft:quartz_block');
+                if (qb) {
+                    qb.candidates = [
+                        {
+                            position: {x: 63423, y: 208, z: 63566},
+                            sliceIndex: 298,
+                            columnLabel: '第 299 列',
+                            storagePositions: [{x: 63423, y: 205, z: 63566}],
+                            displayItems: ['minecraft:iron_ingot'],
+                            available: true,
+                            reason: ''
+                        },
+                        {
+                            position: {x: 63424, y: 202, z: 63545},
+                            sliceIndex: 2,
+                            columnLabel: '第 3 列',
+                            storagePositions: [{x: 63423, y: 201, z: 63545}],
+                            displayItems: ['minecraft:torch'],
+                            available: true,
+                            reason: ''
+                        },
+                        {
+                            position: {x: 63424, y: 204, z: 63560},
+                            sliceIndex: 240,
+                            columnLabel: '第 241 列',
+                            storagePositions: [{x: 63423, y: 205, z: 63560}],
+                            displayItems: [],
+                            available: true,
+                            reason: ''
+                        },
+                        {
+                            position: {x: 63424, y: 204, z: 63565},
+                            sliceIndex: 310,
+                            columnLabel: '第 311 列',
+                            storagePositions: [{x: 63423, y: 205, z: 63565}],
+                            displayItems: ['minecraft:diamond'],
+                            available: false,
+                            reason: '方块材质已变化'
+                        }
+                    ];
+                }
+            }
+            return res;
+        };
+    }""")
+
+    page.locator('[data-coordinate-id="scan-zone-1"]').click()
+    page.wait_for_function("window.__scanRequests.length === 1")
+    page.locator("#zone-tab-classification").click()
+
+    qb_card = page.locator('[data-item-id="minecraft:quartz_block"]')
+    qb_card.get_by_role("button", name="更换").click()
+
+    # Candidate list MUST be collapsed by default
+    list_toggle = qb_card.locator(".support-picker-list-toggle")
+    assert list_toggle.get_attribute("aria-expanded") == "false"
+    assert qb_card.locator(".support-picker-list-body").is_hidden()
+
+    x_in = qb_card.locator('[data-picker-axis="x"]')
+    y_in = qb_card.locator('[data-picker-axis="y"]')
+    z_in = qb_card.locator('[data-picker-axis="z"]')
+    confirm_btn = qb_card.get_by_role("button", name="确认更换")
+
+    # 1) Direct X/Y/Z input -> exact match on support block coordinate
+    x_in.fill("63424")
+    y_in.fill("204")
+    z_in.fill("63560")
+    assert confirm_btn.is_enabled()
+    assert "第 241 列" in qb_card.locator(".support-picker-preview").text_content()
+    assert "不会被跳过" in qb_card.locator(".support-picker-preview").text_content()
+
+    # 2) Typing a target storage container coordinate -> auto-matches owning column with pill
+    x_in.fill("63423")
+    y_in.fill("205")
+    z_in.fill("63566")
+    assert confirm_btn.is_enabled()
+    preview_text = qb_card.locator(".support-picker-preview").text_content()
+    assert "已按目标储存列自动定位到 第 299 列" in preview_text
+    assert "铁锭" in preview_text
+
+    # 3) Typing unavailable coordinate -> shows clear reason and disables confirm
+    x_in.fill("63424")
+    y_in.fill("204")
+    z_in.fill("63565")
+    assert confirm_btn.is_disabled()
+    assert "方块材质已变化" in qb_card.locator(".support-picker-match-area").text_content()
+
+    # 4) Typing near-miss coordinate -> shows nearest available candidates, click fills and matches
+    x_in.fill("63424")
+    y_in.fill("204")
+    z_in.fill("63561")
+    assert confirm_btn.is_disabled()
+    match_area = qb_card.locator(".support-picker-match-area")
+    assert "未在当前候选列中精确找到" in match_area.text_content()
+    nearest_btns = match_area.locator(".support-nearest-btn")
+    assert nearest_btns.count() == 3
+    assert "第 241 列" in nearest_btns.nth(0).text_content()
+    assert "距 1 格" in nearest_btns.nth(0).text_content()
+    nearest_btns.nth(0).click()
+    assert x_in.input_value() == "63424"
+    assert y_in.input_value() == "204"
+    assert z_in.input_value() == "63560"
+    assert confirm_btn.is_enabled()
+
+    # 5) Paste Minecraft F3+C /execute tp command -> auto-splits & floors to 第 3 列 (63424, 202, 63545)
+    qb_card.locator(".support-picker-clear-btn").click()
+    assert x_in.input_value() == ""
+    assert confirm_btn.is_disabled()
+    x_in.evaluate("""(el) => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', '/execute in minecraft:overworld run tp @s 63424.75 202.00 63545.25 10.0 20.0');
+        el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));
+    }""")
+    assert x_in.input_value() == "63424"
+    assert y_in.input_value() == "202"
+    assert z_in.input_value() == "63545"
+    assert "第 3 列" in qb_card.locator(".support-picker-preview").text_content()
+    assert confirm_btn.is_enabled()
+
+    # 6) Expand collapsible candidate list -> sorted ascending by column number & supports empty filter
+    list_toggle.click()
+    assert list_toggle.get_attribute("aria-expanded") == "true"
+    tiles = qb_card.locator(".support-column-tile")
+    headings = [tiles.nth(i).locator("strong").text_content() for i in range(tiles.count())]
+    assert headings == ["第 3 列", "第 241 列", "第 299 列", "第 311 列"]
+
+    qb_card.locator('[data-picker-filter="empty"]').click()
+    assert tiles.count() == 1
+    assert "第 241 列" in tiles.nth(0).text_content()
+
+    # 7) Confirm via Enter key inside coordinate input (without submitting outer form)
+    x_in.fill("63424")
+    y_in.fill("204")
+    z_in.fill("63560")
+    z_in.press("Enter")
+    assert "已指定 · 第 241 列" in qb_card.text_content()
+    assert page.evaluate("window.__saveRequests.length") == 0
+
 
 

@@ -2979,9 +2979,161 @@
         let pickingItemId = "";
         let pendingCandidatePos = null;
         let pendingCandidateDim = "";
+        let pendingMatchSource = "";
+        let pickerCoordInput = {x: "", y: "", z: ""};
+        let pickerListOpen = false;
+        let pickerListFilter = "all";
+        let pickerListSearch = "";
+        let pickerAutoFocus = false;
         let unbindingItemId = "";
         let highlightedItemId = "";
         let feedbackMessage = "";
+
+        /** @returns {void} */
+        function resetPickerState() {
+            pickingItemId = "";
+            pendingCandidatePos = null;
+            pendingCandidateDim = "";
+            pendingMatchSource = "";
+            pickerCoordInput = {x: "", y: "", z: ""};
+            pickerListOpen = false;
+            pickerListFilter = "all";
+            pickerListSearch = "";
+            pickerAutoFocus = false;
+        }
+
+        /** @param {unknown} raw @returns {number|null} */
+        function parsePickerAxis(raw) {
+            const trimmed = String(raw ?? "").trim();
+            if (!/^[+-]?\d+$/.test(trimmed)) return null;
+            const parsed = Number(trimmed);
+            if (!Number.isInteger(parsed) || parsed < -2147483648 || parsed > 2147483647) return null;
+            return parsed;
+        }
+
+        /** @param {string} raw @returns {number[]|null} */
+        function parseSupportCoordPaste(raw) {
+            const trimmed = String(raw || "").trim();
+            if (!trimmed || /^[+-]?\d+$/.test(trimmed)) return null;
+            const tpMatch = trimmed.match(
+                /\btp\s+(?:@[a-z](?:\[[^\]]*\])?\s+|(?![+-]?\d+(?:\.\d+)?\b)[A-Za-z0-9_]+\s+)?([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\b/i
+            );
+            const tokens = tpMatch
+                ? [tpMatch[1], tpMatch[2], tpMatch[3]]
+                : trimmed
+                    .replace(/[xyzXYZ]\s*[:=：]?/g, " ")
+                    .split(/[\s,，;；/\\|()（）\[\]]+/)
+                    .filter(Boolean);
+            if (tokens.length !== 3) return null;
+            const values = [];
+            for (const token of tokens) {
+                if (!/^[+-]?\d+(?:\.\d+)?$/.test(token)) return null;
+                const parsed = Math.floor(Number(token));
+                if (!Number.isFinite(parsed) || !Number.isInteger(parsed)
+                        || parsed < -2147483648 || parsed > 2147483647) {
+                    return null;
+                }
+                values.push(parsed);
+            }
+            return values;
+        }
+
+        /** @param {object} cand @param {object} pos @returns {number} */
+        function candidateDistance(cand, pos) {
+            let best = Math.hypot(
+                cand.position.x - pos.x,
+                cand.position.y - pos.y,
+                cand.position.z - pos.z
+            );
+            if (Array.isArray(cand.storagePositions)) {
+                for (const sp of cand.storagePositions) {
+                    const d = Math.hypot(sp.x - pos.x, sp.y - pos.y, sp.z - pos.z);
+                    if (d < best) best = d;
+                }
+            }
+            return best;
+        }
+
+        /** @param {number} dist @returns {string} */
+        function formatDistanceLabel(dist) {
+            const rounded = Math.round(dist * 10) / 10;
+            if (rounded === 0) return "相邻";
+            return Number.isInteger(rounded) ? `距 ${rounded} 格` : `距约 ${rounded.toFixed(1)} 格`;
+        }
+
+        /** @param {Array<object>} candidates @returns {Array<object>} */
+        function sortCandidatesForList(candidates) {
+            return [...candidates].sort((a, b) => {
+                const aHasSlice = Number.isInteger(a.sliceIndex) && a.sliceIndex >= 0;
+                const bHasSlice = Number.isInteger(b.sliceIndex) && b.sliceIndex >= 0;
+                if (aHasSlice && bHasSlice && a.sliceIndex !== b.sliceIndex) {
+                    return a.sliceIndex - b.sliceIndex;
+                }
+                if (aHasSlice !== bHasSlice) return aHasSlice ? -1 : 1;
+                if (a.position.y !== b.position.y) return a.position.y - b.position.y;
+                if (a.position.x !== b.position.x) return a.position.x - b.position.x;
+                return a.position.z - b.position.z;
+            });
+        }
+
+        /** @param {Array<object>} candidates @param {{x: string, y: string, z: string}} input @returns {object} */
+        function evaluatePickerCoords(candidates, input) {
+            const rawX = String(input?.x ?? "").trim();
+            const rawY = String(input?.y ?? "").trim();
+            const rawZ = String(input?.z ?? "").trim();
+            if (!rawX && !rawY && !rawZ) return {status: "empty"};
+            const partialOk = raw => raw === "" || /^[+-]?\d*$/.test(raw);
+            if (!partialOk(rawX) || !partialOk(rawY) || !partialOk(rawZ)) {
+                return {status: "invalid"};
+            }
+            const x = parsePickerAxis(rawX);
+            const y = parsePickerAxis(rawY);
+            const z = parsePickerAxis(rawZ);
+            if (x === null || y === null || z === null) {
+                const fullInvalid = [rawX, rawY, rawZ].some(raw =>
+                    raw !== "" && raw !== "-" && raw !== "+" && parsePickerAxis(raw) === null
+                );
+                return {status: fullInvalid ? "invalid" : "incomplete"};
+            }
+            const pos = {x, y, z};
+            const directMatch = candidates.find(cand => Adapter.samePosition(cand.position, pos));
+            if (directMatch) {
+                return directMatch.available
+                    ? {status: "matched", matchSource: "direct", candidate: directMatch, pos}
+                    : {status: "unavailable", candidate: directMatch, pos};
+            }
+            const storageMatches = candidates.filter(cand =>
+                Array.isArray(cand.storagePositions)
+                && cand.storagePositions.some(sp => Adapter.samePosition(sp, pos))
+            );
+            if (storageMatches.length) {
+                const availMatches = storageMatches.filter(cand => cand.available);
+                if (availMatches.length === 1) {
+                    return {status: "matched", matchSource: "storage", candidate: availMatches[0], pos};
+                }
+                if (availMatches.length > 1) {
+                    return {
+                        status: "ambiguous-storage",
+                        candidates: sortCandidatesForList(availMatches),
+                        pos
+                    };
+                }
+                return {status: "unavailable", candidate: storageMatches[0], pos};
+            }
+            const nearest = candidates
+                .filter(cand => cand.available)
+                .map(cand => ({cand, dist: candidateDistance(cand, pos)}))
+                .sort((a, b) => {
+                    if (a.dist !== b.dist) return a.dist - b.dist;
+                    const aSlice = Number.isInteger(a.cand.sliceIndex) && a.cand.sliceIndex >= 0
+                        ? a.cand.sliceIndex : Number.MAX_SAFE_INTEGER;
+                    const bSlice = Number.isInteger(b.cand.sliceIndex) && b.cand.sliceIndex >= 0
+                        ? b.cand.sliceIndex : Number.MAX_SAFE_INTEGER;
+                    return aSlice - bSlice;
+                })
+                .slice(0, 3);
+            return {status: "not-found", pos, nearest};
+        }
 
         const zhToId = new Map(
             Object.entries(Adapter.BLOCK_ZH_NAMES).map(([id, zh]) => [zh, id])
@@ -3115,9 +3267,7 @@
         function clearStaleCandidatesAndPickers() {
             liveSelection = null;
             liveReceived = false;
-            pickingItemId = "";
-            pendingCandidatePos = null;
-            pendingCandidateDim = "";
+            resetPickerState();
             unbindingItemId = "";
             feedbackMessage = "";
         }
@@ -3303,9 +3453,7 @@
                 btn.textContent = scenario.name;
                 btn.addEventListener("click", () => {
                     activeScenarioId = scenario.id;
-                    pickingItemId = "";
-                    pendingCandidatePos = null;
-                    pendingCandidateDim = "";
+                    resetPickerState();
                     unbindingItemId = "";
                     feedbackMessage = "";
                     renderSupport();
@@ -3335,6 +3483,7 @@
             const box = document.createElement("div");
             box.className = "support-picker-drawer";
             const candidates = Array.isArray(item.candidates) ? item.candidates : [];
+            const sortedCandidates = sortCandidatesForList(candidates);
             const oldMatched = findMatchedCandidate(item, item.selectedPosition, item.selectedDimension);
             const oldLabel = oldMatched
                 ? candidateHeading(oldMatched)
@@ -3345,7 +3494,7 @@
             title.textContent = item.selectedPosition
                 ? `为「${item.name}」更换储存列` : `为「${item.name}」选择实际储存列`;
             const hint = document.createElement("small");
-            hint.textContent = "仅作用于你选中的这一个实际位置，不会复制到母版的其他重复列。";
+            hint.textContent = "输入或粘贴 X / Y / Z 坐标（支持支撑方块或目标储存列坐标），仅作用于你选中的这一个实际位置。";
             header.append(title, hint);
             box.append(header);
 
@@ -3358,117 +3507,63 @@
                 close.className = "ghost";
                 close.textContent = "关闭";
                 close.addEventListener("click", () => {
-                    pickingItemId = "";
-                    pendingCandidatePos = null;
-                    pendingCandidateDim = "";
+                    resetPickerState();
                     renderSupport();
                 });
                 box.append(empty, close);
                 return box;
             }
 
-            const strip = document.createElement("div");
-            strip.className = "support-column-strip";
-            strip.setAttribute("role", "listbox");
-            strip.setAttribute("aria-label", `${item.name}的实际候选列`);
-            for (const cand of candidates) {
-                const candDim = cand.dimension || current.dimension || item.zoneDimension || "";
-                const isSelected = Adapter.sameSelection(
-                    pendingCandidatePos, pendingCandidateDim || candDim, cand.position, candDim
-                );
-                const isCurrent = Boolean(item.selectedPosition) && Adapter.sameSelection(
-                    item.selectedPosition, item.selectedDimension || item.dimension,
-                    cand.position, candDim
-                );
-                const card = document.createElement("button");
-                card.type = "button";
-                card.className = "support-column-tile";
-                card.setAttribute("role", "option");
-                card.setAttribute("aria-selected", String(isSelected));
-                card.dataset.position = `${cand.position.x},${cand.position.y},${cand.position.z}`;
-                if (Array.isArray(cand.storagePositions) && cand.storagePositions.length) {
-                    card.dataset.storagePositions = JSON.stringify(cand.storagePositions);
-                }
-                card.disabled = !cand.available;
-                if (isSelected) card.classList.add("is-selected");
-                if (isCurrent) card.classList.add("is-current");
-                if (!cand.available) card.classList.add("is-unavailable");
-
-                const top = document.createElement("div");
-                top.className = "support-column-tile-top";
-                const col = document.createElement("strong");
-                col.textContent = candidateHeading(cand);
-                top.append(col);
-                if (isCurrent) {
-                    const tag = document.createElement("span");
-                    tag.className = "support-mini-badge";
-                    tag.textContent = cand.available ? "当前列" : "原列失效";
-                    top.append(tag);
-                }
-
-                const coord = document.createElement("span");
-                coord.className = "support-column-coord";
-                coord.textContent = formatPos(cand.position);
-
-                const display = document.createElement("span");
-                display.className = "support-column-display";
-                if (!cand.available) {
-                    display.textContent = `不可选：${cand.reason || "目标状态异常"}`;
-                } else if (cand.displayItems.length) {
-                    display.append(document.createTextNode("原有展示物："),
-                        createDisplayItemsChips(cand.displayItems));
-                } else {
-                    display.textContent = "无展示物（指定后仍保留该列）";
-                }
-                card.append(top, coord, display);
-                if (Array.isArray(cand.storagePositions) && cand.storagePositions.length) {
-                    const storageEl = document.createElement("span");
-                    storageEl.className = "support-column-storage";
-                    storageEl.textContent = `目标储存列：${cand.storagePositions.map(formatPos).join(" / ")}`;
-                    card.append(storageEl);
-                }
-                card.addEventListener("click", () => {
-                    if (!cand.available) return;
-                    pendingCandidatePos = {...cand.position};
-                    pendingCandidateDim = candDim;
-                    renderSupport();
-                });
-                strip.append(card);
+            const coordSection = document.createElement("div");
+            coordSection.className = "support-picker-coord-section";
+            const coordRow = document.createElement("div");
+            coordRow.className = "support-picker-coord-row";
+            const axisInputs = {};
+            const axes = [
+                {key: "x", label: "X"},
+                {key: "y", label: "Y"},
+                {key: "z", label: "Z"}
+            ];
+            for (const axis of axes) {
+                const fieldWrap = document.createElement("label");
+                fieldWrap.className = "support-picker-axis-field";
+                const axisTag = document.createElement("span");
+                axisTag.className = "support-picker-axis-tag";
+                axisTag.textContent = axis.label;
+                const input = document.createElement("input");
+                input.type = "text";
+                input.inputMode = "numeric";
+                input.autocomplete = "off";
+                input.spellcheck = false;
+                input.placeholder = axis.label;
+                input.value = pickerCoordInput[axis.key] ?? "";
+                input.dataset.pickerAxis = axis.key;
+                input.dataset.supportUiOnly = "true";
+                input.setAttribute("aria-label", `${item.name} 目标 ${axis.label} 坐标`);
+                axisInputs[axis.key] = input;
+                fieldWrap.append(axisTag, input);
+                coordRow.append(fieldWrap);
             }
-            box.append(strip);
+            const clearCoordBtn = document.createElement("button");
+            clearCoordBtn.type = "button";
+            clearCoordBtn.className = "ghost support-picker-clear-btn";
+            clearCoordBtn.textContent = "清空";
+            clearCoordBtn.title = "清空已填坐标";
+            coordRow.append(clearCoordBtn);
 
-            const chosen = findMatchedCandidate(item, pendingCandidatePos, pendingCandidateDim);
+            const coordTip = document.createElement("small");
+            coordTip.className = "support-picker-coord-tip";
+            coordTip.textContent = "可直接粘贴「X Y Z」或从游戏复制的坐标，程序会自动拆分并核对。";
+            coordSection.append(coordRow, coordTip);
+            box.append(coordSection);
+
+            const matchFeedback = document.createElement("div");
+            matchFeedback.className = "support-picker-match-area";
+            matchFeedback.hidden = true;
+            box.append(matchFeedback);
+
             const preview = document.createElement("div");
             preview.className = "support-picker-preview";
-            if (chosen && chosen.available) {
-                const chosenDim = chosen.dimension || current.dimension || item.zoneDimension || "";
-                const chosenLabel = candidateHeading(chosen);
-                const isRebind = Boolean(item.selectedPosition)
-                    && !Adapter.sameSelection(
-                        item.selectedPosition, item.selectedDimension || item.dimension,
-                        chosen.position, chosenDim
-                    );
-                const headline = document.createElement("strong");
-                headline.textContent = isRebind
-                    ? `改绑预览：${oldLabel} → ${chosenLabel}（${formatPos(chosen.position)}）`
-                    : `预览：${item.name} → ${chosenLabel}（${formatPos(chosen.position)}）`;
-                const detail = document.createElement("p");
-                const displayCopy = chosen.displayItems.length
-                    ? `该列将同时接收「${formatDisplayItemNames(chosen.displayItems)}」与「${item.name}」。`
-                    : `该列目前没有展示物，确认后仍会保留该列接收「${item.name}」，不会被跳过。`;
-                const rebindCopy = isRebind
-                    ? `改绑后，${oldLabel}将不再因本条规则接收「${item.name}」。`
-                    : "";
-                const storageCopy = chosen.storagePositions?.length
-                    ? `目标储存列坐标：${chosen.storagePositions.map(formatPos).join(" / ")}。`
-                    : "";
-                detail.textContent = `${displayCopy}${rebindCopy}${storageCopy}仓库中其余作为支撑的「${item.name}」继续忽略。`;
-                preview.append(headline, detail);
-            } else {
-                const prompt = document.createElement("p");
-                prompt.textContent = "请从上方点选一个可用储存列查看预览，确认后再应用。";
-                preview.append(prompt);
-            }
             box.append(preview);
 
             const actions = document.createElement("div");
@@ -3477,8 +3572,129 @@
             confirmBtn.type = "button";
             confirmBtn.className = "primary";
             confirmBtn.textContent = item.selectedPosition ? "确认更换" : "确认选位";
-            confirmBtn.disabled = !chosen || !chosen.available;
-            confirmBtn.addEventListener("click", () => {
+            const cancelBtn = document.createElement("button");
+            cancelBtn.type = "button";
+            cancelBtn.className = "ghost";
+            cancelBtn.textContent = "取消";
+            cancelBtn.addEventListener("click", () => {
+                resetPickerState();
+                renderSupport();
+            });
+            actions.append(confirmBtn, cancelBtn);
+            box.append(actions);
+
+            const emptyDisplayCount = sortedCandidates.filter(c => c.available && !c.displayItems.length).length;
+            const withDisplayCount = sortedCandidates.filter(c => c.available && c.displayItems.length > 0).length;
+
+            const listSection = document.createElement("div");
+            listSection.className = "support-picker-list-section";
+            const listToggle = document.createElement("button");
+            listToggle.type = "button";
+            listToggle.className = "support-picker-list-toggle";
+            listToggle.setAttribute("aria-expanded", String(pickerListOpen));
+            const chevron = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            chevron.setAttribute("viewBox", "0 0 24 24");
+            chevron.setAttribute("width", "14");
+            chevron.setAttribute("height", "14");
+            chevron.setAttribute("fill", "none");
+            chevron.setAttribute("stroke", "currentColor");
+            chevron.setAttribute("stroke-width", "2");
+            chevron.setAttribute("aria-hidden", "true");
+            const chevPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+            chevPath.setAttribute("d", "m9 6 6 6-6 6");
+            chevron.append(chevPath);
+            const toggleLabel = document.createElement("span");
+            const listCountSuffix = emptyDisplayCount > 0
+                ? `（共 ${sortedCandidates.length} 列 · 无展示物 ${emptyDisplayCount} 列）`
+                : `（共 ${sortedCandidates.length} 列）`;
+            const updateListToggleLabel = () => {
+                toggleLabel.textContent = `${pickerListOpen ? "收起" : "展开"}候选列列表${listCountSuffix}`;
+            };
+            updateListToggleLabel();
+            listToggle.append(chevron, toggleLabel);
+
+            const listBody = document.createElement("div");
+            listBody.className = "support-picker-list-body";
+            listBody.hidden = !pickerListOpen;
+
+            const listControls = document.createElement("div");
+            listControls.className = "support-picker-list-controls";
+            const filterGroup = document.createElement("div");
+            filterGroup.className = "support-picker-filter-pills";
+            filterGroup.setAttribute("role", "group");
+            filterGroup.setAttribute("aria-label", "按展示物筛选候选列");
+            const filterDefs = [
+                {id: "all", label: `全部 (${sortedCandidates.length})`},
+                {id: "empty", label: `无展示物 (${emptyDisplayCount})`},
+                {id: "with-display", label: `有展示物 (${withDisplayCount})`}
+            ];
+            const filterButtons = new Map();
+            for (const def of filterDefs) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "support-picker-filter-pill";
+                btn.dataset.pickerFilter = def.id;
+                btn.setAttribute("aria-pressed", String(pickerListFilter === def.id));
+                btn.textContent = def.label;
+                btn.addEventListener("click", () => {
+                    pickerListFilter = def.id;
+                    for (const [id, el] of filterButtons) {
+                        el.setAttribute("aria-pressed", String(id === pickerListFilter));
+                    }
+                    renderCandidateStrip();
+                });
+                filterButtons.set(def.id, btn);
+                filterGroup.append(btn);
+            }
+            const listSearchInput = document.createElement("input");
+            listSearchInput.type = "search";
+            listSearchInput.className = "support-picker-list-search";
+            listSearchInput.placeholder = "按列号、坐标或展示物筛选…";
+            listSearchInput.value = pickerListSearch;
+            listSearchInput.dataset.supportUiOnly = "true";
+            listSearchInput.setAttribute("aria-label", "筛选候选储存列");
+            listSearchInput.addEventListener("input", () => {
+                pickerListSearch = listSearchInput.value;
+                renderCandidateStrip();
+            });
+            listSearchInput.addEventListener("keydown", event => {
+                if (event.key === "Enter") event.preventDefault();
+            });
+            listControls.append(filterGroup, listSearchInput);
+
+            const strip = document.createElement("div");
+            strip.className = "support-column-strip";
+            strip.setAttribute("role", "listbox");
+            strip.setAttribute("aria-label", `${item.name}的实际候选列`);
+
+            listBody.append(listControls, strip);
+            listSection.append(listToggle, listBody);
+            box.append(listSection);
+
+            let pasteErrorMessage = "";
+
+            /** @param {object} cand @param {string} source @returns {void} */
+            function selectCandidate(cand, source = "tile") {
+                if (!cand || !cand.available) return;
+                const candDim = cand.dimension || current.dimension || item.zoneDimension || "";
+                pendingCandidatePos = {...cand.position};
+                pendingCandidateDim = candDim;
+                pendingMatchSource = source;
+                pickerCoordInput = {
+                    x: String(cand.position.x),
+                    y: String(cand.position.y),
+                    z: String(cand.position.z)
+                };
+                axisInputs.x.value = pickerCoordInput.x;
+                axisInputs.y.value = pickerCoordInput.y;
+                axisInputs.z.value = pickerCoordInput.z;
+                pasteErrorMessage = "";
+                syncPickerView();
+            }
+
+            /** @returns {void} */
+            function applyConfirm() {
+                const chosen = findMatchedCandidate(item, pendingCandidatePos, pendingCandidateDim);
                 if (!chosen || !chosen.available) return;
                 if (!previewMode && isAreaStale()) return;
                 const chosenDim = chosen.dimension || current.dimension || item.zoneDimension
@@ -3498,9 +3714,7 @@
                     });
                     draftTouched = true;
                 }
-                pickingItemId = "";
-                pendingCandidatePos = null;
-                pendingCandidateDim = "";
+                resetPickerState();
                 feedbackMessage = `已设置「${item.name}」→ ${chosenLabel}（${formatPos(chosen.position)}）。`
                     + (current.previewOnly ? "（演示模式，不会提交给游戏）" : "请前往「布局编辑」确认母版并保存。");
                 if (!previewMode) {
@@ -3509,19 +3723,347 @@
                     scanEditor?.markChanged?.();
                 }
                 renderSupport();
-            });
-            const cancelBtn = document.createElement("button");
-            cancelBtn.type = "button";
-            cancelBtn.className = "ghost";
-            cancelBtn.textContent = "取消";
-            cancelBtn.addEventListener("click", () => {
-                pickingItemId = "";
+            }
+
+            confirmBtn.addEventListener("click", applyConfirm);
+
+            /** @param {object} cand @param {string} [extraTag] @param {string} [source] @returns {HTMLButtonElement} */
+            function buildSuggestionButton(cand, extraTag = "", source = "nearest") {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "support-nearest-btn";
+                btn.dataset.position = `${cand.position.x},${cand.position.y},${cand.position.z}`;
+                const top = document.createElement("div");
+                top.className = "support-nearest-top";
+                const heading = document.createElement("strong");
+                heading.textContent = candidateHeading(cand);
+                top.append(heading);
+                if (extraTag) {
+                    const distTag = document.createElement("span");
+                    distTag.className = "support-nearest-dist";
+                    distTag.textContent = extraTag;
+                    top.append(distTag);
+                }
+                const coord = document.createElement("span");
+                coord.className = "support-nearest-coord";
+                coord.textContent = formatPos(cand.position);
+                const meta = document.createElement("span");
+                meta.className = "support-nearest-meta";
+                if (cand.displayItems.length) {
+                    meta.textContent = `原有展示物：${formatDisplayItemNames(cand.displayItems)}`;
+                } else {
+                    meta.textContent = "无展示物";
+                }
+                btn.append(top, coord, meta);
+                btn.addEventListener("click", () => selectCandidate(cand, source));
+                return btn;
+            }
+
+            /** @returns {void} */
+            function renderCandidateStrip() {
+                if (!pickerListOpen) return;
+                strip.replaceChildren();
+                const q = pickerListSearch.trim().toLowerCase();
+                const visible = sortedCandidates.filter(cand => {
+                    if (pickerListFilter === "empty" && (!cand.available || cand.displayItems.length > 0)) {
+                        return false;
+                    }
+                    if (pickerListFilter === "with-display" && (!cand.available || cand.displayItems.length === 0)) {
+                        return false;
+                    }
+                    if (!q) return true;
+                    const haystack = [
+                        candidateHeading(cand),
+                        formatPos(cand.position),
+                        `${cand.position.x} ${cand.position.y} ${cand.position.z}`,
+                        ...(cand.storagePositions || []).map(sp => `${formatPos(sp)} ${sp.x} ${sp.y} ${sp.z}`),
+                        ...cand.displayItems,
+                        formatDisplayItemNames(cand.displayItems),
+                        cand.displayItems.length ? "" : "无展示物"
+                    ].join(" ").toLowerCase();
+                    return haystack.includes(q);
+                });
+
+                if (!visible.length) {
+                    const noMatch = document.createElement("p");
+                    noMatch.className = "support-picker-list-empty";
+                    noMatch.textContent = "没有符合筛选条件的候选列，可清空关键词或切换筛选。";
+                    strip.append(noMatch);
+                    return;
+                }
+
+                for (const cand of visible) {
+                    const candDim = cand.dimension || current.dimension || item.zoneDimension || "";
+                    const isSelected = Adapter.sameSelection(
+                        pendingCandidatePos, pendingCandidateDim || candDim, cand.position, candDim
+                    );
+                    const isCurrent = Boolean(item.selectedPosition) && Adapter.sameSelection(
+                        item.selectedPosition, item.selectedDimension || item.dimension,
+                        cand.position, candDim
+                    );
+                    const card = document.createElement("button");
+                    card.type = "button";
+                    card.className = "support-column-tile";
+                    card.setAttribute("role", "option");
+                    card.setAttribute("aria-selected", String(isSelected));
+                    card.dataset.position = `${cand.position.x},${cand.position.y},${cand.position.z}`;
+                    if (Array.isArray(cand.storagePositions) && cand.storagePositions.length) {
+                        card.dataset.storagePositions = JSON.stringify(cand.storagePositions);
+                    }
+                    card.disabled = !cand.available;
+                    if (isSelected) card.classList.add("is-selected");
+                    if (isCurrent) card.classList.add("is-current");
+                    if (!cand.available) card.classList.add("is-unavailable");
+
+                    const top = document.createElement("div");
+                    top.className = "support-column-tile-top";
+                    const col = document.createElement("strong");
+                    col.textContent = candidateHeading(cand);
+                    top.append(col);
+                    if (isCurrent) {
+                        const tag = document.createElement("span");
+                        tag.className = "support-mini-badge";
+                        tag.textContent = cand.available ? "当前列" : "原列失效";
+                        top.append(tag);
+                    }
+
+                    const coord = document.createElement("span");
+                    coord.className = "support-column-coord";
+                    coord.textContent = formatPos(cand.position);
+
+                    const display = document.createElement("span");
+                    display.className = "support-column-display";
+                    if (!cand.available) {
+                        display.textContent = `不可选：${cand.reason || "目标状态异常"}`;
+                    } else if (cand.displayItems.length) {
+                        display.append(document.createTextNode("原有展示物："),
+                            createDisplayItemsChips(cand.displayItems));
+                    } else {
+                        const emptyTag = document.createElement("span");
+                        emptyTag.className = "support-empty-display-tag";
+                        emptyTag.textContent = "无展示物";
+                        display.append(emptyTag);
+                    }
+                    card.append(top, coord, display);
+                    if (Array.isArray(cand.storagePositions) && cand.storagePositions.length) {
+                        const storageEl = document.createElement("span");
+                        storageEl.className = "support-column-storage";
+                        storageEl.textContent = `储存列：${cand.storagePositions.map(formatPos).join(" / ")}`;
+                        card.append(storageEl);
+                    }
+                    card.addEventListener("click", () => selectCandidate(cand, "tile"));
+                    strip.append(card);
+                }
+            }
+
+            /** @returns {void} */
+            function syncTileSelectionState() {
+                if (!pickerListOpen) return;
+                for (const tile of strip.querySelectorAll(".support-column-tile")) {
+                    const parts = String(tile.dataset.position || "").split(",").map(Number);
+                    const isSelected = Boolean(
+                        pendingCandidatePos && parts.length === 3
+                        && pendingCandidatePos.x === parts[0]
+                        && pendingCandidatePos.y === parts[1]
+                        && pendingCandidatePos.z === parts[2]
+                    );
+                    tile.classList.toggle("is-selected", isSelected);
+                    tile.setAttribute("aria-selected", String(isSelected));
+                }
+            }
+
+            /** @returns {void} */
+            function syncPickerView() {
+                const hasAnyInput = Boolean(
+                    pickerCoordInput.x.trim() || pickerCoordInput.y.trim() || pickerCoordInput.z.trim()
+                );
+                clearCoordBtn.hidden = !hasAnyInput;
+
+                const evalResult = evaluatePickerCoords(candidates, pickerCoordInput);
+                const chosen = findMatchedCandidate(item, pendingCandidatePos, pendingCandidateDim);
+
+                matchFeedback.replaceChildren();
+                if (pasteErrorMessage) {
+                    matchFeedback.hidden = false;
+                    const err = document.createElement("p");
+                    err.className = "support-picker-feedback is-warning";
+                    err.textContent = pasteErrorMessage;
+                    matchFeedback.append(err);
+                } else if (evalResult.status === "invalid") {
+                    matchFeedback.hidden = false;
+                    const err = document.createElement("p");
+                    err.className = "support-picker-feedback is-warning";
+                    err.textContent = "请输入有效的整数坐标（X、Y、Z）。";
+                    matchFeedback.append(err);
+                } else if (evalResult.status === "unavailable") {
+                    matchFeedback.hidden = false;
+                    const err = document.createElement("p");
+                    err.className = "support-picker-feedback is-warning";
+                    const label = candidateHeading(evalResult.candidate);
+                    const reason = evalResult.candidate.reason || "目标状态异常";
+                    err.textContent = `该位置不可选（${label}）：${reason}。请换用其他可用坐标。`;
+                    matchFeedback.append(err);
+                } else if (evalResult.status === "ambiguous-storage") {
+                    matchFeedback.hidden = false;
+                    const note = document.createElement("p");
+                    note.className = "support-picker-feedback";
+                    note.textContent = `目标储存列 ${formatPos(evalResult.pos)} 对应多个候选支撑方块，请点选其中一个：`;
+                    const grid = document.createElement("div");
+                    grid.className = "support-nearest-grid";
+                    for (const cand of evalResult.candidates) {
+                        grid.append(buildSuggestionButton(cand, "同一储存列", "storage"));
+                    }
+                    matchFeedback.append(note, grid);
+                } else if (evalResult.status === "not-found") {
+                    matchFeedback.hidden = false;
+                    const note = document.createElement("p");
+                    note.className = "support-picker-feedback is-warning";
+                    note.textContent = `未在当前候选列中精确找到 ${formatPos(evalResult.pos)}。`;
+                    matchFeedback.append(note);
+                    if (evalResult.nearest.length) {
+                        const sub = document.createElement("span");
+                        sub.className = "support-nearest-label";
+                        sub.textContent = "离该坐标最近的可用位置（点一下即可直接填入）：";
+                        const grid = document.createElement("div");
+                        grid.className = "support-nearest-grid";
+                        for (const entry of evalResult.nearest) {
+                            grid.append(buildSuggestionButton(
+                                entry.cand,
+                                formatDistanceLabel(entry.dist),
+                                "nearest"
+                            ));
+                        }
+                        matchFeedback.append(sub, grid);
+                    }
+                } else {
+                    matchFeedback.hidden = true;
+                }
+
+                preview.replaceChildren();
+                if (chosen && chosen.available) {
+                    const chosenDim = chosen.dimension || current.dimension || item.zoneDimension || "";
+                    const chosenLabel = candidateHeading(chosen);
+                    const isRebind = Boolean(item.selectedPosition)
+                        && !Adapter.sameSelection(
+                            item.selectedPosition, item.selectedDimension || item.dimension,
+                            chosen.position, chosenDim
+                        );
+                    if (pendingMatchSource === "storage") {
+                        const storageNote = document.createElement("span");
+                        storageNote.className = "support-picker-match-pill";
+                        storageNote.textContent = `已按目标储存列自动定位到 ${chosenLabel}（支撑方块位于 ${formatPos(chosen.position)}）`;
+                        preview.append(storageNote);
+                    }
+                    const headline = document.createElement("strong");
+                    headline.textContent = isRebind
+                        ? `改绑预览：${oldLabel} → ${chosenLabel}（${formatPos(chosen.position)}）`
+                        : `预览：${item.name} → ${chosenLabel}（${formatPos(chosen.position)}）`;
+                    const detail = document.createElement("p");
+                    const displayCopy = chosen.displayItems.length
+                        ? `该列将同时接收「${formatDisplayItemNames(chosen.displayItems)}」与「${item.name}」。`
+                        : `该列目前没有展示物，确认后仍会保留该列接收「${item.name}」，不会被跳过。`;
+                    const rebindCopy = isRebind
+                        ? `改绑后，${oldLabel}将不再因本条规则接收「${item.name}」。`
+                        : "";
+                    const storageCopy = chosen.storagePositions?.length
+                        ? `目标储存列坐标：${chosen.storagePositions.map(formatPos).join(" / ")}。`
+                        : "";
+                    detail.textContent = `${displayCopy}${rebindCopy}${storageCopy}仓库中其余作为支撑的「${item.name}」继续忽略。`;
+                    preview.append(headline, detail);
+                } else {
+                    const prompt = document.createElement("p");
+                    prompt.textContent = "在上方输入完整 X / Y / Z 坐标自动匹配，或展开下方候选列列表点选查看预览。";
+                    preview.append(prompt);
+                }
+
+                confirmBtn.disabled = !chosen || !chosen.available;
+                syncTileSelectionState();
+            }
+
+            /** @returns {void} */
+            function handleCoordInputChange() {
+                pasteErrorMessage = "";
+                pickerCoordInput = {
+                    x: axisInputs.x.value,
+                    y: axisInputs.y.value,
+                    z: axisInputs.z.value
+                };
+                const evalResult = evaluatePickerCoords(candidates, pickerCoordInput);
+                if (evalResult.status === "matched" && evalResult.candidate?.available) {
+                    const cand = evalResult.candidate;
+                    pendingCandidatePos = {...cand.position};
+                    pendingCandidateDim = cand.dimension || current.dimension || item.zoneDimension || "";
+                    pendingMatchSource = evalResult.matchSource || "direct";
+                } else {
+                    pendingCandidatePos = null;
+                    pendingCandidateDim = "";
+                    pendingMatchSource = "";
+                }
+                syncPickerView();
+            }
+
+            for (const axis of axes) {
+                const input = axisInputs[axis.key];
+                input.addEventListener("input", handleCoordInputChange);
+                input.addEventListener("paste", event => {
+                    const raw = event.clipboardData?.getData("text") || "";
+                    const trimmed = raw.trim();
+                    if (!trimmed || /^[+-]?\d+$/.test(trimmed)) return;
+                    const values = parseSupportCoordPaste(trimmed);
+                    event.preventDefault();
+                    if (!values) {
+                        pasteErrorMessage = "粘贴内容无法识别为 3 个坐标数字（X Y Z），已保留原输入。";
+                        syncPickerView();
+                        return;
+                    }
+                    pasteErrorMessage = "";
+                    [axisInputs.x, axisInputs.y, axisInputs.z].forEach((control, idx) => {
+                        control.value = String(values[idx]);
+                        control.classList.remove("is-pasted");
+                        void control.offsetWidth;
+                        control.classList.add("is-pasted");
+                    });
+                    handleCoordInputChange();
+                });
+                input.addEventListener("keydown", event => {
+                    if (event.key === "Enter") {
+                        event.preventDefault();
+                        if (!confirmBtn.disabled) applyConfirm();
+                    }
+                });
+            }
+
+            clearCoordBtn.addEventListener("click", () => {
+                pasteErrorMessage = "";
+                pickerCoordInput = {x: "", y: "", z: ""};
+                axisInputs.x.value = "";
+                axisInputs.y.value = "";
+                axisInputs.z.value = "";
                 pendingCandidatePos = null;
                 pendingCandidateDim = "";
-                renderSupport();
+                pendingMatchSource = "";
+                syncPickerView();
+                axisInputs.x.focus({preventScroll: true});
             });
-            actions.append(confirmBtn, cancelBtn);
-            box.append(actions);
+
+            listToggle.addEventListener("click", () => {
+                pickerListOpen = !pickerListOpen;
+                listToggle.setAttribute("aria-expanded", String(pickerListOpen));
+                updateListToggleLabel();
+                listBody.hidden = !pickerListOpen;
+                if (pickerListOpen) renderCandidateStrip();
+            });
+
+            if (pickerListOpen) renderCandidateStrip();
+            syncPickerView();
+
+            if (pickerAutoFocus) {
+                pickerAutoFocus = false;
+                queueMicrotask(() => {
+                    if (axisInputs.x.isConnected) axisInputs.x.focus({preventScroll: true});
+                });
+            }
+
             return box;
         }
 
@@ -3792,9 +4334,7 @@
                         unbindBtn.className = "ghost danger";
                         unbindBtn.textContent = "解除";
                         unbindBtn.addEventListener("click", () => {
-                            pickingItemId = "";
-                            pendingCandidatePos = null;
-                            pendingCandidateDim = "";
+                            resetPickerState();
                             unbindingItemId = unbindingItemId === item.itemId ? "" : item.itemId;
                             renderSupport();
                         });
@@ -3814,19 +4354,22 @@
                     pickBtn.addEventListener("click", () => {
                         unbindingItemId = "";
                         if (pickingItemId === item.itemId) {
-                            pickingItemId = "";
-                            pendingCandidatePos = null;
-                            pendingCandidateDim = "";
+                            resetPickerState();
                         } else {
+                            resetPickerState();
                             pickingItemId = item.itemId;
-                            // Never auto-select the first candidate; only highlight current valid selection.
+                            pickerAutoFocus = true;
+                            // Never auto-select the first candidate; only pre-fill current valid selection.
                             const currentValid = findMatchedCandidate(item);
                             if (currentValid && currentValid.available) {
                                 pendingCandidatePos = {...currentValid.position};
                                 pendingCandidateDim = currentValid.dimension || current.dimension || "";
-                            } else {
-                                pendingCandidatePos = null;
-                                pendingCandidateDim = "";
+                                pendingMatchSource = "direct";
+                                pickerCoordInput = {
+                                    x: String(currentValid.position.x),
+                                    y: String(currentValid.position.y),
+                                    z: String(currentValid.position.z)
+                                };
                             }
                         }
                         renderSupport();
@@ -3839,9 +4382,7 @@
                         unbindBtn.className = "ghost danger";
                         unbindBtn.textContent = "解除";
                         unbindBtn.addEventListener("click", () => {
-                            pickingItemId = "";
-                            pendingCandidatePos = null;
-                            pendingCandidateDim = "";
+                            resetPickerState();
                             unbindingItemId = unbindingItemId === item.itemId ? "" : item.itemId;
                             renderSupport();
                         });
@@ -3921,9 +4462,7 @@
             queryGeneration++;
             queryPending = false;
             previewMode = !previewMode;
-            pickingItemId = "";
-            pendingCandidatePos = null;
-            pendingCandidateDim = "";
+            resetPickerState();
             unbindingItemId = "";
             feedbackMessage = "";
             renderSupport();
@@ -3932,9 +4471,7 @@
             queryGeneration++;
             queryPending = false;
             previewMode = false;
-            pickingItemId = "";
-            pendingCandidatePos = null;
-            pendingCandidateDim = "";
+            resetPickerState();
             unbindingItemId = "";
             feedbackMessage = "";
             renderSupport();
@@ -3958,9 +4495,7 @@
                     valid: Boolean(context?.valid)
                 };
                 previewMode = false;
-                pickingItemId = "";
-                pendingCandidatePos = null;
-                pendingCandidateDim = "";
+                resetPickerState();
                 unbindingItemId = "";
                 highlightedItemId = "";
                 feedbackMessage = "";
@@ -4044,9 +4579,7 @@
                     return;
                 }
                 wasAreaStale = false;
-                pickingItemId = "";
-                pendingCandidatePos = null;
-                pendingCandidateDim = "";
+                resetPickerState();
                 liveSelection = hasField && selection ? Model.copy(selection) : null;
                 liveReceived = true;
                 // Strictly preserve draftAssignments; never write response selectedPosition back to draft.

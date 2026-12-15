@@ -3200,7 +3200,7 @@
     margin: 0;
 }
 
-/* Inline Actual-Position Column Picker */
+/* Inline Actual-Position Coordinate Picker */
 :root body[data-coordinate-editor] .support-picker-drawer,
 :root body[data-coordinate-editor] .support-unbind-confirm {
     display: grid;
@@ -3223,10 +3223,279 @@
     font-size: 12px;
 }
 
+:root body[data-coordinate-editor] .support-picker-coord-section {
+    display: grid;
+    gap: 6px;
+}
+
+:root body[data-coordinate-editor] .support-picker-coord-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    align-items: center;
+    gap: 8px;
+}
+
+:root body[data-coordinate-editor] .support-picker-axis-field {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 0 10px;
+    border: 1px solid var(--input-border, var(--line));
+    border-radius: 9px;
+    background: var(--theme-input, var(--panel-solid));
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+:root body[data-coordinate-editor] .support-picker-axis-field:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--theme-focus, rgba(183, 201, 194, 0.35));
+}
+
+:root body[data-coordinate-editor] .support-picker-axis-tag {
+    flex: none;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    user-select: none;
+}
+
+:root body[data-coordinate-editor] .support-picker-axis-field input {
+    min-width: 0;
+    min-height: 36px;
+    height: 36px;
+    padding: 4px 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+
+:root body[data-coordinate-editor] .support-picker-axis-field input:focus {
+    outline: none;
+    box-shadow: none;
+}
+
+:root body[data-coordinate-editor] .support-picker-clear-btn {
+    min-height: 36px;
+    padding: 4px 10px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+:root body[data-coordinate-editor] .support-picker-coord-tip {
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.45;
+}
+
+:root body[data-coordinate-editor] .support-picker-match-area {
+    display: grid;
+    gap: 7px;
+    padding: 9px 11px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--panel-solid);
+}
+
+:root body[data-coordinate-editor] .support-picker-feedback {
+    margin: 0;
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+:root body[data-coordinate-editor] .support-picker-feedback.is-warning {
+    color: var(--warning, #9a6816);
+    font-weight: 500;
+}
+
+:root body[data-coordinate-editor] .support-nearest-label {
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
+:root body[data-coordinate-editor] .support-nearest-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    gap: 7px;
+}
+
+:root body[data-coordinate-editor] .support-nearest-btn {
+    display: grid;
+    gap: 3px;
+    min-height: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--bg);
+    text-align: left;
+    transition: border-color 140ms ease, background 140ms ease;
+}
+
+:root body[data-coordinate-editor] .support-nearest-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
+
+:root body[data-coordinate-editor] .support-nearest-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+:root body[data-coordinate-editor] .support-nearest-top strong {
+    font-size: 12.5px;
+    color: var(--text);
+}
+
+:root body[data-coordinate-editor] .support-nearest-dist {
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-size: 10.5px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+:root body[data-coordinate-editor] .support-nearest-coord {
+    color: var(--muted);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+:root body[data-coordinate-editor] .support-nearest-meta {
+    color: var(--text);
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+:root body[data-coordinate-editor] .support-picker-match-pill {
+    display: inline-block;
+    margin-bottom: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
+:root body[data-coordinate-editor] .support-picker-list-section {
+    display: grid;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line);
+}
+
+:root body[data-coordinate-editor] .support-picker-list-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    justify-self: start;
+    min-height: 30px;
+    padding: 4px 9px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    transition: color 140ms ease, background 140ms ease;
+}
+
+:root body[data-coordinate-editor] .support-picker-list-toggle:hover:not(:disabled) {
+    border-color: transparent;
+    color: var(--text);
+    background: color-mix(in srgb, var(--line) 42%, transparent);
+}
+
+:root body[data-coordinate-editor] .support-picker-list-toggle svg {
+    flex: none;
+    transition: transform 150ms ease;
+}
+
+:root body[data-coordinate-editor] .support-picker-list-toggle[aria-expanded="true"] svg {
+    transform: rotate(90deg);
+}
+
+:root body[data-coordinate-editor] .support-picker-list-body {
+    display: grid;
+    gap: 8px;
+}
+
+:root body[data-coordinate-editor] .support-picker-list-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+:root body[data-coordinate-editor] .support-picker-filter-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+:root body[data-coordinate-editor] .support-picker-filter-pill {
+    min-height: 28px;
+    padding: 3px 9px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel-solid);
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
+:root body[data-coordinate-editor] .support-picker-filter-pill[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-weight: 600;
+}
+
+:root body[data-coordinate-editor] input.support-picker-list-search {
+    flex: 1 1 180px;
+    max-width: 260px;
+    min-height: 30px;
+    height: 30px;
+    padding: 4px 10px;
+    font-size: 12px;
+}
+
 :root body[data-coordinate-editor] .support-column-strip {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
     gap: 8px;
+    max-height: 280px;
+    overflow-y: auto;
+    padding-right: 4px;
+    overscroll-behavior: contain;
+}
+
+:root body[data-coordinate-editor] .support-empty-display-tag {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 11px;
+}
+
+:root body[data-coordinate-editor] .support-picker-list-empty {
+    grid-column: 1 / -1;
+    margin: 4px 0;
+    color: var(--muted);
+    font-size: 12px;
 }
 
 :root body[data-coordinate-editor] .support-column-tile {
@@ -3408,6 +3677,7 @@
 :root[data-theme="gray"] body[data-coordinate-editor] .overview-pill[data-tone="warning"],
 :root[data-theme="gray"] body[data-coordinate-editor] .support-status-pill[data-tone="warning"],
 :root[data-theme="gray"] body[data-coordinate-editor] .support-item-meta.is-problem,
+:root[data-theme="gray"] body[data-coordinate-editor] .support-picker-feedback.is-warning,
 :root[data-theme="gray"] body[data-coordinate-editor] .support-column-tile.is-unavailable .support-column-display {
     color: #e8b366;
 }
@@ -3422,6 +3692,15 @@
 @media (max-width: 600px) {
     :root body[data-coordinate-editor] .coord-workspace-tabs--four {
         grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    :root body[data-coordinate-editor] .support-picker-coord-row {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    :root body[data-coordinate-editor] .support-picker-clear-btn {
+        grid-column: 1 / -1;
+        justify-self: end;
     }
 
     :root body[data-coordinate-editor] .overview-stats-grid,

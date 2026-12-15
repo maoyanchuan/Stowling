@@ -538,6 +538,38 @@ class V2ControlServerTest {
         }
     }
 
+    @Test
+    void supportQueryUsesOneReadWithoutSavingAndKeepsTheUnloadedSelection() throws Exception {
+        var store = new ConfigStore(directory.resolve("query.json"));
+        var start = store.loadOrReset();
+        var world = dev.stowling.v2.scan.CategoryScanEngineTest.world(-1, -1);
+        var options = dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS;
+        var scan = dev.stowling.v2.scan.CategoryScanEngine.preview(world, options).scan();
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of)
+                .withCategoryScanner(area -> {
+                    if (reads.incrementAndGet() > 1) throw new IllegalArgumentException("选区未加载：区块 3,4");
+                    return world;
+                });
+        var body = new Gson().toJson(Map.of("scan", scan, "area", world.area(),
+                "supportSelectionOnly", true, "supportBlockIds", List.of("minecraft:stone"),
+                "supportBlockAssignments", List.of(new dev.stowling.v2.model.SupportBlockAssignment(
+                        "minecraft:stone", world.dimension(), new dev.stowling.domain.BlockPosition(3, 64, 3)))));
+        try (var fixture = new Fixture(service)) {
+            for (int i = 1; i <= 2; i++) {
+                var response = fixture.send("/v1/category-zones/scan", "POST", body);
+                assertEquals(200, response.statusCode(), response.body());
+                var view = object(response).getAsJsonObject("supportBlockSelection");
+                var item = view.getAsJsonArray("items").get(0).getAsJsonObject();
+                assertEquals(i, reads.get());
+                assertEquals(i == 2, item.get("stale").getAsBoolean());
+                assertEquals(3, item.getAsJsonObject("selectedPosition").get("x").getAsInt());
+                if (i == 2) assertTrue(item.get("problem").getAsString().contains("区块 3,4"));
+                assertEquals(start.revision(), store.read().revision());
+            }
+        }
+    }
+
     private static JsonArray scanBindings(JsonArray templates) {
         var bindings = new JsonArray();
         for (var raw : templates) {

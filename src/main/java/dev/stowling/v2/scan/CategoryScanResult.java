@@ -6,7 +6,13 @@ import java.util.List;
 public record CategoryScanResult(CategoryScanDefinition scan,
         List<CategoryBindingDefinition> bindings, java.util.UUID diagnosticId,
         List<String> detectedSupportBlockIds, RefreshSummary refreshSummary,
-        StationPreservation stationPreservation) {
+        StationPreservation stationPreservation, SupportBlockSelection supportBlockSelection) {
+    public CategoryScanResult(CategoryScanDefinition scan, List<CategoryBindingDefinition> bindings,
+            java.util.UUID diagnosticId, List<String> detectedSupportBlockIds, RefreshSummary refreshSummary,
+            StationPreservation stationPreservation) {
+        this(scan, bindings, diagnosticId, detectedSupportBlockIds, refreshSummary, stationPreservation, null);
+    }
+
     public record RefreshSummary(int validSlices, int totalSlices, int recoveredGroups,
             int skippedGroups, int updatedDisplayBlocks) {}
 

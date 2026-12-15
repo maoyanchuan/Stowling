@@ -113,6 +113,23 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     @Override
     public dev.stowling.v2.scan.CategoryScanResult scanCategoryZone(CategoryScanRequest request) {
+        if (request.supportSelectionOnly()) {
+            var scan = request.scan();
+            dev.stowling.v2.scan.SupportBlockSelection selection;
+            try {
+                if (!CategoryScanEngine.sameArea(request.area(), scan.area())) {
+                    throw new V2ValidationException("选区已改变，请重新扫描");
+                }
+                if (categoryScanner == null) throw new V2ValidationException("当前未连接游戏扫描服务");
+                var world = categoryScanner.apply(scan.area(), scan.dimension());
+                selection = dev.stowling.v2.scan.SupportBlockSelection.inspect(world, scan, request.categoryOptions(),
+                        request.supportBlockAssignments(), request.supportBlockIds());
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                selection = dev.stowling.v2.scan.SupportBlockSelection.unavailable(scan, request.categoryOptions(),
+                        request.supportBlockAssignments(), request.supportBlockIds(), e.getMessage());
+            }
+            return new CategoryScanResult(scan, List.of(), null, List.of(), null, null, selection);
+        }
         return performCategoryScan(request, request.scan() == null ? "PREVIEW" : "CONFIRM");
     }
 
@@ -140,7 +157,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 result = dev.stowling.v2.scan.CategoryScanEngine.evaluate(world, scan, options, capture::stage);
             }
             result = new dev.stowling.v2.scan.CategoryScanResult(result.scan(), result.bindings(),
-                    capture.id(), result.detectedSupportBlockIds(), result.refreshSummary(), result.stationPreservation());
+                    capture.id(), result.detectedSupportBlockIds(), result.refreshSummary(), result.stationPreservation(),
+                    dev.stowling.v2.scan.SupportBlockSelection.inspect(world, result.scan(), options,
+                            request.supportBlockAssignments(), request.supportBlockIds()));
             return result;
         } catch (RuntimeException exception) {
             failure = exception;
@@ -2272,7 +2291,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
             var templates = bindings(requestedBindings, priorTemplates, options);
             dev.stowling.v2.scan.CategoryScanResult result;
             try {
-                result = existing == null || reverifyScanOnSave ? null
+                result = existing == null || reverifyScanOnSave || !assignments.equals(existing.supportBlockAssignments()) ? null
                         : dev.stowling.v2.scan.CategoryScanEngine.reuseVerifiedSlices(
                                 existing.scan(), existing.categoryOptions(),
                                 requestedScan, templates, options);
@@ -2281,7 +2300,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
             }
             if (result == null) {
                 result = performCategoryScan(new CategoryScanRequest(overallArea,
-                        requestedScan.withTemplates(templates), options, reverifyScanOnSave, null), "SAVE");
+                        requestedScan.withTemplates(templates), options, reverifyScanOnSave, null,
+                        assignments, List.of(), false), "SAVE");
+                result.supportBlockSelection().validateChanges(existing == null ? List.of() : existing.supportBlockAssignments());
             }
             if (result.bindings().isEmpty()) {
                 throw new V2ValidationException("所有片均未通过核对，请校正母版后重新确认");

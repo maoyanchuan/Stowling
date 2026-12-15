@@ -249,6 +249,9 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
             return result.message().startsWith("已跳过容器 ") ? result : TaskModuleResult.running(progress);
         }
         refreshed += stocktake.successfulCount();
+        if (stocktake.successfulCount() > 0) {
+            dev.stowling.v2.runtime.TaskTrace.milestone("「" + name + "」已刷新 " + stocktake.successfulCount() + " 个容器");
+        }
         for (var failure : stocktake.failures()) {
             candidates.remove(failure.target().physicalPosition());
             var p = failure.target().position();

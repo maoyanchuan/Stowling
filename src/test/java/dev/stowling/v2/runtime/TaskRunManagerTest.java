@@ -60,6 +60,26 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class TaskRunManagerTest {
+    @Test void activityRetainsLast300EvenForIdenticalBatchesAndFoldsWarnings() {
+        var log = new TaskActivityLog(() -> {});
+        var run = new TaskRunSnapshot(UUID.randomUUID(), UUID.randomUUID(), "补货", TaskPriority.NORMAL,
+                false, TaskRunState.RUNNING, 0, 1, "正在装盒", Instant.EPOCH, Instant.EPOCH);
+        for (int i = 0; i < 302; i++) {
+            log.record(run, TaskActivityLog.Kind.STAGE, "已入库石头 × 64", Instant.EPOCH);
+        }
+        var first = log.entries();
+        assertEquals(300, first.size());
+        assertEquals(3, first.getFirst().id());
+        var warning = new TaskAnomalyRecord(UUID.randomUUID(), run.taskId(), run.taskName(),
+                run.runId(), "工作区", "", "空盒不足", Instant.EPOCH);
+        log.warning(warning);
+        log.warning(warning);
+        assertEquals(300, log.entries().size());
+        assertEquals(4, log.entries().getFirst().id());
+        assertEquals(TaskActivityLog.Kind.WARNING, log.entries().getLast().kind());
+        assertEquals(302, first.getLast().id());
+    }
+
     @Test
     void optionalMealStaysAtTailAndSpecialMealWaitsForMovement() {
         var point = UUID.randomUUID();
@@ -202,6 +222,9 @@ class TaskRunManagerTest {
         assertTrue(tracker.snapshot().versions().get("runtime") > moving.versions().get("runtime"));
         for (int i = 0; i < 25; i++) manager.tick();
         var completed = tracker.snapshot();
+        assertEquals(List.of("START", "RESULT", "START", "RESULT"),
+                manager.activity().stream().map(event -> event.kind().name()).toList());
+        assertTrue(manager.activity().get(1).message().startsWith("已到达"));
         assertFalse(completed.active());
         assertTrue(completed.versions().get("backpack") > started.versions().get("backpack"));
         manager.clearFinishedRuns();
@@ -209,6 +232,7 @@ class TaskRunManagerTest {
             assertTrue(tracker.snapshot().versions().get(field) > completed.versions().get(field));
         }
         var cleared = tracker.snapshot();
+        assertTrue(manager.activity().isEmpty());
         manager.clearFinishedRuns();
         assertEquals(cleared, tracker.snapshot());
     }

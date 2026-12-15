@@ -1786,11 +1786,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     @Override
     public RunListResponse taskRuns() {
-        return new RunListResponse(
-                runs.runs(),
-                runs.queued(),
-                runs.triggerStatuses()
-        );
+        synchronized (runs) {
+            return new RunListResponse(runs.runs(), runs.queued(), runs.triggerStatuses(), runs.activity());
+        }
     }
 
     @Override

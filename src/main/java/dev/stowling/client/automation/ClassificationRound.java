@@ -87,6 +87,7 @@ final class ClassificationRound implements TaskModuleExecutor {
     private Phase phase = Phase.LOADING;
     private boolean stopping, taking, claimBatch = true;
     private long delivered;
+    private long reported;
     private int anomalies;
     private int retainedEmpty;
     private String status = "准备背包分类批次";
@@ -176,6 +177,13 @@ final class ClassificationRound implements TaskModuleExecutor {
         cargo.observeBackpack(client, batch);
     }
 
+    private void reportDelivery() {
+        if (delivered > reported) {
+            dev.stowling.v2.runtime.TaskTrace.milestone("本批已分类入库 " + (delivered - reported) + " 件");
+            reported = delivered;
+        }
+    }
+
     private void next() {
         boolean atBoundary = claimBatch && worked && !carryOver.isEmpty();
         refresh(!stopping && (claimBatch || !yieldRequested && !waitingForSpace.isEmpty()));
@@ -195,6 +203,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             return;
         }
         if (!hasCargo) {
+            reportDelivery();
             continuing.clear();
             deferred.clear();
             returning = false;
@@ -263,6 +272,7 @@ final class ClassificationRound implements TaskModuleExecutor {
                 return;
             }
         }
+        reportDelivery();
         returning = false;
         refilled = false;
         carryOver.clear();

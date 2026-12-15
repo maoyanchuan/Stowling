@@ -37,6 +37,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
         if (stopping) return finish("拾取与缓存存放已安全停止", false);
         if (!refreshCargo()) return finish("无法读取缓存存入前的真实背包", true);
         if (context.inventory().unlockedItems().isEmpty()) {
+            dev.stowling.v2.runtime.TaskTrace.milestone("本批未锁定物品已存入缓存");
             context.containerTransfers().finishPickupCacheDeposit();
             collection = CollectDroppedItemsModule.createEngine(context, step, true);
             return TaskModuleResult.running("本轮未锁定物品已存完，重新检测掉落物");

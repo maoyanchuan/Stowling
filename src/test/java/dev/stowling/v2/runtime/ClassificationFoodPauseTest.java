@@ -100,6 +100,7 @@ class ClassificationFoodPauseTest {
                             @Override
                             public TaskModuleResult start() {
                                 events.add("refresh");
+                                TaskTrace.milestone("「Cache」已刷新 8 个容器");
                                 return TaskModuleResult.waiting("reading");
                             }
 
@@ -131,8 +132,14 @@ class ClassificationFoodPauseTest {
         manager.tick();
 
         assertEquals(List.of("refresh", "meal", "resume"), events);
+        assertEquals(List.of("Refresh:START", "Refresh:STAGE", "Refresh:PAUSE", "Eat:RESULT", "Refresh:RESUME"),
+                manager.activity().stream().map(e -> e.taskName() + ":" + e.kind()).toList());
         assertEquals(run.runId(), manager.status().orElseThrow().runId());
         assertEquals(TaskRunState.RUNNING, manager.status().orElseThrow().state());
+        manager.clearFinishedRuns();
+        manager.tick();
+        assertEquals(TaskRunState.WAITING, manager.status().orElseThrow().state());
+        assertTrue(manager.activity().isEmpty());
     }
 
     @Test

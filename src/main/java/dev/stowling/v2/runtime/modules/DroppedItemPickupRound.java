@@ -91,6 +91,7 @@ final class DroppedItemPickupRound implements TaskModuleExecutor {
                 return new TaskModuleResult(TaskModuleState.FAILED, "存箱数量待核实：" + result.message(),
                         result.unconfirmed());
             }
+            if (confirmed > 0) dev.stowling.v2.runtime.TaskTrace.milestone("本批已存箱 " + confirmed + " 件");
             if (!stopped && !timedOut && result.state() != TaskModuleState.SUCCEEDED) {
                 return TaskModuleResult.failed(result.message() + "（本轮已确认存入 " + deposited + " 个）");
             }

@@ -242,7 +242,10 @@ class CraftRestockRoundTest {
         world.at(SOURCE).put(PRODUCT, 16);
         world.at(SOURCE).put(RAW, 16);
         world.book(recipe(RAW, PRODUCT, 1, null));
-        var result = finish(round(1), TaskModuleState.SUCCEEDED);
+        var history = new ArrayList<String>();
+        var result = dev.stowling.v2.runtime.TaskTrace.within(new dev.stowling.v2.runtime.TaskDiagnosticLog(),
+                runId, "TASK", "1", "补货", history::add, () -> finish(round(1), TaskModuleState.SUCCEEDED));
+        assertEquals(List.of("已入库product × 4"), history);
         assertEquals(Map.of(PRODUCT, 4), result.restockedItems());
         assertEquals(16, world.at(TARGET).get(PRODUCT));
         assertEquals(12, world.at(SOURCE).get(PRODUCT));

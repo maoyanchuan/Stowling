@@ -33,6 +33,7 @@ import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
+import dev.stowling.v2.runtime.TaskActivityLog.Kind;
 import dev.stowling.v2.scan.CategoryScanDefinition;
 import java.time.Clock;
 import java.time.Instant;
@@ -64,6 +65,7 @@ public final class TaskRunManager {
     }
 
     private final SyncVersionTracker sync = new SyncVersionTracker();
+    private final TaskActivityLog activity = new TaskActivityLog(() -> sync.changed(Domain.RUNTIME));
     private final MaterialHistory materialHistory = new MaterialHistory();
 
     public MaterialHistory materialHistory() { return materialHistory; }
@@ -79,9 +81,12 @@ public final class TaskRunManager {
         sync.setActive(inventoryBusy());
     }
     private final TaskAnomalyLog anomalies = new TaskAnomalyLog(() -> sync.changed(Domain.ANOMALIES),
-            entry -> diagnostics.append(entry.runId(), "TASK", "", "RUN", "ANOMALY",
-                    entry.severity(), entry.taskName() + " · " + entry.location() + " · "
-                            + entry.reason(), 0, false));
+            entry -> {
+                activity.warning(entry);
+                diagnostics.append(entry.runId(), "TASK", "", "RUN", "ANOMALY",
+                        entry.severity(), entry.taskName() + " · " + entry.location() + " · "
+                                + entry.reason(), 0, false);
+            });
     private Map<String, String> diagnosticVersions = Map.of("stowling", "unknown",
             "java", System.getProperty("java.version"));
     private java.util.function.Supplier<dev.stowling.v2.model.StorageAutomationSettings>
@@ -435,13 +440,10 @@ public final class TaskRunManager {
                 }
                 return;
             }
-            replaceRetained(snapshot(
-                    queued,
-                    TaskRunState.CANCELLED,
-                    0,
-                    cancellationMessage(queued.prepared, true),
-                    Instant.now()
-            ));
+            var cancelled = snapshot(queued, TaskRunState.CANCELLED, 0,
+                    cancellationMessage(queued.prepared, true), Instant.now());
+            activity.record(cancelled, Kind.RESULT, cancelled.message(), cancelled.updatedAt());
+            replaceRetained(cancelled);
             return;
         }
         throw new TaskRunNotFoundException();
@@ -607,7 +609,12 @@ public final class TaskRunManager {
         return List.copyOf(history);
     }
 
+    public synchronized List<TaskActivityLog.Entry> activity() {
+        return activity.entries();
+    }
+
     public synchronized void clearFinishedRuns() {
+        activity.clear();
         Set<UUID> finished = new LinkedHashSet<>();
         var iterator = history.iterator();
         while (iterator.hasNext()) {
@@ -1262,6 +1269,7 @@ public final class TaskRunManager {
                 && active.terminalMessage != null && !active.terminalMessage.isBlank()
                 ? "；原任务停止原因：" + active.terminalMessage : "";
         update(TaskRunState.INTERRUPTION_FAILED, message + cause + warning);
+        activity.record(active.snapshot, Kind.RESULT, active.snapshot.message(), active.snapshot.updatedAt());
         active.workspace.recordAnomaly(null, "中断收尾", message + cause + warning);
     }
 
@@ -1391,6 +1399,12 @@ public final class TaskRunManager {
         if (MaterialRequirements.isCollectionTask(completed.steps)) {
             materialHistory.record(run.workspace.progress(), finished, completed.steps.getFirst().parameters());
         }
+        String result = message;
+        if (state == TaskRunState.SUCCEEDED && "任务已完成".equals(message) && run.flow != null
+                && run.flow.singleActionResult() != null && !run.flow.singleActionResult().isBlank()) {
+            result = run.flow.singleActionResult();
+        }
+        activity.record(finished, Kind.RESULT, result, finished.updatedAt());
         replaceRetained(finished);
         registry.inventory().closeAccount(run.workspace.inventoryAccount());
         if (run == foodPausedRun) foodPausedRun = null;
@@ -1475,6 +1489,11 @@ public final class TaskRunManager {
                 task.steps(),
                 run.context,
                 new TaskFlowExecutor.Host() {
+                    @Override
+                    public void milestone(String message) {
+                        activity.record(run.snapshot, Kind.STAGE, message, clock.instant());
+                    }
+
                     @Override
                     public TaskModuleExecutor createAction(TaskStep step) {
                         var settings = run.prepared.taskSettings;
@@ -1649,6 +1668,7 @@ public final class TaskRunManager {
         if (delay > 0 || nextMeal().isEmpty()) {
             String reason = delay > 0 ? "等待交付箱腾空，到时复查" : "已完成当前阶段，排队等待继续";
             update(TaskRunState.QUEUED, reason);
+            activity.record(active.snapshot, Kind.PAUSE, reason, active.snapshot.updatedAt());
             var pending = new QueuedRun(active.snapshot.runId(), active.prepared, active.tier,
                     active.snapshot.startedAt(), nextSequence++, ticks + delay, reason);
             pending.suspended = active;
@@ -1658,6 +1678,7 @@ public final class TaskRunManager {
             return;
         }
         update(TaskRunState.WAITING, active.prepared.task.name() + "已暂停，正在进食");
+        activity.record(active.snapshot, Kind.PAUSE, "已暂停，正在进食", active.snapshot.updatedAt());
         foodPausedRun = active;
         active = null;
         updateActivity();
@@ -1781,6 +1802,7 @@ public final class TaskRunManager {
             active.turnStarted = false;
             active.flow.resumeFromPause();
             update(TaskRunState.RUNNING, "轮到本任务，继续执行");
+            activity.record(active.snapshot, Kind.RESUME, "已恢复执行", active.snapshot.updatedAt());
             updateActivity();
             return active.snapshot;
         }
@@ -1849,6 +1871,11 @@ public final class TaskRunManager {
         active.turnSequence = nextSequence;
         active.startStep = queued.continuation == null ? 0 : queued.continuation.startStep;
         active.completedSteps = active.startStep;
+        if (!isAutomaticEating(prepared)) {
+            boolean resumed = queued.continuation != null;
+            activity.record(running, resumed ? Kind.RESUME : Kind.START,
+                    resumed ? "已恢复执行" : "开始执行", running.updatedAt());
+        }
         replaceRetained(running);
         return running;
     }
@@ -1883,6 +1910,7 @@ public final class TaskRunManager {
                 startTermination(TaskRunState.CANCELLED, "任务已取消");
             } else {
                 update(TaskRunState.RUNNING, "进食已结束，从安全节点恢复" + active.prepared.task.name());
+                activity.record(active.snapshot, Kind.RESUME, "进食结束，已恢复执行", active.snapshot.updatedAt());
                 queue.stream().filter(run -> run.readyAtTick <= ticks).min(queueOrder())
                         .ifPresent(this::requestPreemptionIfNeeded);
             }

@@ -1697,6 +1697,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
 
     private void received(RestockWork.Target t, int count) {
         if (count > 0) {
+            dev.stowling.v2.runtime.TaskTrace.milestone("已入库" + game.displayName(t.item()) + " × " + count);
             deliveredInBatch = deliveredThisRound = true;
             shortage = rechecked = false;
         }

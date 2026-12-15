@@ -121,6 +121,40 @@ def test_summary_keeps_decisions_quantities_and_failures_for_the_selected_run() 
     assert "全物品" in result
 
 
+def test_activity_reloads_batches_and_meals_without_replaying_live_status() -> None:
+    result = _run_model("""
+        (() => {
+            const m = window.StowlingTaskMonitorModel;
+            const feed = m.createLogBuffer(300);
+            const scans = {session: "game", scans: []};
+            const activity = [
+                ["STAGE", "RUNNING", "已入库橡木栅栏 × 1726"],
+                ["STAGE", "RUNNING", "已入库橡木栅栏 × 1726"],
+                ["PAUSE", "WAITING", "已暂停，正在进食"],
+                ["RESULT", "SUCCEEDED", "已进食"],
+                ["RESUME", "RUNNING", "进食结束，已恢复执行"],
+                ["PAUSE", "QUEUED", "已完成当前阶段，排队等待继续"]
+            ].map(([kind, state, message], id) => ({id, kind, state, message,
+                runId: id === 3 ? "meal" : "job", taskName: id === 3 ? "进食" : "补货",
+                time: "2026-12-15T18:29:3" + id + "Z"}));
+            feed.syncActivity(activity.slice(0, 1), scans);
+            feed.syncActivity(activity, scans);
+            const same = feed.syncActivity(activity, scans);
+            const reloaded = m.createLogBuffer(300);
+            reloaded.syncActivity(activity, scans);
+            const rows = reloaded.entries().map(m.progressMessage);
+            const matches = JSON.stringify(reloaded.entries()) === JSON.stringify(feed.entries());
+            feed.syncActivity([], scans);
+            return {same, rows, matches, cleared: feed.entries().length};
+        })()
+    """)
+    assert result == {
+        "same": False, "matches": True, "cleared": 0,
+        "rows": ["已入库橡木栅栏 × 1726", "已入库橡木栅栏 × 1726", "已暂停，正在进食",
+                 "已进食", "进食结束，已恢复执行", "已完成当前阶段，排队等待继续"],
+    }
+
+
 def test_task_progress_stays_cleared_when_older_poll_responses_arrive() -> None:
     tasks = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
     load_start = tasks.index("    async function loadRuns(")
@@ -347,8 +381,13 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
             }}
             renderMonitorLogs();
             const compact = logList.children.map(rowText);
+            const rawCount = taskLogs.entries().length;
+            taskLogs.syncActivity([1, 2].map(id => ({{id, kind: "STAGE", runId: "a", taskName: "补货",
+                time: "2026-12-02T16:13:00Z", state: "RUNNING", message: "已入库石头 × 64"}})),
+                {{session: "s", scans: []}});
+            renderMonitorLogs();
             return {{ initialOrder, initialChildTags, initialScroll, pinnedOrder, pinnedScroll,
-                readingOrder, readingScroll, compact, rawCount: taskLogs.entries().length }};
+                readingOrder, readingScroll, compact, rawCount, batches: logList.children.map(rowText) }};
         }})()
         """
     )
@@ -366,6 +405,7 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
         ],
         "readingScroll": 110,
         "compact": ["分类 · 正在存入物品", "分类 · 正在存入物品"],
+        "batches": ["补货 · 已入库石头 × 64", "补货 · 已入库石头 × 64"],
         "rawCount": 3,
     }
 

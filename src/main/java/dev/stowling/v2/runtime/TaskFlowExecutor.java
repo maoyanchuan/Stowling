@@ -39,6 +39,8 @@ public final class TaskFlowExecutor {
     public interface Host {
         TaskModuleExecutor createAction(TaskStep step);
 
+        default void milestone(String message) {}
+
         void createTask(String taskRef, TaskPriority priority);
 
         default void createAfterSuccess(String taskRef, TaskPriority priority) {
@@ -64,6 +66,11 @@ public final class TaskFlowExecutor {
     private boolean immediate;
     private boolean pausedAtSafeNode;
     private int completedTopLevelSteps;
+    private String singleActionResult;
+
+    String singleActionResult() {
+        return singleActionResult;
+    }
 
     public TaskFlowExecutor(
             List<TaskStep> steps,
@@ -300,6 +307,7 @@ public final class TaskFlowExecutor {
         if (result.state() != TaskModuleState.SUCCEEDED) {
             return result;
         }
+        if (frame.isRoot() && totalTopLevelSteps == 1) singleActionResult = result.message();
         action = null;
         completeStep(frame);
         if (ConfigValidator.DROPPED_ITEM_PICKUP.equals(step.moduleId())
@@ -327,7 +335,7 @@ public final class TaskFlowExecutor {
         StepLocation location = frame.location();
         return TaskTrace.within(context.workspace().diagnostics(),
                 context.workspace().inventoryAccount().ownerId(),
-                allowTaskCreation ? "TASK" : "CLEANUP", location.path(), location.label(), operation);
+                allowTaskCreation ? "TASK" : "CLEANUP", location.path(), location.label(), host::milestone, operation);
     }
 
     private TaskModuleResult invokeAction() {
@@ -439,6 +447,9 @@ public final class TaskFlowExecutor {
         frame.index++;
         if (frame.isRoot()) {
             completedTopLevelSteps++;
+            if (allowTaskCreation && completedTopLevelSteps < totalTopLevelSteps) {
+                host.milestone("已完成第 " + completedTopLevelSteps + "/" + totalTopLevelSteps + " 步");
+            }
         }
     }
 

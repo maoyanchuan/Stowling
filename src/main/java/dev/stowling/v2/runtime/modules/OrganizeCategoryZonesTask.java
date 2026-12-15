@@ -193,6 +193,7 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
         } else {
             selected.addAll(targets.values());
         }
+        dev.stowling.v2.runtime.TaskTrace.milestone("筛选完成，待整理 " + selected.size() + " 个箱子");
         // Even skipped storage boxes cannot be used to receive surplus or empty shells.
         targets.values().forEach(t -> reserved.addAll(t.entrances()));
         var empty = receivers("emptyBoxRef", "空盒仓库");

@@ -599,6 +599,7 @@
         const baseline = new Map();
         const records = [];
         let serial = 0;
+        let lastHistory = null;
 
         /**
          * @param {string} left
@@ -765,6 +766,7 @@
                     state: entry.state,
                     message: entry.message
                 };
+                if (entry.activityKind) copy.activityKind = entry.activityKind;
                 if (entry.runId) copy.runId = entry.runId;
                 if (entry.scanId) {
                     copy.scanId = entry.scanId;
@@ -785,8 +787,28 @@
          * @returns {void}
          */
         function clearEntries() {
+            lastHistory = null;
             // Keep the baseline so unchanged snapshots cannot replay cleared rows.
             records.length = 0;
+        }
+
+        // A complete window includes empty responses after another tab clears the log.
+        // Equal consecutive deliveries are distinct events, even in the same tick.
+        function syncActivity(activity, history) {
+            const last = activity.at(-1);
+            const revision = JSON.stringify([activity.length, last?.id, last?.time, history.session,
+                history.scans.map(scan => scan.id)]);
+            if (lastHistory === revision) return false;
+            lastHistory = revision;
+            records.length = 0;
+            baseline.clear();
+            for (const entry of activity.slice(-maximum)) {
+                records.push({ id: "activity:" + entry.id, kind: "run", activityKind: entry.kind,
+                    runId: entry.runId, taskName: entry.taskName, time: entry.time,
+                    state: entry.state, message: asText(entry.message) });
+            }
+            ingestScans(history);
+            return true;
         }
 
         /** @param {object} history @returns {number} */
@@ -827,6 +849,7 @@
 
         return Object.freeze({
             ingest,
+            syncActivity,
             ingestScans,
             entries: readEntries,
             clear: clearEntries,
@@ -863,6 +886,12 @@
     // Progress is a display-only summary. Keep the original message for reports and task details.
     function progressMessage(run) {
         const raw = asText(run.message);
+        if (["START", "STAGE", "PAUSE", "RESUME"].includes(run.activityKind)) return raw;
+        if (run.activityKind === "RESULT" && run.state === "SUCCEEDED") {
+            if (raw.startsWith("已到达 ")) return raw;
+            const organized = raw.match(/已整理 \d+ 个箱子/);
+            if (organized) return organized[0];
+        }
         if (run.state === "QUEUED" || raw === RUN_STATE_LABELS[run.state]) return "";
         if (run.state === "INTERRUPTION_FAILED") return "队列已暂停，请检查收尾情况";
         const refreshResult = raw.match(/^((?:已取消，)?已刷新 \d+ 个容器)，跳过 (\d+) 个区域、(\d+) 个容器/);

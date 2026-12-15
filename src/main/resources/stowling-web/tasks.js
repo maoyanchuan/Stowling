@@ -12,6 +12,7 @@
         triggerStatuses: [],
         modules: [],
         runs: [],
+        activity: null,
         scans: [],
         scanSession: "",
         scanLogRevision: "",
@@ -697,6 +698,7 @@
                 state.scanSession = String(diagnostics.session || "");
             }
             state.runs = Array.isArray(runs?.runs) ? runs.runs : [];
+            state.activity = runs?.activity;
             state.queue = Array.isArray(runs?.queue) ? runs.queue : [];
             state.triggerStatuses = Array.isArray(runs?.triggers) ? runs.triggers : [];
             renderRuntime();
@@ -848,6 +850,7 @@
                 if (runtime.status === "rejected") throw runtime.reason;
                 const response = runtime.value;
                 state.runs = Array.isArray(response?.runs) ? response.runs : [];
+                state.activity = response?.activity;
                 state.queue = Array.isArray(response?.queue)
                     ? response.queue
                     : [];
@@ -866,9 +869,9 @@
                 }
                 renderRuntime();
                 renderQueue();
-                appendMonitorLogs();
                 notifyTaskRuns();
             }
+            appendMonitorLogs();
             showMonitorSync();
             state.lastRunResponseId = requestId;
             updateMoveControls();
@@ -1340,6 +1343,11 @@
             && state.scans.length === 0);
         elements.fullExportLogs.hidden = !admin;
         elements.fullExportLogs.disabled = !admin || Boolean(state.exportingArchive);
+        if (Array.isArray(state.activity)) {
+            const changed = taskLogs.syncActivity(state.activity, {session: state.scanSession, scans: state.scans});
+            if (changed || elements.logList.childElementCount === 0) renderMonitorLogs();
+            return;
+        }
         const added = taskLogs.ingest(state.runs, state.queue);
         const scansAdded = taskLogs.ingestScans({session: state.scanSession, scans: state.scans});
         const revision = `${state.scanSession}:${state.scans.map(scan => scan.id).join(",")}`;
@@ -1377,11 +1385,13 @@
             const message = entry.kind === "scan" ? "" : Monitor.progressMessage(entry);
             const showStatus = ["FAILED", "INTERRUPTION_FAILED", "CANCELLED", "PREEMPTED", "SKIPPED"]
                 .includes(entry.state) && message && !message.includes(status);
-            const detail = showStatus ? `${status} · ${message}` : message || status;
-            if (entry.runId && previous?.runId === entry.runId && previous.detail === detail) continue;
+            const warning = entry.activityKind === "WARNING";
+            const detail = warning ? "异常 · " + (message || "请查看详情")
+                : showStatus ? `${status} · ${message}` : message || status;
+            if (!entry.activityKind && entry.runId && previous?.runId === entry.runId && previous.detail === detail) continue;
             previous = { runId: entry.runId, detail };
             const row = Stowling.element("article", "rail-log-entry");
-            row.classList.toggle("is-error", [
+            row.classList.toggle("is-error", warning || [
                 "FAILED", "INTERRUPTION_FAILED"
             ].includes(entry.state));
             const meta = Stowling.element("div", "rail-log-meta");
@@ -1445,6 +1455,7 @@
                 requestId
             );
             state.runs = Array.isArray(runtime?.runs) ? runtime.runs : [];
+            state.activity = runtime?.activity;
             state.queue = Array.isArray(runtime?.queue) ? runtime.queue : [];
             state.triggerStatuses = Array.isArray(runtime?.triggers) ? runtime.triggers : [];
             state.scans = Array.isArray(diagnostics?.scans) ? diagnostics.scans : [];
@@ -1452,9 +1463,13 @@
                 state.scanSession = String(diagnostics.session || "");
             }
             state.scanLogRevision = `${state.scanSession}:${state.scans.map(scan => scan.id).join(",")}`;
-            taskLogs.ingest(state.runs, state.queue);
-            taskLogs.ingestScans({ session: state.scanSession, scans: state.scans });
-            taskLogs.clear();
+            if (Array.isArray(state.activity)) {
+                taskLogs.syncActivity(state.activity, {session: state.scanSession, scans: state.scans});
+            } else {
+                taskLogs.ingest(state.runs, state.queue);
+                taskLogs.ingestScans({ session: state.scanSession, scans: state.scans });
+                taskLogs.clear();
+            }
             renderRuntime();
             renderQueue();
             renderTaskProgress();

@@ -345,6 +345,11 @@ class V2ControlServerTest {
             String path = "/v1/task-runs";
             var expected = object(fixture.send(path, "GET", null));
             assertEquals(3, expected.getAsJsonArray("runs").size());
+            var activity = expected.getAsJsonArray("activity");
+            assertEquals(3, activity.size());
+            assertEquals("START", activity.get(0).getAsJsonObject().get("kind").getAsString());
+            assertEquals("RESULT", activity.get(1).getAsJsonObject().get("kind").getAsString());
+            assertEquals(active.toString(), activity.get(2).getAsJsonObject().get("runId").getAsString());
             assertEquals(queued.toString(), expected.getAsJsonArray("queue").get(0)
                     .getAsJsonObject().get("runId").getAsString());
             assertEquals(1, expected.getAsJsonArray("triggers").size());
@@ -354,6 +359,7 @@ class V2ControlServerTest {
 
             var deleted = fixture.send(path, "DELETE", null);
             assertEquals(200, deleted.statusCode(), deleted.body());
+            activity.asList().clear();
             expected.getAsJsonArray("runs").asList().removeIf(run -> run.getAsJsonObject()
                     .get("runId").getAsString().equals(finished.toString()));
             assertEquals(expected, object(deleted));

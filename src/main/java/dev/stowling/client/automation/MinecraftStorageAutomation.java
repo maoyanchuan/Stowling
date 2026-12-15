@@ -1967,11 +1967,15 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         }
 
         private void creditDeliveries() {
-            demand.creditNewDeliveries((key, count) -> {
+            long before = demand.remaining().values().stream().mapToLong(Integer::longValue).sum();
+            if (demand.creditNewDeliveries((key, count) -> {
                 var contents = boxContents.get(key);
                 if (contents == null) demand.credit(ItemIdentity.base(key), count);
                 else contents.forEach((id, amount) -> demand.credit(id, Math.multiplyExact(amount, count)));
-            });
+            })) {
+                long count = before - demand.remaining().values().stream().mapToLong(Integer::longValue).sum();
+                if (count > 0) dev.stowling.v2.runtime.TaskTrace.milestone("本批已交付材料 " + count + " 件");
+            }
         }
 
         private boolean proceed(TaskModuleResult result) {

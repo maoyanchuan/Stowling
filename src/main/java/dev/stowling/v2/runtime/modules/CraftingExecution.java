@@ -22,7 +22,7 @@ import java.util.function.ToIntFunction;
 /** Client-thread execution of one plan, with at most one workstation receipt outstanding. */
 public final class CraftingExecution {
     private final CraftingExecutionRequest request;
-    private final CraftingRecipePort recipes;
+    private final CraftingRecipeCheck recipeCheck;
     private final NavigationPort navigation;
     private final PlayerInventoryManager inventory;
     private final WorkstationInteractionPort workstations;
@@ -43,12 +43,12 @@ public final class CraftingExecution {
     CraftingExecution(CraftingExecutionRequest request, CraftingRecipePort recipes, NavigationPort navigation,
             PlayerInventoryManager inventory, WorkstationInteractionPort workstations, ToIntFunction<String> stackLimit) {
         this.request = request;
-        this.recipes = recipes;
+        this.recipeCheck = new CraftingRecipeCheck(recipes, request.snapshot(), request.plan().steps());
         this.navigation = navigation;
         this.inventory = inventory;
         this.workstations = workstations;
         this.stackLimit = stackLimit;
-        if (!recipes.isCurrent(request.snapshot()) || request.snapshot().generation() != request.plan().generation()) {
+        if (!recipeCheck.canContinue() || request.snapshot().generation() != request.plan().generation()) {
             stop(State.FAILED, "配方快照已失效或与计划不符");
         } else {
             inventory.register(request.account());
@@ -64,7 +64,7 @@ public final class CraftingExecution {
         Station station = request.stations().get(step.workstation());
         if (!atStation) {
             if (movement == null) {
-                if (!recipes.isCurrent(request.snapshot())) return stop(State.FAILED, "配方快照已失效");
+                if (!recipeCheck.canContinue()) return stop(State.FAILED, "配方快照已失效");
                 if (station == null) return stop(State.FAILED, step.workstation() == WorkstationType.STONECUTTER
                         ? "未配置切石机" : "未配置工作台");
                 if (!navigation.isInDimension(station.dimension())) return stop(State.FAILED, "目标工位维度不匹配");
@@ -78,7 +78,7 @@ public final class CraftingExecution {
             if (status == NavigationStatus.FAILED) return stop(State.FAILED, "无法到达目标工位");
             atStation = true;
         }
-        if (!recipes.isCurrent(request.snapshot())) return stop(State.FAILED, "配方快照已失效");
+        if (!recipeCheck.canContinue()) return stop(State.FAILED, "配方快照已失效");
         return startBatch(step, station);
     }
 

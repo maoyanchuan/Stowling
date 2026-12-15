@@ -222,6 +222,7 @@ class ClientCraftingRecipesTest {
         unlock(42, shapeless(inputs, stack(STICK, 2)), required);
         assertFalse(query.isCurrent(original));
         var replaced = query.snapshot();
+        assertEquals(original.session(), replaced.session());
         assertEquals(Status.NO_KNOWN_PLAN, replaced.find("minecraft:oak_planks").status());
         assertEquals(2, replaced.find("minecraft:stick").candidates().getFirst().result().count());
         assertEquals(Status.KNOWN, original.find("minecraft:oak_planks").status());
@@ -231,6 +232,7 @@ class ClientCraftingRecipesTest {
         stoneSync(STONE_SLAB, 2);
         assertFalse(query.isCurrent(stone));
         var beforeReconnect = query.snapshot();
+        assertEquals(stone.session(), beforeReconnect.session());
         RecipeLevel otherWorld = allocate(RecipeLevel.class);
         otherWorld.recipes = level.recipes;
         otherWorld.registries = level.registries;
@@ -238,9 +240,11 @@ class ClientCraftingRecipesTest {
         client.level = otherWorld;
         assertFalse(query.isCurrent(beforeReconnect));
         var beforeLogin = query.snapshot();
+        assertNotEquals(beforeReconnect.session(), beforeLogin.session());
         connect();
         unlock(42, shapeless(inputs, stack(STICK, 2)), required);
         assertFalse(query.isCurrent(beforeLogin));
+        assertNotEquals(beforeLogin.session(), query.snapshot().session());
         assertTrue(query.snapshot().generation() > beforeReconnect.generation());
         assertEquals(Status.NO_KNOWN_PLAN, query.snapshot().find("minecraft:stone_slab").status());
     }

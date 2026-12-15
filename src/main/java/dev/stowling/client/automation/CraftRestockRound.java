@@ -54,6 +54,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
     private ContainerTarget tailDestination;
     private long stageBoxRoom;
     private CraftingRecipeSnapshot book;
+    private CraftingRecipeCheck recipeCheck;
     private Set<WorkstationType> stations;
     private RestockSources.Ledger stock;
     private CraftingPlanningContext craftable;
@@ -110,7 +111,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             TaskModuleResult r;
             if (book != null && !unsafe) {
                 try {
-                    if (game.crafting().snapshot() != book) {
+                    if (!recipeCheck.canContinue()) {
                         unsafe = true;
                         stopReason = "配方快照已失效";
                     }
@@ -316,6 +317,13 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
     }
 
     private void nextTarget() {
+        if (book != null) {
+            if (book != recipeCheck.verifiedSnapshot()) {
+                book = recipeCheck.verifiedSnapshot();
+                craftable = null;
+            }
+            recipeCheck = game.crafting().watch(book, List.of());
+        }
         if (stages != null) stages.release(targets);
         if (!stopping && budget.signum() > 0 && targets.isEmpty() && !direct && groups.remaining() > 0) {
             clearStaged(this::beginGroup);
@@ -389,7 +397,10 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
             finish("没有可用工作台或切石机", Map.of());
             return;
         }
-        if (book == null) book = game.crafting().snapshot();
+        if (book == null) {
+            book = game.crafting().snapshot();
+            recipeCheck = game.crafting().watch(book, List.of());
+        }
         if (craftable == null) craftable = game.crafting().prepare(book, stock.available(), stations);
         groups.begin(stock.available());
         classifyNext();
@@ -819,6 +830,8 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable {
     }
 
     private void schedule(RestockPacking.Plan plan) {
+        if (book != null) recipeCheck = game.crafting().watch(book, plan.cycles().stream()
+                .flatMap(c -> c.batch().craft().steps().stream()).toList());
         var primary = RestockTargets.deliver(gap, plan.items(), Map.of(), Map.of());
         plannedItems = Math.toIntExact(plan.items() - primary.remainder().getOrDefault(target.item(), 0L));
         if (plan.carryLoose() || plan.items() <= plannedItems) tailDestination = null;

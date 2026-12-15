@@ -3,10 +3,17 @@ package dev.stowling.automation;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 /** Immutable recipes from one world's recipe synchronization. No menu button indices are retained. */
-public record CraftingRecipeSnapshot(long generation, List<Recipe> recipes, List<Skipped> skipped) {
+public record CraftingRecipeSnapshot(long generation, List<Recipe> recipes, List<Skipped> skipped, UUID session) {
+    /** A source without session tracking must never reuse a previous world's plans. */
+    public CraftingRecipeSnapshot(long generation, List<Recipe> recipes, List<Skipped> skipped) {
+        this(generation, recipes, skipped, UUID.randomUUID());
+    }
+
     public CraftingRecipeSnapshot {
+        java.util.Objects.requireNonNull(session);
         recipes = List.copyOf(recipes);
         skipped = List.copyOf(skipped);
     }

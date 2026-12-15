@@ -130,6 +130,26 @@ class CraftingExecutionTest {
     }
 
     @Test
+    void sameSessionRefreshKeepsValidStepsButBlocksChangedRecipesAndReconnect() {
+        var order = new CraftingPlanRequest("tile", 4, Map.of("part", 4), Set.of(STONECUTTER));
+        var request = new CraftingExecutionRequest(snapshot, module.plan(snapshot, order), stations, account);
+        bag = bag(0, 4, 0, 0, 0);
+        var recipe = snapshot.recipes().getFirst();
+        var changed = new CraftingRecipeSnapshot.Recipe(recipe.layout(), 1, 1, recipe.cells(),
+                new Amount("tile", 3));
+        current = new CraftingRecipeSnapshot(8, List.of(changed), List.of(), snapshot.session());
+        assertEquals(FAILED, module.start(request).poll().state());
+        current = new CraftingRecipeSnapshot(9, snapshot.recipes(), List.of());
+        assertEquals(FAILED, module.start(request).poll().state());
+        assertTrue(requests.isEmpty());
+        current = new CraftingRecipeSnapshot(10, snapshot.recipes(), List.of(), snapshot.session());
+        var run = module.start(request);
+        assertEquals(PENDING, run.poll().state());
+        assertEquals(SUCCEEDED, run.poll().state());
+        assertEquals(1, requests.size());
+    }
+
+    @Test
     void staleAtStartOrOnArrivalNeverOpensStation() {
         invalidate();
         var stale = start();

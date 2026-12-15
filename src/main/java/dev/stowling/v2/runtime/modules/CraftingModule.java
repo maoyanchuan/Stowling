@@ -5,6 +5,7 @@ import dev.stowling.automation.CraftingRecipeSnapshot;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.WorkstationInteractionPort;
 import dev.stowling.automation.WorkstationType;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -36,6 +37,10 @@ public final class CraftingModule {
 
     public CraftingRecipeSnapshot snapshot() {
         return recipes.snapshot();
+    }
+
+    public CraftingRecipeCheck watch(CraftingRecipeSnapshot book, List<CraftingPlan.Step> steps) {
+        return new CraftingRecipeCheck(recipes, book, steps);
     }
 
     public CraftingPlanningContext prepare(CraftingRecipeSnapshot snapshot, Map<String, Integer> available,

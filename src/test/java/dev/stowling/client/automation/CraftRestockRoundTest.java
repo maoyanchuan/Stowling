@@ -1443,6 +1443,32 @@ class CraftRestockRoundTest {
         assertTrue(result.summary().contains("工位残留"));
     }
 
+    @Test void unrelatedUnlockDuringCraftFinishesTheSameBoxOnce() {
+        multilevel();
+        var round = round(1);
+        awaitAction(round, "小批制作");
+        var recipes = new ArrayList<>(world.book.recipes());
+        recipes.add(recipe("other", "new", 2, null));
+        world.refreshed = new CraftingRecipeSnapshot(2, recipes, List.of(), world.book.session());
+        var result = finish(round, TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(PRODUCT, 1), result.restockedBoxes());
+        assertEquals(List.of(Map.of(PRODUCT, BOX_SIZE)), world.boxesAt(BOX_TARGET));
+        assertTrue(world.ground.isEmpty());
+        assertTrue(world.bag.isEmpty());
+    }
+
+    @Test void changedYieldBlocksNextPhysicalActionInSameWorld() {
+        multilevel();
+        var round = round(1);
+        for (int i=0; i<100 && world.ground.isEmpty(); i++) round.tick();
+        assertFalse(world.ground.isEmpty());
+        int before = world.events.size();
+        world.book = new CraftingRecipeSnapshot(2, List.of(recipe(RAW, "intermediate", 8, null),
+                recipe("intermediate", PRODUCT, 3, null)), List.of(), world.book.session());
+        assertTrue(finish(round,TaskModuleState.FAILED).summary().contains("快照已失效"));
+        assertEquals(before,world.events.size());
+    }
+
     @Test void expiredSnapshotBlocksNextPhysicalAction() {
         multilevel();
         var round = round(1);
@@ -1512,11 +1538,11 @@ class CraftRestockRoundTest {
         final Map<String,Integer> bag = new LinkedHashMap<>();
         final Set<ContainerTarget> unreadable = new HashSet<>();
         RestockPacking.Space space = new RestockPacking.Space(27,2,18);
-        CraftingRecipeSnapshot book;
+        CraftingRecipeSnapshot book, refreshed;
         int recipeReads, loanAttempts, failedLoan;
         boolean uncertainLoan;
         final List<ContainerTarget> cacheQueries = new ArrayList<>();
-        final CraftingModule crafting = new CraftingModule(() -> { recipeReads++; return book; },NAV,new PlayerInventoryManager(Optional::empty),
+        final CraftingModule crafting = new CraftingModule(() -> { recipeReads++; return refreshed == null ? book : refreshed; },NAV,new PlayerInventoryManager(Optional::empty),
                 req -> { throw new AssertionError(); },CraftRestockRoundTest::limit);
         int nextBox, crafts, stationChecks;
         boolean uncertain, residue, uncertainDelivery, missingRecovery;

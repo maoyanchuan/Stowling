@@ -6,7 +6,6 @@ import dev.stowling.automation.CraftingRecipeSnapshot.Slot;
 import dev.stowling.automation.WorkstationType;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -84,8 +83,24 @@ public final class CraftingPlanningContext {
                 recipe.cells().values().forEach(slot -> inputs.get(slot).forEach(key ->
                         slot.alternatives().get(key).ifPresent(item -> returned.add(item.itemKey()))));
             }
-            recipes.values().forEach(list -> list.sort(Comparator.comparing(
-                    recipe -> recipe.layout().workstation() != WorkstationType.STONECUTTER)));
+            recipes.values().forEach(Routes::preferEfficientStation);
+        }
+
+        private static void preferEfficientStation(List<Recipe> choices) {
+            if (choices.size() < 2 || choices.stream().noneMatch(Routes::isCut)
+                    || choices.stream().allMatch(Routes::isCut)) return;
+            // Compare full recipe yields, independent of the requested batch's rounding.
+            // Stable ties keep the server's ordering within each station.
+            choices.sort((a, b) -> {
+                long left = (long) a.cells().size() * b.result().count();
+                long right = (long) b.cells().size() * a.result().count();
+                int cost = Long.compare(left, right);
+                return cost != 0 ? cost : Boolean.compare(isCut(a), isCut(b));
+            });
+        }
+
+        private static boolean isCut(Recipe recipe) {
+            return recipe.layout().workstation() == WorkstationType.STONECUTTER;
         }
     }
 

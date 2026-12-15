@@ -124,7 +124,7 @@ public final class CraftingPlanner {
         else amounts.put(key, value);
     }
 
-    private static Map<String, Long> returns(Recipe recipe, Map<Integer, String> inputs, int crafts) {
+    static Map<String, Long> returns(Recipe recipe, Map<Integer, String> inputs, int crafts) {
         Map<String, Long> result = new HashMap<>();
         inputs.forEach((cell, key) -> recipe.cells().get(cell).alternatives().get(key)
                 .ifPresent(item -> add(result, item.itemKey(), (long) item.count() * crafts)));

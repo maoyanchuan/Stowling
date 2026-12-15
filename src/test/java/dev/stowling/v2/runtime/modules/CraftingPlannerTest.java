@@ -134,12 +134,16 @@ class CraftingPlannerTest {
     }
 
     @Test
-    void prefersStonecuttingAndFallsBackWhenDisabledOrOutOfInputs() {
+    void equalYieldPrefersTableEvenForPartialBatchesAndFallsBackWhenShort() {
         var stone = slot("stone");
         var snapshot = book(recipe(SHAPED, "slab", 6, stone, stone, stone),
                 recipe(STONECUTTING, "slab", 2, stone));
         var req = request("slab", 3, Map.of("stone", 9));
-        var cut = planner.plan(snapshot, req);
+        var preferred = planner.plan(snapshot, req);
+        assertEquals(CRAFTING_TABLE, preferred.steps().getFirst().workstation());
+        assertEquals(6, preferred.produced());
+        assertEquals(3, preferred.excess());
+        var cut = planner.plan(snapshot, request("slab", 3, Map.of("stone", 2)));
         assertEquals(STONECUTTER, cut.steps().getFirst().workstation());
         assertEquals(Map.of(0, "stone"), cut.steps().getFirst().inputs());
         assertEquals(2, cut.steps().getFirst().crafts());
@@ -154,6 +158,29 @@ class CraftingPlannerTest {
         var differentInputs = book(recipe(SHAPED, "slab", 1, slot("offcut")), recipe(STONECUTTING, "slab", 2, stone));
         var mixed = planner.plan(differentInputs, request("slab", 3, Map.of("stone", 1, "offcut", 1)));
         assertEquals(List.of(STONECUTTER, CRAFTING_TABLE), mixed.steps().stream().map(CraftingPlan.Step::workstation).toList());
+    }
+
+    @Test
+    void serverYieldDeterminesStationEvenForIntermediateProducts() {
+        var p = slot("plank");
+        var stairs = recipe(SHAPED, "stairs", 4, p, p, p, p, p, p);
+        var cut = recipe(STONECUTTING, "stairs", 1, p);
+        var order = request("stairs", 4, Map.of("plank", 6));
+        var saved = planner.plan(book(stairs, cut), order);
+        assertEquals(STONECUTTER, saved.steps().getFirst().workstation());
+        assertEquals(Map.of("plank", 4L), saved.baseMaterials());
+        var custom = recipe(SHAPED, "stairs", 8, p, p, p, p, p, p);
+        assertEquals(CRAFTING_TABLE, planner.plan(book(cut, custom), order).steps().getFirst().workstation());
+        var table = recipe(SHAPED, "slab", 6, p, p, p);
+        var barrel = recipe(SHAPED, "barrel", 1, slot("slab"), slot("slab"), p, p, p, p, p, p);
+        var barrels = request("barrel", 3, Map.of("plank", 21));
+        var plan = planner.plan(book(recipe(STONECUTTING, "slab", 2, p), table, barrel), barrels);
+        assertTrue(plan.complete());
+        assertEquals(List.of(CRAFTING_TABLE, CRAFTING_TABLE),
+                plan.steps().stream().map(CraftingPlan.Step::workstation).toList());
+        var bonus = planner.plan(book(table, recipe(STONECUTTING, "slab", 3, p), barrel), barrels);
+        assertEquals(STONECUTTER, bonus.steps().getFirst().workstation());
+        assertEquals(Map.of("plank", 20L), bonus.baseMaterials());
     }
 
     @Test

@@ -48,6 +48,19 @@ class BackpackModuleTest {
     }
 
     @Test
+    void logsCapacityScopeAndProtectedStacksWithoutChangingCapacity() {
+        var slots = emptySlots();
+        for (int i = 9; i < 36; i++) put(slots, i, ITEM, 16, 16);
+        var log = new dev.stowling.v2.runtime.TaskDiagnosticLog();
+        int room = dev.stowling.v2.runtime.TaskTrace.within(log, java.util.UUID.randomUUID(), "TASK", "1", "STORE",
+                () -> inspect(slots, Set.of(9)).cargoRemainingCapacity(ITEM, 16));
+        assertEquals(0, room);
+        var events = log.read(0, 10).events();
+        assertTrue(events.getFirst().details().contains("minecraft:ender_pearl=16"));
+        assertTrue(events.getLast().details().contains("主背包不足一组"));
+    }
+
+    @Test
     void emptyInventoryOffersOnlyTwentySevenOrdinaryCargoSlots() {
         var view = inspect(emptySlots(), Set.of());
         assertEquals(36, view.freeSlots());

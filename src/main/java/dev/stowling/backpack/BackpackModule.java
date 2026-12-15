@@ -205,9 +205,17 @@ public final class BackpackModule {
 
     public synchronized Optional<Contents> inspect(PlayerInventorySnapshot snapshot) {
         if (!snapshot.equals(observed)) {
+            dev.stowling.v2.runtime.TaskTrace.event("INVENTORY", "backpack.unavailable", "背包快照与当前栏位记录不一致");
             return Optional.empty();
         }
-        return Optional.of(new Contents(snapshot.slots(), lockedSlots()));
+        var view = new Contents(snapshot.slots(), lockedSlots());
+        if (dev.stowling.v2.runtime.TaskTrace.active()) {
+            dev.stowling.v2.runtime.TaskTrace.event("INVENTORY", "backpack.space",
+                    "主背包空格=" + view.cargoFreeSlots() + "，快捷栏空格=" + view.hotbarFreeSlots()
+                            + "，拾取可用格=" + view.pickupFreeSlots() + "，锁定格=" + lockedSlots()
+                            + "，保护物品=" + view.protectedItems());
+        }
+        return Optional.of(view);
     }
 
     /** Contents are per box, including when identical boxes share one slot. */
@@ -291,19 +299,19 @@ public final class BackpackModule {
         }
 
         public int remainingCapacity(String itemKey, int maxStackSize) {
-            return remainingCapacity(itemKey, maxStackSize, freeSlots(), 0);
+            return remainingCapacity(itemKey, maxStackSize, freeSlots(), 0, "全背包");
         }
 
         public int cargoRemainingCapacity(String itemKey, int maxStackSize) {
-            return remainingCapacity(itemKey, maxStackSize, cargoFreeSlots(), HOTBAR_SIZE);
+            return remainingCapacity(itemKey, maxStackSize, cargoFreeSlots(), HOTBAR_SIZE, "主背包");
         }
 
         public int pickupRemainingCapacity(String itemKey, int maxStackSize) {
-            return remainingCapacity(itemKey, maxStackSize, pickupFreeSlots(), 0);
+            return remainingCapacity(itemKey, maxStackSize, pickupFreeSlots(), 0, "地面拾取");
         }
 
         private int remainingCapacity(String itemKey, int maxStackSize, int emptySlots,
-                int firstStackSlot) {
+                int firstStackSlot, String purpose) {
             if (itemKey == null || itemKey.isBlank() || maxStackSize <= 0) {
                 throw new IllegalArgumentException("请提供物品的完整标识和每组上限");
             }
@@ -314,6 +322,11 @@ public final class BackpackModule {
                     int limit = Math.min(slot.maxCount(), maxStackSize);
                     capacity = Math.addExact(capacity, Math.max(0, limit - slot.count()));
                 }
+            }
+            if (capacity < maxStackSize && dev.stowling.v2.runtime.TaskTrace.active()) {
+                dev.stowling.v2.runtime.TaskTrace.event("INVENTORY", "backpack.capacity",
+                        purpose + "不足一组，物品=" + itemKey + "，还能装=" + capacity + "，每组=" + maxStackSize
+                                + "，可用空格=" + emptySlots + "，锁定格=" + locks);
             }
             return capacity;
         }

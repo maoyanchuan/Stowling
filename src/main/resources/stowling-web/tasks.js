@@ -1260,6 +1260,16 @@
                 label: total ? `${done}/${total}` : "扫描中"
             };
         }
+        const restock = Monitor.restockProgress?.(run);
+        if (restock) {
+            const { done, total, label, detail } = restock;
+            return {
+                tone: done > 0 ? "running" : "flowing",
+                filled: done > 0 ? Math.floor(segmentCount * done / total) : 0,
+                label,
+                detail
+            };
+        }
         const label = progressStatusText(run);
         if (run.state === "QUEUED") return { tone: "queued", filled: 0, label };
         if (run.state === "SUCCEEDED") return { tone: "succeeded", filled: segmentCount, label };
@@ -1301,7 +1311,7 @@
             }
             return;
         }
-        const { title, tone, filled, label } = progressMeterState(run, segmentCount);
+        const { title, tone, filled, label, detail: meterDetail } = progressMeterState(run, segmentCount);
         elements.progressLabel.textContent = title || String(run.taskName || "当前任务");
         elements.progressValue.textContent = label;
         elements.progressSegments.dataset.state = tone;
@@ -1309,9 +1319,12 @@
             segment.classList.toggle("is-filled", index < filled);
         });
         if (elements.progressDetail) {
-            const detail = title ? "" : Monitor.progressMessage(run);
+            const detail = title ? "" : (meterDetail || Monitor.progressMessage(run));
             elements.progressDetail.textContent = detail;
             elements.progressDetail.hidden = !detail;
+            if (elements.progressDetail.dataset) {
+                elements.progressDetail.dataset.state = tone;
+            }
         }
     }
 
@@ -1371,18 +1384,23 @@
             row.classList.toggle("is-error", [
                 "FAILED", "INTERRUPTION_FAILED"
             ].includes(entry.state));
+            const meta = Stowling.element("div", "rail-log-meta");
             const time = Stowling.element("time", "rail-log-time");
             time.dateTime = entry.time;
             time.textContent = new Date(entry.time).toLocaleTimeString(
                 "zh-CN", { hour12: false }
             );
+            meta.append(time);
             const taskName = String(entry.taskName || "").trim();
-            const summaryText = !taskName ? detail
-                : (!detail || detail === taskName) ? taskName
-                : detail.startsWith(taskName) ? detail
-                : `${taskName} · ${detail}`;
-            row.title = status;
-            row.append(time, Stowling.element("strong", "", summaryText));
+            if (taskName) {
+                meta.append(Stowling.element("span", "rail-log-task", taskName));
+            }
+            const summaryText = !detail ? (taskName || status)
+                : (taskName && detail.startsWith(taskName + " · "))
+                    ? detail.slice(taskName.length + 3)
+                    : detail;
+            row.title = taskName ? `${taskName} · ${status}` : status;
+            row.append(meta, Stowling.element("p", "rail-log-text", summaryText));
             if (entry.kind === "scan" && admin) {
                 const button = Stowling.element("button", "ghost rail-scan-export", "导出扫描日志");
                 button.type = "button";

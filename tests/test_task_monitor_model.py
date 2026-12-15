@@ -315,8 +315,9 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
                 {{ runId: "r1", taskName: "旧任务", state: "SUCCEEDED", message: "任务已完成", updatedAt: "2026-12-02T16:08:00Z" }},
                 {{ runId: "r2", taskName: "较新任务", state: "SUCCEEDED", updatedAt: "2026-12-02T16:09:00Z" }}
             ]);
+            const rowText = row => (row.children[0].children[1]?.textContent || "") + " · " + row.children[1].textContent;
             renderMonitorLogs();
-            const initialOrder = logList.children.map(row => row.children[1].textContent);
+            const initialOrder = logList.children.map(rowText);
             const initialChildTags = logList.children[0].children.map(child => child.tag);
             const initialScroll = logList.scrollTop;
 
@@ -326,7 +327,7 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
                 {{ runId: "r3", taskName: "最新任务", state: "RUNNING", message: "抵达北岸收集区", updatedAt: "2026-12-02T16:10:00Z" }}
             ]);
             renderMonitorLogs();
-            const pinnedOrder = logList.children.map(row => row.children[1].textContent);
+            const pinnedOrder = logList.children.map(rowText);
             const pinnedScroll = logList.scrollTop;
 
             // Scrolled down reading older entries: keep reading offset when newer row prepends at top
@@ -335,7 +336,7 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
                 {{ runId: "r4", taskName: "刚刚完成", state: "SUCCEEDED", message: "已取出第 6 个容器中的物资", updatedAt: "2026-12-02T16:11:00Z" }}
             ]);
             renderMonitorLogs();
-            const readingOrder = logList.children.map(row => row.children[1].textContent);
+            const readingOrder = logList.children.map(rowText);
             const readingScroll = logList.scrollTop;
 
             taskLogs.clear();
@@ -345,7 +346,7 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
                     updatedAt: "2026-12-02T16:12:0" + index + "Z" }}]);
             }}
             renderMonitorLogs();
-            const compact = logList.children.map(row => row.children[1].textContent);
+            const compact = logList.children.map(rowText);
             return {{ initialOrder, initialChildTags, initialScroll, pinnedOrder, pinnedScroll,
                 readingOrder, readingScroll, compact, rawCount: taskLogs.entries().length }};
         }})()
@@ -353,7 +354,7 @@ def test_render_monitor_logs_places_newest_on_top_and_preserves_reading_scroll()
     )
     assert result == {
         "initialOrder": ["较新任务 · 已完成", "旧任务 · 任务已完成"],
-        "initialChildTags": ["time", "strong"],
+        "initialChildTags": ["div", "p"],
         "initialScroll": 0,
         "pinnedOrder": ["最新任务 · 抵达北岸收集区", "较新任务 · 已完成", "旧任务 · 任务已完成"],
         "pinnedScroll": 0,
@@ -415,6 +416,41 @@ def test_refresh_count_stays_in_meter_and_keeps_skips_and_results_in_history() -
         """
     )
     assert result == ["已跳过「木材区」区块未加载", "已刷新 300 个容器，跳过 1 个区域、1 个容器"]
+
+
+def test_restock_progress_parses_meter_and_keeps_chinese_guidance_clean() -> None:
+    result = _run_model(
+        """
+        (() => {
+            const monitor = window.StowlingTaskMonitorModel;
+            const logs = monitor.createLogBuffer();
+            const submit = (state, message) => logs.ingest([{runId: "r-craft", taskName: "自动合成补货", state, message}]);
+            submit("RUNNING", "正在盘点原料区 · 1/12 箱");
+            submit("RUNNING", "正在盘点原料区 · 2/12 箱");
+            submit("RUNNING", "正在盘点原料区 · 12/12 箱");
+            submit("RUNNING", "正在确认石质压力板的库存 · 本轮 0/9 盒");
+            submit("RUNNING", "正在合成橡木木板（用于制作箱子） · 第 1/2 步 · 本轮 3/9 盒");
+            submit("RUNNING", "正在送回石质压力板 · 3 盒 · 本轮 6/9 盒");
+            submit("SUCCEEDED", "已达每轮合成总上限；本轮合成 9 / 9 盒；已补 15552 件");
+            return {
+                chestMeter: monitor.restockProgress({state: "RUNNING", message: "正在盘点原料区 · 3/12 箱"}),
+                boxMeter: monitor.restockProgress({state: "RUNNING", message: "正在合成石质压力板 · 本轮 3/9 盒"}),
+                history: logs.entries().map(monitor.progressMessage)
+            };
+        })()
+        """
+    )
+    assert result == {
+        "chestMeter": {"done": 3, "total": 12, "label": "3/12 箱", "detail": "正在盘点原料区"},
+        "boxMeter": {"done": 3, "total": 9, "label": "3/9 盒", "detail": "正在合成石质压力板"},
+        "history": [
+            "正在盘点原料区",
+            "正在确认石质压力板的库存",
+            "正在合成橡木木板（用于制作箱子） · 第 1/2 步",
+            "正在送回石质压力板 · 3 盒",
+            "已补 15552 件",
+        ],
+    }
 
 
 def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:

@@ -927,7 +927,46 @@ body[data-page] .task-select-option:focus-visible {
 .craft-restock-result {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 10px;
+    padding: 0 var(--pickup-padding) 14px;
+}
+
+.craft-restock-result-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    padding: 9px 12px;
+    border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+    border-radius: 10px;
+    background: var(--theme-subtle, #f4f6ee);
+}
+
+.craft-restock-result[data-tone="active"] .craft-restock-result-bar {
+    border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
+    background: color-mix(in srgb, var(--accent-soft) 50%, var(--theme-surface, var(--panel)));
+}
+
+.craft-restock-result[data-tone="error"] .craft-restock-result-bar {
+    border-color: color-mix(in srgb, var(--danger, #c44a3d) 32%, var(--line));
+    background: color-mix(in srgb, var(--danger, #c44a3d) 7%, var(--theme-surface, var(--panel)));
+}
+
+.craft-restock-result-lead {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    min-width: 0;
+    flex: 1;
+}
+
+.craft-restock-live-dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
 }
 
 .craft-restock-result[data-tone="error"] .craft-restock-result-summary {
@@ -935,12 +974,93 @@ body[data-page] .task-select-option:focus-visible {
 }
 
 .craft-restock-result[data-tone="active"] .craft-restock-result-summary {
-    color: var(--accent-strong, var(--text));
+    color: var(--text);
 }
 
 .craft-restock-result-summary {
+    font-size: 13.5px;
     font-weight: 500;
+    line-height: 1.45;
     color: var(--text);
+    overflow-wrap: anywhere;
+}
+
+.craft-restock-result-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 8px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--warning, #b67628) 34%, var(--line));
+    background: color-mix(in srgb, var(--warning, #b67628) 11%, transparent);
+    color: var(--warning, #9a5f17);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.5;
+    white-space: nowrap;
+}
+
+body[data-page] .craft-restock-detail-toggle {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 30px;
+    padding: 3px 9px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+body[data-page] .craft-restock-detail-toggle:hover:not(:disabled) {
+    color: var(--text);
+}
+
+.craft-restock-detail-toggle svg {
+    width: 14px;
+    height: 14px;
+    transition: transform 150ms ease-out;
+}
+
+.craft-restock-detail-toggle[aria-expanded="true"] svg {
+    transform: rotate(180deg);
+}
+
+.craft-restock-result-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--theme-subtle, #f4f6ee);
+}
+
+.craft-restock-detail-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.craft-restock-detail-section + .craft-restock-detail-section {
+    padding-top: 12px;
+    border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+.craft-restock-detail-heading {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.craft-restock-overview-text {
+    margin: 0;
+    color: var(--text);
+    font-size: 13.5px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
 }
 
 .craft-restock-result-chips {
@@ -955,16 +1075,211 @@ body[data-page] .task-select-option:focus-visible {
     padding: 2px 9px;
     border-radius: 999px;
     border: 1px solid var(--line);
-    background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
-    color: var(--text);
-    font-size: 12.5px;
+    background: var(--theme-surface, var(--panel));
+    color: var(--muted);
+    font-size: 12px;
     line-height: 1.5;
 }
 
-.craft-restock-result-detail {
-    color: var(--muted);
+.craft-restock-item-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 6px 14px;
+}
+
+.craft-restock-item-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+    background: var(--theme-surface, var(--panel));
     font-size: 13px;
     line-height: 1.45;
+}
+
+.craft-restock-item-name {
+    color: var(--text);
+    font-weight: 500;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.craft-restock-item-count {
+    flex: none;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.craft-restock-routed-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.craft-restock-routed-block {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.craft-restock-routed-label {
+    color: var(--text);
+    font-weight: 500;
+}
+
+.craft-restock-routed-entry {
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.craft-restock-skip-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.craft-restock-skip-group {
+    border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+    border-radius: 8px;
+    background: var(--theme-surface, var(--panel));
+    overflow: hidden;
+}
+
+.craft-restock-skip-group[data-tone="warning"] {
+    border-color: color-mix(in srgb, var(--warning, #b67628) 32%, var(--line));
+}
+
+.craft-restock-skip-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    cursor: pointer;
+    list-style: none;
+    font-size: 13px;
+    line-height: 1.4;
+    user-select: none;
+}
+
+.craft-restock-skip-summary::-webkit-details-marker {
+    display: none;
+}
+
+.craft-restock-skip-title {
+    color: var(--text);
+    font-weight: 500;
+}
+
+.craft-restock-skip-group[data-tone="muted"] .craft-restock-skip-title {
+    color: var(--muted);
+}
+
+.craft-restock-skip-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+}
+
+.craft-restock-skip-count {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--theme-subtle, #f4f6ee);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.craft-restock-skip-group[data-tone="warning"] .craft-restock-skip-count {
+    background: color-mix(in srgb, var(--warning, #b67628) 12%, transparent);
+    color: var(--warning, #9a5f17);
+}
+
+.craft-restock-skip-chevron {
+    display: inline-flex;
+    color: var(--muted);
+}
+
+.craft-restock-skip-chevron svg {
+    width: 14px;
+    height: 14px;
+    transition: transform 150ms ease-out;
+}
+
+.craft-restock-skip-group[open] > .craft-restock-skip-summary .craft-restock-skip-chevron svg {
+    transform: rotate(180deg);
+}
+
+.craft-restock-skip-list {
+    margin: 0;
+    padding: 4px 12px 10px;
+    list-style: none;
+    border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 240px;
+    overflow: auto;
+}
+
+.craft-restock-skip-item {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 14px;
+    padding: 4px 0;
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.craft-restock-skip-item + .craft-restock-skip-item {
+    border-top: 1px dashed color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.craft-restock-skip-name {
+    color: var(--text);
+    font-weight: 500;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.craft-restock-skip-reason {
+    color: var(--muted);
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+body[data-page] .craft-restock-skip-more {
+    margin: 0 12px 10px;
+    min-height: 28px;
+    padding: 3px 10px;
+    font-size: 12px;
+}
+
+@media (max-width: 640px) {
+    .craft-restock-result-bar {
+        flex-wrap: wrap;
+    }
+    .craft-restock-skip-item {
+        flex-direction: column;
+        gap: 2px;
+    }
+    .craft-restock-skip-reason {
+        text-align: left;
+    }
 }
 
 @media (max-width: 640px) {

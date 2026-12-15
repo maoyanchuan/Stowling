@@ -253,36 +253,207 @@
         return text.startsWith("minecraft:") ? text.slice("minecraft:".length) : text;
     }
 
-    /** @param {object|null|undefined} map @param {string} unit @returns {string} */
-    function formatItemCounts(map, unit) {
+    /** @param {string} itemId @returns {string} */
+    function baseItemId(itemId) {
+        const text = String(itemId || "").trim();
+        const at = text.indexOf("@");
+        return at >= 0 ? text.slice(0, at) : text;
+    }
+
+    /**
+     * @param {string} itemId
+     * @param {object|null|undefined} savedNames
+     * @param {Map<string, string>} [fallbackNames]
+     * @returns {string}
+     */
+    function resolveItemName(itemId, savedNames, fallbackNames = new Map()) {
+        const raw = String(itemId || "").trim();
+        if (!raw) return "目标箱";
+        const base = baseItemId(raw);
+        if (savedNames && typeof savedNames === "object") {
+            const direct = String(savedNames[raw] || "").trim();
+            if (direct) return direct;
+            const fromBase = String(savedNames[base] || "").trim();
+            if (fromBase) return fromBase;
+        }
+        if (fallbackNames instanceof Map) {
+            const mapped = fallbackNames.get(raw) || fallbackNames.get(base);
+            if (mapped) return mapped;
+        }
+        return shortItemName(base);
+    }
+
+    /**
+     * @param {object|null|undefined} map
+     * @param {string} unit
+     * @param {object|null|undefined} savedNames
+     * @param {Map<string, string>} [fallbackNames]
+     * @returns {string}
+     */
+    function formatItemCounts(map, unit, savedNames, fallbackNames = new Map()) {
         if (!map || typeof map !== "object") return "";
         const parts = [];
         for (const [itemId, count] of Object.entries(map)) {
             const n = Number(count);
             if (!Number.isFinite(n) || n <= 0) continue;
-            parts.push(`${shortItemName(itemId)} ${n} ${unit}`);
+            parts.push(`${resolveItemName(itemId, savedNames, fallbackNames)} ${n} ${unit}`);
         }
         return parts.join("、");
     }
 
-    /** @param {string} label @param {object|null|undefined} routed @returns {string} */
-    function formatRoutedLine(label, routed) {
-        if (!routed || typeof routed !== "object") return "";
-        const stages = [];
+    /**
+     * @param {string} label
+     * @param {object|null|undefined} routed
+     * @param {object|null|undefined} savedNames
+     * @param {Map<string, string>} [fallbackNames]
+     * @returns {{label: string, entries: Array<{stage: string, text: string}>} | null}
+     */
+    function buildRoutedSection(label, routed, savedNames, fallbackNames = new Map()) {
+        if (!routed || typeof routed !== "object") return null;
+        const entries = [];
         for (const [key, stageLabel] of ROUTE_LABELS) {
-            const text = formatItemCounts(routed[key], "件");
-            if (text) stages.push(`${stageLabel}：${text}`);
+            const text = formatItemCounts(routed[key], "件", savedNames, fallbackNames);
+            if (text) entries.push({stage: stageLabel, text});
         }
-        return stages.length ? `${label}（${stages.join("；")}）` : "";
+        return entries.length ? {label, entries} : null;
+    }
+
+    /**
+     * @param {string} reason
+     * @returns {{key: string, label: string, tone: string, order: number}}
+     */
+    function classifySkipReason(reason) {
+        const text = String(reason || "").trim();
+        if (/没有可用工位配方|没有可用工位/.test(text)) {
+            return {key: "no-recipe", label: "无可用工位配方", tone: "muted", order: 4};
+        }
+        if (/空盒|未取到|不一致|空间变化|失败|异常|核对|无法完成一小批/.test(text)) {
+            return {key: "issue", label: "异常或缺少空盒", tone: "warning", order: 0};
+        }
+        if (/原料不足|缺料|无法制作|不足一整盒/.test(text)) {
+            return {key: "shortage", label: "原料不足", tone: "warning", order: 1};
+        }
+        if (/库存未知|无法确认|核实/.test(text)) {
+            return {key: "verify", label: "库存待核实", tone: "neutral", order: 2};
+        }
+        if (/已满|额度|上限|按缓存跳过|现场盘点跳过|没有可直接交付/.test(text)) {
+            return {key: "capacity", label: "箱满或额度已满", tone: "neutral", order: 3};
+        }
+        return {key: "other", label: "其他跳过", tone: "neutral", order: 5};
+    }
+
+    /**
+     * @param {object} saved
+     * @param {Map<string, string>} [fallbackNames]
+     * @returns {Array<{itemId: string, name: string, items: number, boxes: number, countText: string}>}
+     */
+    function buildRestockedRows(saved, fallbackNames = new Map()) {
+        const itemsMap = saved?.restockedItems && typeof saved.restockedItems === "object"
+            ? saved.restockedItems : {};
+        const boxesMap = saved?.restockedBoxes && typeof saved.restockedBoxes === "object"
+            ? saved.restockedBoxes : {};
+        const ids = [];
+        const seen = new Set();
+        for (const id of [...Object.keys(itemsMap), ...Object.keys(boxesMap)]) {
+            if (seen.has(id)) continue;
+            seen.add(id);
+            ids.push(id);
+        }
+        const rows = [];
+        for (const itemId of ids) {
+            const items = Number(itemsMap[itemId] || 0);
+            const boxes = Number(boxesMap[itemId] || 0);
+            const validItems = Number.isFinite(items) && items > 0 ? items : 0;
+            const validBoxes = Number.isFinite(boxes) && boxes > 0 ? boxes : 0;
+            if (!validItems && !validBoxes) continue;
+            const countText = validBoxes && validItems
+                ? `${validBoxes} 盒（${validItems} 件）`
+                : validBoxes
+                    ? `${validBoxes} 盒`
+                    : `${validItems} 件`;
+            rows.push({
+                itemId,
+                name: resolveItemName(itemId, saved?.itemNames, fallbackNames),
+                items: validItems,
+                boxes: validBoxes,
+                countText
+            });
+        }
+        return rows;
+    }
+
+    /**
+     * @param {Array<object>} skippedTargets
+     * @param {object|null|undefined} savedNames
+     * @param {Map<string, string>} [zoneNames]
+     * @param {Map<string, string>} [fallbackNames]
+     * @returns {Array<{key: string, label: string, tone: string, order: number, count: number, items: Array<object>}>}
+     */
+    function buildSkipGroups(skippedTargets, savedNames, zoneNames = new Map(), fallbackNames = new Map()) {
+        if (!Array.isArray(skippedTargets) || !skippedTargets.length) return [];
+        const buckets = new Map();
+        for (const skip of skippedTargets) {
+            if (!skip || typeof skip !== "object") continue;
+            const reason = String(skip.reason || "已跳过").trim();
+            const bucket = classifySkipReason(reason);
+            let group = buckets.get(bucket.key);
+            if (!group) {
+                group = {...bucket, count: 0, items: []};
+                buckets.set(bucket.key, group);
+            }
+            const zoneName = zoneNames.get("category-zone:" + skip.categoryZoneId)
+                || zoneNames.get(String(skip.categoryZoneId || "")) || "";
+            const itemName = skip.itemId
+                ? resolveItemName(skip.itemId, savedNames, fallbackNames) : "目标箱";
+            group.count += 1;
+            group.items.push({
+                zoneName,
+                itemId: String(skip.itemId || ""),
+                itemName,
+                reason
+            });
+        }
+        return [...buckets.values()].sort((a, b) => a.order - b.order);
+    }
+
+    /**
+     * @param {object} saved
+     * @param {Array<object>} restockedRows
+     * @param {boolean} failed
+     * @returns {string}
+     */
+    function buildCompactHeadline(saved, restockedRows, failed) {
+        const summary = String(saved?.summary || "").trim();
+        if (failed && summary) return summary;
+        const totalItems = restockedRows.reduce((sum, row) => sum + row.items, 0);
+        const totalBoxes = restockedRows.reduce((sum, row) => sum + row.boxes, 0);
+        const quotaMatch = summary.match(/本轮合成\s*(\d+)\s*\/\s*(\d+)\s*盒/);
+        const quotaText = quotaMatch ? `${quotaMatch[1]}/${quotaMatch[2]} 盒` : "";
+        if (restockedRows.length) {
+            const previewNames = restockedRows.slice(0, 3).map((row) => row.name).join("、");
+            const preview = restockedRows.length > 3
+                ? `${previewNames} 等 ${restockedRows.length} 种` : previewNames;
+            const amount = totalItems > 0
+                ? `已补 ${totalItems} 件`
+                : `已补 ${totalBoxes} 盒`;
+            const head = quotaText ? `${amount} · ${quotaText}` : amount;
+            return `${head}（${preview}）`;
+        }
+        if (summary) {
+            const firstClause = summary.split(/[；;。\n]/)[0].trim();
+            return firstClause || summary;
+        }
+        return "补货完成";
     }
 
     /**
      * @param {object|null|undefined} task
      * @param {object|null|undefined} latestRun
      * @param {Map<string, string>} [zoneNames]
-     * @returns {{headline: string, tone: string, chips: string[], details: string[]} | null}
+     * @param {Map<string, string>} [fallbackNames]
+     * @returns {object | null}
      */
-    function formatResultCard(task, latestRun, zoneNames = new Map()) {
+    function formatResultCard(task, latestRun, zoneNames = new Map(), fallbackNames = new Map()) {
         const cleanMessage = String(latestRun?.message || "")
             .replace(/^第 [\d.]+ 步（[^）]+）执行失败[:：]\s*/, "")
             .trim();
@@ -296,9 +467,15 @@
                     : (cleanMessage || (latestRun.state === "WAITING" ? "等待确认中…" : "正在补货…"));
             return {
                 headline,
+                compactHeadline: headline,
                 tone: latestRun.state === "INTERRUPTION_FAILED" ? "error" : "active",
-                chips: [],
-                details: []
+                badges: [],
+                metaTags: [],
+                restockedRows: [],
+                routedSections: [],
+                skipGroups: [],
+                totalSkipped: 0,
+                hasDetails: false
             };
         }
 
@@ -308,39 +485,46 @@
         if (matchesLatest) {
             const failed = latestRun?.state === "FAILED"
                 || /待回收|核对|失败/.test(String(saved.summary || ""));
-            const chips = [];
-            const restockedText = formatItemCounts(saved.restockedItems, "件")
-                || formatItemCounts(saved.restockedBoxes, "盒");
-            if (restockedText) chips.push(`已补：${restockedText}`);
-            if (saved.usedMultiLevelCrafting) chips.push("已触发多级合成");
+            const restockedRows = buildRestockedRows(saved, fallbackNames);
+            const metaTags = [];
+            if (saved.usedMultiLevelCrafting) metaTags.push("已触发多级合成");
             if (Number(saved.reusedSourceBoxes) > 0) {
-                chips.push(`复用原料盒 ${saved.reusedSourceBoxes} 只`);
+                metaTags.push(`复用原料盒 ${saved.reusedSourceBoxes} 只`);
             }
-            if (saved.reachedBoxLimit) chips.push("已达合成上限");
-            const details = [];
-            const surplusLine = formatRoutedLine("超产去向", saved.surplus);
-            if (surplusLine) details.push(surplusLine);
-            const byproductLine = formatRoutedLine("副产物去向", saved.byproducts);
-            if (byproductLine) details.push(byproductLine);
-            if (Array.isArray(saved.skippedTargets) && saved.skippedTargets.length) {
-                const items = saved.skippedTargets.slice(0, 4).map((skip) => {
-                    const zoneName = zoneNames.get("category-zone:" + skip.categoryZoneId)
-                        || zoneNames.get(String(skip.categoryZoneId || "")) || "";
-                    const itemLabel = skip.itemId ? shortItemName(skip.itemId) : "目标箱";
-                    const prefix = zoneName ? `${zoneName} · ${itemLabel}` : itemLabel;
-                    return `${prefix}（${skip.reason || "已跳过"}）`;
-                });
-                const extra = saved.skippedTargets.length > 4
-                    ? ` 等共 ${saved.skippedTargets.length} 项` : "";
-                details.push(`跳过：${items.join("；")}${extra}`);
-            }
+            if (saved.reachedBoxLimit) metaTags.push("已达合成上限");
+            const routedSections = [
+                buildRoutedSection("超产去向", saved.surplus, saved.itemNames, fallbackNames),
+                buildRoutedSection("副产物去向", saved.byproducts, saved.itemNames, fallbackNames)
+            ].filter(Boolean);
+            const skipGroups = buildSkipGroups(
+                saved.skippedTargets, saved.itemNames, zoneNames, fallbackNames
+            );
+            const totalSkipped = skipGroups.reduce((sum, group) => sum + group.count, 0);
+            const badges = [];
+            const issueGroup = skipGroups.find((g) => g.key === "issue");
+            const shortageGroup = skipGroups.find((g) => g.key === "shortage");
+            if (issueGroup) badges.push({label: `异常 ${issueGroup.count} 项`, tone: "warning"});
+            if (shortageGroup) badges.push({label: `缺料 ${shortageGroup.count} 项`, tone: "warning"});
             const headline = String(saved.summary || "").trim()
-                || (restockedText ? `补货完成：${restockedText}` : "补货完成");
+                || (restockedRows.length
+                    ? `补货完成：${restockedRows.map((r) => `${r.name} ${r.countText}`).join("、")}`
+                    : "补货完成");
+            const compactHeadline = buildCompactHeadline(saved, restockedRows, failed);
+            const hasDetails = Boolean(
+                restockedRows.length || metaTags.length || routedSections.length
+                || totalSkipped || (headline && headline !== compactHeadline)
+            );
             return {
                 headline,
+                compactHeadline,
                 tone: failed ? "error" : "idle",
-                chips,
-                details
+                badges,
+                metaTags,
+                restockedRows,
+                routedSections,
+                skipGroups,
+                totalSkipped,
+                hasDetails
             };
         }
 
@@ -351,11 +535,18 @@
                 : state === "SKIPPED" ? "已跳过"
                 : state === "PREEMPTED" ? "已中断"
                 : "补货完成";
+            const headline = cleanMessage ? `${prefix}：${cleanMessage}` : prefix;
             return {
-                headline: cleanMessage ? `${prefix}：${cleanMessage}` : prefix,
+                headline,
+                compactHeadline: headline,
                 tone: state === "FAILED" ? "error" : "idle",
-                chips: [],
-                details: []
+                badges: [],
+                metaTags: [],
+                restockedRows: [],
+                routedSections: [],
+                skipGroups: [],
+                totalSkipped: 0,
+                hasDetails: false
             };
         }
         return null;
@@ -603,6 +794,9 @@
     let resourcesData = {coordinates: [], regions: [], warehouses: [], categoryZones: [], catalog: {}};
     let categoryZoneNames = new Map();
     let resourceNames = new Map();
+    let catalogItemNames = new Map();
+    let catalogLoaded = false;
+    const expandedResults = new Set();
     let nextTimes = new Map();
     let runStates = new Map();
     let recentRuns = [];
@@ -966,27 +1160,184 @@
         };
     }
 
+    const SKIP_PREVIEW_LIMIT = 50;
+
+    /** @param {object} group @returns {HTMLElement} */
+    function renderSkipGroupNode(group) {
+        const details = S.element("details", "craft-restock-skip-group");
+        details.dataset.tone = group.tone;
+        const summary = S.element("summary", "craft-restock-skip-summary");
+        const title = S.element("span", "craft-restock-skip-title", group.label);
+        const count = S.element("span", "craft-restock-skip-count", `${group.count} 项`);
+        const arrow = S.element("span", "craft-restock-skip-chevron");
+        arrow.setAttribute("aria-hidden", "true");
+        arrow.append(chevronIcon("m6 9 6 6 6-6"));
+        const right = S.element("span", "craft-restock-skip-meta");
+        right.append(count, arrow);
+        summary.append(title, right);
+        const listEl = S.element("ul", "craft-restock-skip-list");
+        const appendItems = (slice) => {
+            for (const item of slice) {
+                const li = S.element("li", "craft-restock-skip-item");
+                const nameText = item.zoneName
+                    ? `${item.zoneName} · ${item.itemName}` : item.itemName;
+                li.append(
+                    S.element("span", "craft-restock-skip-name", nameText),
+                    S.element("span", "craft-restock-skip-reason", item.reason)
+                );
+                listEl.append(li);
+            }
+        };
+        appendItems(group.items.slice(0, SKIP_PREVIEW_LIMIT));
+        details.append(summary, listEl);
+        if (group.items.length > SKIP_PREVIEW_LIMIT) {
+            const moreBtn = S.element(
+                "button",
+                "ghost compact craft-restock-skip-more",
+                `显示其余 ${group.items.length - SKIP_PREVIEW_LIMIT} 项`
+            );
+            moreBtn.type = "button";
+            moreBtn.addEventListener("click", () => {
+                appendItems(group.items.slice(SKIP_PREVIEW_LIMIT));
+                moreBtn.remove();
+            });
+            details.append(moreBtn);
+        }
+        return details;
+    }
+
     /** @param {object} cardRow @param {object} task */
     function renderResultBlock(cardRow, task) {
-        const cardData = formatResultCard(task, latestRunFor(task.id), categoryZoneNames);
+        const cardData = formatResultCard(task, latestRunFor(task.id), categoryZoneNames, catalogItemNames);
         if (!cardData) {
+            cardRow.resultSignature = "";
             cardRow.result.hidden = true;
             cardRow.result.replaceChildren();
             return;
         }
+        const open = cardData.hasDetails && expandedResults.has(task.id);
+        const signature = JSON.stringify({cardData, open});
+        if (cardRow.resultSignature === signature && !cardRow.result.hidden) {
+            return;
+        }
+        cardRow.resultSignature = signature;
         cardRow.result.hidden = false;
         cardRow.result.dataset.tone = cardData.tone;
         cardRow.result.replaceChildren();
-        cardRow.result.append(S.element("span", "craft-restock-result-summary", cardData.headline));
-        if (cardData.chips.length) {
-            const chipsRow = S.element("span", "craft-restock-result-chips");
-            for (const chip of cardData.chips) {
-                chipsRow.append(S.element("span", "craft-restock-result-chip", chip));
-            }
-            cardRow.result.append(chipsRow);
+
+        const bar = S.element("div", "craft-restock-result-bar");
+        const lead = S.element("div", "craft-restock-result-lead");
+        if (cardData.tone === "active") {
+            const dot = S.element("span", "craft-restock-live-dot");
+            dot.setAttribute("aria-hidden", "true");
+            lead.append(dot);
         }
-        for (const detail of cardData.details) {
-            cardRow.result.append(S.element("span", "craft-restock-result-detail", detail));
+        lead.append(S.element("span", "craft-restock-result-summary", cardData.compactHeadline));
+        for (const badge of cardData.badges) {
+            const pill = S.element("span", "craft-restock-result-badge", badge.label);
+            pill.dataset.tone = badge.tone;
+            lead.append(pill);
+        }
+        bar.append(lead);
+
+        if (cardData.hasDetails) {
+            const panelId = `craft-restock-detail-${task.id}`;
+            const toggleBtn = S.element(
+                "button",
+                "ghost compact craft-restock-detail-toggle",
+                open ? "收起明细" : "查看明细"
+            );
+            toggleBtn.type = "button";
+            toggleBtn.setAttribute("aria-expanded", String(open));
+            toggleBtn.setAttribute("aria-controls", panelId);
+            toggleBtn.append(chevronIcon("m6 9 6 6 6-6"));
+            toggleBtn.addEventListener("click", () => {
+                if (expandedResults.has(task.id)) expandedResults.delete(task.id);
+                else expandedResults.add(task.id);
+                cardRow.resultSignature = "";
+                const latestTask = tasks.find((item) => item.id === task.id) || task;
+                renderResultBlock(cardRow, latestTask);
+            });
+            bar.append(toggleBtn);
+            cardRow.result.append(bar);
+
+            if (open) {
+                const panel = S.element("div", "craft-restock-result-panel");
+                panel.id = panelId;
+
+                const overview = S.element("div", "craft-restock-detail-section");
+                overview.append(
+                    S.element("h4", "craft-restock-detail-heading", "本轮概况"),
+                    S.element("p", "craft-restock-overview-text", cardData.headline)
+                );
+                if (cardData.metaTags.length) {
+                    const tags = S.element("div", "craft-restock-result-chips");
+                    for (const tag of cardData.metaTags) {
+                        tags.append(S.element("span", "craft-restock-result-chip", tag));
+                    }
+                    overview.append(tags);
+                }
+                panel.append(overview);
+
+                if (cardData.restockedRows.length) {
+                    const section = S.element("div", "craft-restock-detail-section");
+                    section.append(S.element(
+                        "h4",
+                        "craft-restock-detail-heading",
+                        `已补物品 · ${cardData.restockedRows.length} 种`
+                    ));
+                    const itemsList = S.element("ul", "craft-restock-item-list");
+                    for (const item of cardData.restockedRows) {
+                        const li = S.element("li", "craft-restock-item-row");
+                        li.append(
+                            S.element("span", "craft-restock-item-name", item.name),
+                            S.element("span", "craft-restock-item-count", item.countText)
+                        );
+                        itemsList.append(li);
+                    }
+                    section.append(itemsList);
+                    panel.append(section);
+                }
+
+                if (cardData.routedSections.length) {
+                    const section = S.element("div", "craft-restock-detail-section");
+                    section.append(S.element("h4", "craft-restock-detail-heading", "超产与副产物"));
+                    const routedList = S.element("div", "craft-restock-routed-list");
+                    for (const routed of cardData.routedSections) {
+                        const block = S.element("div", "craft-restock-routed-block");
+                        block.append(S.element("span", "craft-restock-routed-label", routed.label));
+                        for (const entry of routed.entries) {
+                            block.append(S.element(
+                                "span",
+                                "craft-restock-routed-entry",
+                                `${entry.stage}：${entry.text}`
+                            ));
+                        }
+                        routedList.append(block);
+                    }
+                    section.append(routedList);
+                    panel.append(section);
+                }
+
+                if (cardData.skipGroups.length) {
+                    const section = S.element("div", "craft-restock-detail-section");
+                    section.append(S.element(
+                        "h4",
+                        "craft-restock-detail-heading",
+                        `跳过目标 · 共 ${cardData.totalSkipped} 项`
+                    ));
+                    const groupsWrap = S.element("div", "craft-restock-skip-groups");
+                    for (const group of cardData.skipGroups) {
+                        groupsWrap.append(renderSkipGroupNode(group));
+                    }
+                    section.append(groupsWrap);
+                    panel.append(section);
+                }
+
+                cardRow.result.append(panel);
+            }
+        } else {
+            cardRow.result.append(bar);
         }
     }
 
@@ -1314,7 +1665,31 @@
     }
 
     /** @returns {Promise<void>} */
+    async function loadCatalogFallback() {
+        if (catalogLoaded) return;
+        catalogLoaded = true;
+        try {
+            const entries = await S.request("/v1/material-catalog");
+            if (!Array.isArray(entries)) return;
+            const next = new Map();
+            for (const entry of entries) {
+                if (entry?.id && entry?.name) {
+                    next.set(String(entry.id), String(entry.name));
+                }
+            }
+            if (next.size) {
+                catalogItemNames = next;
+                for (const row of savedCards.values()) row.resultSignature = "";
+                controls();
+            }
+        } catch {
+            // Optional fallback for older saved results; ignore when endpoint is unavailable.
+        }
+    }
+
+    /** @returns {Promise<void>} */
     async function loadResources() {
+        void loadCatalogFallback();
         const [response, resources] = await Promise.all([
             S.request(endpoint),
             window.StowlingResourcePicker.load()

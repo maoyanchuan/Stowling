@@ -105,6 +105,19 @@ class CraftRestockApiTest {
         assertFalse(new WebPermissions(Map.of(), Map.of("refresh_cache", "edit")).allows(module, "view"));
     }
 
+    @Test void legacyResultConstructorsAndJsonDefaultToEmptyNames() {
+        var routes = new CraftRestockResult.Destinations(Map.of(), Map.of(), Map.of(), Map.of());
+        var old = new CraftRestockResult(UUID.randomUUID(), 1000, "旧结果", Map.of(), false, false,
+                0, routes, routes, List.of());
+        assertEquals(Map.of(), old.itemNames());
+        var previous = new CraftRestockResult(old.runId(), 1000, old.summary(), Map.of(), false, false,
+                0, routes, routes, List.of(), Map.of("minecraft:stone", 3), List.of());
+        assertEquals(Map.of(), previous.itemNames());
+        var json = V2Json.gson().toJsonTree(previous).getAsJsonObject();
+        json.remove("itemNames");
+        assertEquals(previous, V2Json.gson().fromJson(json, CraftRestockResult.class));
+    }
+
     @Test void settingsAndLatestResultSurviveEditAndReload() throws Exception {
         try (var http = server()) {
             var body = request();
@@ -126,10 +139,12 @@ class CraftRestockApiTest {
 
             var routes = new CraftRestockResult.Destinations(Map.of("minecraft:stone", 2),
                     Map.of("minecraft:stone", 7), Map.of(), Map.of("minecraft:stone", 1));
+            var names = Map.of("minecraft:stone", "石头", "minecraft:bucket", "桶", "minecraft:quartz", "下界石英");
             var result = new CraftRestockResult(UUID.randomUUID(), 1000, "补了两盒石头",
                     Map.of("minecraft:stone", 2), true, true, 1, routes,
                     new CraftRestockResult.Destinations(Map.of(), Map.of(), Map.of("minecraft:bucket", 1), Map.of()),
-                    List.of(new CraftRestockResult.SkippedTarget(first.id(), "minecraft:quartz", "缺原料")));
+                    List.of(new CraftRestockResult.SkippedTarget(first.id(), "minecraft:quartz", "缺原料")),
+                    Map.of("minecraft:stone", 3456), List.of(), names);
             store.recordRestockResult(id, result);
             var older = new CraftRestockResult(UUID.randomUUID(), 999, "上一轮", Map.of(), false, false,
                     0, routes, routes, List.of());
@@ -156,7 +171,11 @@ class CraftRestockApiTest {
             assertTrue(CraftRestockConfig.from(task.steps().getFirst().parameters()).continuous());
             assertEquals(List.of(1,3,9,27), CraftRestockConfig.from(task.steps().getFirst().parameters()).boxStages());
             assertEquals(result, task.lastRestockResult());
-            assertEquals(params, params(send(http, "GET", path, null, 200)));
+            var detail = send(http, "GET", path, null, 200);
+            assertEquals(params, params(detail));
+            var json = detail.getAsJsonObject("lastRestockResult");
+            assertEquals(V2Json.gson().toJsonTree(names), json.get("itemNames"));
+            assertEquals(result, V2Json.gson().fromJson(json, CraftRestockResult.class));
             send(http, "DELETE", path, revision(edited), 200);
             send(http, "GET", path, null, 404);
         }

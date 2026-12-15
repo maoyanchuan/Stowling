@@ -937,11 +937,36 @@ body[data-page] .rail-meter[data-state="cancelled"] i.is-filled {
 }
 
 body[data-page] .rail-progress-detail {
-    margin: 8px 0 0;
+    margin: 9px 0 0;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 12.5px;
     line-height: 1.5;
     overflow-wrap: anywhere;
+}
+
+body[data-page] .rail-progress-detail:is([data-state="running"], [data-state="flowing"], [data-state="warning"]) {
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+    background: color-mix(in srgb, var(--accent-soft) 52%, var(--panel));
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+}
+
+body[data-page] .rail-progress-detail[data-state="warning"] {
+    border-color: color-mix(in srgb, var(--warning) 35%, var(--line));
+    background: color-mix(in srgb, var(--warning) 10%, var(--panel));
+}
+
+body[data-page] .rail-progress-detail[data-state="failed"] {
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line));
+    background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+    color: var(--danger);
+    font-size: 13px;
+    font-weight: 500;
 }
 
 body[data-page] :is(.rail-queue-list, .rail-log-list)::-webkit-scrollbar {
@@ -1151,13 +1176,50 @@ body[data-page] .rail-log-entry:last-child {
     border-left-color: transparent;
 }
 
-body[data-page] .rail-log-entry > .rail-log-time {
+body[data-page] .rail-log-entry > .rail-log-time,
+body[data-page] .rail-log-meta .rail-log-time {
     display: block;
     color: var(--muted);
     font-family: var(--mono);
     font-size: 12px;
     line-height: 1.5;
     font-variant-numeric: tabular-nums;
+}
+
+body[data-page] .rail-log-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 7px;
+}
+
+body[data-page] .rail-log-task {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 6px;
+    border-radius: 5px;
+    background: var(--theme-subtle);
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.65;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body[data-page] .rail-log-text {
+    margin: 3px 0 0;
+    color: var(--text);
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1.48;
+    overflow-wrap: anywhere;
+}
+
+body[data-page] .rail-log-entry.is-error .rail-log-text {
+    color: var(--danger);
 }
 
 body[data-page] .rail-log-entry > strong {

@@ -557,6 +557,39 @@
         };
     }
 
+    function restockProgress(run) {
+        if (run.state !== "RUNNING" && run.state !== "WAITING") return null;
+        const raw = asText(run.message);
+        if (!raw) return null;
+        const roundMatch = /^(.*?)\s*·\s*本轮\s*(\d+)\/(\d+)\s*盒$/.exec(raw);
+        if (roundMatch) {
+            const done = Number(roundMatch[2]);
+            const total = Number(roundMatch[3]);
+            if (total > 0) {
+                return {
+                    done: Math.min(done, total),
+                    total,
+                    label: `${done}/${total} 盒`,
+                    detail: roundMatch[1].trim()
+                };
+            }
+        }
+        const chestMatch = /^(.*?)\s*·\s*(\d+)\/(\d+)\s*箱$/.exec(raw);
+        if (chestMatch) {
+            const done = Number(chestMatch[2]);
+            const total = Number(chestMatch[3]);
+            if (total > 0) {
+                return {
+                    done: Math.min(done, total),
+                    total,
+                    label: `${done}/${total} 箱`,
+                    detail: chestMatch[1].trim()
+                };
+            }
+        }
+        return null;
+    }
+
     /**
      * @param {number} [limit]
      * @returns {object}
@@ -682,6 +715,15 @@
                 baseline.set(key, fingerprint);
                 // The live meter owns this row. Only exceptions and results go into history.
                 if (refreshProgress(item.snapshot)) continue;
+                const restockTick = restockProgress(item.snapshot);
+                if (restockTick) {
+                    const phaseKey = `restock-phase:${item.runId}`;
+                    const phaseText = progressMessage(item.snapshot);
+                    if (phaseText && baseline.get(phaseKey) === `${item.snapshot.state}:${phaseText}`) {
+                        continue;
+                    }
+                    baseline.set(phaseKey, `${item.snapshot.state}:${phaseText}`);
+                }
                 append(makeRunEntry(
                     item.runId,
                     item.snapshot,
@@ -841,7 +883,14 @@
         }
         const restocked = raw.match(/已补 \d+ 件/);
         if (restocked && run.state === "SUCCEEDED") return restocked[0];
-        const message = raw.replace(/^第 [\d.]+ 步（[^）]+）\s*(?:执行失败)?[：:]?\s*/, "")
+        let cleanedRaw = raw;
+        if (run.state === "RUNNING" || run.state === "WAITING") {
+            cleanedRaw = cleanedRaw
+                .replace(/\s*·\s*本轮\s*\d+\/\d+\s*盒$/, "")
+                .replace(/\s*·\s*\d+\/\d+\s*箱$/, "")
+                .trim();
+        }
+        const message = cleanedRaw.replace(/^第 [\d.]+ 步（[^）]+）\s*(?:执行失败)?[：:]?\s*/, "")
             .replace(/^等待安全节点进食.*$/, "准备进食")
             .replace(/^进食已结束，从安全节点恢复.*$/, "进食结束后继续任务")
             .replace(/^.*已暂停：正在进食$/, "正在进食")
@@ -857,6 +906,9 @@
             .replace(/[（(]?-?\d+\s*[,，]\s*-?\d+\s*[,，]\s*-?\d+[）)]?/g, "")
             .trim();
         if (/未确认|待核实|待核对/.test(message) && run.state === "FAILED") return "请核对操作结果";
+        if (/^正在/.test(message) && !/接口|模块|[{}\[\]=]/.test(message)) {
+            return message.length > 44 ? message.slice(0, 43) + "…" : message;
+        }
         // Use a short player-facing clause, never a raw operation, item ID or argument list.
         const parts = message.split(/[，,；;。\n]/).map(part => part.trim())
             .filter(part => /[\u4e00-\u9fff]/.test(part)
@@ -864,7 +916,7 @@
         const reason = run.state === "FAILED" && parts.find(part => /失败|不足|未能|无法|超时|已满|不匹配/.test(part));
         const brief = reason || parts[0] || "";
         if (!brief && run.state === "FAILED") return "请查看日志";
-        return brief.length > 22 ? brief.slice(0, 21) + "…" : brief;
+        return brief.length > 44 ? brief.slice(0, 43) + "…" : brief;
     }
 
     function duration(first, last) {
@@ -1084,6 +1136,7 @@
         queueEntries,
         createLogBuffer,
         refreshProgress,
+        restockProgress,
         progressMessage,
         diagnosticMessage,
         exportDiagnostics,

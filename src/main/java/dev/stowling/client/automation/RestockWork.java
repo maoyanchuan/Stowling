@@ -14,6 +14,7 @@ import java.util.function.IntConsumer;
 interface RestockWork {
     record Target(UUID zone, String item, int limit, List<RestockTargets.Candidate> candidates) {}
     List<Target> targets();
+    default String displayName(String itemId) { return RestockItemNames.fallback(itemId); }
     int stackLimit(String key);
     Set<WorkstationType> stations();
     List<ContainerTarget> sources(List<ContainerTarget> supplies);

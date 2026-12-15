@@ -181,27 +181,64 @@ const doneCard = model.formatResultCard(
         id: "t1",
         lastRestockResult: {
             runId: "r1",
-            summary: "实补石头 2 盒，石英因缺料跳过",
+            summary: "已达每轮合成总上限；本轮合成 9 / 9 盒；已补 3456 件，复用 1 只原料盒",
+            restockedItems: {"minecraft:stone": 3456},
             restockedBoxes: {"minecraft:stone": 2},
+            itemNames: {
+                "minecraft:stone": "石头",
+                "minecraft:bucket": "桶",
+                "minecraft:quartz": "下界石英",
+                "minecraft:coal_ore": "煤矿石"
+            },
             usedMultiLevelCrafting: true,
             reachedBoxLimit: true,
             reusedSourceBoxes: 1,
             surplus: {target: {"minecraft:stone": 2}, robotWarehouse: {"minecraft:stone": 7}, overflow: {}, inventory: {}},
             byproducts: {target: {}, robotWarehouse: {}, overflow: {"minecraft:bucket": 1}, inventory: {}},
-            skippedTargets: [{categoryZoneId: "z1", itemId: "minecraft:quartz", reason: "原料不足 1 盒"}]
+            skippedTargets: [
+                {categoryZoneId: "z1", itemId: "minecraft:coal_ore", reason: "没有可用工位配方"},
+                {categoryZoneId: "z1", itemId: "minecraft:quartz", reason: "原料不足 1 盒"}
+            ]
         }
     },
     {runId: "r1", state: "SUCCEEDED", message: "完成"},
     new Map([["category-zone:z1", "建材区"]])
 );
 assert.equal(doneCard.tone, "idle");
-assert.ok(doneCard.chips.includes("已补：stone 2 盒"));
-assert.ok(doneCard.chips.includes("已触发多级合成"));
-assert.ok(doneCard.chips.includes("复用原料盒 1 只"));
-assert.ok(doneCard.chips.includes("已达合成上限"));
-assert.ok(doneCard.details.some((line) => line.includes("超产去向") && line.includes("机器人仓库：stone 7 件")));
-assert.ok(doneCard.details.some((line) => line.includes("副产物去向") && line.includes("溢出点：bucket 1 件")));
-assert.ok(doneCard.details.some((line) => line.includes("建材区") && line.includes("原料不足 1 盒")));
+assert.equal(doneCard.compactHeadline, "已补 3456 件 · 9/9 盒（石头）");
+assert.equal(doneCard.hasDetails, true);
+assert.deepEqual(doneCard.badges, [{label: "缺料 1 项", tone: "warning"}]);
+assert.deepEqual(doneCard.metaTags, ["已触发多级合成", "复用原料盒 1 只", "已达合成上限"]);
+assert.equal(doneCard.restockedRows.length, 1);
+assert.equal(doneCard.restockedRows[0].name, "石头");
+assert.equal(doneCard.restockedRows[0].countText, "2 盒（3456 件）");
+assert.ok(doneCard.routedSections.some((sec) => sec.label === "超产去向"
+    && sec.entries.some((e) => e.stage === "机器人仓库" && e.text.includes("石头 7 件"))));
+assert.ok(doneCard.routedSections.some((sec) => sec.label === "副产物去向"
+    && sec.entries.some((e) => e.stage === "溢出点" && e.text.includes("桶 1 件"))));
+assert.equal(doneCard.totalSkipped, 2);
+assert.deepEqual(doneCard.skipGroups.map((g) => g.key), ["shortage", "no-recipe"]);
+assert.equal(doneCard.skipGroups[0].items[0].zoneName, "建材区");
+assert.equal(doneCard.skipGroups[0].items[0].itemName, "下界石英");
+assert.equal(doneCard.skipGroups[1].items[0].itemName, "煤矿石");
+
+// 旧结果缺失 itemNames 时支持通过目录映射回退中文名
+const fallbackCard = model.formatResultCard(
+    {
+        id: "t1",
+        lastRestockResult: {
+            runId: "r2",
+            summary: "补货完成",
+            restockedBoxes: {"minecraft:stone_stairs": 3},
+            skippedTargets: []
+        }
+    },
+    {runId: "r2", state: "SUCCEEDED", message: "完成"},
+    new Map(),
+    new Map([["minecraft:stone_stairs", "石楼梯"]])
+);
+assert.equal(fallbackCard.restockedRows[0].name, "石楼梯");
+assert.equal(fallbackCard.compactHeadline, "已补 3 盒（石楼梯）");
 
 const failCard = model.formatResultCard(
     {

@@ -57,6 +57,10 @@ final class MinecraftRestockWork implements RestockWork {
         return result;
     }
 
+    public String displayName(String itemId) {
+        return RestockItemNames.displayName(client.getResourceManager(), itemId);
+    }
+
     public int stackLimit(String key) { return context.foodConsumption().maxStackSize(ItemIdentity.base(key)); }
 
     private BlockPosition point(ResourceReference ref) {
@@ -142,7 +146,7 @@ final class MinecraftRestockWork implements RestockWork {
             private TaskModuleResult progress(TaskModuleResult r) {
                 if (!ClassificationTransfers.pending(r)) return r;
                 int processed = read.successfulCount() + read.failures().size();
-                return new TaskModuleResult(r.state(), processed + "/" + targets.size() + " 箱 · " + r.message(),
+                return new TaskModuleResult(r.state(), processed + "/" + targets.size() + " 箱",
                         r.unconfirmed(), r.unreachableTarget(), r.containerReceipt());
             }
         };
@@ -309,7 +313,8 @@ final class MinecraftRestockWork implements RestockWork {
             public TaskModuleResult start() { return tick(); }
             public TaskModuleResult tick() {
                 var r = stopping ? execution.cancel() : execution.poll();
-                if (r.state() == CraftingExecutionResult.State.PENDING) return TaskModuleResult.running(r.reason());
+                if (r.state() == CraftingExecutionResult.State.PENDING)
+                    return TaskModuleResult.running(craftProgress(plan, r.completedSteps(), MinecraftRestockWork.this::displayName));
                 done.accept(r);
                 if (r.unconfirmedCrafts() > 0 || !r.residues().isEmpty())
                     return TaskModuleResult.failed("制作数量或工位残留待核对：" + r.reason());
@@ -320,6 +325,15 @@ final class MinecraftRestockWork implements RestockWork {
             }
             public void cancel() { stopping = true; }
         };
+    }
+
+    static String craftProgress(CraftingPlan plan, int completed, Function<String,String> displayName) {
+        String target = displayName.apply(plan.targetKey());
+        if (completed >= plan.steps().size()) return "正在合成" + target;
+        String item = plan.steps().get(completed).resultPerCraft().itemKey();
+        String message = item.equals(plan.targetKey()) ? "正在合成" + target
+                : "正在合成" + displayName.apply(item) + "（用于制作" + target + "）";
+        return plan.steps().size() == 1 ? message : message + " · 第 " + (completed + 1) + "/" + plan.steps().size() + " 步";
     }
 
     private static <T> TaskModuleExecutor future(CompletionStage<T> stage, Function<T,TaskModuleResult> done) {

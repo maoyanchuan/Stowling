@@ -8,7 +8,15 @@ import java.util.UUID;
 public record CraftRestockResult(UUID runId, long finishedAtEpochMilli, String summary,
         Map<String, Integer> restockedBoxes, boolean usedMultiLevelCrafting, boolean reachedBoxLimit,
         int reusedSourceBoxes, Destinations surplus, Destinations byproducts, List<SkippedTarget> skippedTargets,
-        Map<String, Integer> restockedItems, List<TargetNote> targetNotes) {
+        Map<String, Integer> restockedItems, List<TargetNote> targetNotes, Map<String, String> itemNames) {
+    public CraftRestockResult(UUID runId, long finishedAtEpochMilli, String summary, Map<String, Integer> restockedBoxes,
+            boolean usedMultiLevelCrafting, boolean reachedBoxLimit, int reusedSourceBoxes, Destinations surplus,
+            Destinations byproducts, List<SkippedTarget> skippedTargets, Map<String, Integer> restockedItems,
+            List<TargetNote> targetNotes) {
+        this(runId, finishedAtEpochMilli, summary, restockedBoxes, usedMultiLevelCrafting, reachedBoxLimit,
+                reusedSourceBoxes, surplus, byproducts, skippedTargets, restockedItems, targetNotes, Map.of());
+    }
+
     public CraftRestockResult(UUID runId, long finishedAtEpochMilli, String summary, Map<String, Integer> restockedBoxes,
             boolean usedMultiLevelCrafting, boolean reachedBoxLimit, int reusedSourceBoxes, Destinations surplus,
             Destinations byproducts, List<SkippedTarget> skippedTargets) {
@@ -18,6 +26,7 @@ public record CraftRestockResult(UUID runId, long finishedAtEpochMilli, String s
     public record TargetNote(UUID categoryZoneId, String itemId, String message) {}
 
     public CraftRestockResult {
+        itemNames = itemNames == null ? Map.of() : Map.copyOf(itemNames);
         restockedItems = restockedItems == null ? Map.of() : Map.copyOf(restockedItems);
         targetNotes = targetNotes == null ? List.of() : List.copyOf(targetNotes);
         restockedBoxes = Map.copyOf(restockedBoxes);

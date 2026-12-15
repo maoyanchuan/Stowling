@@ -6,10 +6,20 @@ import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.*;
 import dev.stowling.v2.runtime.modules.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.packs.PackLocationInfo;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.VanillaPackResourcesBuilder;
+import net.minecraft.server.packs.repository.PackSource;
+import net.minecraft.server.packs.resources.MultiPackResourceManager;
+import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CraftRestockRoundTest {
@@ -64,6 +74,43 @@ class CraftRestockRoundTest {
         throw new AssertionError("补货未结束 " + world.events);
     }
 
+    @Test void chineseNamesFollowResourcesAndFallBackToHoverNameThenBaseId(@TempDir Path assets) throws Exception {
+        MinecraftTestBootstrap.initialize();
+        var file = Files.createDirectories(assets.resolve("minecraft/lang")).resolve("zh_cn.json");
+        Files.writeString(file, """
+                {"block.minecraft.stone_pressure_plate":"石质压力板","item.minecraft.bucket":"桶"}
+                """);
+        var pack = new VanillaPackResourcesBuilder().exposeNamespace("minecraft")
+                .pushAssetPath(PackType.CLIENT_RESOURCES, assets)
+                .build(new PackLocationInfo("test", Component.literal("test"), PackSource.DEFAULT, Optional.empty()));
+        try (var resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, List.of(pack))) {
+            assertEquals("石质压力板", RestockItemNames.displayName(resources, "minecraft:stone_pressure_plate#custom"));
+            Files.delete(file);
+            assertEquals("桶", RestockItemNames.displayName(resources, "minecraft:bucket"));
+        }
+        try (var resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, List.of())) {
+            assertEquals(Items.BUCKET.getDefaultInstance().getHoverName().getString(),
+                    RestockItemNames.displayName(resources, "minecraft:bucket"));
+            assertEquals("unknown_item", RestockItemNames.displayName(resources, "minecraft:unknown_item#custom"));
+            assertEquals("mod:unknown_item", RestockItemNames.displayName(resources, "mod:unknown_item"));
+        }
+    }
+
+    @Test void finishPreservesExactKeysForDeliveredAndSkippedItems() {
+        String plate = "minecraft:stone_pressure_plate#custom";
+        String missing = "minecraft:quartz";
+        world.names = Map.of(plate, "石质压力板", missing, "下界石英");
+        world.target(plate, TARGET, 1);
+        world.target(missing, chest(12), 1);
+        world.at(SOURCE).put(plate, 64);
+        world.at(SOURCE).put(RAW, 1);
+        world.book();
+        var result = finish(round(1), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(plate, 64), result.restockedItems());
+        assertTrue(result.skippedTargets().stream().anyMatch(t -> missing.equals(t.itemId())));
+        assertEquals(world.names, result.itemNames());
+    }
+
     @Test void missingSupplyContainersStopBeforeInspectingOrTakingMaterials() {
         world.target(PRODUCT, TARGET, 1);
         world.at(SOURCE).put(RAW, 16);
@@ -82,7 +129,7 @@ class CraftRestockRoundTest {
         world.at(SOURCE).put(RAW, 16);
         world.book(recipe(RAW, PRODUCT, 1, null));
         var round = round(1);
-        awaitAction(round, "存入目标箱");
+        awaitAction(round, "正在送回apple · 64 件");
         assertFalse(world.cacheQueries.contains(TARGET));
         assertEquals(0, world.stationChecks);
         assertEquals(0, world.recipeReads);
@@ -216,7 +263,7 @@ class CraftRestockRoundTest {
     @Test void ordinaryYieldFinishesOneBoxThenRechecksForExistingProducts() {
         multilevel();
         var round = round(2);
-        awaitAction(round, "小批制作");
+        awaitAction(round, "正在合成");
         round.requestYield(false);
         awaitPause(round);
         assertEquals(List.of(Map.of(PRODUCT, BOX_SIZE)), world.boxesAt(BOX_TARGET));
@@ -271,7 +318,7 @@ class CraftRestockRoundTest {
         assertEquals(TaskModuleState.RUNNING,round.start().state());
         var inspecting = round.tick();
         assertEquals(TaskModuleState.WAITING,inspecting.state());
-        assertTrue(inspecting.message().contains("盘点原材料来源"));
+        assertTrue(inspecting.message().contains("正在盘点原料区"));
         assertTrue(saved.isEmpty());
         var result = finish(round,TaskModuleState.SUCCEEDED);
         assertEquals(List.of(1),world.plannedGaps);
@@ -306,10 +353,10 @@ class CraftRestockRoundTest {
 
         var round = round(2);
         for (int i = 0; i < 2; i++) {
-            awaitAction(round, "小批制作");
+            awaitAction(round, "正在合成" + world.displayName(stairs));
             assertEquals(Map.of(stone, 1728), world.bag);
             var original = world.ground.values().stream().filter(Map::isEmpty).findFirst().orElseThrow();
-            awaitAction(round, "装盒 " + stairs);
+            awaitAction(round, "正在装盒 · " + world.displayName(stairs));
             assertEquals(Map.of(stairs, 1728), world.bag);
             round.tick();
             assertEquals(Map.of(stairs, 1728), original);
@@ -331,11 +378,11 @@ class CraftRestockRoundTest {
         world.box(SOURCE, Map.of(RAW, 864));
         world.at(SUPPLY).put(EMPTY, 1);
         var round = round(1);
-        awaitAction(round, "小批制作");
+        awaitAction(round, "正在合成slab");
         assertEquals(Map.of(RAW, 832), world.bag);
-        awaitAction(round, "装盒 " + slabs);
+        awaitAction(round, "正在装盒 · " + world.displayName(slabs));
         assertEquals(Map.of(slabs, 1664), world.bag);
-        awaitAction(round, "小批制作");
+        awaitAction(round, "正在合成slab");
         assertEquals(Map.of(RAW, 32), world.bag);
         assertTrue(world.ground.containsValue(Map.of(slabs, 1664)));
         assertEquals(Map.of(slabs, 1728), finish(round, TaskModuleState.SUCCEEDED).restockedItems());
@@ -413,7 +460,7 @@ class CraftRestockRoundTest {
         world.book(combined("stone","dust","dropper"), recipe("stone","wall",1,null),
                 recipe("dust","lamp",1,null));
         var round = staged(1, true, 1);
-        awaitAction(round, "小批制作");
+        awaitAction(round, "正在合成wall");
         assertEquals(List.of(List.of(SOURCE), List.of(chest(10))), world.inspections);
         var result = finish(round, TaskModuleState.SUCCEEDED);
         assertEquals(List.of(List.of(SOURCE), List.of(chest(10)), List.of(chest(11))), world.inspections);
@@ -489,8 +536,9 @@ class CraftRestockRoundTest {
         world.at(SOURCE).put("dust", 14);
         world.book(recipe("stone","wall",1,null),recipe("dust","lamp",1,null));
         var round = round(1);
-        awaitAction(round, "盘点本组储存箱");
+        awaitAction(round, "正在确认wall的库存");
         round.requestFoodPause();
+        assertEquals(List.of("inspect"), world.stops);
         awaitPause(round);
         assertEquals(0,world.crafts);
         world.at(TARGET).put("wall",64);
@@ -651,8 +699,9 @@ class CraftRestockRoundTest {
         world.target("birch", chest(11), 4);
         world.at(SOURCE).putAll(Map.of("oak", 192, "birch", 256));
         var round = staged(3, true, 9);
-        awaitAction(round, "存入目标箱");
+        awaitAction(round, "正在送回oak · 192 件");
         round.requestStop();
+        assertTrue(world.stops.isEmpty());
         var result = finish(round, TaskModuleState.SUCCEEDED);
         assertEquals(Map.of("oak", 192), result.restockedItems());
         assertEquals(Map.of("birch", 256), world.at(SOURCE));
@@ -789,7 +838,7 @@ class CraftRestockRoundTest {
         logToChest(6,1);
         world.mergeCapacity = 640;
         var round = staged(3,true,9,18,27);
-        awaitAction(round, "在储存区拆盒");
+        awaitAction(round, "正在拆开供货盒 · chest");
         assertEquals(24,world.crafts);
         assertEquals(1,Collections.frequency(world.events,"supply"));
         assertTrue(world.events.indexOf("supply") < world.events.indexOf("borrow"));
@@ -957,7 +1006,7 @@ class CraftRestockRoundTest {
         world.target("chest", BOX_TARGET, 9);
         logToChest(6,1);
         var round = staged(3,false,9);
-        awaitAction(round, "交付整盒成品");
+        awaitAction(round, "正在送回chest · 3 盒 · 本轮 3/9 盒");
         world.returnSlots = 2;
         round.requestStop();
         finish(round,TaskModuleState.SUCCEEDED);
@@ -1078,7 +1127,7 @@ class CraftRestockRoundTest {
         world.at(SOURCE).put("second", 64);
         for (int i = 0; i < 3; i++) world.box(SOURCE, Map.of(PRODUCT, BOX_SIZE));
         var round = staged(2, false, 9, 18, 27);
-        awaitAction(round, "交付整盒成品");
+        awaitAction(round, "正在送回product · 3 盒 · 本轮 0/9 盒");
         round.requestFoodPause();
         awaitPause(round);
         world.at(second).put("second", 1664);
@@ -1324,6 +1373,7 @@ class CraftRestockRoundTest {
 
     @Test void surplusAndByproductsUseStorageBeforeOverflowAndInventory() {
         mixedSource();
+        world.names = Map.of(PRODUCT, "成品", "bucket", "桶");
         // Exactly 44 crafts for a 432-item box, including the last recipe's eight extra items.
         world.at(SOURCE).remove(RAW);
         world.capacity.put(SOURCE, Map.of(PRODUCT, 1));
@@ -1335,6 +1385,7 @@ class CraftRestockRoundTest {
                 Map.of(PRODUCT,4), Map.of()), result.surplus());
         assertEquals(new CraftRestockResult.Destinations(Map.of("bucket",2), Map.of(),
                 Map.of("bucket",2), Map.of("bucket",40)), result.byproducts());
+        assertEquals(world.names, result.itemNames());
         assertEquals(Map.of(PRODUCT,4,"bucket",40),world.bag);
         assertEquals(Map.of(PRODUCT,BOX_SIZE + 2,"bucket",2),world.at(TARGET));
         assertFalse(world.at(SOURCE).containsKey(PRODUCT));
@@ -1419,6 +1470,116 @@ class CraftRestockRoundTest {
         assertTrue(result.restockedBoxes().isEmpty());
     }
 
+    private List<String> progress(CraftRestockRound round) {
+        var messages = new ArrayList<String>();
+        for (int i = 0; i < 2000; i++) {
+            var result = round.tick();
+            if (!ClassificationTransfers.pending(result)) {
+                assertEquals(TaskModuleState.SUCCEEDED, result.state(), result.message());
+                return messages;
+            }
+            String message = result.message();
+            assertFalse(message.contains("minecraft:") || message.contains("BlockPosition[") || message.contains("{"), message);
+            messages.add(message);
+        }
+        throw new AssertionError("补货未结束");
+    }
+
+    @Test void progressFollowsTheCurrentRecipeStepAndOnlyCountsConfirmedProducts() {
+        multilevel();
+        world.detailedProgress = true;
+        world.names = Map.of(RAW, "铁块", "intermediate", "铁锭", PRODUCT, "铁栏杆");
+        world.sources = List.of(SOURCE, OTHER_SOURCE);
+        var messages = progress(limited(1, 4, false));
+        assertEquals("正在筛选补货目标", messages.getFirst());
+        assertTrue(messages.contains("正在盘点原料区 · 0/2 箱"));
+        assertTrue(messages.contains("正在筛选可合成物品 · 剩余 1 项 · 本轮 0/4 盒"));
+        assertTrue(messages.contains("正在确认铁栏杆的库存 · 0/1 箱 · 本轮 0/4 盒"));
+        assertTrue(messages.contains("正在取用原料盒 · 铁块 · 本轮 0/4 盒"));
+        assertTrue(messages.stream().anyMatch(s -> s.startsWith("正在取出铁块 × ") && s.endsWith(" · 本轮 0/4 盒")));
+        int intermediate = messages.indexOf("正在合成铁锭（用于制作铁栏杆） · 第 1/2 步 · 本轮 0/4 盒");
+        int product = messages.indexOf("正在合成铁栏杆 · 第 2/2 步 · 本轮 0/4 盒");
+        assertTrue(intermediate >= 0 && product > intermediate, messages::toString);
+        assertTrue(messages.contains("正在装盒 · 铁栏杆 · 本轮 1/4 盒"));
+        assertTrue(messages.contains("正在送回铁栏杆 · 1 盒 · 本轮 1/4 盒"));
+        assertTrue(saved.getFirst().summary().contains("本轮合成 1 / 4 盒"));
+    }
+
+    @Test void readyGoodsChangeNamesOnBothPickupAndDeliveryWithoutSpendingQuota() {
+        world.target("oak", TARGET, 3);
+        world.target("birch", chest(11), 4);
+        world.at(SOURCE).putAll(Map.of("oak", 192, "birch", 256));
+        world.names = Map.of("oak", "橡木", "birch", "白桦木");
+        var messages = progress(staged(3, false, 9));
+        assertTrue(messages.contains("正在盘点原料区"));
+        assertTrue(messages.contains("正在集中补充现货 · 橡木（本趟 2 种） · 本轮 0/9 盒"));
+        assertTrue(messages.contains("正在集中补充现货 · 白桦木（本趟 2 种） · 本轮 0/9 盒"));
+        assertTrue(messages.contains("正在送回橡木 · 192 件（本趟 2 种） · 本轮 0/9 盒"));
+        assertTrue(messages.contains("正在送回白桦木 · 256 件（本趟 2 种） · 本轮 0/9 盒"));
+    }
+
+    @Test void suppliesSurplusAndReturnsUseChineseNamesAndWholeBoxes() {
+        mixedSource();
+        world.names = Map.of(PRODUCT, "蛋糕", RAW, "奶桶", "bucket", "桶", "other", "小麦");
+        world.at(SOURCE).remove(RAW);
+        world.capacity.put(TARGET, Map.of(PRODUCT, BOX_SIZE + 2, "bucket", 2));
+        var messages = progress(round(2));
+        assertTrue(messages.contains("正在领取打包空盒 · 本轮 0/9 盒"));
+        assertTrue(messages.contains("正在合成蛋糕 · 本轮 0/9 盒"));
+        assertTrue(messages.contains("正在归还剩余原料 · 小麦 · 本轮 1/9 盒"));
+        assertTrue(messages.contains("正在放置超产成品 · 蛋糕 · 本轮 1/9 盒"));
+        assertTrue(messages.stream().anyMatch(s -> s.startsWith("正在归还副产物 · 桶 · 本轮 ")));
+        assertTrue(messages.contains("正在归还多余空盒 · 本轮 1/9 盒"));
+        assertTrue(messages.stream().noneMatch(s -> s.contains("本轮合成")));
+    }
+
+    @Test void continuousReadyGoodsHaveNoRoundCounter() {
+        world.target("minecraft:apple", TARGET, 1);
+        world.at(SOURCE).put("minecraft:apple", 64);
+        world.names = Map.of("minecraft:apple", "苹果");
+        var messages = progress(round(1, true));
+        assertTrue(messages.contains("正在补充现货 · 苹果"));
+        assertTrue(messages.contains("正在送回苹果 · 64 件"));
+        assertTrue(messages.stream().noneMatch(s -> s.contains("本轮")));
+    }
+
+    @Test void manualCancelForwardsStopToActiveInspectionBeforeAnyWithdrawal() {
+        multilevel();
+        var round = round(1);
+        awaitAction(round, "正在盘点原料区");
+        round.cancel();
+        assertEquals(List.of("inspect"), world.stops);
+        assertFalse(round.safeToStop());
+        finish(round, TaskModuleState.SUCCEEDED);
+        assertEquals(List.of("inspect"), world.events);
+    }
+
+    @Test void foodInterruptsSupplyInspectionBeforeBorrowingOrTakingMaterials() {
+        mixedSource();
+        var round = round(2);
+        awaitAction(round, "正在确认打包空盒的库存");
+        round.requestFoodPause();
+        assertEquals(List.of("inspect"), world.stops);
+        awaitPause(round);
+        assertEquals(0, world.loanAttempts);
+        assertTrue(world.bag.isEmpty() && world.ground.isEmpty());
+    }
+
+    @Test void manualStopDuringIntermediateCraftForwardsStopAndSettlesTheReceiptOnce() {
+        multilevel();
+        world.detailedProgress = true;
+        world.names = Map.of("intermediate", "铁锭", PRODUCT, "铁栏杆");
+        var round = round(2);
+        awaitAction(round, "正在合成铁锭（用于制作铁栏杆）");
+        round.requestStop();
+        assertEquals(List.of("craft"), world.stops);
+        assertFalse(round.safeToStop());
+        finish(round, TaskModuleState.SUCCEEDED);
+        assertEquals(1, world.crafts);
+        assertFalse(round.pausedForFood());
+        assertTrue(world.ground.isEmpty() && world.bag.isEmpty());
+    }
+
     private void awaitAction(CraftRestockRound round, String label) {
         for (int tick = 0; tick < 1000; tick++) {
             var result = round.tick();
@@ -1444,7 +1605,7 @@ class CraftRestockRoundTest {
         world.target("other", other, 27);
         world.book(recipe(RAW, PRODUCT, 16, null), recipe("missing", "other", 64, null));
         var round = round(1);
-        awaitAction(round, "盘点原材料来源");
+        awaitAction(round, "正在盘点原料区");
         round.requestFoodPause();
         assertEquals(List.of("inspect"), world.stops);
         assertFalse(round.pausedForFood());
@@ -1485,7 +1646,7 @@ class CraftRestockRoundTest {
         var round = round(2);
         // Pause with the final craft receipt for the first box still in flight.
         do {
-            awaitAction(round, "小批制作");
+            awaitAction(round, "正在合成");
             if (world.currentCraft.produced() + world.ground.values().stream()
                     .mapToInt(items -> items.getOrDefault(PRODUCT, 0)).sum() == BOX_SIZE) break;
             round.tick();
@@ -1516,7 +1677,7 @@ class CraftRestockRoundTest {
         world.at(SOURCE).put(RAW, 81);
         world.at(SUPPLY).put(EMPTY, 2);
         var round = round(2);
-        awaitAction(round, "小批制作");
+        awaitAction(round, "正在合成");
         round.requestFoodPause();
         awaitPause(round);
         int partial = world.at(TARGET).get(PRODUCT);
@@ -1532,7 +1693,7 @@ class CraftRestockRoundTest {
         multilevel();
         world.uncertainDelivery = true;
         var round = round(2);
-        awaitAction(round, "交付整盒成品");
+        awaitAction(round, "正在送回product · 1 盒");
         round.requestFoodPause();
         var result = finish(round, TaskModuleState.FAILED);
         assertFalse(round.pausedForFood());
@@ -1543,7 +1704,7 @@ class CraftRestockRoundTest {
     @Test void missingRecoveryReceiptLeavesTheGroundLocationAndNeverPauses() {
         multilevel();
         var round = round(2);
-        awaitAction(round, "从原料盒取出");
+        awaitAction(round, "正在取出raw × ");
         world.missingRecovery = true;
         round.requestFoodPause();
         var result = finish(round, TaskModuleState.FAILED);
@@ -1556,9 +1717,9 @@ class CraftRestockRoundTest {
     @Test void manualStopDuringFoodSettlementFinishesReturningTheLoansWithoutPausing() {
         mixedSource();
         var round = round(2);
-        awaitAction(round, "从原料盒取出");
+        awaitAction(round, "正在取出raw × ");
         round.requestFoodPause();
-        awaitAction(round, "回收工作区临时盒");
+        awaitAction(round, "正在回收工作区临时盒");
         round.requestStop();
         var result = finish(round, TaskModuleState.SUCCEEDED);
         assertFalse(round.pausedForFood());
@@ -1573,7 +1734,7 @@ class CraftRestockRoundTest {
     @Test void foodDuringLastDeliveryFinishesWhenLimitIsReached() {
         multilevel();
         var round = round(1);
-        awaitAction(round, "交付整盒成品");
+        awaitAction(round, "正在送回product · 1 盒");
         round.requestFoodPause();
         assertTrue(finish(round, TaskModuleState.SUCCEEDED).reachedBoxLimit());
         assertFalse(round.pausedForFood());
@@ -1582,7 +1743,7 @@ class CraftRestockRoundTest {
     @Test void continuousRestockPausesAtBoxLimitThenUsesRemainingMaterial() {
         multilevel();
         var round = round(1, true);
-        awaitAction(round, "交付整盒成品");
+        awaitAction(round, "正在送回product · 1 盒");
         round.requestFoodPause();
         awaitPause(round);
         round.resumeAfterFood();
@@ -1606,7 +1767,7 @@ class CraftRestockRoundTest {
         multilevel();
         world.slots.put(BOX_TARGET, 1);
         var round = round(2);
-        awaitAction(round, "交付整盒成品");
+        awaitAction(round, "正在送回product · 1 盒");
         round.requestFoodPause();
         var result = finish(round, TaskModuleState.SUCCEEDED);
         assertFalse(round.pausedForFood());
@@ -1637,7 +1798,7 @@ class CraftRestockRoundTest {
     @Test void unrelatedUnlockDuringCraftFinishesTheSameBoxOnce() {
         multilevel();
         var round = round(1);
-        awaitAction(round, "小批制作");
+        awaitAction(round, "正在合成");
         var recipes = new ArrayList<>(world.book.recipes());
         recipes.add(recipe("other", "new", 2, null));
         world.refreshed = new CraftingRecipeSnapshot(2, recipes, List.of(), world.book.session());
@@ -1705,6 +1866,10 @@ class CraftRestockRoundTest {
 
     /** Each game action changes physical stock on its final tick, independently of the round's ownership ledger. */
     static final class World implements RestockWork {
+        boolean detailedProgress;
+        Map<String,String> names = Map.of();
+        public String displayName(String itemId) { return names.getOrDefault(itemId, RestockWork.super.displayName(itemId)); }
+
         final WarehouseStock history = new WarehouseStock();
         final List<Target> targets = new ArrayList<>();
         final List<String> events = new ArrayList<>();
@@ -1782,8 +1947,18 @@ class CraftRestockRoundTest {
         TaskModuleExecutor action(String name, Runnable commit) {
             return new TaskModuleExecutor() {
                 boolean committed;
-                public TaskModuleResult start() { return TaskModuleResult.waiting(name); }
+                int completed;
+                public TaskModuleResult start() {
+                    if (detailedProgress && name.equals("inspect"))
+                        return TaskModuleResult.waiting("0/" + inspections.getLast().size() + " 箱 · BlockPosition[x=1]");
+                    if (detailedProgress && name.equals("craft")) return step();
+                    return TaskModuleResult.waiting(name + " BlockPosition[x=1] {minecraft:stone=1}");
+                }
+                private TaskModuleResult step() {
+                    return TaskModuleResult.waiting(MinecraftRestockWork.craftProgress(currentCraft, completed++, World.this::displayName));
+                }
                 public TaskModuleResult tick() {
+                    if (detailedProgress && name.equals("craft") && completed < currentCraft.steps().size()) return step();
                     assertFalse(committed,"重复执行 " + name);
                     committed = true;
                     events.add(name);

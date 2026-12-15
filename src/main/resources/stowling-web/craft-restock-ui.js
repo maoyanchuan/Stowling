@@ -47,6 +47,7 @@
             boxPlacementAreaRef: "",
             maxBoxes: 3,
             totalBoxes: 9,
+            refreshMinutes: 30,
             staged: false,
             boxStages: [9, 18, 27],
             continuous: false,
@@ -123,6 +124,7 @@
             boxPlacementAreaRef: String(parameters.boxPlacementAreaRef || "").trim(),
             maxBoxes: Number.isSafeInteger(parsedMax) && parsedMax >= 1 ? parsedMax : base.maxBoxes,
             totalBoxes: Number(parameters.totalBoxes ?? base.totalBoxes),
+            refreshMinutes: Number(parameters.refreshMinutes ?? base.refreshMinutes),
             staged: parameters.boxStages !== undefined,
             boxStages: parameters.boxStages === undefined ? base.boxStages : JSON.parse(parameters.boxStages),
             continuous: parameters.continuous === "true",
@@ -163,12 +165,15 @@
         if (!validLimit(totalBoxes)) {
             throw new Error("每轮总上限需为正整数");
         }
+        const refreshMinutes = Number(draft?.refreshMinutes ?? 30);
+        if (!validLimit(refreshMinutes)) throw new Error("原料刷新间隔需为正整数");
         const workMode = draft?.workMode === "STATIONS" ? "STATIONS" : "AREA";
         const out = {
             targetRefs: JSON.stringify(targetRefs),
             sources: JSON.stringify(sources),
             maxBoxes: String(maxBoxes),
-            totalBoxes: String(totalBoxes)
+            totalBoxes: String(totalBoxes),
+            refreshMinutes: String(refreshMinutes)
         };
         if (draft.continuous) out.continuous = "true";
         if (draft.staged) {
@@ -667,7 +672,8 @@
             if ((!ct && !sc) || (ctStand && !ct) || (scStand && !sc)) return "work";
         }
         const max = Number(draft?.maxBoxes);
-        if (!validLimit(max) || !validLimit(Number(draft.totalBoxes ?? 9))) return "quota";
+        if (!validLimit(max) || !validLimit(Number(draft.totalBoxes ?? 9))
+                || !validLimit(Number(draft.refreshMinutes ?? 30))) return "quota";
         if (draft.staged && !validStages(draft.boxStages)) return "limits";
         if (!String(draft.emptyBoxSourceRef || "").trim()) return "limits";
         if (schedule?.mode === "DAILY" && !String(schedule?.time || "").trim()) return "schedule";
@@ -722,6 +728,7 @@
     const stonecutterSelect = id("craft-restock-stonecutter");
     const stonecutterStandSelect = id("craft-restock-stonecutter-stand");
     const boxPlacementSelect = id("craft-restock-box-area");
+    const refreshInput = id("craft-restock-refresh-minutes");
     const totalBoxesInput = id("craft-restock-total-boxes");
     const maxBoxesInput = id("craft-restock-max-boxes");
     const strategy = id("craft-restock-strategy");
@@ -843,6 +850,7 @@
         const refs = sourcesContainer.querySelectorAll(".craft-restock-source-ref");
         return page.locate(text, [
             [/补货目标|目标分类区/, targetsSelect],
+            [/原料刷新间隔/, refreshInput],
             [/原料|原材料|对应的位置/, refs[missing] || refs[0] || addSourceButton],
             [/阶段盒数/, stageInputs.find((input, i) => !validStages([Number(input.value)])
                 || i > 0 && Number(input.value) <= Number(stageInputs[i - 1].value)) || addStage],
@@ -1151,6 +1159,7 @@
             boxPlacementAreaRef: boxPlacementSelect.value,
             maxBoxes: Number(maxBoxesInput.value),
             totalBoxes: Number(totalBoxesInput.value),
+            refreshMinutes: Number(refreshInput.value),
             staged: strategy.value === "STAGED",
             boxStages: stageInputs.map(input => Number(input.value)),
             continuous: continuousInput.checked,
@@ -1583,6 +1592,7 @@
         renderLocationSelects(draft);
         workModeSelect.value = draft.workMode;
         totalBoxesInput.value = String(draft.totalBoxes);
+        refreshInput.value = String(draft.refreshMinutes ?? 30);
         maxBoxesInput.value = String(draft.maxBoxes);
         strategy.value = draft.staged ? "STAGED" : "ORDERED";
         renderStages(draft.boxStages);

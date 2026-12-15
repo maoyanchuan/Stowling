@@ -137,6 +137,7 @@ final class MinecraftRestockWork implements RestockWork {
     }
 
     public TaskModuleExecutor inspect(List<ContainerTarget> targets, Consumer<Map<BlockPosition,RestockStock>> done) {
+        var freshReads = context.workspace().warehouse().observationsFromNow();
         var read = warehouse.stocktakeBestEffort(targets);
         var counted = new TaskModuleExecutor() {
             public TaskModuleResult start() { return progress(read.start()); }
@@ -152,14 +153,13 @@ final class MinecraftRestockWork implements RestockWork {
         };
         return settled(counted, result -> {
             if (!result.unconfirmed().isEmpty()) return result;
-            if (read.cancelled()) return TaskModuleResult.succeeded("已停止盘点");
-            if (result.state() != TaskModuleState.SUCCEEDED
+            if (!read.cancelled() && result.state() != TaskModuleState.SUCCEEDED
                     && !read.hasFailures()) return result;
             var failed = new HashSet<BlockPosition>();
             read.failures().forEach(f -> failed.add(f.target().physicalPosition()));
             var fresh = new LinkedHashMap<BlockPosition,RestockStock>();
             for (var t : targets) if (!failed.contains(t.physicalPosition()))
-                context.workspace().warehouse().lastSlotRead(t).flatMap(RestockStock::from)
+                freshReads.apply(t).flatMap(RestockStock::from)
                         .ifPresent(s -> fresh.put(t.physicalPosition(), s));
             done.accept(fresh);
             return TaskModuleResult.succeeded("已完成现场盘点");

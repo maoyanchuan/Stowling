@@ -143,7 +143,7 @@ class CraftRestockFoodPauseTest {
         assertEquals(List.of(id), startedRounds);
         assertEquals(List.of(id), saved.stream().map(CraftRestockResult::runId).toList());
         assertEquals(Map.of("product", 1), saved.getFirst().restockedBoxes());
-        assertEquals(3, world.inspections.size());
+        assertEquals(2, world.inspections.size());
     }
 
     @Test void cancelWhileEatingFinishesOnNextTickEvenWithUnreadableBackpack() {

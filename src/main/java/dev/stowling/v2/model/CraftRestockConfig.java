@@ -15,13 +15,15 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
         ResourceReference workArea, ResourceReference craftingTable, ResourceReference craftingStand,
         ResourceReference stonecutter, ResourceReference stonecutterStand, ResourceReference boxPlacementArea,
         int maxBoxes, boolean continuous, ResourceReference emptyBoxSource, ResourceReference overflow,
-        List<Integer> boxStages, int totalBoxes) {
+        List<Integer> boxStages, int totalBoxes, int refreshMinutes) {
+    public static final int DEFAULT_REFRESH_MINUTES = 30;
     public static final Set<String> PARAMETERS = Set.of("targetRefs", "sources", "workAreaRef",
             "craftingTableRef", "craftingStandRef", "stonecutterRef", "stonecutterStandRef",
-            "boxPlacementAreaRef", "maxBoxes", "totalBoxes", "continuous", "emptyBoxSourceRef", "overflowRef", "boxStages");
+            "boxPlacementAreaRef", "maxBoxes", "totalBoxes", "refreshMinutes", "continuous", "emptyBoxSourceRef", "overflowRef", "boxStages");
 
     public CraftRestockConfig {
         if (maxBoxes < 1 || totalBoxes < 1) throw new IllegalArgumentException("合成上限必须是正整数");
+        if (refreshMinutes < 1) throw new IllegalArgumentException("原料刷新间隔必须是正整数");
         boxStages = List.copyOf(boxStages);
         int previous = 0;
         for (int stage : boxStages) {
@@ -46,6 +48,15 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
             int maxBoxes, boolean continuous, ResourceReference emptyBoxSource, ResourceReference overflow) {
         this(targets, sources, workArea, craftingTable, craftingStand, stonecutter, stonecutterStand,
                 boxPlacementArea, maxBoxes, continuous, emptyBoxSource, overflow, List.of(), 9);
+    }
+
+    public CraftRestockConfig(List<ResourceReference> targets, List<Source> sources,
+            ResourceReference workArea, ResourceReference craftingTable, ResourceReference craftingStand,
+            ResourceReference stonecutter, ResourceReference stonecutterStand, ResourceReference boxPlacementArea,
+            int maxBoxes, boolean continuous, ResourceReference emptyBoxSource, ResourceReference overflow,
+            List<Integer> boxStages, int totalBoxes) {
+        this(targets, sources, workArea, craftingTable, craftingStand, stonecutter, stonecutterStand,
+                boxPlacementArea, maxBoxes, continuous, emptyBoxSource, overflow, boxStages, totalBoxes, DEFAULT_REFRESH_MINUTES);
     }
 
     private static List<Integer> readStages(String raw) {
@@ -119,7 +130,8 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
                 optional(params, "boxPlacementAreaRef", REGION), boxes, continuous,
                 params.getOrDefault("emptyBoxSourceRef", "").isBlank() ? null
                         : optional(params, "emptyBoxSourceRef", COORDINATE, REGION),
-                optional(params, "overflowRef", COORDINATE, REGION, WAREHOUSE), readStages(params.get("boxStages")), total);
+                optional(params, "overflowRef", COORDINATE, REGION, WAREHOUSE), readStages(params.get("boxStages")), total,
+                limit(params, "refreshMinutes", DEFAULT_REFRESH_MINUTES));
     }
 
     private static List<Source> readSources(String encoded) {

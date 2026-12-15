@@ -96,6 +96,12 @@ assert.equal(areaParams.sources,
 assert.equal(areaParams.workAreaRef, "region:work");
 assert.equal(areaParams.maxBoxes, "3");
 assert.equal(areaParams.totalBoxes, "9");
+assert.equal(areaParams.refreshMinutes, "30");
+assert.equal(model.settings(model.parameters({...areaDraft, refreshMinutes: 45})).refreshMinutes, 45);
+for (const refreshMinutes of [0, -1, 1.2, 2147483648]) {
+    assert.throws(() => model.parameters({...areaDraft, refreshMinutes}), /原料刷新间隔/);
+    assert.equal(model.invalidSection({...areaDraft, refreshMinutes}), "quota");
+}
 assert.equal(model.settings(model.parameters({...areaDraft, totalBoxes: 8})).totalBoxes, 8);
 for (const totalBoxes of [0, -1, 1.2, 2147483648]) {
     assert.throws(() => model.parameters({...areaDraft, totalBoxes}), /每轮总上限/);

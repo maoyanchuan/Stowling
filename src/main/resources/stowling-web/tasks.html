@@ -447,7 +447,7 @@
                                             <summary id="craft-restock-quota-summary"
                                                      class="settings-row">
                                                 <span class="settings-copy">
-                                                    <strong>合成上限</strong>
+                                                    <strong>合成上限与原料刷新</strong>
                                                     <span id="craft-restock-quota-description"
                                                           class="settings-description">
                                                         单种 3 盒 · 每轮 9 盒
@@ -478,6 +478,14 @@
                                                         </span>
                                                         <input id="craft-restock-total-boxes" type="number"
                                                                min="1" max="2147483647" step="1" value="9" required>
+                                                    </label>
+                                                    <label class="move-field" for="craft-restock-refresh-minutes">
+                                                        <span class="settings-copy">
+                                                            <span>原料刷新间隔（分钟）</span>
+                                                            <span class="settings-description">到时等本批收尾再盘点。缺料停工前复查一次。</span>
+                                                        </span>
+                                                        <input id="craft-restock-refresh-minutes" type="number"
+                                                               min="1" max="2147483647" step="1" value="30" required>
                                                     </label>
                                                     <label class="move-field" for="craft-restock-continuous">
                                                         <span class="settings-copy">

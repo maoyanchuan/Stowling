@@ -17,6 +17,16 @@ class MinecraftShulkerSitesTest {
     private static final BlockPosition CENTER = new BlockPosition(63435, 200, 63551);
 
     @Test
+    void recordsOneReasonPerRejectedCellAndKeepsAvailableCells() {
+        var counts = new MinecraftShulkerSites.SiteCounts();
+        assertTrue(counts.accept(null));
+        assertFalse(counts.accept("支撑面不合格"));
+        assertFalse(counts.accept("支撑面不合格"));
+        assertFalse(counts.accept("无相邻站位"));
+        assertEquals("本范围检查=4，可用=1，排除={支撑面不合格=2, 无相邻站位=1}", counts.summary(4));
+    }
+
+    @Test
     void defaultAreasExpandAroundTheRoundedStandingLayer() {
         var secondTierSite = new BlockPosition(63432, 201, 63551);
         var thirdTierSite = CENTER.offset(4, 2, 0);

@@ -424,6 +424,8 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                     new BlockHitResult(Vec3.atCenterOf(support).add(0, 0.5, 0),
                             Direction.UP, support, false));
             resource.intent.sent(before.getAsInt());
+            TaskTrace.event("DECISION", "shulker.click", "已点击放盒 " + resource.position
+                    + "，点击前背包同款盒数=" + before.getAsInt(), 0, false);
             phase = 3;
             ticks = 0;
             return waitFor("等待服务器确认潜影盒放置");
@@ -480,6 +482,7 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
                             .map(WorldScanResult.EntityHit::id).collect(java.util.stream.Collectors.toSet()));
                 }
                 minecraft.gameMode.startDestroyBlock(position, Direction.UP);
+                TaskTrace.event("DECISION", "shulker.dig", "开始挖掘 " + resource.position);
                 phase = 3;
             }
             if (!sameBlock(position)) {
@@ -743,9 +746,15 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     }
 
     static boolean validSite(Minecraft minecraft, BlockPos position, boolean avoidEntities) {
-        return minecraft.player != null && clearPlacementSite(minecraft, position)
-                && !minecraft.player.getBoundingBox().intersects(new AABB(position))
-                && (!avoidEntities || !hasPlacementObstacle(minecraft, position));
+        return siteProblem(minecraft, position, avoidEntities) == null;
+    }
+
+    static String siteProblem(Minecraft minecraft, BlockPos position, boolean avoidEntities) {
+        if (minecraft.player == null) return "玩家不可用";
+        String problem = supportProblem(minecraft, position);
+        if (problem != null) return problem;
+        if (minecraft.player.getBoundingBox().intersects(new AABB(position))) return "玩家占位";
+        return avoidEntities && hasPlacementObstacle(minecraft, position) ? "实体阻挡" : null;
     }
 
     private static boolean hasPlacementObstacle(Minecraft minecraft, BlockPos site) {
@@ -765,13 +774,17 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     }
 
     private static boolean clearPlacementSite(Minecraft minecraft, BlockPos position) {
+        return supportProblem(minecraft, position) == null;
+    }
+
+    private static String supportProblem(Minecraft minecraft, BlockPos position) {
+        var level = minecraft.level;
         BlockPos support = position.below();
-        return minecraft.level != null && minecraft.level.hasChunkAt(position)
-                && minecraft.level.getBlockState(position).isAir()
-                && minecraft.level.getBlockState(position.above()).isAir()
-                && minecraft.level.getBlockEntity(support) == null
-                && isPlacementSupport(minecraft.level.getBlockState(support),
-                        minecraft.level, support);
+        if (level == null || !level.hasChunkAt(position)) return "区块未加载";
+        if (!level.getBlockState(position).isAir()) return "非空气";
+        if (!level.getBlockState(position.above()).isAir()) return "开盖空间不足";
+        if (level.getBlockEntity(support) != null) return "下方有方块实体";
+        return isPlacementSupport(level.getBlockState(support), level, support) ? null : "支撑面不合格";
     }
 
     static boolean isPlacementSupport(BlockState support, BlockGetter level, BlockPos position) {
@@ -914,6 +927,8 @@ final class MinecraftShulkerAction implements TaskModuleExecutor {
     }
 
     private TaskModuleResult fail(String message) {
+        TaskTrace.event(verifiedSiteChanged ? "DECISION" : "CAUSE", place ? "shulker.place" : "shulker.recover",
+                message + "，位置=" + resource.position);
         stands.cancel();
         recoveryApproach.cancel();
         if (minecraft.gameMode != null) {

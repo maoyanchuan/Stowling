@@ -12,6 +12,7 @@ import dev.stowling.automation.ShulkerPlacementIntent.State;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.client.automation.MinecraftShulkerAction.Access;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
+import dev.stowling.v2.runtime.TaskTrace;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -94,7 +95,20 @@ public final class MinecraftShulkerOperations {
         final UUID owner;
         final CompletableFuture<T> result = new CompletableFuture<>();
         boolean stopping;
-        Work(UUID owner) { this.owner = owner; }
+        final Access context;
+
+        Work(UUID owner, Access context) {
+            this.owner = owner;
+            this.context = context;
+        }
+
+        void tracedTick(boolean force) {
+            // The client drives this work after the requesting task has yielded.
+            TaskTrace.within(context.workspace().diagnostics(), owner, "SHULKER", "", "SHULKER", () -> {
+                tick(force);
+                return null;
+            });
+        }
         abstract void tick(boolean force);
     }
 
@@ -129,7 +143,7 @@ public final class MinecraftShulkerOperations {
             if (work == null) return;
             if (!work.result.isDone()) {
                 try {
-                    work.tick(false);
+                    work.tracedTick(false);
                 } catch (RuntimeException error) {
                     work.result.completeExceptionally(error);
                 }
@@ -169,7 +183,7 @@ public final class MinecraftShulkerOperations {
             owners.add(owner);
             if (active != null && !active.result.isDone() && owners.contains(active.owner)) {
                 active.stopping = true;
-                active.tick(true);
+                active.tracedTick(true);
             }
             pendingClicks.keySet().removeAll(owners);
             registrations.values().removeIf(r -> owners.contains(r.owner));
@@ -252,11 +266,8 @@ public final class MinecraftShulkerOperations {
         MovementRequest approach;
         int approachTicks;
 
-        final Access context;
-
         Placement(Access context, PlaceRequest request) {
-            super(request.owner());
-            this.context = context;
+            super(request.owner(), context);
             batch = new ShulkerPlacementBatch(request);
             c = request.constraints();
         }
@@ -274,7 +285,13 @@ public final class MinecraftShulkerOperations {
                 return;
             }
             if (candidate == null) {
-                if (search == null) search = sites(c);
+                if (search == null) {
+                    search = sites(c);
+                    TaskTrace.event("DECISION", "shulker.request", "玩家=" + minecraft.player.position()
+                            + "，目标=" + c.anchor() + "，范围=" + (c.area() == null ? "玩家周围逐层扩大" : c.area())
+                            + "，盒子=" + batch.current() + "，任务持有="
+                            + context.workspace().managedItems().getOrDefault(batch.current(), 0), 0, false);
+                }
                 var selection = search.select(rejected);
                 if (selection.candidate() == null) { finish(selection.failure()); return; }
                 candidate = selection.candidate();
@@ -282,6 +299,8 @@ public final class MinecraftShulkerOperations {
                         .filter(MinecraftItemIdentity::isBox).filter(item -> MinecraftItemIdentity.key(item).equals(batch.current()))
                         .findFirst();
                 if (stack.isEmpty() || context.workspace().managedItems().getOrDefault(batch.current(), 0) < 1) {
+                    TaskTrace.event("CAUSE", "shulker.inventory", "背包匹配=" + stack.isPresent()
+                            + "，任务持有=" + context.workspace().managedItems().getOrDefault(batch.current(), 0));
                     finish(PlacementFailure.BOX_NOT_AVAILABLE);
                     return;
                 }
@@ -325,6 +344,7 @@ public final class MinecraftShulkerOperations {
         }
 
         private void reject() {
+            TaskTrace.event("DECISION", "shulker.reject", (action == null ? "站位不可达 " : "放置前复核失败 ") + candidate);
             rejected.add(candidate);
             candidate = null;
             action = null;
@@ -336,6 +356,17 @@ public final class MinecraftShulkerOperations {
             if (outcome.unconfirmed() != null) {
                 control.pendingClicks.computeIfAbsent(owner, ignored -> new java.util.ArrayList<>()).add(outcome.unconfirmed());
             }
+            String detail = switch (outcome.reason()) {
+                case NO_VALID_SITE -> "无合适盒位";
+                case NO_REACHABLE_STAND -> "无可用相邻站位";
+                case WORLD_UNAVAILABLE -> "世界或扫描不可用";
+                case BOX_NOT_AVAILABLE -> "目标盒不可用";
+                case null -> outcome.status().toString();
+            };
+            TaskTrace.event(outcome.status() == PlaceStatus.PLACED ? "RESULT" : "CAUSE", "shulker.placement",
+                    detail + "，目标=" + c.anchor() + "，已确认放置=" + outcome.placed().size()
+                            + "，已点击待确认=" + (outcome.unconfirmed() != null) + "，未放=" + outcome.unplaced().size(),
+                    0, false);
             result.complete(outcome);
         }
     }
@@ -365,11 +396,8 @@ public final class MinecraftShulkerOperations {
         MinecraftContainerSnapshot read;
         MinecraftShulkerAction action;
 
-        final Access context;
-
         Recovery(Access context, UUID owner, RecoverRequest request) {
-            super(owner);
-            this.context = context;
+            super(owner, context);
             this.request = request;
             this.batch = new ShulkerRecoveryBatch(request);
         }
@@ -396,7 +424,11 @@ public final class MinecraftShulkerOperations {
                 else if (gate.status() == RecoverStatus.NEED_RECOVERY_SPACE && !box.broken
                         && request.excludeLockedSlots() && MinecraftShulkerAction.miningHotbarSlot(minecraft) < 0) {
                     fail(r, RecoveryFailureReason.HOTBAR_FULLY_LOCKED);
-                } else result.complete(gate);
+                } else {
+                    TaskTrace.event("CAUSE", "shulker.recovery", "位置=" + box.position + "，" + gate.status()
+                            + "，原因=" + gate.reason() + "，需要空格=" + gate.requiredFreeSlots());
+                    result.complete(gate);
+                }
                 return;
             }
             if (stopping && read == null && (!box.receipt.begun()
@@ -472,7 +504,12 @@ public final class MinecraftShulkerOperations {
         private void fail(Registration r, RecoveryFailureReason reason) { finish(RecoverStatus.UNCONFIRMED, r.handle(), reason); }
 
         private void finish(RecoverStatus status, ShulkerHandle failed, RecoveryFailureReason reason) {
-            result.complete(batch.finish(status, failed, reason));
+            var receipt = batch.finish(status, failed, reason);
+            TaskTrace.event(status == RecoverStatus.ALL_RECOVERED ? "RESULT" : "CAUSE", "shulker.recovery",
+                    status + "，已回收=" + receipt.recoveredItems().size() + "，待处理=" + receipt.remainingHandles().size()
+                            + (failed == null ? "" : "，位置=" + failed.position())
+                            + (reason == null ? "" : "，原因=" + reason), 0, false);
+            result.complete(receipt);
         }
     }
 }

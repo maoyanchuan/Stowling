@@ -4,6 +4,7 @@ import dev.stowling.automation.CoordinateStandRoute;
 import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
+import dev.stowling.v2.runtime.TaskTrace;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -76,21 +77,52 @@ final class MinecraftShulkerSites {
         return incomplete ? new Selection(null, PlacementFailure.WORLD_UNAVAILABLE) : Selection.exhausted(placeable);
     }
 
+    static final class SiteCounts {
+        private final java.util.Map<String, Integer> reasons = new java.util.LinkedHashMap<>();
+
+        boolean accept(String reason) {
+            if (reason == null) return true;
+            reasons.merge(reason, 1, Integer::sum);
+            return false;
+        }
+
+        String summary(int cells) {
+            int excluded = reasons.values().stream().mapToInt(Integer::intValue).sum();
+            return "本范围检查=" + cells + "，可用=" + (cells - excluded) + "，排除=" + reasons;
+        }
+    }
+
     private Selection scanArea(AreaBounds area, Set<Candidate> rejected) {
         if (((long)area.maxX() - area.minX() + 1) * ((long)area.maxY() - area.minY() + 1)
                 * ((long)area.maxZ() - area.minZ() + 1) > 4096) {
             throw new IllegalArgumentException("单片打包区域最多包含 4096 个方块位置");
         }
         var scan = scanner.scan(constraints.dimensionId(), area, AIR).join();
-        if (!scan.succeeded()) return new Selection(null, PlacementFailure.WORLD_UNAVAILABLE);
+        if (!scan.succeeded()) {
+            TaskTrace.event("DECISION", "shulker.scan", area + " 扫描失败 " + scan.error());
+            return new Selection(null, PlacementFailure.WORLD_UNAVAILABLE);
+        }
         var hazards = constraints.avoidDroppedItems() ? MinecraftPickupSafety.hazards(minecraft.player,
                 new AABB(area.minX(), area.minY(), area.minZ(), area.maxX() + 1., area.maxY() + 2.,
                         area.maxZ() + 1.).inflate(4)) : List.<AABB>of();
-        return selectRange(scan.blocks().stream().map(WorldScanResult.BlockHit::position)::iterator,
-                site -> valid(site, hazards), site -> candidates(site, constraints,
-                        () -> minecraft.player.isWithinBlockInteractionRange(pos(site).below(), 0)
-                                || CoordinateStandRoute.placementStances(site).stream().anyMatch(this::ordinaryStand),
-                        stand -> standAllowed(site, stand, hazards)), rejected, order());
+        int cells = (area.maxX() - area.minX() + 1) * (area.maxY() - area.minY() + 1)
+                * (area.maxZ() - area.minZ() + 1);
+        var counts = new SiteCounts();
+        if (cells > scan.blocks().size()) counts.reasons.put("非空气", cells - scan.blocks().size());
+        var result = selectRange(scan.blocks().stream().map(WorldScanResult.BlockHit::position)::iterator,
+                site -> counts.accept(problem(site, hazards)), site -> {
+                    var pairs = candidates(site, constraints,
+                            () -> minecraft.player.isWithinBlockInteractionRange(pos(site).below(), 0)
+                                    || CoordinateStandRoute.placementStances(site).stream().anyMatch(this::ordinaryStand),
+                            stand -> standAllowed(site, stand, hazards));
+                    if (pairs.isEmpty()) counts.accept("无相邻站位");
+                    else if (!rejected.isEmpty() && pairs.stream().allMatch(rejected::contains)) counts.accept("站位均已尝试");
+                    return pairs;
+                }, rejected, order());
+        TaskTrace.event(result.candidate() == null && area.equals(areas.getLast()) ? "CAUSE" : "DECISION",
+                "shulker.scan", counts.summary(cells) + "，范围=" + area
+                        + (result.candidate() == null ? "" : "，选中=" + result.candidate()), 0, false);
+        return result;
     }
 
     static Selection selectRange(Iterable<BlockPos> positions, Predicate<BlockPosition> valid,
@@ -142,14 +174,15 @@ final class MinecraftShulkerSites {
     boolean stillValid(Candidate candidate) {
         var hazards = constraints.avoidDroppedItems() ? MinecraftPickupSafety.hazards(minecraft.player, candidate.site())
                 : List.<AABB>of();
-        return valid(candidate.site(), hazards) && (candidate.stand() == null
+        return problem(candidate.site(), hazards) == null && (candidate.stand() == null
                 || standAllowed(candidate.site(), candidate.stand(), hazards));
     }
 
-    private boolean valid(BlockPosition site, List<AABB> hazards) {
-        return !excluded.contains(site) && !excluded.contains(site.offset(0, 1, 0))
-                && MinecraftShulkerAction.validSite(minecraft, pos(site), constraints.avoidEntities())
-                && MinecraftPickupSafety.safePackingSite(site, hazards);
+    private String problem(BlockPosition site, List<AABB> hazards) {
+        if (excluded.contains(site) || excluded.contains(site.offset(0, 1, 0))) return "禁放或预留";
+        String issue = MinecraftShulkerAction.siteProblem(minecraft, pos(site), constraints.avoidEntities());
+        if (issue != null) return issue;
+        return MinecraftPickupSafety.safePackingSite(site, hazards) ? null : "附近有掉落物";
     }
 
     private boolean ordinaryStand(BlockPosition stand) {

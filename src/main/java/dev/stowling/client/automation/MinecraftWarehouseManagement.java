@@ -91,7 +91,7 @@ public final class MinecraftWarehouseManagement {
                                         withdrawalPlan(stacks, item.itemId(), wanted, context, use, true),
                                         WithdrawalPlacement.CARGO));
                     }
-                }, sources);
+                }, sources, ref -> WarehouseLocations.classifiedSources(context, ref));
     }
 
     static List<WarehouseModule.StoredBox> storedBoxes(CacheSnapshot snapshot, Map<String, Integer> counts) {

@@ -3,9 +3,12 @@ package dev.stowling.client.automation;
 import dev.stowling.automation.ContainerRegionPort;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.EmptyBoxSupplyPlan;
+import dev.stowling.automation.ItemIdentity;
 import dev.stowling.automation.TemporaryContainerResolver;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.category.ContainerContentsCategoryRule;
 import dev.stowling.v2.config.StorageSettingsStore;
+import dev.stowling.v2.model.CategoryStandingSubregions;
 import dev.stowling.v2.model.CategoryZoneOptions;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.ResourceReference;
@@ -17,6 +20,7 @@ import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -135,6 +139,42 @@ final class WarehouseLocations {
             }
         }
         return ContainerTarget.distinct(sources);
+    }
+
+    /** Match saved classification rules without visiting sample or storage containers. */
+    static Map<String, List<ContainerTarget>> classifiedSources(TaskExecutionContext context, ResourceReference ref) {
+        var zone = context.categoryZones().get(ref.uuid());
+        if (zone == null) throw new IllegalArgumentException("取货分类区不存在");
+        var markers = new LinkedHashMap<BlockPosition, Set<String>>();
+        var stock = context.workspace().warehouse();
+        for (var segment : CategoryStandingSubregions.segments(zone, true)) {
+            var binding = segment.binding();
+            if (!ContainerContentsCategoryRule.ID.equals(binding.ruleId())) continue;
+            var cached = context.categoryMarkerCache().contents(binding.id()).orElse(Map.of());
+            var area = binding.markerArea();
+            var region = new RegionDefinition(binding.id(), zone.name(), area.firstX(), area.firstY(),
+                    area.firstZ(), area.secondX(), area.secondY(), area.secondZ());
+            var scan = context.containerRegions().scanComplete(region,
+                    ContainerContentsCategoryRule.CONTAINER_TYPES, 1_000_000);
+            if (!scan.succeeded()) throw new IllegalStateException(scan.message());
+            var excluded = segment.options() == null ? Set.of() : Set.copyOf(segment.options().excludedMarkerPositions());
+            for (var sample : scan.containers()) {
+                var position = sample.entrances().stream().filter(area::contains)
+                        .filter(p -> !excluded.contains(p)).findFirst().orElse(null);
+                if (position == null) continue;
+                var ids = stock.recorded(sample).map(snapshot -> {
+                    Set<String> contents = new LinkedHashSet<>();
+                    snapshot.counts().keySet().forEach(key -> contents.add(ItemIdentity.base(key)));
+                    return contents;
+                }).orElseGet(() -> sample.entrances().stream().filter(cached::containsKey)
+                        .map(cached::get).findFirst().orElse(Set.of()));
+                markers.put(position, ids);
+            }
+        }
+        var result = context.categoryZonesPort().resolve(zone, TemporaryContainerResolver.TYPES,
+                1_000_000, markers, null, true);
+        if (!result.succeeded()) throw new IllegalStateException("未找到对应分类箱，" + result.message());
+        return result.categories();
     }
 
     StorageAutomationSettings taskStorage(TaskExecutionContext context) {

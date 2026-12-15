@@ -8,10 +8,12 @@ import dev.stowling.automation.ItemIdentity;
 import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.backpack.BackpackModule;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.category.UnstackableCategoryRule;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.v2.model.ContainerInteraction.Operation;
 import dev.stowling.v2.model.ResourceReference;
+import dev.stowling.v2.model.ResourceType;
 import java.util.ArrayList;
 import java.util.ArrayDeque;
 import java.util.Comparator;
@@ -133,7 +135,25 @@ public final class WarehouseModule {
     }
 
     public Transfer withdraw(ResourceReference ref, Set<BlockPosition> excluded, List<Item> items) {
-        return withdraw(sources(ref, excluded), items);
+        var allowed = sources(ref, excluded);
+        if (ref.type() != ResourceType.CATEGORY_ZONE || resolveCategories == null) return withdraw(allowed, items);
+        var categories = resolveCategories.apply(ref);
+        var routes = new LinkedHashMap<String, Set<BlockPosition>>();
+        for (var item : items) {
+            var positions = routes.computeIfAbsent(use.requestId(item.itemId()), ignored -> new HashSet<>());
+            if (use != ItemUse.MATERIAL && ItemIdentity.isBox(item.itemId())) {
+                categories.forEach((id, targets) -> {
+                    if (ItemIdentity.isBox(id)) targets.forEach(t -> positions.add(stock.position(t)));
+                });
+            } else {
+                categories.getOrDefault(item.itemId(), List.of()).forEach(t -> positions.add(stock.position(t)));
+            }
+            if (item.stackLimit() != 1 || ItemIdentity.isBox(item.itemId())) continue;
+            var family = UnstackableCategoryRule.familyCategory(item.itemId());
+            var key = categories.containsKey(family) ? family : UnstackableCategoryRule.CATEGORY;
+            categories.getOrDefault(key, List.of()).forEach(t -> positions.add(stock.position(t)));
+        }
+        return new Transfer(Operation.WITHDRAW, allowed, items, Map.of(), routes);
     }
 
     /** Explicit, physical inventory. Read every chest before exposing a combined total. */
@@ -314,10 +334,12 @@ public final class WarehouseModule {
     private final BoxInteraction boxes;
     private final PackedStock packed;
     private final Function<ResourceReference, List<ContainerTarget>> resolveSources;
+    private final Function<ResourceReference, Map<String, List<ContainerTarget>>> resolveCategories;
 
     private WarehouseModule(TaskExecutionContext context,
             Interaction open, BoxInteraction boxes,
-            PackedStock packed, Function<ResourceReference, List<ContainerTarget>> resolveSources, ItemUse use) {
+            PackedStock packed, Function<ResourceReference, List<ContainerTarget>> resolveSources,
+            Function<ResourceReference, Map<String, List<ContainerTarget>>> resolveCategories, ItemUse use) {
         this.use = Objects.requireNonNull(use);
         this.stock = context.workspace().warehouse();
         this.context = context;
@@ -325,6 +347,7 @@ public final class WarehouseModule {
         this.boxes = boxes;
         this.packed = packed;
         this.resolveSources = resolveSources;
+        this.resolveCategories = resolveCategories;
     }
 
     public static WarehouseModule forContext(TaskExecutionContext context,
@@ -347,15 +370,22 @@ public final class WarehouseModule {
         });
     }
 
-    public static WarehouseModule forContext(TaskExecutionContext context,
-            Interaction open,
+    /** For providers that already supply an approved, fixed range of containers. */
+    public static WarehouseModule forContext(TaskExecutionContext context, Interaction open,
             BoxInteraction boxes, PackedStock packed, Function<ResourceReference, List<ContainerTarget>> sources) {
-        return new WarehouseModule(context, open, boxes, packed, sources, ItemUse.STORAGE);
+        return new WarehouseModule(context, open, boxes, packed, sources, null, ItemUse.STORAGE);
+    }
+
+    public static WarehouseModule forContext(TaskExecutionContext context, Interaction open,
+            BoxInteraction boxes, PackedStock packed, Function<ResourceReference, List<ContainerTarget>> sources,
+            Function<ResourceReference, Map<String, List<ContainerTarget>>> categories) {
+        return new WarehouseModule(context, open, boxes, packed, sources,
+                Objects.requireNonNull(categories), ItemUse.STORAGE);
     }
 
     /** Independent request rules over the same physical inventory. */
     public WarehouseModule forUse(ItemUse use) {
-        return new WarehouseModule(context, open, boxes, packed, resolveSources, use);
+        return new WarehouseModule(context, open, boxes, packed, resolveSources, resolveCategories, use);
     }
 
     public WarehouseVisit withdrawBox(ContainerTarget source, String exactKey) {
@@ -404,11 +434,11 @@ public final class WarehouseModule {
     /** A listed bin accepts only its configured IDs. Unlisted bins accept the whole request. */
     public Transfer deposit(List<ContainerTarget> allowed, List<Item> items,
             Map<ContainerTarget, Set<String>> acceptedItems) {
-        return new Transfer(Operation.DEPOSIT, allowed, items, acceptedItems);
+        return new Transfer(Operation.DEPOSIT, allowed, items, acceptedItems, Map.of());
     }
 
     public Transfer withdraw(List<ContainerTarget> allowed, List<Item> items) {
-        return new Transfer(Operation.WITHDRAW, allowed, items, Map.of());
+        return new Transfer(Operation.WITHDRAW, allowed, items, Map.of(), Map.of());
     }
 
     /** Material quantities use requested IDs. Unconfirmed source boxes keep their exact keys. */
@@ -417,6 +447,7 @@ public final class WarehouseModule {
         private final List<ContainerTarget> allowed;
         private final List<Item> items;
         private final Map<BlockPosition, Set<String>> acceptedItems;
+        private final Map<String, Set<BlockPosition>> withdrawalRoutes;
         private final Map<String, Integer> confirmed = new LinkedHashMap<>();
         private final Map<String, Integer> remaining = new LinkedHashMap<>();
         private final Map<String, Integer> unconfirmed = new LinkedHashMap<>();
@@ -424,6 +455,7 @@ public final class WarehouseModule {
         private int itemIndex;
         private List<ContainerTarget> candidates;
         private int next;
+        private boolean visitFailed;
         private final ArrayDeque<SourceBox> sourceBoxes = new ArrayDeque<>();
         private TaskModuleExecutor unpacking;
         private boolean cleanupFailed;
@@ -435,8 +467,9 @@ public final class WarehouseModule {
         private TaskModuleResult terminal;
 
         private Transfer(Operation operation, List<ContainerTarget> allowed, List<Item> items,
-                Map<ContainerTarget, Set<String>> accepted) {
+                Map<ContainerTarget, Set<String>> accepted, Map<String, Set<BlockPosition>> withdrawalRoutes) {
             this.operation = operation;
+            this.withdrawalRoutes = withdrawalRoutes;
             this.allowed = List.copyOf(allowed);
             var grouped = new LinkedHashMap<String, Item>();
             var originalIds = new HashSet<String>();
@@ -477,7 +510,11 @@ public final class WarehouseModule {
             if (stopping || itemIndex == items.size()) return finish();
             var item = items.get(itemIndex);
             if (candidates == null) {
-                var available = query(allowed, item.itemId());
+                var route = withdrawalRoutes.getOrDefault(item.itemId(), Set.of());
+                var sources = withdrawalRoutes.isEmpty() ? allowed : allowed.stream()
+                        .filter(t -> route.contains(stock.position(t))).toList();
+                if (!withdrawalRoutes.isEmpty() && sources.isEmpty()) return nextItem("未找到对应分类箱");
+                var available = query(sources, item.itemId());
                 if (dev.stowling.v2.runtime.TaskTrace.active()) {
                     long unknown = available.stream().filter(c -> c.recordedCount().isEmpty()).count();
                     long stocked = available.stream().filter(c -> c.recordedCount().orElse(0) > 0).count();
@@ -489,8 +526,12 @@ public final class WarehouseModule {
                         c.recordedCount().isEmpty() ? 1 : c.recordedCount().getAsInt() > 0 ? 0 : 2))
                         .map(Candidate::target).toList();
                 next = 0;
+                visitFailed = false;
             }
-            if (next == candidates.size() && sourceBoxes.isEmpty()) return nextItem("候选容器已用尽");
+            if (next == candidates.size() && sourceBoxes.isEmpty()) {
+                if (withdrawalRoutes.isEmpty()) return nextItem("候选容器已用尽");
+                return nextItem(visitFailed ? "未能取齐，部分分类箱无法核实" : "对应分类箱库存不足");
+            }
             context.inventory().observe();
             var contents = context.inventory().backpackContents();
             if (contents.isEmpty()) {
@@ -628,6 +669,7 @@ public final class WarehouseModule {
                     "目标=" + target.position() + "，已开始交互=" + interactionStarted + "，结果=" + result.message());
             visit = null;
             if (!interactionStarted) {
+                visitFailed = true;
                 reasons.add(result.message());
                 return stopping ? finish() : TaskModuleResult.running("尝试下一个仓库容器");
             }

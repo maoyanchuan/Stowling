@@ -188,6 +188,9 @@ public final class StowlingRuntime implements AutoCloseable {
 
     public void tick() {
         if (taskRuns != null) {
+            var client = Minecraft.getInstance();
+            taskRuns.diagnostics().clientTick(client.level != null && client.player != null
+                    && !client.isPaused());
             observeWarehouse.run();
             shulkers.shulkerControl().tick();
             taskRuns.tick();
@@ -199,6 +202,7 @@ public final class StowlingRuntime implements AutoCloseable {
         MinecraftInventoryPickups.setCollectionListener(null);
         MinecraftContainerInteractions.onContainerCacheChange(null);
         if (taskRuns != null) {
+            taskRuns.diagnostics().clientTick(false);
             taskRuns.cancelAll();
             taskRuns.diagnostics().closeArchive();
         }

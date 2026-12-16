@@ -38,6 +38,7 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
     private final Path directory;
     private final String version;
     private final Clock clock;
+    final TaskStallMonitor stalls;
     private final Map<Long, Window> pending = new LinkedHashMap<>();
     private final ScheduledThreadPoolExecutor writer =
             new ScheduledThreadPoolExecutor(1, Thread.ofPlatform().daemon()
@@ -57,6 +58,7 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
         this.directory = directory;
         this.version = version;
         this.clock = clock;
+        stalls = new TaskStallMonitor(directory, version, clock);
         writer.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
         writer.execute(this::prune);
         writer.scheduleWithFixedDelay(this::prune, 1, 1, TimeUnit.HOURS);
@@ -80,6 +82,7 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
             boolean rotated) {
         UUID id = event.runId();
         if (id == null) return;
+        stalls.record(event, context == null ? "" : context.run().taskName());
         boolean secondary = false;
         for (Window window : pending.values()) {
             if (id.equals(window.cause.runId()) && !event.time().isAfter(window.cause.time().plusSeconds(AFTER))) {
@@ -153,6 +156,7 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
 
     private void prune() {
         try {
+            stalls.prune();
             int count = 0;
             for (Path path : archives()) {
                 if (expired(path) || ++count > KEEP) Files.deleteIfExists(path);
@@ -164,6 +168,7 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
 
     @Override
     public void close() {
+        stalls.close();
         synchronized (this) {
             for (long key : pending.keySet()) writer.execute(() -> save(key));
         }
@@ -307,7 +312,8 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
     // Give all incidents a share of the download. Old archives use the same TSV format.
     private record Report(String title, String scene, String settings) {}
 
-    private static String includeReports(Map<String, String> files, List<Report> reports) throws IOException {
+    private static String includeReports(Map<String, String> files, List<Report> reports,
+            int totalBudget) throws IOException {
         StringBuilder index = new StringBuilder();
         int number = 0;
         for (var report : reports) {
@@ -315,7 +321,7 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
             String scene = report.scene();
             String settings = report.settings();
             index.append("[").append(prefix).append(SCENE).append("] ").append(report.title());
-            int budget = 340_000 / reports.size();
+            int budget = totalBudget / reports.size();
             if (zip(Map.of(SCENE, scene, SETTINGS, settings)).length > budget) {
                 if (zip(Map.of(SETTINGS, settings)).length > budget / 3) {
                     settings = "{\"说明\":\"配置过大，导出时已省略\"}";
@@ -356,6 +362,7 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
             active = pending.values().stream().map(Window::snapshot).toList();
         }
         StringBuilder summary = new StringBuilder(warning);
+        int reserved = stalls.include(files, summary);
         var reports = new ArrayList<Report>();
         try {
             for (Window window : active.reversed()) {
@@ -378,8 +385,8 @@ public final class TaskDiagnosticArchive implements AutoCloseable {
         } catch (IOException | RuntimeException error) {
             summary.append("部分异常记录无法读取。\n");
         }
-        summary.append(includeReports(files, reports));
-        if (reports.isEmpty()) summary.append("最近 24 小时内没有可用的异常记录。\n");
+        summary.append(includeReports(files, reports, 340_000 - reserved));
+        if (reports.isEmpty()) summary.append("最近 24 小时内没有可用的普通异常记录。\n");
         return summary.toString();
     }
 

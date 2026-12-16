@@ -1633,7 +1633,10 @@ class V2ControlServerTest {
         var store = new ConfigStore(directory.resolve("diagnostics.json"));
         store.loadOrReset();
         var runs = new TaskRunManager(new FailedNavigation());
-        runs.diagnostics().enableArchive(directory.resolve("logs"), "alpha.test");
+        var logs = java.nio.file.Files.createDirectories(directory.resolve("logs"));
+        java.nio.file.Files.writeString(logs.resolve("stall-" + System.currentTimeMillis() + ".txt"),
+                "Stowling previous · 疑似卡死\n上次游戏的合成现场\n");
+        runs.diagnostics().enableArchive(logs, "alpha.test");
         try (var fixture = new Fixture(new V2ControlServiceImpl(store, runs, List::of))) {
             var request = HttpRequest.newBuilder(URI.create(fixture.base + "/v1/task-diagnostics/archive"))
                     .GET().build();
@@ -1643,7 +1646,12 @@ class V2ControlServerTest {
             assertEquals("alpha.test", result.headers().firstValue("X-Stowling-Version").orElseThrow());
             assertTrue(result.body().length < 500_000);
             try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(result.body()))) {
-                assertNotNull(zip.getNextEntry());
+                var entries = new java.util.HashMap<String, String>();
+                for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                    entries.put(entry.getName(), new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                }
+                assertTrue(entries.get("卡死现场-1.txt").contains("上次游戏的合成现场"));
+                assertTrue(entries.get("异常汇总.txt").contains("卡死现场-1.txt"));
             }
         } finally {
             runs.diagnostics().closeArchive();

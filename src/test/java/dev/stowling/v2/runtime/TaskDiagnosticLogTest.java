@@ -343,6 +343,96 @@ class TaskDiagnosticLogTest {
         }
     }
 
+    @Test
+    void stalledClientHoldingLogLockSavesBeforeShutdownAndExportsAfterRestart() throws Exception {
+        var log = new TaskDiagnosticLog();
+        log.enableArchive(directory, "frozen");
+        try {
+            var run = UUID.randomUUID();
+            synchronized (log) {
+                log.clientTick(true);
+                log.append(run, "TASK", "2.1", "AUTO_CRAFT_RESTOCK", "CALL",
+                        "module.tick", "正在合成 token=private-token", 0, false);
+                var deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(17);
+                while (System.nanoTime() < deadline) {
+                    try (var paths = java.nio.file.Files.list(directory)) {
+                        if (paths.anyMatch(p -> p.toString().endsWith(".txt"))) break;
+                    }
+                    Thread.sleep(100);
+                }
+                try (var paths = java.nio.file.Files.list(directory)) {
+                    assertEquals(1, paths.filter(p -> p.toString().endsWith(".txt")).count());
+                }
+                log.clientTick(false);
+            }
+            var restarted = new TaskDiagnosticLog();
+            restarted.enableArchive(directory, "restarted");
+            try {
+                var files = unpack(restarted);
+                String report = files.get("卡死现场-1.txt");
+                assertTrue(files.get("异常汇总.txt").contains("卡死现场-1.txt"));
+                assertTrue(report.contains("frozen") && report.contains(run.toString()));
+                assertTrue(report.contains("AUTO_CRAFT_RESTOCK") && report.contains("正在合成"));
+                assertTrue(report.contains("stalledClientHoldingLogLock"));
+                assertFalse(report.contains("private-token"));
+                assertFalse(files.get("事件记录.tsv").contains("正在合成"));
+            } finally {
+                restarted.closeArchive();
+            }
+        } finally {
+            log.closeArchive();
+        }
+    }
+
+    @Test
+    void stallThresholdFollowUpRearmAndExpiryAreIndependentOfNormalErrors() throws Exception {
+        var clock = new MutableClock();
+        clock.millis = 1_800_000_000_000L;
+        var files = new java.util.LinkedHashMap<String, String>();
+        try (var monitor = new TaskStallMonitor(directory, "test", clock,
+                () -> java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(clock.millis))) {
+            monitor.heartbeat(true);
+            clock.millis += 9999;
+            monitor.check();
+            monitor.heartbeat(false);
+            clock.millis += 30_000;
+            monitor.check();
+            assertEquals(0, monitor.include(files, new StringBuilder()));
+            monitor.heartbeat(true);
+            var id = UUID.randomUUID();
+            monitor.record(new TaskDiagnosticLog.Event(1, clock.instant(), id, "TASK", "1",
+                    "CRAFT", "CALL", "plan", "筛选原料", 0, 0), "自动合成");
+            clock.millis += 10_000;
+            monitor.check();
+            monitor.include(files, new StringBuilder());
+            String first = files.get("卡死现场-1.txt");
+            assertTrue(first.contains("自动合成") && first.contains("筛选原料"));
+            clock.millis += 5000;
+            monitor.check();
+            clock.millis += 60_000;
+            monitor.check();
+            monitor.include(files, new StringBuilder());
+            assertEquals(1, files.size());
+            String both = files.get("卡死现场-1.txt");
+            assertTrue(both.startsWith(first) && both.contains("15 秒") && !both.contains("75 秒"));
+            for (int i = 0; i < 3; i++) {
+                monitor.heartbeat(true);
+                clock.millis += 10_000;
+                monitor.check();
+            }
+            files.clear();
+            monitor.include(files, new StringBuilder());
+            assertEquals(3, files.size());
+            assertFalse(files.containsValue(both));
+            clock.millis += 86_400_000;
+            monitor.prune();
+            assertEquals(0, monitor.include(files, new StringBuilder()));
+            try (var paths = java.nio.file.Files.list(directory)) {
+                assertEquals(0, paths.count());
+            }
+        }
+    }
+
     private static void append(TaskDiagnosticLog log, UUID owner, String details) {
         log.append(owner, "TASK", "2.2", "DEPOSIT", "WAIT", "confirm", details, 100, true);
     }

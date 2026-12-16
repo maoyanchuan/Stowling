@@ -31,7 +31,12 @@ public final class TaskDiagnosticLog {
     private final int capacity;
     private long sequence;
     private final java.util.LinkedHashSet<UUID> rotated = new java.util.LinkedHashSet<>();
-    private TaskDiagnosticArchive archive;
+    private volatile TaskDiagnosticArchive archive;
+
+    public void clientTick(boolean playing) {
+        var current = archive;
+        if (current != null) current.stalls.heartbeat(playing);
+    }
 
     public synchronized void enableArchive(java.nio.file.Path directory, String version) {
         archive = new TaskDiagnosticArchive(directory, version, clock);

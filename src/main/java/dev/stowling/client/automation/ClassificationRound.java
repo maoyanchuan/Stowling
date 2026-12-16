@@ -44,6 +44,8 @@ final class ClassificationRound implements TaskModuleExecutor {
     private final Map<String, Integer> packedCredit = new HashMap<>();
     // A later zone competes with the other deliveries of this batch, in configured order.
     private final Map<String, ClassificationCargo.Route> continuing = new HashMap<>();
+    // A full box split over several trips is still supplying the current zone's loose slots.
+    private final Set<String> splitRemainders = new HashSet<>();
     // Direct stops always come first, even on a trip carrying last trip's leftovers.
     private final Set<String> deferred = new HashSet<>();
     private final Set<String> carryOver = new HashSet<>();
@@ -190,7 +192,11 @@ final class ClassificationRound implements TaskModuleExecutor {
         claimBatch = false;
         var carried = backpack();
         var pack = context.inventory().backpackContents().orElseThrow();
-        if (pack.freeSlots() > 0) waitingForSpace.clear();
+        splitRemainders.retainAll(carried.keySet());
+        if (pack.freeSlots() > 0) {
+            waitingForSpace.removeIf(item -> !carried.containsKey(item)
+                    || !fullOrSplitBox(item) || unpackCapacity(cargo.identity(item), pack) > 0);
+        }
         boolean hasCargo = carried.keySet().stream().anyMatch(k -> cargo.identity(k).kind() != EMPTY_BOX);
         if (atBoundary && yieldRequested && !stopping && hasCargo) {
             endDeliveryPass(carried);
@@ -307,7 +313,9 @@ final class ClassificationRound implements TaskModuleExecutor {
                 stageEmptyShells(shells);
                 return;
             }
-            stopWithCargo("背包没有借盒空间，也没有能先送出的货物，请腾出一格");
+            stopWithCargo(waitingForSpace.stream().anyMatch(this::fullOrSplitBox)
+                    ? "没有能先送出的货物，请腾出主背包空间用于拆盒和收盒"
+                    : "背包没有借盒空间，也没有能先送出的货物，请腾出一格");
             return;
         }
         deferred.clear();
@@ -620,12 +628,20 @@ final class ClassificationRound implements TaskModuleExecutor {
                 || request.keySet().stream().anyMatch(k -> deposits.query(t, StoragePolicy.DEFAULT,
                         loadFor(cargo.identity(k), true)) != Status.FULL))
                 .findFirst().orElseGet(this::sourceSite);
+        unpackAt(site, entry, request, false);
+    }
+
+    private void unpackAt(ContainerTarget site, ClassificationManifest.Entry entry,
+            Map<String, Integer> request, boolean supplyingLoose) {
         workBox(site, entry.key(), request, true, work -> {
             var pending = continuing.get(entry.key());
             if (pending != null) {
                 work.moved().keySet().forEach(item -> continuing.putIfAbsent(item, pending));
                 String remainder = work.recovered().actualBoxItemKey();
-                if (!ItemIdentity.isEmptyBox(remainder)) continuing.putIfAbsent(remainder, pending);
+                if (!ItemIdentity.isEmptyBox(remainder)) {
+                    continuing.putIfAbsent(remainder, pending);
+                    if (supplyingLoose) splitRemainders.add(remainder);
+                }
             }
             if (work.moved().isEmpty() && !stopping) stopWithCargo("来源盒没有可确认取出的物品");
         });
@@ -1408,7 +1424,53 @@ final class ClassificationRound implements TaskModuleExecutor {
         });
     }
 
+    private boolean fullOrSplitBox(String item) {
+        return cargo.identity(item).kind() == FULL_BOX || splitRemainders.contains(item);
+    }
+
+    private int unpackCapacity(ClassificationManifest.Entry incoming, BackpackModule.Contents pack) {
+        int slots = unpackSlots(incoming, pack);
+        if (slots < 0) return 0;
+        String material = incoming.contents().keySet().iterator().next();
+        return slots * incoming.contentLimits().get(material) + stackSlack(pack, cargo.identity(material));
+    }
+
+    // Only split the incoming box after this zone has exhausted intact deposits and exchanges.
+    private boolean supplyLooseSlots() {
+        if (!fullOrSplitBox(key) || packedCredit.containsKey(key)) return false;
+        var incoming = cargo.identity(key);
+        String material = incoming.contents().keySet().iterator().next();
+        int limit = incoming.contentLimits().get(material);
+        for (var target : destinations) {
+            if (!target.storagePolicy().ordered() || failedTargets.contains(target.physicalPosition())
+                    || failedPlacementTargets.contains(target.physicalPosition())) continue;
+            var stock = deposits.snapshot(target);
+            if (stock == null) continue;
+            var quota = WarehouseQuota.inspect(stock, target.storagePolicy(), material, limit);
+            if (quota.boxSpace() > 0 || quota.looseSpace() == 0) continue;
+            if (deferDelivery()) {
+                // Retry after this load's direct stops, before refilling the backpack.
+                carryOver.add(key);
+                status = "先送完本趟直送货物，再拆满盒补散货";
+                return true;
+            }
+            int capacity = unpackCapacity(incoming, context.inventory().backpackContents().orElseThrow());
+            stage = null;
+            if (capacity == 0) {
+                waitingForSpace.add(key);
+                status = "拆盒和收盒需要空位，先送其他货物";
+                return true;
+            }
+            int amount = Math.min(incoming.contents().get(material), Math.min(quota.looseSpace(), capacity));
+            continuing.put(key, route);
+            unpackAt(target, incoming, Map.of(material, amount), true);
+            return true;
+        }
+        return false;
+    }
+
     private void advanceStage(int count) {
+        if (stage == Stage.CATEGORY && !unverifiedSpace && supplyLooseSlots()) return;
         if (stage == Stage.CATEGORY && route.next() != null) {
             if (cargo.identity(key).kind() == EMPTY_BOX) {
                 route = route.next();

@@ -506,10 +506,14 @@ class IndependentClassificationAcceptanceTest {
     }
 
     private void twoGlassZones(StoragePolicy first, StoragePolicy second) {
+        twoZones(first, Blocks.GLASS, second);
+    }
+
+    private void twoZones(StoragePolicy first, net.minecraft.world.level.block.Block secondSample, StoragePolicy second) {
         var a = new CategoryZoneDefinition(UUID.randomUUID(), "A", List.of(
                 world.binding(BIN, Blocks.GLASS.defaultBlockState(), first)));
         var b = new CategoryZoneDefinition(UUID.randomUUID(), "B", List.of(
-                world.binding(NEXT, Blocks.GLASS.defaultBlockState(), second)));
+                world.binding(NEXT, secondSample.defaultBlockState(), second)));
         world.zones.put(a.id(), a);
         world.zones.put(b.id(), b);
         world.parameters.put(ContainerCacheRefresh.TARGET_REFS,
@@ -678,6 +682,94 @@ class IndependentClassificationAcceptanceTest {
         assertTrue(game.reads.indexOf(BIN) < game.reads.indexOf(NEXT));
         assertTrue(game.reads.indexOf(NEXT) < game.reads.indexOf(ROBOT));
         assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(ROBOT));
+        assertTrue(result.message().contains("已分 1728 件，异常 0 条"), result::message);
+    }
+
+    @Test void unpacksIncomingFullBoxIntoAllReservedLooseSlotsBeforeRobot() {
+        glassBin(orderedMixed());
+        filledMixedChest(box(stacks(27)));
+        for (int i = 0; i < 27; i++) game.containers.get(BIN).setItem(i, ItemStack.EMPTY);
+        game.chest(LEFT, box(stacks(27)));
+        game.chest(ROBOT);
+        world.parameters.put(TaskCleanupRouting.ROBOT_WAREHOUSE, world.point(ROBOT));
+        game.chest(EMPTY);
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
+
+        var result = complete(true);
+        assertEquals(FULL, stock(BIN).get(GLASS));
+        assertEquals(Collections.nCopies(27, Map.of(GLASS, FULL)), boxesAt(BIN));
+        assertEquals(List.of(Map.of(GLASS, FULL)), offers(SITE, true));
+        assertTrue(offers(BIN, true).isEmpty() && !game.reads.contains(ROBOT));
+        assertEquals(List.of(Map.of()), boxesAt(EMPTY));
+        assertTrue(game.backpack.isEmpty());
+        // The empty shell delivered to its warehouse also counts as one item.
+        assertTrue(result.message().contains("已分 1729 件，异常 0 条"), result::message);
+    }
+
+    @Test void finishesDirectStopsBeforeUnpackingAndBeforeFetchingTheNextLoad() {
+        twoZones(orderedMixed(), Blocks.STONE, StoragePolicy.DEFAULT);
+        filledMixedChest(box(stacks(27)));
+        game.containers.get(BIN).setItem(0, ItemStack.EMPTY);
+        lockAllBut(2, 0);
+        game.backpack.setItem(9, box(stacks(27)));
+        game.backpack.setItem(10, new ItemStack(Items.STONE, 64));
+        game.chest(LEFT, new ItemStack(Items.STONE, 6));
+
+        var task = world.classification(true);
+        until(task, () -> game.reads.contains(BIN));
+        assertTrue(game.visits.isEmpty() && world.placements.isEmpty());
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(send(NEXT, STONE, 64), game.visits.getFirst());
+        assertEquals(take(SITE, Map.of(GLASS, 64)), game.visits.get(1));
+        assertEquals(send(BIN, GLASS, 64), game.visits.get(2));
+        assertEquals(FULL, stock(BIN).get(GLASS));
+        assertEquals(70, stock(NEXT).get(STONE));
+        assertEquals(List.of(Map.of(GLASS, FULL - 64)), boxesAt(ROBOT));
+        assertTrue(result.message().contains("已分 1798 件，异常 0 条"), result::message);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void fillsRemainingLooseSlotsAcrossSeveralUnpackingTrips(boolean preprocess) {
+        twoGlassZones(orderedMixed(), new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        filledMixedChest(box(stacks(27)));
+        game.containers.get(BIN).setItem(0, ItemStack.EMPTY);
+        game.containers.get(BIN).setItem(1, glass(50));
+        lockAllBut(2, 0);
+        game.chest(LEFT, box(stacks(27)));
+
+        var result = complete(preprocess);
+        assertEquals(List.of(Map.of(GLASS, 64), Map.of(GLASS, 14)), offers(SITE, true));
+        assertEquals(FULL, stock(BIN).get(GLASS));
+        assertEquals(List.of(Map.of(GLASS, FULL - 78)), boxesAt(NEXT));
+        assertTrue(result.message().contains("已分 1728 件，异常 0 条"), result::message);
+    }
+
+    @Test void keepsTheIncomingBoxWhenOnlyHotbarSlotsAreAvailable() {
+        twoGlassZones(orderedMixed(), new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        filledMixedChest(box(stacks(27)));
+        game.containers.get(BIN).setItem(0, ItemStack.EMPTY);
+        lockAllBut(0, 2);
+        game.backpack.setItem(8, box(stacks(27)));
+
+        var result = finish(world.classification(true), TaskModuleState.FAILED);
+        assertTrue(result.message().contains("拆盒"), result::message);
+        assertTrue(world.placements.isEmpty() && !game.reads.contains(ROBOT));
+        assertTrue(MinecraftItemIdentity.isBox(game.backpack.getItem(8)));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void takesOnlyMissingLooseItemsFromFullBoxBeforeNextZone(boolean preprocess) {
+        twoGlassZones(orderedMixed(), new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        filledMixedChest(box(stacks(27)));
+        game.containers.get(BIN).setItem(0, glass(50));
+        game.chest(LEFT, box(stacks(27)));
+
+        var result = complete(preprocess);
+        assertEquals(FULL, stock(BIN).get(GLASS));
+        assertEquals(List.of(Map.of(GLASS, 14)), offers(SITE, true));
+        assertEquals(List.of(Map.of(GLASS, FULL - 14)), boxesAt(NEXT));
+        assertTrue(stock(ROBOT).isEmpty() && game.backpack.isEmpty());
         assertTrue(result.message().contains("已分 1728 件，异常 0 条"), result::message);
     }
 

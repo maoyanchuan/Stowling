@@ -3,10 +3,13 @@ package dev.stowling.client.interaction;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import dev.stowling.automation.ContainerApproach;
+import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.WorldObservation;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.navigation.NavigationService;
+import dev.stowling.navigation.NavigationService.Motion;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryStandingPoint;
 import dev.stowling.v2.model.CategoryPositionDraft;
@@ -16,6 +19,105 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class BaritoneAutomationNavigationTest {
+    @Test
+    void passingThroughReachInTheAirNeverHandsOffTheBox() {
+        var service = new RecordingNavigationService();
+        var target = new BlockPosition(63426, 184, 63509);
+        var player = new AtomicReference<>(new BlockPosition(63420, 184, 63510));
+        var navigation = navigationAt(service, player);
+        var approach = ContainerApproach.explicit(navigation,
+                new ContainerTarget(target, "minecraft:shulker_box"), false);
+        assertEquals(NavigationStatus.NAVIGATING, approach.tick());
+        service.navigating = true;
+        service.motion = Motion.AIRBORNE;
+        service.withinInteractionRange = true;
+        assertEquals(NavigationStatus.NAVIGATING, approach.tick());
+        assertEquals(0, service.cancellations);
+        service.navigating = false;
+        service.motion = Motion.MOVING;
+        assertEquals(NavigationStatus.NAVIGATING, approach.tick());
+        service.withinInteractionRange = false;
+        assertEquals(NavigationStatus.NAVIGATING, approach.tick());
+        assertEquals(1, service.cancellations);
+        assertEquals(1, service.tightInteractionCalls);
+        service.motion = Motion.STOPPED;
+        assertEquals(NavigationStatus.NAVIGATING, approach.tick());
+        assertEquals(2, service.tightInteractionCalls);
+        service.withinInteractionRange = true;
+        assertEquals(NavigationStatus.ARRIVED, approach.tick());
+        assertEquals(target, approach.reached());
+    }
+
+    @Test
+    void slidingAtTheStartWaitsWithoutExcludingTheOnlyStandingSpot() {
+        var service = new RecordingNavigationService();
+        var target = new BlockPosition(3, 64, 0);
+        var feet = new BlockPosition(0, 64, 0);
+        var area = new AreaBounds(0, 64, 0, 0, 64, 0);
+        var player = new AtomicReference<>(feet);
+        var navigation = navigationAt(service, player);
+        service.withinInteractionRange = true;
+        service.motion = Motion.MOVING;
+        assertEquals(NavigationStatus.NAVIGATING, navigation.startInteraction(target, area));
+        assertEquals(0, service.interactionCalls);
+        player.set(new BlockPosition(1, 64, 0));
+        service.motion = Motion.STOPPED;
+        assertEquals(NavigationStatus.NAVIGATING, navigation.status(target));
+        assertEquals(1, service.interactionCalls);
+        assertEquals(area, service.standingArea);
+        player.set(feet);
+        assertEquals(NavigationStatus.ARRIVED, navigation.status(target));
+    }
+
+    @Test
+    void coordinateLandingCorrectsOvershootAndCancellationStopsCorrection() {
+        var service = new RecordingNavigationService();
+        var target = new BlockPosition(3, 64, 0);
+        var player = new AtomicReference<>(target);
+        var navigation = navigationAt(service, player);
+        navigation.startWithinRadius(target, 1);
+        service.motion = Motion.AIRBORNE;
+        assertEquals(NavigationStatus.NAVIGATING, navigation.status(target));
+        service.coordinateTarget = null;
+        player.set(new BlockPosition(5, 64, 0));
+        service.motion = Motion.STOPPED;
+        assertEquals(NavigationStatus.NAVIGATING, navigation.status(target));
+        assertEquals(target, service.coordinateTarget);
+        assertEquals(1, service.coordinateRadius);
+        player.set(target);
+        service.motion = Motion.MOVING;
+        assertEquals(NavigationStatus.NAVIGATING, navigation.status(target));
+        navigation.cancel();
+        service.motion = Motion.STOPPED;
+        assertEquals(NavigationStatus.FAILED, navigation.status(target));
+    }
+
+    @Test
+    void repeatedOvershootAndEndlessSlidingAreBounded() {
+        var service = new RecordingNavigationService();
+        var target = new BlockPosition(3, 64, 0);
+        var navigation = navigationAt(service, new AtomicReference<>(target));
+        navigation.start(target);
+        service.motion = Motion.MOVING;
+        var status = NavigationStatus.NAVIGATING;
+        for (int i = 0; i < 60 && status == NavigationStatus.NAVIGATING; i++) {
+            status = navigation.status(target);
+        }
+        assertEquals(NavigationStatus.FAILED, status);
+        service.withinInteractionRange = false;
+        navigation.startInteraction(target, null);
+        for (int i = 0; i < 3; i++) {
+            service.motion = Motion.MOVING;
+            service.withinInteractionRange = true;
+            assertEquals(NavigationStatus.NAVIGATING, navigation.status(target));
+            service.motion = Motion.STOPPED;
+            service.withinInteractionRange = false;
+            status = navigation.status(target);
+        }
+        assertEquals(NavigationStatus.FAILED, status);
+        assertEquals(3, service.tightInteractionCalls);
+    }
+
     @Test
     void recoveryRestartsGetStartupGraceAndExhaustionStopsWithoutAnotherNearRetry() {
         var service = new RecordingNavigationService();
@@ -495,6 +597,12 @@ class BaritoneAutomationNavigationTest {
     private static final class RecordingNavigationService
             implements NavigationService {
         private RouteUpdate update = RouteUpdate.UNCHANGED;
+        private Motion motion = Motion.STOPPED;
+
+        @Override
+        public Motion motion() {
+            return motion;
+        }
 
         @Override
         public RouteUpdate refreshRoute() {

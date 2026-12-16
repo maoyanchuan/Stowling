@@ -3,6 +3,7 @@ package dev.stowling.navigation;
 import baritone.api.IBaritone;
 import baritone.api.IBaritoneProvider;
 import baritone.api.behavior.IPathingBehavior;
+import baritone.api.event.events.SprintStateEvent;
 import baritone.api.event.events.TickEvent;
 import baritone.api.event.listener.AbstractGameEventListener;
 import baritone.api.pathing.goals.Goal;
@@ -38,14 +39,36 @@ public final class BaritoneNavigationService implements NavigationService {
         var baritone = primaryBaritone();
         // Baritone has set this tick's movement keys, but the player hasn't consumed them yet.
         baritone.getGameEventHandler().registerEventListener(new AbstractGameEventListener() {
+            private boolean walking;
+
             @Override
             public void onTick(TickEvent event) {
+                walking = false;
                 if (activeGoal != null && event.getType() == TickEvent.Type.IN
                         && baritone.getPathingBehavior().getGoal() == activeGoal) {
                     StairWalk.suppressJump(baritone);
+                    walking = ArrivalWalk.slowDown(baritone, activeGoal);
+                }
+            }
+
+            @Override
+            public void onPlayerSprintState(SprintStateEvent event) {
+                if (walking && activeGoal != null
+                        && baritone.getPathingBehavior().getGoal() == activeGoal) {
+                    event.setState(false);
                 }
             }
         });
+    }
+
+    @Override
+    public Motion motion() {
+        var player = primaryBaritone().getPlayerContext().player();
+        if (player == null || !player.onGround()) {
+            return Motion.AIRBORNE;
+        }
+        var velocity = player.getDeltaMovement();
+        return StandingRange.stopped(velocity.x, velocity.z) ? Motion.STOPPED : Motion.MOVING;
     }
 
     @Override
@@ -181,13 +204,11 @@ public final class BaritoneNavigationService implements NavigationService {
     public boolean isWithinStandingRange(AreaBounds area) {
         LocalPlayer player = primaryBaritone().getPlayerContext().player();
         if (player == null) return false;
-        var velocity = player.getDeltaMovement();
-        boolean settled = StandingRange.settled(area, player.getX(), player.getY(), player.getZ(),
-                player.onGround(), velocity.x, velocity.z);
+        boolean inside = StandingRange.contains(area, player.getX(), player.getY(), player.getZ());
         TaskTrace.event("DECISION", "navigation.standingRange", "standingArea=" + area
                 + "; player=" + playerPosition(player) + "; grounded=" + player.onGround()
-                + "; settled=" + settled);
-        return settled;
+                + "; settled=" + (inside && motion() == Motion.STOPPED));
+        return inside;
     }
 
     @Override

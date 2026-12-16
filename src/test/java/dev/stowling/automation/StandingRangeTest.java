@@ -32,6 +32,8 @@ class StandingRangeTest {
 
     @Test
     void movementAirborneAndOtherFloorsCannotBeReportedAsArrived() {
+        assertFalse(StandingRange.settled(FEET, 220.5, -24.125, -50.5, true, 0.025, 0));
+        assertTrue(StandingRange.settled(FEET, 220.5, -24.125, -50.5, true, 0.001, 0));
         assertFalse(StandingRange.settled(FEET, 220.5, -24.125, -50.5, false, 0, 0));
         assertFalse(StandingRange.settled(FEET, 220.5, -24.125, -50.5, true, 0.1, 0));
         assertFalse(StandingRange.contains(FEET, 219.999, -24.125, -50.5));

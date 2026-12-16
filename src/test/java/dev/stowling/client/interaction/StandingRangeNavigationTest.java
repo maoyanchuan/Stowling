@@ -26,7 +26,7 @@ class StandingRangeNavigationTest {
         assertEquals(1, service.rangePaths);
         assertTrue(service.rejected.isEmpty());
         assertFalse(navigation.isWithinInteractionRange(TARGET, FEET, true, true));
-        service.settled = true;
+        service.inside = true;
         assertEquals(NavigationStatus.ARRIVED, navigation.status(TARGET));
         assertFalse(navigation.isWithinInteractionRange(TARGET, FEET, true, false));
         assertEquals(NavigationStatus.NAVIGATING,
@@ -36,10 +36,26 @@ class StandingRangeNavigationTest {
     }
 
     @Test
+    void landingOnTheChestTopWaitsForDriftWithoutRestartingTheRoute() {
+        var service = new Service();
+        var navigation = navigation(service);
+        navigation.startInteraction(TARGET, FEET, true, true);
+        service.inside = true;
+        service.motion = NavigationService.Motion.AIRBORNE;
+        assertEquals(NavigationStatus.NAVIGATING, navigation.status(TARGET));
+        service.motion = NavigationService.Motion.MOVING;
+        assertFalse(navigation.isWithinInteractionRange(TARGET, FEET, true, true));
+        assertEquals(NavigationStatus.NAVIGATING, navigation.status(TARGET));
+        service.motion = NavigationService.Motion.STOPPED;
+        assertEquals(NavigationStatus.ARRIVED, navigation.status(TARGET));
+        assertEquals(1, service.rangePaths);
+    }
+
+    @Test
     void settledStandingStillRequiresRealReachAndPickupSafety() {
         var service = new Service();
         var navigation = navigation(service);
-        service.settled = true;
+        service.inside = true;
         service.reachable = false;
         assertFalse(navigation.isWithinInteractionRange(TARGET, FEET, true, true));
         service.reachable = true;
@@ -69,7 +85,14 @@ class StandingRangeNavigationTest {
     }
 
     private static final class Service implements NavigationService {
-        private boolean settled;
+        private Motion motion = Motion.STOPPED;
+
+        @Override
+        public Motion motion() {
+            return motion;
+        }
+
+        private boolean inside;
         private boolean reachable = true;
         private boolean hazard;
         private int rangePaths;
@@ -79,7 +102,7 @@ class StandingRangeNavigationTest {
         @Override
         public boolean isWithinStandingRange(AreaBounds area) {
             assertEquals(FEET, area);
-            return settled;
+            return inside;
         }
 
         @Override

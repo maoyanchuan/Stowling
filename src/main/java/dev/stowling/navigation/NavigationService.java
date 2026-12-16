@@ -7,6 +7,12 @@ import java.util.Optional;
 import java.util.Set;
 
 public interface NavigationService {
+    enum Motion { AIRBORNE, MOVING, STOPPED }
+
+    default Motion motion() {
+        return Motion.STOPPED;
+    }
+
     void navigateTo(BlockPosition target);
 
     default void navigateToHorizontal(BlockPosition target) {
@@ -39,6 +45,7 @@ public interface NavigationService {
         return false;
     }
 
+    /** Position only. The caller checks motion separately before handing off. */
     default boolean isWithinStandingRange(AreaBounds area) {
         return false;
     }

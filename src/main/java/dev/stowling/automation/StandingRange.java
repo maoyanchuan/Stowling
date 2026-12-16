@@ -2,10 +2,10 @@ package dev.stowling.automation;
 
 import dev.stowling.v2.model.AreaBounds;
 
-/** Independent classification standing range above configured support blocks. */
+/** Arrival speed and the standing range above configured support blocks. */
 public final class StandingRange {
     private static final double EPSILON = 1.0E-5;
-    private static final double MAX_HORIZONTAL_SPEED = 0.03;
+    private static final double MAX_HORIZONTAL_SPEED = 0.003;
 
     private StandingRange() {
     }
@@ -26,8 +26,11 @@ public final class StandingRange {
 
     public static boolean settled(AreaBounds area, double x, double y, double z,
             boolean onGround, double velocityX, double velocityZ) {
-        return contains(area, x, y, z) && onGround
-                && velocityX * velocityX + velocityZ * velocityZ
-                        <= MAX_HORIZONTAL_SPEED * MAX_HORIZONTAL_SPEED;
+        return contains(area, x, y, z) && onGround && stopped(velocityX, velocityZ);
+    }
+
+    public static boolean stopped(double velocityX, double velocityZ) {
+        return velocityX * velocityX + velocityZ * velocityZ
+                <= MAX_HORIZONTAL_SPEED * MAX_HORIZONTAL_SPEED;
     }
 }

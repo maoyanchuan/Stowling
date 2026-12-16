@@ -7,6 +7,7 @@ import dev.stowling.automation.WorldObservation;
 import dev.stowling.automation.WorldObserver;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.navigation.NavigationService;
+import dev.stowling.navigation.NavigationService.Motion;
 import dev.stowling.schedule.StopOutcome;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.runtime.TaskTrace;
@@ -19,6 +20,8 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
     private static final int PATH_STARTUP_GRACE_TICKS = 20;
     private static final int NEAR_PATH_RETRIES = 2;
     private static final int NEAR_RETRY_DELAY_TICKS = 20;
+    private static final int MAX_SETTLE_POLLS = 40;
+    private static final int MAX_CORRECTIONS = 2;
 
     private final NavigationService navigationService;
     private final WorldObserver worldObserver;
@@ -32,6 +35,8 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
     private int nearPathRetries;
     private Integer nearRadius;
     private int retryDelayTicks;
+    private int settling;
+    private int corrections;
     private boolean stopRequested;
     private AreaBounds standingArea;
     private boolean avoidPickups = true;
@@ -100,7 +105,7 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
             throw new IllegalArgumentException("radius must not be negative");
         }
         avoidPickups = true;
-        return beginNear(target, radius, null, false);
+        return beginNear(target, radius, null, false, false);
     }
 
     @Override
@@ -117,22 +122,23 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
     @Override
     public NavigationStatus startInteraction(BlockPosition target, AreaBounds standingArea,
             boolean avoidPickups, boolean classificationStanding) {
-        boolean inRange = isWithinInteractionRange(target, standingArea, avoidPickups,
+        boolean reachable = atInteractionPosition(target, standingArea, avoidPickups,
                 classificationStanding);
+        boolean inRange = reachable && navigationService.motion() == Motion.STOPPED;
         TaskTrace.event("DECISION", "navigation.interaction", "target=" + target
                 + "; standingArea=" + standingArea + "; avoidPickups=" + avoidPickups
                 + "; tightApproach=" + (standingArea == null)
                 + "; inRange=" + inRange + "; active=" + active
-                + "; action=" + (inRange ? "arrive" : "start-path"));
+                + "; action=" + (inRange ? "arrive" : reachable ? "settle" : "start-path"));
         if (inRange) {
             return arrive();
         }
         this.avoidPickups = avoidPickups;
-        return beginNear(target, null, standingArea, classificationStanding);
+        return beginNear(target, null, standingArea, classificationStanding, reachable);
     }
 
     private NavigationStatus beginNear(BlockPosition target, Integer radius, AreaBounds area,
-            boolean classificationStanding) {
+            boolean classificationStanding, boolean alreadyInRange) {
         Objects.requireNonNull(target, "target");
         nearNavigation = true;
         standingArea = area;
@@ -142,6 +148,9 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
         retryDelayTicks = 0;
         rejectedStances.clear();
         prepareNavigation();
+        if (alreadyInRange) {
+            return waitForStop(target);
+        }
         return navigateNear(target, radius);
     }
 
@@ -152,7 +161,9 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
                         rejectedStances, avoidPickups)) return failNavigation(target, "没有可用的指定站位");
                 return NavigationStatus.NAVIGATING;
             }
-            navigationService.interactionFeet().ifPresent(rejectedStances::add);
+            if (standingArea == null || corrections == 0) {
+                navigationService.interactionFeet().ifPresent(rejectedStances::add);
+            }
             boolean started = standingArea == null && nearPathRetries == 0
                     ? navigationService.navigateToTightInteractionRange(target, standingArea,
                             rejectedStances, avoidPickups)
@@ -170,6 +181,8 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
     private void prepareNavigation() {
         horizontalNavigation = false;
         active = true;
+        settling = 0;
+        corrections = 0;
         pathObserved = false;
         missingPathTicks = 0;
     }
@@ -189,23 +202,29 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
             if (active) cancel();
             return NavigationStatus.FAILED;
         }
-        if (nearNavigation
-                && isWithinInteractionRange(target, standingArea, avoidPickups,
-                        classificationStanding)) {
-            return arrive();
-        }
         BlockPosition current = world.playerPosition().orElseThrow();
         double deltaX = current.x() - target.x();
         double deltaY = horizontalNavigation ? 0 : current.y() - target.y();
         double deltaZ = current.z() - target.z();
         double distanceSquared = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
         int targetRadius = radius == null ? coordinateRadius : radius;
-        if (!nearNavigation && distanceSquared <= arrivalDistanceSquared(targetRadius)) {
-            return arrive();
-        }
         if (!active) {
             TaskTrace.event("CAUSE", "navigation.inactive", "寻路已停止，玩家=" + current + "，目标=" + target);
             return NavigationStatus.FAILED;
+        }
+        boolean reached = nearNavigation
+                ? atInteractionPosition(target, standingArea, avoidPickups, classificationStanding)
+                : distanceSquared <= arrivalDistanceSquared(targetRadius);
+        Motion motion = navigationService.motion();
+        if (motion == Motion.STOPPED) {
+            if (reached) {
+                return arrive();
+            }
+            if (settling > 0) {
+                return realign(target, targetRadius);
+            }
+        } else if (settling > 0 || (reached && motion == Motion.MOVING)) {
+            return waitForStop(target);
         }
         if (retryDelayTicks > 0) {
             retryDelayTicks--;
@@ -228,6 +247,10 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
             missingPathTicks = 0;
             return NavigationStatus.NAVIGATING;
         }
+        // Path completion can precede landing or the end of a slide.
+        if (motion != Motion.STOPPED && (reached || pathObserved)) {
+            return waitForStop(target);
+        }
         missingPathTicks++;
         if (pathObserved || missingPathTicks >= PATH_STARTUP_GRACE_TICKS) {
             return retryNearOrFail(target, current);
@@ -235,11 +258,48 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
         return NavigationStatus.NAVIGATING;
     }
 
+    private NavigationStatus waitForStop(BlockPosition target) {
+        if (settling++ == 0) {
+            navigationService.cancel();
+            TaskTrace.event("DECISION", "navigation.settle", "等待落地站稳，目标=" + target);
+        }
+        if (settling > MAX_SETTLE_POLLS) {
+            return failNavigation(target, "未能落地站稳");
+        }
+        return NavigationStatus.NAVIGATING;
+    }
+
+    private NavigationStatus realign(BlockPosition target, int radius) {
+        if (++corrections > MAX_CORRECTIONS) {
+            return failNavigation(target, "停稳后仍未到位");
+        }
+        TaskTrace.event("DECISION", "navigation.realign", "停稳后重新靠近，目标=" + target
+                + "，次数=" + corrections);
+        settling = 0;
+        retryDelayTicks = 0;
+        pathObserved = false;
+        missingPathTicks = 0;
+        if (nearNavigation) {
+            return navigateNear(target, nearRadius);
+        }
+        if (horizontalNavigation) {
+            navigationService.navigateToHorizontal(target);
+        } else if (radius == 0) {
+            navigationService.navigateTo(target);
+        } else {
+            navigationService.navigateToWithinRadius(target, radius);
+        }
+        return NavigationStatus.NAVIGATING;
+    }
+
     private NavigationStatus arrive() {
+        boolean stopPath = active
+                && (settling == 0 || navigationService.isNavigatingOrCalculating());
         TaskTrace.event("DECISION", "navigation.arrive", "active=" + active
-                + "; cancelIssued=" + active);
-        if (active) {
-            active = false;
+                + "; cancelIssued=" + stopPath);
+        active = false;
+        settling = 0;
+        if (stopPath) {
             navigationService.cancel();
         }
         nearNavigation = false;
@@ -258,7 +318,8 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
     @Override
     public boolean isWithinInteractionRange(BlockPosition target) {
         Objects.requireNonNull(target, "target");
-        return navigationService.isWithinInteractionRange(target);
+        return navigationService.motion() == Motion.STOPPED
+                && navigationService.isWithinInteractionRange(target);
     }
 
     @Override
@@ -269,6 +330,15 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
     @Override
     public boolean isWithinInteractionRange(BlockPosition target, AreaBounds area,
             boolean avoidPickups) {
+        return isWithinInteractionRange(target, area, avoidPickups, false);
+    }
+
+    private boolean atInteractionPosition(BlockPosition target, AreaBounds area,
+            boolean avoidPickups, boolean classificationStanding) {
+        if (classificationStanding && area != null) {
+            return navigationService.isWithinStandingRange(area)
+                    && navigationService.isWithinInteractionRange(target, avoidPickups);
+        }
         if (area != null) {
             var position = worldObserver.observeWorld().playerPosition();
             boolean inside = position.filter(area::contains).isPresent();
@@ -282,11 +352,8 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
     @Override
     public boolean isWithinInteractionRange(BlockPosition target, AreaBounds area,
             boolean avoidPickups, boolean classificationStanding) {
-        if (!classificationStanding || area == null) {
-            return isWithinInteractionRange(target, area, avoidPickups);
-        }
-        return navigationService.isWithinStandingRange(area)
-                && navigationService.isWithinInteractionRange(target, avoidPickups);
+        return navigationService.motion() == Motion.STOPPED
+                && atInteractionPosition(target, area, avoidPickups, classificationStanding);
     }
 
     private static double arrivalDistanceSquared(int radius) {
@@ -300,6 +367,7 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
             navigationService.cancel();
         }
         pathObserved = false;
+        settling = 0;
         missingPathTicks = 0;
         nearNavigation = false;
         standingArea = null;
@@ -339,7 +407,8 @@ public final class BaritoneAutomationNavigation implements NavigationPort {
                     current,
                     target
             );
-            prepareNavigation();
+            pathObserved = false;
+            missingPathTicks = 0;
             retryDelayTicks = NEAR_RETRY_DELAY_TICKS;
             return NavigationStatus.NAVIGATING;
         }

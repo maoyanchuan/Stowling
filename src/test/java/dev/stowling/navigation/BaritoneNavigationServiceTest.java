@@ -17,9 +17,26 @@ import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class BaritoneNavigationServiceTest {
+    @Test
+    void fasterApproachWalksEarlierButLongRunsAndGapJumpsArePreserved() {
+        var end = new BlockPos(3, 64, 0);
+        var here = new Vec3(1, 64, 0.5);
+        var fast = new Vec3(0.28, 0, 0);
+        assertTrue(ArrivalWalk.nearEnd(here, fast, end));
+        assertFalse(ArrivalWalk.nearEnd(here, new Vec3(0.1, 0, 0), end));
+        assertFalse(ArrivalWalk.nearEnd(here, fast, end.east(5)));
+        assertTrue(ArrivalWalk.needsRunUp(end.west(2), end));
+        assertFalse(ArrivalWalk.needsRunUp(end.west(), end));
+        assertTrue(ArrivalWalk.flatStep(end.west(), end, 64, 0.6));
+        assertFalse(ArrivalWalk.flatStep(end.west(), end.above(), 64, 0.6));
+        assertFalse(ArrivalWalk.flatStep(end.west(2), end, 64, 0.6));
+        assertFalse(ArrivalWalk.flatStep(end.west(), end, 63.25, 0.6));
+    }
+
     @Test
     void recoveryPrefersBackThenAnUnusedSideAndNeverMovesBlindly() {
         var origin = new BlockPos(10, 66, 10);

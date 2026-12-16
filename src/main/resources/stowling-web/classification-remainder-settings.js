@@ -12,6 +12,7 @@
             enabled.id = `auto-${key}-enabled`;
             const location = document.createElement("select");
             location.id = `auto-${key}-location`;
+            if (location.dataset) location.dataset.resourcePicker = "true";
             const row = S.element("label", "move-field");
             row.htmlFor = location.id;
             row.append(S.element("span", "", "存放位置"), location);

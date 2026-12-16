@@ -9,6 +9,7 @@
         enabled.id = "auto-empty-warehouse-enabled";
         const location = document.createElement("select");
         location.id = "auto-empty-warehouse-location";
+        if (location.dataset) location.dataset.resourcePicker = "true";
         location.required = true;
         location.setAttribute("aria-label", "空盒仓库位置");
         location.dataset.optionDescription = "分类时取用空盒，并归还多余空盒";

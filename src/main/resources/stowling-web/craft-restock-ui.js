@@ -1060,6 +1060,7 @@
             kindSelect.disabled = disabled;
 
             const refSelect = S.element("select", "craft-restock-source-ref");
+            if (refSelect.dataset) refSelect.dataset.resourcePicker = "true";
             refSelect.setAttribute("aria-label", `第 ${index + 1} 个原料来源位置`);
             const options = sourceOptionsFor(source.kind);
             fillSelect(refSelect, options, source.ref, "请选择位置");
@@ -1391,7 +1392,8 @@
         add.disabled = disabled || !editAllowed;
         fieldset.disabled = disabled || !editAllowed || editingRunning;
         addSourceButton.disabled = fieldset.disabled;
-        for (const el of sourcesContainer.querySelectorAll("select, button")) {
+        for (const el of sourcesContainer.querySelectorAll(
+            ".craft-restock-source-row select, .craft-restock-source-remove")) {
             if (el.classList.contains("craft-restock-source-remove")) {
                 el.disabled = fieldset.disabled || draftSources.length <= 1;
             } else {

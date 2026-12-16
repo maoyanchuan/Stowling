@@ -562,7 +562,7 @@ def test_refresh_multi_selection_survives_reopening_settings(
         "JSON.parse(backend.tasks[0].steps[0].parameters.targetRefs || '[]').length === 2"
     )
     settle_refresh(page)
-    assert "主仓选区 → 区域 · 备用仓选区" in page.locator("#refresh-target-order").inner_text()
+    assert "主仓选区 → 备用仓选区" in page.locator("#refresh-target-order").inner_text()
     writes = page.evaluate("backend.requests.filter(item => item.method !== 'GET').length")
     page.locator("#refresh-cache-list .pickup-task-expand").click()
     settle_refresh(page)
@@ -604,7 +604,7 @@ def test_refresh_reselect_appends_and_resource_refresh_preserves_order_and_delet
     settle_refresh(page)
     page.locator("#refresh-move-tasks").click()
     settle_refresh(page)
-    assert "主仓选区 → 区域 · 备用仓选区" in page.locator("#refresh-target-order").inner_text()
+    assert "主仓选区 → 备用仓选区" in page.locator("#refresh-target-order").inner_text()
 
 
 def test_refresh_saves_folder_as_one_choice(refresh_page: Any) -> None:

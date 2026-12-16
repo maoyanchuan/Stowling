@@ -230,7 +230,7 @@ def test_preview_auto_skips_shulker_boxes_and_merges_water_potions() -> None:
         headerTags: element('material-task-list').children[0].children[0].children.map(c => c.tagName)
     })""")
     assert result["closed"] is True
-    assert result["delivery"] == "区域 · 自动收材料 · 混杂盒交付"
+    assert result["delivery"] == "自动收材料 · 混杂盒交付"
     assert result["rules"] == "默认跳过潜影盒"
     assert "17" in result["note"]
     assert result["headerTags"] == ["H3", "BUTTON", "INPUT"]
@@ -312,7 +312,7 @@ def test_boxed_switch_preserves_saved_mode_and_disables_both_choices_when_off(si
     assert result["restored"] == ("pure" if single else "mixed")
     assert result["off"] == {
         "hidden": True, "modeDisabled": True,
-        "summary": "区域 · 自动收材料 · 散装交付",
+        "summary": "自动收材料 · 散装交付",
     }
     assert result["on"] == {"hidden": False, "modeDisabled": False}
     assert result["saved"]["boxedDelivery"] == "true"

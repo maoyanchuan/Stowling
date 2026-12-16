@@ -236,7 +236,10 @@
         for (const option of target.options) {
             option.dataset.selectionOrder = String(selection.indexOf(option.value));
         }
-        const names = selection.map(value => locations.get(value) || "已失效选区：" + value);
+        const cleanName = text => String(text || "")
+            .replace(/^(?:区域|分类区|坐标|点位|仓库|文件夹)\s*·\s*/, "")
+            .replace(/（\d+\s*个[^）]+）\s*$/, "").trim();
+        const names = selection.map(value => cleanName(locations.get(value)) || "已失效选区：" + value);
         id("refresh-target-order").textContent = names.length > 1
             ? "执行顺序：" + names.join(" → ") : "";
         id("refresh-target-order").hidden = names.length < 2;

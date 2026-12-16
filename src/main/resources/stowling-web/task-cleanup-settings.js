@@ -5,11 +5,14 @@
         const S = window.Stowling;
         const content = S.element("div", "task-cleanup-fields");
         const destination = document.createElement("select");
+        if (destination.dataset) destination.dataset.resourcePicker = "true";
         const resume = document.createElement("select");
         const supply = document.createElement("select");
+        if (supply.dataset) supply.dataset.resourcePicker = "true";
         supply.multiple = true;
         supply.size = 4;
         const packing = document.createElement("select");
+        if (packing.dataset) packing.dataset.resourcePicker = "true";
         let supplyRow = null;
         const yieldRow = options.yieldRow || null;
         const yieldSelect = yieldRow?.querySelector?.("select") || null;
@@ -47,7 +50,11 @@
             if (!select) return "";
             const chosen = select.selectedOptions?.[0]
                 || Array.from(select.options || []).find(option => option.value === select.value);
-            return chosen?.textContent?.trim() || "";
+            if (!chosen) return "";
+            if (chosen.dataset?.cleanLabel) return chosen.dataset.cleanLabel;
+            return String(chosen.textContent || "")
+                .replace(/^(?:\[(?:坐标点|箱子坐标|容器区域|区域)\]\s*|(?:点位|坐标|容器坐标|区域|容器区域|储存区|仓库)\s*·\s*)/, "")
+                .trim();
         }
         /** @returns {void} */
         function syncSummary() {

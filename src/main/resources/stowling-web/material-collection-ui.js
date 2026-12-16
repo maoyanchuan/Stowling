@@ -369,13 +369,16 @@
         const {requested} = computeMaterials();
         const count = Object.keys(requested).length;
         const warnings = Object.keys(unsupported).length;
-        const sourceName = sourceSelection.map(ref => sourceLocations.get(ref) || "已失效来源").join("、");
+        const cleanPlace = text => String(text || "")
+            .replace(/^(?:容器坐标|坐标|点位|区域|容器区域|分类区|仓库|文件夹)\s*·\s*/, "")
+            .replace(/（\d+\s*个[^）]+）\s*$/, "").trim();
+        const sourceName = sourceSelection.map(ref => cleanPlace(sourceLocations.get(ref)) || "已失效来源").join("、");
         const sourcePart = sourceName ? ` · ${sourceName}` : "";
         byId("material-source-description").textContent = hasList()
             ? `${count} 种材料${warnings ? ` · ${warnings} 种需人工处理` : ""}${sourcePart}`
             : warnings ? `${warnings} 种需人工处理${sourcePart}`
                 : sourceName || "尚未添加材料";
-        const target = locations.get(destination.value) || "选择交付位置";
+        const target = cleanPlace(locations.get(destination.value)) || "选择交付位置";
         byId("material-mode-note").textContent = ({
             INDEPENDENT: "新批次只用空箱，无空箱时等待。",
             TOP_UP: "盘点交付处，只补已有之外的缺口。",

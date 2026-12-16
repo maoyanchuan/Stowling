@@ -119,9 +119,11 @@
             : "逐箱开箱核对，连摆放错位也会一并排好。";
         if (modeNote.textContent !== note) modeNote.textContent = note;
         if (extraDescription) {
+            const cleanName = text => String(text || "")
+                .replace(/^(?:仓库|区域|坐标|点位|分类区|文件夹)\s*·\s*/, "").trim();
             const parts = [];
-            if (overflow.value) parts.push("溢出：" + (receivers.get(overflow.value) || "已选位置"));
-            if (empty.value) parts.push("空盒：" + (receivers.get(empty.value) || "已选仓库"));
+            if (overflow.value) parts.push("溢出：" + (cleanName(receivers.get(overflow.value)) || "已选位置"));
+            if (empty.value) parts.push("空盒：" + (cleanName(receivers.get(empty.value)) || "已选仓库"));
             extraDescription.textContent = parts.length ? parts.join(" · ") : "均不指定 · 超额物留在原箱";
         }
         for (const option of target.options) option.dataset.selectionOrder = String(selected.indexOf(option.value));

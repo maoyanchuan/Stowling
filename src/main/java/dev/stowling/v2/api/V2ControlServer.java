@@ -42,6 +42,7 @@ import dev.stowling.v2.control.TaskTriggerUpdateRequest;
 import dev.stowling.v2.control.TaskUpdateRequest;
 import dev.stowling.v2.control.V2ControlService;
 import dev.stowling.v2.control.V2NotFoundException;
+import dev.stowling.v2.model.RegionStorageMode;
 import dev.stowling.v2.model.TaskInterruptionMode;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStepKind;
@@ -628,15 +629,9 @@ public final class V2ControlServer implements AutoCloseable {
                 sendJson(exchange, 200, service.regions());
             } else if ("POST".equals(method)) {
                 JsonObject json = object(body);
-                requireFields(json, Set.of(
-                        "name",
-                        "firstX",
-                        "firstY",
-                        "firstZ",
-                        "secondX",
-                        "secondY",
-                        "secondZ"
-                ));
+                requireFieldsAny(json,
+                        Set.of("name", "firstX", "firstY", "firstZ", "secondX", "secondY", "secondZ", "storageMode"),
+                        Set.of("name", "firstX", "firstY", "firstZ", "secondX", "secondY", "secondZ"));
                 sendJson(exchange, 201, service.createRegion(regionRequest(json)));
             } else {
                 throw methodNotAllowed("GET, POST");
@@ -745,16 +740,10 @@ public final class V2ControlServer implements AutoCloseable {
                 sendJson(exchange, 200, service.region(id));
             } else if ("PUT".equals(method)) {
                 JsonObject json = object(body);
-                requireFields(json, Set.of(
-                        "revision",
-                        "name",
-                        "firstX",
-                        "firstY",
-                        "firstZ",
-                        "secondX",
-                        "secondY",
-                        "secondZ"
-                ));
+                requireFieldsAny(json,
+                        Set.of("revision", "name", "firstX", "firstY", "firstZ",
+                                "secondX", "secondY", "secondZ", "storageMode"),
+                        Set.of("revision", "name", "firstX", "firstY", "firstZ", "secondX", "secondY", "secondZ"));
                 sendJson(exchange, 200, service.updateRegion(
                         id,
                         new RegionUpdateRequest(
@@ -765,7 +754,8 @@ public final class V2ControlServer implements AutoCloseable {
                                 integer(json, "firstZ"),
                                 integer(json, "secondX"),
                                 integer(json, "secondY"),
-                                integer(json, "secondZ")
+                                integer(json, "secondZ"),
+                                regionStorageMode(json)
                         )
                 ));
             } else if ("DELETE".equals(method)) {
@@ -1313,14 +1303,19 @@ public final class V2ControlServer implements AutoCloseable {
         var policy = jsonObject(json.get("remainderPolicy"), "remainderPolicy");
         policy.remove("robotWarehouseFirstEnabled");
         requireFieldsAny(policy, Set.of("unclassifiableEnabled", "unclassifiableDestinationRef",
-                "overflowEnabled", "overflowDestinationRef", "overflowPackingEnabled"),
+                "overflowEnabled", "overflowDestinationRef", "overflowPackingEnabled",
+                "overflowDestinationRefs"),
                 Set.of());
+        if (policy.has("overflowDestinationRefs") && policy.get("overflowDestinationRefs").isJsonNull()) {
+            throw invalid("overflowDestinationRefs must be an array");
+        }
         return new dev.stowling.v2.model.ClassificationRemainderPolicy(
                 optionalBoolean(policy, "unclassifiableEnabled"),
                 optionalString(policy, "unclassifiableDestinationRef"),
                 optionalBoolean(policy, "overflowEnabled"),
                 optionalString(policy, "overflowDestinationRef"),
-                optionalBoolean(policy, "overflowPackingEnabled"));
+                optionalBoolean(policy, "overflowPackingEnabled"),
+                policy.has("overflowDestinationRefs") ? stringArray(policy, "overflowDestinationRefs") : null);
     }
 
     private static dev.stowling.v2.model.CacheIntakePolicy cachePolicy(JsonObject json) {
@@ -1488,8 +1483,18 @@ public final class V2ControlServer implements AutoCloseable {
                 integer(json, "firstZ"),
                 integer(json, "secondX"),
                 integer(json, "secondY"),
-                integer(json, "secondZ")
+                integer(json, "secondZ"),
+                regionStorageMode(json)
         );
+    }
+
+    private static RegionStorageMode regionStorageMode(JsonObject json) {
+        String mode = optionalString(json, "storageMode");
+        try {
+            return mode == null ? null : RegionStorageMode.valueOf(mode);
+        } catch (IllegalArgumentException exception) {
+            throw invalid("storageMode must be NORMAL, BOX_MIXED or BOX_PURE");
+        }
     }
 
     // Legacy editors omit controls they do not understand. An explicit false or [] still wins.

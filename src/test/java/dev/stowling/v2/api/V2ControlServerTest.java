@@ -27,6 +27,7 @@ import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
+import dev.stowling.v2.model.CoordinateCatalog;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.runtime.TaskRunManager;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
@@ -1327,9 +1328,20 @@ class V2ControlServerTest {
     @Test
     void readsTheCoordinateDirectoryAndRejectsStaleFolderWrites() throws Exception {
         try (var fixture = fixture()) {
+            var region = fixture.send("/v1/regions", "POST", """
+                    {"name":"Boxes","firstX":0,"firstY":64,"firstZ":0,
+                    "secondX":2,"secondY":64,"secondZ":2,"storageMode":"BOX_PURE"}
+                    """);
+            assertEquals(201, region.statusCode());
             String path = "/v1/coordinate-resources";
-            String revision = object(fixture.send(path, "GET", null))
-                    .get("revision").getAsString();
+            var directory = object(fixture.send(path, "GET", null));
+            var regions = directory.getAsJsonArray("regions");
+            assertEquals("BOX_PURE", regions.get(0).getAsJsonObject().get("storageMode").getAsString());
+            for (String view : List.of("picker", "library")) {
+                var result = object(fixture.send(path, "GET", null, "X-Stowling-View", view));
+                assertEquals(regions, result.getAsJsonArray("regions"));
+            }
+            String revision = directory.get("revision").getAsString();
             String body = """
                     {"revision":"%s","name":"Collection"}
                     """.formatted(revision);
@@ -1475,6 +1487,188 @@ class V2ControlServerTest {
             assertEquals(200, response.statusCode());
             var zones = object(response).getAsJsonArray("categoryZones");
             assertEquals(2, zones.get(0).getAsJsonObject().getAsJsonArray("bindings").size());
+        }
+    }
+
+    private AppConfig splitRemainderConfig(ConfigStore store) {
+        var point = new CoordinatePoint(UUID.randomUUID(), "Point", 3, 64, 0);
+        var extra = new CoordinatePoint(UUID.randomUUID(), "Unclassified", 4, 64, 0);
+        var member = new CoordinatePoint(UUID.randomUUID(), "Member", 5, 64, 0);
+        var source = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 1, 64, 1);
+        var region = new RegionDefinition(UUID.randomUUID(), "Robot", 10, 64, 0, 11, 64, 1);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Storage", List.of(
+                new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(8, 64, 0, 8, 64, 0),
+                        new AreaBounds(8, 64, 1, 8, 64, 1), "DIRECT_BLOCK_ID")));
+        var warehouse = new CoordinateCatalog.Warehouse(UUID.randomUUID(), "Warehouse",
+                List.of("coordinate:" + member.id()));
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point, extra, member),
+                List.of(), List.of(source, region), List.of(zone))
+                .withCoordinateCatalog(new CoordinateCatalog(List.of(), List.of(warehouse), Map.of()));
+        return store.save(store.loadOrReset().revision(), config).config();
+    }
+
+    private static JsonObject splitRemainderRequest(AppConfig config) {
+        return JsonParser.parseString("""
+                {"kind":"CLASSIFICATION","name":"Split","cacheLocationRef":"region:%s",
+                 "classificationAreas":[{"categoryZoneRef":"category-zone:%s"}],
+                 "remainderPolicy":{}}
+                """.formatted(config.regions().getFirst().id(), config.categoryZones().getFirst().id()))
+                .getAsJsonObject();
+    }
+
+    @Test
+    void splitRemainderProtectsAllDestinationsAndReloadsIndependentSettings() throws Exception {
+        var file = directory.resolve("split.json");
+        var store = new ConfigStore(file);
+        var config = splitRemainderConfig(store);
+        var body = splitRemainderRequest(config);
+        var point = config.coordinates().getFirst().id();
+        var extra = config.coordinates().get(1).id();
+        var region = config.regions().getLast().id();
+        var warehouse = config.coordinateCatalog().warehouses().getFirst().id();
+        var refs = List.of("coordinate:" + point, "region:" + region, "warehouse:" + warehouse);
+        var policy = body.getAsJsonObject("remainderPolicy");
+        var list = new Gson().toJsonTree(refs).getAsJsonArray();
+        list.add(refs.getFirst());
+        policy.add("overflowDestinationRefs", list);
+        policy.addProperty("unclassifiableDestinationRef", "coordinate:" + extra);
+        var cleanup = new JsonObject();
+        cleanup.addProperty("packingPositionRef", "coordinate:" + UUID.randomUUID());
+        cleanup.addProperty("yieldMode", "STAGE");
+        body.add("cleanupPolicy", cleanup);
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        try (var fixture = new Fixture(service)) {
+            var created = fixture.send("/v1/auto-classify-tasks", "POST", body.toString());
+            assertEquals(201, created.statusCode(), created.body());
+            var item = object(created).getAsJsonObject("item");
+            assertEquals(new Gson().toJsonTree(refs), item.getAsJsonObject("remainderPolicy")
+                    .get("overflowDestinationRefs"));
+            var saved = new ConfigStore(file).loadOrReset().config().autoClassifyTasks().getFirst();
+            assertEquals(refs, saved.remainderPolicy().overflowDestinationRefs());
+            assertEquals("coordinate:" + extra, saved.remainderPolicy().unclassifiableDestinationRef());
+            assertNull(saved.cleanupPolicy().packingPositionRef());
+            assertEquals("STAGE", saved.cleanupPolicy().yieldMode().name());
+            assertNull(saved.legacyOverflowMode(refs.get(1)));
+            assertNull(saved.legacyUnclassifiableMode());
+            var revision = new JsonObject();
+            revision.add("revision", object(created).get("revision"));
+            for (String path : List.of("/v1/coordinates/" + point, "/v1/coordinates/" + extra)) {
+                var blocked = fixture.send(path, "DELETE", revision.toString());
+                assertEquals(409, blocked.statusCode(), blocked.body());
+                assertEquals("Split", object(blocked).getAsJsonObject("error")
+                        .getAsJsonArray("taskNames").get(0).getAsString());
+            }
+            for (String path : List.of("/v1/regions/" + region, "/v1/warehouses/" + warehouse)) {
+                var blocked = fixture.send(path, "DELETE", revision.toString());
+                assertEquals(400, blocked.statusCode(), blocked.body());
+                assertTrue(object(blocked).getAsJsonObject("error").get("message").getAsString()
+                        .contains("Split"), blocked.body());
+            }
+            body.add("revision", revision.get("revision"));
+            policy.add("overflowDestinationRefs", new JsonArray());
+            policy.addProperty("unclassifiableDestinationRef", "region:" + region);
+            var updated = fixture.send("/v1/auto-classify-tasks/" + item.get("id").getAsString(),
+                    "PUT", body.toString());
+            assertEquals(200, updated.statusCode(), updated.body());
+            var onlyUnclassified = new ConfigStore(file).read().config().autoClassifyTasks().getFirst();
+            assertEquals(List.of(), onlyUnclassified.remainderPolicy().overflowDestinationRefs());
+            assertEquals("region:" + region, onlyUnclassified.remainderPolicy().unclassifiableDestinationRef());
+            revision.add("revision", object(updated).get("revision"));
+            var blocked = fixture.send("/v1/regions/" + region, "DELETE", revision.toString());
+            assertEquals(400, blocked.statusCode(), blocked.body());
+            assertTrue(blocked.body().contains("Split"));
+            assertEquals(200, fixture.send("/v1/coordinates/" + point, "DELETE", revision.toString())
+                    .statusCode());
+        }
+    }
+
+    @Test
+    void splitRemainderRejectsMissingInvalidAndSourceReferences() throws Exception {
+        var store = new ConfigStore(directory.resolve("invalid-split.json"));
+        var config = splitRemainderConfig(store);
+        var body = splitRemainderRequest(config);
+        var policy = body.getAsJsonObject("remainderPolicy");
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        try (var fixture = new Fixture(service)) {
+            String endpoint = "/v1/auto-classify-tasks";
+            String valid = "coordinate:" + config.coordinates().getFirst().id();
+            for (String bad : List.of("region:" + UUID.randomUUID(), "coordinate:" + UUID.randomUUID(),
+                    "warehouse:" + UUID.randomUUID(), "task:" + UUID.randomUUID(), "invalid",
+                    body.get("cacheLocationRef").getAsString())) {
+                policy.add("overflowDestinationRefs", new Gson().toJsonTree(List.of(valid, bad)));
+                assertEquals(400, fixture.send(endpoint, "POST", body.toString()).statusCode(), bad);
+                policy.add("overflowDestinationRefs", new JsonArray());
+                policy.addProperty("unclassifiableDestinationRef", bad);
+                assertEquals(400, fixture.send(endpoint, "POST", body.toString()).statusCode(), bad);
+                policy.remove("unclassifiableDestinationRef");
+            }
+            for (String bad : List.of("null", "true", "[null]", "[17]", "[\"\"]")) {
+                policy.add("overflowDestinationRefs", JsonParser.parseString(bad));
+                assertEquals(400, fixture.send(endpoint, "POST", body.toString()).statusCode(), bad);
+            }
+            assertTrue(store.read().config().autoClassifyTasks().isEmpty());
+        }
+    }
+
+    @Test
+    void splitRemainderProjectsLegacyUntilExplicitClearAndIgnoresStaleSwitches() throws Exception {
+        var file = directory.resolve("legacy-split.json");
+        var store = new ConfigStore(file);
+        var config = splitRemainderConfig(store);
+        var body = splitRemainderRequest(config);
+        String a = "region:" + config.regions().getLast().id();
+        String b = "coordinate:" + config.coordinates().getFirst().id();
+        body.addProperty("overflowEnabled", true);
+        body.addProperty("overflowDestinationRef", a);
+        body.addProperty("robotWarehouseMixedBoxes", false);
+        var policy = body.getAsJsonObject("remainderPolicy");
+        policy.addProperty("overflowEnabled", true);
+        policy.addProperty("overflowDestinationRef", b);
+        policy.addProperty("overflowPackingEnabled", true);
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        try (var fixture = new Fixture(service)) {
+            String endpoint = "/v1/auto-classify-tasks";
+            var created = fixture.send(endpoint, "POST", body.toString());
+            assertEquals(201, created.statusCode(), created.body());
+            var item = object(created).getAsJsonObject("item");
+            var displayed = item.getAsJsonObject("remainderPolicy");
+            assertEquals(new Gson().toJsonTree(List.of(a, b)), displayed.get("overflowDestinationRefs"));
+            assertEquals(b, displayed.get("unclassifiableDestinationRef").getAsString());
+            String path = endpoint + "/" + item.get("id").getAsString();
+            body.add("revision", object(created).get("revision"));
+            body.remove("remainderPolicy");
+            body.remove("overflowEnabled");
+            body.remove("overflowDestinationRef");
+            var retained = fixture.send(path, "PUT", body.toString());
+            assertEquals(200, retained.statusCode(), retained.body());
+            var legacy = new ConfigStore(file).read().config().autoClassifyTasks().getFirst();
+            assertNull(legacy.remainderPolicy().overflowDestinationRefs());
+            assertTrue(legacy.overflowEnabled());
+            assertTrue(legacy.remainderPolicy().overflowPackingEnabled());
+            assertFalse(legacy.robotWarehouseMixedBoxes());
+            body.add("revision", object(retained).get("revision"));
+            body.add("remainderPolicy", policy);
+            policy.add("overflowDestinationRefs", new JsonArray());
+            policy.addProperty("unclassifiableDestinationRef", "");
+            var cleared = fixture.send(path, "PUT", body.toString());
+            assertEquals(200, cleared.statusCode(), cleared.body());
+            body.add("revision", object(cleared).get("revision"));
+            body.addProperty("overflowEnabled", true);
+            body.addProperty("overflowDestinationRef", a);
+            policy.remove("overflowDestinationRefs");
+            var stale = fixture.send(path, "PUT", body.toString());
+            assertEquals(200, stale.statusCode(), stale.body());
+            var saved = new ConfigStore(file).loadOrReset().config().autoClassifyTasks().getFirst();
+            assertFalse(saved.overflowEnabled());
+            assertEquals("", saved.overflowDestinationRef());
+            assertFalse(saved.remainderPolicy().overflowPackingEnabled());
+            assertFalse(saved.remainderPolicy().overflowEnabled());
+            assertNull(saved.remainderPolicy().overflowDestinationRef());
+            assertEquals(List.of(), saved.remainderPolicy().overflowDestinationRefs());
+            var listed = object(fixture.send(endpoint, "GET", null)).getAsJsonArray("items")
+                    .get(0).getAsJsonObject().getAsJsonObject("remainderPolicy");
+            assertEquals(new JsonArray(), listed.get("overflowDestinationRefs"));
+            assertTrue(listed.get("unclassifiableDestinationRef").isJsonNull());
         }
     }
 
@@ -2589,6 +2783,7 @@ class V2ControlServerTest {
                     .getAsJsonObject();
             String id = region.get("id").getAsString();
             assertEquals(10, region.get("secondX").getAsInt());
+            assertEquals("NORMAL", region.get("storageMode").getAsString());
 
             HttpResponse<String> updated = fixture.send(
                     "/v1/regions/" + id,
@@ -2596,19 +2791,29 @@ class V2ControlServerTest {
                     """
                             {"revision":"%s","name":"Field",
                             "firstX":-5,"firstY":60,"firstZ":-5,
-                            "secondX":15,"secondY":72,"secondZ":15}
+                            "secondX":15,"secondY":72,"secondZ":15,"storageMode":"BOX_MIXED"}
                             """.formatted(createdList.get("revision").getAsString())
             );
             assertEquals(200, updated.statusCode());
             JsonObject updatedList = object(updated);
-            assertEquals(
-                    "Field",
-                    updatedList.getAsJsonArray("regions")
-                            .get(0)
-                            .getAsJsonObject()
-                            .get("name")
-                            .getAsString()
-            );
+            var fieldRegion = updatedList.getAsJsonArray("regions").get(0).getAsJsonObject();
+            assertEquals("Field", fieldRegion.get("name").getAsString());
+            assertEquals("BOX_MIXED", fieldRegion.get("storageMode").getAsString());
+            String path = "/v1/regions/" + id;
+            for (String field : List.of("", ",\"storageMode\":null")) {
+                var edit = fixture.send(path, "PUT", """
+                        {"revision":"%s","name":"Field","firstX":-5,"firstY":60,"firstZ":-5,
+                        "secondX":15,"secondY":72,"secondZ":16%s}
+                        """.formatted(updatedList.get("revision").getAsString(), field));
+                assertEquals(200, edit.statusCode());
+                updatedList = object(edit);
+                assertEquals("BOX_MIXED", updatedList.getAsJsonArray("regions")
+                        .get(0).getAsJsonObject().get("storageMode").getAsString());
+            }
+            var detail = object(fixture.send(path, "GET", null));
+            assertEquals("BOX_MIXED", detail.get("storageMode").getAsString());
+            assertEquals(detail, object(fixture.send("/v1/regions", "GET", null))
+                    .getAsJsonArray("regions").get(0));
 
             assertEquals(
                     200,
@@ -2622,6 +2827,33 @@ class V2ControlServerTest {
                                     )
                     ).statusCode()
             );
+        }
+    }
+
+    @Test
+    void rejectsInvalidRegionStorageModes() throws Exception {
+        try (var fixture = fixture()) {
+            String path = "/v1/regions";
+            String body = """
+                    {"name":"Farm","firstX":0,"firstY":64,"firstZ":0,
+                    "secondX":2,"secondY":64,"secondZ":2,"storageMode":%s}
+                    """;
+            var created = fixture.send(path, "POST", body.formatted("null"));
+            assertEquals(201, created.statusCode());
+            var list = object(created);
+            var region = list.getAsJsonArray("regions").get(0).getAsJsonObject();
+            assertEquals("NORMAL", region.get("storageMode").getAsString());
+            for (String invalid : List.of("\"box_pure\"", "\"UNKNOWN\"", "1", "true", "{}", "[]")) {
+                String request = body.formatted(invalid);
+                var post = fixture.send(path, "POST", request);
+                assertEquals(400, post.statusCode());
+                assertTrue(post.body().contains("storageMode"));
+                var update = JsonParser.parseString(request).getAsJsonObject();
+                update.add("revision", list.get("revision"));
+                var put = fixture.send(path + "/" + region.get("id").getAsString(), "PUT", update.toString());
+                assertEquals(400, put.statusCode());
+                assertTrue(put.body().contains("storageMode"));
+            }
         }
     }
 

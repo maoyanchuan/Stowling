@@ -2,6 +2,7 @@ package dev.stowling.v2.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -26,6 +27,7 @@ import dev.stowling.v2.model.ClassificationRemainderPolicy;
 import dev.stowling.v2.model.ContainerCacheRefresh;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.RegionDefinition;
+import dev.stowling.v2.model.RegionStorageMode;
 import dev.stowling.v2.model.StoragePolicy;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskFlowTemplates;
@@ -63,6 +65,28 @@ class ConfigStoreTest {
 
     @TempDir
     Path directory;
+
+    @Test
+    void defaultsOnlyMissingRegionStorageMode() throws Exception {
+        var path = directory.resolve("regions.json");
+        String legacy = """
+                {"schemaVersion":16,"coordinates":[],"tasks":[],"regions":[
+                  {"id":"%s","name":"Farm","firstX":0,"firstY":64,"firstZ":0,
+                   "secondX":2,"secondY":64,"secondZ":2}]}
+                """.formatted(UUID.randomUUID());
+        Files.writeString(path, legacy);
+        var saved = new ConfigStore(path).loadOrReset().config();
+        assertEquals(RegionStorageMode.NORMAL, saved.regions().getFirst().storageMode());
+
+        var root = JsonParser.parseString(legacy).getAsJsonObject();
+        var region = root.getAsJsonArray("regions").get(0).getAsJsonObject();
+        for (String invalid : List.of("\"UNKNOWN\"", "\"box_pure\"", "null", "1", "true", "{}", "[]")) {
+            region.add("storageMode", JsonParser.parseString(invalid));
+            Files.writeString(path, root.toString());
+            var error = assertThrows(V2ValidationException.class, () -> new ConfigStore(path).loadOrReset());
+            assertTrue(error.getMessage().contains("storageMode"), error.getMessage());
+        }
+    }
 
     @Test
     void retiredPickupOpenFieldsAreRemovedRecursivelyOnReadAndOmittedOnSave() throws Exception {
@@ -363,6 +387,86 @@ class ConfigStoreTest {
         var error = assertThrows(V2ValidationException.class, () -> new ConfigStore(path).read());
         assertTrue(error.getMessage().contains("unknownPackingField"));
         assertEquals(json.toString(), Files.readString(path));
+    }
+
+    @Test
+    void legacyOverflowRoutesSurviveSaveWithoutChangingSharedStorageModes() throws Exception {
+        for (boolean robot : List.of(false, true)) {
+            for (boolean shared : List.of(false, true)) {
+                for (boolean same : List.of(false, true)) {
+                    var json = new Gson().toJsonTree(overflowPackingConfiguration(shared, same))
+                            .getAsJsonObject();
+                    var region = new RegionDefinition(UUID.randomUUID(), "Robot", 3, 64, 1, 4, 64, 1,
+                            RegionStorageMode.NORMAL);
+                    json.getAsJsonArray("regions").add(new Gson().toJsonTree(region));
+                    var task = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
+                    String a = "region:" + region.id();
+                    var policy = task.getAsJsonObject("remainderPolicy");
+                    String b = same ? a : policy.get("overflowDestinationRef").getAsString();
+                    task.addProperty("overflowEnabled", robot);
+                    task.addProperty("overflowDestinationRef", a);
+                    task.addProperty("robotWarehouseMixedBoxes", !same);
+                    policy.addProperty("overflowDestinationRef", b);
+                    policy.addProperty("unclassifiableDestinationRef", a);
+                    assertFalse(policy.has("overflowDestinationRefs"));
+                    var file = directory.resolve("legacy.json");
+                    Files.writeString(file, json.toString());
+                    var store = new ConfigStore(file);
+                    var loaded = store.loadOrReset();
+                    assertEquals(json.toString(), Files.readString(file));
+                    store.save(loaded.revision(), loaded.config());
+                    var reloaded = new ConfigStore(file).loadOrReset().config();
+                    assertEquals(region, reloaded.regions().getLast());
+                    var saved = reloaded.autoClassifyTasks().getFirst();
+                    assertEquals(loaded.config().autoClassifyTasks().getFirst(), saved);
+                    assertNull(saved.remainderPolicy().overflowDestinationRefs());
+                    assertEquals(a, saved.overflowDestinationRef());
+                    assertEquals(b, saved.remainderPolicy().overflowDestinationRef());
+                    var resolved = saved.resolvedRemainderPolicy();
+                    var expected = new java.util.LinkedHashSet<String>();
+                    if (robot) expected.add(a);
+                    if (shared) expected.add(b);
+                    assertEquals(List.copyOf(expected), resolved.overflowDestinationRefs());
+                    assertEquals(shared ? b : null, resolved.unclassifiableDestinationRef());
+                    var sharedMode = same ? RegionStorageMode.BOX_MIXED : RegionStorageMode.NORMAL;
+                    assertEquals(shared ? sharedMode : null, saved.legacyUnclassifiableMode());
+                    if (robot) {
+                        assertEquals(same ? RegionStorageMode.BOX_PURE : RegionStorageMode.BOX_MIXED,
+                                saved.legacyOverflowMode(a));
+                    }
+                    if (!robot || !same) {
+                        assertEquals(shared ? sharedMode : null, saved.legacyOverflowMode(b));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void legacyOverflowSwitchesWithoutDestinationsStayInactive() throws Exception {
+        var json = new Gson().toJsonTree(overflowPackingConfiguration(true, true)).getAsJsonObject();
+        var task = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject();
+        task.remove("overflowDestinationRef");
+        task.getAsJsonObject("remainderPolicy").addProperty("overflowDestinationRef", " ");
+        var file = directory.resolve("empty-legacy.json");
+        Files.writeString(file, json.toString());
+        var definition = new ConfigStore(file).loadOrReset().config().autoClassifyTasks().getFirst();
+        assertEquals(List.of(), definition.resolvedRemainderPolicy().overflowDestinationRefs());
+        assertNull(definition.resolvedRemainderPolicy().unclassifiableDestinationRef());
+        assertEquals(json.toString(), Files.readString(file));
+    }
+
+    @Test
+    void splitOverflowRejectsMalformedSavedLists() throws Exception {
+        var json = new Gson().toJsonTree(overflowPackingConfiguration(true, false)).getAsJsonObject();
+        var policy = json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject()
+                .getAsJsonObject("remainderPolicy");
+        var file = directory.resolve("bad-overflow.json");
+        for (var invalid : List.of("true", "[null]", "[42]", "[\"\"]", "[\"task:" + UUID.randomUUID() + "\"]")) {
+            policy.add("overflowDestinationRefs", JsonParser.parseString(invalid));
+            Files.writeString(file, json.toString());
+            assertThrows(V2ValidationException.class, () -> new ConfigStore(file).loadOrReset());
+        }
     }
 
     private static AppConfig overflowPackingConfiguration(boolean total, boolean pack) {

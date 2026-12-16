@@ -99,7 +99,28 @@
         warehouseBoxMode: document.querySelector("#robot-warehouse-box-mode"),
         overflowPacking: document.querySelector("#auto-overflow-packing-enabled"),
         warehouseHeader: document.querySelector("#robot-warehouse-toggle"),
-        warehouseBody: document.querySelector("#robot-warehouse-body")
+        warehouseBody: document.querySelector("#robot-warehouse-body"),
+        cacheOriginSlot: document.querySelector("#auto-cache-origin-slot"),
+        cleanupHost: document.querySelector("#auto-cleanup-settings"),
+        classifyCoordinatesSection: document.querySelector("#classify-coordinates-section"),
+        classifyCoordinatesDescription: document.querySelector("#classify-coordinates-description"),
+        classifySourceSlot: document.querySelector("#classify-source-slot"),
+        classifyTargetsSlot: document.querySelector("#classify-targets-slot"),
+        classifyEmptyWarehouse: document.querySelector("#classify-empty-box-warehouse"),
+        classifyOverflowLocations: document.querySelector("#classify-overflow-locations"),
+        classifyOverflowOrder: document.querySelector("#classify-overflow-order"),
+        classifyUnclassifiableLocation: document.querySelector("#classify-unclassifiable-location"),
+        classifyFeaturesSection: document.querySelector("#classify-features-section"),
+        classifyFeaturesDescription: document.querySelector("#classify-features-description"),
+        classifyPreprocessSlot: document.querySelector("#classify-preprocess-slot"),
+        classifyEmptyRetainHost: document.querySelector("#classify-empty-retain-host"),
+        classifyFollowUpSlot: document.querySelector("#classify-followup-slot"),
+        classifyExceptionSection: document.querySelector("#classify-exception-section"),
+        classifyExceptionDescription: document.querySelector("#classify-exception-description"),
+        classifyYieldSlot: document.querySelector("#classify-yield-slot"),
+        classifyCleanupReturnSource: document.querySelector("#classify-cleanup-return-source"),
+        classifyCleanupDestinationWrap: document.querySelector("#classify-cleanup-destination-wrap"),
+        classifyCleanupDestination: document.querySelector("#classify-cleanup-destination")
     };
     const pickupParamsRoot = document.querySelector("#auto-pickup-params-settings");
     const pickupParamsSettings = pickupParamsRoot && typeof window.StowlingSettings?.bindDisclosure === "function"
@@ -115,6 +136,50 @@
             document.querySelector("#auto-packing-summary"),
             document.querySelector("#auto-packing-options"))
         : null;
+    const classifyCoordinatesSettings = elements.classifyCoordinatesSection
+        && typeof window.StowlingSettings?.bindDisclosure === "function"
+        ? window.StowlingSettings.bindDisclosure(
+            elements.classifyCoordinatesSection,
+            document.querySelector("#classify-coordinates-summary"),
+            document.querySelector("#classify-coordinates-options"))
+        : null;
+    const classifyFeaturesSettings = elements.classifyFeaturesSection
+        && typeof window.StowlingSettings?.bindDisclosure === "function"
+        ? window.StowlingSettings.bindDisclosure(
+            elements.classifyFeaturesSection,
+            document.querySelector("#classify-features-summary"),
+            document.querySelector("#classify-features-options"))
+        : null;
+    const classifyExceptionSettings = elements.classifyExceptionSection
+        && typeof window.StowlingSettings?.bindDisclosure === "function"
+        ? window.StowlingSettings.bindDisclosure(
+            elements.classifyExceptionSection,
+            document.querySelector("#classify-exception-summary"),
+            document.querySelector("#classify-exception-options"))
+        : null;
+    let classifyEmptyRetain = null;
+    if (elements.classifyEmptyRetainHost && typeof window.StowlingSettings?.optionalSection === "function") {
+        const retainToggle = document.createElement("input");
+        retainToggle.id = "classify-empty-cache-retain";
+        const limitInput = document.createElement("input");
+        limitInput.id = "classify-empty-cache-limit";
+        limitInput.type = "number";
+        limitInput.min = "0";
+        limitInput.max = "3456";
+        limitInput.step = "1";
+        limitInput.required = true;
+        limitInput.value = "9";
+        const limitRow = Stowling.element("label", "move-field");
+        limitRow.append(Stowling.element("span", "", "缓存保留数量（个）"), limitInput);
+        const limitBody = Stowling.element("div", "");
+        limitBody.append(limitRow);
+        const section = window.StowlingSettings.optionalSection("缓存留存空盒",
+            "来源处最多保留此数量，超出归还空盒仓库。", retainToggle, limitBody);
+        section.root.id = "classify-empty-retain-settings";
+        const description = section.root.querySelector(".settings-option-header .settings-description");
+        elements.classifyEmptyRetainHost.append(section.root);
+        classifyEmptyRetain = {toggle: retainToggle, limit: limitInput, description, ...section};
+    }
     const rows = new Map();
     let formHost = elements.draftBody;
     for (const content of elements.form.querySelectorAll(
@@ -122,6 +187,11 @@
         wrapSettingsContent(content);
     }
     const selectView = window.StowlingTaskSelect?.create(elements.form);
+    const layoutOrigins = {
+        targetsParent: elements.targets?.closest?.(".move-field")?.parentElement || null,
+        preprocessParent: elements.sourceBoxPreprocessingRow?.parentElement || null,
+        yieldParent: elements.yieldMode?.closest?.(".move-field")?.parentElement || null
+    };
     const phaseDisabledControls = new Map();
     const autosave = Autosave.create(elements.form, saveTask,
         () => state.busy || state.loading || state.saving || state.switching);
@@ -137,14 +207,29 @@
 
     function problem(reason) {
         const text = (reason || Auto.validateDraft(state.draft, state.resources)[0] || "").split("；")[0];
-        return page.locate(text, [
+        const classification = state.draft.kind === "CLASSIFICATION";
+        const located = page.locate(text, [
             [/检测间隔/, "auto-detection-interval"], [/检测点|拾取点/, "auto-detection-point"],
             [/半径/, "auto-pickup-radius"], [/倒计时|延时/, "auto-follow-up-delay"],
-            [/后续任务/, "auto-follow-up-task"], [/空盒保留/, "auto-empty-cache-limit"],
-            [/空盒仓库/, "auto-empty-warehouse-location"], [/机器人仓库/, "robot-warehouse-location"],
-            [/总溢出|溢出/, "auto-overflow-storage-location"], [/不可分类/, "auto-unclassifiable-location"],
+            [/后续任务/, "auto-follow-up-task"],
+            [/中断存放位置/, "classify-cleanup-destination"],
+            [/空盒保留/, classification ? "classify-empty-cache-limit" : "auto-empty-cache-limit"],
+            [/空盒仓库/, classification ? "classify-empty-box-warehouse" : "auto-empty-warehouse-location"],
+            [/机器人仓库/, "robot-warehouse-location"],
+            [/不可分类/, classification ? "classify-unclassifiable-location" : "auto-unclassifiable-location"],
+            [/总溢出|溢出/, classification ? "classify-overflow-locations" : "auto-overflow-storage-location"],
             [/物品来源|缓存位置|来源容器/, "auto-cache-location"], [/分类区|分类目标/, "auto-classification-targets"]
         ]);
+        if (classification && located?.field) {
+            if (elements.classifyCoordinatesSection?.contains(located.field)) {
+                classifyCoordinatesSettings?.setExpanded(true);
+            } else if (elements.classifyFeaturesSection?.contains(located.field)) {
+                classifyFeaturesSettings?.setExpanded(true);
+            } else if (elements.classifyExceptionSection?.contains(located.field)) {
+                classifyExceptionSettings?.setExpanded(true);
+            }
+        }
+        return located;
     }
 
     /** @param {HTMLElement} content @returns {void} */
@@ -233,20 +318,33 @@
         }
     }
 
+    /** @param {string} [mode] @returns {string} */
+    function storageModeLabel(mode) {
+        if (mode === "BOX_MIXED") return "盒装储存 · 杂盒（允许混装）";
+        if (mode === "BOX_PURE") return "盒装储存 · 纯盒（单装一种）";
+        if (mode === "NORMAL") return "普通散装";
+        return "";
+    }
+
     /**
      * @param {HTMLSelectElement} select
      * @param {Array<object>} values
      * @param {string} selected
      * @param {string} placeholder
+     * @param {{showStorageMode?: boolean}} [options]
      * @returns {void}
      */
-    function populateSelect(select, values, selected, placeholder) {
+    function populateSelect(select, values, selected, placeholder, options = {}) {
+        if (!select) return;
         const empty = Stowling.element("option", "", placeholder);
         empty.value = "";
         select.replaceChildren(empty);
         for (const value of values) {
             const option = Stowling.element("option", "", value.name || value.id);
             option.value = value.id;
+            if (options.showStorageMode && value.storageMode) {
+                option.dataset.description = storageModeLabel(value.storageMode);
+            }
             select.append(option);
         }
         if (selected && !values.some((value) => value.id === selected)) {
@@ -256,6 +354,107 @@
             select.append(missing);
         }
         select.value = selected;
+    }
+
+    /** @returns {void} */
+    function renderOverflowLocations() {
+        if (!elements.classifyOverflowLocations) return;
+        const selectedRefs = Array.isArray(state.draft.remainderPolicy?.overflowDestinationRefs)
+            ? state.draft.remainderPolicy.overflowDestinationRefs : [];
+        const selected = new Set(selectedRefs);
+        const locations = Auto.cacheLocations(state.resources);
+        elements.classifyOverflowLocations.replaceChildren();
+        for (const loc of locations) {
+            const option = new Option(loc.name, loc.id);
+            if (loc.storageMode) {
+                option.dataset.description = storageModeLabel(loc.storageMode);
+            }
+            option.selected = selected.has(loc.id);
+            elements.classifyOverflowLocations.append(option);
+            selected.delete(loc.id);
+        }
+        for (const ref of selected) {
+            if (!ref) continue;
+            const missing = new Option("已删除的位置", ref);
+            missing.selected = true;
+            missing.dataset.description = "请取消选择，再选择已有位置";
+            elements.classifyOverflowLocations.append(missing);
+        }
+        renderOverflowOrder();
+        Picker.group(elements.classifyOverflowLocations, undefined, "regions", false);
+    }
+
+    /** @returns {void} */
+    function renderOverflowOrder() {
+        if (!elements.classifyOverflowLocations || !elements.classifyOverflowOrder) return;
+        const refs = Array.isArray(state.draft.remainderPolicy?.overflowDestinationRefs)
+            ? state.draft.remainderPolicy.overflowDestinationRefs.filter(Boolean) : [];
+        const names = [];
+        for (const option of elements.classifyOverflowLocations.options) {
+            const index = refs.indexOf(option.value);
+            option.dataset.selectionOrder = String(index < 0 ? refs.length : index);
+        }
+        for (const ref of refs) {
+            const option = Array.from(elements.classifyOverflowLocations.options)
+                .find(item => item.value === ref);
+            names.push(option?.textContent || "已删除的位置");
+        }
+        elements.classifyOverflowOrder.textContent = names.length > 1
+            ? "执行顺序：" + names.join(" → ") : "";
+        elements.classifyOverflowOrder.hidden = names.length < 2;
+    }
+
+    /** @param {boolean} classification @returns {void} */
+    function syncSectionLayout(classification) {
+        if (!elements.classifyCoordinatesSection) return;
+        const sourceRow = elements.cache?.closest?.(".move-field") || null;
+        const targetsRow = elements.targets?.closest?.(".move-field") || null;
+        const preprocessRow = elements.sourceBoxPreprocessingRow || null;
+        const followUpField = elements.followUpField || null;
+        const yieldRow = elements.yieldMode?.closest?.(".move-field") || null;
+        if (classification) {
+            if (sourceRow && typeof elements.classifySourceSlot?.append === "function"
+                && sourceRow.parentElement !== elements.classifySourceSlot) {
+                elements.classifySourceSlot.append(sourceRow);
+            }
+            if (targetsRow && typeof elements.classifyTargetsSlot?.append === "function"
+                && targetsRow.parentElement !== elements.classifyTargetsSlot) {
+                elements.classifyTargetsSlot.append(targetsRow);
+            }
+            if (preprocessRow && typeof elements.classifyPreprocessSlot?.append === "function"
+                && preprocessRow.parentElement !== elements.classifyPreprocessSlot) {
+                elements.classifyPreprocessSlot.append(preprocessRow);
+            }
+            if (followUpField && typeof elements.classifyFollowUpSlot?.append === "function"
+                && followUpField.parentElement !== elements.classifyFollowUpSlot) {
+                elements.classifyFollowUpSlot.append(followUpField);
+            }
+            if (yieldRow && typeof elements.classifyYieldSlot?.append === "function"
+                && yieldRow.parentElement !== elements.classifyYieldSlot) {
+                elements.classifyYieldSlot.append(yieldRow);
+            }
+        } else {
+            if (sourceRow && typeof elements.cacheOriginSlot?.append === "function"
+                && sourceRow.parentElement !== elements.cacheOriginSlot) {
+                elements.cacheOriginSlot.append(sourceRow);
+            }
+            if (targetsRow && typeof layoutOrigins.targetsParent?.prepend === "function"
+                && targetsRow.parentElement !== layoutOrigins.targetsParent) {
+                layoutOrigins.targetsParent.prepend(targetsRow);
+            }
+            if (preprocessRow && typeof layoutOrigins.preprocessParent?.prepend === "function"
+                && preprocessRow.parentElement !== layoutOrigins.preprocessParent) {
+                layoutOrigins.preprocessParent.prepend(preprocessRow);
+            }
+            if (followUpField && typeof elements.cleanupHost?.before === "function"
+                && followUpField.nextElementSibling !== elements.cleanupHost) {
+                elements.cleanupHost.before(followUpField);
+            }
+            if (yieldRow && typeof layoutOrigins.yieldParent?.prepend === "function"
+                && yieldRow.parentElement !== layoutOrigins.yieldParent) {
+                layoutOrigins.yieldParent.prepend(yieldRow);
+            }
+        }
     }
 
     /** @returns {void} */
@@ -326,10 +525,11 @@
         populateSelect(elements.point, state.resources.coordinates, draft.coordinateId,
             "请选择坐标页面的检测点");
         Picker.group(elements.point, "coordinate");
-        populateSelect(elements.cache, Auto.cacheLocations(state.resources),
+        const cachePlaces = Auto.cacheLocations(state.resources);
+        populateSelect(elements.cache, cachePlaces,
             draft.cacheLocationRef,
             draft.kind === "CLASSIFICATION" ? "请选择物品来源" : "请选择缓存位置");
-        Picker.group(elements.cache);
+        Picker.group(elements.cache, undefined, "coordinate-points", draft.kind !== "CLASSIFICATION");
         populateSelect(elements.warehouse, Auto.robotWarehouseLocations(state.resources),
             draft.overflowDestinationRef, "请选择机器人仓库区域");
         Picker.group(elements.warehouse, undefined, "regions", false);
@@ -358,9 +558,43 @@
             resumeMode: "RESTART"});
         boxSettings?.resources(state.resources.coordinates, state.resources.regions);
         boxSettings?.set(draft.facilities.emptyBoxWarehouse);
-        remainderSettings?.resources(Auto.cacheLocations(state.resources));
+        remainderSettings?.resources(cachePlaces);
         remainderSettings?.set(draft.remainderPolicy);
-        elements.overflowPacking.checked = draft.remainderPolicy.overflowPackingEnabled;
+        elements.overflowPacking.checked = draft.remainderPolicy.overflowPackingEnabled === true;
+        if (elements.classifyEmptyWarehouse) {
+            const boxLocations = [
+                ...(state.resources.coordinates || []).map(item => ({
+                    id: "coordinate:" + item.id, name: "点位 · " + item.name
+                })),
+                ...(state.resources.regions || []).map(item => ({
+                    id: "region:" + item.id, name: "区域 · " + item.name
+                }))
+            ];
+            const emptyBox = draft.facilities?.emptyBoxWarehouse || {};
+            populateSelect(elements.classifyEmptyWarehouse, boxLocations,
+                emptyBox.enabled ? (emptyBox.warehouseRef || "") : "", "不启用");
+            Picker.group(elements.classifyEmptyWarehouse, undefined, "regions", false);
+        }
+        if (classifyEmptyRetain) {
+            const emptyBox = draft.facilities?.emptyBoxWarehouse || {};
+            classifyEmptyRetain.toggle.checked = emptyBox.retainInCache !== false;
+            classifyEmptyRetain.limit.value = String(emptyBox.cacheLimit ?? 9);
+        }
+        renderOverflowLocations();
+        if (elements.classifyUnclassifiableLocation) {
+            populateSelect(elements.classifyUnclassifiableLocation, cachePlaces,
+                draft.remainderPolicy?.unclassifiableDestinationRef || "", "不启用",
+                {showStorageMode: true});
+            Picker.group(elements.classifyUnclassifiableLocation, undefined, "regions", false);
+        }
+        if (elements.classifyCleanupReturnSource) {
+            elements.classifyCleanupReturnSource.checked = draft.cleanupReturnToSource !== false;
+        }
+        if (elements.classifyCleanupDestination) {
+            populateSelect(elements.classifyCleanupDestination, cachePlaces,
+                draft.cleanupDestinationRef || "", "请选择存放位置");
+            Picker.group(elements.classifyCleanupDestination, undefined, "regions", false);
+        }
         renderClassificationTargets();
     }
 
@@ -375,6 +609,52 @@
         const kind = state.draft.kind;
         if (!kind && !elements.collectEnabled.checked) {
             elements.classifyEnabled.checked = false;
+        }
+        if (kind === "CLASSIFICATION") {
+            const emptyWarehouseRef = elements.classifyEmptyWarehouse?.value || "";
+            const retainChecked = classifyEmptyRetain ? classifyEmptyRetain.toggle.checked : true;
+            const limitRaw = classifyEmptyRetain ? classifyEmptyRetain.limit.value : "9";
+            const returnToSource = elements.classifyCleanupReturnSource
+                ? elements.classifyCleanupReturnSource.checked : true;
+            const previousOverflow = state.draft.remainderPolicy?.overflowDestinationRefs || [];
+            const selectedOverflow = elements.classifyOverflowLocations
+                ? Array.from(elements.classifyOverflowLocations.selectedOptions, option => option.value)
+                : previousOverflow;
+            state.draft = {
+                ...state.draft,
+                cacheLocationRef: elements.cache.value,
+                cachePolicy: {enabled: false, mode: "PACK_FIRST", thresholdPercent: 80},
+                classificationAreas: Auto.classificationAreasFromSelection(
+                    state.draft.classificationAreas,
+                    Array.from(elements.targets.selectedOptions, option => option.value)),
+                collectionPriority: "NORMAL",
+                collectionEnabled: false,
+                classificationEnabled: true,
+                sourceBoxPreprocessingEnabled: elements.sourceBoxPreprocessing?.checked === true,
+                followUpTaskRef: elements.followUp.value,
+                followUpEnabled: elements.followUpEnabled.checked,
+                followUpDelaySeconds: elements.followUpDelay.value,
+                overflowEnabled: false,
+                overflowDestinationRef: "",
+                remainderPolicy: {
+                    overflowDestinationRefs: Auto.overflowLocationsFromSelection(previousOverflow, selectedOverflow),
+                    unclassifiableDestinationRef: elements.classifyUnclassifiableLocation?.value || null
+                },
+                facilities: {
+                    yieldMode: elements.yieldMode.value,
+                    resumeMode: "RESTART",
+                    emptyBoxWarehouse: {
+                        enabled: Boolean(emptyWarehouseRef),
+                        warehouseRef: emptyWarehouseRef || null,
+                        retainInCache: retainChecked,
+                        cacheLimit: Number(limitRaw)
+                    }
+                },
+                cleanupReturnToSource: returnToSource,
+                cleanupDestinationRef: returnToSource
+                    ? "" : (elements.classifyCleanupDestination?.value || "")
+            };
+            return;
         }
         state.draft = {
             ...state.draft,
@@ -394,9 +674,7 @@
             collectionEnabled: kind ? kind === "PICKUP" : elements.collectEnabled.checked,
             classificationEnabled: kind ? kind === "CLASSIFICATION"
                 : elements.classifyEnabled.checked,
-            ...(kind === "CLASSIFICATION" ? {
-                sourceBoxPreprocessingEnabled: elements.sourceBoxPreprocessing?.checked === true} : {}),
-            ...(kind === "PICKUP" || kind === "CLASSIFICATION" ? {followUpTaskRef: elements.followUp.value,
+            ...(kind === "PICKUP" ? {followUpTaskRef: elements.followUp.value,
                 followUpEnabled: elements.followUpEnabled.checked,
                 followUpDelaySeconds: elements.followUpDelay.value} : {}),
             overflowEnabled: kind !== "PICKUP" && elements.warehouseEnabled.checked,
@@ -408,8 +686,7 @@
                 ...(remainderSettings?.read() || state.draft.remainderPolicy),
                 overflowPackingEnabled: elements.overflowPacking.checked
             },
-            facilities: {...cleanup.read(), yieldMode: kind === "CLASSIFICATION" ? elements.yieldMode.value : "NEVER", ...(kind === "CLASSIFICATION" && boxSettings
-                ? {emptyBoxWarehouse: boxSettings.read()} : {})},
+            facilities: {...cleanup.read(), yieldMode: "NEVER"},
             cleanupDestinationRef: cleanup.read().destinationRef || ""
         };
     }
@@ -692,32 +969,43 @@
         const kind = state.draft.kind;
         const pickup = kind === "PICKUP";
         const classification = kind === "CLASSIFICATION";
+        syncSectionLayout(classification);
+        const stripPrefix = text => String(text || "").replace(/^(点位|区域|储存区)\s*·\s*/, "").trim();
+        const selectedLabel = select => {
+            if (!select || !select.value) return "";
+            const chosen = select.selectedOptions?.[0]
+                || Array.from(select.options || []).find(option => option.value === select.value);
+            return stripPrefix(chosen?.textContent || "");
+        };
+        if (elements.classifyCoordinatesSection) {
+            elements.classifyCoordinatesSection.hidden = !classification;
+            elements.classifyCoordinatesSection.inert = !classification;
+        }
+        if (elements.classifyFeaturesSection) {
+            elements.classifyFeaturesSection.hidden = !classification;
+            elements.classifyFeaturesSection.inert = !classification;
+        }
+        if (elements.classifyExceptionSection) {
+            elements.classifyExceptionSection.hidden = !classification;
+            elements.classifyExceptionSection.inert = !classification;
+        }
+        if (elements.cacheOriginSlot) {
+            elements.cacheOriginSlot.hidden = classification;
+        }
         if (elements.packingRoot) {
-            elements.packingRoot.hidden = !classification;
-            elements.packingRoot.inert = !classification;
+            elements.packingRoot.hidden = true;
+            elements.packingRoot.inert = true;
         }
         if (elements.sourceBoxPreprocessingRow) {
             elements.sourceBoxPreprocessingRow.hidden = !classification;
             elements.sourceBoxPreprocessingRow.inert = !classification;
         }
         const overflowPackingRow = elements.overflowPacking.closest("label");
-        overflowPackingRow.hidden = !classification;
-        overflowPackingRow.inert = !classification;
+        overflowPackingRow.hidden = classification || pickup;
+        overflowPackingRow.inert = classification || pickup;
 
         const boxHost = document.querySelector("#auto-empty-box-settings");
-        if (boxHost) boxHost.hidden = !classification;
-        if (elements.packingDescription) {
-            const preprocessOn = elements.sourceBoxPreprocessing?.checked === true;
-            const emptyEnabled = document.querySelector("#auto-empty-warehouse-enabled")?.checked === true;
-            const emptySelect = document.querySelector("#auto-empty-warehouse-location");
-            const emptyChoice = emptySelect?.selectedOptions?.[0]?.textContent?.trim() || "";
-            const emptyText = emptyEnabled
-                ? (emptySelect?.value && emptyChoice ? `空盒仓库：${emptyChoice}` : "空盒仓库：已启用")
-                : "未启用空盒仓库";
-            elements.packingDescription.textContent = preprocessOn
-                ? `整盒预处理：已开启 · ${emptyText}`
-                : `未启用整盒预处理 · ${emptyText}`;
-        }
+        if (boxHost) boxHost.hidden = true;
         if (elements.pickupParamsDescription) {
             const radiusValue = String(elements.radius.value || "").trim();
             const radiusText = radiusValue
@@ -728,13 +1016,95 @@
         }
         elements.yieldMode.closest(".move-field").hidden = !classification;
         document.querySelector("#pickup-queue-note").hidden = !pickup;
+        if (elements.cleanupHost) {
+            elements.cleanupHost.hidden = classification;
+            elements.cleanupHost.inert = classification;
+        }
         cleanup.setSupplyVisible?.(!classification);
         cleanup.syncSummary?.();
         boxSettings?.refresh();
         const remainderHost = document.querySelector("#auto-remainder-settings");
-        if (remainderHost) remainderHost.hidden = pickup;
+        if (remainderHost) {
+            remainderHost.hidden = pickup || classification;
+            remainderHost.inert = pickup || classification;
+        }
         remainderSettings?.refresh({robotEnabled: elements.warehouseEnabled.checked,
-            packingEnabled: classification && elements.overflowPacking.checked, classification});
+            packingEnabled: false, classification: false});
+        if (classification) {
+            const hasEmptyWarehouse = Boolean(elements.classifyEmptyWarehouse?.value);
+            if (classifyEmptyRetain) {
+                if (!hasEmptyWarehouse) {
+                    classifyEmptyRetain.root.dataset.unavailable = "true";
+                    classifyEmptyRetain.root.dataset.enabled = "false";
+                    classifyEmptyRetain.toggle.disabled = true;
+                    classifyEmptyRetain.limit.disabled = true;
+                    const optButton = classifyEmptyRetain.root.querySelector(".settings-option-toggle");
+                    if (optButton) {
+                        optButton.disabled = true;
+                        optButton.setAttribute("aria-expanded", "false");
+                    }
+                    const chevron = classifyEmptyRetain.root.querySelector(".settings-chevron");
+                    if (chevron) chevron.hidden = true;
+                    const detail = classifyEmptyRetain.root.querySelector(".settings-detail");
+                    if (detail) void window.StowlingSettings.reveal(detail, false);
+                    if (classifyEmptyRetain.description) {
+                        classifyEmptyRetain.description.textContent = "需先在「坐标」中选择空盒仓库";
+                    }
+                } else {
+                    delete classifyEmptyRetain.root.dataset.unavailable;
+                    classifyEmptyRetain.toggle.disabled = false;
+                    if (classifyEmptyRetain.description) {
+                        classifyEmptyRetain.description.textContent = "来源处最多保留此数量，超出归还空盒仓库。";
+                    }
+                    classifyEmptyRetain.refresh();
+                    classifyEmptyRetain.limit.disabled = !classifyEmptyRetain.toggle.checked;
+                }
+            }
+            const returnToSource = elements.classifyCleanupReturnSource?.checked !== false;
+            if (elements.classifyCleanupDestinationWrap) {
+                void window.StowlingSettings.reveal(elements.classifyCleanupDestinationWrap, !returnToSource);
+            }
+            if (elements.classifyCleanupDestination) {
+                elements.classifyCleanupDestination.disabled = returnToSource;
+                elements.classifyCleanupDestination.required = !returnToSource;
+            }
+            if (elements.classifyCoordinatesDescription) {
+                const coordParts = [];
+                const sourceName = selectedLabel(elements.cache);
+                coordParts.push(sourceName ? `来源：${sourceName}` : "未选物品来源");
+                const targetCount = elements.targets?.selectedOptions?.length || 0;
+                const targetNoun = elements.targets?.dataset?.selectionNoun || "分类区";
+                coordParts.push(targetCount > 0 ? `${targetCount} 个${targetNoun}` : "未选目标分类区");
+                if (hasEmptyWarehouse) coordParts.push("空盒仓");
+                const overflowCount = elements.classifyOverflowLocations?.selectedOptions?.length || 0;
+                if (overflowCount > 0) coordParts.push(`溢出 ${overflowCount} 处`);
+                if (elements.classifyUnclassifiableLocation?.value) coordParts.push("不可分类");
+                elements.classifyCoordinatesDescription.textContent = coordParts.join(" · ");
+            }
+            if (elements.classifyFeaturesDescription) {
+                const featureParts = [];
+                if (elements.sourceBoxPreprocessing?.checked) featureParts.push("整盒预处理");
+                if (hasEmptyWarehouse && classifyEmptyRetain?.toggle?.checked) {
+                    const countText = String(classifyEmptyRetain.limit?.value ?? "9").trim() || "0";
+                    featureParts.push(`留存 ${countText} 个空盒`);
+                }
+                if (elements.followUpEnabled?.checked) {
+                    featureParts.push(elements.followUp?.value
+                        ? `完成后 ${elements.followUpDelay.value} 秒创建任务`
+                        : "完成后创建任务");
+                }
+                elements.classifyFeaturesDescription.textContent = featureParts.length
+                    ? featureParts.join(" · ") : "未开启额外功能";
+            }
+            if (elements.classifyExceptionDescription) {
+                const yieldLabel = selectedLabel(elements.yieldMode) || "阶段完成中断";
+                const cleanupDestName = selectedLabel(elements.classifyCleanupDestination);
+                const cleanupLabel = returnToSource
+                    ? "余货送回待分类区"
+                    : (cleanupDestName ? `余货送往 ${cleanupDestName}` : "请选择中断存放位置");
+                elements.classifyExceptionDescription.textContent = `${yieldLabel} · ${cleanupLabel}`;
+            }
+        }
         elements.form.dataset.kind = kind || "COMBINED";
         elements.draft.dataset.taskKind = classification ? "CLASSIFICATION" : (pickup ? "PICKUP" : "COMBINED");
         elements.draft.classList.toggle("pickup-task-module", pickup || classification);
@@ -757,8 +1127,8 @@
                 : classification ? "请选择整理分类区任务" : "请选择后续任务";
         elements.collectHeader.closest(".auto-config-section").hidden = classification;
 
-        elements.classifyHeader.closest(".auto-config-section").hidden = pickup;
-        elements.warehouseEnabled.closest(".auto-config-section").hidden = pickup;
+        elements.classifyHeader.closest(".auto-config-section").hidden = pickup || classification;
+        elements.warehouseEnabled.closest(".auto-config-section").hidden = pickup || classification;
         for (const header of [elements.collectHeader, elements.classifyHeader]) {
             header.closest(".auto-phase-header").hidden = Boolean(kind);
         }
@@ -884,6 +1254,9 @@
         pickupParamsSettings?.setExpanded(false);
         packingSettings?.setExpanded(false);
         remainderSettings?.setExpanded?.(false);
+        classifyCoordinatesSettings?.setExpanded(!item && state.draft.kind === "CLASSIFICATION");
+        classifyFeaturesSettings?.setExpanded(false);
+        classifyExceptionSettings?.setExpanded(false);
         syncForm();
         renderList();
         page.showMessage(item ? "" : "配置完整后自动保存");
@@ -1165,6 +1538,7 @@
         }
         readForm();
         if (event.target === elements.targets) renderClassificationOrder();
+        if (event.target === elements.classifyOverflowLocations) renderOverflowOrder();
         state.editVersion += 1;
         state.dirty = true;
         page.changed();

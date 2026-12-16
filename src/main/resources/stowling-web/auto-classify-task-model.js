@@ -14,14 +14,51 @@
         overflowEnabled: false, overflowDestinationRef: null, overflowPackingEnabled: false
     });
 
-    /** @param {object} value @param {string} kind @returns {object} */
-    function remainderPolicy(value, kind) {
+    /** @param {unknown} values @returns {Array<string>} */
+    function uniqueRefs(values) {
+        if (!Array.isArray(values)) return [];
+        const seen = new Set();
+        const result = [];
+        for (const value of values) {
+            const text = String(value ?? "").trim();
+            if (!text || seen.has(text)) continue;
+            seen.add(text);
+            result.push(text);
+        }
+        return result;
+    }
+
+    /** @param {object} value @param {string} kind @param {object | null} [item] @returns {object} */
+    function remainderPolicy(value, kind, item = null) {
         const policy = {...DEFAULT_REMAINDER_POLICY, ...value};
+        if (kind === "CLASSIFICATION") {
+            let overflowDestinationRefs;
+            let unclassifiableDestinationRef;
+            if (Array.isArray(value?.overflowDestinationRefs)) {
+                overflowDestinationRefs = uniqueRefs(value.overflowDestinationRefs);
+                unclassifiableDestinationRef = String(value?.unclassifiableDestinationRef ?? "").trim() || null;
+            } else {
+                const legacyRefs = [];
+                if (item?.overflowEnabled && item?.overflowDestinationRef) {
+                    legacyRefs.push(item.overflowDestinationRef);
+                }
+                if (policy.overflowEnabled && policy.overflowDestinationRef) {
+                    legacyRefs.push(policy.overflowDestinationRef);
+                }
+                overflowDestinationRefs = uniqueRefs(legacyRefs);
+                const explicitUnclassifiable = String(value?.unclassifiableDestinationRef ?? "").trim();
+                unclassifiableDestinationRef = explicitUnclassifiable
+                    || (policy.overflowEnabled && policy.overflowDestinationRef
+                        ? String(policy.overflowDestinationRef).trim() : null);
+            }
+            return {
+                overflowDestinationRefs,
+                unclassifiableDestinationRef
+            };
+        }
         return {
-            ...(kind !== "CLASSIFICATION" && {
-                unclassifiableEnabled: policy.unclassifiableEnabled,
-                unclassifiableDestinationRef: policy.unclassifiableDestinationRef
-            }),
+            unclassifiableEnabled: policy.unclassifiableEnabled,
+            unclassifiableDestinationRef: policy.unclassifiableDestinationRef,
             overflowEnabled: policy.overflowEnabled,
             overflowDestinationRef: policy.overflowDestinationRef,
             overflowPackingEnabled: policy.overflowPackingEnabled
@@ -70,6 +107,7 @@
             robotWarehouseMixedBoxes: true,
             remainderPolicy: remainderPolicy(DEFAULT_REMAINDER_POLICY, kind),
             cleanupDestinationRef: "",
+            ...(kind === "CLASSIFICATION" ? {cleanupReturnToSource: true} : {}),
             facilities: {},
             collectionEnabled: kind !== "CLASSIFICATION",
             classificationEnabled: kind !== "PICKUP",
@@ -111,9 +149,14 @@
             overflowEnabled: item?.overflowEnabled === true,
             overflowDestinationRef: String(item?.overflowDestinationRef || ""),
             robotWarehouseMixedBoxes: item?.robotWarehouseMixedBoxes !== false,
-            remainderPolicy: remainderPolicy(item?.remainderPolicy, item?.kind),
-            cleanupDestinationRef: item?.cleanupPolicy?.destinationRef === item?.cacheLocationRef
-                ? "" : String(item?.cleanupPolicy?.destinationRef || ""),
+            remainderPolicy: remainderPolicy(item?.remainderPolicy, item?.kind, item),
+            cleanupDestinationRef: !item?.cleanupPolicy?.destinationRef
+                || item?.cleanupPolicy?.destinationRef === item?.cacheLocationRef
+                ? "" : String(item.cleanupPolicy.destinationRef),
+            ...(item?.kind === "CLASSIFICATION" ? {
+                cleanupReturnToSource: !item?.cleanupPolicy?.destinationRef
+                    || item?.cleanupPolicy?.destinationRef === item?.cacheLocationRef
+            } : {}),
             facilities: item?.cleanupPolicy || {},
             collectionEnabled: item?.collectionEnabled === true,
             classificationEnabled: item?.classificationEnabled === true,
@@ -231,16 +274,25 @@
         } else if (!cacheLocations(resources).some(item => item.id === cache)) {
             errors.push(`所选${sourceLabel}不存在，请重新选择`);
         }
-        if (typeof draft?.robotWarehouseMixedBoxes !== "boolean"
-            && draft?.robotWarehouseMixedBoxes !== undefined) {
-            errors.push("机器人仓库储存方式需为布尔值");
-        }
-        if (draft?.overflowEnabled && !robotWarehouseLocations(resources)
-                .some(item => item.id === draft.overflowDestinationRef)) {
-            errors.push("请选择有效的机器人仓库区域");
-        }
-        if (draft?.overflowEnabled && draft.overflowDestinationRef === cache) {
-            errors.push("机器人仓库与物品来源必须使用不同的位置");
+        if (draft?.kind === "CLASSIFICATION") {
+            if (draft.cleanupReturnToSource === false) {
+                const cleanupRef = String(draft.cleanupDestinationRef || "").trim();
+                if (!cleanupRef || !cacheLocations(resources).some(item => item.id === cleanupRef)) {
+                    errors.push("请选择有效的中断存放位置");
+                }
+            }
+        } else {
+            if (typeof draft?.robotWarehouseMixedBoxes !== "boolean"
+                && draft?.robotWarehouseMixedBoxes !== undefined) {
+                errors.push("机器人仓库储存方式需为布尔值");
+            }
+            if (draft?.overflowEnabled && !robotWarehouseLocations(resources)
+                    .some(item => item.id === draft.overflowDestinationRef)) {
+                errors.push("请选择有效的机器人仓库区域");
+            }
+            if (draft?.overflowEnabled && draft.overflowDestinationRef === cache) {
+                errors.push("机器人仓库与物品来源必须使用不同的位置");
+            }
         }
         validateAreas(draft, resources, errors);
 
@@ -269,13 +321,21 @@
         if (errors.length > 0) {
             throw new RangeError(errors.join("；"));
         }
+        const isClassification = draft.kind === "CLASSIFICATION";
+        const cleanupFacilities = {...draft.facilities};
+        if (isClassification) {
+            delete cleanupFacilities.packingPositionRef;
+        }
+        const cleanupDest = isClassification
+            ? (draft.cleanupReturnToSource === false ? (draft.cleanupDestinationRef || null) : null)
+            : (draft.cleanupDestinationRef || null);
         return {
             enabled: draft.enabled,
-            overflowEnabled: draft.overflowEnabled === true,
-            overflowDestinationRef: draft.overflowDestinationRef || "",
-            robotWarehouseMixedBoxes: draft.robotWarehouseMixedBoxes !== false,
+            overflowEnabled: isClassification ? false : draft.overflowEnabled === true,
+            overflowDestinationRef: isClassification ? "" : (draft.overflowDestinationRef || ""),
+            ...(isClassification ? {} : {robotWarehouseMixedBoxes: draft.robotWarehouseMixedBoxes !== false}),
             remainderPolicy: remainderPolicy(draft.remainderPolicy, draft.kind),
-            cleanupPolicy: {...draft.facilities, destinationRef: draft.cleanupDestinationRef || null,
+            cleanupPolicy: {...cleanupFacilities, destinationRef: cleanupDest,
                 resumeMode: "RESTART"},
             collectionEnabled: draft.collectionEnabled,
             classificationEnabled: draft.classificationEnabled,
@@ -306,14 +366,16 @@
         };
     }
 
-    /** @param {object} resources @returns {Array<{id: string, name: string}>} */
+    /** @param {object} resources @returns {Array<{id: string, name: string, storageMode?: string}>} */
     function cacheLocations(resources) {
         return [
             ["coordinates", "coordinate", "点位"],
             ["regions", "region", "区域"],
             ["warehouses", "warehouse", "储存区"]
         ].flatMap(([key, type, name]) => resourceList(resources, key).map(item => ({
-            id: reference(type, item.id), name: name + " · " + item.name
+            id: reference(type, item.id),
+            name: name + " · " + item.name,
+            ...(type === "region" ? {storageMode: item.storageMode || "NORMAL"} : {})
         })));
     }
 
@@ -332,14 +394,34 @@
     /** @param {object} draft @param {object} resources @param {Array<string>} errors
      * @returns {void} */
     function validateRemainders(draft, resources, errors) {
+        const places = cacheLocations(resources);
+        if (draft.kind === "CLASSIFICATION") {
+            const policy = remainderPolicy(draft.remainderPolicy, "CLASSIFICATION");
+            for (const ref of policy.overflowDestinationRefs) {
+                if (!places.some(item => item.id === ref)) {
+                    errors.push("请选择有效的溢出位置");
+                    break;
+                }
+                if (ref === draft.cacheLocationRef) {
+                    errors.push("溢出位置必须与物品来源分开");
+                    break;
+                }
+            }
+            const unclassifiable = policy.unclassifiableDestinationRef;
+            if (unclassifiable) {
+                if (!places.some(item => item.id === unclassifiable)) {
+                    errors.push("请选择有效的不可分类位置");
+                } else if (unclassifiable === draft.cacheLocationRef) {
+                    errors.push("不可分类位置必须与物品来源分开");
+                }
+            }
+            return;
+        }
         const policy = {...DEFAULT_REMAINDER_POLICY, ...draft.remainderPolicy};
         if (typeof policy.overflowPackingEnabled !== "boolean") {
             errors.push("总溢出打包开关需为布尔值");
         }
-        const places = cacheLocations(resources);
-        const destinations = draft.kind === "CLASSIFICATION"
-            ? [["overflow", "溢出&不可分类"]]
-            : [["unclassifiable", "不可分类"], ["overflow", "总溢出"]];
+        const destinations = [["unclassifiable", "不可分类"], ["overflow", "总溢出"]];
         for (const [key, label] of destinations) {
             if (typeof policy[`${key}Enabled`] !== "boolean") {
                 errors.push(label + "开关需为布尔值");
@@ -352,6 +434,22 @@
                 errors.push(`${label}存放位置必须与物品来源分开`);
             }
         }
+    }
+
+    /**
+     * @param {Array<string>} previousRefs
+     * @param {Array<string>} selectedRefs
+     * @returns {Array<string>}
+     */
+    function overflowLocationsFromSelection(previousRefs, selectedRefs) {
+        const remaining = new Set(uniqueRefs(selectedRefs));
+        const result = [];
+        for (const ref of uniqueRefs(previousRefs)) {
+            if (!remaining.delete(ref)) continue;
+            result.push(ref);
+        }
+        for (const ref of remaining) result.push(ref);
+        return result;
     }
 
     /**
@@ -408,7 +506,8 @@
         validateDraft,
         cacheLocations,
         robotWarehouseLocations,
-        classificationAreasFromSelection
+        classificationAreasFromSelection,
+        overflowLocationsFromSelection
     });
 })();
 

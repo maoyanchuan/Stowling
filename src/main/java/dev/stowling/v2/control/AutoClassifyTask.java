@@ -1,9 +1,13 @@
 package dev.stowling.v2.control;
 
-import dev.stowling.v2.model.AutoClassifyDefinition.Kind;
-import dev.stowling.v2.model.TaskCleanupPolicy;
-
+import com.google.gson.JsonElement;
+import com.google.gson.JsonSerializationContext;
+import com.google.gson.JsonSerializer;
+import com.google.gson.annotations.JsonAdapter;
 import dev.stowling.v2.model.AutoClassifyAreaDefinition;
+import dev.stowling.v2.model.AutoClassifyDefinition.Kind;
+import dev.stowling.v2.model.ClassificationRemainderPolicy;
+import dev.stowling.v2.model.TaskCleanupPolicy;
 import dev.stowling.v2.model.TaskPriority;
 import java.util.List;
 import java.util.UUID;
@@ -31,7 +35,7 @@ public record AutoClassifyTask(
         String followUpTaskRef,
         Integer followUpDelaySeconds,
         boolean followUpEnabled,
-        dev.stowling.v2.model.ClassificationRemainderPolicy remainderPolicy,
+        @JsonAdapter(RemainderJson.class) ClassificationRemainderPolicy remainderPolicy,
         Boolean robotWarehouseMixedBoxes,
         boolean packingRecoveryStandBeforePlaceEnabled,
         boolean sourceBoxPreprocessingEnabled
@@ -182,6 +186,17 @@ public record AutoClassifyTask(
                 cacheLocationRef, classificationAreas, collectionPriority,
                 classificationPriority, collectionTaskRef, classificationTaskRef,
                 interruptionTaskRef, triggerIds, false);
+    }
+
+    // HTTP serializes nulls. Keep the list field absent on PICKUP and COMBINED responses.
+    private static final class RemainderJson implements JsonSerializer<ClassificationRemainderPolicy> {
+        @Override
+        public JsonElement serialize(ClassificationRemainderPolicy policy, java.lang.reflect.Type type,
+                JsonSerializationContext context) {
+            var json = context.serialize(policy).getAsJsonObject();
+            if (policy.overflowDestinationRefs() == null) json.remove("overflowDestinationRefs");
+            return json;
+        }
     }
 
     public AutoClassifyTask {

@@ -51,6 +51,8 @@ final class IndependentClassificationWorld {
     private final TaskAnomalyLog anomalies;
     final RegionDefinition source = new RegionDefinition(UUID.randomUUID(), "待分类", 2, 64, 0, 4, 64, 0);
     final Map<UUID, CoordinatePoint> points = new LinkedHashMap<>();
+    final Map<UUID, RegionDefinition> regions = new LinkedHashMap<>();
+    final Map<UUID, CoordinateCatalog.Warehouse> warehouses = new LinkedHashMap<>();
     final Map<String, String> parameters = new LinkedHashMap<>();
     final List<CategoryBindingDefinition> bindings = new ArrayList<>();
     final Map<UUID, CategoryZoneDefinition> zones = new LinkedHashMap<>();
@@ -174,12 +176,13 @@ final class IndependentClassificationWorld {
         var workspace = new TaskRunWorkspace();
         workspace.configureCleanup(cleanup);
         workspace.configureClassificationTask(true);
+        regions.put(source.id(), source);
         workspace.configureAnomalies(anomalies, zone.id(), "分类", UUID.randomUUID(), DIMENSION, Clock.systemUTC());
         context = new TaskExecutionContext(registry.navigation(), registry.droppedItems(), registry.containerRegions(),
                 registry.containerTransfers(), registry.containerWithdrawals(), registry.containerInspections(),
                 registry.categoryMarkerCache(), registry.foodConsumption(), registry.categoryZones(), points,
-                Map.of(source.id(), source), availableZones, workspace, registry.inventory(),
-                registry.storageAutomation());
+                regions, availableZones, workspace, registry.inventory(),
+                registry.storageAutomation(), warehouses);
     }
 
     TaskModuleExecutor classification(boolean preprocess) {
@@ -200,7 +203,8 @@ final class IndependentClassificationWorld {
                 return port.recover(r);
             }
         };
-        return new IndependentClassification(view, context, step, warehouse, containers, observed,
+        return new IndependentClassification(view, context, step,
+                ClassificationRouting.fromParameters(step.parameters()), warehouse, containers, observed,
                 target -> MinecraftStorageAutomation.constraints(context.shulkerPolicy(), DIMENSION, target,
                         null, null, Set.of(), Set.of()));
     }

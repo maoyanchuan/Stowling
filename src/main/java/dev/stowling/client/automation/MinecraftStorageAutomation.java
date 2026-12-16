@@ -33,6 +33,7 @@ import dev.stowling.v2.model.StorageMode;
 import dev.stowling.v2.model.StoragePackingPlanner;
 import dev.stowling.v2.model.StoragePolicy;
 import dev.stowling.v2.model.TaskStep;
+import dev.stowling.v2.model.ClassificationRouting;
 import dev.stowling.v2.model.TaskCleanupRouting;
 import dev.stowling.v2.runtime.modules.ContainerBatchWithdrawal;
 import dev.stowling.v2.runtime.modules.CountedWithdrawal;
@@ -336,7 +337,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
     @Override
     public TaskModuleExecutor classifyItems(TaskExecutionContext context, TaskStep step) {
-        return new IndependentClassification(minecraft, context, step, warehouses, containerAccess,
+        return new IndependentClassification(minecraft, context, step,
+                ClassificationRouting.fromParameters(step.parameters()), warehouses, containerAccess,
                 shulkerOperations(context), target -> placementConstraints(context, target,
                         target.storagePolicy().packingArea(), locations.taskStorage(context).fallbackPackingPosition()));
     }

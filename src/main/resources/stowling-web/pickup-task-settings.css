@@ -201,6 +201,8 @@ body[data-page="tasks"] #auto-remainder-settings .settings-option-header {
 
 body[data-page="tasks"] #auto-remainder-settings
     .auto-config-section[data-enabled="false"] .auto-phase-copy strong,
+body[data-page="tasks"] #classify-empty-retain-host
+    .settings-option[data-unavailable="true"] .settings-copy > strong,
 body[data-page="tasks"] .auto-eat-task-form .auto-eat-switch-row[data-enabled="false"]
     .settings-copy > label {
     color: var(--theme-muted, #9799a3);
@@ -457,7 +459,7 @@ body[data-page]
 
 body[data-page]
     [data-task-editor]:not([data-kind="COMBINED"]) .settings-disclosure,
-body[data-page="tasks"] :is(#auto-empty-box-settings, #auto-remainder-settings, #material-boxed-settings) .settings-option {
+body[data-page="tasks"] :is(#auto-empty-box-settings, #auto-remainder-settings, #material-boxed-settings, #classify-empty-retain-host) .settings-option {
     border: 0;
 }
 

@@ -6,6 +6,7 @@ import dev.stowling.automation.TemporaryContainerResolver;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.category.CategoryRuleResult;
 import dev.stowling.v2.config.ConfigValidator;
+import dev.stowling.v2.model.ClassificationRouting;
 import dev.stowling.v2.model.ContainerCacheRefresh;
 import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.v2.model.AreaBounds;
@@ -30,6 +31,8 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
     private final Minecraft client;
     private final TaskExecutionContext context;
     private final TaskStep step;
+    private final ResourceReference sourceRef;
+    private final ClassificationRouting routing;
     private final MinecraftWarehouseManagement warehouses;
     private final MinecraftContainerModule containers;
     private final ShulkerOperationsPort boxes;
@@ -71,13 +74,15 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
         skipped.clear();
     }
 
-    IndependentClassification(Minecraft client, TaskExecutionContext context, TaskStep step,
+    IndependentClassification(Minecraft client, TaskExecutionContext context, TaskStep step, ClassificationRouting routing,
             MinecraftWarehouseManagement warehouses, MinecraftContainerModule containers,
             ShulkerOperationsPort boxes,
             java.util.function.Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> placement) {
         this.client = client;
         this.context = context;
         this.step = step;
+        sourceRef = ResourceReference.parse(step.parameters().get(ConfigValidator.CACHE_LOCATION_REF));
+        this.routing = routing;
         this.warehouses = warehouses;
         this.containers = containers;
         this.boxes = boxes;
@@ -117,8 +122,7 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
             return terminal = preparationFailed(TaskModuleResult.failed("已离开分类任务所在维度"));
         }
         if (candidates == null) {
-            var ref = ResourceReference.parse(step.parameters().get(ConfigValidator.CACHE_LOCATION_REF));
-            candidates = sourceContainers(ref);
+            candidates = sourceContainers();
             stocktake = context.storageAutomation().warehouseManagement(context).stocktakeBestEffort(candidates);
         }
         if (stocktake != null) {
@@ -152,8 +156,10 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
             refreshingSources = false;
             return TaskModuleResult.running("待分类区已重新盘点，继续分类");
         }
-        round = new ClassificationRound(client, context, plan,
-                dev.stowling.v2.model.TaskCleanupRouting.fromParameters(step.parameters()),
+        var destination = context.workspace().cleanupPolicy().destinationRef();
+        var interruption = destination == null || destination.equals(sourceRef.encode())
+                ? null : ResourceReference.parse(destination);
+        round = new ClassificationRound(client, context, plan, routing, interruption,
                 warehouses, containers, boxes, placement, skipped);
         return TaskModuleResult.running("盘点完成，准备认领本轮分类货");
     }
@@ -162,7 +168,7 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
         return round == null ? result : round.finish(result.message(), result.unconfirmed(), true);
     }
 
-    private List<ContainerTarget> sourceContainers(ResourceReference sourceRef) {
+    private List<ContainerTarget> sourceContainers() {
         var locations = List.of(sourceRef);
         if (sourceRef.type() == ResourceType.WAREHOUSE) {
             var warehouse = context.warehouses().get(sourceRef.uuid());

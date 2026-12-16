@@ -18,6 +18,7 @@ import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
 import dev.stowling.v2.model.TaskDefinition;
+import dev.stowling.v2.model.ClassificationRouting;
 import dev.stowling.v2.model.TaskCleanupRouting;
 import dev.stowling.v2.model.TaskInteractionCompiler;
 import dev.stowling.v2.model.TaskInterruptionMode;
@@ -1499,17 +1500,8 @@ public final class TaskRunManager {
                         var settings = run.prepared.taskSettings;
                         if (AutoClassifyDefinition.CLASSIFICATION_MODULE.equals(step.moduleId())
                                 && settings != null && settings.kind() == AutoClassifyDefinition.Kind.CLASSIFICATION) {
-                            var remainder = settings.remainderPolicy();
                             var parameters = new java.util.LinkedHashMap<>(step.parameters());
-                            if (remainder.overflowEnabled()) {
-                                parameters.put(TaskCleanupRouting.OVERFLOW_DESTINATION, remainder.overflowDestinationRef());
-                                parameters.put(dev.stowling.v2.model.ClassificationRemainderPolicy.OVERFLOW_PACKING_ENABLED,
-                                        Boolean.toString(remainder.overflowPackingEnabled()));
-                            }
-                            if (settings.overflowEnabled()) {
-                                parameters.put(TaskCleanupRouting.ROBOT_WAREHOUSE, settings.overflowDestinationRef());
-                                parameters.put("mixedBoxes", settings.robotWarehouseMixedBoxes().toString());
-                            }
+                            parameters.putAll(ClassificationRouting.resolve(settings, run.context.regions()).parameters());
                             step = TaskStep.action(step.id(), step.moduleId(), parameters);
                         }
                         return registry.create(run.areas.resolve(step), run.context);

@@ -222,7 +222,12 @@
             values.push({...copy(point), kind: "point"});
         }
         for (const bounds of directory.regions || []) {
-            values.push({...copy(bounds), kind: "region", region: region(bounds)});
+            values.push({
+                ...copy(bounds),
+                kind: "region",
+                region: region(bounds),
+                storageMode: bounds.storageMode || "NORMAL"
+            });
         }
         for (const raw of directory.categoryZones || []) {
             if (raw.summary) {
@@ -296,7 +301,9 @@
             return {name, x: value.x, y: value.y, z: value.z,
                 dimension: value.dimension || null, radius: value.radius ?? null};
         }
-        if (value.kind === "region") return {name, ...area(value.region)};
+        if (value.kind === "region") {
+            return {name, ...area(value.region), storageMode: value.storageMode || "NORMAL"};
+        }
         const globalOptions = {...value.categoryOptions, ...optionsPayload(value.categoryOptions)};
         const bindings = value.bindings.map(binding => {
             const options = binding.optionsEnabled ? binding.categoryOptions || globalOptions

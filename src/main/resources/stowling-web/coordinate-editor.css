@@ -1451,6 +1451,14 @@
     clear: both;
 }
 
+:root body[data-coordinate-editor] .region-storage-card {
+    margin-top: 14px;
+}
+
+:root body[data-coordinate-editor] .region-storage-card .field-label {
+    margin-top: 0;
+}
+
 :root body[data-coordinate-editor] .coordinate-corner-fields {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

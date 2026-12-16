@@ -1,6 +1,7 @@
 package dev.stowling.v2.model;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -310,12 +311,28 @@ public record AutoClassifyDefinition(
         followUpEnabled = kind != Kind.COMBINED && (followUpEnabled == null
                 ? kind == Kind.PICKUP && followUpTaskRef != null : followUpEnabled);
         if (kind == Kind.CLASSIFICATION) {
-            remainderPolicy = new ClassificationRemainderPolicy(false, null,
-                    remainderPolicy.overflowEnabled(), remainderPolicy.overflowDestinationRef(),
-                    remainderPolicy.overflowPackingEnabled());
+            if (remainderPolicy.overflowDestinationRefs() != null) {
+                remainderPolicy = new ClassificationRemainderPolicy(
+                        remainderPolicy.overflowDestinationRefs(),
+                        remainderPolicy.unclassifiableDestinationRef());
+            } else {
+                remainderPolicy = new ClassificationRemainderPolicy(false, null,
+                        remainderPolicy.overflowEnabled(), remainderPolicy.overflowDestinationRef(),
+                        remainderPolicy.overflowPackingEnabled());
+            }
+            if (cleanupPolicy != null && cleanupPolicy.packingPositionRef() != null) {
+                cleanupPolicy = new TaskCleanupPolicy(cleanupPolicy.destinationRef(),
+                        cleanupPolicy.resumeMode(), cleanupPolicy.emptyBoxRefs(), null,
+                        cleanupPolicy.emptyBoxWarehouse(), cleanupPolicy.storageExperiments(),
+                        cleanupPolicy.yieldMode());
+            }
             enabled = false;
             pickupRadius = null;
             cachePolicy = CacheIntakePolicy.DEFAULT;
+        } else if (remainderPolicy.overflowDestinationRefs() != null) {
+            remainderPolicy = new ClassificationRemainderPolicy(remainderPolicy.unclassifiableEnabled(),
+                    remainderPolicy.unclassifiableDestinationRef(), remainderPolicy.overflowEnabled(),
+                    remainderPolicy.overflowDestinationRef(), remainderPolicy.overflowPackingEnabled());
         }
         cachePolicy = cachePolicy == null ? CacheIntakePolicy.DEFAULT : cachePolicy;
         if (kind == Kind.PICKUP && cachePolicy.enabled()) {
@@ -348,7 +365,10 @@ public record AutoClassifyDefinition(
         }
         cacheLocationRef = ResourceReference.parse(cacheLocationRef).encode();
         remainderPolicy.requireSeparateSource(cacheLocationRef);
-        if (overflowDestinationRef == null || overflowDestinationRef.isBlank()) {
+        if (kind == Kind.CLASSIFICATION && remainderPolicy.overflowDestinationRefs() != null) {
+            overflowEnabled = false;
+            overflowDestinationRef = "";
+        } else if (overflowDestinationRef == null || overflowDestinationRef.isBlank()) {
             if (overflowEnabled) {
                 throw new IllegalArgumentException("请选择机器人仓库区域");
             }
@@ -389,6 +409,35 @@ public record AutoClassifyDefinition(
             );
         }
         collectionPriority = TaskPriority.NORMAL;
+    }
+
+    /** Read-only projection. Keep the original policy on disk until the list is submitted. */
+    public ClassificationRemainderPolicy resolvedRemainderPolicy() {
+        if (kind != Kind.CLASSIFICATION || remainderPolicy.overflowDestinationRefs() != null) {
+            return remainderPolicy;
+        }
+        var refs = new ArrayList<String>();
+        if (overflowEnabled) refs.add(overflowDestinationRef);
+        String shared = remainderPolicy.overflowEnabled() ? remainderPolicy.overflowDestinationRef() : null;
+        if (shared != null) refs.add(shared);
+        return new ClassificationRemainderPolicy(false, shared, remainderPolicy.overflowEnabled(),
+                remainderPolicy.overflowDestinationRef(), remainderPolicy.overflowPackingEnabled(), refs);
+    }
+
+    /** Null means use the destination's own storage mode. The first overflow route wins ties. */
+    public RegionStorageMode legacyOverflowMode(String ref) {
+        if (kind != Kind.CLASSIFICATION || remainderPolicy.overflowDestinationRefs() != null) return null;
+        if (overflowEnabled && overflowDestinationRef.equals(ref)) {
+            return robotWarehouseMixedBoxes ? RegionStorageMode.BOX_MIXED : RegionStorageMode.BOX_PURE;
+        }
+        return Objects.equals(ref, remainderPolicy.overflowDestinationRef())
+                ? legacyUnclassifiableMode() : null;
+    }
+
+    public RegionStorageMode legacyUnclassifiableMode() {
+        if (kind != Kind.CLASSIFICATION || remainderPolicy.overflowDestinationRefs() != null
+                || !remainderPolicy.overflowEnabled()) return null;
+        return remainderPolicy.overflowPackingEnabled() ? RegionStorageMode.BOX_MIXED : RegionStorageMode.NORMAL;
     }
 
     public static final String CLASSIFICATION_MODULE = "CLASSIFY_ITEMS";

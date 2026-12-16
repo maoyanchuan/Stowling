@@ -444,6 +444,77 @@
                                     </fieldset>
                                 </div>
                                 <p class="coord-paste-hint">每个角点均支持直接粘贴一整组 X Y Z 整数坐标。</p>
+                                <div class="coord-section-card region-storage-card">
+                                    <div class="field-label">
+                                        <span id="region-storage-mode-label">储存方式</span>
+                                        <div id="region-storage-mode-wrap" class="category-select-wrap"
+                                             data-category-select="regionStorageMode">
+                                            <select id="region-storage-mode" hidden
+                                                    aria-hidden="true" tabindex="-1">
+                                                <option value="NORMAL">普通散装</option>
+                                                <option value="BOX_MIXED">盒装储存 · 杂盒（允许混装）</option>
+                                                <option value="BOX_PURE">盒装储存 · 纯盒（单装一种）</option>
+                                            </select>
+                                            <button id="region-storage-mode-trigger" type="button"
+                                                    class="category-select-trigger" role="combobox"
+                                                    aria-labelledby="region-storage-mode-label region-storage-mode-current"
+                                                    aria-haspopup="listbox" aria-expanded="false"
+                                                    aria-controls="region-storage-mode-menu">
+                                                <span id="region-storage-mode-current"
+                                                      class="category-select-current">普通散装</span>
+                                                <svg aria-hidden="true" width="18" height="18"
+                                                     viewBox="0 0 24 24" fill="none"
+                                                     stroke="currentColor" stroke-width="1.8">
+                                                    <path d="m6 9 6 6 6-6"/>
+                                                </svg>
+                                            </button>
+                                            <div id="region-storage-mode-menu" role="listbox"
+                                                 class="category-select-menu" aria-label="储存方式"
+                                                 hidden>
+                                                <button type="button" role="option" tabindex="-1"
+                                                        class="category-select-option"
+                                                        data-category-value="NORMAL"
+                                                        aria-selected="true">
+                                                    <span>普通散装
+                                                        <small>直接存取散货，不自动装盒</small>
+                                                    </span>
+                                                    <svg aria-hidden="true" width="18" height="18"
+                                                         viewBox="0 0 24 24" fill="none"
+                                                         stroke="currentColor" stroke-width="2">
+                                                        <path d="m5 12 4 4L19 6"/>
+                                                    </svg>
+                                                </button>
+                                                <button type="button" role="option" tabindex="-1"
+                                                        class="category-select-option"
+                                                        data-category-value="BOX_MIXED"
+                                                        aria-selected="false">
+                                                    <span>盒装储存 · 杂盒（允许混装）
+                                                        <small>自动装盒入库并记录位置，允许不同物品混装</small>
+                                                    </span>
+                                                    <svg aria-hidden="true" width="18" height="18"
+                                                         viewBox="0 0 24 24" fill="none"
+                                                         stroke="currentColor" stroke-width="2">
+                                                        <path d="m5 12 4 4L19 6"/>
+                                                    </svg>
+                                                </button>
+                                                <button type="button" role="option" tabindex="-1"
+                                                        class="category-select-option"
+                                                        data-category-value="BOX_PURE"
+                                                        aria-selected="false">
+                                                    <span>盒装储存 · 纯盒（单装一种）
+                                                        <small>每种物品单独装盒入库并记录位置</small>
+                                                    </span>
+                                                    <svg aria-hidden="true" width="18" height="18"
+                                                         viewBox="0 0 24 24" fill="none"
+                                                         stroke="currentColor" stroke-width="2">
+                                                        <path d="m5 12 4 4L19 6"/>
+                                                    </svg>
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <p class="coord-paste-hint">所有任务向此区域存货时均沿用此方式；取货时自动支持拆盒取料。</p>
+                                </div>
                             </div>
 
                             <div id="category-zone-fields" class="coordinate-kind-fields" hidden>

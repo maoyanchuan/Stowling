@@ -297,8 +297,14 @@ public final class ConfigValidator {
             requireCleanupDestination(definition.cleanupPolicy(), coordinates, regions);
             var remainders = definition.remainderPolicy();
             requireSpatialReference(remainders.unclassifiableDestinationRef(), coordinates, regions);
-            requireSpatialReference(remainders.overflowDestinationRef(), coordinates, regions);
-            requireWarehouseDestination(definition.overflowDestinationRef(), coordinates, regions);
+            if (remainders.overflowDestinationRefs() != null) {
+                for (String ref : remainders.overflowDestinationRefs()) {
+                    requireSpatialReference(ref, coordinates, regions);
+                }
+            } else {
+                requireSpatialReference(remainders.overflowDestinationRef(), coordinates, regions);
+                requireWarehouseDestination(definition.overflowDestinationRef(), coordinates, regions);
+            }
             if (!ids.add(definition.id())) {
                 throw new V2ValidationException(
                         "duplicate auto classify task id"
@@ -494,6 +500,10 @@ public final class ConfigValidator {
             requireWarehouseReference(task.remainderPolicy().unclassifiableDestinationRef(),
                     warehouses);
             requireWarehouseReference(task.remainderPolicy().overflowDestinationRef(), warehouses);
+            if (task.remainderPolicy().overflowDestinationRefs() != null) {
+                task.remainderPolicy().overflowDestinationRefs()
+                        .forEach(ref -> requireWarehouseReference(ref, warehouses));
+            }
             requireWarehouseReference(task.cacheLocationRef(), warehouses);
             requireWarehouseReference(task.overflowDestinationRef(), warehouses);
             requireWarehouseReference(task.cleanupPolicy().destinationRef(), warehouses);

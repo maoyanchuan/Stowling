@@ -458,6 +458,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
         return config.autoClassifyTasks().stream().filter(task -> {
             var policy = task.remainderPolicy();
             return ref.equals(policy.unclassifiableDestinationRef())
+                    || (policy.overflowDestinationRefs() != null && policy.overflowDestinationRefs().contains(ref))
                     || ref.equals(policy.overflowDestinationRef())
                     || ref.equals(task.overflowDestinationRef());
         }).map(AutoClassifyDefinition::name).toList();
@@ -624,7 +625,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.firstZ(),
                 request.secondX(),
                 request.secondY(),
-                request.secondZ()
+                request.secondZ(),
+                request.storageMode()
         ));
         return regionResponse(saveSpatialConfig(current.revision(), new AppConfig(
                 AppConfig.CURRENT_SCHEMA_VERSION,
@@ -657,7 +659,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                                 request.firstZ(),
                                 request.secondX(),
                                 request.secondY(),
-                                request.secondZ()
+                                request.secondZ(),
+                                request.storageMode() == null ? region.storageMode() : request.storageMode()
                         )
                         : region)
                 .toList();
@@ -1182,6 +1185,12 @@ public final class V2ControlServiceImpl implements V2ControlService {
         }
         String name = request.name() == null ? existing.name()
                 : uniqueAutoName(request.name(), current.config(), id);
+        var remainders = request.remainderPolicy();
+        if (remainders == null || (existing.remainderPolicy().overflowDestinationRefs() != null
+                && remainders.overflowDestinationRefs() == null)) {
+            // An older client cannot replace a migrated list with its legacy switches.
+            remainders = existing.remainderPolicy();
+        }
         AutoClassifyDefinition replacement = definition(
                 id,
                 name,
@@ -1210,8 +1219,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         : request.followUpDelaySeconds(),
                 request.followUpEnabled() == null ? existing.followUpEnabled()
                         : request.followUpEnabled(),
-                request.remainderPolicy() == null ? existing.remainderPolicy()
-                        : request.remainderPolicy(),
+                remainders,
                 request.robotWarehouseMixedBoxes() == null
                         ? existing.robotWarehouseMixedBoxes()
                         : request.robotWarehouseMixedBoxes(),
@@ -1985,7 +1993,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definition.cleanupPolicy(), definition.overflowDestinationRef(),
                 definition.cachePolicy(), definition.kind(), definition.followUpTaskRef(),
                 definition.followUpDelaySeconds(), definition.followUpEnabled(),
-                definition.remainderPolicy(), definition.robotWarehouseMixedBoxes(),
+                definition.resolvedRemainderPolicy(), definition.robotWarehouseMixedBoxes(),
                 definition.packingRecoveryStandBeforePlaceEnabled(),
                 definition.sourceBoxPreprocessingEnabled()
         );

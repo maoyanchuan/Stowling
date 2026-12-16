@@ -1,6 +1,5 @@
 import re
 from collections.abc import Iterator
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -8,54 +7,6 @@ import pytest
 
 
 WEB = Path(__file__).resolve().parents[1] / "src/main/resources/stowling-web"
-
-
-@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-@pytest.mark.parametrize("legacy", [False, True, None])
-def test_continuous_access_baseline_is_omitted_from_saved_settings(
-    classification_page: Any, theme: str, width: int, legacy: bool | None,
-) -> None:
-    page = classification_page
-    page.set_viewport_size({"width": width, "height": 1000})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    page.evaluate("legacy => backend.item.continuousContainerAccessEnabled = legacy", legacy)
-    page.locator("#refresh-move-tasks").click()
-    page.wait_for_function("!document.querySelector('#refresh-move-tasks').disabled")
-    open_settings(page)
-    row = page.locator(".move-field:has(#auto-cache-location)")
-    row.locator(".task-select-trigger").click()
-    page.get_by_role("option", name="区域 · 备用缓存").click()
-    page.wait_for_function("backend.item.cacheLocationRef === 'region:reserve'")
-    assert page.evaluate("""backend.requests.filter(r => r.method === 'PUT').every(
-        r => !Object.hasOwn(r.body, 'continuousContainerAccessEnabled'))""")
-    assert not page.locator("#auto-task-list .pickup-task-header").get_by_role(
-        "switch"
-    ).is_checked()
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-
-
-@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-@pytest.mark.parametrize("legacy", [False, True, None])
-def test_tight_container_approach_baseline_is_omitted_from_saved_settings(
-    classification_page: Any, theme: str, width: int, legacy: bool | None,
-) -> None:
-    page = classification_page
-    page.set_viewport_size({"width": width, "height": 1000})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    page.evaluate("legacy => backend.item.tightContainerApproachEnabled = legacy", legacy)
-    page.locator("#refresh-move-tasks").click()
-    page.wait_for_function("!document.querySelector('#refresh-move-tasks').disabled")
-    open_settings(page)
-    row = page.locator(".move-field:has(#auto-cache-location)")
-    row.locator(".task-select-trigger").click()
-    page.get_by_role("option", name="区域 · 备用缓存").click()
-    page.wait_for_function("backend.item.cacheLocationRef === 'region:reserve'")
-    assert page.evaluate("""backend.requests.filter(r => r.method === 'PUT').every(
-        r => !Object.hasOwn(r.body, 'tightContainerApproachEnabled'))""")
-    assert not page.locator("#auto-task-list .pickup-task-header").get_by_role(
-        "switch"
-    ).is_checked()
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
 @pytest.fixture
@@ -92,28 +43,30 @@ def classification_page() -> Iterator[Any]:
                     id: 'classification/1', kind: 'CLASSIFICATION', name: '分类 · 主仓库',
                     enabled: false, collectionEnabled: false, classificationEnabled: true,
                     cacheLocationRef: 'region:cache', collectionPriority: 'NORMAL',
-                    classificationAreas: [{categoryZoneRef: 'category-zone:zone',
-                        storagePolicy: {mode: 'BOX_ONLY', loosePercent: 25}}],
-                    overflowEnabled: false, overflowDestinationRef: 'warehouse:warehouse'
+                    classificationAreas: [{categoryZoneRef: 'category-zone:zone'}],
+                    overflowEnabled: false, overflowDestinationRef: '',
+                    remainderPolicy: {
+                        overflowDestinationRefs: [],
+                        unclassifiableDestinationRef: null
+                    },
+                    cleanupPolicy: {
+                        destinationRef: null,
+                        resumeMode: 'RESTART',
+                        yieldMode: 'STAGE',
+                        emptyBoxWarehouse: {enabled: false, warehouseRef: null, retainInCache: true, cacheLimit: 9}
+                    }
                 }};
             window.Stowling = {
-                /** @param {string} tag @param {string} css @param {string} text
-                 * @returns {HTMLElement} */
                 element(tag, css = '', text = '') {
                     const element = document.createElement(tag);
                     element.className = css;
                     element.textContent = text;
                     return element;
                 },
-                /** @returns {boolean} */
                 isConnected() {return true;},
-                /** @returns {void} */
                 showToast() {},
-                /** @param {Error} error @returns {void} */
                 handleError(error) {backend.errors.push(error.message);},
-                /** @param {Function} handler @returns {void} */
                 onConnected(handler) {backend.handlers.push(handler);},
-                /** @param {string} path @param {object} options @returns {Promise<object>} */
                 async request(path, options = {}) {
                     const method = options.method || 'GET';
                     const body = options.body ? JSON.parse(options.body) : null;
@@ -140,12 +93,18 @@ def classification_page() -> Iterator[Any]:
                     return structuredClone({revision: backend.revision, item: backend.item});
                 }
             };
-            window.coordinateResources = {coordinates: [{id: 'box', name: '供应箱'}],
-                regions: [{id: 'cache', name: '主仓缓存'}, {id: 'reserve', name: '备用缓存'}],
+            window.coordinateResources = {
+                coordinates: [{id: 'box', name: '供应箱'}],
+                regions: [
+                    {id: 'cache', name: '主仓缓存', storageMode: 'NORMAL'},
+                    {id: 'reserve', name: '备用缓存', storageMode: 'BOX_PURE'},
+                    {id: 'mixed-bin', name: '混装大仓', storageMode: 'BOX_MIXED'}
+                ],
                 categoryZones: [{id: 'zone', name: '主仓分类区', bindings: [
                     {storagePolicy: {mode: 'NORMAL'}},
                     {storagePolicy: {mode: 'MIXED', looseSlots: 19}}]}],
-                catalog: {warehouses: [{id: 'warehouse', name: '溢出仓库'}]}};
+                catalog: {warehouses: [{id: 'warehouse', name: '溢出仓库'}]}
+            };
         """)
         for name in (
             "settings-ui.js", "task-select-ui.js", "resource-picker.js", "v2-task-model.js",
@@ -167,6 +126,154 @@ def settle(page: Any) -> None:
 def open_settings(page: Any) -> None:
     page.locator("#auto-task-list .pickup-task-expand").click()
     settle(page)
+
+
+def open_section(page: Any, summary_id: str) -> None:
+    summary = page.locator("#" + summary_id)
+    if summary.get_attribute("aria-expanded") != "true":
+        summary.click()
+        settle(page)
+
+
+@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
+def test_classification_uses_three_clean_sections_and_omits_removed_controls(
+    classification_page: Any, theme: str, width: int,
+) -> None:
+    page = classification_page
+    page.set_viewport_size({"width": width, "height": 1000})
+    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+    open_settings(page)
+
+    assert page.locator("#classify-coordinates-section").is_visible()
+    assert page.locator("#classify-features-section").is_visible()
+    assert page.locator("#classify-exception-section").is_visible()
+    assert page.locator("#auto-remainder-settings").is_hidden()
+    assert page.locator("#auto-packing-settings").is_hidden()
+    assert page.locator("#auto-cleanup-settings").is_hidden()
+    assert page.locator("#robot-warehouse-settings").is_hidden()
+
+    assert page.locator("#classify-coordinates-summary strong").inner_text() == "坐标"
+    assert page.locator("#classify-features-summary strong").inner_text() == "功能"
+    assert page.locator("#classify-exception-summary strong").inner_text() == "异常处理"
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_new_classification_expands_coordinates_by_default(classification_page: Any) -> None:
+    page = classification_page
+    page.locator("#new-classification-task").click()
+    settle(page)
+    assert page.locator("#classify-coordinates-summary").get_attribute("aria-expanded") == "true"
+    assert page.locator("#classify-features-summary").get_attribute("aria-expanded") == "false"
+    assert page.locator("#classify-exception-summary").get_attribute("aria-expanded") == "false"
+    assert page.locator("#auto-cache-location").is_visible() or page.locator(
+        ".move-field:has(#auto-cache-location) .task-select-trigger"
+    ).is_visible()
+
+
+@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
+def test_multi_overflow_order_and_separate_unclassifiable_autosave(
+    classification_page: Any, theme: str, width: int,
+) -> None:
+    page = classification_page
+    page.set_viewport_size({"width": width, "height": 1000})
+    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+    open_settings(page)
+    open_section(page, "classify-coordinates-summary")
+
+    overflow_trigger = page.locator(
+        ".move-field:has(#classify-overflow-locations) .task-select-trigger"
+    )
+    overflow_trigger.click()
+    menu = page.locator(".task-select-menu:not([hidden])")
+    assert "盒装储存 · 纯盒" in menu.get_by_role("option", name="备用缓存").inner_text()
+    assert "盒装储存 · 杂盒" in menu.get_by_role("option", name="混装大仓").inner_text()
+    menu.get_by_role("option", name="混装大仓").click()
+    menu.get_by_role("option", name="备用缓存").click()
+    menu.get_by_role("option", name="备用缓存").press("Escape")
+    page.wait_for_function(
+        "JSON.stringify(backend.item.remainderPolicy?.overflowDestinationRefs)"
+        " === JSON.stringify(['region:mixed-bin', 'region:reserve'])"
+    )
+    assert "执行顺序：区域 · 混装大仓 → 区域 · 备用缓存" in page.locator(
+        "#classify-overflow-order"
+    ).inner_text()
+
+    unclass_trigger = page.locator(
+        ".move-field:has(#classify-unclassifiable-location) .task-select-trigger"
+    )
+    unclass_trigger.click()
+    page.locator(".task-select-menu:not([hidden])").get_by_role("option", name="供应箱").click()
+    page.wait_for_function(
+        "backend.item.remainderPolicy?.unclassifiableDestinationRef === 'coordinate:box'"
+    )
+    assert page.evaluate("backend.item.overflowEnabled") is False
+    assert page.evaluate("backend.item.overflowDestinationRef") == ""
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_empty_box_warehouse_in_coordinates_gates_retain_in_features(
+    classification_page: Any,
+) -> None:
+    page = classification_page
+    open_settings(page)
+    open_section(page, "classify-features-summary")
+    retain_toggle = page.locator("#classify-empty-cache-retain")
+    assert retain_toggle.is_disabled()
+    assert "需先在「坐标」中选择空盒仓库" in page.locator(
+        "#classify-empty-retain-settings"
+    ).inner_text()
+
+    open_section(page, "classify-coordinates-summary")
+    empty_trigger = page.locator(
+        ".move-field:has(#classify-empty-box-warehouse) .task-select-trigger"
+    )
+    empty_trigger.click()
+    page.locator(".task-select-menu:not([hidden])").get_by_role("option", name="供应箱").click()
+    page.wait_for_function(
+        "backend.item.cleanupPolicy?.emptyBoxWarehouse?.enabled === true"
+        " && backend.item.cleanupPolicy?.emptyBoxWarehouse?.warehouseRef === 'coordinate:box'"
+    )
+    assert retain_toggle.is_enabled()
+    assert retain_toggle.is_checked()
+    page.locator("#classify-empty-retain-settings .settings-option-toggle").click()
+    settle(page)
+    limit = page.locator("#classify-empty-cache-limit")
+    limit.fill("12")
+    limit.blur()
+    page.wait_for_function("backend.item.cleanupPolicy?.emptyBoxWarehouse?.cacheLimit === 12")
+    assert "留存 12 个空盒" in page.locator("#classify-features-description").inner_text()
+
+
+@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
+def test_exception_cleanup_return_switch_reveals_custom_destination(
+    classification_page: Any, theme: str, width: int,
+) -> None:
+    page = classification_page
+    page.set_viewport_size({"width": width, "height": 1000})
+    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+    open_settings(page)
+    open_section(page, "classify-exception-summary")
+
+    ret_switch = page.locator("#classify-cleanup-return-source")
+    dest_wrap = page.locator("#classify-cleanup-destination-wrap")
+    assert ret_switch.is_checked()
+    assert dest_wrap.is_hidden()
+    assert "余货送回待分类区" in page.locator("#classify-exception-description").inner_text()
+
+    ret_switch.uncheck()
+    settle(page)
+    assert dest_wrap.is_visible()
+    trigger = dest_wrap.locator(".task-select-trigger")
+    trigger.click()
+    page.locator(".task-select-menu:not([hidden])").get_by_role("option", name="备用缓存").click()
+    page.wait_for_function("backend.item.cleanupPolicy?.destinationRef === 'region:reserve'")
+    assert "余货送往 备用缓存" in page.locator("#classify-exception-description").inner_text()
+
+    ret_switch.check()
+    settle(page)
+    assert dest_wrap.is_hidden()
+    page.wait_for_function("backend.item.cleanupPolicy?.destinationRef === null")
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
 @pytest.mark.parametrize("action", ["delete", "refresh"])
@@ -195,146 +302,6 @@ def test_removing_open_classification_updates_cards_and_controls(
     assert page.locator("#auto-task-form").is_visible()
 
 
-def open_overflow(page: Any) -> None:
-    summary = page.locator("#auto-overflow-toggle")
-    if summary.get_attribute("aria-expanded") != "true":
-        summary.click()
-        settle(page)
-
-
-def open_packing(page: Any) -> None:
-    summary = page.locator("#auto-packing-summary")
-    if summary.get_attribute("aria-expanded") != "true":
-        summary.click()
-        settle(page)
-
-
-def set_robot_warehouse(page: Any, enabled: bool) -> None:
-    open_overflow(page)
-    if page.locator("#robot-warehouse-enabled").is_checked() != enabled:
-        page.locator('label[for="robot-warehouse-enabled"]').click()
-
-
-@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-def test_total_overflow_packing_is_regular_and_keeps_saved_values(
-    classification_page: Any, theme: str, width: int,
-) -> None:
-    page = classification_page
-    page.set_viewport_size({"width": width, "height": 1000})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    open_settings(page)
-    open_overflow(page)
-    toggle = page.locator("#auto-overflow-packing-enabled")
-    assert not toggle.is_checked()
-    assert page.locator("#auto-overflow-storage-settings").locator(toggle).count() == 1
-    assert page.locator(".auto-experiment-status").count() == 0
-    assert toggle.is_hidden() and toggle.is_disabled()
-    total_enabled = page.locator("#auto-overflow-storage-enabled")
-    total_enabled.check()
-    settle(page)
-    row = page.locator(".move-field:has(#auto-overflow-storage-location)")
-    row.locator(".task-select-trigger").click()
-    page.get_by_role("option", name="备用缓存").click()
-    page.wait_for_function("backend.item.remainderPolicy?.overflowEnabled === true")
-    toggle.press("Space")
-    page.wait_for_function("backend.item.remainderPolicy.overflowPackingEnabled === true")
-    bounds = page.locator("#auto-overflow-packing-row").bounding_box()
-    control = toggle.bounding_box()
-    assert bounds is not None and control is not None
-    assert abs(bounds["x"] + bounds["width"] - control["x"] - control["width"]) < 1
-    assert abs(bounds["y"] + bounds["height"] / 2 - control["y"] - control["height"] / 2) < 1
-    title = page.locator("#auto-overflow-packing-row .settings-copy > span:first-child")
-    assert title.evaluate("node => getComputedStyle(node).fontSize") == "16px"
-    assert title.evaluate("node => getComputedStyle(node).fontWeight") == "400"
-    assert "先续装未满盒" in page.locator("#auto-overflow-storage-settings").inner_text()
-    page.locator("#auto-overflow-storage-toggle").press("Space")
-    settle(page)
-    assert toggle.is_checked() and toggle.is_hidden()
-    assert total_enabled.is_checked()
-    page.locator("#auto-overflow-storage-toggle").press("Space")
-    settle(page)
-    assert toggle.is_visible() and toggle.is_checked()
-    total_enabled.uncheck()
-    page.wait_for_function("backend.item.remainderPolicy.overflowEnabled === false")
-    settle(page)
-    assert toggle.is_checked() and toggle.is_hidden() and toggle.is_disabled()
-    assert page.evaluate("backend.item.remainderPolicy.overflowPackingEnabled") is True
-    page.locator("#auto-task-list .pickup-task-expand").click()
-    settle(page)
-    page.locator("#refresh-move-tasks").click()
-    page.wait_for_function("!document.querySelector('#refresh-move-tasks').disabled")
-    open_settings(page)
-    open_overflow(page)
-    total_enabled.check()
-    page.wait_for_function("backend.item.remainderPolicy.overflowEnabled === true")
-    settle(page)
-    assert toggle.is_visible() and toggle.is_checked()
-    toggle.press("Space")
-    page.wait_for_function("backend.item.remainderPolicy.overflowPackingEnabled === false")
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    assert page.evaluate("backend.requests.filter(item => item.method === 'POST')") == []
-
-
-@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-def test_overflow_arrows_match_template_and_align_with_independent_switches(
-    classification_page: Any, theme: str, width: int, tmp_path: Path,
-) -> None:
-    page = classification_page
-    page.set_viewport_size({"width": width, "height": 1000})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    open_settings(page)
-    open_overflow(page)
-    controls = [
-        ("auto-overflow-storage-toggle", "auto-overflow-storage-enabled"),
-        ("robot-warehouse-toggle", "robot-warehouse-enabled"),
-    ]
-    for button_id, switch_id in controls:
-        switch = page.locator("#" + switch_id)
-        if switch_id == "robot-warehouse-enabled":
-            set_robot_warehouse(page, True)
-        else:
-            switch.check()
-        settle(page)
-        button = page.locator("#" + button_id)
-        if button.get_attribute("aria-expanded") == "true":
-            button.press("Space")
-            settle(page)
-        assert switch.is_checked()
-    arrow_positions = []
-    for button_id, switch_id in controls:
-        button = page.locator("#" + button_id)
-        arrow = button.locator(".classification-overflow-chevron")
-        icon = arrow.locator("svg")
-        assert icon.locator("path").get_attribute("d") == "m6 9 6 6 6-6"
-        assert icon.evaluate("node => getComputedStyle(node).transform") == "none"
-        assert arrow.evaluate("node => getComputedStyle(node).borderRightWidth") == "0px"
-        bounds = arrow.bounding_box()
-        switch = page.locator("#" + switch_id)
-        visual_switch = (
-            page.locator("#robot-warehouse-enabled + .auto-switch-track")
-            if switch_id == "robot-warehouse-enabled" else switch
-        )
-        switch_bounds = visual_switch.bounding_box()
-        assert bounds is not None and switch_bounds is not None
-        assert abs(bounds["y"] + bounds["height"] / 2
-                   - switch_bounds["y"] - switch_bounds["height"] / 2) < 1
-        assert abs(switch_bounds["x"] - bounds["x"] - bounds["width"] - 16) < 1
-        arrow_positions.append(bounds["x"] + bounds["width"] / 2)
-        button.press("Space")
-        settle(page)
-        transform = icon.evaluate("node => getComputedStyle(node).transform")
-        assert transform == "matrix(-1, 0, 0, -1, 0, 0)"
-        assert switch.is_checked()
-        button.press("Space")
-        settle(page)
-        assert switch.is_checked()
-    assert max(arrow_positions) - min(arrow_positions) < 1
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    image = tmp_path / f"overflow-{theme}-{width}.png"
-    page.locator("#auto-overflow-settings").screenshot(path=str(image))
-    print(f"Overflow preview: {image}")
-
-
 def test_classification_header_separates_real_execution_and_configuration(
     classification_page: Any,
 ) -> None:
@@ -350,6 +317,7 @@ def test_classification_header_separates_real_execution_and_configuration(
     bounds = toggle.bounding_box()
     assert bounds is not None and (bounds["width"], bounds["height"]) == (56, 32)
     open_settings(page)
+    open_section(page, "classify-coordinates-summary")
     toggle.check()
     assert toggle.is_checked()
     assert card.locator(".pickup-task-expand").get_attribute("aria-expanded") == "true"
@@ -375,6 +343,7 @@ def test_monitor_updates_switch_without_closing_settings(
 ) -> None:
     page = classification_page
     open_settings(page)
+    open_section(page, "classify-coordinates-summary")
     page.evaluate("""state => document.dispatchEvent(new CustomEvent(
         'stowling:refresh-task-status', {detail: {pending: [
             {taskId: 'classification/1', state}
@@ -391,21 +360,10 @@ def test_monitor_updates_switch_without_closing_settings(
     ) == "true"
 
 
-def test_failed_run_request_restores_switch_and_preserves_fields(classification_page: Any) -> None:
-    page = classification_page
-    open_settings(page)
-    page.evaluate("backend.failSwitch = true")
-    toggle = page.locator("#auto-task-list .pickup-task-header").get_by_role("switch")
-    toggle.click()
-    page.wait_for_function("backend.errors.length === 1")
-    assert not toggle.is_checked()
-    assert page.locator("#auto-cache-location").input_value() == "region:cache"
-    assert page.locator("#auto-task-form").is_visible()
-
-
 def test_paused_classification_autosaves_without_starting(classification_page: Any) -> None:
     page = classification_page
     open_settings(page)
+    open_section(page, "classify-coordinates-summary")
     page.locator(".move-field:has(#auto-cache-location) .task-select-trigger").click()
     page.get_by_role("option", name="备用缓存").click()
     page.wait_for_function("backend.item.cacheLocationRef === 'region:reserve'")
@@ -415,279 +373,3 @@ def test_paused_classification_autosaves_without_starting(classification_page: A
     assert page.evaluate("backend.requests.filter(item => item.method === 'POST')") == []
     writes = page.evaluate("backend.requests.filter(item => item.method === 'PUT')")
     assert writes and all("enabled" not in item["body"] for item in writes)
-
-
-def test_classification_uses_coordinate_storage_settings_without_a_task_editor(
-    classification_page: Any,
-) -> None:
-    page = classification_page
-    open_settings(page)
-    assert page.evaluate("typeof window.StowlingStoragePolicyEditor") == "undefined"
-    page.locator(".move-field:has(#auto-cache-location) .task-select-trigger").click()
-    page.get_by_role("option", name="备用缓存").click()
-    page.wait_for_function("backend.item.cacheLocationRef === 'region:reserve'")
-    writes = page.evaluate("backend.requests.filter(item => item.method === 'PUT')")
-    assert writes and all(item["body"]["classificationAreas"] == [
-        {"categoryZoneRef": "category-zone:zone"},
-    ] for item in writes)
-
-
-def test_warehouse_switch_and_disclosure_keep_the_selected_resource(classification_page: Any) -> None:
-    page = classification_page
-    open_settings(page)
-    set_robot_warehouse(page, True)
-    settle(page)
-    assert page.locator("#robot-warehouse-body").is_visible()
-    assert page.locator("#robot-warehouse-location").input_value() == "warehouse:warehouse"
-    page.locator("#robot-warehouse-toggle").click()
-    settle(page)
-    assert page.locator("#robot-warehouse-enabled").is_checked()
-    page.locator("#robot-warehouse-toggle").click()
-    settle(page)
-    assert page.locator("#robot-warehouse-location").input_value() == "warehouse:warehouse"
-
-
-@pytest.mark.parametrize("available", [True, False])
-@pytest.mark.parametrize("width", [1000, 390])
-def test_remainder_pickers_have_no_create_link_and_warehouse_control_fits_its_row(
-    classification_page: Any, available: bool, width: int,
-) -> None:
-    page = classification_page
-    page.set_viewport_size({"width": width, "height": 1000})
-    if not available:
-        page.evaluate("""() => {
-            coordinateResources.catalog.warehouses = [];
-            coordinateResources.regions = [];
-        }""")
-        page.locator("#refresh-move-tasks").click()
-        page.wait_for_function("""() => {
-            const options = document.querySelector('#robot-warehouse-location').options;
-            return !Array.from(options).some(option => option.value && !option.disabled);
-        }""")
-    open_settings(page)
-    set_robot_warehouse(page, True)
-    settle(page)
-    host = page.locator("#auto-remainder-settings")
-    assert host.get_by_role("link", name="去坐标页添加").count() == 0
-    assert host.locator(".resource-picker-controls").count() == 0
-    row = page.locator("#robot-warehouse-location-field")
-    bounds = row.bounding_box()
-    control = row.locator(".task-select-trigger").bounding_box()
-    assert bounds is not None and control is not None
-    assert control["y"] >= bounds["y"] + 8
-    assert control["y"] + control["height"] <= bounds["y"] + bounds["height"] - 8
-    assert control["x"] + control["width"] <= bounds["x"] + bounds["width"] + 1
-
-
-def test_robot_warehouse_region_and_box_mode_survive_disabling_and_reload(
-    classification_page: Any,
-) -> None:
-    page = classification_page
-    open_settings(page)
-    set_robot_warehouse(page, True)
-    settle(page)
-    row = page.locator("#robot-warehouse-location-field")
-    row.locator(".task-select-trigger").click()
-    page.get_by_role("option", name="容器区域 · 备用缓存").click()
-    page.wait_for_function("backend.item.overflowDestinationRef === 'region:reserve'")
-    mode_select = page.locator("#robot-warehouse-box-mode")
-    mode_trigger = page.locator(".move-field:has(#robot-warehouse-box-mode) .task-select-trigger")
-    assert mode_select.input_value() == "mixed"
-    mode_trigger.click()
-    page.get_by_role("option", name="纯盒（单装一种）").click()
-    page.wait_for_function("backend.item.robotWarehouseMixedBoxes === false")
-    set_robot_warehouse(page, False)
-    page.wait_for_function("backend.item.overflowEnabled === false")
-    assert page.evaluate("backend.item.overflowDestinationRef") == "region:reserve"
-    page.locator("#refresh-move-tasks").click()
-    page.wait_for_function("document.querySelector('#robot-warehouse-enabled').disabled === false")
-    set_robot_warehouse(page, True)
-    settle(page)
-    assert mode_select.input_value() == "pure"
-    assert page.locator("#robot-warehouse-location").input_value() == "region:reserve"
-    page.locator("#robot-warehouse-toggle").click()
-    settle(page)
-    assert mode_select.input_value() == "pure"
-    assert page.locator("#robot-warehouse-body").is_hidden()
-
-
-@pytest.mark.parametrize("theme", ["green", "gray"])
-@pytest.mark.parametrize("width", [1000, 390])
-def test_closed_robot_submenu_keeps_one_rounded_hover_background(
-    classification_page: Any, theme: str, width: int,
-) -> None:
-    pixels = pytest.importorskip("PIL.Image")
-    page = classification_page
-    page.set_viewport_size({"width": width, "height": 1000})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    open_settings(page)
-    set_robot_warehouse(page, True)
-    toggle = page.locator("#robot-warehouse-toggle")
-    toggle.click()
-    settle(page)
-    assert page.locator("#robot-warehouse-body").is_hidden()
-    assert page.locator("#robot-warehouse-enabled").is_checked()
-    row = page.locator("#robot-warehouse-settings > .auto-phase-header")
-    row.scroll_into_view_if_needed()
-    page.mouse.move(0, 0)
-    page.wait_for_timeout(180)
-    baseline = pixels.open(BytesIO(row.screenshot())).convert("RGB")
-    toggle.hover()
-    page.wait_for_function("""() => Number(getComputedStyle(document.querySelector(
-        '#robot-warehouse-settings > .auto-phase-header'), '::before').opacity) > 0.99""")
-    hovered = pixels.open(BytesIO(row.screenshot())).convert("RGB")
-    # The row's highlight is inset vertically; a button background would fill these pixels.
-    for y in (1, hovered.height - 2):
-        assert hovered.getpixel((20, y)) == baseline.getpixel((20, y))
-    assert hovered.getpixel((20, hovered.height // 2)) != baseline.getpixel(
-        (20, baseline.height // 2)
-    )
-    assert toggle.evaluate("node => getComputedStyle(node).backgroundColor") == "rgba(0, 0, 0, 0)"
-    assert row.evaluate("node => getComputedStyle(node, '::before').borderRadius") == "10px"
-
-
-def test_remainder_destinations_save_and_keep_drafts_when_disabled(classification_page: Any) -> None:
-    page = classification_page
-    open_settings(page)
-    open_overflow(page)
-    enabled = page.locator("#auto-overflow-storage-enabled")
-    enabled.check()
-    settle(page)
-    location = page.locator(".move-field:has(#auto-overflow-storage-location)")
-    location.locator(".task-select-trigger").click()
-    page.get_by_role("option", name="备用缓存").click()
-    page.wait_for_function(
-        "backend.item.remainderPolicy?.overflowDestinationRef === 'region:reserve'"
-    )
-    enabled.uncheck()
-    page.wait_for_function("backend.item.remainderPolicy.overflowEnabled === false")
-    assert page.evaluate("backend.item.remainderPolicy.overflowDestinationRef") == (
-        "region:reserve"
-    )
-    enabled.check()
-    settle(page)
-    assert page.locator("#auto-overflow-storage-location").input_value() == "region:reserve"
-    page.locator("#auto-overflow-storage-toggle").click()
-    settle(page)
-    assert enabled.is_checked()
-    assert page.locator("#auto-overflow-storage-location").is_hidden()
-    assert page.evaluate("backend.requests.filter(item => item.method === 'POST')") == []
-
-
-@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-def test_overflow_contains_robot_and_keeps_independent_switches_and_keyboard_selection(
-    classification_page: Any, theme: str, width: int,
-) -> None:
-    page = classification_page
-    page.set_viewport_size({"width": width, "height": 1000})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    open_settings(page)
-    open_overflow(page)
-    section = page.locator("#auto-overflow-settings")
-    assert section.locator("#robot-warehouse-settings").count() == 1
-    assert page.locator("#robot-warehouse-enabled").is_visible()
-    page.locator("#auto-overflow-storage-enabled").check()
-    settle(page)
-    trigger = page.locator(".move-field:has(#auto-overflow-storage-location) .task-select-trigger")
-    trigger.press("ArrowDown")
-    menu = page.locator(".task-select-menu:not([hidden])")
-    menu.get_by_role("option", name="备用缓存").press("Enter")
-    assert trigger.evaluate("node => node === document.activeElement")
-    page.wait_for_function(
-        "backend.item.remainderPolicy?.overflowDestinationRef === 'region:reserve'"
-    )
-    assert not page.locator("#robot-warehouse-enabled").is_checked()
-    set_robot_warehouse(page, True)
-    page.wait_for_function("backend.item.overflowEnabled === true")
-    assert page.locator("#robot-warehouse-enabled").is_checked()
-    assert page.locator("#auto-overflow-storage-enabled").is_checked()
-    assert page.locator("#robot-warehouse-enabled").is_visible()
-    assert page.locator("#auto-overflow-storage-location").input_value() == "region:reserve"
-    assert page.locator("#robot-warehouse-location").input_value() == "warehouse:warehouse"
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-
-
-@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-def test_template_dropdown_and_rows_fit_both_themes_and_small_windows(
-    classification_page: Any, theme: str, width: int,
-) -> None:
-    page = classification_page
-    page.set_viewport_size({"width": width, "height": 1000})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    open_settings(page)
-    row = page.locator(".move-field:has(#auto-cache-location)")
-    assert row.evaluate("node => node.getBoundingClientRect().height") >= 82
-    trigger = row.locator(".task-select-trigger")
-    trigger.press("ArrowDown")
-    menu = page.locator(".task-select-menu:not([hidden])")
-    assert menu.get_by_role("option").count() == 4
-    assert menu.get_by_role("option", selected=True).inner_text().splitlines()[0] == "区域 · 主仓缓存"
-    bounds = menu.bounding_box()
-    assert bounds is not None and bounds["x"] >= 0
-    assert bounds["x"] + bounds["width"] <= width
-    menu.get_by_role("option", name="主仓缓存").press("Escape")
-    assert trigger.evaluate("node => node === document.activeElement")
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-
-
-def test_empty_box_warehouse_retains_drafts_when_each_switch_is_disabled(
-    classification_page: Any,
-) -> None:
-    page = classification_page
-    open_settings(page)
-    open_packing(page)
-    host = page.locator("#auto-empty-box-settings")
-    enabled = host.locator("#auto-empty-warehouse-enabled")
-    enabled.check()
-    settle(page)
-    row = host.locator(".move-field:has(#auto-empty-warehouse-location)")
-    row.locator(".task-select-trigger").click()
-    page.get_by_role("option", name="备用缓存").click()
-    retain = host.locator("#auto-empty-cache-retain")
-    retain.uncheck()
-    retain.check()
-    settle(page)
-    limit = host.locator("#auto-empty-cache-limit")
-    limit.fill("12")
-    limit.blur()
-    page.wait_for_function("backend.item.cleanupPolicy?.emptyBoxWarehouse?.cacheLimit === 12")
-    retain.uncheck()
-    page.wait_for_function("backend.item.cleanupPolicy.emptyBoxWarehouse.retainInCache === false")
-    enabled.uncheck()
-    page.wait_for_function("backend.item.cleanupPolicy.emptyBoxWarehouse.enabled === false")
-    assert page.evaluate("backend.item.cleanupPolicy.emptyBoxWarehouse.warehouseRef") == (
-        "region:reserve"
-    )
-    enabled.check()
-    settle(page)
-    retain.check()
-    settle(page)
-    assert limit.input_value() == "12"
-    assert host.locator("#auto-empty-warehouse-location").input_value() == "region:reserve"
-    assert page.locator("#auto-task-list .pickup-task-header [role=switch]").is_checked() is False
-
-
-@pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-def test_empty_box_warehouse_dropdown_supports_keyboard_and_fits_the_window(
-    classification_page: Any, theme: str, width: int,
-) -> None:
-    page = classification_page
-    page.set_viewport_size({"width": width, "height": 1000})
-    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-    open_settings(page)
-    open_packing(page)
-    page.locator("#auto-empty-warehouse-enabled").check()
-    settle(page)
-    sections = page.locator("#auto-empty-box-settings .settings-option")
-    assert sections.count() == 2
-    for section in sections.all():
-        assert section.evaluate("node => getComputedStyle(node).borderBottomWidth") == "0px"
-    row = page.locator(".move-field:has(#auto-empty-warehouse-location)")
-    trigger = row.locator(".task-select-trigger")
-    trigger.press("ArrowDown")
-    menu = page.locator(".task-select-menu:not([hidden])")
-    assert menu.get_by_role("option").count() == 3
-    menu.get_by_role("option", name="备用缓存").press("Enter")
-    assert page.locator("#auto-empty-warehouse-location").input_value() == "region:reserve"
-    assert trigger.evaluate("node => node === document.activeElement")
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

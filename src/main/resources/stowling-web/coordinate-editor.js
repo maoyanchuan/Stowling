@@ -124,6 +124,8 @@
                 z: document.querySelector("#region-second-z")
             }
         },
+        regionStorageModeWrap: document.querySelector("#region-storage-mode-wrap"),
+        regionStorageMode: document.querySelector("#region-storage-mode"),
         duplicate: document.querySelector("#duplicate-coordinate"),
         remove: document.querySelector("#delete-coordinate"),
         status: document.querySelector("#editor-status")
@@ -138,6 +140,15 @@
     const bindingOptions = new WeakMap();
     let standingEditor = null;
     let scanEditor = null;
+    const regionStorageModeControl = nodes.regionStorageModeWrap ? {
+        key: "regionStorageMode",
+        wrap: nodes.regionStorageModeWrap,
+        select: nodes.regionStorageMode,
+        trigger: nodes.regionStorageModeWrap.querySelector(".category-select-trigger"),
+        current: nodes.regionStorageModeWrap.querySelector(".category-select-current"),
+        menu: nodes.regionStorageModeWrap.querySelector(".category-select-menu"),
+        options: Array.from(nodes.regionStorageModeWrap.querySelectorAll(".category-select-option"))
+    } : null;
     let supportController = null;
     let nextStepActionType = "";
     const globalOptionsRoot = document.querySelector(".category-options");
@@ -1493,6 +1504,9 @@
                 coordinate.radius = integerValue(nodes.radius.value);
             } else if (state.editorKind === "region") {
                 coordinate.region = readRegionFields(nodes.region) || coordinate.region;
+                if (nodes.regionStorageMode) {
+                    coordinate.storageMode = nodes.regionStorageMode.value || "NORMAL";
+                }
             } else if (state.editorKind === "category-zone") {
                 coordinate.overallRegion = readRegionFields(nodes.categoryOverall)
                     || coordinate.overallRegion;
@@ -1567,6 +1581,10 @@
             nodes.radius.value = coordinate.radius == null ? "" : String(coordinate.radius);
         } else if (kind === "region") {
             writeRegionFields(nodes.region, coordinate.region || emptyRegion());
+            if (nodes.regionStorageMode) {
+                nodes.regionStorageMode.value = coordinate.storageMode || "NORMAL";
+                if (regionStorageModeControl) syncCategorySelect(regionStorageModeControl);
+            }
         }
         nodes.form.querySelector("button[type=submit]").textContent = `保存${kindLabel(kind)}`;
         nodes.duplicate.textContent = `复制${kindLabel(kind)}`;
@@ -1578,7 +1596,13 @@
     function coordinateSummary(coordinate) {
         const format = corner => `${corner.x}, ${corner.y}, ${corner.z}`;
         if (coordinate.kind === "region" && coordinate.region) {
-            return `${format(coordinate.region.first)} → ${format(coordinate.region.second)}`;
+            const modeLabel = coordinate.storageMode === "BOX_MIXED"
+                ? "盒装储存 · 杂盒"
+                : coordinate.storageMode === "BOX_PURE"
+                    ? "盒装储存 · 纯盒"
+                    : "";
+            const range = `${format(coordinate.region.first)} → ${format(coordinate.region.second)}`;
+            return modeLabel ? `${modeLabel} · ${range}` : range;
         }
         if (coordinate.kind === "category-zone" && coordinate.overallRegion
                 && coordinate.bindings?.length) {
@@ -1600,7 +1624,7 @@
         if (kind === "point") {
             return {...coordinate, x: 0, y: 64, z: 0, radius: 3};
         }
-        if (kind === "region") return {...coordinate, region: emptyRegion()};
+        if (kind === "region") return {...coordinate, region: emptyRegion(), storageMode: "NORMAL"};
         return {
             ...coordinate,
             setupMode: "scan",
@@ -2378,6 +2402,7 @@
         } else if (coordinate.kind === "region") {
             coordinate.region = readRegionFields(nodes.region);
             if (!coordinate.region) return;
+            coordinate.storageMode = nodes.regionStorageMode?.value || "NORMAL";
         } else {
             if (scanEditor && !scanEditor.canSave()) {
                 setStatus("请先确认当前总选区的母版并应用核对结果。", "error");
@@ -4647,6 +4672,12 @@
     }
 
     bindCategoryOptions(globalCategoryContext);
+    if (regionStorageModeControl) {
+        bindCategorySelect(regionStorageModeControl, () => {
+            dirty = true;
+        });
+        syncCategorySelect(regionStorageModeControl);
+    }
     supportController = createSupportBlocksController();
     nodes.storageCards.forEach(card => {
         card.addEventListener("click", () => {

@@ -1,9 +1,11 @@
 package dev.stowling.v2.model;
 
+import java.util.List;
+
 /** Task-local destinations for items left after all selected category zones have run. */
 public record ClassificationRemainderPolicy(boolean unclassifiableEnabled,
         String unclassifiableDestinationRef, boolean overflowEnabled, String overflowDestinationRef,
-        boolean overflowPackingEnabled) {
+        boolean overflowPackingEnabled, List<String> overflowDestinationRefs) {
     public static final String MODULE = "ROUTE_CLASSIFICATION_REMAINDERS";
     public static final String KIND = "remainderKind";
     public static final String UNCLASSIFIABLE = "UNCLASSIFIABLE";
@@ -21,10 +23,28 @@ public record ClassificationRemainderPolicy(boolean unclassifiableEnabled,
                 overflowDestinationRef, false);
     }
 
+    public ClassificationRemainderPolicy(boolean unclassifiableEnabled,
+            String unclassifiableDestinationRef, boolean overflowEnabled,
+            String overflowDestinationRef, boolean overflowPackingEnabled) {
+        this(unclassifiableEnabled, unclassifiableDestinationRef, overflowEnabled,
+                overflowDestinationRef, overflowPackingEnabled, null);
+    }
+
+    public ClassificationRemainderPolicy(List<String> overflowDestinationRefs,
+            String unclassifiableDestinationRef) {
+        this(false, unclassifiableDestinationRef, false, null, false, overflowDestinationRefs);
+    }
+
     public ClassificationRemainderPolicy {
+        // Missing means legacy routing. An empty list explicitly disables overflow.
+        if (overflowDestinationRefs != null) {
+            overflowDestinationRefs = overflowDestinationRefs.stream()
+                    .map(ref -> destination(ref, true, "溢出")).distinct().toList();
+        }
         unclassifiableDestinationRef = destination(unclassifiableDestinationRef,
-                unclassifiableEnabled, "不可分类");
-        overflowDestinationRef = destination(overflowDestinationRef, overflowEnabled, "总溢出");
+                overflowDestinationRefs == null && unclassifiableEnabled, "不可分类");
+        overflowDestinationRef = destination(overflowDestinationRef,
+                overflowDestinationRefs == null && overflowEnabled, "总溢出");
     }
 
     private static String destination(String value, boolean enabled, String label) {
@@ -41,7 +61,8 @@ public record ClassificationRemainderPolicy(boolean unclassifiableEnabled,
     }
 
     public void requireSeparateSource(String source) {
-        if (source.equals(unclassifiableDestinationRef) || source.equals(overflowDestinationRef)) {
+        if (source.equals(unclassifiableDestinationRef) || source.equals(overflowDestinationRef)
+                || (overflowDestinationRefs != null && overflowDestinationRefs.contains(source))) {
             throw new IllegalArgumentException("不可分类和总溢出位置必须与物品来源分开");
         }
     }

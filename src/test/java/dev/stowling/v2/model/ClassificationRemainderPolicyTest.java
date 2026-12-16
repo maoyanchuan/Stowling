@@ -1,6 +1,7 @@
 package dev.stowling.v2.model;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.google.gson.Gson;
@@ -51,6 +52,36 @@ class ClassificationRemainderPolicyTest {
         assertEquals(policy.overflowDestinationRef(), settings.remainderPolicy().overflowDestinationRef());
         assertEquals(List.of(AutoClassifyDefinition.CLASSIFICATION_MODULE),
                 normalized.tasks().getFirst().steps().stream().map(TaskStep::moduleId).toList());
+    }
+
+    @Test
+    void splitDestinationsAreIndependentOrderedAndSeparateFromSource() {
+        String a = reference("region"), b = reference("coordinate"), c = reference("warehouse");
+        var policy = new ClassificationRemainderPolicy(List.of(a, b, " " + a, c, b), b);
+        assertEquals(List.of(a, b, c), policy.overflowDestinationRefs());
+        assertEquals(b, policy.unclassifiableDestinationRef());
+        for (String ref : List.of(a, b, c)) {
+            assertThrows(IllegalArgumentException.class, () -> policy.requireSeparateSource(ref));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> new ClassificationRemainderPolicy(List.of(), c).requireSeparateSource(c));
+        assertNull(new ClassificationRemainderPolicy(List.of(), " ").unclassifiableDestinationRef());
+    }
+
+    @Test
+    void pickupAndCombinedRetainLegacySettingsAndPackingPosition() {
+        String point = reference("coordinate");
+        var cleanup = new TaskCleanupPolicy(null, null, List.of(), point);
+        var legacy = new ClassificationRemainderPolicy(true, point, true, reference("region"), true);
+        for (var kind : List.of(AutoClassifyDefinition.Kind.COMBINED, AutoClassifyDefinition.Kind.PICKUP)) {
+            var definition = new AutoClassifyDefinition(UUID.randomUUID(), "原任务", false, true, true,
+                    point, 8, reference("region"), List.of(new AutoClassifyAreaDefinition(reference("category-zone"))),
+                    TaskPriority.NORMAL, true, cleanup, null, reference("region"), null, kind,
+                    null, null, null, false, legacy);
+            assertEquals(point, definition.cleanupPolicy().packingPositionRef());
+            assertEquals(legacy, definition.resolvedRemainderPolicy());
+            assertEquals(kind == AutoClassifyDefinition.Kind.COMBINED, definition.overflowEnabled());
+        }
     }
 
     private static String reference(String type) {

@@ -72,54 +72,100 @@ def test_merged_classification_switches_are_not_saved_or_returned(enabled: bool)
     assert result == [[False, False], [False, False]]
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_remainder_destinations_survive_save_and_reload(enabled: bool) -> None:
-    policy = {"unclassifiableEnabled": enabled,
-              "unclassifiableDestinationRef": "coordinate:unmatched",
-              "overflowEnabled": enabled, "overflowDestinationRef": "region:overflow",
-              "overflowPackingEnabled": False}
+def test_remainder_destinations_survive_save_and_reload() -> None:
+    policy = {
+        "overflowDestinationRefs": ["region:overflow-a", "coordinate:overflow-b"],
+        "unclassifiableDestinationRef": "coordinate:unmatched",
+    }
     result = _run("""(() => {
         const model = window.StowlingAutoClassifyTaskModel;
         const draft = {...model.newDraft("CLASSIFICATION"), cacheLocationRef: "region:cache",
             classificationAreas: [{categoryZoneId: "zone"}], remainderPolicy: """
         + json.dumps(policy) + """};
-        const saved = model.payload(draft, {coordinates: [{id: "unmatched"}],
-            regions: [{id: "cache"}, {id: "overflow"}], categoryZones: [{id: "zone"}]});
-        return model.draftFromTask(saved).remainderPolicy;
+        const saved = model.payload(draft, {
+            coordinates: [{id: "unmatched"}, {id: "overflow-b"}],
+            regions: [{id: "cache"}, {id: "overflow-a"}],
+            categoryZones: [{id: "zone"}]
+        });
+        return {
+            saved: saved.remainderPolicy,
+            loaded: model.draftFromTask(saved).remainderPolicy,
+            robotOff: saved.overflowEnabled === false && saved.overflowDestinationRef === ""
+        };
     })()""")
-    assert result == {k: v for k, v in policy.items() if k.startswith("overflow")}
+    assert result["saved"] == policy
+    assert result["loaded"] == policy
+    assert result["robotOff"] is True
 
 
-@pytest.mark.parametrize("total", [False, True])
-@pytest.mark.parametrize("pack", [False, True])
-def test_total_overflow_packing_draft_survives_save_and_reload(total: bool, pack: bool) -> None:
+def test_legacy_classification_remainder_and_robot_warehouse_migrate_in_order() -> None:
     result = _run("""(() => {
         const model = window.StowlingAutoClassifyTaskModel;
-        const draft = {...model.newDraft("CLASSIFICATION"), cacheLocationRef: "region:cache",
-            classificationAreas: [{categoryZoneId: "zone"}], remainderPolicy: {
-                overflowEnabled: """ + json.dumps(total) + """, overflowPackingEnabled: """
-        + json.dumps(pack) + """, overflowDestinationRef: "region:overflow"}};
-        const saved = model.payload(draft, {regions: [{id: "cache"}, {id: "overflow"}],
-            categoryZones: [{id: "zone"}]});
-        const loaded = model.draftFromTask(saved).remainderPolicy;
-        return [model.newDraft("CLASSIFICATION").remainderPolicy.overflowPackingEnabled,
-            loaded.overflowEnabled, loaded.overflowPackingEnabled, loaded.overflowDestinationRef];
+        const loaded = model.draftFromTask({
+            kind: "CLASSIFICATION",
+            cacheLocationRef: "region:cache",
+            classificationAreas: [{categoryZoneRef: "category-zone:zone"}],
+            overflowEnabled: true,
+            overflowDestinationRef: "region:robot",
+            remainderPolicy: {
+                overflowEnabled: true,
+                overflowDestinationRef: "region:overflow",
+                overflowPackingEnabled: true
+            }
+        });
+        return loaded.remainderPolicy;
     })()""")
-    assert result == [False, total, pack, "region:overflow"]
+    assert result == {
+        "overflowDestinationRefs": ["region:robot", "region:overflow"],
+        "unclassifiableDestinationRef": "region:overflow",
+    }
 
 
-@pytest.mark.parametrize("ref", [None, "region:deleted", "region:cache"])
-def test_remainder_destinations_reject_missing_or_source_locations(ref: str | None) -> None:
+def test_classification_cleanup_return_switch_and_custom_destination_round_trip() -> None:
+    result = _run("""(() => {
+        const model = window.StowlingAutoClassifyTaskModel;
+        const resources = {regions: [{id: "cache"}, {id: "stage"}], categoryZones: [{id: "zone"}]};
+        const base = {...model.newDraft("CLASSIFICATION"), cacheLocationRef: "region:cache",
+            classificationAreas: [{categoryZoneId: "zone"}]};
+        const defaultSaved = model.payload(base, resources);
+        const defaultLoaded = model.draftFromTask(defaultSaved);
+        const missingErr = model.validateDraft({...base, cleanupReturnToSource: false,
+            cleanupDestinationRef: ""}, resources);
+        const customSaved = model.payload({...base, cleanupReturnToSource: false,
+            cleanupDestinationRef: "region:stage"}, resources);
+        const customLoaded = model.draftFromTask(customSaved);
+        return {
+            defaultDest: defaultSaved.cleanupPolicy.destinationRef,
+            defaultReturn: defaultLoaded.cleanupReturnToSource,
+            hasPackingPos: Object.hasOwn(defaultSaved.cleanupPolicy, "packingPositionRef"),
+            missingErr,
+            customDest: customSaved.cleanupPolicy.destinationRef,
+            customReturn: customLoaded.cleanupReturnToSource,
+            customLoadedDest: customLoaded.cleanupDestinationRef
+        };
+    })()""")
+    assert result["defaultDest"] is None
+    assert result["defaultReturn"] is True
+    assert result["hasPackingPos"] is False
+    assert result["missingErr"] == ["请选择有效的中断存放位置"]
+    assert result["customDest"] == "region:stage"
+    assert result["customReturn"] is False
+    assert result["customLoadedDest"] == "region:stage"
+
+
+@pytest.mark.parametrize("ref", ["region:deleted", "region:cache"])
+def test_remainder_destinations_reject_missing_or_source_locations(ref: str) -> None:
     errors = _run("""(() => {
         const model = window.StowlingAutoClassifyTaskModel;
         return model.validateDraft({...model.newDraft("CLASSIFICATION"),
             cacheLocationRef: "region:cache", classificationAreas: [{categoryZoneId: "zone"}],
-            remainderPolicy: {overflowEnabled: true,
-                overflowDestinationRef: """ + json.dumps(ref) + """}},
+            remainderPolicy: {overflowDestinationRefs: [""" + json.dumps(ref) + """],
+                unclassifiableDestinationRef: """ + json.dumps(ref) + """}},
             {regions: [{id: "cache"}], categoryZones: [{id: "zone"}]});
     })()""")
-    assert len(errors) == 1
-    assert "不可分类" in errors[0]
+    assert len(errors) == 2
+    assert any("溢出" in e for e in errors)
+    assert any("不可分类" in e for e in errors)
 
 
 @pytest.mark.parametrize("retired", [False, True])
@@ -138,9 +184,10 @@ def test_retired_robot_priority_is_removed_without_losing_remainder_destinations
             categoryZones: [{id: "zone"}]});
         return [Object.hasOwn(draft.remainderPolicy, "robotWarehouseFirstEnabled"),
             Object.hasOwn(saved.remainderPolicy, "robotWarehouseFirstEnabled"),
-            saved.remainderPolicy.overflowEnabled, saved.remainderPolicy.overflowDestinationRef];
+            saved.remainderPolicy.overflowDestinationRefs,
+            saved.remainderPolicy.unclassifiableDestinationRef];
     })()""")
-    assert result == [False, False, True, "region:reserve"]
+    assert result == [False, False, ["region:reserve"], "region:reserve"]
 
 
 @pytest.mark.parametrize("enabled,retain", [(False, True), (True, False), (True, True)])

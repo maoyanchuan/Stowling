@@ -21,6 +21,7 @@ import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CategoryZoneExpansionAxis;
 import dev.stowling.v2.model.RegionDefinition;
+import dev.stowling.v2.model.RegionStorageMode;
 import dev.stowling.v2.model.TaskInterruptionMode;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskSchedule;
@@ -36,6 +37,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class V2ControlServiceImplTest {
@@ -1123,6 +1125,21 @@ class V2ControlServiceImplTest {
         assertEquals(current.coordinates().getFirst(), service.coordinate(point.id()));
     }
 
+    @ParameterizedTest
+    @EnumSource(RegionStorageMode.class)
+    void persistsRegionStorageMode(RegionStorageMode mode) {
+        var path = directory.resolve("regions.json");
+        var store = new ConfigStore(path);
+        store.loadOrReset();
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var region = service.createRegion(new RegionRequest("Farm", 0, 64, 0, 2, 64, 2, mode))
+                .regions().getFirst();
+        assertEquals(mode, region.storageMode());
+        var saved = new ConfigStore(path).loadOrReset().config();
+        assertEquals(16, saved.schemaVersion());
+        assertEquals(region, saved.regions().getFirst());
+    }
+
     @Test
     void supportsRegionCrud() {
         V2ControlService service = service();
@@ -1137,6 +1154,7 @@ class V2ControlServiceImplTest {
         ));
         var region = created.regions().getFirst();
         assertEquals("Farm", region.name());
+        assertEquals(RegionStorageMode.NORMAL, region.storageMode());
 
         RegionListResponse updated = service.updateRegion(
                 region.id(),
@@ -1148,15 +1166,21 @@ class V2ControlServiceImplTest {
                         -5,
                         15,
                         72,
-                        15
+                        15,
+                        RegionStorageMode.BOX_PURE
                 )
         );
         assertEquals("Field", updated.regions().getFirst().name());
         assertEquals(15, updated.regions().getFirst().secondZ());
+        assertEquals(RegionStorageMode.BOX_PURE, updated.regions().getFirst().storageMode());
+
+        var renamed = service.updateRegion(region.id(),
+                new RegionUpdateRequest(updated.revision(), "Storage", -5, 60, -5, 15, 72, 15));
+        assertEquals(RegionStorageMode.BOX_PURE, renamed.regions().getFirst().storageMode());
 
         RegionListResponse deleted = service.deleteRegion(
                 region.id(),
-                new RevisionRequest(updated.revision())
+                new RevisionRequest(renamed.revision())
         );
         assertEquals(List.of(), deleted.regions());
     }

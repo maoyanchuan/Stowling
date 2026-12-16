@@ -11,11 +11,18 @@ public record RegionDefinition(
         int firstZ,
         int secondX,
         int secondY,
-        int secondZ
+        int secondZ,
+        RegionStorageMode storageMode
 ) {
     public RegionDefinition {
         id = Objects.requireNonNull(id, "id");
         name = requireName(name);
+        storageMode = Objects.requireNonNullElse(storageMode, RegionStorageMode.NORMAL);
+    }
+
+    public RegionDefinition(UUID id, String name, int firstX, int firstY, int firstZ,
+            int secondX, int secondY, int secondZ) {
+        this(id, name, firstX, firstY, firstZ, secondX, secondY, secondZ, RegionStorageMode.NORMAL);
     }
 
     private static String requireName(String value) {

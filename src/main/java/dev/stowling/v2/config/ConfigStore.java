@@ -12,6 +12,7 @@ import com.google.gson.JsonParser;
 import dev.stowling.v2.category.CategoryMarkerSource;
 import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.CraftRestockResult;
+import dev.stowling.v2.model.RegionStorageMode;
 import dev.stowling.v2.model.TaskFlowNormalizer;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -456,8 +457,22 @@ public final class ConfigStore {
             requireCleanupPolicy(definition.get("cleanupPolicy"));
             requireCachePolicy(definition.get("cachePolicy"));
             requireRemainderPolicy(definition.get("remainderPolicy"));
+            if (new com.google.gson.JsonPrimitive("CLASSIFICATION").equals(definition.get("kind"))) {
+                var policy = definition.get("remainderPolicy");
+                disableEmptyOverflow(definition);
+                if (policy != null && !policy.isJsonNull()) disableEmptyOverflow(policy.getAsJsonObject());
+            }
             requireAutoClassifyAreas(
                     definition.get("classificationAreas"), path + ".classificationAreas");
+        }
+    }
+
+    // A legacy switch alone cannot supply a destination. Leave HTTP writes strict.
+    private static void disableEmptyOverflow(JsonObject settings) {
+        if (!new com.google.gson.JsonPrimitive(true).equals(settings.get("overflowEnabled"))) return;
+        var ref = settings.get("overflowDestinationRef");
+        if (ref == null || ref.isJsonNull() || (ref.isJsonPrimitive() && ref.getAsString().isBlank())) {
+            settings.addProperty("overflowEnabled", false);
         }
     }
 
@@ -481,8 +496,16 @@ public final class ConfigStore {
         policy.remove("robotWarehouseFirstEnabled");
         requireFields(policy, "remainderPolicy", Set.of("unclassifiableEnabled",
                 "unclassifiableDestinationRef", "overflowEnabled", "overflowDestinationRef",
-                "overflowPackingEnabled"),
+                "overflowPackingEnabled", "overflowDestinationRefs"),
                 Set.of());
+        var refs = policy.get("overflowDestinationRefs");
+        if (refs != null && !refs.isJsonNull()) {
+            for (var ref : requireArray(refs, "remainderPolicy.overflowDestinationRefs")) {
+                if (!ref.isJsonPrimitive() || !ref.getAsJsonPrimitive().isString()) {
+                    throw new V2ValidationException("remainderPolicy.overflowDestinationRefs 必须是位置引用列表");
+                }
+            }
+        }
         for (String key : List.of("unclassifiableEnabled", "overflowEnabled",
                 "overflowPackingEnabled")) {
             var enabled = policy.get(key);
@@ -550,7 +573,7 @@ public final class ConfigStore {
     }
 
     private static void requireRegionObjects(JsonElement value) {
-        Set<String> fields = Set.of(
+        Set<String> required = Set.of(
                 "id",
                 "name",
                 "firstX",
@@ -560,8 +583,21 @@ public final class ConfigStore {
                 "secondY",
                 "secondZ"
         );
+        var allowed = new java.util.HashSet<>(required);
+        allowed.add("storageMode");
         for (JsonElement item : requireArray(value, "regions")) {
-            requireExactFields(requireObject(item, "region"), "regions", fields);
+            JsonObject region = requireObject(item, "region");
+            requireFields(region, "regions", allowed, required);
+            JsonElement mode = region.get("storageMode");
+            if (mode == null) continue;
+            if (!mode.isJsonPrimitive() || !mode.getAsJsonPrimitive().isString()) {
+                throw new V2ValidationException("regions.storageMode 必须是字符串");
+            }
+            try {
+                RegionStorageMode.valueOf(mode.getAsString());
+            } catch (IllegalArgumentException exception) {
+                throw new V2ValidationException("regions.storageMode 储存方式无效", exception);
+            }
         }
     }
 

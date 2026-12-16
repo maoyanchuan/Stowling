@@ -272,12 +272,20 @@ class IndependentClassificationAcceptanceTest {
         glassBin(StoragePolicy.DEFAULT);
         game.chest(LEFT, glass(8));
         game.chest(SECOND);
+        classifyWithMeal(BIN, () -> {});
+        assertEquals(1, Collections.frequency(game.reads, SECOND));
+        assertEquals(Map.of(GLASS, 8), stock(BIN));
+        assertEquals(BIN, world.position);
+    }
+
+    private void classifyWithMeal(BlockPosition mealPosition, Runnable atMeal) {
         world.configure(false);
-        var sorting = new TaskDefinition(UUID.randomUUID(), "分类", List.of(world.step));
+        var sorting = new TaskDefinition(UUID.randomUUID(), "分类", TaskPriority.NORMAL, false, List.of(world.step),
+                null, null, false, false, null, world.cleanup);
         var meal = new TaskDefinition(UUID.randomUUID(), "进食", TaskPriority.URGENT, false,
                 List.of(TaskStep.action(UUID.randomUUID(), TaskModuleIds.EAT_FOOD, Map.of())),
                 null, null, false, false, null, null, new AutoEatOptions(false, null, 64));
-        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.copyOf(world.points.values()),
                 List.of(sorting, meal), List.of(world.source), List.of(world.zone));
         var factories = new ArrayList<>(StandardTaskModuleFactories.create());
         factories.removeIf(f -> f.moduleId().equals(TaskModuleIds.EAT_FOOD));
@@ -286,7 +294,11 @@ class IndependentClassificationAcceptanceTest {
             public String moduleId() { return TaskModuleIds.EAT_FOOD; }
             public TaskModuleExecutor create(TaskStep step, TaskExecutionContext context) {
                 return new TaskModuleExecutor() {
-                    public TaskModuleResult start() { meals.add(world.position); return TaskModuleResult.succeeded("已进食"); }
+                    public TaskModuleResult start() {
+                        meals.add(world.position);
+                        atMeal.run();
+                        return TaskModuleResult.succeeded("已进食");
+                    }
                     public TaskModuleResult tick() { return start(); }
                     public void cancel() {}
                 };
@@ -302,13 +314,10 @@ class IndependentClassificationAcceptanceTest {
         assertFalse(offers(LEFT, true).isEmpty());
         manager.start(meal, config, null);
         for (int i = 0; i < 150 && manager.pendingTask(sorting.id()).isPresent(); i++) manager.tick();
-        assertEquals(List.of(BIN), meals, () -> manager.runs().toString());
+        assertEquals(List.of(mealPosition), meals, () -> manager.runs().toString());
         assertTrue(manager.runs().stream().anyMatch(r -> r.taskId().equals(sorting.id())
                 && r.state() == TaskRunState.SUCCEEDED), () -> manager.runs().toString());
         assertEquals(1, Collections.frequency(game.reads, LEFT));
-        assertEquals(1, Collections.frequency(game.reads, SECOND));
-        assertEquals(Map.of(GLASS, 8), stock(BIN));
-        assertEquals(BIN, world.position);
     }
 
     @Test void mealResumeKeepsConfirmedTemporaryCargoWithoutRecountingIt() {
@@ -974,8 +983,271 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(List.of(original), offers(LEFT, true));
         assertEquals(List.of(original), offers(LEFT, false));
         assertTrue(world.placements.isEmpty());
-        anomaly(LEFT, full ? "溢出目的地没有可用空间" : "未配置溢出目的地");
+        anomaly(LEFT, full ? "不可分类位置没有可用空间" : "未配置不可分类位置");
         assertTrue(game.backpack.isEmpty(), result::message);
+    }
+
+    private static RegionDefinition region(BlockPosition pos, RegionStorageMode mode) {
+        return new RegionDefinition(UUID.randomUUID(), "储存区 " + pos.x(),
+                pos.x(), pos.y(), pos.z(), pos.x(), pos.y(), pos.z(), mode);
+    }
+
+    private void runSavedRouting(List<RegionDefinition> regions, ClassificationRemainderPolicy remainder,
+            String robot, boolean mixed) {
+        world.configure(false);
+        var task = new TaskDefinition(UUID.randomUUID(), "分类", List.of(world.step));
+        var settings = new AutoClassifyDefinition(task.id(), "分类", false, false, true, null, null,
+                "region:" + world.source.id(), List.of(new AutoClassifyAreaDefinition("category-zone:" + world.zone.id())),
+                TaskPriority.NORMAL, robot != null, world.cleanup, null, robot, null,
+                AutoClassifyDefinition.Kind.CLASSIFICATION, null, null, null, false, remainder, mixed);
+        var all = new ArrayList<>(regions);
+        all.add(world.source);
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.copyOf(world.points.values()),
+                List.of(task), all, List.of(world.zone), List.of(), List.of(), List.of(settings));
+        world.manager.startOnce(task, config);
+        for (int tick = 0; tick < 600; tick++) {
+            world.manager.tick();
+            var run = world.manager.runs().getFirst();
+            switch (run.state()) {
+                case QUEUED, RUNNING, WAITING, INTERRUPTING -> { continue; }
+                default -> assertEquals(TaskRunState.SUCCEEDED, run.state(), run::message);
+            }
+            assertTrue(game.backpack.isEmpty(), run::message);
+            return;
+        }
+        fail("分类未结束 " + world.manager.runs());
+    }
+
+    private ClassificationRouting.Target target(BlockPosition pos, RegionStorageMode mode) {
+        return new ClassificationRouting.Target(ResourceReference.parse(world.point(pos)), mode);
+    }
+
+    private void routing(ClassificationRouting.Target unclaimed, ClassificationRouting.Target... overflow) {
+        world.parameters.putAll(new ClassificationRouting(List.of(overflow), unclaimed).parameters());
+    }
+
+    @Test void routingInSavedOrderFillsPureThenMixedAndSeparatesUnmatched() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, glass(9), new ItemStack(Items.STONE, 3));
+        game.chest(BIN, stacks(27));
+        game.chest(OVERFLOW, stacks(27));
+        var partial = stacks(27);
+        partial[26] = glass(60);
+        game.chest(ROBOT, stacks(26));
+        game.containers.get(ROBOT).setItem(26, box(partial));
+        game.chest(NEXT, box(new ItemStack(Items.STONE, 2)));
+        game.chest(PARTIAL);
+        var normal = region(OVERFLOW, RegionStorageMode.NORMAL);
+        var pure = region(ROBOT, RegionStorageMode.BOX_PURE);
+        var mixed = region(NEXT, RegionStorageMode.BOX_MIXED);
+        runSavedRouting(List.of(mixed, pure, normal), new ClassificationRemainderPolicy(
+                List.of("region:" + normal.id(), "region:" + pure.id(), "region:" + mixed.id()),
+                world.point(PARTIAL)), null, false);
+
+        assertEquals(List.of(BIN, OVERFLOW, ROBOT, NEXT), game.visits.stream()
+                .map(MaterialCollectionWorld.Visit::at).filter(Set.of(BIN, OVERFLOW, ROBOT, NEXT)::contains)
+                .distinct().toList());
+        assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(ROBOT));
+        assertEquals(List.of(Map.of(STONE, 2, GLASS, 5)), boxesAt(NEXT));
+        assertEquals(Map.of(STONE, 3), stock(PARTIAL));
+        assertTrue(stock(LEFT).isEmpty());
+    }
+
+    @Test void routingOnlyOffersTheConfirmedBalanceToNextTarget() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(BIN, stacks(27));
+        var partial = stacks(27);
+        partial[26] = glass(60);
+        game.chest(OVERFLOW, partial);
+        game.chest(ROBOT);
+        game.chest(LEFT, glass(11));
+        routing(null, target(OVERFLOW, RegionStorageMode.NORMAL), target(ROBOT, RegionStorageMode.NORMAL));
+        var result = complete(false);
+        assertEquals(FULL, stock(OVERFLOW).get(GLASS));
+        assertEquals(List.of(Map.of(GLASS, 7)), offers(ROBOT, false));
+        assertTrue(result.message().contains("已分 11 件"), result::message);
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"NORMAL", "BOX_MIXED", "BOX_PURE"})
+    void routingOriginalBoxesFollowUnclassifiableModeWithoutOpening(String storage) {
+        glassBin(StoragePolicy.DEFAULT);
+        var mode = RegionStorageMode.valueOf(storage);
+        var pure = box(new ItemStack(Items.STONE, 4));
+        var mixed = box(new ItemStack(Items.STONE, 3), new ItemStack(Items.ANDESITE, 2));
+        game.chest(LEFT, pure, mixed);
+        game.chest(OVERFLOW);
+        game.chest(NEXT);
+        routing(target(NEXT, mode), target(OVERFLOW, RegionStorageMode.NORMAL));
+        var result = complete(true);
+        assertTrue(world.placements.isEmpty() && stock(OVERFLOW).isEmpty());
+        assertEquals(1, stock(NEXT).get(MinecraftItemIdentity.key(pure)));
+        boolean refused = mode == RegionStorageMode.BOX_PURE;
+        assertEquals(1, stock(refused ? LEFT : NEXT).get(MinecraftItemIdentity.key(mixed)));
+        assertTrue(result.message().contains(refused ? "已分 4 件" : "已分 9 件"), result::message);
+        if (refused) anomaly(LEFT, "混装盒原盒退回");
+    }
+
+    @Test void routingMixedRemainderReturnsAfterOnlyClaimedContentsAreTaken() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, box(glass(8), new ItemStack(Items.STONE, 1), new ItemStack(Items.ANDESITE, 3)));
+        game.chest(OVERFLOW);
+        game.chest(NEXT);
+        routing(target(NEXT, RegionStorageMode.BOX_PURE), target(OVERFLOW, RegionStorageMode.NORMAL));
+        complete(false);
+        assertEquals(Map.of(GLASS, 8), stock(BIN));
+        assertEquals(List.of(Map.of(STONE, 1, "minecraft:andesite", 3)), boxesAt(LEFT));
+        assertEquals(1, world.placements.size());
+        assertTrue(stock(NEXT).isEmpty() && stock(OVERFLOW).isEmpty());
+        anomaly(LEFT, "混装盒原盒退回");
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"BOX_MIXED", "BOX_PURE"})
+    void routingUnmatchedLooseUsesOwnRegionMode(String storage) {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, new ItemStack(Items.STONE, 5), box());
+        game.chest(NEXT, box(glass(2)));
+        game.chest(OVERFLOW);
+        var area = region(NEXT, RegionStorageMode.valueOf(storage));
+        runSavedRouting(List.of(area), new ClassificationRemainderPolicy(
+                List.of(world.point(OVERFLOW)), "region:" + area.id()), null, true);
+        if (storage.equals("BOX_PURE")) {
+            assertEquals(List.of(Map.of(GLASS, 2), Map.of(STONE, 5)), boxesAt(NEXT));
+        } else {
+            assertEquals(List.of(Map.of(GLASS, 2, STONE, 5), Map.of()), boxesAt(NEXT));
+        }
+        assertTrue(stock(OVERFLOW).isEmpty());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void routingUnavailableUnmatchedNeverTriesAvailableOverflow(boolean full) {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, new ItemStack(Items.STONE, 7), box());
+        game.chest(NEXT, stacks(27));
+        game.chest(OVERFLOW);
+        routing(full ? target(NEXT, RegionStorageMode.NORMAL) : null, target(OVERFLOW, RegionStorageMode.NORMAL));
+        complete(false);
+        assertTrue(stock(OVERFLOW).isEmpty() && offers(OVERFLOW, false).isEmpty());
+        assertEquals(7, stock(LEFT).get(STONE));
+        assertEquals(List.of(Map.of()), boxesAt(LEFT));
+        anomaly(LEFT, full ? "不可分类位置没有可用空间" : "未配置不可分类位置");
+    }
+
+    @Test void routingAllTargetsFullReturnsOnceWithReason() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, glass(8));
+        for (var pos : List.of(BIN, OVERFLOW, NEXT)) game.chest(pos, stacks(27));
+        routing(null, target(OVERFLOW, RegionStorageMode.NORMAL), target(NEXT, RegionStorageMode.BOX_PURE));
+        complete(false);
+        assertEquals(List.of(Map.of(GLASS, 8)), offers(LEFT, false));
+        anomaly(LEFT, "溢出目的地没有可用空间");
+    }
+
+    @Test void routingUnavailableAndNoShellContinueToNextDestination() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(BIN, stacks(27));
+        game.chest(LEFT, glass(8));
+        game.chest(NEXT);
+        game.chest(ROBOT);
+        game.chest(OVERFLOW);
+        world.blocked.add(NEXT);
+        routing(null, target(NEXT, RegionStorageMode.NORMAL), target(ROBOT, RegionStorageMode.BOX_PURE),
+                target(OVERFLOW, RegionStorageMode.NORMAL));
+        complete(false);
+        assertEquals(Map.of(GLASS, 8), stock(OVERFLOW));
+        anomaly(ROBOT, "没有可用空潜影盒");
+    }
+
+    @Test void routingUsesLaterMixedHalfBeforeOpeningAnEmptyBoxInTheSameRegion() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, new ItemStack(Items.STONE, 5));
+        game.chest(ROBOT, box());
+        game.chest(OVERFLOW, box(glass(7)));
+        var area = new RegionDefinition(UUID.randomUUID(), "混装区", 14, 64, 0, 15, 64, 0,
+                RegionStorageMode.BOX_MIXED);
+        runSavedRouting(List.of(area), new ClassificationRemainderPolicy(List.of(), "region:" + area.id()), null, false);
+        assertEquals(List.of(Map.of()), boxesAt(ROBOT));
+        assertEquals(List.of(Map.of(GLASS, 7, STONE, 5)), boxesAt(OVERFLOW));
+        assertTrue(offers(ROBOT, true).isEmpty());
+    }
+
+    @Test void routingPureUsesTheLastEmptyBoxInAnOtherwiseFullChest() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, new ItemStack(Items.STONE, 5));
+        game.chest(NEXT, stacks(26));
+        game.containers.get(NEXT).setItem(26, box());
+        routing(target(NEXT, RegionStorageMode.BOX_PURE));
+        var result = complete(false);
+        assertEquals(List.of(Map.of(STONE, 5)), boxesAt(NEXT));
+        assertTrue(result.message().contains("已分 5 件"), result::message);
+    }
+
+    @Test void routingLegacyModesOverrideNewRegionSettings() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(BIN, stacks(27));
+        game.chest(LEFT, glass(6), new ItemStack(Items.STONE, 3), box());
+        game.chest(ROBOT, box(new ItemStack(Items.STONE, 5)));
+        game.chest(OVERFLOW, box(glass(2)));
+        var robot = region(ROBOT, RegionStorageMode.BOX_MIXED);
+        var shared = region(OVERFLOW, RegionStorageMode.NORMAL);
+        runSavedRouting(List.of(robot, shared), new ClassificationRemainderPolicy(
+                false, null, true, "region:" + shared.id(), true), "region:" + robot.id(), false);
+        assertEquals(List.of(Map.of(STONE, 5), Map.of(GLASS, 6)), boxesAt(ROBOT));
+        assertEquals(List.of(Map.of(GLASS, 2, STONE, 3)), boxesAt(OVERFLOW));
+    }
+
+    @Test void routingShortFillKeepsBothBalancesPastARefusedBoxReturn() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(BIN, stacks(27));
+        game.chest(LEFT, glass(9));
+        var partial = stacks(27);
+        partial[26] = glass(60);
+        game.chest(ROBOT, box(partial));
+        game.chest(OVERFLOW);
+        game.chest(EMPTY, box());
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
+        routing(null, target(ROBOT, RegionStorageMode.BOX_PURE), target(OVERFLOW, RegionStorageMode.NORMAL));
+        game.fault = new MaterialCollectionWorld.Fault(ROBOT, false, 0, 0, false);
+        var result = complete(false);
+        assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(OVERFLOW));
+        assertEquals(5, stock(OVERFLOW).get(GLASS));
+        assertEquals(1, offers(ROBOT, false).size());
+        assertTrue(offers(EMPTY, true).isEmpty());
+        assertTrue(result.message().contains("已分 9 件"), result::message);
+        anomaly(ROBOT, "装好的潜影盒未能存入");
+    }
+
+    @Test void routingPackedCreditExcludesOldContentsWhenReturnWasRefused() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(BIN, stacks(27));
+        game.chest(LEFT, glass(7));
+        game.chest(ROBOT, box(new ItemStack(Items.STONE, 4)));
+        game.chest(NEXT);
+        game.chest(OVERFLOW);
+        routing(null, target(ROBOT, RegionStorageMode.BOX_MIXED), target(NEXT, RegionStorageMode.BOX_PURE),
+                target(OVERFLOW, RegionStorageMode.NORMAL));
+        game.fault = new MaterialCollectionWorld.Fault(ROBOT, false, 0, 0, false);
+        var result = complete(false);
+        assertTrue(stock(NEXT).isEmpty());
+        assertEquals(List.of(Map.of(GLASS, 7, STONE, 4)), boxesAt(OVERFLOW));
+        assertTrue(result.message().contains("已分 7 件"), result::message);
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"deposit", "borrow", "return"})
+    void routingUnconfirmedStopsBeforeNextDestination(String operation) {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(BIN, stacks(27));
+        game.chest(LEFT, glass(6));
+        game.chest(ROBOT, box(glass(2)));
+        game.chest(OVERFLOW);
+        routing(null, target(ROBOT, operation.equals("deposit") ? RegionStorageMode.NORMAL : RegionStorageMode.BOX_PURE),
+                target(OVERFLOW, RegionStorageMode.NORMAL));
+        game.fault = new MaterialCollectionWorld.Fault(ROBOT, operation.equals("borrow"),
+                operation.equals("deposit") ? 2 : 0, 1, false);
+        var result = finish(world.classification(false), TaskModuleState.FAILED);
+        assertFalse(result.unconfirmed().isEmpty());
+        assertEquals(ROBOT, game.visits.getLast().at());
+        assertTrue(offers(OVERFLOW, false).isEmpty() && offers(LEFT, false).isEmpty());
     }
 
     @Test void choosesTheNextBinFromTheLatestPlayerPosition() {
@@ -1153,6 +1425,166 @@ class IndependentClassificationAcceptanceTest {
         else assertEquals(List.of(Map.of(GLASS, 12)), boxesAt(BIN));
         assertTrue(result.message().contains("已分 15 件，异常 0 条"), result::message);
         assertFalse(result.message().contains("已退回"), result::message);
+    }
+
+    private TaskModuleExecutor.Yieldable interruptionLoad(String destination) {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(BIN, stacks(27));
+        game.chest(LEFT, glass(8));
+        overflow();
+        world.cleanup = world.cleanup.withDestination(destination);
+        return (TaskModuleExecutor.Yieldable) world.classification(false);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void interruptionExplicitSourceKeepsDefaultBehaviour(boolean cancel) {
+        var task = interruptionLoad("region:" + world.source.id());
+        if (cancel) {
+            until(task, () -> !offers(LEFT, true).isEmpty());
+            task.requestStop();
+            var result = finish(task, TaskModuleState.SUCCEEDED);
+            assertTrue(result.message().contains("已退回待分类区"), result::message);
+        } else {
+            yieldAfterWithdrawal(task, 1);
+        }
+        assertEquals(Map.of(GLASS, 8), stock(LEFT));
+        assertTrue(game.backpack.isEmpty());
+        if (!cancel) {
+            task.resumeAfterFood();
+            finish(task, TaskModuleState.SUCCEEDED);
+            assertEquals(Map.of(GLASS, 8), stock(OVERFLOW));
+        }
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"coordinate", "region", "warehouse"})
+    void interruptionReclaimsOnlyConfirmedCargoAfterSourceRescan(String kind) {
+        var area = region(PARTIAL, RegionStorageMode.NORMAL);
+        world.regions.put(area.id(), area);
+        var warehouse = new CoordinateCatalog.Warehouse(UUID.randomUUID(), "暂存仓",
+                List.of(world.point(EMPTY), "region:" + area.id()));
+        world.warehouses.put(warehouse.id(), warehouse);
+        var destination = switch (kind) {
+            case "warehouse" -> "warehouse:" + warehouse.id();
+            case "region" -> "region:" + area.id();
+            default -> world.point(PARTIAL);
+        };
+        boolean split = kind.equals("warehouse");
+        var full = stacks(27);
+        full[0] = glass(61);
+        game.chest(EMPTY, full);
+        game.chest(PARTIAL, glass(20), new ItemStack(Items.STONE, 6));
+        var task = interruptionLoad(destination);
+        yieldAfterWithdrawal(task, 1);
+        assertTrue(stock(LEFT).isEmpty() && game.backpack.isEmpty());
+        assertEquals(Map.of(GLASS, split ? 25 : 28, STONE, 6), stock(PARTIAL));
+        assertEquals(Map.of(GLASS, split ? FULL : FULL - 3), stock(EMPTY));
+        game.chest(LEFT, glass(4));
+        task.resumeTurn();
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(2, Collections.frequency(game.reads, LEFT));
+        assertEquals(List.of(Map.of(GLASS, split ? 5 : 8)), offers(PARTIAL, true));
+        assertEquals(split ? List.of(Map.of(GLASS, 3)) : List.of(), offers(EMPTY, true));
+        assertEquals(Map.of(GLASS, 20, STONE, 6), stock(PARTIAL));
+        assertEquals(Map.of(GLASS, FULL - 3), stock(EMPTY));
+        assertEquals(Map.of(GLASS, 12), stock(OVERFLOW));
+        assertTrue(result.message().contains("已分 12 件，异常 0 条"), result::message);
+    }
+
+    @Test void interruptionPointInsideSourceAreaIsCountedOnlyOnce() {
+        game.chest(SECOND);
+        var task = interruptionLoad(world.point(SECOND));
+        yieldAfterWithdrawal(task, 1);
+        assertEquals(Map.of(GLASS, 8), stock(SECOND));
+        task.resumeTurn();
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(Map.of(GLASS, 8)), offers(SECOND, true));
+        assertEquals(Map.of(GLASS, 8), stock(OVERFLOW));
+        assertTrue(result.message().contains("已分 8 件，异常 0 条"), result::message);
+    }
+
+    @Test void interruptionMealReclaimsWithoutRescanningSources() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(BIN, stacks(27));
+        game.chest(LEFT, glass(8));
+        overflow();
+        game.chest(PARTIAL, glass(15), new ItemStack(Items.STONE, 3));
+        world.cleanup = world.cleanup.withDestination(world.point(PARTIAL));
+        classifyWithMeal(PARTIAL, () -> {
+            assertEquals(Map.of(GLASS, 23, STONE, 3), stock(PARTIAL));
+            assertTrue(stock(LEFT).isEmpty() && game.backpack.isEmpty());
+        });
+        assertEquals(List.of(Map.of(GLASS, 8)), offers(PARTIAL, true));
+        assertEquals(Map.of(GLASS, 15, STONE, 3), stock(PARTIAL));
+        assertEquals(Map.of(GLASS, 8), stock(OVERFLOW));
+    }
+
+    @Test void interruptionCancellationStoresOnlyTheLoadedBatch() {
+        glassBin(StoragePolicy.DEFAULT);
+        stoneBin();
+        game.chest(SECOND, glass(8), new ItemStack(Items.STONE, 6));
+        game.chest(LEFT, glass(5));
+        game.chest(PARTIAL, glass(10));
+        world.cleanup = world.cleanup.withDestination(world.point(PARTIAL));
+        var task = world.classification(false);
+        until(task, () -> !game.visits.isEmpty());
+        awaitWithdrawalPlan(task);
+        task.requestStop();
+        finish(task, TaskModuleState.SUCCEEDED);
+        var items = Map.of(GLASS, 8, STONE, 6);
+        assertEquals(List.of(take(SECOND, items), new MaterialCollectionWorld.Visit(PARTIAL, false, items)), game.visits);
+        assertEquals(Map.of(GLASS, 18, STONE, 6), stock(PARTIAL));
+        assertEquals(Map.of(GLASS, 5), stock(LEFT));
+        assertTrue(game.backpack.isEmpty());
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"full", "uncertain", "cancelFull"})
+    void interruptionCannotReleaseUnsettledCargo(String failure) {
+        boolean uncertain = failure.equals("uncertain");
+        game.chest(PARTIAL, uncertain ? stacks(0) : stacks(27));
+        var task = interruptionLoad(world.point(PARTIAL));
+        until(task, () -> !offers(LEFT, true).isEmpty());
+        if (uncertain) game.fault = new MaterialCollectionWorld.Fault(PARTIAL, false, 1, 2, false);
+        if (failure.equals("cancelFull")) task.requestStop();
+        else task.requestYield(false);
+        var result = finish(task, TaskModuleState.FAILED);
+        assertFalse(task.yielded());
+        assertTrue(result.message().contains("暂存"), result::message);
+        assertEquals(uncertain ? Map.of(GLASS, 2) : Map.of(), result.unconfirmed());
+        assertEquals(Map.of(GLASS, uncertain ? 7 : 8), MaterialCollectionWorld.counts(game.backpack));
+        assertTrue(stock(LEFT).isEmpty() && stock(OVERFLOW).isEmpty());
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"blocked", "missing", "uncertain", "short"})
+    void interruptionReclaimStopsWhenReceiptIsUnsafe(String failure) {
+        game.chest(PARTIAL, glass(20));
+        var task = interruptionLoad(world.point(PARTIAL));
+        yieldAfterWithdrawal(task, 1);
+        switch (failure) {
+            case "blocked" -> world.blocked.add(PARTIAL);
+            case "missing" -> game.chest(PARTIAL, glass(20));
+            case "uncertain" -> game.fault = new MaterialCollectionWorld.Fault(PARTIAL, true, 1, 2, false);
+            case "short" -> game.fault = new MaterialCollectionWorld.Fault(PARTIAL, true, 3, 0, false);
+        }
+        task.resumeTurn();
+        var result = finish(task, TaskModuleState.FAILED);
+        assertTrue(result.message().contains("取回暂存余货"), result::message);
+        assertEquals(failure.equals("uncertain") ? Map.of(GLASS, 2) : Map.of(), result.unconfirmed());
+        if (failure.equals("missing")) assertEquals(Map.of(GLASS, 20), stock(PARTIAL));
+        assertTrue(stock(LEFT).isEmpty() && stock(OVERFLOW).isEmpty());
+    }
+
+    @Test void interruptionDestinationNeverReceivesOrdinaryReturns() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(BIN, stacks(27));
+        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 3));
+        game.chest(PARTIAL, glass(10));
+        world.cleanup = world.cleanup.withDestination(world.point(PARTIAL));
+        var result = complete(false);
+        assertTrue(result.message().contains("已退回待分类区"), result::message);
+        assertEquals(List.of(Map.of(GLASS, 8, STONE, 3)), offers(LEFT, false));
+        assertEquals(Map.of(GLASS, 8, STONE, 3), stock(LEFT));
+        assertEquals(Map.of(GLASS, 10), stock(PARTIAL));
+        assertTrue(offers(PARTIAL, false).isEmpty());
     }
 
     @Test void uncertainTemporaryDepositDoesNotReleaseTheTurn() {

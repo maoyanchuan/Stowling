@@ -1527,31 +1527,38 @@
                                             <li><b>启用缓存</b><span>检测 → 拾取 → 存入缓存</span></li>
                                             <li><b>后台分类</b><span>扫描缓存 → 识别分类 → 分批入库</span></li>
                                         </ol>
-                                        <details id="classify-coordinates-section"
+                                        <div id="classify-required-section" hidden>
+                                            <div id="classify-source-slot"></div>
+                                            <div id="classify-targets-slot"></div>
+                                        </div>
+                                        <details id="classify-more-section"
                                                  class="settings-disclosure" hidden>
-                                            <summary id="classify-coordinates-summary"
+                                            <summary id="classify-more-summary"
                                                      class="settings-row">
                                                 <span class="settings-copy">
-                                                    <strong>坐标</strong>
-                                                    <span id="classify-coordinates-description"
+                                                    <strong>更多设置</strong>
+                                                    <span id="classify-more-description"
                                                           class="settings-description">
-                                                        请选择物品来源与目标分类区
+                                                        使用默认规则，按需展开
                                                     </span>
                                                 </span>
-                                                <span class="settings-chevron" aria-hidden="true">
-                                                    <svg width="18" height="18" viewBox="0 0 24 24"
-                                                         fill="none" stroke="currentColor"
-                                                         stroke-width="1.8" stroke-linecap="round"
-                                                         stroke-linejoin="round">
-                                                        <path d="m6 9 6 6 6-6" />
-                                                    </svg>
+                                                <span class="classify-more-right">
+                                                    <span id="classify-more-count"
+                                                          class="classify-more-badge" hidden></span>
+                                                    <span class="settings-chevron" aria-hidden="true">
+                                                        <svg width="18" height="18" viewBox="0 0 24 24"
+                                                             fill="none" stroke="currentColor"
+                                                             stroke-width="1.8" stroke-linecap="round"
+                                                             stroke-linejoin="round">
+                                                            <path d="m6 9 6 6 6-6" />
+                                                        </svg>
+                                                    </span>
                                                 </span>
                                             </summary>
-                                            <div id="classify-coordinates-options"
+                                            <div id="classify-more-options"
                                                  class="settings-detail" hidden>
                                                 <div class="task-settings-inner">
-                                                    <div id="classify-source-slot"></div>
-                                                    <div id="classify-targets-slot"></div>
+                                                    <div class="classify-group-heading">分流与空盒</div>
                                                     <label class="move-field"
                                                            for="classify-empty-box-warehouse">
                                                         <span class="settings-copy">
@@ -1566,6 +1573,7 @@
                                                             <option value="">不启用</option>
                                                         </select>
                                                     </label>
+                                                    <div id="classify-empty-retain-host" hidden inert></div>
                                                     <div class="move-field">
                                                         <span class="settings-copy">
                                                             <label for="classify-overflow-locations">
@@ -1601,61 +1609,12 @@
                                                             <option value="">不启用</option>
                                                         </select>
                                                     </label>
-                                                </div>
-                                            </div>
-                                        </details>
-                                        <details id="classify-features-section"
-                                                 class="settings-disclosure" hidden>
-                                            <summary id="classify-features-summary"
-                                                     class="settings-row">
-                                                <span class="settings-copy">
-                                                    <strong>功能</strong>
-                                                    <span id="classify-features-description"
-                                                          class="settings-description">
-                                                        未开启额外功能
-                                                    </span>
-                                                </span>
-                                                <span class="settings-chevron" aria-hidden="true">
-                                                    <svg width="18" height="18" viewBox="0 0 24 24"
-                                                         fill="none" stroke="currentColor"
-                                                         stroke-width="1.8" stroke-linecap="round"
-                                                         stroke-linejoin="round">
-                                                        <path d="m6 9 6 6 6-6" />
-                                                    </svg>
-                                                </span>
-                                            </summary>
-                                            <div id="classify-features-options"
-                                                 class="settings-detail" hidden>
-                                                <div class="task-settings-inner">
+
+                                                    <div class="classify-group-heading">额外功能</div>
                                                     <div id="classify-preprocess-slot"></div>
-                                                    <div id="classify-empty-retain-host"></div>
                                                     <div id="classify-followup-slot"></div>
-                                                </div>
-                                            </div>
-                                        </details>
-                                        <details id="classify-exception-section"
-                                                 class="settings-disclosure" hidden>
-                                            <summary id="classify-exception-summary"
-                                                     class="settings-row">
-                                                <span class="settings-copy">
-                                                    <strong>异常处理</strong>
-                                                    <span id="classify-exception-description"
-                                                          class="settings-description">
-                                                        阶段完成中断 · 余货送回待分类区
-                                                    </span>
-                                                </span>
-                                                <span class="settings-chevron" aria-hidden="true">
-                                                    <svg width="18" height="18" viewBox="0 0 24 24"
-                                                         fill="none" stroke="currentColor"
-                                                         stroke-width="1.8" stroke-linecap="round"
-                                                         stroke-linejoin="round">
-                                                        <path d="m6 9 6 6 6-6" />
-                                                    </svg>
-                                                </span>
-                                            </summary>
-                                            <div id="classify-exception-options"
-                                                 class="settings-detail" hidden>
-                                                <div class="task-settings-inner">
+
+                                                    <div class="classify-group-heading">中断处理</div>
                                                     <div id="classify-yield-slot"></div>
                                                     <label id="classify-cleanup-return-row"
                                                            class="move-field auto-switch-row"

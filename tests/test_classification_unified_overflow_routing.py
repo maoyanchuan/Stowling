@@ -19,7 +19,7 @@ def test_classification_splits_overflow_and_unclassifiable_under_coordinates(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    open_section(page, "classify-coordinates-summary")
+    open_section(page, "classify-more-summary")
 
     assert page.locator("#classify-overflow-locations").count() == 1
     assert page.locator("#classify-unclassifiable-location").count() == 1

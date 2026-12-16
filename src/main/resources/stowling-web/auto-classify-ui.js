@@ -102,21 +102,19 @@
         warehouseBody: document.querySelector("#robot-warehouse-body"),
         cacheOriginSlot: document.querySelector("#auto-cache-origin-slot"),
         cleanupHost: document.querySelector("#auto-cleanup-settings"),
-        classifyCoordinatesSection: document.querySelector("#classify-coordinates-section"),
-        classifyCoordinatesDescription: document.querySelector("#classify-coordinates-description"),
+        classifyRequiredSection: document.querySelector("#classify-required-section"),
+        classifyMoreSection: document.querySelector("#classify-more-section"),
+        classifyMoreDescription: document.querySelector("#classify-more-description"),
+        classifyMoreCount: document.querySelector("#classify-more-count"),
         classifySourceSlot: document.querySelector("#classify-source-slot"),
         classifyTargetsSlot: document.querySelector("#classify-targets-slot"),
         classifyEmptyWarehouse: document.querySelector("#classify-empty-box-warehouse"),
         classifyOverflowLocations: document.querySelector("#classify-overflow-locations"),
         classifyOverflowOrder: document.querySelector("#classify-overflow-order"),
         classifyUnclassifiableLocation: document.querySelector("#classify-unclassifiable-location"),
-        classifyFeaturesSection: document.querySelector("#classify-features-section"),
-        classifyFeaturesDescription: document.querySelector("#classify-features-description"),
         classifyPreprocessSlot: document.querySelector("#classify-preprocess-slot"),
         classifyEmptyRetainHost: document.querySelector("#classify-empty-retain-host"),
         classifyFollowUpSlot: document.querySelector("#classify-followup-slot"),
-        classifyExceptionSection: document.querySelector("#classify-exception-section"),
-        classifyExceptionDescription: document.querySelector("#classify-exception-description"),
         classifyYieldSlot: document.querySelector("#classify-yield-slot"),
         classifyCleanupReturnSource: document.querySelector("#classify-cleanup-return-source"),
         classifyCleanupDestinationWrap: document.querySelector("#classify-cleanup-destination-wrap"),
@@ -136,26 +134,12 @@
             document.querySelector("#auto-packing-summary"),
             document.querySelector("#auto-packing-options"))
         : null;
-    const classifyCoordinatesSettings = elements.classifyCoordinatesSection
+    const classifyMoreSettings = elements.classifyMoreSection
         && typeof window.StowlingSettings?.bindDisclosure === "function"
         ? window.StowlingSettings.bindDisclosure(
-            elements.classifyCoordinatesSection,
-            document.querySelector("#classify-coordinates-summary"),
-            document.querySelector("#classify-coordinates-options"))
-        : null;
-    const classifyFeaturesSettings = elements.classifyFeaturesSection
-        && typeof window.StowlingSettings?.bindDisclosure === "function"
-        ? window.StowlingSettings.bindDisclosure(
-            elements.classifyFeaturesSection,
-            document.querySelector("#classify-features-summary"),
-            document.querySelector("#classify-features-options"))
-        : null;
-    const classifyExceptionSettings = elements.classifyExceptionSection
-        && typeof window.StowlingSettings?.bindDisclosure === "function"
-        ? window.StowlingSettings.bindDisclosure(
-            elements.classifyExceptionSection,
-            document.querySelector("#classify-exception-summary"),
-            document.querySelector("#classify-exception-options"))
+            elements.classifyMoreSection,
+            document.querySelector("#classify-more-summary"),
+            document.querySelector("#classify-more-options"))
         : null;
     let classifyEmptyRetain = null;
     if (elements.classifyEmptyRetainHost && typeof window.StowlingSettings?.optionalSection === "function") {
@@ -221,12 +205,8 @@
             [/物品来源|缓存位置|来源容器/, "auto-cache-location"], [/分类区|分类目标/, "auto-classification-targets"]
         ]);
         if (classification && located?.field) {
-            if (elements.classifyCoordinatesSection?.contains(located.field)) {
-                classifyCoordinatesSettings?.setExpanded(true);
-            } else if (elements.classifyFeaturesSection?.contains(located.field)) {
-                classifyFeaturesSettings?.setExpanded(true);
-            } else if (elements.classifyExceptionSection?.contains(located.field)) {
-                classifyExceptionSettings?.setExpanded(true);
+            if (elements.classifyMoreSection?.contains(located.field)) {
+                classifyMoreSettings?.setExpanded(true);
             }
         }
         return located;
@@ -397,7 +377,8 @@
         for (const ref of refs) {
             const option = Array.from(elements.classifyOverflowLocations.options)
                 .find(item => item.value === ref);
-            names.push(option?.textContent || "已删除的位置");
+            names.push(option?.dataset?.cleanLabel
+                || String(option?.textContent || "已删除的位置").replace(/^(点位|区域|储存区)\s*·\s*/, "").trim());
         }
         elements.classifyOverflowOrder.textContent = names.length > 1
             ? "执行顺序：" + names.join(" → ") : "";
@@ -406,7 +387,7 @@
 
     /** @param {boolean} classification @returns {void} */
     function syncSectionLayout(classification) {
-        if (!elements.classifyCoordinatesSection) return;
+        if (!elements.classifyRequiredSection) return;
         const sourceRow = elements.cache?.closest?.(".move-field") || null;
         const targetsRow = elements.targets?.closest?.(".move-field") || null;
         const preprocessRow = elements.sourceBoxPreprocessingRow || null;
@@ -977,17 +958,13 @@
                 || Array.from(select.options || []).find(option => option.value === select.value);
             return stripPrefix(chosen?.textContent || "");
         };
-        if (elements.classifyCoordinatesSection) {
-            elements.classifyCoordinatesSection.hidden = !classification;
-            elements.classifyCoordinatesSection.inert = !classification;
+        if (elements.classifyRequiredSection) {
+            elements.classifyRequiredSection.hidden = !classification;
+            elements.classifyRequiredSection.inert = !classification;
         }
-        if (elements.classifyFeaturesSection) {
-            elements.classifyFeaturesSection.hidden = !classification;
-            elements.classifyFeaturesSection.inert = !classification;
-        }
-        if (elements.classifyExceptionSection) {
-            elements.classifyExceptionSection.hidden = !classification;
-            elements.classifyExceptionSection.inert = !classification;
+        if (elements.classifyMoreSection) {
+            elements.classifyMoreSection.hidden = !classification;
+            elements.classifyMoreSection.inert = !classification;
         }
         if (elements.cacheOriginSlot) {
             elements.cacheOriginSlot.hidden = classification;
@@ -1032,10 +1009,12 @@
             packingEnabled: false, classification: false});
         if (classification) {
             const hasEmptyWarehouse = Boolean(elements.classifyEmptyWarehouse?.value);
+            if (elements.classifyEmptyRetainHost) {
+                elements.classifyEmptyRetainHost.hidden = !hasEmptyWarehouse;
+                elements.classifyEmptyRetainHost.inert = !hasEmptyWarehouse;
+            }
             if (classifyEmptyRetain) {
                 if (!hasEmptyWarehouse) {
-                    classifyEmptyRetain.root.dataset.unavailable = "true";
-                    classifyEmptyRetain.root.dataset.enabled = "false";
                     classifyEmptyRetain.toggle.disabled = true;
                     classifyEmptyRetain.limit.disabled = true;
                     const optButton = classifyEmptyRetain.root.querySelector(".settings-option-toggle");
@@ -1043,13 +1022,8 @@
                         optButton.disabled = true;
                         optButton.setAttribute("aria-expanded", "false");
                     }
-                    const chevron = classifyEmptyRetain.root.querySelector(".settings-chevron");
-                    if (chevron) chevron.hidden = true;
                     const detail = classifyEmptyRetain.root.querySelector(".settings-detail");
                     if (detail) void window.StowlingSettings.reveal(detail, false);
-                    if (classifyEmptyRetain.description) {
-                        classifyEmptyRetain.description.textContent = "需先在「坐标」中选择空盒仓库";
-                    }
                 } else {
                     delete classifyEmptyRetain.root.dataset.unavailable;
                     classifyEmptyRetain.toggle.disabled = false;
@@ -1068,41 +1042,40 @@
                 elements.classifyCleanupDestination.disabled = returnToSource;
                 elements.classifyCleanupDestination.required = !returnToSource;
             }
-            if (elements.classifyCoordinatesDescription) {
-                const coordParts = [];
-                const sourceName = selectedLabel(elements.cache);
-                coordParts.push(sourceName ? `来源：${sourceName}` : "未选物品来源");
-                const targetCount = elements.targets?.selectedOptions?.length || 0;
-                const targetNoun = elements.targets?.dataset?.selectionNoun || "分类区";
-                coordParts.push(targetCount > 0 ? `${targetCount} 个${targetNoun}` : "未选目标分类区");
-                if (hasEmptyWarehouse) coordParts.push("空盒仓");
-                const overflowCount = elements.classifyOverflowLocations?.selectedOptions?.length || 0;
-                if (overflowCount > 0) coordParts.push(`溢出 ${overflowCount} 处`);
-                if (elements.classifyUnclassifiableLocation?.value) coordParts.push("不可分类");
-                elements.classifyCoordinatesDescription.textContent = coordParts.join(" · ");
-            }
-            if (elements.classifyFeaturesDescription) {
-                const featureParts = [];
-                if (elements.sourceBoxPreprocessing?.checked) featureParts.push("整盒预处理");
-                if (hasEmptyWarehouse && classifyEmptyRetain?.toggle?.checked) {
-                    const countText = String(classifyEmptyRetain.limit?.value ?? "9").trim() || "0";
-                    featureParts.push(`留存 ${countText} 个空盒`);
+            const moreParts = [];
+            if (hasEmptyWarehouse) {
+                const whName = selectedLabel(elements.classifyEmptyWarehouse);
+                if (classifyEmptyRetain?.toggle?.checked === false) {
+                    moreParts.push(`空盒仓（不留存）`);
+                } else {
+                    const countText = String(classifyEmptyRetain?.limit?.value ?? "9").trim() || "0";
+                    moreParts.push(countText !== "9"
+                        ? `空盒仓（留存 ${countText} 个）`
+                        : (whName ? `空盒仓（${whName}）` : "空盒仓"));
                 }
-                if (elements.followUpEnabled?.checked) {
-                    featureParts.push(elements.followUp?.value
-                        ? `完成后 ${elements.followUpDelay.value} 秒创建任务`
-                        : "完成后创建任务");
-                }
-                elements.classifyFeaturesDescription.textContent = featureParts.length
-                    ? featureParts.join(" · ") : "未开启额外功能";
             }
-            if (elements.classifyExceptionDescription) {
-                const yieldLabel = selectedLabel(elements.yieldMode) || "阶段完成中断";
+            const overflowCount = elements.classifyOverflowLocations?.selectedOptions?.length || 0;
+            if (overflowCount > 0) moreParts.push(`溢出 ${overflowCount} 处`);
+            if (elements.classifyUnclassifiableLocation?.value) moreParts.push("不可分类");
+            if (elements.sourceBoxPreprocessing?.checked) moreParts.push("整盒预处理");
+            if (elements.followUpEnabled?.checked) {
+                moreParts.push(elements.followUp?.value
+                    ? `完成后 ${elements.followUpDelay.value} 秒整理`
+                    : "完成后创建任务");
+            }
+            if (elements.yieldMode?.value === "NEVER") moreParts.push("不可中断");
+            if (!returnToSource) {
                 const cleanupDestName = selectedLabel(elements.classifyCleanupDestination);
-                const cleanupLabel = returnToSource
-                    ? "余货送回待分类区"
-                    : (cleanupDestName ? `余货送往 ${cleanupDestName}` : "请选择中断存放位置");
-                elements.classifyExceptionDescription.textContent = `${yieldLabel} · ${cleanupLabel}`;
+                moreParts.push(cleanupDestName ? `余货送往 ${cleanupDestName}` : "自定义中断位置");
+            }
+            if (elements.classifyMoreDescription) {
+                elements.classifyMoreDescription.textContent = moreParts.length
+                    ? moreParts.join(" · ") : "使用默认规则，按需展开";
+            }
+            if (elements.classifyMoreCount) {
+                elements.classifyMoreCount.hidden = moreParts.length === 0;
+                elements.classifyMoreCount.textContent = moreParts.length
+                    ? `已启用 ${moreParts.length} 项` : "";
             }
         }
         elements.form.dataset.kind = kind || "COMBINED";
@@ -1254,9 +1227,7 @@
         pickupParamsSettings?.setExpanded(false);
         packingSettings?.setExpanded(false);
         remainderSettings?.setExpanded?.(false);
-        classifyCoordinatesSettings?.setExpanded(!item && state.draft.kind === "CLASSIFICATION");
-        classifyFeaturesSettings?.setExpanded(false);
-        classifyExceptionSettings?.setExpanded(false);
+        classifyMoreSettings?.setExpanded(false);
         syncForm();
         renderList();
         page.showMessage(item ? "" : "配置完整后自动保存");

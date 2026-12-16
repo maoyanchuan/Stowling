@@ -73,6 +73,15 @@ def eat_page() -> Iterator[Any]:
                         {id: 'minecraft:baked_potato', name: '烤马铃薯'},
                         {id: 'one:pie', name: '馅饼'}, {id: 'two:pie', name: '馅饼'}
                     ];
+                    if (path === '/v1/coordinate-resources') return {
+                        coordinates: [
+                            {id: 'food', name: '主仓食物箱', x: 10, y: 64, z: -20},
+                            {id: 'reserve', name: '备用食物箱', x: 90, y: 70, z: 30}
+                        ],
+                        regions: [],
+                        categoryZones: [{id: 'zone1', name: '农场'}],
+                        catalog: {folders: [], placements: {}}
+                    };
                     if (path === '/v1/category-zones') return {categoryZones: [{id: 'zone1', name: '农场'}]};
                     if (path === '/v1/coordinates') return {coordinates: [
                         {id: 'food', name: '主仓食物箱', x: 10, y: 64, z: -20},
@@ -106,7 +115,7 @@ def eat_page() -> Iterator[Any]:
                 }
             };
         """)
-        for name in ("settings-ui.js", "task-select-ui.js", "task-autosave.js", "auto-eat-ui.js"):
+        for name in ("settings-ui.js", "resource-picker.js", "task-select-ui.js", "task-autosave.js", "auto-eat-ui.js"):
             page.add_script_tag(content=(WEB / name).read_text(encoding="utf-8"))
         page.evaluate("async () => {for (const handler of backend.handlers) await handler();}")
         yield page
@@ -200,7 +209,7 @@ def test_chinese_food_and_zone_persist_without_mixing_sources(eat_page: Any) -> 
     page.locator(".task-select-menu:not([hidden])").get_by_text("分类区", exact=True).click()
     assert page.locator("#auto-eat-coordinate-field").is_hidden()
     page.locator("#auto-eat-zone + button").click()
-    page.locator(".task-select-menu:not([hidden])").get_by_text("农场").click()
+    page.locator(".coord-inline-drawer:not([hidden])").get_by_text("农场").click()
     page.wait_for_function("backend.tasks[0].settings.categoryZoneId === 'zone1'")
     assert page.evaluate("backend.tasks[0].settings.coordinateId") is None
     page.locator("#auto-eat-refill").uncheck()
@@ -212,7 +221,7 @@ def test_chinese_food_and_zone_persist_without_mixing_sources(eat_page: Any) -> 
     page.locator("#auto-eat-source + button").click()
     page.locator(".task-select-menu:not([hidden])").get_by_text("指定箱子").click()
     page.locator("#auto-eat-coordinate + button").click()
-    page.locator(".task-select-menu:not([hidden])").get_by_text("主仓食物箱").click()
+    page.locator(".coord-inline-drawer:not([hidden])").get_by_text("主仓食物箱").click()
     page.wait_for_function("backend.tasks[0].settings.coordinateId === 'food'")
     assert page.evaluate("backend.tasks[0].settings.categoryZoneId") is None
 
@@ -230,10 +239,10 @@ def test_refill_submenu_preserves_saved_options_when_disabled(eat_page: Any) -> 
     assert page.locator("#auto-eat-storage-experiments").count() == 0
     coordinate = page.locator("#auto-eat-coordinate + .task-select-trigger")
     coordinate.press("ArrowDown")
-    menu = page.locator(".task-select-menu:not([hidden])")
-    assert menu.get_by_role("option").count() == 2
-    assert "请选择" not in menu.inner_text()
-    menu.get_by_role("option").first.press("Enter")
+    drawer = page.locator(".coord-inline-drawer:not([hidden])")
+    assert drawer.get_by_role("option").count() == 2
+    assert "请选择" not in drawer.inner_text()
+    drawer.get_by_role("option").first.press("Enter")
     assert coordinate.evaluate("node => node === document.activeElement")
     page.locator("#auto-eat-refill-count").fill("17")
     page.wait_for_function("backend.tasks[0].settings.refillCount === 17")

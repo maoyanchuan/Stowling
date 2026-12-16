@@ -13,10 +13,18 @@ WEB = Path(__file__).resolve().parents[1] / "src/main/resources/stowling-web"
 def target_page() -> Iterator[Any]:
     playwright = pytest.importorskip("playwright.sync_api")
     with playwright.sync_playwright() as runtime:
+        browser = None
         try:
             browser = runtime.chromium.launch()
         except playwright.Error as error:
-            pytest.skip(f"Playwright Chromium is required: {error}")
+            for channel in ("msedge", "chrome"):
+                try:
+                    browser = runtime.chromium.launch(channel=channel)
+                    break
+                except playwright.Error:
+                    continue
+            if browser is None:
+                pytest.skip(f"Playwright Chromium is required: {error}")
         page = browser.new_page(viewport={"width": 1100, "height": 1100})
         html = (WEB / "tasks.html").read_text(encoding="utf-8")
         draft = re.search(r'<article id="auto-task-draft"[\s\S]*?</article>', html)
@@ -179,7 +187,7 @@ def test_empty_target_menu_has_guidance_and_does_not_choose_a_resource(target_pa
     trigger.focus()
     page.keyboard.press("ArrowDown")
     assert page.get_by_role("option").count() == 0
-    assert page.locator(".task-select-menu:not([hidden]) .task-select-empty").inner_text() == (
+    assert page.locator(".coord-inline-drawer:not([hidden]) .task-select-empty").inner_text() == (
         "暂无分类区，请先到坐标页配置。"
     )
     assert page.locator("#auto-classification-targets").evaluate(
@@ -191,7 +199,7 @@ def test_folder_stays_linked_when_mixed_with_individual_zones(target_page: Any) 
     page = target_page
     trigger = page.locator(".task-select-wrap:has(#auto-classification-targets) > button")
     trigger.click()
-    page.get_by_role("option", name="文件夹 · 主仓库（2 个分类区）").click()
+    page.locator(".coord-inline-drawer:not([hidden])").get_by_role("option", name="主仓库").click()
     page.keyboard.press("Escape")
     page.evaluate("saveTaskDraft()")
     assert page.evaluate("savedTask.classificationAreas.map(area => area.categoryZoneRef)") == [

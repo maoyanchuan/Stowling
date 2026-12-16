@@ -479,12 +479,11 @@ def test_refresh_dropdown_keyboard_and_upward_placement(refresh_page: Any) -> No
     open_refresh(page)
     target = page.locator("#refresh-cache-target + .task-select-trigger")
     target.press("ArrowDown")
-    menu = page.locator(".task-select-menu:not([hidden])")
-    assert menu.get_by_role("option").count() == 4
-    assert menu.get_by_role("option", name="文件夹 · 仓库资源").count() == 1
-    assert "选择普通区域" not in menu.inner_text()
-    assert menu.evaluate("node => getComputedStyle(node).rowGap") == "6px"
-    menu.get_by_role("option", name="区域 · 备用仓选区").press("Enter")
+    drawer = page.locator(".coord-inline-drawer:not([hidden])")
+    assert drawer.get_by_role("option").count() == 4
+    assert drawer.get_by_role("option", name="仓库资源").count() == 1
+    assert "选择普通区域" not in drawer.inner_text()
+    drawer.get_by_role("option", name="备用仓选区").press("Enter")
     page.keyboard.press("Escape")
     assert target.evaluate("node => node === document.activeElement")
     page.wait_for_function(
@@ -498,6 +497,7 @@ def test_refresh_dropdown_keyboard_and_upward_placement(refresh_page: Any) -> No
     mode.evaluate("node => node.scrollIntoView({block: 'end'})")
     settle_refresh(page)
     mode.press("ArrowDown")
+    menu = page.locator(".task-select-menu:not([hidden])")
     assert menu.get_attribute("data-placement") == "above"
     assert menu.get_by_role("option", selected=True).count() == 1
     menu.get_by_role("option").first.press("Escape")
@@ -520,7 +520,7 @@ def test_refresh_range_only_shows_dropdown_even_without_regions(refresh_page: An
     assert row.locator(".resource-picker-controls, a").count() == 0
     trigger = row.locator(".task-select-trigger")
     trigger.click()
-    assert page.locator(".task-select-menu:not([hidden])").get_by_role("option").count() == 0
+    assert page.locator(".coord-inline-drawer:not([hidden])").get_by_role("option").count() == 0
     page.keyboard.press("Escape")
     assert trigger.evaluate("node => node === document.activeElement")
 
@@ -554,9 +554,9 @@ def test_refresh_multi_selection_survives_reopening_settings(
     open_refresh(page)
     trigger = page.locator("#refresh-cache-target + .task-select-trigger")
     trigger.click()
-    menu = page.locator(".task-select-menu:not([hidden])")
-    assert menu.get_attribute("aria-multiselectable") == "true"
-    menu.get_by_role("option", name="区域 · 备用仓选区").click()
+    drawer = page.locator(".coord-inline-drawer:not([hidden])")
+    assert drawer.get_by_role("listbox").get_attribute("aria-multiselectable") == "true"
+    drawer.get_by_role("option", name="备用仓选区").click()
     page.keyboard.press("Escape")
     page.wait_for_function(
         "JSON.parse(backend.tasks[0].steps[0].parameters.targetRefs || '[]').length === 2"
@@ -592,10 +592,10 @@ def test_refresh_reselect_appends_and_resource_refresh_preserves_order_and_delet
     assert trigger.inner_text().startswith("已选 3 个选区")
     assert page.locator("#refresh-cache-list .pickup-task-header input").is_disabled()
     trigger.click()
-    menu = page.locator(".task-select-menu:not([hidden])")
-    menu.get_by_role("option", name="已失效选区：region:deleted").click()
-    menu.get_by_role("option", name="区域 · 备用仓选区").click()
-    menu.get_by_role("option", name="区域 · 备用仓选区").click()
+    drawer = page.locator(".coord-inline-drawer:not([hidden])")
+    drawer.get_by_role("option", name="已失效选区：region:deleted").click()
+    drawer.get_by_role("option", name="备用仓选区").click()
+    drawer.get_by_role("option", name="备用仓选区").click()
     page.keyboard.press("Escape")
     page.wait_for_function(
         "JSON.parse(backend.tasks[0].steps[0].parameters.targetRefs).join(',')"
@@ -611,7 +611,7 @@ def test_refresh_saves_folder_as_one_choice(refresh_page: Any) -> None:
     page = refresh_page
     open_refresh(page)
     page.locator("#refresh-cache-target + .task-select-trigger").click()
-    page.get_by_role("option", name="文件夹 · 仓库资源").click()
+    page.locator(".coord-inline-drawer:not([hidden])").get_by_role("option", name="仓库资源").click()
     page.keyboard.press("Escape")
     page.wait_for_function("JSON.parse(backend.tasks[0].steps[0].parameters.targetRefs || '[]').length === 2")
     assert json.loads(page.evaluate("backend.tasks[0].steps[0].parameters.targetRefs")) == [

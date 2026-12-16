@@ -473,6 +473,13 @@ def move_page() -> Iterator[Any]:
                     if (method === "GET") {
                         if (path === "/v1/tasks") return {
                             tasks: backend.tasks, revision: backend.revision};
+                        if (path === "/v1/coordinate-resources") return {
+                            coordinates: [
+                                {id: "home", name: "仓库", x: 10, y: 64, z: -20},
+                                {id: "mine", name: "矿区", x: 120, y: 70, z: 300}
+                            ],
+                            regions: [], categoryZones: [], catalog: {folders: [], placements: {}}
+                        };
                         if (path === "/v1/coordinates") return {coordinates: [
                             {id: "home", name: "仓库", x: 10, y: 64, z: -20},
                             {id: "mine", name: "矿区", x: 120, y: 70, z: 300}]};
@@ -515,7 +522,7 @@ def move_page() -> Iterator[Any]:
             window.setInterval = () => 0;
         """)
         for name in (
-            "settings-ui.js", "task-select-ui.js", "v2-task-model.js", "coordinate-model.js",
+            "settings-ui.js", "resource-picker.js", "task-select-ui.js", "v2-task-model.js", "coordinate-model.js",
             "move-task-model.js", "task-monitor-model.js", "task-cleanup-settings.js",
             "task-autosave.js", "tasks.js",
         ):
@@ -640,9 +647,9 @@ def test_move_autosave_preserves_coordinate_and_clears_legacy_cleanup(move_page:
     form = page.locator("#move-task-form")
     target = form.locator("#move-saved-target .task-select-trigger")
     target.click()
-    menu = page.locator(".task-select-menu:visible")
-    assert menu.get_by_role("option").count() == 2
-    menu.get_by_role("option", name="矿区", exact=False).click()
+    drawer = page.locator(".coord-inline-drawer:visible")
+    assert drawer.get_by_role("option").count() == 2
+    drawer.get_by_role("option", name="矿区", exact=False).click()
     page.wait_for_function("backend.requests.some(r => r.method === 'PUT')")
     task = page.evaluate("backend.tasks[0]")
     assert task["steps"][0]["parameters"] == {"targetRef": "coordinate:mine"}
@@ -666,7 +673,7 @@ def test_move_new_draft_keeps_empty_target_until_selection(move_page: Any) -> No
     target = page.locator("#move-saved-target .task-select-trigger")
     page.wait_for_function("document.getAnimations().length === 0")
     target.click()
-    page.locator(".task-select-menu:visible").get_by_role("option", name="仓库").click()
+    page.locator(".coord-inline-drawer:visible").get_by_role("option", name="仓库").click()
     page.wait_for_function("backend.tasks.length === 2")
     page.wait_for_function("document.querySelector('#move-task-draft').hidden")
     created = page.locator(".coordinate-task-module[data-task-id='created']")
@@ -693,11 +700,11 @@ def test_move_template_layout_keyboard_and_reveal(
     target = page.locator("#move-saved-target .task-select-trigger")
     target.focus()
     target.press("ArrowDown")
-    menu = page.locator(".task-select-menu:visible")
-    assert menu.is_visible()
-    assert menu.get_by_role("option", name="仓库").get_attribute("aria-selected") == "true"
-    menu.get_by_role("option", name="仓库").press("ArrowDown")
-    menu.get_by_role("option", name="矿区").press("Escape")
+    drawer = page.locator(".coord-inline-drawer:visible")
+    assert drawer.is_visible()
+    assert drawer.get_by_role("option", name="仓库").get_attribute("aria-selected") == "true"
+    drawer.get_by_role("option", name="仓库").press("ArrowDown")
+    drawer.get_by_role("option", name="矿区").press("Escape")
     assert target.evaluate("node => node === document.activeElement")
     assert page.locator("#move-saved-coordinate").input_value() == "home"
     assert target.bounding_box()["height"] == 42

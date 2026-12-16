@@ -136,7 +136,7 @@ def open_section(page: Any, summary_id: str) -> None:
 
 
 @pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-def test_classification_uses_three_clean_sections_and_omits_removed_controls(
+def test_classification_uses_required_plus_more_settings_layout(
     classification_page: Any, theme: str, width: int,
 ) -> None:
     page = classification_page
@@ -144,29 +144,35 @@ def test_classification_uses_three_clean_sections_and_omits_removed_controls(
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
 
-    assert page.locator("#classify-coordinates-section").is_visible()
-    assert page.locator("#classify-features-section").is_visible()
-    assert page.locator("#classify-exception-section").is_visible()
+    assert page.locator("#classify-required-section").is_visible()
+    assert page.locator("#classify-more-section").is_visible()
     assert page.locator("#auto-remainder-settings").is_hidden()
     assert page.locator("#auto-packing-settings").is_hidden()
     assert page.locator("#auto-cleanup-settings").is_hidden()
     assert page.locator("#robot-warehouse-settings").is_hidden()
 
-    assert page.locator("#classify-coordinates-summary strong").inner_text() == "坐标"
-    assert page.locator("#classify-features-summary strong").inner_text() == "功能"
-    assert page.locator("#classify-exception-summary strong").inner_text() == "异常处理"
+    assert page.locator("#classify-more-summary strong").inner_text() == "更多设置"
+    assert page.locator("#classify-more-summary").get_attribute("aria-expanded") == "false"
+    assert page.locator("#classify-more-description").inner_text() == "使用默认规则，按需展开"
+    assert page.locator("#classify-more-count").is_hidden()
+    assert page.locator(".move-field:has(#auto-cache-location) .task-select-trigger").is_visible()
+    assert page.locator(
+        ".move-field:has(#auto-classification-targets) .task-select-trigger"
+    ).is_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
-def test_new_classification_expands_coordinates_by_default(classification_page: Any) -> None:
+def test_new_classification_shows_required_fields_and_collapses_more_settings(
+    classification_page: Any,
+) -> None:
     page = classification_page
     page.locator("#new-classification-task").click()
     settle(page)
-    assert page.locator("#classify-coordinates-summary").get_attribute("aria-expanded") == "true"
-    assert page.locator("#classify-features-summary").get_attribute("aria-expanded") == "false"
-    assert page.locator("#classify-exception-summary").get_attribute("aria-expanded") == "false"
-    assert page.locator("#auto-cache-location").is_visible() or page.locator(
-        ".move-field:has(#auto-cache-location) .task-select-trigger"
+    assert page.locator("#classify-required-section").is_visible()
+    assert page.locator("#classify-more-summary").get_attribute("aria-expanded") == "false"
+    assert page.locator(".move-field:has(#auto-cache-location) .task-select-trigger").is_visible()
+    assert page.locator(
+        ".move-field:has(#auto-classification-targets) .task-select-trigger"
     ).is_visible()
 
 
@@ -178,23 +184,25 @@ def test_multi_overflow_order_and_separate_unclassifiable_autosave(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    open_section(page, "classify-coordinates-summary")
+    open_section(page, "classify-more-summary")
 
     overflow_trigger = page.locator(
         ".move-field:has(#classify-overflow-locations) .task-select-trigger"
     )
     overflow_trigger.click()
-    menu = page.locator(".task-select-menu:not([hidden])")
-    assert "盒装储存 · 纯盒" in menu.get_by_role("option", name="备用缓存").inner_text()
-    assert "盒装储存 · 杂盒" in menu.get_by_role("option", name="混装大仓").inner_text()
-    menu.get_by_role("option", name="混装大仓").click()
-    menu.get_by_role("option", name="备用缓存").click()
-    menu.get_by_role("option", name="备用缓存").press("Escape")
+    drawer = page.locator(".coord-inline-drawer:not([hidden])")
+    assert drawer.is_visible()
+    assert page.locator(".task-select-menu:not([hidden])").count() == 0
+    assert "纯盒" in drawer.get_by_role("option", name="备用缓存").inner_text()
+    assert "杂盒" in drawer.get_by_role("option", name="混装大仓").inner_text()
+    drawer.get_by_role("option", name="混装大仓").click()
+    drawer.get_by_role("option", name="备用缓存").click()
+    drawer.locator(".coord-drawer-close").click()
     page.wait_for_function(
         "JSON.stringify(backend.item.remainderPolicy?.overflowDestinationRefs)"
         " === JSON.stringify(['region:mixed-bin', 'region:reserve'])"
     )
-    assert "执行顺序：区域 · 混装大仓 → 区域 · 备用缓存" in page.locator(
+    assert "执行顺序：混装大仓 → 备用缓存" in page.locator(
         "#classify-overflow-order"
     ).inner_text()
 
@@ -202,37 +210,47 @@ def test_multi_overflow_order_and_separate_unclassifiable_autosave(
         ".move-field:has(#classify-unclassifiable-location) .task-select-trigger"
     )
     unclass_trigger.click()
-    page.locator(".task-select-menu:not([hidden])").get_by_role("option", name="供应箱").click()
+    unclass_drawer = page.locator(".coord-inline-drawer:not([hidden])")
+    unclass_drawer.locator(".coord-drawer-search").fill("供应")
+    assert unclass_drawer.get_by_role("option", name="供应箱").is_visible()
+    assert unclass_drawer.get_by_role("option", name="备用缓存").count() == 0
+    unclass_drawer.get_by_role("option", name="供应箱").click()
     page.wait_for_function(
         "backend.item.remainderPolicy?.unclassifiableDestinationRef === 'coordinate:box'"
     )
+    assert "溢出 2 处" in page.locator("#classify-more-description").inner_text()
+    assert "不可分类" in page.locator("#classify-more-description").inner_text()
+    assert page.locator("#classify-more-count").inner_text() == "已启用 2 项"
     assert page.evaluate("backend.item.overflowEnabled") is False
     assert page.evaluate("backend.item.overflowDestinationRef") == ""
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
-def test_empty_box_warehouse_in_coordinates_gates_retain_in_features(
+def test_empty_box_warehouse_reveals_retain_setting_only_when_selected(
     classification_page: Any,
 ) -> None:
     page = classification_page
     open_settings(page)
-    open_section(page, "classify-features-summary")
-    retain_toggle = page.locator("#classify-empty-cache-retain")
-    assert retain_toggle.is_disabled()
-    assert "需先在「坐标」中选择空盒仓库" in page.locator(
-        "#classify-empty-retain-settings"
-    ).inner_text()
+    open_section(page, "classify-more-summary")
+    assert page.locator("#classify-empty-retain-host").is_hidden()
 
-    open_section(page, "classify-coordinates-summary")
     empty_trigger = page.locator(
         ".move-field:has(#classify-empty-box-warehouse) .task-select-trigger"
     )
     empty_trigger.click()
-    page.locator(".task-select-menu:not([hidden])").get_by_role("option", name="供应箱").click()
+    drawer = page.locator(".coord-inline-drawer:not([hidden])")
+    assert drawer.locator(".coord-filter-chip", has_text="坐标点").is_visible()
+    assert drawer.locator(".coord-filter-chip", has_text="区域").is_visible()
+    drawer.locator(".coord-filter-chip", has_text="坐标点").click()
+    assert drawer.get_by_role("option", name="供应箱").is_visible()
+    assert drawer.get_by_role("option", name="主仓缓存").count() == 0
+    drawer.get_by_role("option", name="供应箱").click()
     page.wait_for_function(
         "backend.item.cleanupPolicy?.emptyBoxWarehouse?.enabled === true"
         " && backend.item.cleanupPolicy?.emptyBoxWarehouse?.warehouseRef === 'coordinate:box'"
     )
+    assert page.locator("#classify-empty-retain-host").is_visible()
+    retain_toggle = page.locator("#classify-empty-cache-retain")
     assert retain_toggle.is_enabled()
     assert retain_toggle.is_checked()
     page.locator("#classify-empty-retain-settings .settings-option-toggle").click()
@@ -241,7 +259,8 @@ def test_empty_box_warehouse_in_coordinates_gates_retain_in_features(
     limit.fill("12")
     limit.blur()
     page.wait_for_function("backend.item.cleanupPolicy?.emptyBoxWarehouse?.cacheLimit === 12")
-    assert "留存 12 个空盒" in page.locator("#classify-features-description").inner_text()
+    assert "留存 12 个" in page.locator("#classify-more-description").inner_text()
+    assert page.locator("#classify-more-count").inner_text() == "已启用 1 项"
 
 
 @pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
@@ -252,27 +271,28 @@ def test_exception_cleanup_return_switch_reveals_custom_destination(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    open_section(page, "classify-exception-summary")
+    open_section(page, "classify-more-summary")
 
     ret_switch = page.locator("#classify-cleanup-return-source")
     dest_wrap = page.locator("#classify-cleanup-destination-wrap")
     assert ret_switch.is_checked()
     assert dest_wrap.is_hidden()
-    assert "余货送回待分类区" in page.locator("#classify-exception-description").inner_text()
+    assert page.locator("#classify-more-description").inner_text() == "使用默认规则，按需展开"
 
     ret_switch.uncheck()
     settle(page)
     assert dest_wrap.is_visible()
     trigger = dest_wrap.locator(".task-select-trigger")
     trigger.click()
-    page.locator(".task-select-menu:not([hidden])").get_by_role("option", name="备用缓存").click()
+    page.locator(".coord-inline-drawer:not([hidden])").get_by_role("option", name="备用缓存").click()
     page.wait_for_function("backend.item.cleanupPolicy?.destinationRef === 'region:reserve'")
-    assert "余货送往 备用缓存" in page.locator("#classify-exception-description").inner_text()
+    assert "余货送往 备用缓存" in page.locator("#classify-more-description").inner_text()
 
     ret_switch.check()
     settle(page)
     assert dest_wrap.is_hidden()
     page.wait_for_function("backend.item.cleanupPolicy?.destinationRef === null")
+    assert page.locator("#classify-more-description").inner_text() == "使用默认规则，按需展开"
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
@@ -317,7 +337,6 @@ def test_classification_header_separates_real_execution_and_configuration(
     bounds = toggle.bounding_box()
     assert bounds is not None and (bounds["width"], bounds["height"]) == (56, 32)
     open_settings(page)
-    open_section(page, "classify-coordinates-summary")
     toggle.check()
     assert toggle.is_checked()
     assert card.locator(".pickup-task-expand").get_attribute("aria-expanded") == "true"
@@ -343,7 +362,6 @@ def test_monitor_updates_switch_without_closing_settings(
 ) -> None:
     page = classification_page
     open_settings(page)
-    open_section(page, "classify-coordinates-summary")
     page.evaluate("""state => document.dispatchEvent(new CustomEvent(
         'stowling:refresh-task-status', {detail: {pending: [
             {taskId: 'classification/1', state}
@@ -363,9 +381,8 @@ def test_monitor_updates_switch_without_closing_settings(
 def test_paused_classification_autosaves_without_starting(classification_page: Any) -> None:
     page = classification_page
     open_settings(page)
-    open_section(page, "classify-coordinates-summary")
     page.locator(".move-field:has(#auto-cache-location) .task-select-trigger").click()
-    page.get_by_role("option", name="备用缓存").click()
+    page.locator(".coord-inline-drawer:not([hidden])").get_by_role("option", name="备用缓存").click()
     page.wait_for_function("backend.item.cacheLocationRef === 'region:reserve'")
     toggle = page.locator("#auto-task-list .pickup-task-header").get_by_role("switch")
     assert not toggle.is_checked()

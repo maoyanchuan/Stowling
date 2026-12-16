@@ -29,22 +29,26 @@ def test_inventory_management_follows_tasks_in_navigation() -> None:
 
 def test_narrow_rail_has_queue_above_logs_and_move_workbench_on_the_right() -> None:
     html = read("tasks.html")
-    rail = between(
+    stage = between(
         html,
-        '<aside class="task-monitor-rail"',
-        "</aside>",
+        '<section id="task-hero-stage"',
+        'id="task-selection-area"',
     )
-    assert rail.index('id="task-queue-list"') < rail.index('id="task-log-list"')
-    assert html.index("</aside>") < html.index('id="task-selection-area"')
+    assert stage.index('id="task-progress-meter"') < stage.index('id="task-queue-list"')
+    assert stage.index('id="task-queue-list"') < stage.index('id="task-log-list"')
+    assert html.index('id="task-hero-stage"') < html.index('id="task-selection-area"')
+    assert 'id="hero-slim-run-bar"' in stage
+    assert 'id="hero-config-view"' in stage
+    assert 'id="hero-editor-host"' in stage
     assert "data-task-tab=" not in html
     assert "data-task-panel=" not in html
-    assert 'class="rail-heading-title"' in rail
-    assert 'class="rail-footer"' in rail
-    assert 'id="task-queue-count"' not in rail
-    assert 'id="task-log-count"' not in rail
-    assert 'role="log"' in rail
-    assert 'aria-live="off"' in rail
-    assert 'tabindex="0"' in rail
+    assert 'class="rail-heading-title"' in stage
+    assert 'class="rail-footer"' in stage
+    assert 'id="task-queue-count"' not in stage
+    assert 'id="task-log-count"' not in stage
+    assert 'role="log"' in stage
+    assert 'aria-live="off"' in stage
+    assert 'tabindex="0"' in stage
 
 
 def test_monitor_uses_shared_model_and_static_task_names() -> None:
@@ -71,14 +75,15 @@ def test_monitor_uses_shared_model_and_static_task_names() -> None:
 
 def test_log_panel_has_summary_full_export_and_clear_buttons() -> None:
     html = read("tasks.html")
-    panel = between(html, 'class="panel task-log-panel"', "</section>")
-    assert 'id="task-log-title">任务进度</h2>' in panel
-    assert 'id="task-progress-meter"' in panel
-    assert 'id="task-progress-label"' in panel
-    assert 'id="task-progress-value"' in panel
-    segments = between(panel, 'id="task-progress-segments"', "</div>")
+    monitor = between(html, 'id="hero-monitor-view"', 'id="hero-config-view"')
+    panel = between(monitor, 'class="panel task-log-panel"', "</section>")
+    assert 'id="task-log-title">实时运行日志</h2>' in panel
+    assert 'id="task-progress-meter"' in monitor
+    assert 'id="task-progress-label"' in monitor
+    assert 'id="task-progress-value"' in monitor
+    segments = between(monitor, 'id="task-progress-segments"', "</div>")
     assert segments.count("<i></i>") == 8
-    assert panel.index('id="task-progress-meter"') < panel.index('id="task-log-list"')
+    assert monitor.index('id="task-progress-meter"') < monitor.index('id="task-log-list"')
     assert panel.count("<button ") == 3
     for button_id, label, title in (
         ("export-task-logs", "导出日志", "导出最近一次任务或扫描日志"),
@@ -126,8 +131,8 @@ def test_task_details_use_static_names_and_keep_interruption_recovery() -> None:
     javascript = read("tasks.js")
     runtime = between(javascript, "function runtimeCard(run)", "function renderQueue")
 
-    queue = between(html, 'class="panel task-queue-panel"', "</section>")
-    assert 'id="show-run-details"' in queue
+    stage = between(html, '<section id="task-hero-stage"', 'id="task-selection-area"')
+    assert 'id="show-run-details"' in stage
     assert '<dialog id="task-run-details"' in html
     assert 'aria-labelledby="runtime-title"' in html
     assert "elements.runDetails.showModal()" in javascript
@@ -237,7 +242,7 @@ def test_task_progress_panel_matches_soft_utility_preview_computed_styles(theme:
         html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
         html = re.sub(r"<link\b[^>]*>", "", html)
         page.set_content(html)
-        for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
+        for name in ("styles.css", "workbench.css", "pickup-task-settings.css", "task-stage.css"):
             page.add_style_tag(content=read(name))
         result = page.evaluate("""(theme) => {
             document.documentElement.dataset.theme = theme;
@@ -298,7 +303,7 @@ def test_task_progress_panel_matches_soft_utility_preview_computed_styles(theme:
             .every(a => a.animationName !== 'task-progress-flow')""")
         browser.close()
 
-    assert result["titleSize"] == "18px"
+    assert result["titleSize"] == "14px"
     assert result["titleWeight"] == "600"
     assert result["rowSize"] == "13px"
     assert result["meterHeight"] == "7px"
@@ -335,23 +340,25 @@ def test_task_queue_panel_shrinks_independently_of_log_panel_height() -> None:
                     last_error = channel_error
         if browser is None:
             pytest.skip(f"Playwright Chromium is required: {last_error}")
-        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.emulate_media(reduced_motion="reduce")
         html = read("tasks.html")
         html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
         html = re.sub(r"<link\b[^>]*>", "", html)
         page.set_content(html)
-        for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
+        for name in ("styles.css", "workbench.css", "pickup-task-settings.css", "task-stage.css"):
             page.add_style_tag(content=read(name))
+        page.add_script_tag(content=read("task-stage-ui.js"))
         metrics = page.evaluate("""() => {
             document.documentElement.dataset.theme = "green";
+            const stage = document.getElementById("task-hero-stage");
+            const displayArea = document.getElementById("task-display-area");
             const logList = document.getElementById("task-log-list");
             const queueList = document.getElementById("task-queue-list");
-            const queuePanel = document.querySelector(".task-queue-panel");
             const logPanel = document.querySelector(".task-log-panel");
 
-            // Fill log panel with 12 entries so it hits its scroll cap.
-            logList.replaceChildren(...Array.from({ length: 12 }, (_, idx) => {
+            // Fill log panel and queue panel with many items inside fixed-height hero stage.
+            logList.replaceChildren(...Array.from({ length: 18 }, (_, idx) => {
                 const entry = document.createElement("article");
                 entry.className = "rail-log-entry";
                 const time = document.createElement("time");
@@ -362,62 +369,91 @@ def test_task_queue_panel_shrinks_independently_of_log_panel_height() -> None:
                 entry.append(time, strong);
                 return entry;
             }));
-
-            function makeCard(name, state) {
+            queueList.replaceChildren(...Array.from({ length: 12 }, (_, idx) => {
                 const card = document.createElement("article");
                 card.className = "rail-queue-card";
                 const main = document.createElement("div");
                 main.className = "rail-queue-main";
                 const title = document.createElement("strong");
                 title.className = "rail-task-name";
-                title.textContent = name;
+                title.textContent = `任务 #${idx + 1}`;
                 const badge = document.createElement("span");
                 badge.className = "rail-state";
-                badge.textContent = state;
+                badge.textContent = idx === 0 ? "运行中" : "等待中";
                 main.append(title, badge);
                 card.append(main);
                 return card;
-            }
+            }));
 
-            // 1) 4 queue items -> taller queue panel.
-            queueList.replaceChildren(
-                makeCard("任务一", "运行中"),
-                makeCard("任务二", "等待中"),
-                makeCard("任务三", "等待中"),
-                makeCard("任务四", "等待中"),
-            );
-            const fourItemHeight = Math.round(queuePanel.getBoundingClientRect().height);
+            const monitorStageHeight = Math.round(stage.getBoundingClientRect().height);
+            const monitorDisplayTop = Math.round(displayArea.getBoundingClientRect().top);
+            const logWidth = Math.round(logPanel.getBoundingClientRect().width);
+            const queueWidth = Math.round(queueList.getBoundingClientRect().width);
+            const logScrolls = logList.scrollHeight > logList.clientHeight;
+            const queueScrolls = queueList.scrollHeight > queueList.clientHeight;
 
-            // 2) Shrink to 1 item while log panel stays full.
-            queueList.replaceChildren(makeCard("任务一", "运行中"));
-            const oneItemHeight = Math.round(queuePanel.getBoundingClientRect().height);
-            const logHeight = Math.round(logPanel.getBoundingClientRect().height);
+            // Inject a sample saved task card and trigger config mode via task-stage-ui.
+            const autoList = document.getElementById("auto-task-list");
+            const card = document.createElement("article");
+            card.className = "pickup-task-module";
+            const header = document.createElement("div");
+            header.className = "pickup-task-header";
+            const toggle = document.createElement("button");
+            toggle.type = "button";
+            toggle.className = "pickup-task-toggle";
+            toggle.setAttribute("aria-expanded", "false");
+            toggle.textContent = "主仓库日常分类";
+            const sw = document.createElement("input");
+            sw.type = "checkbox";
+            sw.className = "settings-switch";
+            sw.checked = true;
+            header.append(toggle, sw);
+            const body = document.createElement("div");
+            body.className = "pickup-task-body";
+            body.hidden = true;
+            body.style.height = "920px";
+            body.textContent = "高内容表单测试";
+            card.append(header, body);
+            autoList.replaceChildren(card);
 
-            // 3) Shrink to empty state while log panel stays full.
-            const empty = document.createElement("div");
-            empty.className = "empty-state";
-            empty.textContent = "暂无排队或监听任务";
-            queueList.replaceChildren(empty);
-            const emptyHeight = Math.round(queuePanel.getBoundingClientRect().height);
+            // Simulate editor disclose open event
+            toggle.setAttribute("aria-expanded", "true");
+            body.hidden = false;
+            document.dispatchEvent(new CustomEvent("stowling:task-disclose", {
+                detail: { source: "auto-classify", button: toggle, body, open: true, name: "主仓库日常分类" }
+            }));
 
-            // 4) Overflow with 12 queue items -> caps and scrolls internally.
-            queueList.replaceChildren(...Array.from({ length: 12 }, (_, idx) => makeCard(`任务 #${idx + 1}`, "等待中")));
-            const overflowClientHeight = Math.round(queueList.clientHeight);
-            const overflowScrollHeight = Math.round(queueList.scrollHeight);
+            const configStageHeight = Math.round(stage.getBoundingClientRect().height);
+            const configDisplayTop = Math.round(displayArea.getBoundingClientRect().top);
+            const mode = stage.dataset.mode;
+            const editorHosted = document.getElementById("hero-editor-host").contains(body);
+            const cardHighlighted = card.classList.contains("is-stage-editing");
+            const slimBarVisible = !document.getElementById("hero-slim-run-bar").hidden;
 
             return {
-                fourItemHeight,
-                oneItemHeight,
-                emptyHeight,
-                logHeight,
-                overflowClientHeight,
-                overflowScrollHeight,
+                monitorStageHeight,
+                configStageHeight,
+                monitorDisplayTop,
+                configDisplayTop,
+                logWidth,
+                queueWidth,
+                logScrolls,
+                queueScrolls,
+                mode,
+                editorHosted,
+                cardHighlighted,
+                slimBarVisible,
             };
         }""")
         browser.close()
 
-    assert metrics["fourItemHeight"] > metrics["oneItemHeight"] > metrics["emptyHeight"]
-    assert metrics["emptyHeight"] < 200
-    assert metrics["oneItemHeight"] < metrics["logHeight"] - 100
-    assert metrics["overflowClientHeight"] <= 340
-    assert metrics["overflowScrollHeight"] > metrics["overflowClientHeight"]
+    assert metrics["monitorStageHeight"] == 560
+    assert metrics["configStageHeight"] == 560
+    assert metrics["monitorDisplayTop"] == metrics["configDisplayTop"]
+    assert metrics["logWidth"] > metrics["queueWidth"] * 2
+    assert metrics["logScrolls"] is True
+    assert metrics["queueScrolls"] is True
+    assert metrics["mode"] == "config"
+    assert metrics["editorHosted"] is True
+    assert metrics["cardHighlighted"] is True
+    assert metrics["slimBarVisible"] is True

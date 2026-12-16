@@ -84,7 +84,7 @@ def test_task_workbench_has_saved_task_disclosure_and_new_task_entry() -> None:
         'class="panel task-selection-panel"',
         "</section>",
     )
-    assert 'id="task-list-title">任务选择</h2>' in selection
+    assert 'id="task-list-title">新建任务</h2>' in selection
     assert 'id="new-move-task"' in selection
     assert 'id="new-auto-task"' in selection
     assert 'id="new-robot-warehouse"' not in html

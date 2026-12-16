@@ -249,11 +249,17 @@
             button.setAttribute("aria-expanded", String(open));
             if (name) button.setAttribute("aria-label", (open ? "收起" : "展开") + name + "设置");
             body.inert = !open;
-            void window.StowlingSettings.reveal(body, open);
+            const staged = Boolean(document.getElementById?.("hero-editor-host") || document.querySelector?.("#hero-editor-host"));
+            void window.StowlingSettings.reveal(body, open, staged ? {instant: true} : undefined);
             const header = button.parentElement;
             if (header?.matches?.(".pickup-task-header")) {
                 const control = header.querySelector("input.settings-switch");
                 if (control) bindHelp(control, explain);
+            }
+            if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
+                document.dispatchEvent(new CustomEvent("stowling:task-disclose", {
+                    detail: {source, button, body, open: Boolean(open), name: name || ""}
+                }));
             }
         }
 

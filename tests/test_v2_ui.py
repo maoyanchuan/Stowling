@@ -617,18 +617,18 @@ def test_category_bindings_collapse_ranges_and_keep_rules_on_demand() -> None:
 
 def test_task_console_shows_monitor_beside_fixed_move_panels() -> None:
     html = read("tasks.html")
-    rail = between(html, '<aside class="task-monitor-rail"', "</aside>")
+    stage = between(html, '<section id="task-hero-stage"', 'id="task-selection-area"')
     selection = between(
         html,
         'id="task-selection-area"',
         '<dialog id="task-run-details"',
     )
 
-    assert 'class="task-console"' in html
+    assert 'class="task-console task-console-d4"' in html
     assert "data-task-tab=" not in html
     assert "data-task-panel=" not in html
     for marker in ("task-queue-list", "task-log-list", "export-task-logs"):
-        assert marker in rail
+        assert marker in stage
     for marker in ("task-display-area", "task-list-title", "task-selection-panel"):
         assert marker in selection
     for removed in ("task-list-count", 'id="task-list"', "task-run-panel"):

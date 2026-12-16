@@ -1,0 +1,798 @@
+/* Scheme D4: Unified fixed-height Hero Stage (Monitor/Logs <-> Task Config) + 3-col Soft Card Grid. */
+
+body[data-page="tasks"] .task-console.task-console-d4 {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 20px;
+    width: 100%;
+    min-width: 0;
+}
+
+/* ===== 1. Fixed-Height Unified Hero Stage ===== */
+body[data-page="tasks"] .task-hero-stage {
+    width: 100%;
+    height: 560px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--panel);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: border-color 150ms ease-out;
+}
+
+body[data-page="tasks"] .task-hero-stage[data-mode="config"] {
+    border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+}
+
+body[data-page="tasks"] .hero-header {
+    flex: none;
+    height: 58px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--line);
+    background: color-mix(in srgb, var(--theme-subtle) 68%, var(--panel));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+body[data-page="tasks"] .hero-head-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    flex: 1;
+}
+
+body[data-page="tasks"] .hero-mode-switch {
+    display: inline-flex;
+    padding: 3px;
+    gap: 3px;
+    border-radius: 10px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    flex: none;
+}
+
+body[data-page="tasks"] .hero-mode-btn {
+    height: 30px;
+    min-height: 30px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+body[data-page="tasks"] .hero-mode-btn:hover:not(.is-active) {
+    color: var(--text);
+}
+
+body[data-page="tasks"] .hero-mode-btn.is-active {
+    background: var(--theme-primary, var(--accent));
+    color: var(--theme-primary-text, #fffef8);
+}
+
+body[data-page="tasks"] .hero-mode-btn[hidden],
+body[data-page="tasks"] .hero-slim-run-bar[hidden],
+body[data-page="tasks"] .hero-action-group[hidden],
+body[data-page="tasks"] #hero-monitor-view[hidden],
+body[data-page="tasks"] #hero-config-view[hidden],
+body[data-page="tasks"] #hero-other-recent[hidden] {
+    display: none !important;
+}
+
+/* Slim Live Run Bar shown during task configuration */
+body[data-page="tasks"] .hero-slim-run-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    height: 32px;
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+    background: color-mix(in srgb, var(--accent-soft) 45%, var(--panel));
+    color: var(--text);
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+body[data-page="tasks"] .hero-slim-run-bar:hover {
+    border-color: var(--accent);
+}
+
+body[data-page="tasks"] .hero-slim-run-bar.is-idle {
+    border-color: var(--line);
+    background: var(--panel);
+    color: var(--muted);
+}
+
+body[data-page="tasks"] .hero-live-pulse {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--accent);
+}
+
+body[data-page="tasks"] .hero-slim-run-bar.is-idle .hero-live-pulse {
+    background: var(--muted);
+    opacity: 0.45;
+}
+
+body[data-page="tasks"] .hero-slim-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 500;
+}
+
+body[data-page="tasks"] .hero-slim-meter {
+    display: inline-flex;
+    gap: 3px;
+    width: 68px;
+    height: 6px;
+    flex: none;
+}
+
+body[data-page="tasks"] .hero-slim-meter i {
+    flex: 1;
+    border-radius: 2px;
+    background: var(--meter-track);
+}
+
+body[data-page="tasks"] .hero-slim-meter i.is-filled {
+    background: var(--meter-fill);
+}
+
+body[data-page="tasks"] .hero-slim-value {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent-strong);
+    flex: none;
+}
+
+body[data-page="tasks"] .hero-slim-run-bar.is-idle .hero-slim-value {
+    color: var(--muted);
+}
+
+body[data-page="tasks"] .hero-head-right,
+body[data-page="tasks"] .hero-action-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+}
+
+/* Stage Scrollable Body */
+body[data-page="tasks"] .hero-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+}
+
+/* ===== 2. Default View: Monitor & Logs (25% Left / 75% Wide Logs) ===== */
+body[data-page="tasks"] .hero-monitor-grid {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(270px, 310px) minmax(0, 1fr);
+    gap: 16px;
+}
+
+body[data-page="tasks"] .hero-monitor-left {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+}
+
+body[data-page="tasks"] .hero-progress-card {
+    flex: none;
+    margin: 0;
+    padding: 14px 16px;
+    border-radius: 13px;
+    background: color-mix(in srgb, var(--accent-soft) 36%, var(--panel));
+    border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+}
+
+body[data-page="tasks"] .hero-progress-card.is-idle {
+    background: var(--theme-subtle);
+    border-color: var(--line);
+}
+
+body[data-page="tasks"] .hero-monitor-grid .task-queue-panel,
+body[data-page="tasks"] .hero-monitor-grid .task-log-panel {
+    flex: 1;
+    min-height: 0;
+    padding: 0;
+    border-radius: 13px;
+    background: var(--theme-subtle);
+    border: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+body[data-page="tasks"] .hero-monitor-grid .rail-heading {
+    flex: none;
+    margin: 0;
+    padding: 11px 15px;
+    border-bottom: 1px dashed var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+body[data-page="tasks"] .hero-monitor-grid .rail-heading-title h2 {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+body[data-page="tasks"] .hero-monitor-grid .rail-heading-title > svg {
+    width: 17px;
+    height: 17px;
+}
+
+body[data-page="tasks"] .hero-monitor-grid .rail-sync-state {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+}
+
+body[data-page="tasks"] .hero-monitor-grid .rail-queue-list,
+body[data-page="tasks"] .hero-monitor-grid .rail-log-list {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+    padding: 12px 15px;
+    overscroll-behavior: contain;
+}
+
+body[data-page="tasks"] .hero-monitor-grid .rail-footer {
+    flex: none;
+    margin-top: 0;
+    padding: 8px 15px;
+    border-top: 1px solid var(--line);
+    background: transparent;
+}
+
+/* ===== 3. Config View inside Fixed Stage ===== */
+body[data-page="tasks"] .hero-config-view {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+body[data-page="tasks"] .hero-cfg-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+body[data-page="tasks"] .hero-cfg-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+body[data-page="tasks"] .hero-cfg-tabs-label,
+body[data-page="tasks"] .hero-autosave-hint {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+body[data-page="tasks"] .hero-cfg-tabs-label {
+    font-weight: 600;
+}
+
+body[data-page="tasks"] .hero-cfg-tab {
+    height: 28px;
+    min-height: 28px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--theme-subtle);
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+body[data-page="tasks"] .hero-cfg-tab:hover {
+    color: var(--text);
+    border-color: var(--input-border);
+}
+
+body[data-page="tasks"] .hero-cfg-tab.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-strong);
+    font-weight: 600;
+}
+
+body[data-page="tasks"] .hero-editor-host.pickup-task-module {
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+}
+
+body[data-page="tasks"] .hero-editor-host > .pickup-task-body {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+body[data-page="tasks"] .hero-editor-host [data-task-editor]:not([data-kind="COMBINED"]) {
+    padding: 0;
+}
+
+/* Compact Classification Flow Canvas + Right-Side "本任务最近记录" Card */
+body[data-page="tasks"] .classify-flow-top-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 900px) minmax(260px, 1fr);
+    gap: 16px;
+    align-items: stretch;
+}
+
+body[data-page="tasks"] .classify-flow-canvas-wrap {
+    max-width: 900px;
+    width: 100%;
+    min-width: 0;
+}
+
+body[data-page="tasks"] .classify-flow-grid {
+    column-gap: 20px;
+    row-gap: 8px;
+}
+
+body[data-page="tasks"] .classify-flow-arrow-h {
+    right: -20px;
+    width: 20px;
+}
+
+body[data-page="tasks"] .classify-flow-arrow-h svg {
+    max-width: 100%;
+    height: auto;
+}
+
+body[data-page="tasks"] .classify-flow-turn {
+    height: 18px;
+    margin: 0 calc((100% - 60px) / 8);
+}
+
+body[data-page="tasks"] .classify-turn-upper {
+    height: 9.5px;
+}
+
+body[data-page="tasks"] .classify-turn-lower {
+    top: 8px;
+    height: 9px;
+}
+
+body[data-page="tasks"] .classify-flow-node {
+    padding: 7px 10px;
+    border-radius: 10px;
+    gap: 2px;
+}
+
+body[data-page="tasks"] .classify-node-name {
+    font-size: 13px;
+}
+
+body[data-page="tasks"] .classify-node-val {
+    font-size: 11.5px;
+}
+
+/* Task Recent Records Card (next to Classification Flow & strip for other tasks) */
+body[data-page="tasks"] .task-recent-card {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--theme-subtle);
+    padding: 11px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+body[data-page="tasks"] .task-recent-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px dashed var(--line);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+}
+
+body[data-page="tasks"] .task-recent-count {
+    font-family: var(--mono);
+    font-weight: 500;
+}
+
+body[data-page="tasks"] .task-recent-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1;
+    justify-content: center;
+    min-width: 0;
+}
+
+body[data-page="tasks"] .task-recent-empty {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+body[data-page="tasks"] .task-recent-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 12px;
+    line-height: 1.4;
+    min-width: 0;
+}
+
+body[data-page="tasks"] .task-recent-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--muted);
+    transform: translateY(-1px);
+}
+
+body[data-page="tasks"] .task-recent-dot.is-ok {
+    background: var(--accent);
+}
+
+body[data-page="tasks"] .task-recent-dot.is-warn {
+    background: var(--warning);
+}
+
+body[data-page="tasks"] .task-recent-dot.is-danger {
+    background: var(--danger);
+}
+
+body[data-page="tasks"] .task-recent-time {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    flex: none;
+}
+
+body[data-page="tasks"] .task-recent-msg {
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ===== 4. Lower "已保存任务" 3-Column Soft Card Grid ===== */
+body[data-page="tasks"] .tasks-grid-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px !important;
+    padding-top: 0 !important;
+}
+
+body[data-page="tasks"] .task-display-placeholder > .panel-heading h2 {
+    font-size: 19px;
+}
+
+body[data-page="tasks"] .task-filter-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 4px;
+}
+
+body[data-page="tasks"] .task-filter-pill {
+    height: 29px;
+    min-height: 29px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+body[data-page="tasks"] .task-filter-pill:hover {
+    color: var(--text);
+    border-color: var(--input-border);
+}
+
+body[data-page="tasks"] .task-filter-pill[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-strong);
+    font-weight: 600;
+}
+
+:root body[data-page="tasks"] input.task-list-search {
+    height: 34px;
+    min-height: 34px;
+    width: 190px;
+    padding: 0 11px;
+    border-radius: 9px;
+    font-size: 13px;
+}
+
+body[data-page="tasks"] .task-card-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    align-items: stretch;
+}
+
+body[data-page="tasks"] .task-card-grid > .move-task-list:not([hidden]) {
+    display: contents;
+}
+
+body[data-page="tasks"] .task-card-grid > .move-task-list[hidden] {
+    display: none;
+}
+
+body[data-page="tasks"] .task-draft-staging {
+    display: none !important;
+}
+
+/* Soft Card presentation for each saved task inside the 3-column grid */
+body[data-page="tasks"] .task-card-grid .pickup-task-module {
+    --pickup-padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 15px 17px 13px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--panel);
+    cursor: pointer;
+    transition: border-color 130ms ease-out, box-shadow 130ms ease-out;
+}
+
+body[data-page="tasks"] .task-card-grid .pickup-task-module:hover {
+    border-color: var(--input-border);
+}
+
+body[data-page="tasks"] .task-card-grid .pickup-task-module.is-card-active {
+    border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+}
+
+body[data-page="tasks"] .task-card-grid .pickup-task-module.is-stage-editing {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+body[data-page="tasks"] .task-card-grid .pickup-task-module.is-filtered-out {
+    display: none !important;
+}
+
+body[data-page="tasks"] .task-card-grid .pickup-task-header {
+    min-height: 0;
+    padding: 0;
+    gap: 10px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+
+body[data-page="tasks"] .task-card-grid .pickup-task-title {
+    gap: 11px;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+body[data-page="tasks"] .task-card-grid .pickup-task-title svg {
+    width: 38px;
+    height: 38px;
+    padding: 6px;
+    border-radius: 10px;
+}
+
+body[data-page="tasks"] .task-card-grid .pickup-task-expand {
+    width: 30px;
+    height: 30px;
+    min-height: 30px;
+    flex: 0 0 30px;
+}
+
+body[data-page="tasks"] .task-card-grid input.settings-switch {
+    --switch-width: 44px;
+    --switch-height: 24px;
+    --switch-pad: 3px;
+}
+
+body[data-page="tasks"] .task-card-grid .move-task-result,
+body[data-page="tasks"] .task-card-grid .refresh-task-timing {
+    padding: 0;
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--muted);
+}
+
+body[data-page="tasks"] .task-card-grid .craft-restock-result {
+    padding: 0;
+}
+
+body[data-page="tasks"] .task-card-grid .pickup-task-body {
+    display: none !important;
+}
+
+body[data-page="tasks"] .task-card-d4-foot {
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px dashed color-mix(in srgb, var(--line) 72%, transparent);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+body[data-page="tasks"] .task-card-d4-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+body[data-page="tasks"] .task-card-d4-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--muted);
+    opacity: 0.5;
+}
+
+body[data-page="tasks"] .pickup-task-module.is-card-active .task-card-d4-dot {
+    background: var(--accent);
+    opacity: 1;
+}
+
+body[data-page="tasks"] .pickup-task-module.is-card-active .task-card-d4-kind {
+    color: var(--accent-strong);
+    font-weight: 600;
+}
+
+body[data-page="tasks"] .pickup-task-module.is-stage-editing .task-card-d4-hint {
+    color: var(--accent-strong);
+    font-weight: 600;
+}
+
+/* ===== 5. New Task Categorized Modal Dialog ===== */
+body[data-page="tasks"] .task-creator-dialog {
+    width: min(740px, 92vw);
+    max-width: none;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--panel);
+    color: var(--text);
+}
+
+body[data-page="tasks"] .task-creator-dialog::backdrop {
+    background: var(--drawer-backdrop, rgba(20, 28, 24, 0.36));
+    backdrop-filter: blur(2px);
+}
+
+body[data-page="tasks"] .task-creator-dialog .task-selection-panel {
+    border: 0;
+    border-radius: 16px;
+    padding: 18px 22px 22px;
+    min-height: 0;
+    background: transparent;
+}
+
+body[data-page="tasks"] .task-creator-dialog .panel-heading {
+    margin-bottom: 14px;
+}
+
+body[data-page="tasks"] .task-creator-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+body[data-page="tasks"] .task-creator-group-title {
+    margin: 0 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+}
+
+body[data-page="tasks"] .task-creator-dialog .move-task-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+body[data-page="tasks"] .task-creator-dialog .move-task-option {
+    min-height: 68px;
+    padding: 11px 14px;
+    border-radius: 11px;
+}
+
+/* ===== 6. Responsive Breakpoints ===== */
+@media (max-width: 1180px) {
+    body[data-page="tasks"] .classify-flow-top-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    body[data-page="tasks"] .task-card-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 960px) {
+    body[data-page="tasks"] .task-hero-stage {
+        height: auto;
+        min-height: 440px;
+    }
+
+    body[data-page="tasks"] .hero-header {
+        height: auto;
+        padding: 10px 14px;
+        flex-wrap: wrap;
+    }
+
+    body[data-page="tasks"] .hero-monitor-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    body[data-page="tasks"] .hero-monitor-grid .rail-queue-list,
+    body[data-page="tasks"] .hero-monitor-grid .rail-log-list {
+        max-height: 260px;
+    }
+}
+
+@media (max-width: 680px) {
+    body[data-page="tasks"] .task-card-grid,
+    body[data-page="tasks"] .task-creator-dialog .move-task-options {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    :root body[data-page="tasks"] input.task-list-search {
+        width: 100%;
+    }
+}

@@ -332,15 +332,17 @@ class IndependentClassificationAcceptanceTest {
         game.chest(LEFT, glass(8));
         game.chest(SECOND, glass(12));
         var task = (TaskModuleExecutor.Yieldable) world.classification(false);
-        yieldAfterWithdrawal(task, 1);
-        game.chest(SECOND, glass(5));
-        world.context.workspace().warehouse().observe(new ContainerTarget(SECOND, "minecraft:barrel"), Map.of(GLASS, 5));
+        until(task, () -> !offers(SECOND, true).isEmpty());
+        task.requestYield(false);
+        until(task, task::yielded);
+        game.chest(LEFT, glass(5));
+        world.context.workspace().warehouse().observe(new ContainerTarget(LEFT, "minecraft:chest"), Map.of(GLASS, 5));
         task.resumeAfterFood();
         var result = finish(task, TaskModuleState.SUCCEEDED);
-        assertEquals(2, Collections.frequency(game.reads, SECOND));
-        assertEquals(List.of(Map.of(GLASS, 5)), offers(SECOND, true));
-        assertEquals(Map.of(GLASS, 13), stock(BIN));
-        assertTrue(result.message().contains("已分 13 件，异常 0 条"), result::message);
+        assertEquals(2, Collections.frequency(game.reads, LEFT));
+        assertEquals(List.of(Map.of(GLASS, 5)), offers(LEFT, true));
+        assertEquals(Map.of(GLASS, 17), stock(BIN));
+        assertTrue(result.message().contains("已分 17 件，异常 0 条"), result::message);
     }
 
     private void yieldAfterWithdrawal(TaskModuleExecutor.Yieldable task, int visits) {
@@ -372,15 +374,17 @@ class IndependentClassificationAcceptanceTest {
     @Test void resumePrepacksNewPickupTogetherWithExistingStacks() {
         glassBin(mixed(1, false));
         stoneBin();
-        game.chest(LEFT, new ItemStack(Items.STONE, 1));
-        game.chest(SECOND, stacks(26));
+        game.chest(SECOND, new ItemStack(Items.STONE, 1));
+        game.chest(LEFT, stacks(26));
         var task = (TaskModuleExecutor.Yieldable) world.classification(true);
-        yieldAfterWithdrawal(task, 1);
-        game.chest(LEFT, glass(64), box());
+        until(task, () -> !offers(SECOND, true).isEmpty());
+        task.requestYield(false);
+        until(task, task::yielded);
+        game.chest(SECOND, glass(64), box());
         task.resumeTurn();
         var result = finish(task, TaskModuleState.SUCCEEDED);
         assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(BIN));
-        assertTrue(stock(LEFT).isEmpty() && stock(SECOND).isEmpty());
+        assertTrue(stock(SECOND).isEmpty() && stock(LEFT).isEmpty());
         assertTrue(result.message().contains("已分 1729 件，异常 0 条"), result::message);
     }
 
@@ -848,12 +852,12 @@ class IndependentClassificationAcceptanceTest {
         game.chest(LEFT, glass(17));
         game.chest(SECOND, new ItemStack(Items.STONE, 6));
         complete(false);
-        assertEquals(List.of(take(LEFT, Map.of(GLASS, 17)), take(SECOND, Map.of(STONE, 6)),
+        assertEquals(List.of(take(SECOND, Map.of(STONE, 6)), take(LEFT, Map.of(GLASS, 17)),
                 send(BIN, GLASS, 17), send(NEXT, STONE, 6)), game.visits);
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void deliversEachConfiguredZoneInOrderBeforeOverflow(boolean reverseZones) {
+    void routesIndependentGoodsByStandRegardlessOfZoneOrderBeforeOverflow(boolean reverseZones) {
         var logs = new CategoryZoneDefinition(UUID.randomUUID(), "A", List.of(
                 world.binding(NEXT, Blocks.BIRCH_LOG.defaultBlockState(), StoragePolicy.DEFAULT),
                 world.binding(BIN, Blocks.SPRUCE_LOG.defaultBlockState(), mixed(0, false))));
@@ -881,8 +885,7 @@ class IndependentClassificationAcceptanceTest {
         var boxedA = send(BIN, boxKey, 1);
         var looseB = send(PARTIAL, "minecraft:oak_log", 11);
         var overflowDelivery = send(OVERFLOW, "minecraft:andesite", 5);
-        assertEquals(reverseZones ? List.of(load, looseB, looseA, boxedA, overflowDelivery)
-                : List.of(load, looseA, boxedA, looseB, overflowDelivery), game.visits);
+        assertEquals(List.of(load, boxedA, looseA, looseB, overflowDelivery), game.visits);
         assertEquals(List.of(Map.of("minecraft:spruce_log", FULL)), boxesAt(BIN));
         assertEquals(looseA.offered(), stock(NEXT));
         assertEquals(looseB.offered(), stock(PARTIAL));
@@ -995,11 +998,11 @@ class IndependentClassificationAcceptanceTest {
     @Test void deliversFullCargoBeforeCollectingFromTheSecondChestWithAnEmptyHotbar() {
         glassBin(StoragePolicy.DEFAULT);
         stoneBin();
-        game.chest(LEFT, stacks(27));
-        game.chest(SECOND, new ItemStack(Items.STONE, 3));
+        game.chest(SECOND, stacks(27));
+        game.chest(LEFT, new ItemStack(Items.STONE, 3));
         complete(false);
-        assertEquals(List.of(take(LEFT, Map.of(GLASS, FULL)), send(BIN, GLASS, FULL),
-                take(SECOND, Map.of(STONE, 3)), send(NEXT, STONE, 3)), game.visits);
+        assertEquals(List.of(take(SECOND, Map.of(GLASS, FULL)), send(BIN, GLASS, FULL),
+                take(LEFT, Map.of(STONE, 3)), send(NEXT, STONE, 3)), game.visits);
     }
 
     @Test void borrowsThePackingShellIntoTheHotbarWithAllCargoSlotsFull() {
@@ -1070,11 +1073,11 @@ class IndependentClassificationAcceptanceTest {
         var almostFull = stacks(27);
         almostFull[0] = glass(60);
         game.chest(BIN, almostFull);
-        game.chest(LEFT, glass(64), new ItemStack(Items.STONE, 64));
-        game.chest(SECOND, glass(4));
+        game.chest(SECOND, glass(64), new ItemStack(Items.STONE, 64));
+        game.chest(LEFT, glass(4));
         var result = complete(false);
-        assertEquals(List.of(take(LEFT, Map.of(GLASS, 64, STONE, 64)),
-                send(BIN, GLASS, 64), send(NEXT, STONE, 64), take(SECOND, Map.of(GLASS, 4)),
+        assertEquals(List.of(take(SECOND, Map.of(GLASS, 64, STONE, 64)),
+                send(BIN, GLASS, 64), send(NEXT, STONE, 64), take(LEFT, Map.of(GLASS, 4)),
                 send(OVERFLOW, GLASS, 64)), game.visits);
         assertTrue(result.message().contains("已分 132 件，异常 0 条"), result::message);
     }
@@ -1088,13 +1091,13 @@ class IndependentClassificationAcceptanceTest {
         var almostFull = stacks(27);
         almostFull[0] = glass(58);
         game.chest(BIN, almostFull);
-        game.chest(LEFT, glass(64), new ItemStack(Items.STONE, 64));
-        game.chest(SECOND, glass(6), new ItemStack(Items.STONE, 64), new ItemStack(Items.STONE, 4));
+        game.chest(SECOND, glass(64), new ItemStack(Items.STONE, 64));
+        game.chest(LEFT, glass(6), new ItemStack(Items.STONE, 64), new ItemStack(Items.STONE, 4));
         var result = complete(preprocess);
-        assertEquals(List.of(take(LEFT, Map.of(GLASS, 64, STONE, 64)), send(BIN, GLASS, 64),
-                send(NEXT, STONE, 64), take(SECOND, Map.of(GLASS, 6, STONE, 64)),
+        assertEquals(List.of(take(SECOND, Map.of(GLASS, 64, STONE, 64)), send(BIN, GLASS, 64),
+                send(NEXT, STONE, 64), take(LEFT, Map.of(GLASS, 6, STONE, 64)),
                 send(NEXT, STONE, 64), send(OVERFLOW, GLASS, 64),
-                take(SECOND, Map.of(STONE, 4)), send(NEXT, STONE, 4)), game.visits);
+                take(LEFT, Map.of(STONE, 4)), send(NEXT, STONE, 4)), game.visits);
         assertTrue(result.message().contains("已分 202 件，异常 0 条"), result::message);
         assertTrue(world.context.workspace().managedItems().isEmpty());
     }
@@ -1118,15 +1121,15 @@ class IndependentClassificationAcceptanceTest {
         glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
         stoneBin();
         lockAllBut(2, 1);
-        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 64), box());
-        game.chest(SECOND, new ItemStack(Items.STONE, 9));
+        game.chest(SECOND, glass(8), new ItemStack(Items.STONE, 64), box());
+        game.chest(LEFT, new ItemStack(Items.STONE, 9));
         var task = world.classification(false);
         until(task, () -> !offers(NEXT, false).isEmpty());
         task.requestStop();
         finish(task, TaskModuleState.SUCCEEDED);
         assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
-        assertEquals(Map.of(STONE, 9), stock(SECOND));
-        assertTrue(offers(SECOND, true).isEmpty());
+        assertEquals(Map.of(STONE, 9), stock(LEFT));
+        assertTrue(offers(LEFT, true).isEmpty());
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -1201,13 +1204,13 @@ class IndependentClassificationAcceptanceTest {
         var shell = Map.of(MinecraftItemIdentity.key(box()), 1);
         assertEquals(List.of(BIN), world.placements.stream().map(r -> r.constraints().anchor()).toList());
         assertTrue(world.recoveries.isEmpty());
-        assertEquals(borrowShell ? 1L : 0L, offers(LEFT, true).stream().filter(shell::equals).count());
+        assertEquals(borrowShell ? 1L : 0L, offers(LEFT, true).stream().filter(shell::equals).count(), game.visits::toString);
         assertEquals(List.of(shell), offers(LEFT, false));
         assertEquals(shell, stock(LEFT));
         assertEquals(FULL, stock(NEXT).get(GLASS));
-        int firstOverflow = borrowShell ? 127 : 63;
-        assertEquals(List.of(Map.of(GLASS, firstOverflow), Map.of(GLASS, 3)), offers(OVERFLOW, false));
-        assertEquals(Map.of(GLASS, firstOverflow + 3), stock(OVERFLOW));
+        int secondOverflow = borrowShell ? 67 : 3;
+        assertEquals(List.of(Map.of(GLASS, 63), Map.of(GLASS, secondOverflow)), offers(OVERFLOW, false));
+        assertEquals(Map.of(GLASS, 63 + secondOverflow), stock(OVERFLOW));
         assertEquals(Map.of("minecraft:stonecutter", 1), stock(PARTIAL));
         assertTrue(world.context.workspace().managedItems().isEmpty());
         assertTrue(result.message().contains("按上限保留空盒 1 个"), result::message);
@@ -1309,10 +1312,11 @@ class IndependentClassificationAcceptanceTest {
         game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 64), new ItemStack(Items.STONE, 6), box());
         complete(preprocess);
         assertEquals(take(LEFT, Map.of(GLASS, 8, STONE, 64)), game.visits.getFirst());
-        assertEquals(send(NEXT, STONE, 64), game.visits.get(1));
-        assertEquals(take(LEFT, Map.of(STONE, 6)), game.visits.get(2));
-        assertEquals(take(LEFT, Map.of(MinecraftItemIdentity.key(box()), 1)), game.visits.get(3));
-        assertEquals(send(NEXT, STONE, 6), game.visits.get(4));
+        // The shell is at our feet and taking it still leaves the stone deliverable.
+        assertEquals(take(LEFT, Map.of(MinecraftItemIdentity.key(box()), 1)), game.visits.get(1));
+        assertEquals(send(NEXT, STONE, 64), game.visits.get(2));
+        assertEquals(take(LEFT, Map.of(STONE, 6)), game.visits.get(5));
+        assertEquals(send(NEXT, STONE, 6), game.visits.get(6));
         assertEquals(3, offers(LEFT, true).size());
         assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
         assertEquals(List.of(Map.of(STONE, 64), Map.of(STONE, 6)), offers(NEXT, false));
@@ -1320,7 +1324,46 @@ class IndependentClassificationAcceptanceTest {
         assertFalse(game.containers.containsKey(SITE));
     }
 
-    @Test void finishesBothDirectLoadsBeforeDetouringToTheEmptyBoxWarehouse() {
+    @ParameterizedTest @ValueSource(ints = {1, 2})
+    void combinesTwoLoansAtOneWarehouseWhenBothBoxesFit(int spare) {
+        lockAllBut(2, spare);
+        var boxed = new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null);
+        glassBin(boxed);
+        world.bind(NEXT, Blocks.STONE.defaultBlockState(), boxed);
+        game.chest(NEXT);
+        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 6));
+        game.chest(EMPTY, box(), box());
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
+        complete(false);
+        assertEquals(Collections.nCopies(2 / spare, Map.of(MinecraftItemIdentity.key(box()), spare)), offers(EMPTY, true));
+        assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
+        assertEquals(List.of(Map.of(STONE, 6)), boxesAt(NEXT));
+        assertEquals(Map.of("minecraft:bread", (34 - spare) * 64), MaterialCollectionWorld.counts(game.backpack));
+        assertTrue(world.context.workspace().managedItems().isEmpty());
+    }
+
+    @ParameterizedTest @ValueSource(ints = {0, 1})
+    void picksUpAnOnRouteShellOnlyWhenThereIsRoom(int spare) {
+        var supply = new BlockPosition(7, 64, 0);
+        glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        stoneBin();
+        lockAllBut(2, spare);
+        game.backpack.setItem(9, glass(8));
+        game.backpack.setItem(10, new ItemStack(Items.STONE, 6));
+        game.chest(supply, box());
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(supply), false, 0));
+        complete(false);
+        var takeBox = take(supply, Map.of(MinecraftItemIdentity.key(box()), 1));
+        var sendStone = send(NEXT, STONE, 6);
+        assertEquals(1, Collections.frequency(game.visits, takeBox));
+        assertEquals(spare > 0, game.visits.indexOf(takeBox) < game.visits.indexOf(sendStone), game.visits::toString);
+        assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
+        assertEquals(Map.of(STONE, 6), stock(NEXT));
+    }
+
+    @Test void takesNearbySupplyBeforeReturningForDistantUnrelatedStock() {
         glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
         stoneBin();
         lockAllBut(2, 1);
@@ -1330,8 +1373,8 @@ class IndependentClassificationAcceptanceTest {
                 new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
         complete(true);
         assertEquals(List.of(take(LEFT, Map.of(GLASS, 8, STONE, 64)), send(NEXT, STONE, 64),
-                take(LEFT, Map.of(STONE, 6)), send(NEXT, STONE, 6),
-                take(EMPTY, Map.of(MinecraftItemIdentity.key(box()), 1))), game.visits.subList(0, 5));
+                take(EMPTY, Map.of(MinecraftItemIdentity.key(box()), 1))), game.visits.subList(0, 3));
+        assertEquals(List.of(take(LEFT, Map.of(STONE, 6)), send(NEXT, STONE, 6)), game.visits.subList(5, 7));
         assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
         assertTrue(world.context.workspace().managedItems().isEmpty());
     }
@@ -1366,9 +1409,9 @@ class IndependentClassificationAcceptanceTest {
         game.chest(SECOND, glass(64), glass(64), box());
         complete(true);
         String shell = MinecraftItemIdentity.key(box());
-        assertEquals(List.of(take(LEFT, Map.of(GLASS, 26 * 64)), take(SECOND, Map.of(GLASS, 64)),
+        assertEquals(List.of(take(SECOND, Map.of(GLASS, 128)), take(LEFT, Map.of(GLASS, 25 * 64)),
                 take(SECOND, Map.of(shell, 1)), send(SITE, GLASS, FULL)), game.visits.subList(0, 4));
-        assertEquals(List.of(Map.of(GLASS, 64), Map.of(MinecraftItemIdentity.key(box(stacks(27))), 1)), offers(BIN, false));
+        assertEquals(List.of(Map.of(GLASS, 64), Map.of(MinecraftItemIdentity.key(box(stacks(27))), 1)), offers(BIN, false), game.visits::toString);
         assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(BIN));
         assertEquals(64, stock(NEXT).get(STONE));
         assertTrue(stock(LEFT).isEmpty() && stock(SECOND).isEmpty());
@@ -1385,7 +1428,7 @@ class IndependentClassificationAcceptanceTest {
         game.chest(SECOND, glass(64));
         overflow();
         complete(preprocess);
-        assertEquals(List.of(take(LEFT, Map.of(STONE, 64)), take(SECOND, Map.of(GLASS, 64)),
+        assertEquals(List.of(take(SECOND, Map.of(GLASS, 64)), take(LEFT, Map.of(STONE, 64)),
                 send(BIN, GLASS, 64), send(NEXT, STONE, 64), take(LEFT, Map.of(MinecraftItemIdentity.key(mixedBox), 1))),
                 game.visits.subList(0, 5));
         assertEquals(List.of(Map.of(STONE, 64), Map.of(MinecraftItemIdentity.key(mixedBox), 1),
@@ -1432,16 +1475,17 @@ class IndependentClassificationAcceptanceTest {
     void cancellationBetweenSourceChestsReturnsTheWholeLoad(boolean secondVisitScheduled) {
         glassBin(StoragePolicy.DEFAULT);
         stoneBin();
-        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 6));
-        game.chest(SECOND, glass(5));
+        game.chest(SECOND, glass(8), new ItemStack(Items.STONE, 6));
+        game.chest(LEFT, glass(5));
         var task = world.classification(false);
         until(task, () -> !game.visits.isEmpty());
         if (secondVisitScheduled) awaitWithdrawalPlan(task);
         task.requestStop();
         var result = finish(task, TaskModuleState.SUCCEEDED);
         var items = Map.of(GLASS, 8, STONE, 6);
-        assertEquals(List.of(take(LEFT, items), new MaterialCollectionWorld.Visit(LEFT, false, items)), game.visits);
-        assertEquals(items, stock(LEFT));
+        assertEquals(List.of(take(SECOND, items), new MaterialCollectionWorld.Visit(LEFT, false, items)), game.visits);
+        assertEquals(Map.of(GLASS, 13, STONE, 6), stock(LEFT));
+        assertTrue(stock(SECOND).isEmpty());
         assertTrue(result.message().contains("已退回待分类区"), result::message);
         assertTrue(game.backpack.isEmpty());
     }
@@ -1512,8 +1556,8 @@ class IndependentClassificationAcceptanceTest {
         game.chest(SECOND, mixedLoad(8, 2));
         complete(true);
 
-        assertEquals(List.of(Map.of(GLASS, 23 * 64), Map.of(GLASS, 4 * 64),
-                Map.of(GLASS, 19 * 64), Map.of(GLASS, 8 * 64)), offers(SITE, true).subList(0, 4));
+        assertEquals(List.of(Map.of(GLASS, 8 * 64), Map.of(GLASS, 19 * 64),
+                Map.of(GLASS, 4 * 64), Map.of(GLASS, 23 * 64)), offers(SITE, true).subList(0, 4));
         assertEquals(List.of(Map.of(GLASS, FULL), Map.of(GLASS, FULL)), boxesAt(BIN));
         assertEquals(1, offers(BIN, false).size());
         assertEquals(List.of(Map.of(STONE, 10 * 64)), offers(NEXT, false));
@@ -1531,7 +1575,7 @@ class IndependentClassificationAcceptanceTest {
         complete(true);
         assertEquals(List.of(Map.of(GLASS, FULL), Map.of(GLASS, FULL)), boxesAt(BIN));
         assertEquals(1, offers(BIN, false).size());
-        assertEquals(List.of(Map.of(STONE, 8 * 64)), offers(NEXT, false));
+        assertEquals(List.of(Map.of(STONE, 8 * 64)), offers(NEXT, false), game.visits::toString);
         assertTrue(world.placements.stream().allMatch(p -> Set.of(LEFT, SECOND).contains(p.constraints().anchor())));
         assertTrue(stock(LEFT).isEmpty() && stock(SECOND).isEmpty() && game.backpack.isEmpty());
     }
@@ -1593,7 +1637,7 @@ class IndependentClassificationAcceptanceTest {
         var placed = world.placements.stream().map(r -> r.boxes().getFirst()).toList();
         assertFalse(placed.contains(MinecraftItemIdentity.key(full)));
         assertTrue(placed.containsAll(List.of(MinecraftItemIdentity.key(half), MinecraftItemIdentity.key(mixed))));
-        assertEquals(List.of(Map.of(GLASS, 13 * 64), Map.of(GLASS, 14 * 64)), offers(SITE, true));
+        assertEquals(List.of(Map.of(GLASS, 14 * 64), Map.of(GLASS, 13 * 64)), offers(SITE, true));
         assertEquals(List.of(Map.of(GLASS, FULL)), offers(SITE, false));
         assertEquals(3, placed.size());
         assertTrue(offers(EMPTY, true).isEmpty());
@@ -1619,7 +1663,7 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(16, stock(BIN).get("minecraft:snowball"));
         assertEquals(Set.of(Map.of(GLASS, FULL), Map.of("minecraft:snowball", 4)), Set.copyOf(boxesAt(BIN)));
         assertEquals(2, boxesAt(BIN).size());
-        assertEquals(Map.of(GLASS, 64), offers(BIN, false).getFirst());
+        assertEquals(List.of(Map.of("minecraft:snowball", 16), Map.of(GLASS, 64)), offers(BIN, false).subList(0, 2));
         assertTrue(game.backpack.isEmpty());
     }
 
@@ -1905,15 +1949,15 @@ class IndependentClassificationAcceptanceTest {
         glassBin(StoragePolicy.DEFAULT);
         stoneBin();
         lockAllBut(2, 0);
-        game.chest(LEFT, glass(64), new ItemStack(Items.STONE, 64));
-        game.chest(SECOND, glass(19));
+        game.chest(SECOND, glass(64), new ItemStack(Items.STONE, 64));
+        game.chest(LEFT, glass(19));
         var task = world.classification(false);
         until(task, () -> !offers(BIN, false).isEmpty());
         task.requestStop();
         finish(task, TaskModuleState.SUCCEEDED);
-        assertEquals(List.of(take(LEFT, Map.of(GLASS, 64, STONE, 64)), send(BIN, GLASS, 64),
+        assertEquals(List.of(take(SECOND, Map.of(GLASS, 64, STONE, 64)), send(BIN, GLASS, 64),
                 send(NEXT, STONE, 64)), game.visits);
-        assertEquals(Map.of(GLASS, 19), stock(SECOND));
+        assertEquals(Map.of(GLASS, 19), stock(LEFT));
         assertEquals(Map.of("minecraft:bread", 34 * 64), MaterialCollectionWorld.counts(game.backpack));
         assertEquals(game.visits.getLast().at(), world.position);
     }
@@ -1930,8 +1974,9 @@ class IndependentClassificationAcceptanceTest {
         finish(task, TaskModuleState.SUCCEEDED);
         assertFalse(game.containers.containsKey(SITE));
         assertEquals(List.of(Map.of(GLASS, 15)), boxesAt(LEFT));
-        assertEquals(5, stock(LEFT).get(GLASS));
-        assertTrue(offers(SECOND, true).isEmpty() && offers(BIN, false).isEmpty());
+        assertEquals(14, stock(LEFT).get(GLASS));
+        assertEquals(List.of(Map.of(GLASS, 9)), offers(SECOND, true));
+        assertTrue(stock(SECOND).isEmpty() && offers(BIN, false).isEmpty());
         assertEquals(1, world.recoveries.size());
         assertTrue(game.backpack.isEmpty());
         assertEquals(LEFT, world.position);

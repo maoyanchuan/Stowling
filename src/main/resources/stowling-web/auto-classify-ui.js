@@ -45,6 +45,8 @@
         dirty: false,
         active: false,
         expanded: false,
+        flowStep: "source",
+        flowHideSkipped: false,
         phase: {collection: false, pickup: false,
             classification: false, followUp: false, warehouse: false}
     };
@@ -102,24 +104,44 @@
         warehouseBody: document.querySelector("#robot-warehouse-body"),
         cacheOriginSlot: document.querySelector("#auto-cache-origin-slot"),
         cleanupHost: document.querySelector("#auto-cleanup-settings"),
-        classifyRequiredSection: document.querySelector("#classify-required-section"),
-        classifyMoreSection: document.querySelector("#classify-more-section"),
-        classifyMoreDescription: document.querySelector("#classify-more-description"),
-        classifyMoreCount: document.querySelector("#classify-more-count"),
+        classifyFlowSection: document.querySelector("#classify-flow-section"),
+        classifyFlowCanvas: document.querySelector("#classify-flow-canvas"),
+        classifyFlowHideSkipped: document.querySelector("#classify-flow-hide-skipped"),
+        classifyFlowStage: document.querySelector("#classify-flow-stage"),
+        classifyStageStepPill: document.querySelector("#classify-stage-step-pill"),
+        classifyStageTitle: document.querySelector("#classify-stage-title"),
+        classifyStageReset: document.querySelector("#classify-stage-reset"),
+        classifyStagePrev: document.querySelector("#classify-stage-prev"),
+        classifyStageNext: document.querySelector("#classify-stage-next"),
         classifySourceSlot: document.querySelector("#classify-source-slot"),
         classifyTargetsSlot: document.querySelector("#classify-targets-slot"),
         classifyEmptyWarehouse: document.querySelector("#classify-empty-box-warehouse"),
+        classifyEmptyRetainHost: document.querySelector("#classify-empty-retain-host"),
+        classifyEmptyRetainToggle: document.querySelector("#classify-empty-cache-retain"),
+        classifyEmptyLimitWrap: document.querySelector("#classify-empty-limit-wrap"),
+        classifyEmptyLimit: document.querySelector("#classify-empty-cache-limit"),
         classifyOverflowLocations: document.querySelector("#classify-overflow-locations"),
         classifyOverflowOrder: document.querySelector("#classify-overflow-order"),
         classifyUnclassifiableLocation: document.querySelector("#classify-unclassifiable-location"),
         classifyPreprocessSlot: document.querySelector("#classify-preprocess-slot"),
-        classifyEmptyRetainHost: document.querySelector("#classify-empty-retain-host"),
         classifyFollowUpSlot: document.querySelector("#classify-followup-slot"),
         classifyYieldSlot: document.querySelector("#classify-yield-slot"),
-        classifyCleanupReturnSource: document.querySelector("#classify-cleanup-return-source"),
+        classifyCleanupMode: document.querySelector("#classify-cleanup-mode"),
         classifyCleanupDestinationWrap: document.querySelector("#classify-cleanup-destination-wrap"),
         classifyCleanupDestination: document.querySelector("#classify-cleanup-destination")
     };
+    const CLASSIFY_FLOW_STEPS = [
+        {row: 1, key: "source", idx: "01", name: "待分类物品", required: true, optional: false},
+        {row: 1, key: "preprocess", idx: "02", name: "分类预处理", required: false, optional: true},
+        {row: 1, key: "emptyWarehouse", idx: "03", name: "空盒补给", required: false, optional: true},
+        {row: 1, key: "targets", idx: "04", name: "目标分类区", required: true, optional: false},
+        {row: 2, key: "overflow", idx: "05", name: "溢出物品", required: false, optional: true},
+        {row: 2, key: "unclassifiable", idx: "06", name: "不可分类物品", required: false, optional: true},
+        {row: 2, key: "followUp", idx: "07", name: "后续任务", required: false, optional: true},
+        {row: 2, key: "interrupt", idx: "08", name: "中断处理", required: false, optional: false}
+    ];
+    let flowLayoutKey = "";
+    const flowNodeRefs = new Map();
     const pickupParamsRoot = document.querySelector("#auto-pickup-params-settings");
     const pickupParamsSettings = pickupParamsRoot && typeof window.StowlingSettings?.bindDisclosure === "function"
         ? window.StowlingSettings.bindDisclosure(
@@ -134,36 +156,6 @@
             document.querySelector("#auto-packing-summary"),
             document.querySelector("#auto-packing-options"))
         : null;
-    const classifyMoreSettings = elements.classifyMoreSection
-        && typeof window.StowlingSettings?.bindDisclosure === "function"
-        ? window.StowlingSettings.bindDisclosure(
-            elements.classifyMoreSection,
-            document.querySelector("#classify-more-summary"),
-            document.querySelector("#classify-more-options"))
-        : null;
-    let classifyEmptyRetain = null;
-    if (elements.classifyEmptyRetainHost && typeof window.StowlingSettings?.optionalSection === "function") {
-        const retainToggle = document.createElement("input");
-        retainToggle.id = "classify-empty-cache-retain";
-        const limitInput = document.createElement("input");
-        limitInput.id = "classify-empty-cache-limit";
-        limitInput.type = "number";
-        limitInput.min = "0";
-        limitInput.max = "3456";
-        limitInput.step = "1";
-        limitInput.required = true;
-        limitInput.value = "9";
-        const limitRow = Stowling.element("label", "move-field");
-        limitRow.append(Stowling.element("span", "", "缓存保留数量（个）"), limitInput);
-        const limitBody = Stowling.element("div", "");
-        limitBody.append(limitRow);
-        const section = window.StowlingSettings.optionalSection("缓存留存空盒",
-            "来源处最多保留此数量，超出归还空盒仓库。", retainToggle, limitBody);
-        section.root.id = "classify-empty-retain-settings";
-        const description = section.root.querySelector(".settings-option-header .settings-description");
-        elements.classifyEmptyRetainHost.append(section.root);
-        classifyEmptyRetain = {toggle: retainToggle, limit: limitInput, description, ...section};
-    }
     const rows = new Map();
     let formHost = elements.draftBody;
     for (const content of elements.form.querySelectorAll(
@@ -205,8 +197,11 @@
             [/物品来源|缓存位置|来源容器/, "auto-cache-location"], [/分类区|分类目标/, "auto-classification-targets"]
         ]);
         if (classification && located?.field) {
-            if (elements.classifyMoreSection?.contains(located.field)) {
-                classifyMoreSettings?.setExpanded(true);
+            const panel = located.field.closest?.("[data-flow-panel]");
+            if (panel?.dataset?.flowPanel) {
+                state.flowHideSkipped = false;
+                state.flowStep = panel.dataset.flowPanel;
+                updateControls();
             }
         }
         return located;
@@ -387,7 +382,7 @@
 
     /** @param {boolean} classification @returns {void} */
     function syncSectionLayout(classification) {
-        if (!elements.classifyRequiredSection) return;
+        if (!elements.classifyFlowSection) return;
         const sourceRow = elements.cache?.closest?.(".move-field") || null;
         const targetsRow = elements.targets?.closest?.(".move-field") || null;
         const preprocessRow = elements.sourceBoxPreprocessingRow || null;
@@ -553,23 +548,25 @@
             ];
             const emptyBox = draft.facilities?.emptyBoxWarehouse || {};
             populateSelect(elements.classifyEmptyWarehouse, boxLocations,
-                emptyBox.enabled ? (emptyBox.warehouseRef || "") : "", "不启用");
+                emptyBox.enabled ? (emptyBox.warehouseRef || "") : "", "不启用（跳过）");
             Picker.group(elements.classifyEmptyWarehouse, undefined, "regions", false);
         }
-        if (classifyEmptyRetain) {
-            const emptyBox = draft.facilities?.emptyBoxWarehouse || {};
-            classifyEmptyRetain.toggle.checked = emptyBox.retainInCache !== false;
-            classifyEmptyRetain.limit.value = String(emptyBox.cacheLimit ?? 9);
+        const emptyBox = draft.facilities?.emptyBoxWarehouse || {};
+        if (elements.classifyEmptyRetainToggle) {
+            elements.classifyEmptyRetainToggle.checked = emptyBox.retainInCache !== false;
+        }
+        if (elements.classifyEmptyLimit) {
+            elements.classifyEmptyLimit.value = String(emptyBox.cacheLimit ?? 9);
         }
         renderOverflowLocations();
         if (elements.classifyUnclassifiableLocation) {
             populateSelect(elements.classifyUnclassifiableLocation, cachePlaces,
-                draft.remainderPolicy?.unclassifiableDestinationRef || "", "不启用",
+                draft.remainderPolicy?.unclassifiableDestinationRef || "", "不启用（跳过）",
                 {showStorageMode: true});
             Picker.group(elements.classifyUnclassifiableLocation, undefined, "regions", false);
         }
-        if (elements.classifyCleanupReturnSource) {
-            elements.classifyCleanupReturnSource.checked = draft.cleanupReturnToSource !== false;
+        if (elements.classifyCleanupMode) {
+            elements.classifyCleanupMode.value = draft.cleanupReturnToSource !== false ? "SOURCE" : "CUSTOM";
         }
         if (elements.classifyCleanupDestination) {
             populateSelect(elements.classifyCleanupDestination, cachePlaces,
@@ -593,10 +590,12 @@
         }
         if (kind === "CLASSIFICATION") {
             const emptyWarehouseRef = elements.classifyEmptyWarehouse?.value || "";
-            const retainChecked = classifyEmptyRetain ? classifyEmptyRetain.toggle.checked : true;
-            const limitRaw = classifyEmptyRetain ? classifyEmptyRetain.limit.value : "9";
-            const returnToSource = elements.classifyCleanupReturnSource
-                ? elements.classifyCleanupReturnSource.checked : true;
+            const retainChecked = elements.classifyEmptyRetainToggle
+                ? elements.classifyEmptyRetainToggle.checked : true;
+            const limitRaw = elements.classifyEmptyLimit
+                ? elements.classifyEmptyLimit.value : "9";
+            const returnToSource = elements.classifyCleanupMode
+                ? elements.classifyCleanupMode.value !== "CUSTOM" : true;
             const previousOverflow = state.draft.remainderPolicy?.overflowDestinationRefs || [];
             const selectedOverflow = elements.classifyOverflowLocations
                 ? Array.from(elements.classifyOverflowLocations.selectedOptions, option => option.value)
@@ -930,6 +929,304 @@
     }
 
     /** @returns {void} */
+    function closeOpenStageDrawer() {
+        const closeBtn = elements.classifyFlowStage?.querySelector?.(
+            ".coord-inline-drawer:not([hidden]) .coord-drawer-close");
+        if (closeBtn && typeof closeBtn.click === "function") closeBtn.click();
+    }
+
+    /** @param {boolean} [dashed] @returns {HTMLElement} */
+    function buildFlowArrowH(dashed = false) {
+        const wrap = Stowling.element("span",
+            dashed ? "classify-flow-arrow-h is-dashed" : "classify-flow-arrow-h");
+        wrap.setAttribute("aria-hidden", "true");
+        if (typeof document.createElementNS === "function") {
+            const ns = "http://www.w3.org/2000/svg";
+            const svg = document.createElementNS(ns, "svg");
+            svg.setAttribute("width", "24");
+            svg.setAttribute("height", "14");
+            svg.setAttribute("viewBox", "0 0 24 14");
+            svg.setAttribute("fill", "none");
+            const line = document.createElementNS(ns, "line");
+            line.setAttribute("x1", "2");
+            line.setAttribute("y1", "7");
+            line.setAttribute("x2", "17");
+            line.setAttribute("y2", "7");
+            line.setAttribute("stroke", "currentColor");
+            line.setAttribute("stroke-width", "1.5");
+            line.setAttribute("stroke-linecap", "round");
+            if (dashed) line.setAttribute("stroke-dasharray", "3 3");
+            const path = document.createElementNS(ns, "path");
+            path.setAttribute("d", "M14.5 3.5L19 7L14.5 10.5");
+            path.setAttribute("stroke", "currentColor");
+            path.setAttribute("stroke-width", "1.5");
+            path.setAttribute("stroke-linecap", "round");
+            path.setAttribute("stroke-linejoin", "round");
+            svg.append(line, path);
+            wrap.append(svg);
+        }
+        return wrap;
+    }
+
+    /** @returns {HTMLElement} */
+    function buildFlowTurn() {
+        const turn = Stowling.element("div", "classify-flow-turn");
+        turn.setAttribute("aria-hidden", "true");
+        turn.append(
+            Stowling.element("span", "classify-turn-upper"),
+            Stowling.element("span", "classify-turn-lower")
+        );
+        if (typeof document.createElementNS === "function") {
+            const ns = "http://www.w3.org/2000/svg";
+            const svg = document.createElementNS(ns, "svg");
+            svg.setAttribute("class", "classify-turn-arrow-down");
+            svg.setAttribute("viewBox", "0 0 12 8");
+            svg.setAttribute("fill", "none");
+            const path = document.createElementNS(ns, "path");
+            path.setAttribute("d", "M2 1.5L6 6L10 1.5");
+            path.setAttribute("stroke", "currentColor");
+            path.setAttribute("stroke-width", "1.5");
+            path.setAttribute("stroke-linecap", "round");
+            path.setAttribute("stroke-linejoin", "round");
+            svg.append(path);
+            turn.append(svg);
+        }
+        return turn;
+    }
+
+    /**
+     * @param {(text: string) => string} stripPrefix
+     * @param {(select: HTMLSelectElement | null) => string} selectedLabel
+     * @returns {Array<object>}
+     */
+    function computeClassifyFlowSteps(stripPrefix, selectedLabel) {
+        const srcName = selectedLabel(elements.cache);
+        const targetOpts = Array.from(elements.targets?.selectedOptions || []);
+        const targetSummary = targetOpts.length === 0 ? ""
+            : targetOpts.length === 1
+                ? stripPrefix(targetOpts[0].dataset?.cleanLabel || targetOpts[0].textContent || "")
+                : `${stripPrefix(targetOpts[0].dataset?.cleanLabel || targetOpts[0].textContent || "")} 等 ${targetOpts.length} 项`;
+        const preprocessOn = Boolean(elements.sourceBoxPreprocessing?.checked);
+        const whName = selectedLabel(elements.classifyEmptyWarehouse);
+        const retainOn = elements.classifyEmptyRetainToggle?.checked !== false;
+        const retainCount = String(elements.classifyEmptyLimit?.value ?? "9").trim() || "0";
+        const overflowOpts = Array.from(elements.classifyOverflowLocations?.selectedOptions || []);
+        const overflowSummary = overflowOpts.length === 0 ? ""
+            : overflowOpts.length === 1
+                ? stripPrefix(overflowOpts[0].dataset?.cleanLabel || overflowOpts[0].textContent || "")
+                : `${overflowOpts.length} 处溢出`;
+        const unclassName = selectedLabel(elements.classifyUnclassifiableLocation);
+        const followUpOn = Boolean(elements.followUpEnabled?.checked);
+        const followUpTask = Boolean(elements.followUp?.value);
+        const followUpDelay = String(elements.followUpDelay?.value ?? "30").trim() || "0";
+        const yieldNever = elements.yieldMode?.value === "NEVER";
+        const cleanupCustom = elements.classifyCleanupMode?.value === "CUSTOM";
+        const cleanupDestName = selectedLabel(elements.classifyCleanupDestination);
+        const intCustom = yieldNever || cleanupCustom;
+
+        return CLASSIFY_FLOW_STEPS.map(step => {
+            if (step.key === "source") {
+                return {...step, state: srcName ? "active" : "missing",
+                    tag: srcName ? "必选" : "待填", tagClass: srcName ? "is-req" : "is-miss",
+                    val: srcName || "请选择来源"};
+            }
+            if (step.key === "preprocess") {
+                return {...step, state: preprocessOn ? "active" : "skip",
+                    tag: preprocessOn ? "生效" : "跳过", tagClass: preprocessOn ? "is-req" : "is-skip",
+                    val: preprocessOn ? "满盒直发 · 散料打包" : "默认跳过"};
+            }
+            if (step.key === "emptyWarehouse") {
+                return {...step, state: whName ? "active" : "skip",
+                    tag: whName ? "生效" : "跳过", tagClass: whName ? "is-req" : "is-skip",
+                    val: whName
+                        ? (retainOn ? `${whName} · 留 ${retainCount}` : `${whName} · 不留存`)
+                        : "默认跳过"};
+            }
+            if (step.key === "targets") {
+                return {...step, state: targetSummary ? "active" : "missing",
+                    tag: targetSummary ? "必选" : "待填", tagClass: targetSummary ? "is-req" : "is-miss",
+                    val: targetSummary || "请选择分类区"};
+            }
+            if (step.key === "overflow") {
+                return {...step, state: overflowSummary ? "active" : "skip",
+                    tag: overflowSummary ? "生效" : "跳过", tagClass: overflowSummary ? "is-req" : "is-skip",
+                    val: overflowSummary || "默认跳过"};
+            }
+            if (step.key === "unclassifiable") {
+                return {...step, state: unclassName ? "active" : "skip",
+                    tag: unclassName ? "生效" : "跳过", tagClass: unclassName ? "is-req" : "is-skip",
+                    val: unclassName || "默认跳过"};
+            }
+            if (step.key === "followUp") {
+                return {...step, state: followUpOn ? "active" : "skip",
+                    tag: followUpOn ? "生效" : "跳过", tagClass: followUpOn ? "is-req" : "is-skip",
+                    val: followUpOn
+                        ? (followUpTask ? `${followUpDelay} 秒后整理` : "待选整理任务")
+                        : "默认跳过"};
+            }
+            return {...step, state: intCustom ? "active" : "default",
+                tag: intCustom ? "生效" : "默认", tagClass: intCustom ? "is-req" : "is-skip",
+                val: `${yieldNever ? "不可中断" : "阶段中断"} · ${cleanupCustom
+                    ? (cleanupDestName || "指定位置") : "退回来源"}`};
+        });
+    }
+
+    /**
+     * @param {object} step
+     * @param {boolean} showArrow
+     * @param {boolean} dashedArrow
+     * @returns {HTMLElement}
+     */
+    function buildFlowCell(step, showArrow, dashedArrow) {
+        const cell = Stowling.element("div", "classify-flow-cell");
+        const button = Stowling.element("button", "classify-flow-node");
+        button.type = "button";
+        button.setAttribute("role", "tab");
+        button.dataset.flowStep = step.key;
+        const top = Stowling.element("span", "classify-node-top");
+        const idxWrap = Stowling.element("span", "classify-node-idx");
+        const dot = Stowling.element("span", "classify-node-dot");
+        dot.setAttribute("aria-hidden", "true");
+        const idxText = Stowling.element("span", "", step.idx);
+        idxWrap.append(dot, idxText);
+        const tag = Stowling.element("span", "classify-node-tag");
+        top.append(idxWrap, tag);
+        const name = Stowling.element("span", "classify-node-name", step.name);
+        const val = Stowling.element("span", "classify-node-val", step.val);
+        button.append(top, name, val);
+        button.addEventListener("click", () => {
+            if (state.flowStep === step.key) return;
+            closeOpenStageDrawer();
+            state.flowStep = step.key;
+            updateControls();
+        });
+        cell.append(button);
+        if (showArrow) cell.append(buildFlowArrowH(dashedArrow));
+        flowNodeRefs.set(step.key, {button, tag, val});
+        return cell;
+    }
+
+    /**
+     * @param {(text: string) => string} stripPrefix
+     * @param {(select: HTMLSelectElement | null) => string} selectedLabel
+     * @returns {void}
+     */
+    function renderClassifyFlow(stripPrefix, selectedLabel) {
+        if (!elements.classifyFlowCanvas) return;
+        const steps = computeClassifyFlowSteps(stripPrefix, selectedLabel);
+        const skippedCount = steps.filter(s => s.state === "skip").length;
+        if (elements.classifyFlowHideSkipped) {
+            elements.classifyFlowHideSkipped.classList.toggle("is-active", state.flowHideSkipped);
+            elements.classifyFlowHideSkipped.setAttribute("aria-pressed", String(state.flowHideSkipped));
+            elements.classifyFlowHideSkipped.textContent = state.flowHideSkipped
+                ? `显示全部步骤（已隐藏 ${skippedCount} 项）`
+                : `隐藏跳过步骤（${skippedCount}）`;
+        }
+        const visibleSteps = state.flowHideSkipped
+            ? steps.filter(s => s.state !== "skip") : steps;
+        if (!visibleSteps.some(s => s.key === state.flowStep)) {
+            state.flowStep = visibleSteps[0]?.key || "source";
+        }
+        const nextLayoutKey = `${state.flowHideSkipped ? "compact" : "full"}:${visibleSteps.map(s => s.key).join(",")}`;
+        if (flowLayoutKey !== nextLayoutKey) {
+            flowLayoutKey = nextLayoutKey;
+            flowNodeRefs.clear();
+            if (state.flowHideSkipped) {
+                const grid = Stowling.element("div", "classify-flow-grid is-compact");
+                visibleSteps.forEach((step, idx) => {
+                    const next = visibleSteps[idx + 1];
+                    grid.append(buildFlowCell(step, Boolean(next), next?.key === "interrupt"));
+                });
+                elements.classifyFlowCanvas.replaceChildren(grid);
+            } else {
+                const row1 = Stowling.element("div", "classify-flow-grid");
+                const list1 = visibleSteps.filter(s => s.row === 1);
+                list1.forEach((step, idx) => row1.append(buildFlowCell(step, idx < list1.length - 1, false)));
+                const row2 = Stowling.element("div", "classify-flow-grid");
+                const list2 = visibleSteps.filter(s => s.row === 2);
+                list2.forEach((step, idx) => {
+                    const next = list2[idx + 1];
+                    row2.append(buildFlowCell(step, Boolean(next), next?.key === "interrupt"));
+                });
+                elements.classifyFlowCanvas.replaceChildren(row1, buildFlowTurn(), row2);
+            }
+        }
+        for (const step of visibleSteps) {
+            const ref = flowNodeRefs.get(step.key);
+            if (!ref) continue;
+            ref.button.dataset.state = step.state;
+            ref.button.setAttribute("aria-selected", String(state.flowStep === step.key));
+            ref.tag.className = `classify-node-tag ${step.tagClass}`;
+            if (ref.tag.textContent !== step.tag) ref.tag.textContent = step.tag;
+            if (ref.val.textContent !== step.val) ref.val.textContent = step.val;
+        }
+        const curIndex = visibleSteps.findIndex(s => s.key === state.flowStep);
+        const cur = visibleSteps[curIndex] || visibleSteps[0];
+        const prevStep = curIndex > 0 ? visibleSteps[curIndex - 1] : null;
+        const nextStep = curIndex >= 0 && curIndex < visibleSteps.length - 1
+            ? visibleSteps[curIndex + 1] : null;
+        if (elements.classifyStageStepPill && cur) {
+            elements.classifyStageStepPill.textContent = `第 ${cur.idx} 步`;
+            elements.classifyStageStepPill.classList.toggle("is-warn", cur.state === "missing");
+        }
+        if (elements.classifyStageTitle && cur) {
+            elements.classifyStageTitle.textContent = cur.name;
+        }
+        if (elements.classifyStageReset && cur) {
+            const canReset = (cur.optional && cur.state === "active")
+                || (cur.key === "interrupt" && cur.state === "active");
+            elements.classifyStageReset.hidden = !canReset;
+            elements.classifyStageReset.textContent = cur.key === "interrupt" ? "恢复默认" : "恢复跳过";
+        }
+        if (elements.classifyStagePrev) {
+            elements.classifyStagePrev.disabled = !prevStep;
+            elements.classifyStagePrev.title = prevStep ? `上一步：${prevStep.name}` : "";
+        }
+        if (elements.classifyStageNext) {
+            elements.classifyStageNext.disabled = !nextStep;
+            elements.classifyStageNext.title = nextStep ? `下一步：${nextStep.name}` : "";
+        }
+        const panels = elements.classifyFlowStage?.querySelectorAll?.("[data-flow-panel]") || [];
+        for (const panel of panels) {
+            const active = panel.dataset?.flowPanel === state.flowStep;
+            panel.hidden = !active;
+            panel.inert = !active;
+        }
+    }
+
+    /** @param {string} key @returns {void} */
+    function resetClassifyFlowStep(key) {
+        if (locked()) return;
+        closeOpenStageDrawer();
+        if (key === "preprocess" && elements.sourceBoxPreprocessing) {
+            elements.sourceBoxPreprocessing.checked = false;
+        } else if (key === "emptyWarehouse") {
+            if (elements.classifyEmptyWarehouse) elements.classifyEmptyWarehouse.value = "";
+            if (elements.classifyEmptyRetainToggle) elements.classifyEmptyRetainToggle.checked = true;
+            if (elements.classifyEmptyLimit) elements.classifyEmptyLimit.value = "9";
+        } else if (key === "overflow" && elements.classifyOverflowLocations) {
+            for (const option of elements.classifyOverflowLocations.options) option.selected = false;
+        } else if (key === "unclassifiable" && elements.classifyUnclassifiableLocation) {
+            elements.classifyUnclassifiableLocation.value = "";
+        } else if (key === "followUp") {
+            if (elements.followUpEnabled) elements.followUpEnabled.checked = false;
+            if (elements.followUp) elements.followUp.value = "";
+            if (elements.followUpDelay) elements.followUpDelay.value = "30";
+            state.phase.followUp = false;
+        } else if (key === "interrupt") {
+            if (elements.yieldMode) elements.yieldMode.value = "STAGE";
+            if (elements.classifyCleanupMode) elements.classifyCleanupMode.value = "SOURCE";
+            if (elements.classifyCleanupDestination) elements.classifyCleanupDestination.value = "";
+        }
+        readForm();
+        renderOverflowOrder();
+        state.editVersion += 1;
+        state.dirty = true;
+        page.changed();
+        updateControls();
+    }
+
+    /** @returns {void} */
     function updateControls() {
         const disabled = unavailable();
         const editAllowed = canEdit();
@@ -956,15 +1253,11 @@
             if (!select || !select.value) return "";
             const chosen = select.selectedOptions?.[0]
                 || Array.from(select.options || []).find(option => option.value === select.value);
-            return stripPrefix(chosen?.textContent || "");
+            return stripPrefix(chosen?.dataset?.cleanLabel || chosen?.textContent || "");
         };
-        if (elements.classifyRequiredSection) {
-            elements.classifyRequiredSection.hidden = !classification;
-            elements.classifyRequiredSection.inert = !classification;
-        }
-        if (elements.classifyMoreSection) {
-            elements.classifyMoreSection.hidden = !classification;
-            elements.classifyMoreSection.inert = !classification;
+        if (elements.classifyFlowSection) {
+            elements.classifyFlowSection.hidden = !classification;
+            elements.classifyFlowSection.inert = !classification;
         }
         if (elements.cacheOriginSlot) {
             elements.cacheOriginSlot.hidden = classification;
@@ -1013,70 +1306,26 @@
                 elements.classifyEmptyRetainHost.hidden = !hasEmptyWarehouse;
                 elements.classifyEmptyRetainHost.inert = !hasEmptyWarehouse;
             }
-            if (classifyEmptyRetain) {
-                if (!hasEmptyWarehouse) {
-                    classifyEmptyRetain.toggle.disabled = true;
-                    classifyEmptyRetain.limit.disabled = true;
-                    const optButton = classifyEmptyRetain.root.querySelector(".settings-option-toggle");
-                    if (optButton) {
-                        optButton.disabled = true;
-                        optButton.setAttribute("aria-expanded", "false");
-                    }
-                    const detail = classifyEmptyRetain.root.querySelector(".settings-detail");
-                    if (detail) void window.StowlingSettings.reveal(detail, false);
-                } else {
-                    delete classifyEmptyRetain.root.dataset.unavailable;
-                    classifyEmptyRetain.toggle.disabled = false;
-                    if (classifyEmptyRetain.description) {
-                        classifyEmptyRetain.description.textContent = "来源处最多保留此数量，超出归还空盒仓库。";
-                    }
-                    classifyEmptyRetain.refresh();
-                    classifyEmptyRetain.limit.disabled = !classifyEmptyRetain.toggle.checked;
-                }
+            const retainOn = elements.classifyEmptyRetainToggle?.checked !== false;
+            if (elements.classifyEmptyRetainToggle) {
+                elements.classifyEmptyRetainToggle.disabled = !hasEmptyWarehouse;
             }
-            const returnToSource = elements.classifyCleanupReturnSource?.checked !== false;
+            if (elements.classifyEmptyLimitWrap) {
+                elements.classifyEmptyLimitWrap.hidden = !hasEmptyWarehouse || !retainOn;
+            }
+            if (elements.classifyEmptyLimit) {
+                elements.classifyEmptyLimit.disabled = !hasEmptyWarehouse || !retainOn;
+            }
+            const returnToSource = elements.classifyCleanupMode?.value !== "CUSTOM";
             if (elements.classifyCleanupDestinationWrap) {
-                void window.StowlingSettings.reveal(elements.classifyCleanupDestinationWrap, !returnToSource);
+                elements.classifyCleanupDestinationWrap.hidden = returnToSource;
+                elements.classifyCleanupDestinationWrap.inert = returnToSource;
             }
             if (elements.classifyCleanupDestination) {
                 elements.classifyCleanupDestination.disabled = returnToSource;
                 elements.classifyCleanupDestination.required = !returnToSource;
             }
-            const moreParts = [];
-            if (hasEmptyWarehouse) {
-                const whName = selectedLabel(elements.classifyEmptyWarehouse);
-                if (classifyEmptyRetain?.toggle?.checked === false) {
-                    moreParts.push(`空盒仓（不留存）`);
-                } else {
-                    const countText = String(classifyEmptyRetain?.limit?.value ?? "9").trim() || "0";
-                    moreParts.push(countText !== "9"
-                        ? `空盒仓（留存 ${countText} 个）`
-                        : (whName ? `空盒仓（${whName}）` : "空盒仓"));
-                }
-            }
-            const overflowCount = elements.classifyOverflowLocations?.selectedOptions?.length || 0;
-            if (overflowCount > 0) moreParts.push(`溢出 ${overflowCount} 处`);
-            if (elements.classifyUnclassifiableLocation?.value) moreParts.push("不可分类");
-            if (elements.sourceBoxPreprocessing?.checked) moreParts.push("整盒预处理");
-            if (elements.followUpEnabled?.checked) {
-                moreParts.push(elements.followUp?.value
-                    ? `完成后 ${elements.followUpDelay.value} 秒整理`
-                    : "完成后创建任务");
-            }
-            if (elements.yieldMode?.value === "NEVER") moreParts.push("不可中断");
-            if (!returnToSource) {
-                const cleanupDestName = selectedLabel(elements.classifyCleanupDestination);
-                moreParts.push(cleanupDestName ? `余货送往 ${cleanupDestName}` : "自定义中断位置");
-            }
-            if (elements.classifyMoreDescription) {
-                elements.classifyMoreDescription.textContent = moreParts.length
-                    ? moreParts.join(" · ") : "使用默认规则，按需展开";
-            }
-            if (elements.classifyMoreCount) {
-                elements.classifyMoreCount.hidden = moreParts.length === 0;
-                elements.classifyMoreCount.textContent = moreParts.length
-                    ? `已启用 ${moreParts.length} 项` : "";
-            }
+            renderClassifyFlow(stripPrefix, selectedLabel);
         }
         elements.form.dataset.kind = kind || "COMBINED";
         elements.draft.dataset.taskKind = classification ? "CLASSIFICATION" : (pickup ? "PICKUP" : "COMBINED");
@@ -1092,7 +1341,7 @@
         elements.draftRun.hidden = !kind;
         elements.draftRun.setAttribute("aria-label", classification ? "运行分类任务" : "开启掉落物拾取");
         elements.combinedPreview.hidden = Boolean(kind);
-        elements.cacheLabel.textContent = classification ? "物品来源" : "缓存位置";
+        elements.cacheLabel.textContent = classification ? "待分类物品来源" : "缓存位置";
         elements.followUpField.hidden = !pickup && !classification;
         elements.followUpDescription.textContent = !elements.followUpEnabled.checked
             ? "不创建任务" : elements.followUp.value
@@ -1125,7 +1374,7 @@
             header.disabled = disabled || !enabled;
             header.title = enabled ? "展开或收起子任务设置" : "";
             const alwaysOpen = pickup && (phase === "collection" || phase === "pickup")
-                || classification && phase === "classification";
+                || classification && (phase === "classification" || phase === "followUp");
             const expanded = enabled && (alwaysOpen || state.phase[phase]);
             header.setAttribute("aria-expanded", String(expanded));
             const labels = {collection: "缓存", pickup: "掉落物拾取点",
@@ -1227,7 +1476,10 @@
         pickupParamsSettings?.setExpanded(false);
         packingSettings?.setExpanded(false);
         remainderSettings?.setExpanded?.(false);
-        classifyMoreSettings?.setExpanded(false);
+        closeOpenStageDrawer();
+        state.flowHideSkipped = false;
+        state.flowStep = !state.draft.cacheLocationRef ? "source"
+            : !(state.draft.classificationAreas || []).length ? "targets" : "source";
         syncForm();
         renderList();
         page.showMessage(item ? "" : "配置完整后自动保存");
@@ -1471,6 +1723,30 @@
     elements.classifyHeader.addEventListener("click", () => togglePhase("classification"));
     elements.followUpHeader.addEventListener("click", () => togglePhase("followUp"));
     elements.warehouseHeader.addEventListener("click", () => togglePhase("warehouse"));
+    elements.classifyFlowHideSkipped?.addEventListener("click", () => {
+        closeOpenStageDrawer();
+        state.flowHideSkipped = !state.flowHideSkipped;
+        updateControls();
+    });
+    elements.classifyStageReset?.addEventListener("click", () => resetClassifyFlowStep(state.flowStep));
+    elements.classifyStagePrev?.addEventListener("click", () => {
+        const keys = Array.from(flowNodeRefs.keys());
+        const idx = keys.indexOf(state.flowStep);
+        if (idx > 0) {
+            closeOpenStageDrawer();
+            state.flowStep = keys[idx - 1];
+            updateControls();
+        }
+    });
+    elements.classifyStageNext?.addEventListener("click", () => {
+        const keys = Array.from(flowNodeRefs.keys());
+        const idx = keys.indexOf(state.flowStep);
+        if (idx >= 0 && idx < keys.length - 1) {
+            closeOpenStageDrawer();
+            state.flowStep = keys[idx + 1];
+            updateControls();
+        }
+    });
     elements.followUpBody.addEventListener("invalid", () => {
         state.phase.followUp = true;
         updateControls();

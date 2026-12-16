@@ -128,15 +128,14 @@ def open_settings(page: Any) -> None:
     settle(page)
 
 
-def open_section(page: Any, summary_id: str) -> None:
-    summary = page.locator("#" + summary_id)
-    if summary.get_attribute("aria-expanded") != "true":
-        summary.click()
-        settle(page)
+def select_step(page: Any, step_key: str) -> None:
+    node = page.locator(f'#classify-flow-canvas [data-flow-step="{step_key}"]')
+    node.click()
+    settle(page)
 
 
 @pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-def test_classification_uses_required_plus_more_settings_layout(
+def test_classification_uses_continuous_8_step_flow_layout(
     classification_page: Any, theme: str, width: int,
 ) -> None:
     page = classification_page
@@ -144,36 +143,55 @@ def test_classification_uses_required_plus_more_settings_layout(
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
 
-    assert page.locator("#classify-required-section").is_visible()
-    assert page.locator("#classify-more-section").is_visible()
+    assert page.locator("#classify-flow-section").is_visible()
     assert page.locator("#auto-remainder-settings").is_hidden()
     assert page.locator("#auto-packing-settings").is_hidden()
     assert page.locator("#auto-cleanup-settings").is_hidden()
     assert page.locator("#robot-warehouse-settings").is_hidden()
 
-    assert page.locator("#classify-more-summary strong").inner_text() == "更多设置"
-    assert page.locator("#classify-more-summary").get_attribute("aria-expanded") == "false"
-    assert page.locator("#classify-more-description").inner_text() == "使用默认规则，按需展开"
-    assert page.locator("#classify-more-count").is_hidden()
+    names = page.locator("#classify-flow-canvas .classify-node-name").all_inner_texts()
+    assert names == [
+        "待分类物品", "分类预处理", "空盒补给", "目标分类区",
+        "溢出物品", "不可分类物品", "后续任务", "中断处理",
+    ]
+    assert page.locator('[data-flow-step="source"]').get_attribute("data-state") == "active"
+    assert page.locator('[data-flow-step="source"] .classify-node-tag').inner_text() == "必选"
+    assert page.locator('[data-flow-step="preprocess"]').get_attribute("data-state") == "skip"
+    assert page.locator('[data-flow-step="preprocess"] .classify-node-tag').inner_text() == "跳过"
+    assert page.locator('[data-flow-step="targets"]').get_attribute("data-state") == "active"
+    assert page.locator('[data-flow-step="interrupt"]').get_attribute("data-state") == "default"
+    assert page.locator("#classify-stage-step-pill").inner_text() == "第 01 步"
+    assert page.locator("#classify-stage-title").inner_text() == "待分类物品"
+    assert page.locator("#classify-stage-prev").is_disabled()
     assert page.locator(".move-field:has(#auto-cache-location) .task-select-trigger").is_visible()
-    assert page.locator(
-        ".move-field:has(#auto-classification-targets) .task-select-trigger"
-    ).is_visible()
+
+    page.locator("#classify-stage-next").click()
+    assert page.locator("#classify-stage-step-pill").inner_text() == "第 02 步"
+    assert page.locator("#classify-stage-title").inner_text() == "分类预处理"
+    assert page.locator("#auto-source-box-preprocessing").is_visible()
+
+    hide_btn = page.locator("#classify-flow-hide-skipped")
+    assert "隐藏跳过步骤（5）" in hide_btn.inner_text()
+    hide_btn.click()
+    assert page.locator("#classify-flow-canvas .classify-flow-node").count() == 3
+    assert "显示全部步骤（已隐藏 5 项）" in hide_btn.inner_text()
+    hide_btn.click()
+    assert page.locator("#classify-flow-canvas .classify-flow-node").count() == 8
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
-def test_new_classification_shows_required_fields_and_collapses_more_settings(
+def test_new_classification_marks_required_steps_missing(
     classification_page: Any,
 ) -> None:
     page = classification_page
     page.locator("#new-classification-task").click()
     settle(page)
-    assert page.locator("#classify-required-section").is_visible()
-    assert page.locator("#classify-more-summary").get_attribute("aria-expanded") == "false"
+    assert page.locator("#classify-flow-section").is_visible()
+    assert page.locator('[data-flow-step="source"]').get_attribute("data-state") == "missing"
+    assert page.locator('[data-flow-step="source"] .classify-node-tag').inner_text() == "待填"
+    assert page.locator('[data-flow-step="targets"]').get_attribute("data-state") == "missing"
+    assert page.locator('[data-flow-step="targets"] .classify-node-tag').inner_text() == "待填"
     assert page.locator(".move-field:has(#auto-cache-location) .task-select-trigger").is_visible()
-    assert page.locator(
-        ".move-field:has(#auto-classification-targets) .task-select-trigger"
-    ).is_visible()
 
 
 @pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
@@ -184,7 +202,7 @@ def test_multi_overflow_order_and_separate_unclassifiable_autosave(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    open_section(page, "classify-more-summary")
+    select_step(page, "overflow")
 
     overflow_trigger = page.locator(
         ".move-field:has(#classify-overflow-locations) .task-select-trigger"
@@ -205,7 +223,10 @@ def test_multi_overflow_order_and_separate_unclassifiable_autosave(
     assert "执行顺序：混装大仓 → 备用缓存" in page.locator(
         "#classify-overflow-order"
     ).inner_text()
+    assert page.locator('[data-flow-step="overflow"] .classify-node-tag').inner_text() == "生效"
+    assert page.locator('[data-flow-step="overflow"] .classify-node-val').inner_text() == "2 处溢出"
 
+    select_step(page, "unclassifiable")
     unclass_trigger = page.locator(
         ".move-field:has(#classify-unclassifiable-location) .task-select-trigger"
     )
@@ -218,9 +239,14 @@ def test_multi_overflow_order_and_separate_unclassifiable_autosave(
     page.wait_for_function(
         "backend.item.remainderPolicy?.unclassifiableDestinationRef === 'coordinate:box'"
     )
-    assert "溢出 2 处" in page.locator("#classify-more-description").inner_text()
-    assert "不可分类" in page.locator("#classify-more-description").inner_text()
-    assert page.locator("#classify-more-count").inner_text() == "已启用 2 项"
+    assert page.locator('[data-flow-step="unclassifiable"] .classify-node-tag').inner_text() == "生效"
+    assert page.locator("#classify-stage-reset").is_visible()
+    assert page.locator("#classify-stage-reset").inner_text() == "恢复跳过"
+    page.locator("#classify-stage-reset").click()
+    page.wait_for_function(
+        "backend.item.remainderPolicy?.unclassifiableDestinationRef === null"
+    )
+    assert page.locator('[data-flow-step="unclassifiable"] .classify-node-tag').inner_text() == "跳过"
     assert page.evaluate("backend.item.overflowEnabled") is False
     assert page.evaluate("backend.item.overflowDestinationRef") == ""
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -231,7 +257,7 @@ def test_empty_box_warehouse_reveals_retain_setting_only_when_selected(
 ) -> None:
     page = classification_page
     open_settings(page)
-    open_section(page, "classify-more-summary")
+    select_step(page, "emptyWarehouse")
     assert page.locator("#classify-empty-retain-host").is_hidden()
 
     empty_trigger = page.locator(
@@ -253,46 +279,46 @@ def test_empty_box_warehouse_reveals_retain_setting_only_when_selected(
     retain_toggle = page.locator("#classify-empty-cache-retain")
     assert retain_toggle.is_enabled()
     assert retain_toggle.is_checked()
-    page.locator("#classify-empty-retain-settings .settings-option-toggle").click()
-    settle(page)
     limit = page.locator("#classify-empty-cache-limit")
+    assert limit.is_visible()
     limit.fill("12")
     limit.blur()
     page.wait_for_function("backend.item.cleanupPolicy?.emptyBoxWarehouse?.cacheLimit === 12")
-    assert "留存 12 个" in page.locator("#classify-more-description").inner_text()
-    assert page.locator("#classify-more-count").inner_text() == "已启用 1 项"
+    assert page.locator('[data-flow-step="emptyWarehouse"] .classify-node-tag').inner_text() == "生效"
+    assert "留 12" in page.locator('[data-flow-step="emptyWarehouse"] .classify-node-val').inner_text()
 
 
 @pytest.mark.parametrize("theme,width", [("green", 1000), ("gray", 1000), ("green", 390)])
-def test_exception_cleanup_return_switch_reveals_custom_destination(
+def test_exception_cleanup_mode_reveals_custom_destination(
     classification_page: Any, theme: str, width: int,
 ) -> None:
     page = classification_page
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    open_section(page, "classify-more-summary")
+    select_step(page, "interrupt")
 
-    ret_switch = page.locator("#classify-cleanup-return-source")
     dest_wrap = page.locator("#classify-cleanup-destination-wrap")
-    assert ret_switch.is_checked()
+    assert page.locator("#classify-cleanup-mode").input_value() == "SOURCE"
     assert dest_wrap.is_hidden()
-    assert page.locator("#classify-more-description").inner_text() == "使用默认规则，按需展开"
+    assert page.locator('[data-flow-step="interrupt"] .classify-node-tag').inner_text() == "默认"
 
-    ret_switch.uncheck()
+    page.locator(".move-field:has(#classify-cleanup-mode) .task-select-trigger").click()
+    page.locator(".task-select-menu:not([hidden])").get_by_role("option", name="暂存到指定位置").click()
     settle(page)
     assert dest_wrap.is_visible()
     trigger = dest_wrap.locator(".task-select-trigger")
     trigger.click()
     page.locator(".coord-inline-drawer:not([hidden])").get_by_role("option", name="备用缓存").click()
     page.wait_for_function("backend.item.cleanupPolicy?.destinationRef === 'region:reserve'")
-    assert "余货送往 备用缓存" in page.locator("#classify-more-description").inner_text()
+    assert page.locator('[data-flow-step="interrupt"] .classify-node-tag').inner_text() == "生效"
+    assert "备用缓存" in page.locator('[data-flow-step="interrupt"] .classify-node-val').inner_text()
 
-    ret_switch.check()
+    page.locator("#classify-stage-reset").click()
     settle(page)
     assert dest_wrap.is_hidden()
     page.wait_for_function("backend.item.cleanupPolicy?.destinationRef === null")
-    assert page.locator("#classify-more-description").inner_text() == "使用默认规则，按需展开"
+    assert page.locator('[data-flow-step="interrupt"] .classify-node-tag').inner_text() == "默认"
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 

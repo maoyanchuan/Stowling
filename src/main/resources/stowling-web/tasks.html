@@ -1527,120 +1527,181 @@
                                             <li><b>启用缓存</b><span>检测 → 拾取 → 存入缓存</span></li>
                                             <li><b>后台分类</b><span>扫描缓存 → 识别分类 → 分批入库</span></li>
                                         </ol>
-                                        <div id="classify-required-section" hidden>
-                                            <div id="classify-source-slot"></div>
-                                            <div id="classify-targets-slot"></div>
-                                        </div>
-                                        <details id="classify-more-section"
-                                                 class="settings-disclosure" hidden>
-                                            <summary id="classify-more-summary"
-                                                     class="settings-row">
-                                                <span class="settings-copy">
-                                                    <strong>更多设置</strong>
-                                                    <span id="classify-more-description"
-                                                          class="settings-description">
-                                                        使用默认规则，按需展开
+                                        <section id="classify-flow-section"
+                                                 class="classify-flow-section"
+                                                 aria-label="分类任务执行流程" hidden>
+                                            <div class="classify-flow-topbar">
+                                                <div class="classify-flow-legend" aria-hidden="true">
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-on"></span>
+                                                        <span>生效步骤</span>
                                                     </span>
-                                                </span>
-                                                <span class="classify-more-right">
-                                                    <span id="classify-more-count"
-                                                          class="classify-more-badge" hidden></span>
-                                                    <span class="settings-chevron" aria-hidden="true">
-                                                        <svg width="18" height="18" viewBox="0 0 24 24"
-                                                             fill="none" stroke="currentColor"
-                                                             stroke-width="1.8" stroke-linecap="round"
-                                                             stroke-linejoin="round">
-                                                            <path d="m6 9 6 6 6-6" />
-                                                        </svg>
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-skip"></span>
+                                                        <span>默认跳过</span>
                                                     </span>
-                                                </span>
-                                            </summary>
-                                            <div id="classify-more-options"
-                                                 class="settings-detail" hidden>
-                                                <div class="task-settings-inner">
-                                                    <div class="classify-group-heading">分流与空盒</div>
-                                                    <label class="move-field"
-                                                           for="classify-empty-box-warehouse">
-                                                        <span class="settings-copy">
-                                                            <span>空盒仓库</span>
-                                                            <span class="settings-description">
-                                                                空盒不足时从仓库补取，多余自动归还。
-                                                            </span>
-                                                        </span>
-                                                        <select id="classify-empty-box-warehouse" data-resource-picker="true"
-                                                                data-placeholder="不启用"
-                                                                data-option-description="分类时取用空盒，并归还多余空盒">
-                                                            <option value="">不启用</option>
-                                                        </select>
-                                                    </label>
-                                                    <div id="classify-empty-retain-host" hidden inert></div>
-                                                    <div class="move-field">
-                                                        <span class="settings-copy">
-                                                            <label for="classify-overflow-locations">
-                                                                溢出位置
-                                                            </label>
-                                                            <span id="classify-overflow-help"
-                                                                  class="settings-description">
-                                                                满箱溢出物按顺序存入，沿用各区域储存方式。
-                                                            </span>
-                                                            <span id="classify-overflow-order"
-                                                                  class="settings-description"
-                                                                  aria-live="polite" hidden></span>
-                                                        </span>
-                                                        <select id="classify-overflow-locations" data-resource-picker="true"
-                                                                multiple
-                                                                data-placeholder="不启用"
-                                                                data-summary-limit="2"
-                                                                data-selection-noun="位置"
-                                                                data-empty-message="暂无可用位置，请先到坐标页配置。"
-                                                                aria-describedby="classify-overflow-help">
-                                                        </select>
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-warn"></span>
+                                                        <span>待填必选</span>
+                                                    </span>
+                                                </div>
+                                                <button id="classify-flow-hide-skipped"
+                                                        class="classify-flow-filter-btn"
+                                                        type="button"
+                                                        aria-pressed="false">
+                                                    隐藏跳过步骤
+                                                </button>
+                                            </div>
+                                            <div id="classify-flow-canvas"
+                                                 class="classify-flow-canvas"
+                                                 role="tablist"
+                                                 aria-label="分类流程步骤"></div>
+                                            <div id="classify-flow-stage" class="classify-stage-card">
+                                                <div class="classify-stage-head">
+                                                    <span class="classify-stage-title">
+                                                        <span id="classify-stage-step-pill"
+                                                              class="classify-stage-step-pill">第 01 步</span>
+                                                        <strong id="classify-stage-title">待分类物品</strong>
+                                                    </span>
+                                                    <span class="classify-stage-actions">
+                                                        <button id="classify-stage-reset"
+                                                                class="classify-stage-btn is-reset"
+                                                                type="button" hidden>恢复跳过</button>
+                                                        <button id="classify-stage-prev"
+                                                                class="classify-stage-btn"
+                                                                type="button">← 上一步</button>
+                                                        <button id="classify-stage-next"
+                                                                class="classify-stage-btn"
+                                                                type="button">下一步 →</button>
+                                                    </span>
+                                                </div>
+                                                <div class="classify-stage-panels">
+                                                    <div class="classify-stage-panel" data-flow-panel="source">
+                                                        <div id="classify-source-slot"></div>
                                                     </div>
-                                                    <label class="move-field"
-                                                           for="classify-unclassifiable-location">
-                                                        <span class="settings-copy">
-                                                            <span>不可分类位置</span>
-                                                            <span class="settings-description">
-                                                                无匹配分类区的物品送往此处，沿用所选区域储存方式。
+                                                    <div class="classify-stage-panel" data-flow-panel="preprocess" hidden>
+                                                        <div id="classify-preprocess-slot"></div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="emptyWarehouse" hidden>
+                                                        <label class="move-field"
+                                                               for="classify-empty-box-warehouse">
+                                                            <span class="settings-copy">
+                                                                <span>空盒仓库</span>
+                                                                <span class="settings-description">
+                                                                    选定地点即生效：缺盒补取，多余归还；不选则跳过此步。
+                                                                </span>
                                                             </span>
-                                                        </span>
-                                                        <select id="classify-unclassifiable-location" data-resource-picker="true"
-                                                                data-placeholder="不启用">
-                                                            <option value="">不启用</option>
-                                                        </select>
-                                                    </label>
-
-                                                    <div class="classify-group-heading">额外功能</div>
-                                                    <div id="classify-preprocess-slot"></div>
-                                                    <div id="classify-followup-slot"></div>
-
-                                                    <div class="classify-group-heading">中断处理</div>
-                                                    <div id="classify-yield-slot"></div>
-                                                    <label id="classify-cleanup-return-row"
-                                                           class="move-field auto-switch-row"
-                                                           for="classify-cleanup-return-source">
-                                                        <span class="settings-copy">
-                                                            <span>中断余货送回待分类区</span>
-                                                            <span id="classify-cleanup-return-note"
-                                                                  class="settings-description">
-                                                                中断或异常收尾时回收临时盒，将余货退回本任务物品来源，恢复后重新扫描。
+                                                            <select id="classify-empty-box-warehouse" data-resource-picker="true"
+                                                                    data-placeholder="不启用（跳过）"
+                                                                    data-option-description="分类时取用空盒，并归还多余空盒">
+                                                                <option value="">不启用（跳过）</option>
+                                                            </select>
+                                                        </label>
+                                                        <div id="classify-empty-retain-host"
+                                                             class="classify-sub-block" hidden inert>
+                                                            <label class="move-field auto-switch-row"
+                                                                   for="classify-empty-cache-retain">
+                                                                <span class="settings-copy">
+                                                                    <span>来源处留存空盒</span>
+                                                                    <span class="settings-description">
+                                                                        超出留存上限的空盒才会归还空盒仓库。
+                                                                    </span>
+                                                                </span>
+                                                                <input id="classify-empty-cache-retain"
+                                                                       class="settings-switch"
+                                                                       type="checkbox" role="switch"
+                                                                       checked>
+                                                            </label>
+                                                            <div id="classify-empty-limit-wrap"
+                                                                 class="classify-empty-limit-wrap">
+                                                                <label class="move-field"
+                                                                       for="classify-empty-cache-limit">
+                                                                    <span>留存数量上限（个）</span>
+                                                                    <input id="classify-empty-cache-limit"
+                                                                           type="number" min="0"
+                                                                           max="3456" step="1"
+                                                                           value="9" required>
+                                                                </label>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="targets" hidden>
+                                                        <div id="classify-targets-slot"></div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="overflow" hidden>
+                                                        <div class="move-field">
+                                                            <span class="settings-copy">
+                                                                <label for="classify-overflow-locations">
+                                                                    溢出物品存放位置
+                                                                </label>
+                                                                <span id="classify-overflow-help"
+                                                                      class="settings-description">
+                                                                    选定地点即生效：满箱后按顺序存入，沿用各区域储存方式。
+                                                                </span>
+                                                                <span id="classify-overflow-order"
+                                                                      class="settings-description"
+                                                                      aria-live="polite" hidden></span>
                                                             </span>
-                                                        </span>
-                                                        <input id="classify-cleanup-return-source"
-                                                               class="settings-switch"
-                                                               type="checkbox" role="switch"
-                                                               checked
-                                                               aria-describedby="classify-cleanup-return-note">
-                                                    </label>
-                                                    <div id="classify-cleanup-destination-wrap"
-                                                         class="settings-detail" hidden>
-                                                        <div class="task-settings-inner">
+                                                            <select id="classify-overflow-locations" data-resource-picker="true"
+                                                                    multiple
+                                                                    data-placeholder="不启用（跳过）"
+                                                                    data-summary-limit="2"
+                                                                    data-selection-noun="位置"
+                                                                    data-empty-message="暂无可用位置，请先到坐标页配置。"
+                                                                    aria-describedby="classify-overflow-help">
+                                                            </select>
+                                                        </div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="unclassifiable" hidden>
+                                                        <label class="move-field"
+                                                               for="classify-unclassifiable-location">
+                                                            <span class="settings-copy">
+                                                                <span>不可分类物品存放位置</span>
+                                                                <span class="settings-description">
+                                                                    选定地点即生效：无匹配分类区的物品送往此处，沿用所选区域储存方式。
+                                                                </span>
+                                                            </span>
+                                                            <select id="classify-unclassifiable-location" data-resource-picker="true"
+                                                                    data-placeholder="不启用（跳过）">
+                                                                <option value="">不启用（跳过）</option>
+                                                            </select>
+                                                        </label>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="followUp" hidden>
+                                                        <div id="classify-followup-slot"></div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="interrupt" hidden>
+                                                        <div id="classify-yield-slot"></div>
+                                                        <label id="classify-cleanup-mode-row"
+                                                               class="move-field"
+                                                               for="classify-cleanup-mode">
+                                                            <span class="settings-copy">
+                                                                <span>中断余货去向</span>
+                                                                <span id="classify-cleanup-mode-note"
+                                                                      class="settings-description">
+                                                                    让位或异常收尾时，回收临时盒并决定手里余货放回哪里。
+                                                                </span>
+                                                            </span>
+                                                            <select id="classify-cleanup-mode"
+                                                                    aria-describedby="classify-cleanup-mode-note">
+                                                                <option value="SOURCE"
+                                                                        data-description="退回本任务待分类物品来源，恢复后重新扫描">
+                                                                    退回待分类物品来源（默认）
+                                                                </option>
+                                                                <option value="CUSTOM"
+                                                                        data-description="暂存到指定位置，恢复后精准取回">
+                                                                    暂存到指定位置
+                                                                </option>
+                                                            </select>
+                                                        </label>
+                                                        <div id="classify-cleanup-destination-wrap"
+                                                             class="classify-sub-block" hidden inert>
                                                             <label class="move-field"
                                                                    for="classify-cleanup-destination">
                                                                 <span class="settings-copy">
                                                                     <span>中断存放位置</span>
                                                                     <span class="settings-description">
-                                                                        让位、取消或异常收尾时暂存余货，恢复后精准取回。
+                                                                        恢复任务后会自动从此处精准取回。
                                                                     </span>
                                                                 </span>
                                                                 <select id="classify-cleanup-destination" data-resource-picker="true"
@@ -1652,7 +1713,7 @@
                                                     </div>
                                                 </div>
                                             </div>
-                                        </details>
+                                        </section>
                                         <div id="auto-cache-origin-slot">
                                             <label class="move-field" for="auto-cache-location">
                                                 <span id="auto-cache-label">缓存位置</span>

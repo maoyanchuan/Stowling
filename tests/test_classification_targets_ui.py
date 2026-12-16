@@ -107,6 +107,7 @@ def target_page() -> Iterator[Any]:
         page.evaluate("connectTask()")
         page.locator("#auto-task-list .pickup-task-expand").click()
         page.wait_for_function("document.getAnimations().length === 0")
+        page.locator('#classify-flow-canvas [data-flow-step="targets"]').click()
         yield page
         browser.close()
 
@@ -126,9 +127,12 @@ def test_target_menu_uses_standard_controls_and_keeps_execution_order(
     )
     assert page.locator("#add-auto-classification-area, .auto-classification-area").count() == 0
     assert trigger.get_attribute("aria-describedby") == "auto-target-help"
-    source = page.locator(".task-select-wrap:has(#auto-cache-location) > button")
-    assert abs(trigger.bounding_box()["width"] - source.bounding_box()["width"]) <= 1
-    assert trigger.bounding_box()["width"] <= width - 48
+    target_width = trigger.bounding_box()["width"]
+    page.locator('#classify-flow-canvas [data-flow-step="source"]').click()
+    source_width = page.locator(".task-select-wrap:has(#auto-cache-location) > button").bounding_box()["width"]
+    page.locator('#classify-flow-canvas [data-flow-step="targets"]').click()
+    assert abs(target_width - source_width) <= 1
+    assert target_width <= width - 48
 
     trigger.focus()
     page.keyboard.press("ArrowDown")

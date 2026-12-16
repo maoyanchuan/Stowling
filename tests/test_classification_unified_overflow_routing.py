@@ -4,8 +4,8 @@ import pytest
 
 from test_classification_template_ui import (
     classification_page,
-    open_section,
     open_settings,
+    select_step,
     settle,
 )
 from test_coordinate_binding_options_editor import choose, editor_page, selected
@@ -19,9 +19,10 @@ def test_classification_splits_overflow_and_unclassifiable_under_coordinates(
     page.set_viewport_size({"width": width, "height": 1000})
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     open_settings(page)
-    open_section(page, "classify-more-summary")
+    select_step(page, "overflow")
 
     assert page.locator("#classify-overflow-locations").count() == 1
+    select_step(page, "unclassifiable")
     assert page.locator("#classify-unclassifiable-location").count() == 1
     assert page.locator("#robot-warehouse-settings").is_hidden()
     assert page.locator("#auto-remainder-settings").is_hidden()

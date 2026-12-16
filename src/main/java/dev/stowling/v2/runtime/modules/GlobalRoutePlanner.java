@@ -10,8 +10,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** One instance per batch and dimension. Planning never moves the player or confirms work. */
+/** Planning never moves the player or confirms work. Each session stays in one dimension. */
 public final class GlobalRoutePlanner {
+    /** Start a transport run spanning multiple loads, including cargo already on hand. */
+    public static TransportPlanner transport(List<TransportPlanner.Cargo> cargo) {
+        return new TransportPlanner(cargo);
+    }
+
     public enum Timing {
         SAFETY, DIRECT, SUPPLY, FOLLOW_UP
     }

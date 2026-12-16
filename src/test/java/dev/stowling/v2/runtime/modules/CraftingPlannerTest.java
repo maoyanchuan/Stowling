@@ -42,6 +42,112 @@ class CraftingPlannerTest {
         return new CraftingPlanRequest(key, count, stock, Set.of(CRAFTING_TABLE, STONECUTTER));
     }
 
+    private static CraftingRecipeSnapshot interchangeableParts() {
+        var fiber = slot("red", "blue", "green");
+        var strand = slot("strand");
+        var red = slot("red");
+        var bundle = slot("bundle");
+        return book(recipe(SHAPED, "woven", 3, bundle, bundle, bundle, bundle),
+                recipe(SHAPED, "red", 4, slot("bundle", "woven")),
+                recipe(SHAPED, "blue", 4, slot("blue_source")),
+                recipe(SHAPED, "green", 4, slot("green_source")),
+                recipe(SHAPED, "strand", 4, fiber, fiber),
+                recipe(SHAPED, "strand", 1, slot("thread"), slot("thread")),
+                recipe(SHAPED, "kit", 1, strand, red, strand, strand, red, strand));
+    }
+
+    @Test
+    void poolsMixedFamiliesBeforeSearchingAndProvesTheLargestWholeOrder() {
+        var snapshot = interchangeableParts();
+        var stock = new HashMap<>(Map.of("bundle", 864, "blue_source", 432, "green_source", 432));
+        for (int i = 0; i < 500; i++) stock.put("irrelevant_" + i, 2000);
+        var context = prepare(snapshot, stock);
+        resolves(context.query("kit", 1728), true, 4);
+        resolves(context.query("kit", 1729), false, 4);
+        var req = request("kit", 5184, stock);
+        var plan = planner.plan(snapshot, req);
+        assertEquals(1728, plan.produced());
+        assertEquals(OptionalLong.of(1728), planner.maximum(snapshot, req));
+        assertEquals(Map.of("bundle", 864L, "blue_source", 432L, "green_source", 432L), plan.baseMaterials());
+        assertTrue(plan.leftovers().isEmpty());
+        assertFalse(plan.obstacles().isEmpty());
+        assertTrue(plan.steps().size() <= 6);
+        replay(plan);
+    }
+
+    private static void replay(CraftingPlan plan) {
+        var stock = new HashMap<>(plan.baseMaterials());
+        for (var step : plan.steps()) {
+            for (String key : step.inputs().values())
+                assertTrue(stock.merge(key, -(long) step.crafts(), Long::sum) >= 0, key);
+            stock.merge(step.resultPerCraft().itemKey(), step.produced(), Long::sum);
+            step.returned().forEach((key, n) -> stock.merge(key, n, Long::sum));
+        }
+        stock.merge(plan.targetKey(), -Math.min(plan.produced(), plan.requested()), Long::sum);
+        stock.values().removeIf(n -> n == 0);
+        assertEquals(plan.leftovers(), stock);
+    }
+
+    @Test
+    void twelveSourcesShareTheRestrictedMaterialWithoutCountingLossyConversionsTwice() {
+        var routes = new java.util.ArrayList<Recipe>();
+        var stock = new HashMap<String, Integer>();
+        var materials = new String[12];
+        for (int i = 0; i < materials.length; i++) {
+            materials[i] = "part" + i;
+            var raw = slot("raw" + i);
+            stock.put("raw" + i, i == 0 ? 864 : 40);
+            routes.add(recipe(SHAPED, "packed" + i, 3, raw, raw, raw, raw));
+            routes.add(recipe(SHAPED, materials[i], 4, slot("raw" + i, "packed" + i)));
+        }
+        var family = slot(materials);
+        var shared = slot("shared");
+        var fixed = slot(materials[0]);
+        routes.add(recipe(SHAPED, "shared", 4, family, family));
+        routes.add(recipe(SHAPED, "finished", 1, shared, fixed, shared, shared, fixed, shared));
+        stock.put("unrelated", 1_000_000);
+        var snapshot = book(routes.toArray(Recipe[]::new));
+        int maximum = 864 + 11 * 40;
+        resolves(prepare(snapshot, stock).query("finished", maximum + 1), false, 4);
+        var plan = planner.plan(snapshot, request("finished", 5184, stock));
+        assertEquals(maximum, plan.produced());
+        assertEquals(12, plan.baseMaterials().size());
+        assertTrue(plan.steps().size() <= 25);
+        assertTrue(plan.leftovers().isEmpty());
+        replay(plan);
+    }
+
+    @Test
+    void exactlyReservesRestrictedInputsAndMixesAOneCellRemainderAcrossThreeBoxes() {
+        var stock = Map.of("red", 10368, "blue", 5183, "green", 5185, "kit", 1);
+        var plan = planner.plan(interchangeableParts(), request("kit", 5184, stock));
+        assertTrue(plan.complete());
+        assertEquals(4, plan.steps().size());
+        assertEquals(1, plan.steps().stream().filter(step -> step.inputs().containsValue("blue")
+                && step.inputs().containsValue("green")).mapToInt(CraftingPlan.Step::crafts).sum());
+        assertEquals(Map.of("red", 10368L, "blue", 5183L, "green", 5185L), plan.baseMaterials());
+        replay(plan);
+    }
+
+    @Test
+    void countsExistingIntermediatesAndDisjointSecondaryRecipesOnlyOnce() {
+        var stock = Map.of("red", 128, "blue", 79, "green", 39, "strand", 5, "thread", 30);
+        var plan = planner.plan(interchangeableParts(), request("kit", 65, stock));
+        assertEquals(64, plan.produced());
+        assertEquals(5L, plan.baseMaterials().get("strand"));
+        assertEquals(30L, plan.baseMaterials().get("thread"));
+        replay(plan);
+    }
+
+    @Test
+    void overlappingPoolsNeverCountCommonStockTwice() {
+        var snapshot = book(recipe(SHAPED, "kit", 1, slot("a", "b"), slot("a", "c")));
+        var stock = Map.of("a", 2, "b", 2, "c", 1);
+        var plan = planner.plan(snapshot, request("kit", 3, stock));
+        assertEquals(2, plan.produced());
+        replay(plan);
+    }
+
     @Test
     void threeBoxesOfEachWoodProductUseWholeRecipeRatios() {
         var p = slot("plank");

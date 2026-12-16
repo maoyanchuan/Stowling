@@ -586,8 +586,14 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                 if (stages != null) {
                     stages.queueCraft(t, readTargets(t, true));
                     groups.removeCandidate();
-                } else groups.include(game.crafting().plan(book,
-                        new CraftingPlanRequest(t.item(), 1, stock.available(), stations)));
+                } else {
+                    calculate(new CraftingPlanner.Session(), t.item(), () -> {
+                        groups.include(game.crafting().plan(book,
+                                new CraftingPlanRequest(t.item(), 1, stock.available(), stations)));
+                        classifyNext();
+                    });
+                    return;
+                }
                 classifyNext();
             }
         }
@@ -877,9 +883,14 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         }
     }
 
+    private void calculate(CraftingPlanner.Session session, String item, Runnable calculation) {
+        if (!session.advance(calculation)) {
+            next("计算" + game.displayName(item) + "的合成方案", () -> calculate(session, item, calculation));
+        }
+    }
+
     private void plan() {
         if (direct && cargo.boxes.isEmpty() && planHaul()) return;
-        RestockPacking.Plan plan;
         int wanted = size();
         var room = gap.rooms().getFirst();
         if (room.loose() > 0) wanted = Math.min(wanted, room.loose());
@@ -921,6 +932,12 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
             gap = batch;
         }
         if (!direct) wanted = Math.min(wanted, quota.available(target));
+        int requested = wanted;
+        calculate(new CraftingPlanner.Session(), target.item(), () -> planBatch(requested));
+    }
+
+    private void planBatch(int wanted) {
+        RestockPacking.Plan plan;
         try { plan = game.plan(gap.withItemLimit(wanted), stock, book); }
         catch (IllegalStateException e) {
             if (wanted <= size()) { skip(e.getMessage()); return; }
@@ -932,7 +949,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
             skip(plan.reason() + (stock.unknown().isEmpty() ? "" : "（部分来源库存未知）"));
             return;
         }
-        retryTarget |= gap.wantedItems() > plan.items() && (plan.items() >= Math.min(gap.wantedItems(), wanted)
+        boolean retry = gap.wantedItems() > plan.items() && (plan.items() >= Math.min(gap.wantedItems(), wanted)
                 || stock.available().getOrDefault(target.item(), 0) > 0);
         if (!direct) {
             // A recipe can produce several items per click. Shrink before taking materials.
@@ -944,6 +961,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                 if (plan.productBoxes() == 0 || plan.items() > smaller) { skip("剩余额度不足"); return; }
             }
         }
+        retryTarget |= retry;
         preparePacking(plan);
     }
 
@@ -965,40 +983,42 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
             }).toList();
             int available = stocked.stream().flatMap(t -> reads.get(t.physicalPosition()).stacks().stream())
                     .filter(s -> ItemIdentity.isEmptyBox(s.key())).mapToInt(RestockStock.Stack::count).sum();
-            var chosen = plan;
-            // If a full trip needs more empty shells than are available, try smaller loads.
-            for (int n = plan.productBoxes() - 1; n > 0 && chosen.extraBoxes() > available + empties; n--) {
-                var smaller = game.plan(gap.withItemLimit(n * size()), stock, book);
-                if (smaller.items() > 0 && (direct || plannedOutput(smaller) <= quota.available(target))) chosen = smaller;
-            }
-            int needed = Math.max(0, chosen.extraBoxes() - empties);
-            if (needed > available) {
-                if (tailDestination != null && chosen.cycles().size() == 1) {
-                    tailDestination = null;
-                    var loose = game.plan(gap.withItemLimit(chosen.items()).withoutTail(), stock, book);
-                    if (loose.carryLoose()) { schedule(loose); return; }
+            calculate(new CraftingPlanner.Session(), target.item(), () -> {
+                var chosen = plan;
+                // If a full trip needs more empty shells than are available, try smaller loads.
+                for (int n = plan.productBoxes() - 1; n > 0 && chosen.extraBoxes() > available + empties; n--) {
+                    var smaller = game.plan(gap.withItemLimit(n * size()), stock, book);
+                    if (smaller.items() > 0 && (direct || plannedOutput(smaller) <= quota.available(target))) chosen = smaller;
                 }
-                // A workstation cycle can be tiny when intermediate materials fill the backpack.
-                // Never turn this cycle into a separate trip just because packing is unavailable.
-                skip("缺周转空盒，还需 " + (needed - available) + " 只，未取料");
-                return;
-            }
-            var batch = chosen;
-            if (batch != plan) retryTarget = true;
-            if (needed == 0) { schedule(batch); return; }
-            plannedItems = batch.items();
-            action("领取打包空盒", () -> exact(needed, counted ->
-                    game.supply(stocked.reversed(), needed, keys -> {
-                        keys.forEach((key,n) -> {
-                            for (int i = 0; i < n; i++) {
-                                var box = new RestockCargo.Box(null,key,Map.of(),false);
-                                box.held = true;
-                                cargo.boxes.add(box);
-                            }
-                        });
-                        counted.accept(keys.values().stream().mapToInt(Integer::intValue).sum());
-                    }), ignored -> {}));
-            next("安排本批搬运", () -> schedule(batch));
+                int needed = Math.max(0, chosen.extraBoxes() - empties);
+                if (needed > available) {
+                    if (tailDestination != null && chosen.cycles().size() == 1) {
+                        var loose = game.plan(gap.withItemLimit(chosen.items()).withoutTail(), stock, book);
+                        tailDestination = null;
+                        if (loose.carryLoose()) { schedule(loose); return; }
+                    }
+                    // A workstation cycle can be tiny when intermediate materials fill the backpack.
+                    // Never turn this cycle into a separate trip just because packing is unavailable.
+                    skip("缺周转空盒，还需 " + (needed - available) + " 只，未取料");
+                    return;
+                }
+                var batch = chosen;
+                if (batch != plan) retryTarget = true;
+                if (needed == 0) { schedule(batch); return; }
+                plannedItems = batch.items();
+                action("领取打包空盒", () -> exact(needed, counted ->
+                        game.supply(stocked.reversed(), needed, keys -> {
+                            keys.forEach((key,n) -> {
+                                for (int i = 0; i < n; i++) {
+                                    var box = new RestockCargo.Box(null,key,Map.of(),false);
+                                    box.held = true;
+                                    cargo.boxes.add(box);
+                                }
+                            });
+                            counted.accept(keys.values().stream().mapToInt(Integer::intValue).sum());
+                        }), ignored -> {}));
+                next("安排本批搬运", () -> schedule(batch));
+            });
         }));
     }
 

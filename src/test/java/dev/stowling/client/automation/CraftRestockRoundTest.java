@@ -416,6 +416,39 @@ class CraftRestockRoundTest {
         world.box(SOURCE,Map.of(RAW,16));
     }
 
+    private CraftRestockRound waitForPlan() {
+        world.target(PRODUCT, TARGET, 27);
+        world.at(SOURCE).put(RAW, BOX_SIZE);
+        world.at(SUPPLY).put(EMPTY, 1);
+        world.book(recipe(RAW, PRODUCT, 1, "bucket"));
+        var round = round(1);
+        for (int i = 0; i < 500; i++) {
+            if (round.tick().message().contains("的合成方案")) {
+                assertEquals(BOX_SIZE, world.at(SOURCE).get(RAW));
+                assertTrue(world.bag.isEmpty());
+                assertEquals(0, world.crafts);
+                return round;
+            }
+        }
+        throw new AssertionError("未分次计算");
+    }
+
+    @Test void pendingPlanContinuesWithoutRepeatedWithdrawal() {
+        var result = finish(waitForPlan(), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(PRODUCT, BOX_SIZE), result.restockedItems());
+        assertEquals(Map.of("bucket", BOX_SIZE), result.byproducts().overflow());
+        assertTrue(world.bag.isEmpty());
+    }
+
+    @Test void pendingPlanCanStopBeforeWithdrawingAnything() {
+        var round = waitForPlan();
+        round.requestStop();
+        finish(round, TaskModuleState.SUCCEEDED);
+        assertEquals(BOX_SIZE, world.at(SOURCE).get(RAW));
+        assertTrue(world.bag.isEmpty());
+        assertEquals(0, world.crafts);
+    }
+
     @Test void realPlanReusesTheEmptiedSourceBoxAndSavesOnlyTheDeliveredBox() {
         multilevel();
         var round = round(1);

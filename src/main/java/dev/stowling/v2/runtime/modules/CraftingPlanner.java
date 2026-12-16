@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.ToLongFunction;
 
 /** Planning and threshold queries share the same resumable recipe search. */
 public final class CraftingPlanner {
@@ -61,7 +62,73 @@ public final class CraftingPlanner {
     }
 
     public CraftingPlan plan(CraftingRecipeSnapshot snapshot, CraftingPlanRequest request) {
+        if (Session.ACTIVE.isBound()) return Session.ACTIVE.get().plan(this, snapshot, request);
         return solve(snapshot, request, Mode.PLAN).plan();
+    }
+
+    /**
+     * A read-only calculation can request multiple plans (e.g. different batch sizes).
+     * Replay only that calculation, reusing its completed answers and resuming the
+     * unfinished search. No game actions may precede a plan request in the callback.
+     */
+    public static final class Session {
+        private static final ScopedValue<Session> ACTIVE = ScopedValue.newInstance();
+        private static final class Yield extends RuntimeException {
+            Yield() { super(null, null, false, false); }
+        }
+        private final Map<CraftingPlanRequest, CraftingPlan> completed = new HashMap<>();
+        private CraftingRecipeSnapshot book;
+        private CraftingPlanRequest current;
+        private Search search;
+        private int remaining;
+        private long started;
+        private int requests;
+
+        public boolean advance(Runnable calculation) {
+            started = System.nanoTime();
+            remaining = 1024;
+            requests = 0;
+            try {
+                ScopedValue.where(ACTIVE, this).run(calculation);
+                return true;
+            } catch (Yield pause) {
+                return false;
+            }
+        }
+
+        private boolean timedOut() {
+            return System.nanoTime() - started >= 3_000_000L;
+        }
+
+        private CraftingPlan plan(CraftingPlanner planner, CraftingRecipeSnapshot snapshot,
+                CraftingPlanRequest request) {
+            if (book != snapshot) {
+                completed.clear();
+                search = null;
+                book = snapshot;
+            }
+            var answer = completed.get(request);
+            if (answer != null) return answer;
+            // Keep tiny, already batched plans together. Long searches check the
+            // deadline from their very first slice, including on cold startup.
+            if (remaining <= 1 || (++requests > 16 && timedOut())) throw new Yield();
+            if (search == null || !request.equals(current)) {
+                current = request;
+                var context = planner.prepare(snapshot, request.available(), request.workstations());
+                search = new Search(context, request.targetKey(), request.targetCount(),
+                        request.maxDepth(), Mode.PLAN);
+                remaining--;
+            }
+            do {
+                remaining -= search.advance(Math.min(remaining, 32));
+                if (search.finished()) break;
+                if (remaining == 0 || timedOut()) throw new Yield();
+            } while (true);
+            answer = search.plan();
+            completed.put(request, answer);
+            search = null;
+            return answer;
+        }
     }
 
     /** Independent of targetCount. Empty means a repeatable series of crafts replenishes its inputs. */
@@ -77,7 +144,7 @@ public final class CraftingPlanner {
         return search;
     }
 
-    private record History(History previous, Recipe recipe, Map<Integer, String> inputs, int crafts) {}
+    record History(History previous, Recipe recipe, Map<Integer, String> inputs, int crafts) {}
     private record Operation(Recipe recipe, Map<Integer, String> inputs) {
         Step step(int crafts) {
             return new Step(recipe.layout().workstation(), inputs, recipe.result(), crafts,
@@ -113,10 +180,20 @@ public final class CraftingPlanner {
         return grouped;
     }
 
-    private record State(Map<String, Long> stock, History history) {}
+    // Branches share the immutable opening stock. Zero deltas are removed so
+    // equivalent histories have identical search keys, including returned items.
+    private record State(Map<String, Long> changes, History history) {}
 
     // Only capacity queries need to detect a repeatable sequence on the current route.
-    private record Trail(Trail previous, Map<String, Long> stock, long minimumSize) {}
+    private record Trail(Trail previous, Map<String, Long> changes, long minimumSize) {
+        boolean replenished(Map<String, Long> now) {
+            for (var e : changes.entrySet())
+                if (now.getOrDefault(e.getKey(), 0L) < e.getValue()) return false;
+            for (var e : now.entrySet())
+                if (e.getValue() < 0 && !changes.containsKey(e.getKey())) return false;
+            return true;
+        }
+    }
 
     private static void add(Map<String, Long> amounts, String key, long delta) {
         long value = amounts.getOrDefault(key, 0L) + delta;
@@ -141,7 +218,7 @@ public final class CraftingPlanner {
         final Map<Map<String, Long>, Long> visited = new HashMap<>();
         final Set<Obstacle> obstacles = new LinkedHashSet<>();
         long bestCount;
-        final long ceiling;
+        long ceiling;
         History best;
         boolean batched;
         boolean unbounded;
@@ -152,17 +229,62 @@ public final class CraftingPlanner {
             this.targetCount = targetCount;
             this.maxDepth = maxDepth;
             this.mode = mode;
-            if (mode == Mode.PLAN && tryBatch()) {
-                ceiling = bestCount;
+            if (mode == Mode.THRESHOLD && context.ceiling(targetKey) < targetCount) return;
+            pending.push(() -> {
+                var pool = new CraftingPool(context, maxDepth);
+                if (!pool.prepare(targetKey)) {
+                    fallback();
+                    return;
+                }
+                int yield = context.recipes(targetKey).getFirst().result().count();
+                int wanted = mode == Mode.CAPACITY ? Integer.MAX_VALUE : Math.ceilDiv(targetCount, yield);
+                pending.push(() -> {
+                    String shortage = pool.shortage(wanted);
+                    if (shortage == null) {
+                        if (mode == Mode.CAPACITY) fallback();
+                        else allocate(pool, yield, wanted, null);
+                    } else if (mode != Mode.THRESHOLD) {
+                        narrow(pool, yield, 0, wanted - 1, shortage);
+                    }
+                });
+            });
+        }
+
+        private void narrow(CraftingPool pool, int yield, int low, int high, String shortage) {
+            if (low == high) {
+                pool.shortage(low);
+                allocate(pool, yield, low, shortage);
                 return;
             }
-            ceiling = context.ceiling(targetKey);
-            if (mode == Mode.THRESHOLD && ceiling < targetCount) return;
+            int mid = low + (high - low + 1) / 2;
             pending.push(() -> {
-                var stock = new HashMap<>(context.stock);
-                stock.remove(targetKey);
-                root(new State(stock, null), 0, null);
+                String missing = pool.shortage(mid);
+                if (missing == null) narrow(pool, yield, mid, high, shortage);
+                else narrow(pool, yield, low, mid - 1, missing);
             });
+        }
+
+        private void allocate(CraftingPool pool, int yield, int count, String shortage) {
+            History history = count == 0 ? null : pool.allocate(count);
+            if (count > 0 && history == null) {
+                fallback();
+                return;
+            }
+            if (shortage != null) obstacles.add(new Obstacle(shortage, "原料不足"));
+            best = history;
+            bestCount = (long) count * yield;
+            batched = true;
+        }
+
+        private void fallback() {
+            if (mode == Mode.PLAN && tryBatch()) return;
+            ceiling = context.ceiling(targetKey);
+            root(new State(Map.of(), null), 0, null);
+        }
+
+        private long available(State state, String key) {
+            return key.equals(targetKey) ? 0L
+                    : context.stock.getOrDefault(key, 0L) + state.changes().getOrDefault(key, 0L);
         }
 
         // Try the preferred route once for the entire order. A failed guess cannot
@@ -176,7 +298,7 @@ public final class CraftingPlanner {
                 batch = partial;
             }
             best = batch.history;
-            bestCount = batch.stock.get(targetKey);
+            bestCount = batch.changes.get(targetKey);
             batched = true;
             return true;
         }
@@ -198,7 +320,7 @@ public final class CraftingPlanner {
                 long count = (low + high + 1) / 2;
                 var probe = new Batch();
                 if (probe.make(targetKey, count)) {
-                    low = probe.stock.get(targetKey);
+                    low = probe.changes.get(targetKey);
                     bestBatch = probe;
                 } else {
                     if (!probe.fixed || probe.shortage == null) return null;
@@ -211,15 +333,16 @@ public final class CraftingPlanner {
         }
 
         private final class Batch {
-            final Map<String, Long> stock = new HashMap<>(context.stock);
+            final Map<String, Long> changes = new HashMap<>();
             final Set<String> path = new HashSet<>();
             History history;
             String shortage;
             boolean fixed = true;
             int expansions;
 
-            Batch() {
-                stock.remove(targetKey);
+            long available(String key) {
+                return (key.equals(targetKey) ? 0L : context.stock.getOrDefault(key, 0L))
+                        + changes.getOrDefault(key, 0L);
             }
 
             boolean make(String key, long needed) {
@@ -239,7 +362,7 @@ public final class CraftingPlanner {
                     Slot slot = recipe.cells().get(cell);
                     var options = context.inputs(slot);
                     String input = options.size() == 1 ? options.getFirst()
-                            : inputOrder(recipe, cell, inputs, stock).getFirst();
+                            : inputOrder(recipe, cell, inputs, this::available).getFirst();
                     if (path.contains(input) || slot.alternatives().get(input).isPresent()) return false;
                     if (context.canReturn(input)) fixed = false;
                     for (String other : options) {
@@ -253,11 +376,11 @@ public final class CraftingPlanner {
                 for (var entry : demand.entrySet()) {
                     String input = entry.getKey();
                     long count = entry.getValue();
-                    long missing = count - stock.getOrDefault(input, 0L);
+                    long missing = count - available(input);
                     if (missing > 0 && !make(input, missing)) return false;
-                    add(stock, input, -count);
+                    add(changes, input, -count);
                 }
-                add(stock, key, runs * recipe.result().count());
+                add(changes, key, runs * recipe.result().count());
                 history = new History(history, recipe, inputs, (int) runs);
                 path.remove(key);
                 return true;
@@ -268,8 +391,13 @@ public final class CraftingPlanner {
             return pending.isEmpty() || unbounded || (mode != Mode.CAPACITY && bestCount >= targetCount);
         }
 
-        void advance(int budget) {
-            for (int i = 0; i < budget && !finished(); i++) pending.pop().run();
+        int advance(int budget) {
+            int used = 0;
+            while (used < budget && !finished()) {
+                pending.pop().run();
+                used++;
+            }
+            return used;
         }
 
         // Keep sibling branches lazy, so a transition never expands a whole recipe subtree.
@@ -296,19 +424,18 @@ public final class CraftingPlanner {
                 if (mode == Mode.CAPACITY) return;
                 // Explore just the next craft to explain the shortage at this proven maximum.
             }
-            long size = mode == Mode.CAPACITY ? state.stock().values().stream().mapToLong(Long::longValue).sum() : 0;
+            long size = mode == Mode.CAPACITY ? state.changes().values().stream().mapToLong(Long::longValue).sum() : 0;
             if (mode == Mode.CAPACITY && trail != null && size >= trail.minimumSize()) {
                 for (Trail prior = trail; prior != null && size >= prior.minimumSize(); prior = prior.previous()) {
-                    if (prior.stock().entrySet().stream().allMatch(e ->
-                            state.stock().getOrDefault(e.getKey(), 0L) >= e.getValue())) {
+                    if (prior.replenished(state.changes())) {
                         unbounded = true;
                         return;
                     }
                 }
             }
-            if (visited.getOrDefault(state.stock(), -1L) >= produced) return;
-            visited.put(state.stock(), produced);
-            Trail next = mode == Mode.CAPACITY ? new Trail(trail, state.stock(),
+            if (visited.getOrDefault(state.changes(), -1L) >= produced) return;
+            visited.put(state.changes(), produced);
+            Trail next = mode == Mode.CAPACITY ? new Trail(trail, state.changes(),
                     trail == null ? size : Math.min(size, trail.minimumSize())) : null;
             Consumer<State> done = finished -> {
                 var last = finished.history();
@@ -376,11 +503,11 @@ public final class CraftingPlanner {
                 add(consumed, key, 1);
             }
             for (var input : consumed.entrySet()) {
-                runs = Math.min(runs, state.stock().getOrDefault(input.getKey(), 0L) / input.getValue());
+                runs = Math.min(runs, available(state, input.getKey()) / input.getValue());
             }
             if (runs <= 1) return;
             int crafts = Math.toIntExact(runs);
-            var stock = new HashMap<>(state.stock());
+            var stock = new HashMap<>(state.changes());
             consumed.forEach((key, count) -> add(stock, key, -count * crafts));
             done.accept(new State(stock, new History(state.history(), recipe, inputs, crafts)));
         }
@@ -396,9 +523,13 @@ public final class CraftingPlanner {
             var recipe = attempt.recipe();
             int runs = attempt.runs();
             var due = returns(recipe, inputs, runs);
-            if (!attempt.seen().add(new Partial(state.stock(), cells, due))) return;
+            if (!attempt.seen().add(new Partial(state.changes(), cells, due))) return;
             if (cells.isEmpty()) {
-                var stock = new HashMap<>(state.stock());
+                if (due.isEmpty() && attempt.path().size() == 1) {
+                    attempt.done().accept(new State(state.changes(), new History(state.history(), recipe, inputs, runs)));
+                    return;
+                }
+                var stock = new HashMap<>(state.changes());
                 due.forEach((key, count) -> add(stock, key, count));
                 if (attempt.path().size() > 1) add(stock, recipe.result().itemKey(), (long) runs * recipe.result().count());
                 stock.remove(targetKey);
@@ -407,7 +538,7 @@ public final class CraftingPlanner {
             }
             each(cellOrder(recipe, cells, attempt.path()).iterator(), cell -> {
                 var remaining = cells.stream().filter(other -> !other.equals(cell)).toList();
-                var keys = inputOrder(recipe, cell, inputs, state.stock());
+                var keys = inputOrder(recipe, cell, inputs, key -> available(state, key));
                 // Supply through another recipe even when this key is stocked: its returns
                 // can fund a sibling. Consume on-hand options first (LIFO).
                 each(keys.iterator(), key -> {
@@ -415,15 +546,15 @@ public final class CraftingPlanner {
                         fail(attempt.produced(), key, "配方路径循环拆合");
                         return;
                     }
-                    long have = state.stock().getOrDefault(key, 0L);
+                    long have = available(state, key);
                     if (have >= runs && context.recipes(key).isEmpty()) return;
                     expand(key, state, attempt.path(), attempt.produced(), Math.max(1, runs - have), supplied -> {
-                        if (supplied.stock().getOrDefault(key, 0L) >= runs)
+                        if (available(supplied, key) >= runs)
                             take(attempt, cell, key, remaining, supplied, inputs);
                     });
                 });
                 each(keys.iterator(), key -> {
-                    if (!attempt.path().contains(key) && state.stock().getOrDefault(key, 0L) >= runs)
+                    if (!attempt.path().contains(key) && available(state, key) >= runs)
                         take(attempt, cell, key, remaining, state, inputs);
                 });
             });
@@ -440,19 +571,19 @@ public final class CraftingPlanner {
             return order;
         }
 
-        List<String> inputOrder(Recipe recipe, int cell, Map<Integer, String> inputs, Map<String, Long> stock) {
+        List<String> inputOrder(Recipe recipe, int cell, Map<Integer, String> inputs, ToLongFunction<String> stock) {
             Slot slot = recipe.cells().get(cell);
             String previous = inputs.entrySet().stream().filter(e -> recipe.cells().get(e.getKey()).equals(slot))
                     .max(Map.Entry.comparingByKey()).map(Map.Entry::getValue).orElse("");
             return context.inputs(slot).stream().sorted(Comparator
-                    .<String, Boolean>comparing(key -> !(key.equals(previous) && stock.containsKey(key)))
-                    .thenComparing(Comparator.comparingLong((String key) -> stock.getOrDefault(key, 0L)).reversed())
+                    .<String, Boolean>comparing(key -> !(key.equals(previous) && stock.applyAsLong(key) > 0))
+                    .thenComparing(Comparator.comparingLong(stock).reversed())
                     .thenComparing(Comparator.naturalOrder())).toList();
         }
 
         void take(Attempt attempt, int cell, String key, List<Integer> remaining, State supplied,
                 Map<Integer, String> inputs) {
-            var stock = new HashMap<>(supplied.stock());
+            var stock = new HashMap<>(supplied.changes());
             add(stock, key, -attempt.runs());
             var selected = new HashMap<>(inputs);
             selected.put(cell, key);

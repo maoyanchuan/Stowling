@@ -18,6 +18,19 @@ def between(source: str, start: str, end: str) -> str:
     return source[content_start:source.index(end, content_start)]
 
 
+def test_tasks_page_only_references_server_whitelisted_assets() -> None:
+    html = read("tasks.html")
+    server = (ROOT / "src/main/java/dev/stowling/v2/api/V2ControlServer.java").read_text(
+        encoding="utf-8"
+    )
+    assets = set(re.findall(r'(?:href|src)="(/[^"?]+\.(?:css|js|png))"', html))
+    assert assets
+    for asset in sorted(assets):
+        assert re.search(rf'Map\.entry\(\s*"{re.escape(asset)}"', server), (
+            f"{asset} is not registered in V2ControlServer"
+        )
+
+
 def test_inventory_management_follows_tasks_in_navigation() -> None:
     common = read("common.js")
     navigation = between(common, "const NAV_ITEMS", "]);")
@@ -242,7 +255,7 @@ def test_task_progress_panel_matches_soft_utility_preview_computed_styles(theme:
         html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
         html = re.sub(r"<link\b[^>]*>", "", html)
         page.set_content(html)
-        for name in ("styles.css", "workbench.css", "pickup-task-settings.css", "task-stage.css"):
+        for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
             page.add_style_tag(content=read(name))
         result = page.evaluate("""(theme) => {
             document.documentElement.dataset.theme = theme;
@@ -346,9 +359,13 @@ def test_task_queue_panel_shrinks_independently_of_log_panel_height() -> None:
         html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
         html = re.sub(r"<link\b[^>]*>", "", html)
         page.set_content(html)
-        for name in ("styles.css", "workbench.css", "pickup-task-settings.css", "task-stage.css"):
+        for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
             page.add_style_tag(content=read(name))
-        page.add_script_tag(content=read("task-stage-ui.js"))
+        stage_script = read("tasks.js").split(
+            "/* === Scheme D4: Unified Fixed-Height Hero Stage Controller === */",
+            1,
+        )[1]
+        page.add_script_tag(content=stage_script)
         metrics = page.evaluate("""() => {
             document.documentElement.dataset.theme = "green";
             const stage = document.getElementById("task-hero-stage");

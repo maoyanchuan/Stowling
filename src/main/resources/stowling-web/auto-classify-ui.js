@@ -128,7 +128,12 @@
         classifyYieldSlot: document.querySelector("#classify-yield-slot"),
         classifyCleanupMode: document.querySelector("#classify-cleanup-mode"),
         classifyCleanupDestinationWrap: document.querySelector("#classify-cleanup-destination-wrap"),
-        classifyCleanupDestination: document.querySelector("#classify-cleanup-destination")
+        classifyCleanupDestination: document.querySelector("#classify-cleanup-destination"),
+        pickupFlowSection: document.querySelector("#pickup-flow-section"),
+        pickupDetectSlot: document.querySelector("#pickup-detect-slot"),
+        pickupCacheSlot: document.querySelector("#pickup-cache-slot"),
+        pickupFollowUpSlot: document.querySelector("#pickup-followup-slot"),
+        pickupCleanupSlot: document.querySelector("#pickup-cleanup-slot")
     };
     const CLASSIFY_FLOW_STEPS = [
         {row: 1, key: "source", idx: "01", name: "待分类物品", required: true, optional: false},
@@ -163,11 +168,38 @@
         wrapSettingsContent(content);
     }
     const selectView = window.StowlingTaskSelect?.create(elements.form);
+    const cleanupContent = elements.cleanupHost?.querySelector?.(".task-cleanup-fields") || null;
     const layoutOrigins = {
         targetsParent: elements.targets?.closest?.(".move-field")?.parentElement || null,
         preprocessParent: elements.sourceBoxPreprocessingRow?.parentElement || null,
-        yieldParent: elements.yieldMode?.closest?.(".move-field")?.parentElement || null
+        yieldParent: elements.yieldMode?.closest?.(".move-field")?.parentElement || null,
+        detectPointParent: elements.point?.closest?.(".move-field")?.parentElement || null,
+        pickupParamsParent: elements.radius?.closest?.(".move-field")?.parentElement || null,
+        cleanupContentParent: cleanupContent?.parentElement || null
     };
+    const pickupFlow = window.StowlingTaskFlow?.create(elements.pickupFlowSection, {
+        initialStep: "detect",
+        hasSkippable: true,
+        onStepChange: () => selectView?.refresh(true),
+        onReset(key) {
+            if (locked() || !canEdit()) return;
+            if (key === "followUp") {
+                if (elements.followUpEnabled) elements.followUpEnabled.checked = false;
+                if (elements.followUp) elements.followUp.value = "";
+                if (elements.followUpDelay) elements.followUpDelay.value = "30";
+                state.phase.followUp = false;
+            } else if (key === "cleanup") {
+                cleanup.set({destinationRef: "", resumeMode: "RESTART", emptyBoxRefs: [], packingPositionRef: ""});
+            } else {
+                return;
+            }
+            readForm();
+            state.editVersion += 1;
+            state.dirty = true;
+            page.changed();
+            updateControls();
+        }
+    });
     const phaseDisabledControls = new Map();
     const autosave = Autosave.create(elements.form, saveTask,
         () => state.busy || state.loading || state.saving || state.switching);
@@ -196,11 +228,16 @@
             [/总溢出|溢出/, classification ? "classify-overflow-locations" : "auto-overflow-storage-location"],
             [/物品来源|缓存位置|来源容器/, "auto-cache-location"], [/分类区|分类目标/, "auto-classification-targets"]
         ]);
-        if (classification && located?.field) {
-            const panel = located.field.closest?.("[data-flow-panel]");
+        const field = located?.[0] || located?.field || null;
+        if (classification && field) {
+            const panel = field.closest?.("[data-flow-panel]");
             if (panel?.dataset?.flowPanel) {
                 state.flowHideSkipped = false;
                 state.flowStep = panel.dataset.flowPanel;
+                updateControls();
+            }
+        } else if (state.draft.kind === "PICKUP" && field) {
+            if (pickupFlow?.revealField(field)) {
                 updateControls();
             }
         }
@@ -380,15 +417,34 @@
         elements.classifyOverflowOrder.hidden = names.length < 2;
     }
 
-    /** @param {boolean} classification @returns {void} */
-    function syncSectionLayout(classification) {
-        if (!elements.classifyFlowSection) return;
+    /** @param {boolean} classification @param {boolean} [pickup] @returns {void} */
+    function syncSectionLayout(classification, pickup = false) {
+        if (!elements.classifyFlowSection && !elements.pickupFlowSection) return;
         const sourceRow = elements.cache?.closest?.(".move-field") || null;
         const targetsRow = elements.targets?.closest?.(".move-field") || null;
         const preprocessRow = elements.sourceBoxPreprocessingRow || null;
         const followUpField = elements.followUpField || null;
         const yieldRow = elements.yieldMode?.closest?.(".move-field") || null;
+        const pointRow = elements.point?.closest?.(".move-field") || null;
+        const radiusRow = elements.radius?.closest?.(".move-field") || null;
+        const intervalRow = elements.detectionInterval?.closest?.(".move-field") || null;
         if (classification) {
+            if (pointRow && typeof layoutOrigins.detectPointParent?.append === "function"
+                && pointRow.parentElement !== layoutOrigins.detectPointParent) {
+                layoutOrigins.detectPointParent.append(pointRow);
+            }
+            if (radiusRow && typeof layoutOrigins.pickupParamsParent?.append === "function"
+                && radiusRow.parentElement !== layoutOrigins.pickupParamsParent) {
+                layoutOrigins.pickupParamsParent.append(radiusRow);
+            }
+            if (intervalRow && typeof layoutOrigins.pickupParamsParent?.append === "function"
+                && intervalRow.parentElement !== layoutOrigins.pickupParamsParent) {
+                layoutOrigins.pickupParamsParent.append(intervalRow);
+            }
+            if (cleanupContent && typeof layoutOrigins.cleanupContentParent?.append === "function"
+                && cleanupContent.parentElement !== layoutOrigins.cleanupContentParent) {
+                layoutOrigins.cleanupContentParent.append(cleanupContent);
+            }
             if (sourceRow && typeof elements.classifySourceSlot?.append === "function"
                 && sourceRow.parentElement !== elements.classifySourceSlot) {
                 elements.classifySourceSlot.append(sourceRow);
@@ -409,7 +465,64 @@
                 && yieldRow.parentElement !== elements.classifyYieldSlot) {
                 elements.classifyYieldSlot.append(yieldRow);
             }
+        } else if (pickup && elements.pickupFlowSection) {
+            if (targetsRow && typeof layoutOrigins.targetsParent?.prepend === "function"
+                && targetsRow.parentElement !== layoutOrigins.targetsParent) {
+                layoutOrigins.targetsParent.prepend(targetsRow);
+            }
+            if (preprocessRow && typeof layoutOrigins.preprocessParent?.prepend === "function"
+                && preprocessRow.parentElement !== layoutOrigins.preprocessParent) {
+                layoutOrigins.preprocessParent.prepend(preprocessRow);
+            }
+            if (yieldRow && typeof layoutOrigins.yieldParent?.prepend === "function"
+                && yieldRow.parentElement !== layoutOrigins.yieldParent) {
+                layoutOrigins.yieldParent.prepend(yieldRow);
+            }
+            if (pointRow && typeof elements.pickupDetectSlot?.append === "function"
+                && pointRow.parentElement !== elements.pickupDetectSlot) {
+                elements.pickupDetectSlot.append(pointRow);
+            }
+            if (radiusRow && typeof elements.pickupDetectSlot?.append === "function"
+                && radiusRow.parentElement !== elements.pickupDetectSlot) {
+                elements.pickupDetectSlot.append(radiusRow);
+            }
+            if (intervalRow && typeof elements.pickupDetectSlot?.append === "function"
+                && intervalRow.parentElement !== elements.pickupDetectSlot) {
+                elements.pickupDetectSlot.append(intervalRow);
+            }
+            if (sourceRow && typeof elements.pickupCacheSlot?.append === "function"
+                && sourceRow.parentElement !== elements.pickupCacheSlot) {
+                elements.pickupCacheSlot.append(sourceRow);
+            }
+            if (followUpField && typeof elements.pickupFollowUpSlot?.append === "function"
+                && followUpField.parentElement !== elements.pickupFollowUpSlot) {
+                elements.pickupFollowUpSlot.append(followUpField);
+            }
+            if (cleanupContent && typeof elements.pickupCleanupSlot?.append === "function"
+                && cleanupContent.parentElement !== elements.pickupCleanupSlot) {
+                elements.pickupCleanupSlot.append(cleanupContent);
+            }
+            if (cleanupContent) {
+                cleanupContent.hidden = false;
+                cleanupContent.inert = false;
+            }
         } else {
+            if (pointRow && typeof layoutOrigins.detectPointParent?.append === "function"
+                && pointRow.parentElement !== layoutOrigins.detectPointParent) {
+                layoutOrigins.detectPointParent.append(pointRow);
+            }
+            if (radiusRow && typeof layoutOrigins.pickupParamsParent?.append === "function"
+                && radiusRow.parentElement !== layoutOrigins.pickupParamsParent) {
+                layoutOrigins.pickupParamsParent.append(radiusRow);
+            }
+            if (intervalRow && typeof layoutOrigins.pickupParamsParent?.append === "function"
+                && intervalRow.parentElement !== layoutOrigins.pickupParamsParent) {
+                layoutOrigins.pickupParamsParent.append(intervalRow);
+            }
+            if (cleanupContent && typeof layoutOrigins.cleanupContentParent?.append === "function"
+                && cleanupContent.parentElement !== layoutOrigins.cleanupContentParent) {
+                layoutOrigins.cleanupContentParent.append(cleanupContent);
+            }
             if (sourceRow && typeof elements.cacheOriginSlot?.append === "function"
                 && sourceRow.parentElement !== elements.cacheOriginSlot) {
                 elements.cacheOriginSlot.append(sourceRow);
@@ -1247,8 +1360,8 @@
         const kind = state.draft.kind;
         const pickup = kind === "PICKUP";
         const classification = kind === "CLASSIFICATION";
-        syncSectionLayout(classification);
-        const stripPrefix = text => String(text || "").replace(/^(点位|区域|储存区)\s*·\s*/, "").trim();
+        syncSectionLayout(classification, pickup);
+        const stripPrefix = text => String(text || "").replace(/^(?:\[(?:坐标点|箱子坐标|容器区域|区域)\]\s*|(?:点位|区域|储存区)\s*·\s*)/, "").trim();
         const selectedLabel = select => {
             if (!select || !select.value) return "";
             const chosen = select.selectedOptions?.[0]
@@ -1259,8 +1372,12 @@
             elements.classifyFlowSection.hidden = !classification;
             elements.classifyFlowSection.inert = !classification;
         }
+        if (elements.pickupFlowSection) {
+            elements.pickupFlowSection.hidden = !pickup;
+            elements.pickupFlowSection.inert = !pickup;
+        }
         if (elements.cacheOriginSlot) {
-            elements.cacheOriginSlot.hidden = classification;
+            elements.cacheOriginSlot.hidden = classification || pickup;
         }
         if (elements.packingRoot) {
             elements.packingRoot.hidden = true;
@@ -1287,8 +1404,8 @@
         elements.yieldMode.closest(".move-field").hidden = !classification;
         document.querySelector("#pickup-queue-note").hidden = !pickup;
         if (elements.cleanupHost) {
-            elements.cleanupHost.hidden = classification;
-            elements.cleanupHost.inert = classification;
+            elements.cleanupHost.hidden = classification || pickup;
+            elements.cleanupHost.inert = classification || pickup;
         }
         cleanup.setSupplyVisible?.(!classification);
         cleanup.syncSummary?.();
@@ -1300,6 +1417,65 @@
         }
         remainderSettings?.refresh({robotEnabled: elements.warehouseEnabled.checked,
             packingEnabled: false, classification: false});
+        if (pickup && pickupFlow) {
+            const pointName = selectedLabel(elements.point);
+            const intervalRaw = String(elements.detectionInterval?.value ?? "1").trim();
+            const intervalValid = elements.detectionInterval?.validity?.valid !== false && intervalRaw !== "";
+            const radiusRaw = String(elements.radius?.value ?? "").trim();
+            const radiusValid = !radiusRaw || elements.radius?.validity?.valid !== false;
+            const detectMissing = !pointName || !intervalValid || !radiusValid;
+            const cacheName = selectedLabel(elements.cache);
+            const followUpOn = Boolean(elements.followUpEnabled?.checked);
+            const followUpName = selectedLabel(elements.followUp);
+            const followUpDelay = String(elements.followUpDelay?.value ?? "30").trim() || "0";
+            const policy = cleanup.read();
+            const cleanupCustom = Boolean(policy.destinationRef
+                || (policy.emptyBoxRefs && policy.emptyBoxRefs.length)
+                || policy.packingPositionRef);
+            const cleanupParts = [];
+            if (policy.destinationRef) cleanupParts.push("指定存放位置");
+            if (policy.emptyBoxRefs?.length) cleanupParts.push(`供应箱 ${policy.emptyBoxRefs.length} 处`);
+            if (policy.packingPositionRef) cleanupParts.push("已设打包位");
+            pickupFlow.render([
+                {
+                    key: "detect", idx: "01", name: "掉落物检测",
+                    state: detectMissing ? "missing" : "active",
+                    tag: detectMissing ? "待填" : "必选",
+                    tagClass: detectMissing ? "is-miss" : "is-req",
+                    val: !pointName ? "请选择检测点"
+                        : !intervalValid || !radiusValid ? "请检查拾取参数"
+                        : `${pointName} · 每 ${intervalRaw} 秒`
+                },
+                {
+                    key: "cache", idx: "02", name: "存入缓存",
+                    state: cacheName ? "active" : "missing",
+                    tag: cacheName ? "必选" : "待填",
+                    tagClass: cacheName ? "is-req" : "is-miss",
+                    val: cacheName || "请选择缓存位置"
+                },
+                {
+                    key: "followUp", idx: "03", name: "后续任务", optional: true,
+                    state: followUpOn ? (followUpName ? "active" : "missing") : "skip",
+                    tag: followUpOn ? (followUpName ? "生效" : "待填") : "跳过",
+                    tagClass: followUpOn ? (followUpName ? "is-req" : "is-miss") : "is-skip",
+                    val: followUpOn
+                        ? (followUpName ? `${followUpDelay} 秒后触发` : "请选择后续任务")
+                        : "默认跳过",
+                    canReset: followUpOn,
+                    resetLabel: "恢复跳过"
+                },
+                {
+                    key: "cleanup", idx: "04", name: "中断收尾",
+                    state: cleanupCustom ? "active" : "default",
+                    tag: cleanupCustom ? "生效" : "默认",
+                    tagClass: cleanupCustom ? "is-req" : "is-skip",
+                    val: cleanupCustom ? cleanupParts.join(" · ") : "使用缓存位置 · 不让位",
+                    canReset: cleanupCustom,
+                    resetLabel: "恢复默认",
+                    dashedIncoming: true
+                }
+            ]);
+        }
         if (classification) {
             const hasEmptyWarehouse = Boolean(elements.classifyEmptyWarehouse?.value);
             if (elements.classifyEmptyRetainHost) {
@@ -1347,7 +1523,7 @@
             ? "不创建任务" : elements.followUp.value
                 ? `任务完成 ${elements.followUpDelay.value} 秒后创建`
                 : classification ? "请选择整理分类区任务" : "请选择后续任务";
-        elements.collectHeader.closest(".auto-config-section").hidden = classification;
+        elements.collectHeader.closest(".auto-config-section").hidden = classification || pickup;
 
         elements.classifyHeader.closest(".auto-config-section").hidden = pickup || classification;
         elements.warehouseEnabled.closest(".auto-config-section").hidden = pickup || classification;
@@ -1374,6 +1550,7 @@
             header.disabled = disabled || !enabled;
             header.title = enabled ? "展开或收起子任务设置" : "";
             const alwaysOpen = pickup && (phase === "collection" || phase === "pickup")
+                || (pickup && phase === "followUp")
                 || classification && (phase === "classification" || phase === "followUp");
             const expanded = enabled && (alwaysOpen || state.phase[phase]);
             header.setAttribute("aria-expanded", String(expanded));
@@ -1480,6 +1657,8 @@
         state.flowHideSkipped = false;
         state.flowStep = !state.draft.cacheLocationRef ? "source"
             : !(state.draft.classificationAreas || []).length ? "targets" : "source";
+        pickupFlow?.resetView(!state.draft.coordinateId ? "detect"
+            : !state.draft.cacheLocationRef ? "cache" : "detect");
         syncForm();
         renderList();
         page.showMessage(item ? "" : "配置完整后自动保存");

@@ -1849,25 +1849,88 @@ body[data-page] .classify-stage-btn[hidden] {
     display: none;
 }
 
-.auto-task-form[data-kind="CLASSIFICATION"] #classify-followup-slot #auto-follow-up-field {
+.auto-task-form[data-kind="CLASSIFICATION"] #classify-followup-slot #auto-follow-up-field,
+.auto-task-form[data-kind="PICKUP"] #pickup-followup-slot #auto-follow-up-field {
     margin: 0;
     padding: 0;
     border: 0;
     background: transparent;
 }
 
-.auto-task-form[data-kind="CLASSIFICATION"] #classify-followup-slot #auto-follow-up-toggle .move-task-chevron {
+.auto-task-form[data-kind="CLASSIFICATION"] #classify-followup-slot #auto-follow-up-toggle .move-task-chevron,
+.auto-task-form[data-kind="PICKUP"] #pickup-followup-slot #auto-follow-up-toggle .move-task-chevron {
     display: none;
 }
 
-.auto-task-form[data-kind="CLASSIFICATION"] #classify-followup-slot #auto-follow-up-body > .task-settings-inner {
+.auto-task-form[data-kind="CLASSIFICATION"] #classify-followup-slot #auto-follow-up-body > .task-settings-inner,
+.auto-task-form[data-kind="PICKUP"] #pickup-followup-slot #auto-follow-up-body > .task-settings-inner {
     margin: 0 0 6px 10px;
     padding: 0 0 0 14px;
     border-left: 2px solid var(--line);
 }
 
+.classify-flow-grid.task-flow-cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.classify-flow-grid.task-flow-cols-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.classify-flow-grid.task-flow-cols-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+body[data-page="tasks"] .task-flow-canvas-wrap {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+
+.task-flow-section .task-cleanup-fields {
+    padding: 0;
+}
+
+.task-flow-section .auto-eat-switch-row + #auto-eat-chest-settings .task-settings-inner,
+.task-flow-section #refresh-daily-field .task-settings-inner,
+.task-flow-section #refresh-interval-field .task-settings-inner {
+    margin: 0 0 8px 10px;
+    padding: 0 0 0 14px;
+    border-left: 2px solid var(--line);
+}
+
+.task-flow-section .auto-eat-switch-row #toggle-auto-eat-refill {
+    display: none;
+}
+
+.task-simple-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+    gap: 16px;
+    align-items: stretch;
+    padding: 6px 0 4px;
+    min-width: 0;
+}
+
+.task-simple-card {
+    display: flex;
+    flex-direction: column;
+}
+
+.task-simple-card .auto-config-note {
+    margin: 2px 0 10px;
+}
+
+@media (max-width: 1180px) {
+    .task-simple-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
 @media (max-width: 700px) {
-    .classify-flow-grid {
+    .classify-flow-grid,
+    .classify-flow-grid.task-flow-cols-3,
+    .classify-flow-grid.task-flow-cols-4 {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         column-gap: 10px;
     }

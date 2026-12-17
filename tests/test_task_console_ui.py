@@ -474,3 +474,59 @@ def test_task_queue_panel_shrinks_independently_of_log_panel_height() -> None:
     assert metrics["editorHosted"] is True
     assert metrics["cardHighlighted"] is True
     assert metrics["slimBarVisible"] is True
+
+
+@pytest.mark.parametrize("theme", ["green", "gray"])
+def test_move_task_uses_simple_single_card_with_inline_recent_records(theme: str) -> None:
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runtime:
+        browser = None
+        for channel in (None, "msedge", "chrome"):
+            try:
+                browser = runtime.chromium.launch(**({"channel": channel} if channel else {}))
+                break
+            except playwright.Error:
+                continue
+        if browser is None:
+            pytest.skip("Playwright Chromium is required")
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        html = read("tasks.html")
+        html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
+        page.set_content(re.sub(r"<link\b[^>]*>", "", html))
+        for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
+            page.add_style_tag(content=read(name))
+        stage_script = read("tasks.js").split(
+            "/* === Scheme D4: Unified Fixed-Height Hero Stage Controller === */", 1
+        )[1]
+        page.add_script_tag(content=stage_script)
+        result = page.evaluate("""(theme) => {
+            document.documentElement.dataset.theme = theme;
+            const draft = document.getElementById("move-task-draft");
+            const toggle = document.getElementById("toggle-move-draft");
+            const body = document.getElementById("move-draft-body");
+            const form = document.getElementById("move-task-form");
+            draft.hidden = false;
+            body.hidden = false;
+            form.hidden = false;
+            document.dispatchEvent(new CustomEvent("stowling:task-disclose", {
+                detail: { source: "move", button: toggle, body, open: true, name: "移动到坐标" }
+            }));
+            const layout = document.getElementById("move-simple-layout");
+            const recent = document.getElementById("move-recent-records");
+            const otherRecent = document.getElementById("hero-other-recent");
+            return {
+                layoutVisible: Boolean(layout && layout.getBoundingClientRect().height > 0),
+                recentVisible: Boolean(recent && recent.getBoundingClientRect().width > 200),
+                otherRecentHidden: Boolean(otherRecent && otherRecent.hidden),
+                pillText: document.getElementById("move-stage-pill")?.textContent?.trim() || "",
+                noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+            };
+        }""", theme)
+        browser.close()
+    assert result == {
+        "layoutVisible": True,
+        "recentVisible": True,
+        "otherRecentHidden": True,
+        "pillText": "单步任务",
+        "noOverflow": True,
+    }

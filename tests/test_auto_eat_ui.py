@@ -131,6 +131,11 @@ def open_settings(page: Any) -> None:
     settle(page)
 
 
+def select_step(page: Any, step_key: str) -> None:
+    page.locator(f'#auto-eat-flow-canvas [data-flow-step="{step_key}"]').click()
+    settle(page)
+
+
 def test_template_header_separates_disclosure_and_listening(eat_page: Any) -> None:
     page = eat_page
     card = page.locator("#auto-eat-list article")
@@ -176,8 +181,10 @@ def test_paused_task_remains_editable_and_autosaves_without_starting(eat_page: A
     open_settings(page)
     page.locator("#auto-eat-threshold").fill("12")
     page.locator("#auto-eat-interval").fill("3")
+    select_step(page, "food")
     page.locator("#auto-eat-food").fill("minecraft:baked_potato")
     page.wait_for_function("backend.tasks[0].settings.foodItemId === 'minecraft:baked_potato'")
+    select_step(page, "trigger")
     assert page.locator("#auto-eat-threshold").input_value() == "12"
     assert page.locator("#auto-eat-interval").input_value() == "3"
     assert page.locator("#auto-eat-threshold").is_enabled()
@@ -191,6 +198,7 @@ def test_paused_task_remains_editable_and_autosaves_without_starting(eat_page: A
 def test_chinese_food_and_zone_persist_without_mixing_sources(eat_page: Any) -> None:
     page = eat_page
     open_settings(page)
+    select_step(page, "food")
     food = page.locator("#auto-eat-food")
     food.fill("馅饼")
     food.press("Enter")
@@ -203,6 +211,8 @@ def test_chinese_food_and_zone_persist_without_mixing_sources(eat_page: Any) -> 
     food.fill("金胡萝卜")
     page.wait_for_function("backend.tasks[0].settings.foodItemId === 'minecraft:golden_carrot'")
     assert "金胡萝卜" in page.locator("#auto-eat-food-note").inner_text()
+    assert page.locator('#auto-eat-flow-canvas [data-flow-step="food"] .classify-node-val').inner_text() == "金胡萝卜"
+    select_step(page, "refill")
     page.locator("#auto-eat-refill").check()
     settle(page)
     page.locator("#auto-eat-source + button").click()
@@ -215,6 +225,7 @@ def test_chinese_food_and_zone_persist_without_mixing_sources(eat_page: Any) -> 
     page.locator("#auto-eat-refill").uncheck()
     page.wait_for_function("!backend.tasks[0].settings.autoRefill")
     page.locator("#refresh-move-tasks").click()
+    select_step(page, "refill")
     page.locator("#auto-eat-refill").check()
     settle(page)
     assert page.locator("#auto-eat-zone").input_value() == "zone1"
@@ -229,7 +240,9 @@ def test_chinese_food_and_zone_persist_without_mixing_sources(eat_page: Any) -> 
 def test_refill_submenu_preserves_saved_options_when_disabled(eat_page: Any) -> None:
     page = eat_page
     open_settings(page)
+    select_step(page, "refill")
     refill = page.locator("#auto-eat-refill")
+    assert page.locator('#auto-eat-flow-canvas [data-flow-step="refill"]').get_attribute("data-state") == "skip"
     refill.check()
     settle(page)
     assert page.locator("#auto-eat-chest-settings").is_visible()
@@ -246,21 +259,20 @@ def test_refill_submenu_preserves_saved_options_when_disabled(eat_page: Any) -> 
     assert coordinate.evaluate("node => node === document.activeElement")
     page.locator("#auto-eat-refill-count").fill("17")
     page.wait_for_function("backend.tasks[0].settings.refillCount === 17")
+    assert page.locator('#auto-eat-flow-canvas [data-flow-step="refill"]').get_attribute("data-state") == "active"
     writes = page.evaluate("backend.requests.filter(item => item.method === 'PUT')")
     assert writes and all("preferInventory" not in item["body"] and "storageExperiments" not in item["body"] for item in writes)
-    arrow = page.locator("#toggle-auto-eat-refill")
-    arrow.click()
+    page.locator("#auto-eat-flow-stage [data-flow-reset]").click()
     settle(page)
-    assert page.locator("#auto-eat-chest-settings").is_hidden()
-    assert refill.is_checked()
-    assert page.evaluate("backend.tasks[0].settings.autoRefill")
-    refill.uncheck()
     page.wait_for_function("!backend.tasks[0].settings.autoRefill")
+    assert page.locator("#auto-eat-chest-settings").is_hidden()
+    assert page.locator('#auto-eat-flow-canvas [data-flow-step="refill"]').get_attribute("data-state") == "skip"
     assert page.locator("#auto-eat-coordinate").evaluate(
         "node => node.disabled && !node.required && node.value === 'food'"
     )
     assert page.evaluate("backend.tasks[0].settings.coordinateId") == "food"
     page.locator("#refresh-move-tasks").click()
+    select_step(page, "refill")
     refill.check()
     settle(page)
     assert page.locator("#auto-eat-coordinate").input_value() == "food"
@@ -272,8 +284,7 @@ def test_refill_submenu_preserves_saved_options_when_disabled(eat_page: Any) -> 
 def test_special_meal_uses_keyboard_menu_and_updates_the_saved_task(eat_page: Any) -> None:
     page = eat_page
     open_settings(page)
-    page.locator("#auto-eat-schedule-summary").click()
-    settle(page)
+    select_step(page, "schedule")
     trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.press("ArrowDown")
     menu = page.locator(".task-select-menu:not([hidden])")
@@ -284,7 +295,7 @@ def test_special_meal_uses_keyboard_menu_and_updates_the_saved_task(eat_page: An
     menu.get_by_role("option").first.press("Enter")
     assert trigger.evaluate("node => node === document.activeElement")
     page.wait_for_function("backend.tasks[0].settings.special === false")
-    assert page.locator("#auto-eat-schedule-description").inner_text() == "普通排队 · 进食期间不让位"
+    assert page.locator('#auto-eat-flow-canvas [data-flow-step="schedule"] .classify-node-val').inner_text() == "普通排队 · 不让位"
     assert not page.locator("#auto-eat-list .pickup-task-header").get_by_role("switch").is_checked()
 
 
@@ -298,8 +309,7 @@ def test_rapid_disclosure_changes_keep_final_state_and_keyboard_focus(eat_page: 
     settle(page)
     body = page.locator("#auto-eat-list .pickup-task-body")
     assert body.is_visible() and not body.evaluate("node => node.inert")
-    page.locator("#auto-eat-schedule-summary").click()
-    settle(page)
+    select_step(page, "schedule")
     trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.press("ArrowDown")
     page.locator(".task-select-menu:not([hidden]) [role=option]").first.press("Escape")
@@ -320,8 +330,9 @@ def test_failed_listening_switch_preserves_settings_and_expansion(eat_page: Any)
     assert not page.locator("#auto-eat-list .pickup-task-header").get_by_role("switch").is_checked()
     arrow = page.locator("#auto-eat-list .pickup-task-header > button")
     assert arrow.get_attribute("aria-expanded") == "true"
-    assert page.locator("#auto-eat-food").input_value() == "minecraft:bread"
     assert page.locator("#auto-eat-threshold").is_enabled()
+    select_step(page, "food")
+    assert page.locator("#auto-eat-food").input_value() == "minecraft:bread"
 
 
 def test_dropdown_opens_upwards_when_space_below_is_limited(eat_page: Any) -> None:
@@ -329,8 +340,7 @@ def test_dropdown_opens_upwards_when_space_below_is_limited(eat_page: Any) -> No
     page.set_viewport_size({"width": 700, "height": 360})
     page.emulate_media(reduced_motion="reduce")
     open_settings(page)
-    page.locator("#auto-eat-schedule-summary").click()
-    settle(page)
+    select_step(page, "schedule")
     trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.evaluate("node => node.scrollIntoView({block: 'end'})")
     trigger.click()
@@ -372,11 +382,14 @@ def test_template_layout_and_dropdown_fit_both_themes(
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
     page.emulate_media(reduced_motion="reduce")
     open_settings(page)
-    rows = page.locator("#auto-eat-form > fieldset > .move-field")
-    assert rows.count() == 4
-    for row in rows.all():
-        bounds = row.bounding_box()
-        assert bounds is not None and bounds["height"] >= 82
+    assert page.locator("#auto-eat-flow-canvas .classify-node-name").all_inner_texts() == [
+        "触发条件", "选择食物", "自动补给", "排队调度"
+    ]
+    hide_btn = page.locator("#auto-eat-flow-hide-skipped")
+    hide_btn.click()
+    assert page.locator("#auto-eat-flow-canvas .classify-flow-node").count() == 3
+    hide_btn.click()
+    assert page.locator("#auto-eat-flow-canvas .classify-flow-node").count() == 4
     controls = page.locator(
         '#auto-eat-form input:not([type=checkbox]):visible, '
         '#auto-eat-form .task-select-trigger:visible'
@@ -390,8 +403,7 @@ def test_template_layout_and_dropdown_fit_both_themes(
                        for control in controls.all()]
         assert max(right_edges) - min(right_edges) < 1
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    page.locator("#auto-eat-schedule-summary").click()
-    settle(page)
+    select_step(page, "schedule")
     trigger = page.locator("#auto-eat-special + .task-select-trigger")
     trigger.click()
     menu = page.locator(".task-select-menu:not([hidden])")

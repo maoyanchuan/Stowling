@@ -37,16 +37,27 @@
     const target = id("organize-targets");
     const overflow = id("organize-overflow");
     const empty = id("organize-empty");
-    const extraDescription = id("organize-extra-description");
-    const extraSettings = id("organize-extra-settings") && window.StowlingSettings?.bindDisclosure
-        ? window.StowlingSettings.bindDisclosure(
-            id("organize-extra-settings"),
-            id("organize-extra-summary"),
-            id("organize-extra-options")
-        )
-        : null;
     const remove = id("delete-organize-task");
     const selects = window.StowlingTaskSelect.create(form);
+    const flow = window.StowlingTaskFlow?.create(id("organize-flow-section"), {
+        initialStep: "scope",
+        hasSkippable: true,
+        onStepChange: () => selects?.refresh(true),
+        onReset(key) {
+            if (!current || busy || !canEdit() || states.has(current.task?.id)) return;
+            if (key === "mode") {
+                mode.value = "cached";
+            } else if (key === "extra") {
+                overflow.value = "";
+                empty.value = "";
+            } else {
+                return;
+            }
+            current.dirty = true;
+            page.changed();
+            controls();
+        }
+    });
     const rows = new Map();
     const zones = new Map();
     const receivers = new Map();
@@ -62,9 +73,16 @@
         source, form, draftToggle, autosave, message: id("organize-message"),
         expanded: () => current?.expanded,
         collapse() { current.expanded = false; controls(); },
-        problem: reason => page.locate(reason || error(), [
-            [/空盒/, empty], [/溢出/, overflow], [/分类区|文件夹/, scope.value === "all" ? scope : target]
-        ])
+        problem(reason) {
+            const located = page.locate(reason || error(), [
+                [/空盒/, empty], [/溢出/, overflow], [/分类区|文件夹/, scope.value === "all" ? scope : target]
+            ]);
+            if (located?.[0]) {
+                flow?.revealField(located[0]);
+                controls();
+            }
+            return located;
+        }
     });
 
     function error() {
@@ -96,8 +114,9 @@
         options(target, zones, selected);
         options(overflow, receivers, [params.overflowRef || ""]);
         options(empty, receivers, [params.emptyBoxRef || ""]);
-        extraSettings?.setExpanded(false);
-        page.showMessage(current.task ? "" : "按默认范围整理可直接保存，修改设置后自动保存。");
+        const scopeMissing = scope.value !== "all" && (!selected.length || selected.some(ref => !zones.has(ref)));
+        flow?.resetView(scopeMissing ? "scope" : "scope");
+        page.showMessage(current.task ? "" : "等待自动保存…");
     }
 
     function controls() {
@@ -112,19 +131,57 @@
         const running = states.has(current?.task?.id);
         form.querySelector("fieldset").disabled = locked || !canEdit() || running;
         remove.hidden = !current?.task || !canEdit();
-        id("save-organize-task").hidden = !creating && !current?.dirty;
         id("organize-selection").hidden = scope.value === "all";
         const note = mode.value === "cached"
             ? "只开缓存里有异常的箱子，不检查纯位置错乱。"
             : "逐箱开箱核对，连摆放错位也会一并排好。";
         if (modeNote.textContent !== note) modeNote.textContent = note;
-        if (extraDescription) {
+        if (flow) {
             const cleanName = text => String(text || "")
-                .replace(/^(?:仓库|区域|坐标|点位|分类区|文件夹)\s*·\s*/, "").trim();
-            const parts = [];
-            if (overflow.value) parts.push("溢出：" + (cleanName(receivers.get(overflow.value)) || "已选位置"));
-            if (empty.value) parts.push("空盒：" + (cleanName(receivers.get(empty.value)) || "已选仓库"));
-            extraDescription.textContent = parts.length ? parts.join(" · ") : "均不指定 · 超额物留在原箱";
+                .replace(/^(?:仓库|区域|坐标|点位|分类区|文件夹)\s*·\s*/, "")
+                .replace(/（\d+\s*个[^）]+）\s*$/, "").trim();
+            const isAll = scope.value === "all";
+            const validSelected = selected.filter(ref => zones.has(ref));
+            const scopeInvalid = !isAll && (!selected.length || validSelected.length !== selected.length);
+            const scopeVal = isAll ? "全部分类区"
+                : scopeInvalid ? (selected.length ? "含已失效选区" : "请选择分类区")
+                : validSelected.length === 1 ? cleanName(zones.get(validSelected[0]))
+                : `${cleanName(zones.get(validSelected[0]))} 等 ${validSelected.length} 项`;
+            const modeAll = mode.value === "all";
+            const extraConflict = Boolean(overflow.value && overflow.value === empty.value)
+                || Boolean(overflow.value && !receivers.has(overflow.value))
+                || Boolean(empty.value && !receivers.has(empty.value));
+            const extraParts = [];
+            if (overflow.value) extraParts.push("溢出：" + (cleanName(receivers.get(overflow.value)) || "已选位置"));
+            if (empty.value) extraParts.push("空盒：" + (cleanName(receivers.get(empty.value)) || "已选仓库"));
+            const hasExtra = extraParts.length > 0;
+            flow.render([
+                {
+                    key: "scope", idx: "01", name: "整理范围",
+                    state: scopeInvalid ? "missing" : "active",
+                    tag: scopeInvalid ? "待填" : "必选",
+                    tagClass: scopeInvalid ? "is-miss" : "is-req",
+                    val: scopeVal
+                },
+                {
+                    key: "mode", idx: "02", name: "整理方式",
+                    state: modeAll ? "active" : "default",
+                    tag: modeAll ? "生效" : "默认",
+                    tagClass: modeAll ? "is-req" : "is-skip",
+                    val: modeAll ? "全部整理" : "仅整理异常箱子",
+                    canReset: modeAll,
+                    resetLabel: "恢复默认"
+                },
+                {
+                    key: "extra", idx: "03", name: "溢出与空盒", optional: true,
+                    state: extraConflict ? "missing" : hasExtra ? "active" : "skip",
+                    tag: extraConflict ? "待填" : hasExtra ? "生效" : "跳过",
+                    tagClass: extraConflict ? "is-miss" : hasExtra ? "is-req" : "is-skip",
+                    val: extraConflict ? "位置冲突或失效" : hasExtra ? extraParts.join(" · ") : "默认跳过 · 留在原箱",
+                    canReset: hasExtra,
+                    resetLabel: "恢复跳过"
+                }
+            ]);
         }
         for (const option of target.options) option.dataset.selectionOrder = String(selected.indexOf(option.value));
         selects.refresh(true);
@@ -159,9 +216,10 @@
             current.expanded = !current.expanded;
         } else {
             if (!page.switchDraft(current?.dirty)) return;
-            current = {task, expanded: true, dirty: false, revision};
+            current = {task, expanded: true, dirty: !task, revision};
             (task ? rows.get(task.id).body : draftBody).append(form);
             fill();
+            if (!task) autosave.schedule();
         }
         if (current.expanded) page.claim();
         controls();

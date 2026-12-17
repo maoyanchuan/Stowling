@@ -307,8 +307,8 @@ def test_pickup_omits_retired_cache_hand_reselect_control(console):
     first = page.locator(f'#auto-task-list article[data-task-id="{pickup_id}"]')
     first.locator(".pickup-task-expand").click()
     assert page.locator("#auto-cache-hand-reselect").count() == 0
+    expect(page.locator("#pickup-flow-section")).to_be_visible()
     expect(page.locator(".task-select-wrap:has(> #auto-detection-point) > .task-select-trigger")).to_be_visible()
-    page.locator("#auto-pickup-params-summary").click()
     page.locator("#auto-pickup-radius").fill("3")
     expect(page.locator("#auto-task-message")).to_contain_text("已自动保存")
     assert any(method == "PUT" and path == f"/v1/auto-classify-tasks/{pickup_id}"
@@ -417,13 +417,14 @@ def test_start_error_reopens_saved_task_and_marks_nested_field(console):
         status=400, json={"error": {"message": "掉落物检测间隔需为 1 至 60 秒"}}
     ))
     page.goto("http://stowling.test/tasks.html")
+    page.locator("#open-task-creator").click()
     page.locator("#new-move-task").click()
     card = page.locator(f'#auto-task-list article[data-task-id="{pickup_id}"]')
     card.locator(".pickup-task-header input").click()
-    expect(card.locator(".task-issue")).to_contain_text("检测间隔")
-    expect(card.locator("#auto-pickup-params-summary")).to_have_attribute("aria-expanded", "true")
-    expect(card.locator("#auto-detection-interval")).to_be_focused()
-    expect(card.locator("#auto-detection-interval")).to_have_attribute("aria-invalid", "true")
+    expect(page.locator("#hero-editor-host .task-issue")).to_contain_text("检测间隔")
+    expect(page.locator('#pickup-flow-canvas [data-flow-step="detect"]')).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#auto-detection-interval")).to_be_focused()
+    expect(page.locator("#auto-detection-interval")).to_have_attribute("aria-invalid", "true")
     expect(page.locator("#move-task-form")).to_be_hidden()
     expect(card.locator(".pickup-task-header input")).not_to_be_checked()
     assert not writes

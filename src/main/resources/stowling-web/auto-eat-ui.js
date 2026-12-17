@@ -24,20 +24,32 @@
     const zone = $("auto-eat-zone");
     const food = $("auto-eat-food");
     const foodNote = $("auto-eat-food-note");
-    const scheduleDescription = $("auto-eat-schedule-description");
-    const scheduleSettings = $("auto-eat-schedule-settings") && Settings?.bindDisclosure
-        ? Settings.bindDisclosure(
-            $("auto-eat-schedule-settings"),
-            $("auto-eat-schedule-summary"),
-            $("auto-eat-schedule-options")
-        )
-        : null;
     const foods = new Map();
     const foodNames = new Map();
     let zones = [];
     let loadingFoods = false;
     const message = $("auto-eat-message");
     const selects = window.StowlingTaskSelect.create(form);
+    const flow = window.StowlingTaskFlow?.create($("auto-eat-flow-section"), {
+        initialStep: "trigger",
+        hasSkippable: true,
+        onStepChange: () => selects?.refresh(true),
+        onReset(key) {
+            if (!editor || locked() || !canEdit()) return;
+            if (key === "refill") {
+                source.checked = false;
+                refillExpanded = false;
+            } else if (key === "schedule") {
+                $("auto-eat-special").value = "true";
+            } else {
+                return;
+            }
+            editVersion += 1;
+            editor.dirty = true;
+            page.changed();
+            updateControls();
+        }
+    });
     const rows = new Map();
     let formHost = draftBody;
     let tasks = [];
@@ -78,12 +90,17 @@
     function problem(reason) {
         const text = reason || foodError();
         const invalid = form.querySelector(":invalid:not(fieldset)");
-        return page.locate(text, [
+        const located = page.locate(text, [
             [/分类区|食物箱|食物来源/, sourceKind.value === "zone" ? zone : coordinate],
             [/间隔/, "auto-eat-interval"], [/阈值|饱食度/, "auto-eat-threshold"],
             [/补给数量|拿取数量/, "auto-eat-refill-count"],
             [/有效的食物和进食设置/, invalid], [/食物/, "auto-eat-food"]
         ]);
+        if (located?.[0]) {
+            flow?.revealField(located[0]);
+            updateControls();
+        }
+        return located;
     }
 
     /** @returns {boolean} */
@@ -166,10 +183,66 @@
         remove.hidden = editor?.id === null || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
         updateSource();
-        if (scheduleDescription) {
-            scheduleDescription.textContent = $("auto-eat-special")?.value === "false"
-                ? "普通排队 · 进食期间不让位"
-                : "优先插队 · 吃完恢复原任务";
+        if (flow) {
+            const thresholdEl = $("auto-eat-threshold");
+            const intervalEl = $("auto-eat-interval");
+            const triggerValid = thresholdEl?.validity?.valid !== false
+                && intervalEl?.validity?.valid !== false
+                && String(thresholdEl?.value ?? "").trim() !== ""
+                && String(intervalEl?.value ?? "").trim() !== "";
+            const foodId = selectedFood();
+            const foodLabel = foodId ? (foods.get(foodId) || foodId.replace(/^minecraft:/, "")) : "";
+            const refillOn = source.checked;
+            const fromZone = sourceKind.value === "zone";
+            const activeLocSelect = fromZone ? zone : coordinate;
+            const chosenLoc = activeLocSelect?.selectedOptions?.[0]
+                || Array.from(activeLocSelect?.options || []).find(opt => opt.value === activeLocSelect?.value);
+            const locName = activeLocSelect?.value
+                ? String(chosenLoc?.dataset?.cleanLabel || chosenLoc?.textContent || "")
+                    .replace(/\s*·\s*-?\d+,\s*-?\d+,\s*-?\d+$/, "").trim()
+                : "";
+            const countValid = refillCount?.validity?.valid !== false && String(refillCount?.value ?? "").trim() !== "";
+            const refillMissing = refillOn && (!locName || !countValid);
+            const specialOff = $("auto-eat-special")?.value === "false";
+            flow.render([
+                {
+                    key: "trigger", idx: "01", name: "触发条件",
+                    state: triggerValid ? "active" : "missing",
+                    tag: triggerValid ? "必选" : "待填",
+                    tagClass: triggerValid ? "is-req" : "is-miss",
+                    val: triggerValid
+                        ? `饱食 ≤ ${thresholdEl.value} · 每 ${intervalEl.value} 秒`
+                        : "请检查阈值与间隔"
+                },
+                {
+                    key: "food", idx: "02", name: "选择食物",
+                    state: foodId ? "active" : "missing",
+                    tag: foodId ? "必选" : "待填",
+                    tagClass: foodId ? "is-req" : "is-miss",
+                    val: foodLabel || "请选择食物"
+                },
+                {
+                    key: "refill", idx: "03", name: "自动补给", optional: true,
+                    state: !refillOn ? "skip" : refillMissing ? "missing" : "active",
+                    tag: !refillOn ? "跳过" : refillMissing ? "待填" : "生效",
+                    tagClass: !refillOn ? "is-skip" : refillMissing ? "is-miss" : "is-req",
+                    val: !refillOn ? "默认跳过 · 仅吃随身"
+                        : refillMissing ? "请选择补给位置"
+                        : `${locName} · ${refillCount.value} 个`,
+                    canReset: refillOn,
+                    resetLabel: "恢复跳过"
+                },
+                {
+                    key: "schedule", idx: "04", name: "排队调度",
+                    state: specialOff ? "active" : "default",
+                    tag: specialOff ? "生效" : "默认",
+                    tagClass: specialOff ? "is-req" : "is-skip",
+                    val: specialOff ? "普通排队 · 不让位" : "优先插队 · 吃完恢复",
+                    canReset: specialOff,
+                    resetLabel: "恢复默认",
+                    dashedIncoming: true
+                }
+            ]);
         }
         draftToggle.disabled = disabled;
         draft.hidden = !isDraft;
@@ -437,7 +510,12 @@
         refillToggle.disabled = !enabled || unavailable();
         refillToggle.setAttribute("aria-label", enabled && refillExpanded
             ? "收起自动补给设置" : "展开自动补给设置");
-        page.disclose(refillToggle, $("auto-eat-chest-settings"), enabled && refillExpanded);
+        const chestBox = $("auto-eat-chest-settings");
+        const chestOpen = enabled;
+        if (chestBox) {
+            chestBox.inert = !chestOpen;
+            void Settings.reveal(chestBox, chestOpen, {instant: true});
+        }
         selects.refresh(true);
     }
 
@@ -452,7 +530,6 @@
         $("auto-eat-threshold").value = settings?.foodLevelThreshold ?? 18;
         $("auto-eat-interval").value = settings?.intervalSeconds ?? 60;
         $("auto-eat-special").value = String(settings?.special !== false);
-        scheduleSettings?.setExpanded(false);
         source.checked = settings?.autoRefill ?? Boolean(settings?.coordinateId || settings?.categoryZoneId);
         sourceKind.value = settings?.categoryZoneId ? "zone" : "coordinate";
         zone.replaceChildren(new Option("请选择分类区", ""));
@@ -465,7 +542,7 @@
         zone.value = settings?.categoryZoneId ?? "";
         window.StowlingResourcePicker?.group(zone, "category-zone", "category-zones", false);
         refillCount.value = settings?.refillCount ?? 64;
-        refillExpanded = false;
+        refillExpanded = source.checked;
         coordinate.replaceChildren(new Option("请选择食物箱所在方块", ""));
         for (const point of coordinates) {
             coordinate.append(new Option(
@@ -479,6 +556,7 @@
         }
         coordinate.value = settings?.coordinateId ?? "";
         window.StowlingResourcePicker?.group(coordinate, "coordinate", "coordinate-points", false);
+        flow?.resetView(!selectedFood() ? "food" : "trigger");
         updateSource();
         remove.hidden = editor.id === null;
         page.showMessage("");

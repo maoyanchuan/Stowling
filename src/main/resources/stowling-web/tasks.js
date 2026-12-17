@@ -61,6 +61,8 @@
         movePlaceholder: document.querySelector("#move-task-placeholder"),
         moveCoordinate: document.querySelector("#move-saved-coordinate"),
         moveNote: document.querySelector("#move-target-note"),
+        moveStagePill: document.querySelector("#move-stage-pill"),
+        moveStageState: document.querySelector("#move-stage-state"),
         moveMessage: document.querySelector("#move-task-message"),
         moveResourcesMessage: document.querySelector("#move-resources-message"),
         newMove: document.querySelector("#new-move-task"),
@@ -426,6 +428,14 @@
         const coordinate = state.coordinates.find(
             (point) => point.id === state.moveDraft.coordinateId
         );
+        if (elements.moveStagePill) {
+            elements.moveStagePill.classList.toggle("is-warn", !coordinate);
+        }
+        if (elements.moveStageState) {
+            elements.moveStageState.className = coordinate
+                ? "classify-node-tag is-req" : "classify-node-tag is-miss";
+            elements.moveStageState.textContent = coordinate ? "必选" : "待填";
+        }
         if (!coordinate) {
             elements.moveNote.textContent = state.coordinates.length
                 ? "选择坐标页面中已保存的坐标点。" : "暂无坐标，请先到坐标页面添加。";
@@ -2103,6 +2113,16 @@
         }
     }
 
+    /** @param {HTMLElement | null} container @returns {HTMLElement | null} */
+    function findVisibleRecentHost(container) {
+        if (!container?.querySelectorAll) return null;
+        for (const host of container.querySelectorAll("[data-task-recent-host]")) {
+            if (host.hidden || host.closest("[hidden]")) continue;
+            return host;
+        }
+        return null;
+    }
+
     /** @returns {void} */
     function renderRecentRecords() {
         if (!state.active || stage.dataset.mode !== "config") {
@@ -2110,6 +2130,15 @@
             return;
         }
         const records = activeTaskRuns();
+        const inlineHost = findVisibleRecentHost(state.active.body);
+        if (inlineHost) {
+            const countEl = inlineHost.querySelector("[data-task-recent-count]");
+            const listEl = inlineHost.querySelector("[data-task-recent-list]");
+            if (countEl) countEl.textContent = `${records.length} 条`;
+            if (listEl) fillRecentList(listEl, records);
+            if (el.otherRecent) el.otherRecent.hidden = true;
+            return;
+        }
         const classifyVisible = Boolean(
             state.active.body?.querySelector("#classify-flow-section:not([hidden])")
         );

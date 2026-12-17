@@ -344,11 +344,13 @@ def open_refresh(page: Any) -> None:
     settle_refresh(page)
 
 
+def select_refresh_step(page: Any, step_key: str) -> None:
+    page.locator(f'#refresh-flow-canvas [data-flow-step="{step_key}"]').click()
+    settle_refresh(page)
+
+
 def open_refresh_schedule(page: Any) -> None:
-    summary = page.locator("#refresh-schedule-summary")
-    if summary.get_attribute("aria-expanded") != "true":
-        summary.click()
-        settle_refresh(page)
+    select_refresh_step(page, "schedule")
 
 
 def select_refresh_mode(page: Any, name: str) -> None:
@@ -420,23 +422,17 @@ def test_refresh_template_layout_and_independent_run_switch(
 def test_refresh_schedule_disclosure_preserves_values_and_animates(refresh_page: Any) -> None:
     page = refresh_page
     open_refresh(page)
-    summary = page.locator("#refresh-schedule-summary")
-    arrow = summary.locator(".settings-chevron")
-    assert arrow.count() == 1
-    assert arrow.locator("svg").count() == 1
-    summary.focus()
-    summary.press("Enter")
-    settle_refresh(page)
+    assert page.locator("#refresh-flow-canvas .classify-node-name").all_inner_texts() == [
+        "刷新选区", "触发方式", "中断方式"
+    ]
+    select_refresh_step(page, "schedule")
     select_refresh_mode(page, "每天固定时间")
     page.locator("#refresh-daily-time").fill("07:30")
     page.wait_for_function("backend.schedules['refresh/1']?.time === '07:30'")
-    assert page.locator("#refresh-schedule-description").inner_text() == "每天 07:30"
-    summary.focus()
-    summary.press("Space")
-    settle_refresh(page)
-    assert page.locator("#refresh-schedule-options").evaluate("node => node.hidden && node.inert")
-    summary.press("Enter")
-    settle_refresh(page)
+    assert page.locator('#refresh-flow-canvas [data-flow-step="schedule"] .classify-node-val').inner_text() == "每天 07:30"
+    select_refresh_step(page, "interrupt")
+    assert page.locator("#refresh-yield + .task-select-trigger").is_visible()
+    select_refresh_step(page, "schedule")
     assert page.locator("#refresh-daily-time").input_value() == "07:30"
     page.evaluate("""() => {
         const button = document.querySelector('#refresh-cache-list .pickup-task-expand');
@@ -446,6 +442,7 @@ def test_refresh_schedule_disclosure_preserves_values_and_animates(refresh_page:
     body = page.locator("#refresh-cache-list .pickup-task-body")
     assert body.is_visible()
     assert body.evaluate("node => !node.inert && node.style.overflow === ''")
+    select_refresh_step(page, "schedule")
     assert page.locator("#refresh-daily-time").input_value() == "07:30"
     assert page.evaluate("backend.requests.every(item => item.method !== 'POST')")
 

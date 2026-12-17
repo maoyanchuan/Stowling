@@ -627,8 +627,6 @@ function input(target) {
     enabled.checked = true;
     input(enabled);
     assert.equal(header.disabled, false);
-    assert.equal(body.hidden, true);
-    header.dispatchEvent(new Event("click"));
     assert.equal(body.hidden, false);
     assert.equal(successor.disabled, false);
     assert.equal(delay.disabled, true);
@@ -649,8 +647,6 @@ function input(target) {
 
     enabled.checked = true;
     input(enabled);
-    assert.equal(body.hidden, true);
-    header.dispatchEvent(new Event("click"));
     assert.equal(body.hidden, false);
     assert.equal(successor.value, "task:next");
     assert.equal(delay.value, "45");

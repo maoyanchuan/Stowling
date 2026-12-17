@@ -307,3 +307,316 @@
 
     window.StowlingTaskEditor = Object.freeze({create});
 })();
+
+// Shared step-flow controller for visual task configuration editors.
+(() => {
+    "use strict";
+
+    /**
+     * @param {boolean} [dashed]
+     * @returns {HTMLElement}
+     */
+    function buildArrowH(dashed = false) {
+        const wrap = document.createElement("span");
+        wrap.className = "classify-flow-arrow-h" + (dashed ? " is-dashed" : "");
+        wrap.setAttribute("aria-hidden", "true");
+        if (typeof document.createElementNS !== "function") return wrap;
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        for (const [k, v] of Object.entries({width: "24", height: "14", viewBox: "0 0 24 14", fill: "none"})) {
+            svg.setAttribute(k, v);
+        }
+        const line = document.createElementNS(ns, "path");
+        line.setAttribute("d", "M2 7H19");
+        line.setAttribute("stroke", "currentColor");
+        line.setAttribute("stroke-width", "1.5");
+        line.setAttribute("stroke-linecap", "round");
+        if (dashed) line.setAttribute("stroke-dasharray", "3 3");
+        const head = document.createElementNS(ns, "path");
+        head.setAttribute("d", "M15.5 3.5L20 7L15.5 10.5");
+        head.setAttribute("stroke", "currentColor");
+        head.setAttribute("stroke-width", "1.5");
+        head.setAttribute("stroke-linecap", "round");
+        head.setAttribute("stroke-linejoin", "round");
+        svg.append(line, head);
+        wrap.append(svg);
+        return wrap;
+    }
+
+    /** @returns {HTMLElement} */
+    function buildTurn() {
+        const turn = document.createElement("div");
+        turn.className = "classify-flow-turn";
+        turn.setAttribute("aria-hidden", "true");
+        const upper = document.createElement("div");
+        upper.className = "classify-turn-upper";
+        const lower = document.createElement("div");
+        lower.className = "classify-turn-lower";
+        if (typeof document.createElementNS === "function") {
+            const ns = "http://www.w3.org/2000/svg";
+            const svg = document.createElementNS(ns, "svg");
+            svg.setAttribute("class", "classify-turn-arrow-down");
+            svg.setAttribute("viewBox", "0 0 12 8");
+            svg.setAttribute("fill", "none");
+            const path = document.createElementNS(ns, "path");
+            path.setAttribute("d", "M2 2L6 6.5L10 2");
+            path.setAttribute("stroke", "currentColor");
+            path.setAttribute("stroke-width", "1.5");
+            path.setAttribute("stroke-linecap", "round");
+            path.setAttribute("stroke-linejoin", "round");
+            svg.append(path);
+            lower.append(svg);
+        }
+        turn.append(upper, lower);
+        return turn;
+    }
+
+    /**
+     * @param {HTMLElement | null} section
+     * @param {{
+     *   initialStep?: string,
+     *   hasSkippable?: boolean,
+     *   onStepChange?: (key: string) => void,
+     *   onReset?: (key: string) => void
+     * }} [options]
+     * @returns {object | null}
+     */
+    function create(section, options = {}) {
+        if (!section || typeof section.querySelector !== "function"
+                || typeof section.querySelectorAll !== "function") {
+            return null;
+        }
+        const canvas = section.querySelector("[data-flow-canvas]");
+        const hideBtn = section.querySelector("[data-flow-hide-skipped]");
+        const skipLegend = section.querySelector("[data-flow-skip-legend]");
+        const stage = section.querySelector("[data-flow-stage]");
+        const pill = section.querySelector("[data-flow-step-pill]");
+        const title = section.querySelector("[data-flow-step-title]");
+        const resetBtn = section.querySelector("[data-flow-reset]");
+        const prevBtn = section.querySelector("[data-flow-prev]");
+        const nextBtn = section.querySelector("[data-flow-next]");
+        if (!canvas || !stage) return null;
+
+        let activeStep = options.initialStep || "";
+        let hideSkipped = false;
+        let layoutKey = "";
+        let lastSteps = [];
+        const nodeRefs = new Map();
+
+        function closeDrawers() {
+            const openTrigger = stage.querySelector?.('.task-select-trigger[aria-expanded="true"]');
+            if (openTrigger && typeof openTrigger.click === "function") {
+                openTrigger.click();
+            }
+        }
+
+        function visibleList(steps) {
+            return hideSkipped ? steps.filter(step => step.state !== "skip") : steps;
+        }
+
+        function buildCell(step, showArrow, dashedArrow) {
+            const cell = document.createElement("div");
+            cell.className = "classify-flow-cell";
+            const button = document.createElement("button");
+            button.className = "classify-flow-node";
+            button.type = "button";
+            button.setAttribute("role", "tab");
+            button.dataset.flowStep = step.key;
+            const top = document.createElement("span");
+            top.className = "classify-node-top";
+            const idxWrap = document.createElement("span");
+            idxWrap.className = "classify-node-idx";
+            const dot = document.createElement("span");
+            dot.className = "classify-node-dot";
+            dot.setAttribute("aria-hidden", "true");
+            const idxText = document.createElement("span");
+            idxText.textContent = step.idx;
+            idxWrap.append(dot, idxText);
+            const tag = document.createElement("span");
+            tag.className = "classify-node-tag";
+            top.append(idxWrap, tag);
+            const name = document.createElement("span");
+            name.className = "classify-node-name";
+            name.textContent = step.name;
+            const val = document.createElement("span");
+            val.className = "classify-node-val";
+            val.textContent = step.val;
+            button.append(top, name, val);
+            button.addEventListener("click", () => {
+                if (activeStep === step.key) return;
+                closeDrawers();
+                activeStep = step.key;
+                render(lastSteps);
+                options.onStepChange?.(activeStep);
+            });
+            cell.append(button);
+            if (showArrow) cell.append(buildArrowH(dashedArrow));
+            nodeRefs.set(step.key, {button, tag, val});
+            return cell;
+        }
+
+        /** @param {Array<object>} steps @returns {void} */
+        function render(steps) {
+            if (!Array.isArray(steps) || !steps.length) return;
+            lastSteps = steps;
+            const hasOptional = options.hasSkippable ?? steps.some(step => step.optional);
+            const skippedCount = steps.filter(step => step.state === "skip").length;
+            if (skipLegend) skipLegend.hidden = !hasOptional;
+            if (hideBtn) {
+                hideBtn.hidden = !hasOptional;
+                hideBtn.classList?.toggle("is-active", hideSkipped);
+                hideBtn.setAttribute("aria-pressed", String(hideSkipped));
+                hideBtn.textContent = hideSkipped
+                    ? `显示全部步骤（已隐藏 ${skippedCount} 项）`
+                    : `隐藏跳过步骤（${skippedCount}）`;
+            }
+            const visible = visibleList(steps);
+            if (!visible.some(step => step.key === activeStep)) {
+                activeStep = visible[0]?.key || steps[0].key;
+            }
+            const hasRows = !hideSkipped && visible.some(step => step.row === 2);
+            const cols = Number(section.dataset?.flowCols || visible.length) || visible.length;
+            const nextKey = `${hideSkipped ? "compact" : hasRows ? "two" : `row:${cols}`}:${visible.map(s => s.key).join(",")}`;
+            if (layoutKey !== nextKey) {
+                layoutKey = nextKey;
+                nodeRefs.clear();
+                if (hideSkipped) {
+                    const grid = document.createElement("div");
+                    grid.className = "classify-flow-grid is-compact";
+                    visible.forEach((step, idx) => {
+                        const next = visible[idx + 1];
+                        grid.append(buildCell(step, Boolean(next), Boolean(next?.dashedIncoming)));
+                    });
+                    canvas.replaceChildren(grid);
+                } else if (hasRows) {
+                    const row1 = document.createElement("div");
+                    row1.className = "classify-flow-grid";
+                    const list1 = visible.filter(step => (step.row || 1) === 1);
+                    list1.forEach((step, idx) => {
+                        const next = list1[idx + 1];
+                        row1.append(buildCell(step, Boolean(next), Boolean(next?.dashedIncoming)));
+                    });
+                    const row2 = document.createElement("div");
+                    row2.className = "classify-flow-grid";
+                    const list2 = visible.filter(step => step.row === 2);
+                    list2.forEach((step, idx) => {
+                        const next = list2[idx + 1];
+                        row2.append(buildCell(step, Boolean(next), Boolean(next?.dashedIncoming)));
+                    });
+                    canvas.replaceChildren(row1, buildTurn(), row2);
+                } else {
+                    const grid = document.createElement("div");
+                    grid.className = `classify-flow-grid task-flow-cols-${Math.min(Math.max(visible.length, 2), 4)}`;
+                    visible.forEach((step, idx) => {
+                        const next = visible[idx + 1];
+                        grid.append(buildCell(step, Boolean(next), Boolean(next?.dashedIncoming)));
+                    });
+                    canvas.replaceChildren(grid);
+                }
+            }
+            for (const step of visible) {
+                const ref = nodeRefs.get(step.key);
+                if (!ref) continue;
+                ref.button.dataset.state = step.state;
+                ref.button.setAttribute("aria-selected", String(activeStep === step.key));
+                ref.tag.className = `classify-node-tag ${step.tagClass || ""}`.trim();
+                if (ref.tag.textContent !== step.tag) ref.tag.textContent = step.tag;
+                if (ref.val.textContent !== step.val) ref.val.textContent = step.val;
+            }
+            const curIndex = visible.findIndex(step => step.key === activeStep);
+            const cur = visible[curIndex] || visible[0];
+            const prev = curIndex > 0 ? visible[curIndex - 1] : null;
+            const next = curIndex >= 0 && curIndex < visible.length - 1 ? visible[curIndex + 1] : null;
+            if (pill && cur) {
+                pill.textContent = `第 ${cur.idx} 步`;
+                pill.classList?.toggle("is-warn", cur.state === "missing");
+            }
+            if (title && cur) {
+                title.textContent = cur.name;
+            }
+            if (resetBtn && cur) {
+                const canReset = Boolean(cur.canReset);
+                resetBtn.hidden = !canReset;
+                resetBtn.textContent = cur.resetLabel || (cur.optional ? "恢复跳过" : "恢复默认");
+            }
+            if (prevBtn) {
+                prevBtn.disabled = !prev;
+                prevBtn.title = prev ? `上一步：${prev.name}` : "";
+            }
+            if (nextBtn) {
+                nextBtn.disabled = !next;
+                nextBtn.title = next ? `下一步：${next.name}` : "";
+            }
+            for (const panel of stage.querySelectorAll("[data-flow-panel]")) {
+                const active = panel.dataset?.flowPanel === activeStep;
+                panel.hidden = !active;
+                panel.inert = !active;
+            }
+        }
+
+        function moveStep(delta) {
+            const visible = visibleList(lastSteps);
+            const index = visible.findIndex(step => step.key === activeStep);
+            const target = visible[index + delta];
+            if (!target) return;
+            closeDrawers();
+            activeStep = target.key;
+            render(lastSteps);
+            options.onStepChange?.(activeStep);
+        }
+
+        hideBtn?.addEventListener("click", () => {
+            closeDrawers();
+            hideSkipped = !hideSkipped;
+            render(lastSteps);
+            options.onStepChange?.(activeStep);
+        });
+        prevBtn?.addEventListener("click", () => moveStep(-1));
+        nextBtn?.addEventListener("click", () => moveStep(1));
+        resetBtn?.addEventListener("click", () => {
+            closeDrawers();
+            options.onReset?.(activeStep);
+        });
+
+        /** @param {string} [initialKey] @returns {void} */
+        function resetView(initialKey) {
+            closeDrawers();
+            hideSkipped = false;
+            if (initialKey) activeStep = initialKey;
+            else if (options.initialStep) activeStep = options.initialStep;
+            else if (lastSteps[0]?.key) activeStep = lastSteps[0].key;
+        }
+
+        /** @param {string} key @returns {void} */
+        function setStep(key) {
+            if (!key) return;
+            closeDrawers();
+            hideSkipped = false;
+            activeStep = key;
+            if (lastSteps.length) render(lastSteps);
+        }
+
+        /** @param {HTMLElement | null} field @returns {boolean} */
+        function revealField(field) {
+            const panel = field?.closest?.("[data-flow-panel]");
+            const key = panel?.dataset?.flowPanel;
+            if (!key) return false;
+            closeDrawers();
+            hideSkipped = false;
+            activeStep = key;
+            if (lastSteps.length) render(lastSteps);
+            return true;
+        }
+
+        return {
+            render,
+            resetView,
+            setStep,
+            revealField,
+            closeDrawers,
+            getStep: () => activeStep
+        };
+    }
+
+    window.StowlingTaskFlow = Object.freeze({create});
+})();

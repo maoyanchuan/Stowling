@@ -727,70 +727,115 @@
                             <div id="organize-zones-draft-body" class="pickup-task-body" hidden>
                                 <form id="organize-zones-form" class="refresh-cache-task-form" data-task-editor>
                                     <fieldset disabled>
-                                        <div class="move-field">
-                                            <span class="settings-copy">
-                                                <label for="organize-scope">整理范围</label>
-                                                <span class="settings-description">沿用各箱储存策略并跳过样品箱，全部范围自动包含新增区。</span>
-                                            </span>
-                                            <select id="organize-scope">
-                                                <option value="all">全部分类区</option>
-                                                <option value="selected">指定分类区或文件夹</option>
-                                            </select>
-                                        </div>
-                                        <div id="organize-selection" class="move-field" hidden>
-                                            <span class="settings-copy"><label for="organize-targets">按选择顺序整理</label></span>
-                                            <select id="organize-targets" data-resource-picker="true" aria-label="选择分类区或文件夹" multiple data-summary-limit="2"
-                                                    data-placeholder="选择分类区或文件夹" data-selection-noun="选区"></select>
-                                        </div>
-                                        <div class="move-field">
-                                            <span class="settings-copy">
-                                                <label for="organize-mode">整理方式</label>
-                                                <span id="organize-mode-note" class="settings-description"></span>
-                                            </span>
-                                            <select id="organize-mode" aria-describedby="organize-mode-note">
-                                                <option value="cached">仅整理异常箱子</option>
-                                                <option value="all">全部整理</option>
-                                            </select>
-                                        </div>
-                                        <details id="organize-extra-settings"
-                                                 class="settings-disclosure">
-                                            <summary id="organize-extra-summary"
-                                                     class="settings-row">
-                                                <span class="settings-copy">
-                                                    <strong>溢出与空盒设置</strong>
-                                                    <span id="organize-extra-description"
-                                                          class="settings-description">
-                                                        均不指定 · 超额物留在原箱
+                                        <section id="organize-flow-section"
+                                                 class="classify-flow-section task-flow-section"
+                                                 data-flow-cols="3"
+                                                 aria-label="整理分类区执行流程">
+                                            <div class="classify-flow-topbar">
+                                                <div class="classify-flow-legend" aria-hidden="true">
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-on"></span>
+                                                        <span>生效步骤</span>
                                                     </span>
-                                                </span>
-                                                <span class="settings-chevron"
-                                                      aria-hidden="true">
-                                                    <svg width="18" height="18" viewBox="0 0 24 24"
-                                                         fill="none" stroke="currentColor"
-                                                         stroke-width="1.8" stroke-linecap="round"
-                                                         stroke-linejoin="round">
-                                                        <path d="m6 9 6 6 6-6" />
-                                                    </svg>
-                                                </span>
-                                            </summary>
-                                            <div id="organize-extra-options"
-                                                 class="settings-detail" hidden>
-                                                <div class="task-settings-inner">
-                                                    <div class="move-field">
-                                                        <span class="settings-copy"><label for="organize-overflow">超额物品送往</label></span>
-                                                        <select id="organize-overflow" data-resource-picker="true" aria-label="超额物品送往"></select>
+                                                    <span class="classify-legend-item" data-flow-skip-legend>
+                                                        <span class="classify-legend-swatch is-skip"></span>
+                                                        <span>默认跳过</span>
+                                                    </span>
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-warn"></span>
+                                                        <span>待填必选</span>
+                                                    </span>
+                                                </div>
+                                                <button id="organize-flow-hide-skipped"
+                                                        class="classify-flow-filter-btn"
+                                                        type="button"
+                                                        data-flow-hide-skipped
+                                                        aria-pressed="false">
+                                                    隐藏跳过步骤
+                                                </button>
+                                            </div>
+                                            <div class="classify-flow-top-grid">
+                                                <div class="classify-flow-canvas-wrap task-flow-canvas-wrap">
+                                                    <div id="organize-flow-canvas"
+                                                         class="classify-flow-canvas"
+                                                         data-flow-canvas
+                                                         role="tablist"
+                                                         aria-label="整理分类区流程步骤"></div>
+                                                </div>
+                                                <aside id="organize-recent-records"
+                                                       class="task-recent-card"
+                                                       data-task-recent-host
+                                                       aria-label="本任务最近记录">
+                                                    <div class="task-recent-head">
+                                                        <span>本任务最近记录</span>
+                                                        <span class="task-recent-count" data-task-recent-count>0 条</span>
                                                     </div>
-                                                    <div class="move-field">
-                                                        <span class="settings-copy"><label for="organize-empty">空盒仓库</label></span>
-                                                        <select id="organize-empty" data-resource-picker="true" aria-label="空盒仓库"></select>
+                                                    <div class="task-recent-list" data-task-recent-list>
+                                                        <p class="task-recent-empty">暂无最近运行记录</p>
                                                     </div>
-                                                    <p class="move-target-note">接收位置请选在整理范围外；不指定时超额物留在原箱。</p>
+                                                </aside>
+                                            </div>
+                                            <div id="organize-flow-stage" class="classify-stage-card" data-flow-stage>
+                                                <div class="classify-stage-head">
+                                                    <span class="classify-stage-title">
+                                                        <span class="classify-stage-step-pill" data-flow-step-pill>第 01 步</span>
+                                                        <strong data-flow-step-title>整理范围</strong>
+                                                    </span>
+                                                    <span class="classify-stage-actions">
+                                                        <button class="classify-stage-btn is-reset"
+                                                                type="button" data-flow-reset hidden>恢复跳过</button>
+                                                        <button class="classify-stage-btn"
+                                                                type="button" data-flow-prev>← 上一步</button>
+                                                        <button class="classify-stage-btn"
+                                                                type="button" data-flow-next>下一步 →</button>
+                                                    </span>
+                                                </div>
+                                                <div class="classify-stage-panels">
+                                                    <div class="classify-stage-panel" data-flow-panel="scope">
+                                                        <div class="move-field">
+                                                            <span class="settings-copy">
+                                                                <label for="organize-scope">整理范围</label>
+                                                                <span class="settings-description">沿用各箱储存策略并跳过样品箱，全部范围自动包含新增区。</span>
+                                                            </span>
+                                                            <select id="organize-scope">
+                                                                <option value="all">全部分类区</option>
+                                                                <option value="selected">指定分类区或文件夹</option>
+                                                            </select>
+                                                        </div>
+                                                        <div id="organize-selection" class="move-field" hidden>
+                                                            <span class="settings-copy"><label for="organize-targets">按选择顺序整理</label></span>
+                                                            <select id="organize-targets" data-resource-picker="true" aria-label="选择分类区或文件夹" multiple data-summary-limit="2"
+                                                                    data-placeholder="选择分类区或文件夹" data-selection-noun="选区"></select>
+                                                        </div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="mode" hidden>
+                                                        <div class="move-field">
+                                                            <span class="settings-copy">
+                                                                <label for="organize-mode">整理方式</label>
+                                                                <span id="organize-mode-note" class="settings-description"></span>
+                                                            </span>
+                                                            <select id="organize-mode" aria-describedby="organize-mode-note">
+                                                                <option value="cached">仅整理异常箱子</option>
+                                                                <option value="all">全部整理</option>
+                                                            </select>
+                                                        </div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="extra" hidden>
+                                                        <div class="move-field">
+                                                            <span class="settings-copy"><label for="organize-overflow">超额物品送往</label></span>
+                                                            <select id="organize-overflow" data-resource-picker="true" aria-label="超额物品送往"></select>
+                                                        </div>
+                                                        <div class="move-field">
+                                                            <span class="settings-copy"><label for="organize-empty">空盒仓库</label></span>
+                                                            <select id="organize-empty" data-resource-picker="true" aria-label="空盒仓库"></select>
+                                                        </div>
+                                                        <p class="move-target-note">接收位置请选在整理范围外；不指定时超额物留在原箱。</p>
+                                                    </div>
                                                 </div>
                                             </div>
-                                        </details>
+                                        </section>
                                         <p id="organize-message" class="field-message" role="status" aria-live="polite" hidden></p>
                                         <div class="coordinate-task-actions">
-                                            <button id="save-organize-task" type="submit" class="primary">保存任务</button>
                                             <button id="delete-organize-task" type="button" class="ghost danger-action task-delete-action" hidden>删除任务</button>
                                         </div>
                                     </fieldset>
@@ -832,143 +877,162 @@
                             <div id="refresh-cache-draft-body" class="pickup-task-body" hidden>
                                 <form id="refresh-cache-form" class="refresh-cache-task-form" data-task-editor>
                                     <fieldset disabled>
-                                        <div class="move-field">
-                                            <span class="settings-copy">
-                                                <label for="refresh-cache-target">刷新选区</label>
-                                                <span id="refresh-cache-target-note"
-                                                      class="settings-description">
-                                                    按顺序刷新所选容器，自动跳过样品箱。
-                                                </span>
-                                                <span id="refresh-target-order"
-                                                      class="settings-description"
-                                                      aria-live="polite" hidden></span>
-                                            </span>
-                                            <select id="refresh-cache-target" data-resource-picker="true" required multiple
-                                                    data-placeholder="选择区域、分类区或文件夹"
-                                                    data-summary-limit="2" data-selection-noun="选区"
-                                                    data-option-description="普通区域或分类区储存容器"
-                                                    aria-describedby="refresh-cache-target-note">
-                                            </select>
-                                        </div>
-                                        <details id="refresh-schedule-settings"
-                                                 class="settings-disclosure">
-                                            <summary id="refresh-schedule-summary"
-                                                     class="settings-row">
-                                                <span class="settings-copy">
-                                                    <strong>触发方式</strong>
-                                                    <span id="refresh-schedule-description"
-                                                          class="settings-description">
-                                                        仅手动
+                                        <section id="refresh-flow-section"
+                                                 class="classify-flow-section task-flow-section"
+                                                 data-flow-cols="3"
+                                                 aria-label="刷新缓存执行流程">
+                                            <div class="classify-flow-topbar">
+                                                <div class="classify-flow-legend" aria-hidden="true">
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-on"></span>
+                                                        <span>生效步骤</span>
                                                     </span>
-                                                </span>
-                                                <span class="settings-chevron"
-                                                      aria-hidden="true">
-                                                    <svg width="18" height="18" viewBox="0 0 24 24"
-                                                         fill="none" stroke="currentColor"
-                                                         stroke-width="1.8" stroke-linecap="round"
-                                                         stroke-linejoin="round">
-                                                        <path d="m6 9 6 6 6-6" />
-                                                    </svg>
-                                                </span>
-                                            </summary>
-                                            <div id="refresh-schedule-options"
-                                                 class="settings-detail" hidden>
-                                                <div class="task-settings-inner">
-                                                    <label class="move-field" for="refresh-schedule-mode">
-                                                        <span>触发方式</span>
-                                                        <select id="refresh-schedule-mode">
-                                                            <option value="MANUAL"
-                                                                    data-description="开启任务开关时执行一次刷新">
-                                                                仅手动
-                                                            </option>
-                                                            <option value="DAILY"
-                                                                    data-description="启用后每天在设定时间刷新">
-                                                                每天固定时间
-                                                            </option>
-                                                            <option value="INTERVAL"
-                                                                    data-description="启用后按设定的时间间隔刷新">
-                                                                每隔指定时长
-                                                            </option>
-                                                        </select>
-                                                    </label>
-                                                    <div id="refresh-daily-field" class="settings-detail" hidden>
-                                                        <div class="task-settings-inner">
-                                                            <div class="move-field">
-                                                                <span class="settings-copy">
-                                                                    <label for="refresh-daily-time">
-                                                                        每天触发时间
-                                                                    </label>
-                                                                    <span id="refresh-zone"
-                                                                          class="settings-description"></span>
+                                                    <span class="classify-legend-item" data-flow-skip-legend hidden>
+                                                        <span class="classify-legend-swatch is-skip"></span>
+                                                        <span>默认跳过</span>
+                                                    </span>
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-warn"></span>
+                                                        <span>待填必选</span>
+                                                    </span>
+                                                </div>
+                                                <button id="refresh-flow-hide-skipped"
+                                                        class="classify-flow-filter-btn"
+                                                        type="button"
+                                                        data-flow-hide-skipped
+                                                        aria-pressed="false" hidden>
+                                                    隐藏跳过步骤
+                                                </button>
+                                            </div>
+                                            <div class="classify-flow-top-grid">
+                                                <div class="classify-flow-canvas-wrap task-flow-canvas-wrap">
+                                                    <div id="refresh-flow-canvas"
+                                                         class="classify-flow-canvas"
+                                                         data-flow-canvas
+                                                         role="tablist"
+                                                         aria-label="刷新缓存流程步骤"></div>
+                                                </div>
+                                                <aside id="refresh-recent-records"
+                                                       class="task-recent-card"
+                                                       data-task-recent-host
+                                                       aria-label="本任务最近记录">
+                                                    <div class="task-recent-head">
+                                                        <span>本任务最近记录</span>
+                                                        <span class="task-recent-count" data-task-recent-count>0 条</span>
+                                                    </div>
+                                                    <div class="task-recent-list" data-task-recent-list>
+                                                        <p class="task-recent-empty">暂无最近运行记录</p>
+                                                    </div>
+                                                </aside>
+                                            </div>
+                                            <div id="refresh-flow-stage" class="classify-stage-card" data-flow-stage>
+                                                <div class="classify-stage-head">
+                                                    <span class="classify-stage-title">
+                                                        <span class="classify-stage-step-pill" data-flow-step-pill>第 01 步</span>
+                                                        <strong data-flow-step-title>刷新选区</strong>
+                                                    </span>
+                                                    <span class="classify-stage-actions">
+                                                        <button class="classify-stage-btn is-reset"
+                                                                type="button" data-flow-reset hidden>恢复默认</button>
+                                                        <button class="classify-stage-btn"
+                                                                type="button" data-flow-prev>← 上一步</button>
+                                                        <button class="classify-stage-btn"
+                                                                type="button" data-flow-next>下一步 →</button>
+                                                    </span>
+                                                </div>
+                                                <div class="classify-stage-panels">
+                                                    <div class="classify-stage-panel" data-flow-panel="targets">
+                                                        <div class="move-field">
+                                                            <span class="settings-copy">
+                                                                <label for="refresh-cache-target">刷新选区</label>
+                                                                <span id="refresh-cache-target-note"
+                                                                      class="settings-description">
+                                                                    按顺序刷新所选容器，自动跳过样品箱。
                                                                 </span>
-                                                                <input id="refresh-daily-time" type="time"
-                                                                       aria-describedby="refresh-zone" required>
+                                                                <span id="refresh-target-order"
+                                                                      class="settings-description"
+                                                                      aria-live="polite" hidden></span>
+                                                            </span>
+                                                            <select id="refresh-cache-target" data-resource-picker="true" required multiple
+                                                                    data-placeholder="选择区域、分类区或文件夹"
+                                                                    data-summary-limit="2" data-selection-noun="选区"
+                                                                    data-option-description="普通区域或分类区储存容器"
+                                                                    aria-describedby="refresh-cache-target-note">
+                                                            </select>
+                                                        </div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="schedule" hidden>
+                                                        <label class="move-field" for="refresh-schedule-mode">
+                                                            <span>触发方式</span>
+                                                            <select id="refresh-schedule-mode">
+                                                                <option value="MANUAL"
+                                                                        data-description="开启任务开关时执行一次刷新">
+                                                                    仅手动
+                                                                </option>
+                                                                <option value="DAILY"
+                                                                        data-description="启用后每天在设定时间刷新">
+                                                                    每天固定时间
+                                                                </option>
+                                                                <option value="INTERVAL"
+                                                                        data-description="启用后按设定的时间间隔刷新">
+                                                                    每隔指定时长
+                                                                </option>
+                                                            </select>
+                                                        </label>
+                                                        <div id="refresh-daily-field" class="settings-detail" hidden>
+                                                            <div class="task-settings-inner">
+                                                                <div class="move-field">
+                                                                    <span class="settings-copy">
+                                                                        <label for="refresh-daily-time">
+                                                                            每天触发时间
+                                                                        </label>
+                                                                        <span id="refresh-zone"
+                                                                              class="settings-description"></span>
+                                                                    </span>
+                                                                    <input id="refresh-daily-time" type="time"
+                                                                           aria-describedby="refresh-zone" required>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <div id="refresh-interval-field" class="settings-detail"
+                                                             hidden>
+                                                            <div class="task-settings-inner">
+                                                                <label class="move-field" for="refresh-interval">
+                                                                    <span>刷新间隔</span>
+                                                                    <input id="refresh-interval" type="number"
+                                                                           min="1" step="1" required>
+                                                                </label>
+                                                                <label class="move-field"
+                                                                       for="refresh-interval-unit">
+                                                                    <span>时间单位</span>
+                                                                    <select id="refresh-interval-unit">
+                                                                        <option value="1"
+                                                                                data-description="按分钟计算刷新间隔">
+                                                                            分钟
+                                                                        </option>
+                                                                        <option value="60"
+                                                                                data-description="按小时计算刷新间隔">
+                                                                            小时
+                                                                        </option>
+                                                                    </select>
+                                                                </label>
                                                             </div>
                                                         </div>
                                                     </div>
-                                                    <div id="refresh-interval-field" class="settings-detail"
-                                                         hidden>
-                                                        <div class="task-settings-inner">
-                                                            <label class="move-field" for="refresh-interval">
-                                                                <span>刷新间隔</span>
-                                                                <input id="refresh-interval" type="number"
-                                                                       min="1" step="1" required>
-                                                            </label>
-                                                            <label class="move-field"
-                                                                   for="refresh-interval-unit">
-                                                                <span>时间单位</span>
-                                                                <select id="refresh-interval-unit">
-                                                                    <option value="1"
-                                                                            data-description="按分钟计算刷新间隔">
-                                                                        分钟
-                                                                    </option>
-                                                                    <option value="60"
-                                                                            data-description="按小时计算刷新间隔">
-                                                                        小时
-                                                                    </option>
-                                                                </select>
-                                                            </label>
-                                                        </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="interrupt" hidden>
+                                                        <label class="move-field" for="refresh-yield">
+                                                            <span>中断方式</span>
+                                                            <select id="refresh-yield">
+                                                                <option value="IMMEDIATE">随时中断</option>
+                                                                <option value="STAGE">阶段完成中断</option>
+                                                                <option value="NEVER">不可中断</option>
+                                                            </select>
+                                                            <small>随时中断读完当前箱即让位；阶段完成中断盘完当前箱再让位。</small>
+                                                        </label>
                                                     </div>
                                                 </div>
                                             </div>
-                                        </details>
-                                        <details id="refresh-cleanup-settings"
-                                                 class="settings-disclosure">
-                                            <summary id="refresh-cleanup-summary"
-                                                     class="settings-row">
-                                                <span class="settings-copy">
-                                                    <strong>中断与收尾设置</strong>
-                                                    <span id="refresh-cleanup-description"
-                                                          class="settings-description">
-                                                        随时中断
-                                                    </span>
-                                                </span>
-                                                <span class="settings-chevron"
-                                                      aria-hidden="true">
-                                                    <svg width="18" height="18" viewBox="0 0 24 24"
-                                                         fill="none" stroke="currentColor"
-                                                         stroke-width="1.8" stroke-linecap="round"
-                                                         stroke-linejoin="round">
-                                                        <path d="m6 9 6 6 6-6" />
-                                                    </svg>
-                                                </span>
-                                            </summary>
-                                            <div id="refresh-cleanup-options"
-                                                 class="settings-detail" hidden>
-                                                <div class="task-settings-inner">
-                                                    <label class="move-field" for="refresh-yield">
-                                                        <span>中断方式</span>
-                                                        <select id="refresh-yield">
-                                                            <option value="IMMEDIATE">随时中断</option>
-                                                            <option value="STAGE">阶段完成中断</option>
-                                                            <option value="NEVER">不可中断</option>
-                                                        </select>
-                                                        <small>随时中断读完当前箱即让位；阶段完成中断盘完当前箱再让位。</small>
-                                                    </label>
-                                                </div>
-                                            </div>
-                                        </details>
+                                        </section>
                                         <p id="refresh-cache-message" class="field-message"
                                            role="status" aria-live="polite" hidden></p>
                                         <div class="coordinate-task-actions">
@@ -1321,158 +1385,206 @@
                             <div id="auto-eat-draft-body" class="pickup-task-body" hidden>
                                 <form id="auto-eat-form" class="auto-eat-task-form" data-task-editor>
                                     <fieldset disabled>
-                                        <div class="move-field">
-                                            <span class="settings-copy">
-                                                <label for="auto-eat-threshold">进食阈值</label>
-                                                <span id="auto-eat-threshold-note"
-                                                      class="settings-description">
-                                                    饱食度不高于此值时进食（范围 0–19）。
-                                                </span>
-                                            </span>
-                                            <input id="auto-eat-threshold" type="number" min="0"
-                                                   max="19" step="1" required
-                                                   aria-describedby="auto-eat-threshold-note">
-                                        </div>
-                                        <label class="move-field" for="auto-eat-interval">
-                                            <span>检查间隔（秒）</span>
-                                            <input id="auto-eat-interval" type="number" min="1"
-                                                   max="60" step="1" required>
-                                        </label>
-                                        <div class="move-field">
-                                            <span class="settings-copy">
-                                                <label for="auto-eat-food">食物</label>
-                                                <span id="auto-eat-food-note" class="settings-description">
-                                                    输入中文名称或物品 ID 搜索。
-                                                </span>
-                                            </span>
-                                            <input id="auto-eat-food" type="text"
-                                                   placeholder="面包 / minecraft:bread"
-                                                   list="auto-eat-suggestions" aria-describedby="auto-eat-food-note"
-                                                   spellcheck="false" autocomplete="off" required>
-                                            <datalist id="auto-eat-suggestions"></datalist>
-                                        </div>
-                                        <div class="move-field auto-eat-switch-row">
-                                            <span class="settings-copy">
-                                                <label for="auto-eat-refill">自动补给</label>
-                                                <span id="auto-eat-inventory-note"
-                                                      class="settings-description">
-                                                    关闭后仅吃背包食物，吃光不自动补货。
-                                                </span>
-                                            </span>
-                                            <span class="auto-eat-refill-actions">
-                                                <button id="toggle-auto-eat-refill"
-                                                        class="pickup-task-expand" type="button"
-                                                        aria-label="展开自动补给设置"
-                                                        aria-controls="auto-eat-chest-settings"
-                                                        aria-expanded="false" hidden>
-                                                    <svg width="18" height="18"
-                                                         viewBox="0 0 24 24" fill="none"
-                                                         stroke="currentColor" stroke-width="1.8"
-                                                         stroke-linecap="round"
-                                                         stroke-linejoin="round" aria-hidden="true">
-                                                        <path d="m6 9 6 6 6-6" />
-                                                    </svg>
+                                        <section id="auto-eat-flow-section"
+                                                 class="classify-flow-section task-flow-section"
+                                                 data-flow-cols="4"
+                                                 aria-label="自动进食执行流程">
+                                            <div class="classify-flow-topbar">
+                                                <div class="classify-flow-legend" aria-hidden="true">
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-on"></span>
+                                                        <span>生效步骤</span>
+                                                    </span>
+                                                    <span class="classify-legend-item" data-flow-skip-legend>
+                                                        <span class="classify-legend-swatch is-skip"></span>
+                                                        <span>默认跳过</span>
+                                                    </span>
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-warn"></span>
+                                                        <span>待填必选</span>
+                                                    </span>
+                                                </div>
+                                                <button id="auto-eat-flow-hide-skipped"
+                                                        class="classify-flow-filter-btn"
+                                                        type="button"
+                                                        data-flow-hide-skipped
+                                                        aria-pressed="false">
+                                                    隐藏跳过步骤
                                                 </button>
-                                                <input id="auto-eat-refill" type="checkbox"
-                                                       role="switch" aria-label="自动补给">
-                                            </span>
-                                        </div>
-                                        <div id="auto-eat-chest-settings" class="settings-detail"
-                                             hidden inert>
-                                            <div class="task-settings-inner">
-                                                <div class="move-field">
-                                                    <span class="settings-copy">
-                                                        <label for="auto-eat-source">食物来源</label>
-                                                        <span class="settings-description">随身食物吃完后再补给。</span>
-                                                    </span>
-                                                    <select id="auto-eat-source" disabled>
-                                                        <option value="coordinate">指定箱子</option>
-                                                        <option value="zone">分类区</option>
-                                                    </select>
+                                            </div>
+                                            <div class="classify-flow-top-grid">
+                                                <div class="classify-flow-canvas-wrap task-flow-canvas-wrap">
+                                                    <div id="auto-eat-flow-canvas"
+                                                         class="classify-flow-canvas"
+                                                         data-flow-canvas
+                                                         role="tablist"
+                                                         aria-label="自动进食流程步骤"></div>
                                                 </div>
-                                                <div id="auto-eat-zone-field" class="move-field" hidden>
-                                                    <span class="settings-copy">
-                                                        <label for="auto-eat-zone">选择分类区</label>
-                                                        <span id="auto-eat-zone-note"
-                                                              class="settings-description">
-                                                            跨箱取食，主背包需留空位。
-                                                            <a href="/coordinates.html#category-zones"
-                                                               class="text-link">管理分类区 →</a>
-                                                        </span>
+                                                <aside id="auto-eat-recent-records"
+                                                       class="task-recent-card"
+                                                       data-task-recent-host
+                                                       aria-label="本任务最近记录">
+                                                    <div class="task-recent-head">
+                                                        <span>本任务最近记录</span>
+                                                        <span class="task-recent-count" data-task-recent-count>0 条</span>
+                                                    </div>
+                                                    <div class="task-recent-list" data-task-recent-list>
+                                                        <p class="task-recent-empty">暂无最近运行记录</p>
+                                                    </div>
+                                                </aside>
+                                            </div>
+                                            <div id="auto-eat-flow-stage" class="classify-stage-card" data-flow-stage>
+                                                <div class="classify-stage-head">
+                                                    <span class="classify-stage-title">
+                                                        <span class="classify-stage-step-pill" data-flow-step-pill>第 01 步</span>
+                                                        <strong data-flow-step-title>触发条件</strong>
                                                     </span>
-                                                    <select id="auto-eat-zone" data-resource-picker="true" disabled
-                                                            data-empty-message="请先创建分类区"
-                                                            aria-describedby="auto-eat-zone-note"></select>
+                                                    <span class="classify-stage-actions">
+                                                        <button class="classify-stage-btn is-reset"
+                                                                type="button" data-flow-reset hidden>恢复跳过</button>
+                                                        <button class="classify-stage-btn"
+                                                                type="button" data-flow-prev>← 上一步</button>
+                                                        <button class="classify-stage-btn"
+                                                                type="button" data-flow-next>下一步 →</button>
+                                                    </span>
                                                 </div>
-                                                <div id="auto-eat-coordinate-field"
-                                                     class="move-field">
-                                                    <span class="settings-copy">
-                                                        <label for="auto-eat-coordinate">
-                                                            食物箱坐标
+                                                <div class="classify-stage-panels">
+                                                    <div class="classify-stage-panel" data-flow-panel="trigger">
+                                                        <div class="move-field">
+                                                            <span class="settings-copy">
+                                                                <label for="auto-eat-threshold">进食阈值</label>
+                                                                <span id="auto-eat-threshold-note"
+                                                                      class="settings-description">
+                                                                    饱食度不高于此值时进食（范围 0–19）。
+                                                                </span>
+                                                            </span>
+                                                            <input id="auto-eat-threshold" type="number" min="0"
+                                                                   max="19" step="1" required
+                                                                   aria-describedby="auto-eat-threshold-note">
+                                                        </div>
+                                                        <label class="move-field" for="auto-eat-interval">
+                                                            <span>检查间隔（秒）</span>
+                                                            <input id="auto-eat-interval" type="number" min="1"
+                                                                   max="60" step="1" required>
                                                         </label>
-                                                        <span id="auto-eat-chest-note"
-                                                              class="settings-description">
-                                                            吃光后到此箱补货并自动锁定。
-                                                            <a href="/coordinates.html#coordinate-points"
-                                                               class="text-link">管理坐标 →</a>
-                                                        </span>
-                                                    </span>
-                                                    <select id="auto-eat-coordinate" data-resource-picker="true" disabled
-                                                            data-option-description="自动补给时前往此坐标拿取食物"
-                                                            aria-describedby="auto-eat-chest-note">
-                                                    </select>
-                                                </div>
-                                                <div class="move-field">
-                                                    <span class="settings-copy">
-                                                        <label for="auto-eat-refill-count">
-                                                            拿取数量（个）
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="food" hidden>
+                                                        <div class="move-field">
+                                                            <span class="settings-copy">
+                                                                <label for="auto-eat-food">食物</label>
+                                                                <span id="auto-eat-food-note" class="settings-description">
+                                                                    输入中文名称或物品 ID 搜索。
+                                                                </span>
+                                                            </span>
+                                                            <input id="auto-eat-food" type="text"
+                                                                   placeholder="面包 / minecraft:bread"
+                                                                   list="auto-eat-suggestions" aria-describedby="auto-eat-food-note"
+                                                                   spellcheck="false" autocomplete="off" required>
+                                                            <datalist id="auto-eat-suggestions"></datalist>
+                                                        </div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="refill" hidden>
+                                                        <div class="move-field auto-eat-switch-row">
+                                                            <span class="settings-copy">
+                                                                <label for="auto-eat-refill">自动补给</label>
+                                                                <span id="auto-eat-inventory-note"
+                                                                      class="settings-description">
+                                                                    关闭后仅吃背包食物，吃光不自动补货。
+                                                                </span>
+                                                            </span>
+                                                            <span class="auto-eat-refill-actions">
+                                                                <button id="toggle-auto-eat-refill"
+                                                                        class="pickup-task-expand" type="button"
+                                                                        aria-label="展开自动补给设置"
+                                                                        aria-controls="auto-eat-chest-settings"
+                                                                        aria-expanded="false" hidden>
+                                                                    <svg width="18" height="18"
+                                                                         viewBox="0 0 24 24" fill="none"
+                                                                         stroke="currentColor" stroke-width="1.8"
+                                                                         stroke-linecap="round"
+                                                                         stroke-linejoin="round" aria-hidden="true">
+                                                                        <path d="m6 9 6 6 6-6" />
+                                                                    </svg>
+                                                                </button>
+                                                                <input id="auto-eat-refill" type="checkbox"
+                                                                       role="switch" aria-label="自动补给">
+                                                            </span>
+                                                        </div>
+                                                        <div id="auto-eat-chest-settings" class="settings-detail"
+                                                             hidden inert>
+                                                            <div class="task-settings-inner">
+                                                                <div class="move-field">
+                                                                    <span class="settings-copy">
+                                                                        <label for="auto-eat-source">食物来源</label>
+                                                                        <span class="settings-description">随身食物吃完后再补给。</span>
+                                                                    </span>
+                                                                    <select id="auto-eat-source" disabled>
+                                                                        <option value="coordinate">指定箱子</option>
+                                                                        <option value="zone">分类区</option>
+                                                                    </select>
+                                                                </div>
+                                                                <div id="auto-eat-zone-field" class="move-field" hidden>
+                                                                    <span class="settings-copy">
+                                                                        <label for="auto-eat-zone">选择分类区</label>
+                                                                        <span id="auto-eat-zone-note"
+                                                                              class="settings-description">
+                                                                            跨箱取食，主背包需留空位。
+                                                                            <a href="/coordinates.html#category-zones"
+                                                                               class="text-link">管理分类区 →</a>
+                                                                        </span>
+                                                                    </span>
+                                                                    <select id="auto-eat-zone" data-resource-picker="true" disabled
+                                                                            data-empty-message="请先创建分类区"
+                                                                            aria-describedby="auto-eat-zone-note"></select>
+                                                                </div>
+                                                                <div id="auto-eat-coordinate-field"
+                                                                     class="move-field">
+                                                                    <span class="settings-copy">
+                                                                        <label for="auto-eat-coordinate">
+                                                                            食物箱坐标
+                                                                        </label>
+                                                                        <span id="auto-eat-chest-note"
+                                                                              class="settings-description">
+                                                                            吃光后到此箱补货并自动锁定。
+                                                                            <a href="/coordinates.html#coordinate-points"
+                                                                               class="text-link">管理坐标 →</a>
+                                                                        </span>
+                                                                    </span>
+                                                                    <select id="auto-eat-coordinate" data-resource-picker="true" disabled
+                                                                            data-option-description="自动补给时前往此坐标拿取食物"
+                                                                            aria-describedby="auto-eat-chest-note">
+                                                                    </select>
+                                                                </div>
+                                                                <div class="move-field">
+                                                                    <span class="settings-copy">
+                                                                        <label for="auto-eat-refill-count">
+                                                                            拿取数量（个）
+                                                                        </label>
+                                                                        <span class="settings-description">
+                                                                            每次最多拿取此数量并自动锁定。
+                                                                        </span>
+                                                                    </span>
+                                                                    <input id="auto-eat-refill-count" type="number"
+                                                                           min="1" max="2304" step="1" required>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="schedule" hidden>
+                                                        <label class="move-field" for="auto-eat-special">
+                                                            <span class="settings-copy">
+                                                                <span>特殊任务</span>
+                                                                <span class="settings-description">开启后优先排队，吃完自动恢复原任务。</span>
+                                                            </span>
+                                                            <select id="auto-eat-special">
+                                                                <option value="false" data-description="按入队顺序执行，进食期间不让位">关闭</option>
+                                                                <option value="true" selected data-description="排到队首，等待安全让位，吃完恢复原任务">开启</option>
+                                                            </select>
                                                         </label>
-                                                        <span class="settings-description">
-                                                            每次最多拿取此数量并自动锁定。
-                                                        </span>
-                                                    </span>
-                                                    <input id="auto-eat-refill-count" type="number"
-                                                           min="1" max="2304" step="1" required>
+                                                    </div>
                                                 </div>
                                             </div>
-                                        </div>
-                                        <details id="auto-eat-schedule-settings"
-                                                 class="settings-disclosure">
-                                            <summary id="auto-eat-schedule-summary"
-                                                     class="settings-row">
-                                                <span class="settings-copy">
-                                                    <strong>排队与调度设置</strong>
-                                                    <span id="auto-eat-schedule-description"
-                                                          class="settings-description">
-                                                        优先插队 · 吃完恢复原任务
-                                                    </span>
-                                                </span>
-                                                <span class="settings-chevron"
-                                                      aria-hidden="true">
-                                                    <svg width="18" height="18" viewBox="0 0 24 24"
-                                                         fill="none" stroke="currentColor"
-                                                         stroke-width="1.8" stroke-linecap="round"
-                                                         stroke-linejoin="round">
-                                                        <path d="m6 9 6 6 6-6" />
-                                                    </svg>
-                                                </span>
-                                            </summary>
-                                            <div id="auto-eat-schedule-options"
-                                                 class="settings-detail" hidden>
-                                                <div class="task-settings-inner">
-                                                    <label class="move-field" for="auto-eat-special">
-                                                        <span class="settings-copy">
-                                                            <span>特殊任务</span>
-                                                            <span class="settings-description">开启后优先排队，吃完自动恢复原任务。</span>
-                                                        </span>
-                                                        <select id="auto-eat-special">
-                                                            <option value="false" data-description="按入队顺序执行，进食期间不让位">关闭</option>
-                                                            <option value="true" selected data-description="排到队首，等待安全让位，吃完恢复原任务">开启</option>
-                                                        </select>
-                                                    </label>
-                                                </div>
-                                            </div>
-                                        </details>
+                                        </section>
                                         <p id="auto-eat-message" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="coordinate-task-actions">
@@ -1518,20 +1630,43 @@
                                 <form id="move-task-form" class="coordinate-task-form" data-task-editor
                                       hidden novalidate>
                                     <fieldset id="move-task-fields" disabled>
-                                        <div id="move-saved-target" class="move-field">
-                                            <span class="settings-copy">
-                                                <label for="move-saved-coordinate">目标坐标</label>
-                                                <span id="move-target-note"
-                                                      class="settings-description">
-                                                    选择坐标页中已保存的点位。
-                                                </span>
-                                            </span>
-                                            <select id="move-saved-coordinate" data-resource-picker="true" required
-                                                    aria-describedby="move-target-note">
-                                                <option value="">请选择已保存坐标</option>
-                                            </select>
+                                        <div id="move-simple-layout" class="task-simple-grid">
+                                            <div class="classify-stage-card task-simple-card">
+                                                <div class="classify-stage-head">
+                                                    <span class="classify-stage-title">
+                                                        <span id="move-stage-pill" class="classify-stage-step-pill">单步任务</span>
+                                                        <strong>移动到坐标</strong>
+                                                    </span>
+                                                    <span id="move-stage-state" class="classify-node-tag is-miss">待填</span>
+                                                </div>
+                                                <div id="move-saved-target" class="move-field">
+                                                    <span class="settings-copy">
+                                                        <label for="move-saved-coordinate">目标坐标</label>
+                                                        <span id="move-target-note"
+                                                              class="settings-description">
+                                                            选择坐标页中已保存的点位。
+                                                        </span>
+                                                    </span>
+                                                    <select id="move-saved-coordinate" data-resource-picker="true" required
+                                                            aria-describedby="move-target-note">
+                                                        <option value="">请选择已保存坐标</option>
+                                                    </select>
+                                                </div>
+                                                <p id="move-queue-note" class="auto-config-note">按入队顺序执行。移动到目标前不让位，可手动停止。</p>
+                                            </div>
+                                            <aside id="move-recent-records"
+                                                   class="task-recent-card"
+                                                   data-task-recent-host
+                                                   aria-label="本任务最近记录">
+                                                <div class="task-recent-head">
+                                                    <span>本任务最近记录</span>
+                                                    <span class="task-recent-count" data-task-recent-count>0 条</span>
+                                                </div>
+                                                <div class="task-recent-list" data-task-recent-list>
+                                                    <p class="task-recent-empty">暂无最近运行记录</p>
+                                                </div>
+                                            </aside>
                                         </div>
-                                        <p id="move-queue-note" class="auto-config-note">按入队顺序执行。移动到目标前不让位，可手动停止。</p>
                                         <p id="move-task-message" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="coordinate-task-actions">
@@ -1615,12 +1750,13 @@
                                                 </div>
                                                 <aside id="classify-recent-records"
                                                        class="task-recent-card"
+                                                       data-task-recent-host
                                                        aria-label="本任务最近记录">
                                                     <div class="task-recent-head">
                                                         <span>本任务最近记录</span>
-                                                        <span id="classify-recent-count" class="task-recent-count">0 条</span>
+                                                        <span id="classify-recent-count" class="task-recent-count" data-task-recent-count>0 条</span>
                                                     </div>
-                                                    <div id="classify-recent-list" class="task-recent-list">
+                                                    <div id="classify-recent-list" class="task-recent-list" data-task-recent-list>
                                                         <p class="task-recent-empty">暂无最近运行记录</p>
                                                     </div>
                                                 </aside>
@@ -1779,6 +1915,85 @@
                                                                 </select>
                                                             </label>
                                                         </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </section>
+                                        <section id="pickup-flow-section"
+                                                 class="classify-flow-section task-flow-section"
+                                                 data-flow-cols="4"
+                                                 aria-label="掉落物拾取执行流程" hidden>
+                                            <div class="classify-flow-topbar">
+                                                <div class="classify-flow-legend" aria-hidden="true">
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-on"></span>
+                                                        <span>生效步骤</span>
+                                                    </span>
+                                                    <span class="classify-legend-item" data-flow-skip-legend>
+                                                        <span class="classify-legend-swatch is-skip"></span>
+                                                        <span>默认跳过</span>
+                                                    </span>
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-warn"></span>
+                                                        <span>待填必选</span>
+                                                    </span>
+                                                </div>
+                                                <button id="pickup-flow-hide-skipped"
+                                                        class="classify-flow-filter-btn"
+                                                        type="button"
+                                                        data-flow-hide-skipped
+                                                        aria-pressed="false">
+                                                    隐藏跳过步骤
+                                                </button>
+                                            </div>
+                                            <div class="classify-flow-top-grid">
+                                                <div class="classify-flow-canvas-wrap task-flow-canvas-wrap">
+                                                    <div id="pickup-flow-canvas"
+                                                         class="classify-flow-canvas"
+                                                         data-flow-canvas
+                                                         role="tablist"
+                                                         aria-label="掉落物拾取流程步骤"></div>
+                                                </div>
+                                                <aside id="pickup-recent-records"
+                                                       class="task-recent-card"
+                                                       data-task-recent-host
+                                                       aria-label="本任务最近记录">
+                                                    <div class="task-recent-head">
+                                                        <span>本任务最近记录</span>
+                                                        <span class="task-recent-count" data-task-recent-count>0 条</span>
+                                                    </div>
+                                                    <div class="task-recent-list" data-task-recent-list>
+                                                        <p class="task-recent-empty">暂无最近运行记录</p>
+                                                    </div>
+                                                </aside>
+                                            </div>
+                                            <div id="pickup-flow-stage" class="classify-stage-card" data-flow-stage>
+                                                <div class="classify-stage-head">
+                                                    <span class="classify-stage-title">
+                                                        <span class="classify-stage-step-pill" data-flow-step-pill>第 01 步</span>
+                                                        <strong data-flow-step-title>掉落物检测</strong>
+                                                    </span>
+                                                    <span class="classify-stage-actions">
+                                                        <button class="classify-stage-btn is-reset"
+                                                                type="button" data-flow-reset hidden>恢复跳过</button>
+                                                        <button class="classify-stage-btn"
+                                                                type="button" data-flow-prev>← 上一步</button>
+                                                        <button class="classify-stage-btn"
+                                                                type="button" data-flow-next>下一步 →</button>
+                                                    </span>
+                                                </div>
+                                                <div class="classify-stage-panels">
+                                                    <div class="classify-stage-panel" data-flow-panel="detect">
+                                                        <div id="pickup-detect-slot"></div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="cache" hidden>
+                                                        <div id="pickup-cache-slot"></div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="followUp" hidden>
+                                                        <div id="pickup-followup-slot"></div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="cleanup" hidden>
+                                                        <div id="pickup-cleanup-slot"></div>
                                                     </div>
                                                 </div>
                                             </div>

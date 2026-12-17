@@ -109,25 +109,28 @@
     const interval = id("refresh-interval");
     const unit = id("refresh-interval-unit");
     const yieldSelect = id("refresh-yield");
-    const scheduleDescription = id("refresh-schedule-description");
-    const scheduleSettings = id("refresh-schedule-settings")
-        ? Settings.bindDisclosure(
-            id("refresh-schedule-settings"),
-            id("refresh-schedule-summary"),
-            id("refresh-schedule-options")
-        )
-        : null;
-    const cleanupDescription = id("refresh-cleanup-description");
-    const cleanupSettings = id("refresh-cleanup-settings")
-        ? Settings.bindDisclosure(
-            id("refresh-cleanup-settings"),
-            id("refresh-cleanup-summary"),
-            id("refresh-cleanup-options")
-        )
-        : null;
     const remove = id("delete-refresh-task");
     const message = id("refresh-cache-message");
     const selects = window.StowlingTaskSelect?.create(form);
+    const flow = window.StowlingTaskFlow?.create(id("refresh-flow-section"), {
+        initialStep: "targets",
+        hasSkippable: false,
+        onStepChange: () => selects?.refresh(true),
+        onReset(key) {
+            if (!current || busy || saving || switching || !canEdit()) return;
+            if (key === "schedule") {
+                mode.value = "MANUAL";
+            } else if (key === "interrupt") {
+                yieldSelect.value = "IMMEDIATE";
+            } else {
+                return;
+            }
+            editVersion += 1;
+            current.dirty = true;
+            controls();
+            page.changed();
+        }
+    });
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     const savedCards = new Map();
     let formHost = draftBody;
@@ -166,10 +169,15 @@
     }
 
     function problem(reason) {
-        return page.locate(reason || refreshError(), [
+        const located = page.locate(reason || refreshError(), [
             [/选区|区域|分类区/, "refresh-cache-target"], [/间隔/, "refresh-interval"],
             [/每天|触发时间/, "refresh-daily-time"]
         ]);
+        if (located?.[0]) {
+            flow?.revealField(located[0]);
+            controls();
+        }
+        return located;
     }
 
     const canView = () => (typeof S.canViewTask === "function"
@@ -260,21 +268,74 @@
         fieldset.disabled = disabled || !editAllowed || editingRunning;
         remove.hidden = !selectedTaskId || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
-        if (scheduleDescription) {
+        if (flow) {
+            const targetInvalid = !selection.length || selection.some(value => !locations.has(value));
+            const targetSummary = !selection.length ? "请选择选区"
+                : targetInvalid ? "含已失效选区"
+                : names.length === 1 ? names[0]
+                : `${names[0]} 等 ${names.length} 项`;
+            let scheduleState = "default";
+            let scheduleTag = "默认";
+            let scheduleTagClass = "is-skip";
+            let scheduleVal = "仅手动";
             if (mode.value === "DAILY") {
-                scheduleDescription.textContent = time.value ? `每天 ${time.value}` : "每天固定时间（未设时间）";
+                if (time.value) {
+                    scheduleState = "active";
+                    scheduleTag = "生效";
+                    scheduleTagClass = "is-req";
+                    scheduleVal = `每天 ${time.value}`;
+                } else {
+                    scheduleState = "missing";
+                    scheduleTag = "待填";
+                    scheduleTagClass = "is-miss";
+                    scheduleVal = "请设触发时间";
+                }
             } else if (mode.value === "INTERVAL") {
                 const minutes = Number(interval.value) * Number(unit.value);
-                scheduleDescription.textContent = Number.isSafeInteger(minutes) && minutes >= 1
-                    ? intervalLabel(minutes) : "每隔指定时长（未设间隔）";
-            } else {
-                scheduleDescription.textContent = "仅手动";
+                if (Number.isSafeInteger(minutes) && minutes >= 1) {
+                    scheduleState = "active";
+                    scheduleTag = "生效";
+                    scheduleTagClass = "is-req";
+                    scheduleVal = intervalLabel(minutes);
+                } else {
+                    scheduleState = "missing";
+                    scheduleTag = "待填";
+                    scheduleTagClass = "is-miss";
+                    scheduleVal = "请设有效间隔";
+                }
             }
-        }
-        if (cleanupDescription && yieldSelect) {
-            const chosen = yieldSelect.selectedOptions?.[0]
-                || Array.from(yieldSelect.options || []).find(option => option.value === yieldSelect.value);
-            cleanupDescription.textContent = chosen?.textContent?.trim() || "随时中断";
+            const yieldCustom = yieldSelect?.value && yieldSelect.value !== "IMMEDIATE";
+            const chosenYield = yieldSelect?.selectedOptions?.[0]
+                || Array.from(yieldSelect?.options || []).find(option => option.value === yieldSelect?.value);
+            const yieldLabel = chosenYield?.textContent?.trim() || "随时中断";
+            flow.render([
+                {
+                    key: "targets", idx: "01", name: "刷新选区",
+                    state: targetInvalid ? "missing" : "active",
+                    tag: targetInvalid ? "待填" : "必选",
+                    tagClass: targetInvalid ? "is-miss" : "is-req",
+                    val: targetSummary
+                },
+                {
+                    key: "schedule", idx: "02", name: "触发方式",
+                    state: scheduleState,
+                    tag: scheduleTag,
+                    tagClass: scheduleTagClass,
+                    val: scheduleVal,
+                    canReset: mode.value !== "MANUAL",
+                    resetLabel: "恢复默认"
+                },
+                {
+                    key: "interrupt", idx: "03", name: "中断方式",
+                    state: yieldCustom ? "active" : "default",
+                    tag: yieldCustom ? "生效" : "默认",
+                    tagClass: yieldCustom ? "is-req" : "is-skip",
+                    val: yieldLabel,
+                    canReset: Boolean(yieldCustom),
+                    resetLabel: "恢复默认",
+                    dashedIncoming: true
+                }
+            ]);
         }
         selects?.refresh(true);
         const isDraft = current?.task === null;
@@ -481,8 +542,6 @@
     /** @param {object|null} task @returns {void} */
     function fillForm(task) {
         id("refresh-yield").value = task?.cleanupPolicy?.yieldMode || "IMMEDIATE";
-        scheduleSettings?.setExpanded(false);
-        cleanupSettings?.setExpanded(false);
         const draft = settings(task?.steps?.[0]?.parameters);
         const schedule = task && schedules[task.id];
         current.zone = schedule?.zoneId || browserZone;
@@ -493,6 +552,7 @@
         unit.value = minutes % 60 === 0 ? "60" : "1";
         interval.value = String(minutes / Number(unit.value));
         id("refresh-zone").textContent = current.zone;
+        flow?.resetView("targets");
         remove.hidden = !task;
         page.showMessage(task ? "" : "选择选区后自动保存");
     }

@@ -48,17 +48,19 @@ public final class StowlingRuntime implements AutoCloseable {
     private final MinecraftShulkerOperations shulkers;
     private final Runnable observeWarehouse;
     private final WebPanel panel;
+    private final V2ControlService controls;
     private final ClientShutdownSequence shutdownSequence;
 
     private StowlingRuntime(
             TaskRunManager taskRuns, MinecraftShulkerOperations shulkers,
-            Runnable observeWarehouse, WebPanel panel,
+            Runnable observeWarehouse, V2ControlService controls, WebPanel panel,
             List<ClientShutdownSequence.ShutdownStep> shutdownSteps
     ) {
         this.taskRuns = taskRuns;
         this.shulkers = shulkers;
         this.observeWarehouse = observeWarehouse;
         this.panel = panel;
+        this.controls = controls;
         this.shutdownSequence = new ClientShutdownSequence(shutdownSteps);
     }
 
@@ -71,7 +73,8 @@ public final class StowlingRuntime implements AutoCloseable {
                     V2ControlServer.recovery(configuration.issues(), port, auth));
             Stowling.LOGGER.warn("Stowling configuration requires repair. "
                     + "Enable the web panel in the in-game menu for details.");
-            return new StowlingRuntime(null, null, () -> {}, panel, List.of(httpShutdown(panel)));
+            return new StowlingRuntime(null, null, () -> {}, null, panel,
+                    List.of(httpShutdown(panel)));
         }
         var configs = configuration.configs();
         var storageSettings = configuration.storageSettings();
@@ -178,7 +181,7 @@ public final class StowlingRuntime implements AutoCloseable {
         var baritoneCleanup = new BaritoneClientCleanup(
                 BaritoneAPI.getProvider().getPrimaryBaritone());
         StowlingRuntime runtime = new StowlingRuntime(
-                taskRuns, shulkers, warehouse::observeContext, panel, List.of(
+                taskRuns, shulkers, warehouse::observeContext, service, panel, List.of(
                         new ClientShutdownSequence.ShutdownStep("Baritone", baritoneCleanup::close),
                         httpShutdown(panel)
                 ));
@@ -190,6 +193,10 @@ public final class StowlingRuntime implements AutoCloseable {
 
     WebPanel webPanel() {
         return panel;
+    }
+
+    V2ControlService controls() {
+        return controls;
     }
 
     public void tick() {

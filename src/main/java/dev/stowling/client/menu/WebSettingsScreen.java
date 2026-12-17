@@ -5,11 +5,11 @@ import dev.stowling.v2.api.WebPanel.Phase;
 import dev.stowling.v2.api.WebPanelSettings;
 import java.util.Locale;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
 
 final class WebSettingsScreen extends MenuScreen {
     private static final int PORT_Y = TOP + 2 * ROW + 6;
-    private final MainMenuScreen menu;
     private final WebPanel panel;
     private WebPanel.Status status;
     private String portText;
@@ -17,7 +17,6 @@ final class WebSettingsScreen extends MenuScreen {
 
     WebSettingsScreen(MainMenuScreen menu, WebPanel panel) {
         super(menu, Component.translatable("menu.stowling.settings"));
-        this.menu = menu;
         this.panel = panel;
         portText = Integer.toString(panel.status().settings().port());
     }
@@ -62,11 +61,11 @@ final class WebSettingsScreen extends MenuScreen {
                     () -> apply(true, settings.authentication())).active = ready;
         }
         if (status.running()) {
-            addButton(label("open_web"), right, TOP, size, () -> menu.open(ConsolePage.OVERVIEW));
-            if (settings.authentication()) {
-                addButton(label("accounts"), right, TOP + ROW, size,
-                        () -> menu.open(ConsolePage.ACCOUNTS));
-            }
+            addRenderableWidget(Button.builder(label("copy_address"), button -> {
+                String address = "http://127.0.0.1:" + settings.port() + "/";
+                minecraft.keyboardHandler.setClipboard(address);
+                button.setMessage(label("copied"));
+            }).bounds(right, TOP, size, HEIGHT).build());
         } else if (ready && (settings.enabled() || status.phase() == Phase.SAVE_ERROR)) {
             addButton(label("retry"), right, TOP, size,
                     () -> apply(settings.enabled(), settings.authentication()));

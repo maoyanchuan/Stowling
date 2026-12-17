@@ -248,14 +248,33 @@ public final class MinecraftWarehouseManagement {
         };
     }
 
+    private static Map<String, Integer> materialCounts(dev.stowling.automation.ContainerStockSnapshot read) {
+        if (!(read instanceof CacheSnapshot cache)) return read.counts();
+        var counts = new LinkedHashMap<String, Integer>();
+        for (var stack : cache.stacks()) {
+            var key = MinecraftItemIdentity.key(stack);
+            if (dev.stowling.automation.ItemIdentity.isBox(key)) {
+                MinecraftItemIdentity.contents(stack).nonEmptyItemCopyStream().forEach(inner ->
+                        counts.merge(MinecraftItemIdentity.base(inner), inner.getCount() * stack.getCount(), Integer::sum));
+            }
+            counts.merge(MinecraftItemIdentity.base(stack), stack.getCount(), Integer::sum);
+        }
+        return counts;
+    }
+
     WarehouseStock stock(TaskRunWorkspace workspace) {
         var current = minecraft.level;
         if (current == null) return workspace.warehouse();
         if (current != level) {
             level = current;
+            var scope = MinecraftWorldScope.identify(minecraft);
+            var file = scope == null ? null : FabricLoader.getInstance().getConfigDir()
+                    .resolve("stowling-refresh").resolve(scope + ".json");
             stock = new WarehouseStock(target -> MinecraftContainerRegionScanner.physicalPosition(current, target),
                     target -> minecraft.level == current
-                            ? ChestTrackerInventorySource.recorded(current, target) : Optional.empty());
+                            ? ChestTrackerInventorySource.recorded(current, target) : Optional.empty(),
+                    new dev.stowling.v2.runtime.modules.SmartRefresh(java.time.Clock.systemDefaultZone(), file),
+                    MinecraftWarehouseManagement::materialCounts);
         }
         return stock;
     }

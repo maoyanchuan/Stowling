@@ -68,15 +68,18 @@ public final class WarehouseRoute {
             List<WarehouseModule.Candidate> candidates) {
         if (candidates.size() < 2) return candidates.stream().map(WarehouseModule.Candidate::target).toList();
         var stocked = new ArrayList<ContainerTarget>();
+        var verify = new ArrayList<ContainerTarget>();
         var unknown = new ArrayList<ContainerTarget>();
         var empty = new ArrayList<ContainerTarget>();
         for (var candidate : candidates) {
             var count = candidate.recordedCount();
-            var group = count.isEmpty() ? unknown : count.getAsInt() > 0 ? stocked : empty;
+            var advice = context.workspace().warehouse().advice(candidate.target());
+            var group = count.isEmpty() ? unknown : count.getAsInt() > 0
+                    ? (advice.checkBeforeRelying() ? verify : stocked) : empty;
             group.add(candidate.target());
         }
         var result = new ArrayList<ContainerTarget>();
-        for (var group : List.of(stocked, unknown, empty)) {
+        for (var group : List.of(stocked, verify, unknown, empty)) {
             if (group.isEmpty()) continue;
             var start = result.isEmpty() ? origin(context, group.getFirst()) : stand(result.getLast());
             result.addAll(order(start, group, Function.identity()));

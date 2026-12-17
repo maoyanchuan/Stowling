@@ -249,12 +249,13 @@ public final class WarehouseModule {
             // Legacy strict OPEN implementations publish their counts directly to the warehouse.
             if (read == null) return skipFailures ? Optional.empty() : stock.contents(current);
             var snapshot = read.snapshot();
-            snapshot.ifPresent(contents -> stock.observe(current, contents));
+            snapshot.ifPresent(contents -> stock.inspected(current, contents));
             return snapshot.map(ContainerStockSnapshot::counts);
         }
 
         private TaskModuleResult failedRead(TaskModuleResult result) {
             if (stopping) return terminal = skipFailures ? TaskModuleResult.failed("已取消仓库盘点") : result;
+            stock.recheck(current);
             failures.add(new StocktakeFailure(current, result.message()));
             if (!skipFailures) return terminal = result;
             return TaskModuleResult.running("已跳过容器 " + current.position() + "，" + result.message());
@@ -391,6 +392,14 @@ public final class WarehouseModule {
         return new Transfer(Operation.WITHDRAW, allowed, items, Map.of(), Map.of());
     }
 
+    /** Finish the preferred range, including packed stock, before visiting fallback bins. */
+    public Transfer withdrawPreferred(List<ContainerTarget> allowed, Set<BlockPosition> preferred,
+            List<Item> items) {
+        var transfer = withdraw(allowed, items);
+        transfer.preferred = Set.copyOf(preferred);
+        return transfer;
+    }
+
     /** Material quantities use requested IDs. Unconfirmed source boxes keep their exact keys. */
     public final class Transfer implements TaskModuleExecutor {
         private final Operation operation;
@@ -402,6 +411,8 @@ public final class WarehouseModule {
         private final Map<String, Integer> remaining = new LinkedHashMap<>();
         private final Map<String, Integer> unconfirmed = new LinkedHashMap<>();
         private final Set<String> reasons = new LinkedHashSet<>();
+        private Set<BlockPosition> preferred = Set.of();
+        private boolean fallback;
         private int itemIndex;
         private List<ContainerTarget> candidates;
         private int next;
@@ -464,6 +475,10 @@ public final class WarehouseModule {
                 var sources = withdrawalRoutes.isEmpty() ? allowed : allowed.stream()
                         .filter(t -> route.contains(stock.position(t))).toList();
                 if (!withdrawalRoutes.isEmpty() && sources.isEmpty()) return nextItem("未找到对应分类箱");
+                if (!preferred.isEmpty()) {
+                    sources = sources.stream().filter(t ->
+                            preferred.contains(stock.position(t)) != fallback).toList();
+                }
                 var available = query(sources, item.itemId());
                 if (dev.stowling.v2.runtime.TaskTrace.active()) {
                     long unknown = available.stream().filter(c -> c.recordedCount().isEmpty()).count();
@@ -477,6 +492,11 @@ public final class WarehouseModule {
                 visitFailed = false;
             }
             if (next == candidates.size() && sourceBoxes.isEmpty()) {
+                if (!preferred.isEmpty() && !fallback) {
+                    fallback = true;
+                    candidates = null;
+                    return TaskModuleResult.running("从其他来源补足缺口");
+                }
                 if (withdrawalRoutes.isEmpty()) return nextItem("候选容器已用尽");
                 return nextItem(visitFailed ? "未能取齐，部分分类箱无法核实" : "对应分类箱库存不足");
             }
@@ -689,6 +709,7 @@ public final class WarehouseModule {
 
         private TaskModuleResult nextItem(String reason) {
             if (reason != null) reasons.add(items.get(itemIndex).itemId() + " " + reason);
+            fallback = false;
             itemIndex++;
             sourceBoxes.clear();
             candidates = null;

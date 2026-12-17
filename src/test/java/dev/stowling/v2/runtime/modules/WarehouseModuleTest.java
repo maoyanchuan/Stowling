@@ -404,6 +404,21 @@ class WarehouseModuleTest {
     }
 
     @Test
+    void preferredSourceBeforeKnownFallbackAndFailedReadRequiresReview() {
+        var game = new Game();
+        var warehouse = game.warehouse();
+        game.live.put(B, new Slots(27, 1, Map.of(STONE, 64)));
+        finish(warehouse.stocktake(List.of(B)));
+        assertFalse(game.workspace.warehouse().advice(B).due());
+        game.jammed = B;
+        finish(warehouse.stocktakeBestEffort(List.of(B)));
+        assertTrue(game.workspace.warehouse().advice(B).uncertain());
+        game.walks.clear();
+        warehouse.withdrawPreferred(List.of(B, A), Set.of(A.position()), ORDER).start();
+        assertEquals(List.of(A.position()), game.walks);
+    }
+
+    @Test
     void plansStocktakeAndEqualStockFromPlayerWithoutPromotingUnknownBins() {
         var game = new Game();
         game.scan = new PickupScan() {

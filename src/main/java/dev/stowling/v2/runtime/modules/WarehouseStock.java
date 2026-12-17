@@ -19,6 +19,20 @@ public final class WarehouseStock {
     private final Function<ContainerTarget, Optional<ContainerStockSnapshot>> history;
     private final Set<BlockPosition> invalidated = new HashSet<>();
     private long reading;
+    private final SmartRefresh refresh;
+    private final Function<ContainerStockSnapshot, Map<String, Integer>> materials;
+
+    public SmartRefresh.Advice advice(ContainerTarget target, String item, boolean quietArea) {
+        return refresh.advice(position(target), item, quietArea);
+    }
+
+    public SmartRefresh.Advice advice(ContainerTarget target) {
+        return advice(target, "", false);
+    }
+
+    public void recheck(ContainerTarget target) {
+        refresh.invalidate(position(target));
+    }
 
     public record Capacity(int slots, int occupied) {}
 
@@ -54,7 +68,16 @@ public final class WarehouseStock {
     }
 
     public void observe(ContainerTarget target, ContainerStockSnapshot snapshot) {
+        publish(target, snapshot, false);
+    }
+
+    void inspected(ContainerTarget target, ContainerStockSnapshot snapshot) {
+        publish(target, snapshot, true);
+    }
+
+    private void publish(ContainerTarget target, ContainerStockSnapshot snapshot, boolean inspection) {
         var key = position(target);
+        refresh.record(key, materials.apply(snapshot), inspection);
         invalidated.remove(key);
         stock.put(key, new Observation(new Object(), snapshot.counts(), snapshot, ++reading));
         capacities.put(key, new Capacity(snapshot.slots(), snapshot.occupiedSlots()));
@@ -80,6 +103,14 @@ public final class WarehouseStock {
 
     public WarehouseStock(Function<ContainerTarget, BlockPosition> identity,
             Function<ContainerTarget, Optional<ContainerStockSnapshot>> history) {
+        this(identity, history, new SmartRefresh(), ContainerStockSnapshot::counts);
+    }
+
+    public WarehouseStock(Function<ContainerTarget, BlockPosition> identity,
+            Function<ContainerTarget, Optional<ContainerStockSnapshot>> history,
+            SmartRefresh refresh, Function<ContainerStockSnapshot, Map<String, Integer>> materials) {
+        this.refresh = refresh;
+        this.materials = materials;
         this.identity = identity;
         this.history = history;
     }
@@ -94,6 +125,7 @@ public final class WarehouseStock {
 
     public void observe(ContainerTarget target, Map<String, Integer> contents) {
         var key = position(target);
+        refresh.invalidate(key);
         capacities.remove(key);
         var previous = stock.get(key);
         stock.put(key, new Observation(new Object(), Map.copyOf(contents), previous == null ? null : previous.slots(), 0));
@@ -101,6 +133,7 @@ public final class WarehouseStock {
 
     public void forget(ContainerTarget target) {
         var key = position(target);
+        refresh.invalidate(key);
         invalidated.add(key);
         capacities.remove(key);
         stock.remove(key);
@@ -138,6 +171,9 @@ public final class WarehouseStock {
             });
             // A newer observation can already include this transaction.
             var current = stock.get(position);
+            if (!delta.isEmpty() && (current == null || baseline != null && current.source() == baseline.source())) {
+                refresh.invalidate(position);
+            }
             if (!delta.isEmpty() && current == null) invalidated.add(position);
             if (!delta.isEmpty() && baseline != null && current != null && current.source() == baseline.source()) {
                 capacities.remove(position);

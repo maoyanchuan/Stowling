@@ -143,15 +143,16 @@ final class TaskTriggerManager {
         for (Map.Entry<UUID, TriggerConfiguration> entry : next.entrySet()) {
             TriggerRuntime existing = triggers.get(entry.getKey());
             TriggerConfiguration replacement = entry.getValue();
-            if (existing == null
-                    || !existing.configuration.trigger.equals(
-                    replacement.trigger
-            )) {
+            if (existing == null || (!existing.configuration.trigger.equals(replacement.trigger)
+                    && !existing.tracksRunOf(replacement.trigger))) {
                 triggers.put(
                         entry.getKey(),
                         new TriggerRuntime(replacement, ticks, clock.instant())
                 );
             } else {
+                if (!Objects.equals(existing.configuration.trigger.schedule(), replacement.trigger.schedule())) {
+                    existing.nextAt = replacement.trigger.schedule().nextAfter(clock.instant());
+                }
                 existing.configuration = replacement;
             }
         }
@@ -163,18 +164,26 @@ final class TaskTriggerManager {
     }
 
     UUID collectionOwner(PickupReceipt receipt) {
-        if (collectionTriggers.isEmpty() || host.isRecoveryDrop(receipt.drop())) return null;
+        return collectionTriggers.isEmpty() ? null : collectionOwner(receipt, null, null, null);
+    }
+
+    UUID collectionOwner(PickupReceipt receipt, UUID activePickupId, CoordinatePoint point, Integer radius) {
+        if (host.isRecoveryDrop(receipt.drop())) return null;
+        if (point != null && receiptInRange(receipt, point, PickupScan.radius(point, radius), true)) {
+            return activePickupId;
+        }
         TriggerConfiguration owner = null;
         for (UUID triggerId : collectionTriggers.keySet()) {
             TriggerRuntime runtime = triggers.get(triggerId);
             if (runtime == null) continue;
             TriggerConfiguration candidate = runtime.configuration;
             TaskTriggerDefinition trigger = candidate.trigger;
-            CoordinatePoint point = candidate.coordinate;
-            if (trigger.type() != TaskTriggerType.DROPPED_ITEMS || point == null
-                    || point.dimension() != null && !point.dimension().equals(receipt.dimension())
+            // A newly saved detection area must not claim receipts for the current round.
+            if (candidate.target.id().equals(activePickupId)) continue;
+            if (trigger.type() != TaskTriggerType.DROPPED_ITEMS || candidate.coordinate == null
                     || !trigger.matches(receipt.itemId())
-                    || !receiptInRange(receipt, candidate)) continue;
+                    || !receiptInRange(receipt, candidate.coordinate, pickupRadius(candidate),
+                            AutoClassifyDefinition.isPickupRound(candidate.target.steps()))) continue;
             if (owner == null || trigger.priority().preempts(owner.trigger.priority())) {
                 owner = candidate;
             }
@@ -197,10 +206,9 @@ final class TaskTriggerManager {
                 : DEFAULT_RADIUS;
     }
 
-    private boolean receiptInRange(PickupReceipt receipt, TriggerConfiguration config) {
-        var point = config.coordinate;
-        int radius = pickupRadius(config);
-        if (radius == 0 && AutoClassifyDefinition.isPickupRound(config.target.steps())) {
+    private static boolean receiptInRange(PickupReceipt receipt, CoordinatePoint point, int radius, boolean pickup) {
+        if (point.dimension() != null && !point.dimension().equals(receipt.dimension())) return false;
+        if (radius == 0 && pickup) {
             return Math.floor(receipt.x()) == point.x() && Math.floor(receipt.y()) == point.y()
                     && Math.floor(receipt.z()) == point.z();
         }
@@ -563,6 +571,12 @@ final class TaskTriggerManager {
         private TaskTriggerState publishedState;
         private String publishedMessage;
         private Instant publishedNextAt;
+
+        private boolean tracksRunOf(TaskTriggerDefinition replacement) {
+            return (waitingForRun || state == TaskTriggerState.COOLDOWN)
+                    && configuration.trigger.type() == replacement.type()
+                    && configuration.trigger.targetTaskId().equals(replacement.targetTaskId());
+        }
 
         private void publishChanges(Runnable changed) {
             if (publishedState != state || !Objects.equals(publishedMessage, message)

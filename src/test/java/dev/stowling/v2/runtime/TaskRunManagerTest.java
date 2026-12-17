@@ -6,8 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.DroppedItem;
+import dev.stowling.automation.DroppedItemObserverPort;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
+import dev.stowling.automation.PickupReceipt;
 import dev.stowling.automation.WorldObservation;
 import dev.stowling.client.automation.WorldScanResult;
 import dev.stowling.domain.BlockPosition;
@@ -614,11 +617,59 @@ class TaskRunManagerTest {
         clock.advance(Duration.ofSeconds(29));
         manager.tick();
         assertFalse(manager.runs().stream().anyMatch(item -> item.taskId().equals(next.id())));
+        UUID destination = UUID.randomUUID();
+        var edited = new TaskDefinition(next.id(), "Edited", List.of(step(destination)));
+        manager.refreshTriggers(new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, coordinates(point, destination),
+                List.of(source, edited, other)));
         clock.advance(Duration.ofSeconds(1));
         manager.tick();
         assertEquals(1, manager.runs().stream().filter(item -> item.taskId().equals(next.id())).count());
         for (int tick = 0; tick < 8; tick++) manager.tick();
         assertEquals(1, manager.runs().stream().filter(item -> item.taskId().equals(next.id())).count());
+        assertEquals(new BlockPosition(10, 64, 10), navigation.positions.getLast());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void activePickupReceiptsUseTheOriginalPointAndRadius(boolean withSettings) {
+        var nav = new RecordingNavigation();
+        var ports = TaskModuleRuntimeRegistry.unavailablePorts(nav);
+        var backpack = new java.util.HashMap<String, Integer>();
+        var observer = new DroppedItemObserverPort() {
+            public List<DroppedItem> observe(BlockPosition center, int radius) { return List.of(); }
+            public List<DroppedItem> observe(RegionDefinition region) { return List.of(); }
+            public Optional<Map<String, Integer>> playerItemCounts() { return Optional.of(Map.copyOf(backpack)); }
+        };
+        var registry = new TaskModuleRuntimeRegistry(nav, observer, ports.containerRegions(),
+                ports.containerTransfers(), ports.containerWithdrawals(), ports.categoryZones(), List.of());
+        var runs = new TaskRunManager(nav, registry);
+        var points = coordinates(UUID.randomUUID(), UUID.randomUUID());
+        UUID id = UUID.randomUUID();
+        var original = pickupConfig(id, points, points.getFirst(), 2);
+        runs.refreshTriggers(original);
+        if (withSettings) runs.startOnce(original.tasks().getFirst(), original);
+        else runs.start(original.tasks().getFirst(), points);
+        runs.refreshTriggers(pickupConfig(id, points, points.getLast(), 8));
+        registry.inventory().observe();
+
+        String world = "minecraft:overworld";
+        runs.receivedPickup(new PickupReceipt(UUID.randomUUID(), "minecraft:stone", 1, world, 10.5, 64.5, 10.5));
+        runs.receivedPickup(new PickupReceipt(UUID.randomUUID(), "minecraft:stone", 1, world, 3.5, 64.5, .5));
+        backpack.put("minecraft:stone", 2);
+        registry.inventory().observe();
+        assertFalse(registry.inventory().hasCollectedInput(id));
+        runs.receivedPickup(new PickupReceipt(UUID.randomUUID(), "minecraft:glass", 1, world, 1.5, 64.5, .5));
+        backpack.put("minecraft:glass", 1);
+        registry.inventory().observe();
+        assertTrue(registry.inventory().hasCollectedInput(id));
+    }
+
+    private static AppConfig pickupConfig(UUID id, List<CoordinatePoint> points, CoordinatePoint point, int radius) {
+        var definition = new AutoClassifyDefinition(id, "拾取", true, true, false, "coordinate:" + point.id(),
+                radius, "coordinate:" + points.getFirst().id(), List.of(), TaskPriority.NORMAL,
+                false, null, null, null, null, AutoClassifyDefinition.Kind.PICKUP, null);
+        return new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, points, AutoClassifyTaskFactory.tasks(definition, List.of()),
+                List.of(), List.of(), AutoClassifyTaskFactory.triggers(definition, List.of()), List.of(), List.of(definition));
     }
 
     @ParameterizedTest

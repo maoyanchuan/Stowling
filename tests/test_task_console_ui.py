@@ -441,17 +441,28 @@ def test_task_queue_panel_shrinks_independently_of_log_panel_height() -> None:
             }));
 
             const configStageHeight = Math.round(stage.getBoundingClientRect().height);
-            const configDisplayTop = Math.round(displayArea.getBoundingClientRect().top);
+            const configOverflowY = getComputedStyle(document.getElementById("hero-body")).overflowY;
             const mode = stage.dataset.mode;
             const editorHosted = document.getElementById("hero-editor-host").contains(body);
             const cardHighlighted = card.classList.contains("is-stage-editing");
             const slimBarVisible = !document.getElementById("hero-slim-run-bar").hidden;
+            const runningBannerText = document.getElementById("hero-status-banner").textContent || "";
+
+            // Simulate saving while running -> "下次任务生效" banner & card badge
+            card.dataset.taskId = "cls-1";
+            document.dispatchEvent(new CustomEvent("stowling:task-disclose", {
+                detail: { source: "auto-classify", button: toggle, body, open: true, name: "主仓库日常分类" }
+            }));
+            document.dispatchEvent(new CustomEvent("stowling:task-saved", {
+                detail: { path: "/v1/auto-classify-tasks/cls-1", method: "PUT" }
+            }));
+            const pendingBannerText = document.getElementById("hero-status-banner").textContent || "";
+            const nextRunHint = document.getElementById("hero-autosave-hint").textContent || "";
 
             return {
                 monitorStageHeight,
                 configStageHeight,
-                monitorDisplayTop,
-                configDisplayTop,
+                configOverflowY,
                 logWidth,
                 queueWidth,
                 logScrolls,
@@ -460,13 +471,16 @@ def test_task_queue_panel_shrinks_independently_of_log_panel_height() -> None:
                 editorHosted,
                 cardHighlighted,
                 slimBarVisible,
+                runningBannerText,
+                pendingBannerText,
+                nextRunHint,
             };
         }""")
         browser.close()
 
     assert metrics["monitorStageHeight"] == 560
-    assert metrics["configStageHeight"] == 560
-    assert metrics["monitorDisplayTop"] == metrics["configDisplayTop"]
+    assert metrics["configStageHeight"] > 560
+    assert metrics["configOverflowY"] == "visible"
     assert metrics["logWidth"] > metrics["queueWidth"] * 2
     assert metrics["logScrolls"] is True
     assert metrics["queueScrolls"] is True
@@ -474,6 +488,9 @@ def test_task_queue_panel_shrinks_independently_of_log_panel_height() -> None:
     assert metrics["editorHosted"] is True
     assert metrics["cardHighlighted"] is True
     assert metrics["slimBarVisible"] is True
+    assert "运行中可编辑" in metrics["runningBannerText"]
+    assert "下次任务生效" in metrics["pendingBannerText"]
+    assert "下次任务生效" in metrics["nextRunHint"]
 
 
 @pytest.mark.parametrize("theme", ["green", "gray"])
@@ -529,4 +546,87 @@ def test_move_task_uses_simple_single_card_with_inline_recent_records(theme: str
         "otherRecentHidden": True,
         "pillText": "单步任务",
         "noOverflow": True,
+    }
+
+
+def test_stashed_draft_persists_as_card_and_repeated_poll_keeps_scroll() -> None:
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runtime:
+        browser = None
+        for channel in (None, "msedge", "chrome"):
+            try:
+                browser = runtime.chromium.launch(**({"channel": channel} if channel else {}))
+                break
+            except playwright.Error:
+                continue
+        if browser is None:
+            pytest.skip("Playwright Chromium is required")
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        html = read("tasks.html")
+        html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
+        page.set_content(re.sub(r"<link\b[^>]*>", "", html))
+        for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
+            page.add_style_tag(content=read(name))
+        page.add_script_tag(content=read("task-autosave.js"))
+        stage_script = read("tasks.js").split(
+            "/* === Scheme D4: Unified Fixed-Height Hero Stage Controller === */", 1
+        )[1]
+        page.add_script_tag(content=stage_script)
+        result = page.evaluate("""() => {
+            // 1. Stash a draft and verify card + filter pill appear
+            const draftId = window.StowlingTaskDrafts.newId("pickup");
+            window.StowlingTaskDrafts.save({
+                id: draftId,
+                type: "pickup",
+                name: "草稿 · 新建掉落物拾取",
+                kindLabel: "掉落物拾取",
+                missingText: "请选择缓存位置",
+                data: {coordinateId: "p1"}
+            });
+            const draftCard = document.querySelector('#task-draft-cards article.is-draft-card');
+            const filterPill = document.getElementById("task-filter-draft");
+            const filterVisible = Boolean(filterPill && !filterPill.hidden);
+            const filterText = filterPill?.textContent?.trim() || "";
+
+            // 2. Repeated disclose of the same open task does not reset scrollTop
+            const heroBody = document.getElementById("hero-body");
+            const draft = document.getElementById("move-task-draft");
+            const toggle = document.getElementById("toggle-move-draft");
+            const body = document.getElementById("move-draft-body");
+            draft.hidden = false;
+            body.hidden = false;
+            body.style.height = "1200px";
+            heroBody.style.maxHeight = "300px";
+            heroBody.style.overflowY = "auto";
+            document.dispatchEvent(new CustomEvent("stowling:task-disclose", {
+                detail: { source: "move", button: toggle, body, open: true, name: "移动到坐标", draftId }
+            }));
+            heroBody.scrollTop = 180;
+            // Simulate 2-second poll re-dispatching disclose for the same task
+            document.dispatchEvent(new CustomEvent("stowling:task-disclose", {
+                detail: { source: "move", button: toggle, body, open: true, name: "移动到坐标", draftId }
+            }));
+            const scrollAfterPoll = heroBody.scrollTop;
+            const draftBanner = document.getElementById("hero-status-banner").textContent || "";
+
+            // 3. Discarding draft clears card & storage
+            window.StowlingTaskDrafts.discard(draftId);
+            const remaining = window.StowlingTaskDrafts.list().length;
+            return {
+                hasDraftCard: Boolean(draftCard),
+                filterVisible,
+                filterText,
+                scrollAfterPoll,
+                draftBannerHasStashed: draftBanner.includes("草稿已暂存"),
+                remaining,
+            };
+        }""")
+        browser.close()
+    assert result == {
+        "hasDraftCard": True,
+        "filterVisible": True,
+        "filterText": "草稿 (1)",
+        "scrollAfterPoll": 180,
+        "draftBannerHasStashed": True,
+        "remaining": 0,
     }

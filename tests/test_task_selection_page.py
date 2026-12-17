@@ -360,7 +360,7 @@ def test_move_disclosure_uses_row_controls_and_guards_disconnected_actions() -> 
     assert "elements.movePlaceholder.hidden = !state.moveResourcesReady || savedCount > 0 || newDraft" in disclosure
     same_task = selection.index("if (task && state.moveDraft.id === task.id)")
     dirty_confirm = selection.index(
-        "if (!page.switchDraft(state.moveDirty))"
+        "if (!page.switchDraft(state.moveDirty"
     )
     assert same_task < dirty_confirm
     for retained in (

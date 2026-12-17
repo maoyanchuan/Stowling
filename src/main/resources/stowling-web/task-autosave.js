@@ -74,10 +74,26 @@
             body: JSON.stringify(body)
         });
         try {
-            return await send(payload);
+            const result = await send(payload);
+            if (method === "PUT" && typeof document !== "undefined"
+                    && typeof document.dispatchEvent === "function"
+                    && typeof CustomEvent === "function") {
+                document.dispatchEvent(new CustomEvent("stowling:task-saved", {
+                    detail: {path, method}
+                }));
+            }
+            return result;
         } catch (error) {
             if (!rebase || error.status !== 409 || error.code !== "revision_conflict") throw error;
-            return send({...payload, revision: await rebase()});
+            const result = await send({...payload, revision: await rebase()});
+            if (method === "PUT" && typeof document !== "undefined"
+                    && typeof document.dispatchEvent === "function"
+                    && typeof CustomEvent === "function") {
+                document.dispatchEvent(new CustomEvent("stowling:task-saved", {
+                    detail: {path, method}
+                }));
+            }
+            return result;
         }
     }
 
@@ -245,7 +261,7 @@
             });
         }
 
-        function disclose(button, body, open, name) {
+        function disclose(button, body, open, name, draftId = "") {
             button.setAttribute("aria-expanded", String(open));
             if (name) button.setAttribute("aria-label", (open ? "收起" : "展开") + name + "设置");
             body.inert = !open;
@@ -258,7 +274,7 @@
             }
             if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
                 document.dispatchEvent(new CustomEvent("stowling:task-disclose", {
-                    detail: {source, button, body, open: Boolean(open), name: name || ""}
+                    detail: {source, button, body, open: Boolean(open), name: name || "", draftId: draftId || ""}
                 }));
             }
         }
@@ -284,8 +300,8 @@
             void autosave.flush();
         });
 
-        function switchDraft(dirty) {
-            if (dirty && !window.confirm("当前修改尚未保存，切换任务会丢弃修改。继续？")) return false;
+        function switchDraft(dirty, stashed = false) {
+            if (dirty && !stashed && !window.confirm("当前修改尚未保存，切换任务会丢弃修改。继续？")) return false;
             autosave.cancel();
             clearIssue();
             lastError = "";
@@ -619,4 +635,127 @@
     }
 
     window.StowlingTaskFlow = Object.freeze({create});
+})();
+
+// Persistent local draft staging for incomplete tasks (survives task switching & page navigation).
+(() => {
+    "use strict";
+
+    const STORAGE_KEY = "stowling:task-drafts:v1";
+    const handlers = new Map();
+    let memoryStore = [];
+
+    /** @returns {Array<object>} */
+    function readStore() {
+        try {
+            const storage = window.localStorage;
+            if (!storage || typeof storage.getItem !== "function") {
+                return [...memoryStore];
+            }
+            const raw = storage.getItem(STORAGE_KEY);
+            if (!raw) return [];
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed)
+                ? parsed.filter(item => item && typeof item.id === "string" && typeof item.type === "string")
+                : [];
+        } catch {
+            return [...memoryStore];
+        }
+    }
+
+    /** @param {Array<object>} items @returns {void} */
+    function writeStore(items) {
+        memoryStore = [...items];
+        try {
+            window.localStorage?.setItem?.(STORAGE_KEY, JSON.stringify(items));
+        } catch {
+            // Fall back to in-memory store when storage is unavailable.
+        }
+    }
+
+    /** @returns {void} */
+    function notify() {
+        if (typeof document !== "undefined" && typeof document.dispatchEvent === "function"
+                && typeof CustomEvent === "function") {
+            document.dispatchEvent(new CustomEvent("stowling:task-drafts-changed", {
+                detail: {drafts: readStore()}
+            }));
+        }
+    }
+
+    /** @param {string} type @returns {string} */
+    function newId(type) {
+        return `draft:${type}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
+    }
+
+    /** @returns {Array<object>} */
+    function list() {
+        return readStore().sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+    }
+
+    /** @param {string} id @returns {object | null} */
+    function get(id) {
+        if (!id) return null;
+        return readStore().find(item => item.id === id) || null;
+    }
+
+    /** @param {object} record @returns {object | null} */
+    function save(record) {
+        if (!record?.id || !record?.type) return null;
+        const items = readStore().filter(item => item.id !== record.id);
+        const entry = {
+            id: String(record.id),
+            type: String(record.type),
+            name: String(record.name || "草稿任务"),
+            kindLabel: String(record.kindLabel || "任务"),
+            missingText: String(record.missingText || ""),
+            data: record.data || {},
+            updatedAt: Date.now()
+        };
+        items.unshift(entry);
+        writeStore(items);
+        notify();
+        return entry;
+    }
+
+    /** @param {string} id @returns {boolean} */
+    function remove(id) {
+        if (!id) return false;
+        const items = readStore();
+        const next = items.filter(item => item.id !== id);
+        if (next.length === items.length) return false;
+        writeStore(next);
+        notify();
+        return true;
+    }
+
+    /** @param {string} type @param {object} handler @returns {void} */
+    function register(type, handler) {
+        if (!type || !handler) return;
+        handlers.set(type, handler);
+    }
+
+    /** @param {string} id @param {{locateMissing?: boolean}} [options] @returns {boolean} */
+    function open(id, options = {}) {
+        const draft = get(id);
+        if (!draft) return false;
+        const handler = handlers.get(draft.type);
+        if (!handler || typeof handler.open !== "function") return false;
+        handler.open(draft, options);
+        return true;
+    }
+
+    /** @param {string} id @returns {boolean} */
+    function discard(id) {
+        const draft = get(id);
+        if (draft) {
+            const handler = handlers.get(draft.type);
+            handler?.discard?.(id);
+        }
+        return remove(id);
+    }
+
+    window.StowlingTaskDrafts = Object.freeze({
+        newId, list, get, save, remove, register, open, discard
+    });
 })();

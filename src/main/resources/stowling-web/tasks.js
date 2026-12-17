@@ -39,6 +39,7 @@
         autoEatDraftActive: false,
         coordinates: [],
         moveDraft: Move.newDraft(),
+        moveLocalDraftId: "",
         moveFormOpen: false,
         moveDraftActive: false,
         moveResourcesReady: false,
@@ -338,12 +339,14 @@
         moveSelect?.refresh(true);
         elements.moveDraftCard.hidden = !newDraft;
         page.disclose(elements.moveDraftToggle, elements.moveDraftBody,
-            newDraft && state.moveFormOpen, "移动到坐标");
+            newDraft && state.moveFormOpen, "移动到坐标", newDraft ? state.moveLocalDraftId : "");
         const savedCount = state.moveTasks.length + state.autoTaskCount + state.autoEatTaskCount
             + state.materialTaskCount + state.organizeCount + state.refreshTaskCount + state.craftRestockTaskCount;
+        const stashedCount = window.StowlingTaskDrafts?.list?.().length || 0;
         elements.movePlaceholder.hidden = !state.moveResourcesReady || savedCount > 0 || newDraft
             || state.autoDraftActive || state.autoEatDraftActive || state.materialDraftActive
-            || state.organizeDraft || state.refreshDraftActive || state.craftRestockDraftActive;
+            || state.organizeDraft || state.refreshDraftActive || state.craftRestockDraftActive
+            || stashedCount > 0;
         elements.moveCount.textContent = String(savedCount);
         for (const [id, row] of moveRows) {
             const selected = state.moveDraft.id === id;
@@ -367,11 +370,12 @@
             syncMoveDisclosure();
             return;
         }
-        if (!page.switchDraft(state.moveDirty)) return;
+        if (!page.switchDraft(state.moveDirty, Boolean(state.moveLocalDraftId && window.StowlingTaskDrafts?.get(state.moveLocalDraftId)))) return;
         state.moveOriginal = task;
         state.moveDraftRevision = state.moveRevision;
         state.moveDraft = task
             ? Move.draftFromTask(task) : Move.newDraft();
+        state.moveLocalDraftId = task ? "" : (window.StowlingTaskDrafts?.newId("move") || "");
         state.moveDirty = false;
         state.moveDraftActive = !task;
         state.moveFormOpen = true;
@@ -457,7 +461,7 @@
         const moveEditAllowed = canEditMove();
         const editingRunning = !admin && Boolean(state.moveDraft.id)
             && moveTaskRuns(state.moveDraft.id).length > 0;
-        elements.moveFields.disabled = disabled || !moveEditAllowed || editingRunning;
+        elements.moveFields.disabled = disabled || !moveEditAllowed;
         elements.newMove.hidden = !moveEditAllowed;
         elements.newMove.disabled = disabled || !moveEditAllowed;
         elements.refreshMove.disabled = state.moveBusy || state.moveLoading
@@ -492,7 +496,7 @@
             row.status.className = lastRun ? "move-task-result" : "visually-hidden";
             if (row.status.textContent !== status) row.status.textContent = status;
         }
-        elements.moveCoordinate.disabled = !moveEditAllowed || editingRunning
+        elements.moveCoordinate.disabled = !moveEditAllowed
             || state.moveDraft.source !== "saved"
             || state.coordinates.length === 0;
         elements.removeMove.hidden = !state.moveDraft.id || !moveEditAllowed;
@@ -514,6 +518,10 @@
         const saved = tasks.find((task) => task.id === id);
         if (!id || !saved) {
             throw new Error("保存响应缺少任务编号或内容，请刷新任务列表");
+        }
+        if (state.moveLocalDraftId) {
+            window.StowlingTaskDrafts?.remove(state.moveLocalDraftId);
+            state.moveLocalDraftId = "";
         }
         state.moveRevision = String(response.revision || "");
         state.moveDraftRevision = state.moveRevision;
@@ -1731,9 +1739,56 @@
         state.moveEditVersion += 1;
         readMoveForm();
         state.moveDirty = true;
+        if (state.moveDraftActive && !state.moveDraft.id && state.moveLocalDraftId) {
+            const err = Move.validateDraft(state.moveDraft, state.coordinates)[0];
+            if (err) {
+                window.StowlingTaskDrafts?.save({
+                    id: state.moveLocalDraftId,
+                    type: "move",
+                    name: "草稿 · 新建移动到坐标",
+                    kindLabel: "移动到坐标",
+                    missingText: err,
+                    data: {coordinateId: state.moveDraft.coordinateId}
+                });
+            }
+        }
         page.changed();
         updateMoveTarget();
         updateMoveControls();
+    });
+    window.StowlingTaskDrafts?.register("move", {
+        open(saved, options = {}) {
+            if (state.moveBusy || state.moveLoading || state.moveSaving || !state.moveResourcesReady
+                    || !Stowling.isConnected()) return;
+            if (!page.switchDraft(state.moveDirty, Boolean(state.moveLocalDraftId && window.StowlingTaskDrafts?.get(state.moveLocalDraftId)))) return;
+            state.moveOriginal = null;
+            state.moveDraftRevision = state.moveRevision;
+            state.moveDraft = {...Move.newDraft(), coordinateId: saved.data?.coordinateId || ""};
+            state.moveLocalDraftId = saved.id;
+            state.moveDirty = true;
+            state.moveDraftActive = true;
+            state.moveFormOpen = true;
+            page.claim();
+            syncMoveForm();
+            renderMoveTaskList();
+            const err = Move.validateDraft(state.moveDraft, state.coordinates)[0];
+            if (err) {
+                page.showMessage(err, Boolean(options.locateMissing));
+            } else {
+                page.changed();
+            }
+        },
+        discard(draftId) {
+            if (state.moveLocalDraftId === draftId) {
+                state.moveLocalDraftId = "";
+                state.moveDraftActive = false;
+                state.moveFormOpen = false;
+                state.moveDirty = false;
+                state.moveDraft = Move.newDraft();
+                moveSave.cancel();
+                updateMoveControls();
+            }
+        }
     });
     elements.removeMove.addEventListener("click", () => void deleteMoveTask());
     elements.refreshRuns.addEventListener("click", () => void loadRuns());
@@ -1825,6 +1880,10 @@
         monitorView: document.getElementById("hero-monitor-view"),
         configView: document.getElementById("hero-config-view"),
         quickTabs: document.getElementById("hero-quick-tabs"),
+        autosaveHint: document.getElementById("hero-autosave-hint"),
+        statusBanner: document.getElementById("hero-status-banner"),
+        draftCardsHost: document.getElementById("task-draft-cards"),
+        draftFilterBtn: document.getElementById("task-filter-draft"),
         otherRecent: document.getElementById("hero-other-recent"),
         classifyRecentCount: document.getElementById("classify-recent-count"),
         classifyRecentList: document.getElementById("classify-recent-list"),
@@ -1867,12 +1926,14 @@
 
     const portals = new WeakMap();
     const state = {
-        active: null, // { source, button, body, card, name, taskId, isDraft }
+        active: null, // { source, button, body, card, name, taskId, isDraft, draftId }
         runs: [],
         queue: [],
         filter: "all",
         search: "",
-        syncQueued: false
+        syncQueued: false,
+        quickTabsKey: "",
+        pendingNextRun: new Map() // taskId -> savedAtMs
     };
 
     /** @param {HTMLElement} card @returns {string} */
@@ -1903,7 +1964,16 @@
 
     /** @returns {Array<HTMLElement>} */
     function savedCards() {
-        return Array.from(cardGrid.querySelectorAll(".move-task-list > article.pickup-task-module"));
+        return Array.from(cardGrid.querySelectorAll(
+            ".move-task-list:not(#task-draft-cards) > article.pickup-task-module"
+        ));
+    }
+
+    /** @returns {Array<HTMLElement>} */
+    function draftCards() {
+        return el.draftCardsHost
+            ? Array.from(el.draftCardsHost.querySelectorAll(":scope > article.pickup-task-module"))
+            : [];
     }
 
     /** @param {HTMLElement} body @returns {void} */
@@ -1939,7 +2009,96 @@
     }
 
     /** @returns {void} */
-    function setStageMode(mode) {
+    function renderStatusBanner() {
+        const isConfig = stage.dataset.mode === "config" && Boolean(state.active);
+        stage.classList.toggle("is-draft-stage", Boolean(isConfig && state.active?.isDraft));
+        if (!el.statusBanner) return;
+        if (!isConfig || !state.active) {
+            el.statusBanner.hidden = true;
+            if (el.autosaveHint) {
+                el.autosaveHint.className = "hero-autosave-hint";
+                el.autosaveHint.textContent = "修改后自动保存";
+            }
+            return;
+        }
+        if (state.active.isDraft) {
+            const draftId = state.active.draftId || "";
+            const stashed = draftId ? window.StowlingTaskDrafts?.get(draftId) : null;
+            el.statusBanner.hidden = false;
+            el.statusBanner.className = "hero-status-banner is-draft";
+            const copy = document.createElement("div");
+            copy.className = "hero-banner-copy";
+            const pill = document.createElement("span");
+            pill.className = "hero-banner-pill";
+            pill.textContent = stashed ? "草稿已暂存" : "新建草稿";
+            const text = document.createElement("span");
+            text.textContent = stashed
+                ? (stashed.missingText
+                    ? `${stashed.missingText} · 切换任务或离开页面不会丢失已填内容，补齐后自动保存为正式任务。`
+                    : "当前草稿已自动暂存，切换任务或离开页面不会丢失，补齐必选项后自动保存为正式任务。")
+                : "填写任意设置后自动暂存为草稿，切换页面不会丢失；补齐必选项后自动保存为正式任务。";
+            copy.append(pill, text);
+            const actions = document.createElement("div");
+            actions.className = "hero-banner-actions";
+            const discardBtn = document.createElement("button");
+            discardBtn.type = "button";
+            discardBtn.className = "hero-banner-btn is-danger";
+            discardBtn.textContent = "放弃草稿";
+            discardBtn.addEventListener("click", () => {
+                if (draftId) {
+                    window.StowlingTaskDrafts?.discard(draftId);
+                }
+                closeActiveTask();
+            });
+            actions.append(discardBtn);
+            el.statusBanner.replaceChildren(copy, actions);
+            if (el.autosaveHint) {
+                el.autosaveHint.className = "hero-autosave-hint is-draft";
+                el.autosaveHint.textContent = stashed ? "已自动暂存为草稿" : "未完成自动暂存";
+            }
+            return;
+        }
+        const running = isCardActive(state.active.card);
+        const taskId = state.active.taskId || "";
+        if (!running && taskId) {
+            state.pendingNextRun.delete(taskId);
+        }
+        if (running) {
+            const pending = Boolean(taskId && state.pendingNextRun.has(taskId));
+            el.statusBanner.hidden = false;
+            el.statusBanner.className = pending
+                ? "hero-status-banner is-running-pending"
+                : "hero-status-banner is-running-edit";
+            const copy = document.createElement("div");
+            copy.className = "hero-banner-copy";
+            const pill = document.createElement("span");
+            pill.className = "hero-banner-pill";
+            pill.textContent = pending ? "已修改 · 下次任务生效" : "运行中可编辑";
+            const text = document.createElement("span");
+            text.textContent = pending
+                ? "你对运行中任务的改动已自动保存，本轮仍按原配置继续执行，下一次任务启动时生效。"
+                : "当前任务正在运行或监听中，可直接调整选项并自动保存，改动将在下一次任务启动时生效（不影响本轮）。";
+            copy.append(pill, text);
+            el.statusBanner.replaceChildren(copy);
+            if (el.autosaveHint) {
+                el.autosaveHint.className = pending
+                    ? "hero-autosave-hint is-next-run"
+                    : "hero-autosave-hint";
+                el.autosaveHint.textContent = pending
+                    ? "已保存 · 下次任务生效"
+                    : "运行中修改自动保存（下次生效）";
+            }
+            return;
+        }
+        el.statusBanner.hidden = true;
+        if (el.autosaveHint) {
+            el.autosaveHint.className = "hero-autosave-hint";
+            el.autosaveHint.textContent = "修改后自动保存";
+        }
+    }
+
+    /** @param {string} mode @param {{resetScroll?: boolean}} [options] @returns {void} */
+    function setStageMode(mode, options = {}) {
         const isConfig = mode === "config" && Boolean(state.active);
         stage.dataset.mode = isConfig ? "config" : "monitor";
         if (el.monitorView) el.monitorView.hidden = isConfig;
@@ -1957,12 +2116,14 @@
             el.modeConfig.setAttribute("aria-selected", String(isConfig));
             if (isConfig) {
                 const name = cardTitle(state.active.card) || state.active.name || "任务";
-                el.modeConfig.textContent = `任务配置 · ${name}`;
+                const nextTitle = `任务配置 · ${name}`;
+                if (el.modeConfig.textContent !== nextTitle) el.modeConfig.textContent = nextTitle;
             }
         }
-        if (isConfig && el.heroBody) {
+        if (isConfig && options.resetScroll && el.heroBody) {
             el.heroBody.scrollTop = 0;
         }
+        renderStatusBanner();
         syncEditingCardHighlight();
         renderQuickTabs();
         renderRecentRecords();
@@ -1971,11 +2132,20 @@
     /** @returns {void} */
     function syncEditingCardHighlight() {
         const activeCard = state.active?.card || null;
+        const activeDraftId = state.active?.isDraft ? (state.active.draftId || "") : "";
         for (const card of savedCards()) {
             const editing = card === activeCard && stage.dataset.mode === "config";
             card.classList.toggle("is-stage-editing", editing);
             const hint = card.querySelector(".task-card-d4-hint");
             const nextHint = editing ? "正在配置" : "点击配置";
+            if (hint && hint.textContent !== nextHint) hint.textContent = nextHint;
+        }
+        for (const card of draftCards()) {
+            const editing = Boolean(activeDraftId && card.dataset.draftId === activeDraftId
+                && stage.dataset.mode === "config");
+            card.classList.toggle("is-stage-editing", editing);
+            const hint = card.querySelector(".task-card-d4-hint");
+            const nextHint = editing ? "正在补全" : "继续补全";
             if (hint && hint.textContent !== nextHint) hint.textContent = nextHint;
         }
     }
@@ -1984,12 +2154,32 @@
     function renderQuickTabs() {
         if (!el.quickTabs) return;
         const cards = savedCards();
+        const drafts = window.StowlingTaskDrafts?.list?.() || [];
+        const activeDraftId = state.active?.isDraft ? (state.active.draftId || "") : "";
+        const nextKey = [
+            ...drafts.map(d => `D:${d.id}:${d.name}:${d.id === activeDraftId ? 1 : 0}`),
+            ...cards.map(c => `S:${c.dataset.taskId || ""}:${cardTitle(c)}:${state.active?.card === c ? 1 : 0}`)
+        ].join("|");
+        if (state.quickTabsKey === nextKey) return;
+        state.quickTabsKey = nextKey;
         el.quickTabs.replaceChildren();
-        if (cards.length === 0) return;
+        if (cards.length === 0 && drafts.length === 0) return;
         const label = document.createElement("span");
         label.className = "hero-cfg-tabs-label";
         label.textContent = "快速切换：";
         el.quickTabs.append(label);
+        for (const draft of drafts) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "hero-cfg-tab is-draft";
+            if (draft.id === activeDraftId) btn.classList.add("is-active");
+            btn.textContent = draft.name || `草稿 · ${draft.kindLabel || "任务"}`;
+            btn.addEventListener("click", () => {
+                if (draft.id === activeDraftId) return;
+                window.StowlingTaskDrafts?.open(draft.id);
+            });
+            el.quickTabs.append(btn);
+        }
         for (const card of cards) {
             const name = cardTitle(card) || "未命名任务";
             const btn = document.createElement("button");
@@ -2170,13 +2360,112 @@
     }
 
     /** @returns {void} */
+    function renderDraftCards() {
+        if (!el.draftCardsHost) return;
+        const drafts = window.StowlingTaskDrafts?.list?.() || [];
+        if (el.draftFilterBtn) {
+            el.draftFilterBtn.hidden = drafts.length === 0 && state.filter !== "draft";
+            el.draftFilterBtn.textContent = drafts.length ? `草稿 (${drafts.length})` : "草稿";
+        }
+        if (drafts.length === 0 && state.filter === "draft") {
+            state.filter = "all";
+            for (const pill of el.filterGroup?.querySelectorAll("[data-task-filter]") || []) {
+                pill.setAttribute("aria-pressed", String(pill.dataset.taskFilter === "all"));
+            }
+        }
+        const nodes = [];
+        for (const draft of drafts) {
+            const card = document.createElement("article");
+            card.className = "pickup-task-module is-draft-card";
+            card.dataset.draftId = draft.id;
+            const header = document.createElement("div");
+            header.className = "pickup-task-header";
+            const title = document.createElement("h3");
+            title.className = "pickup-task-title";
+            const titleText = document.createElement("span");
+            titleText.textContent = draft.name || `草稿 · ${draft.kindLabel || "任务"}`;
+            const badge = document.createElement("span");
+            badge.className = "task-card-badge is-draft";
+            badge.textContent = "草稿";
+            title.append(titleText, badge);
+            const expandBtn = document.createElement("button");
+            expandBtn.type = "button";
+            expandBtn.className = "pickup-task-expand";
+            expandBtn.setAttribute("aria-label", `继续编辑${draft.name || "草稿"}`);
+            expandBtn.textContent = "›";
+            expandBtn.addEventListener("click", () => {
+                window.StowlingTaskDrafts?.open(draft.id);
+            });
+            const swWrap = document.createElement("span");
+            swWrap.className = "task-draft-switch-wrap";
+            const sw = document.createElement("input");
+            sw.type = "checkbox";
+            sw.role = "switch";
+            sw.className = "settings-switch";
+            sw.disabled = true;
+            sw.setAttribute("aria-label", `${draft.name || "草稿"}，补齐必选项后可启动`);
+            const blocker = document.createElement("button");
+            blocker.type = "button";
+            blocker.className = "task-draft-switch-blocker";
+            blocker.title = "补齐必选项后可启动，点击查看待填项";
+            blocker.setAttribute("aria-label", "查看草稿待填项");
+            blocker.addEventListener("click", () => {
+                window.StowlingTaskDrafts?.open(draft.id, {locateMissing: true});
+            });
+            swWrap.append(sw, blocker);
+            header.append(title, expandBtn, swWrap);
+            const desc = document.createElement("p");
+            desc.className = "task-card-draft-desc";
+            desc.textContent = draft.missingText || "尚有必选项未填 · 补齐后自动转正";
+            const foot = document.createElement("div");
+            foot.className = "task-card-d4-foot";
+            const left = document.createElement("span");
+            left.className = "task-card-d4-meta";
+            const dot = document.createElement("i");
+            dot.className = "task-card-d4-dot";
+            dot.setAttribute("aria-hidden", "true");
+            const kindSpan = document.createElement("span");
+            kindSpan.className = "task-card-d4-kind";
+            kindSpan.textContent = `${draft.kindLabel || "任务"} · 暂存草稿`;
+            left.append(dot, kindSpan);
+            const hint = document.createElement("span");
+            hint.className = "task-card-d4-hint";
+            hint.textContent = "继续补全";
+            foot.append(left, hint);
+            card.append(header, desc, foot);
+            card.addEventListener("click", (ev) => {
+                if (ev.target instanceof Element && ev.target.closest("button, input")) return;
+                window.StowlingTaskDrafts?.open(draft.id);
+            });
+            nodes.push(card);
+        }
+        el.draftCardsHost.replaceChildren(...nodes);
+    }
+
+    /** @returns {void} */
     function enhanceCardsAndFilter() {
         const cards = savedCards();
+        const drafts = draftCards();
         let shownCount = 0;
         const query = state.search.toLowerCase();
 
+        for (const card of drafts) {
+            const titleText = cardTitle(card);
+            const descText = String(card.querySelector(".task-card-draft-desc")?.textContent || "");
+            let visible = state.filter === "all" || state.filter === "draft";
+            if (visible && query) {
+                const hay = `${titleText} ${descText} 草稿`.toLowerCase();
+                if (!hay.includes(query)) visible = false;
+            }
+            card.classList.toggle("is-filtered-out", !visible);
+            if (visible) shownCount += 1;
+        }
+
         for (const card of cards) {
             const active = isCardActive(card);
+            const taskId = card.dataset.taskId || "";
+            if (!active && taskId) state.pendingNextRun.delete(taskId);
+            const pendingNext = Boolean(active && taskId && state.pendingNextRun.has(taskId));
             const kindLabel = cardKindLabel(card);
             const titleText = cardTitle(card);
             const resultEl = card.querySelector(":scope > .move-task-result");
@@ -2186,6 +2475,18 @@
             ).trim();
 
             card.classList.toggle("is-card-active", active);
+            const titleEl = card.querySelector(".pickup-task-title");
+            if (titleEl) {
+                let nextBadge = titleEl.querySelector(".task-card-badge.is-next-run");
+                if (pendingNext && !nextBadge) {
+                    nextBadge = document.createElement("span");
+                    nextBadge.className = "task-card-badge is-next-run";
+                    nextBadge.textContent = "下次生效";
+                    titleEl.append(nextBadge);
+                } else if (!pendingNext && nextBadge) {
+                    nextBadge.remove();
+                }
+            }
             let foot = card.querySelector(":scope > .task-card-d4-foot");
             if (!foot) {
                 foot = document.createElement("div");
@@ -2215,6 +2516,7 @@
             let visible = true;
             if (state.filter === "active" && !active) visible = false;
             if (state.filter === "idle" && active) visible = false;
+            if (state.filter === "draft") visible = false;
             if (visible && query) {
                 const hay = `${titleText} ${kindLabel} ${summaryText}`.toLowerCase();
                 if (!hay.includes(query)) visible = false;
@@ -2224,9 +2526,9 @@
         }
 
         if (el.filterEmpty) {
-            const hasSaved = cards.length > 0;
+            const hasAny = cards.length + drafts.length > 0;
             const filtering = state.filter !== "all" || Boolean(query);
-            el.filterEmpty.hidden = !(hasSaved && filtering && shownCount === 0);
+            el.filterEmpty.hidden = !(hasAny && filtering && shownCount === 0);
         }
 
         // Sync "+ 新建任务" button visibility & disabled state with underlying #new-* buttons
@@ -2244,6 +2546,8 @@
             state.active = null;
             setStageMode("monitor");
         } else if (stage.dataset.mode === "config") {
+            renderStatusBanner();
+            syncEditingCardHighlight();
             renderQuickTabs();
             renderRecentRecords();
         }
@@ -2295,6 +2599,9 @@
 
         if (open) {
             if (!card) return;
+            const sameSession = stage.dataset.mode === "config"
+                && state.active?.body === body
+                && state.active?.card === card;
             mountBody(card, body);
             state.active = {
                 source,
@@ -2303,9 +2610,10 @@
                 card,
                 name: name || cardTitle(card),
                 taskId: card.dataset.taskId || "",
-                isDraft
+                isDraft,
+                draftId: detail.draftId || ""
             };
-            setStageMode("config");
+            setStageMode("config", {resetScroll: !sameSession});
             return;
         }
 
@@ -2322,8 +2630,31 @@
     document.addEventListener("stowling:task-runs-updated", (event) => {
         state.runs = Array.isArray(event.detail?.runs) ? event.detail.runs : [];
         state.queue = Array.isArray(event.detail?.queue) ? event.detail.queue : [];
+        // Clear pending-next-run badge once a newer run finishes after the edit was saved.
+        for (const [taskId, savedAt] of [...state.pendingNextRun.entries()]) {
+            const finishedAfter = state.runs.some(run =>
+                String(run?.taskId || "") === taskId
+                && ["SUCCEEDED", "FAILED", "CANCELLED", "SKIPPED"].includes(run?.state)
+                && (Date.parse(String(run.updatedAt || "")) || 0) > savedAt
+            );
+            if (finishedAfter) state.pendingNextRun.delete(taskId);
+        }
         syncSlimRunBar();
         renderRecentRecords();
+        scheduleSync();
+    }, pageEvents);
+
+    document.addEventListener("stowling:task-saved", () => {
+        if (stage.dataset.mode === "config" && state.active && !state.active.isDraft
+                && state.active.taskId && isCardActive(state.active.card)) {
+            state.pendingNextRun.set(state.active.taskId, Date.now());
+            renderStatusBanner();
+            scheduleSync();
+        }
+    }, pageEvents);
+
+    document.addEventListener("stowling:task-drafts-changed", () => {
+        renderDraftCards();
         scheduleSync();
     }, pageEvents);
 
@@ -2341,7 +2672,7 @@
             return;
         }
         const card = target.closest("article.pickup-task-module");
-        if (!card) return;
+        if (!card || card.classList.contains("is-draft-card")) return;
         const expand = card.querySelector(".pickup-task-expand");
         if (expand && !expand.disabled) expand.click();
     });
@@ -2434,5 +2765,6 @@
 
     syncSlimRunBar();
     progressObserver?.takeRecords();
+    renderDraftCards();
     runSyncedEnhance();
 })();

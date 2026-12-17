@@ -679,14 +679,21 @@ public final class TaskRunManager {
 
     public synchronized void receivedPickup(PickupReceipt receipt) {
         if (registry.storageAutomation().receivedPickup(receipt)) return;
-        UUID task = triggers.collectionOwner(receipt);
-        if (task != null) {
-            if (active != null && active.prepared.task.id().equals(task)
-                    && AutoClassifyDefinition.isPickupRound(active.prepared.steps)) {
+        UUID task;
+        if (active != null && AutoClassifyDefinition.isPickupRound(active.prepared.steps)) {
+            var prepared = active.prepared;
+            var parameters = prepared.steps.getFirst().parameters();
+            var area = ResourceReference.parse(parameters.get(ConfigValidator.AREA_REF));
+            var radius = parameters.get(ConfigValidator.PICKUP_RADIUS);
+            task = triggers.collectionOwner(receipt, prepared.task.id(), prepared.coordinates.get(area.uuid()),
+                    radius == null ? null : Integer.valueOf(radius));
+            if (prepared.task.id().equals(task)) {
                 active.workspace.receivedPickup(receipt.entityId());
             }
-            registry.inventory().recordPickup(task, receipt.itemId(), receipt.count());
+        } else {
+            task = triggers.collectionOwner(receipt);
         }
+        if (task != null) registry.inventory().recordPickup(task, receipt.itemId(), receipt.count());
     }
 
     private void recoverUnassignedInventory() {
@@ -1553,8 +1560,12 @@ public final class TaskRunManager {
         if (reference.type() != ResourceType.TASK) {
             throw new IllegalArgumentException("taskRef must reference a task");
         }
-        TaskDefinition task = source.tasks.get(reference.uuid());
+        AppConfig directory = inventoryConfig == null ? source.directory : inventoryConfig;
+        var tasks = inventoryConfig == null ? source.tasks : indexTasks(directory.tasks());
+        TaskDefinition task = tasks.get(reference.uuid());
         if (task == null) {
+            // A previously selected successor can be removed during the countdown.
+            if (source.tasks.containsKey(reference.uuid())) return;
             throw new IllegalArgumentException(
                     "task does not exist: " + reference
             );
@@ -1562,19 +1573,15 @@ public final class TaskRunManager {
         if (isTaskPending(task.id())) {
             return;
         }
-        List<AutoClassifyDefinition> taskSettings = inventoryConfig == null
-                ? java.util.stream.Stream.ofNullable(source.taskSettings).toList()
-                : inventoryConfig.autoClassifyTasks();
         PreparedRun prepared = prepare(
                 task,
-                List.copyOf(source.coordinates.values()),
-                List.copyOf(source.regions.values()),
-                inventoryConfig == null ? List.copyOf(source.categoryZones.values())
-                        : inventoryConfig.categoryZones(),
-                source.directory,
-                source.tasks,
-                source.triggers,
-                taskSettings,
+                inventoryConfig == null ? List.copyOf(source.coordinates.values()) : directory.coordinates(),
+                inventoryConfig == null ? List.copyOf(source.regions.values()) : directory.regions(),
+                inventoryConfig == null ? List.copyOf(source.categoryZones.values()) : directory.categoryZones(),
+                directory,
+                tasks,
+                inventoryConfig == null ? source.triggers : directory.triggers(),
+                directory.autoClassifyTasks(),
                 priority,
                 false
         );

@@ -1173,16 +1173,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
         if (request.kind() != null && request.kind() != existing.kind()) {
             throw new V2ValidationException("已保存的任务类型不能更改");
         }
-        Set<UUID> pendingIds = AutoClassifyTaskFactory.ownedTaskIds(
-                List.of(existing)
-        );
-        for (UUID pendingId : pendingIds) {
-            if (runs.hasPendingTask(pendingId)) {
-                throw new IllegalStateException(
-                        "自动分类仍有活动或排队任务，请先取消或等待收尾完成"
-                );
-            }
-        }
         String name = request.name() == null ? existing.name()
                 : uniqueAutoName(request.name(), current.config(), id);
         var remainders = request.remainderPolicy();

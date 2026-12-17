@@ -1012,31 +1012,18 @@ class V2ControlServiceImplTest {
         assertTrue(started.item().overflowEnabled());
         assertEquals(1, started.item().triggerIds().size());
         assertEquals(0, service.tasks().tasks().size());
-        assertThrows(
-                IllegalStateException.class,
-                () -> service.updateAutoClassifyTask(
-                        created.item().id(),
-                        new AutoClassifyTaskUpdateRequest(
-                                started.revision(),
-                                "改名",
-                                true,
-                                false,
-                                true,
-                                new AutoClassifyDetectionRequest(
-                                        "coordinate:" + point.id(),
-                                        8
-                                ),
-                                "region:" + region.id(),
-                                List.of(new AutoClassifyAreaRequest("category-zone:" + zone.id())),
-                                TaskPriority.NORMAL
-                        )
-                )
-        );
+        var edited = service.updateAutoClassifyTask(created.item().id(),
+                new AutoClassifyTaskUpdateRequest(started.revision(), "改名", true, true, true,
+                        new AutoClassifyDetectionRequest("coordinate:" + point.id(), 8),
+                        "region:" + region.id(),
+                        List.of(new AutoClassifyAreaRequest("category-zone:" + zone.id())),
+                        TaskPriority.NORMAL));
+        assertEquals("改名", edited.item().name());
         assertThrows(
                 IllegalStateException.class,
                 () -> service.deleteAutoClassifyTask(
                         created.item().id(),
-                        new RevisionRequest(started.revision())
+                        new RevisionRequest(edited.revision())
                 )
         );
     }

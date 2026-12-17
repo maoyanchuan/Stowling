@@ -1037,10 +1037,34 @@
     }
 
     /** @returns {void} */
+    function stashDraft() {
+        if (!current || current.task !== null || !current.localDraftId) return;
+        const draft = readDraftFromForm();
+        const scheduleDraft = readScheduleDraft();
+        let missingText = "";
+        try {
+            parameters(draft);
+            missingText = scheduleError();
+        } catch (error) {
+            missingText = String(error?.message || error || "尚有必选项未完成");
+        }
+        if (!missingText) return;
+        window.StowlingTaskDrafts?.save({
+            id: current.localDraftId,
+            type: "craft-restock",
+            name: "草稿 · 新建自动合成补货",
+            kindLabel: "自动合成补货",
+            missingText,
+            data: {draft, scheduleDraft, yieldMode: id("craft-restock-yield").value}
+        });
+    }
+
+    /** @returns {void} */
     function markDirty() {
         if (!current) return;
         editVersion += 1;
         current.dirty = true;
+        stashDraft();
         page.changed();
         controls();
     }
@@ -1390,7 +1414,7 @@
 
         add.hidden = !editAllowed;
         add.disabled = disabled || !editAllowed;
-        fieldset.disabled = disabled || !editAllowed || editingRunning;
+        fieldset.disabled = disabled || !editAllowed;
         addSourceButton.disabled = fieldset.disabled;
         for (const el of sourcesContainer.querySelectorAll(
             ".craft-restock-source-row select, .craft-restock-source-remove")) {
@@ -1408,7 +1432,8 @@
         const isDraft = current?.task === null;
         draftCard.hidden = !isDraft;
         draftToggle.disabled = disabled;
-        page.disclose(draftToggle, draftBody, isDraft && current.expanded, "自动合成补货");
+        page.disclose(draftToggle, draftBody, isDraft && current.expanded, "自动合成补货",
+            isDraft ? (current.localDraftId || "") : "");
 
         for (const [taskId, row] of savedCards) {
             const selected = current?.task?.id === taskId;
@@ -1581,15 +1606,19 @@
         syncCount();
     }
 
-    /** @param {object|null} task @returns {void} */
-    function fillForm(task) {
-        const draft = task ? settings(task.steps?.[0]?.parameters) : defaultDraft();
-        draft.cleanupRef = task?.cleanupPolicy?.destinationRef || "";
-        id("craft-restock-yield").value = task?.cleanupPolicy?.yieldMode || "STAGE";
-        const schedule = task && schedules[task.id];
+    /** @param {object|null} task @param {object|null} [localDraft] @returns {void} */
+    function fillForm(task, localDraft = null) {
+        const draft = localDraft?.data?.draft
+            ? {...defaultDraft(), ...localDraft.data.draft}
+            : (task ? settings(task.steps?.[0]?.parameters) : defaultDraft());
+        if (!localDraft) {
+            draft.cleanupRef = task?.cleanupPolicy?.destinationRef || "";
+        }
+        id("craft-restock-yield").value = localDraft?.data?.yieldMode || task?.cleanupPolicy?.yieldMode || "STAGE";
+        const schedule = localDraft?.data?.scheduleDraft || (task && schedules[task.id]);
         current.zone = schedule?.zoneId || browserZone;
-        selection = [...draft.targetRefs];
-        draftSources = draft.sources;
+        selection = [...(draft.targetRefs || [])];
+        draftSources = Array.isArray(draft.sources) ? draft.sources.map((s) => ({...s})) : [];
         renderTargetOptions();
         renderLocationSelects(draft);
         workModeSelect.value = draft.workMode;
@@ -1603,27 +1632,29 @@
 
         mode.value = schedule?.mode || "MANUAL";
         time.value = schedule?.time || "04:00";
-        const minutes = schedule?.intervalMinutes || 30;
-        unit.value = minutes % 60 === 0 ? "60" : "1";
-        interval.value = String(minutes / Number(unit.value));
+        const minutes = schedule?.intervalMinutes || (Number(schedule?.interval || 30) * Number(schedule?.unit || 1)) || 30;
+        unit.value = schedule?.unit ? String(schedule.unit) : (minutes % 60 === 0 ? "60" : "1");
+        interval.value = schedule?.interval ? String(schedule.interval) : String(minutes / Number(unit.value));
         id("craft-restock-zone").textContent = current.zone;
         remove.hidden = !task;
         page.showMessage(task ? "" : "填写目标、原料来源、工作区和打包空盒来源后自动保存");
     }
 
-    /** @param {object|null} [task] @returns {void} */
-    function open(task = null) {
+    /** @param {object|null} [task] @param {object|null} [localDraft] @returns {void} */
+    function open(task = null, localDraft = null) {
         const row = task ? savedCards.get(task.id) : {button: draftToggle, body: draftBody};
         if (busy || saving || switching || !ready || !S.isConnected() || !row) return;
-        if (current && current.task?.id === task?.id) {
+        if (!localDraft && current && current.task?.id === task?.id) {
             current.expanded = !current.expanded;
         } else {
-            if (!page.switchDraft(current?.dirty)) return;
+            if (!page.switchDraft(current?.dirty,
+                Boolean(current?.localDraftId && window.StowlingTaskDrafts?.get(current.localDraftId)))) return;
             current = {
                 task,
                 revision,
                 expanded: true,
-                dirty: false,
+                dirty: Boolean(localDraft),
+                localDraftId: task ? "" : (localDraft?.id || window.StowlingTaskDrafts?.newId("craft-restock") || ""),
                 zone: browserZone,
                 schedule: task ? schedules[task.id] : undefined
             };
@@ -1635,7 +1666,7 @@
             limitsSettings.setExpanded(Boolean(task && row.needsEmptyBox));
             scheduleSettings.setExpanded(false);
             cleanupSettings?.setExpanded(false);
-            fillForm(task);
+            fillForm(task, localDraft);
         }
         if (current.expanded) page.claim();
         controls();
@@ -1830,6 +1861,10 @@
                         })))
                 : await Autosave.write(endpoint, "POST", payload);
             const savedId = response.taskId || taskId;
+            if (current.localDraftId) {
+                window.StowlingTaskDrafts?.remove(current.localDraftId);
+                current.localDraftId = "";
+            }
             current.task = response.tasks.find((task) => task.id === savedId);
             if (editVersion === version) {
                 current.dirty = false;
@@ -1998,5 +2033,26 @@
         }
         controls();
     }, window.Stowling?.pageEvents);
+    window.StowlingTaskDrafts?.register("craft-restock", {
+        open(saved, options = {}) {
+            open(null, saved);
+            if (!current || current.localDraftId !== saved.id) return;
+            const draft = readDraftFromForm();
+            const scheduleDraft = readScheduleDraft();
+            const bad = invalidSection(draft, scheduleDraft);
+            if (bad && options.locateMissing) sectionDisclosures[bad]?.setExpanded(true);
+            try {
+                parameters(draft);
+                const err = scheduleError();
+                if (err) throw new Error(err);
+                page.changed();
+            } catch (error) {
+                page.showMessage(String(error?.message || error), Boolean(options.locateMissing));
+            }
+        },
+        discard(draftId) {
+            if (current?.localDraftId === draftId) close();
+        }
+    });
     S.onConnected(load);
 })();

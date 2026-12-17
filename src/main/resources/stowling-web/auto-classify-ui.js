@@ -4,6 +4,7 @@
     const Stowling = window.Stowling;
     const Auto = window.StowlingAutoClassifyTaskModel;
     const Autosave = window.StowlingTaskAutosave;
+    const Drafts = window.StowlingTaskDrafts;
     const Picker = window.StowlingResourcePicker;
     const endpoint = "/v1/auto-classify-tasks";
     const cleanup = window.StowlingTaskCleanupSettings.create(
@@ -33,6 +34,7 @@
             warehouses: []
         },
         draft: Auto.newDraft(),
+        localDraftId: "",
         ready: false,
         loading: false,
         busy: false,
@@ -1352,7 +1354,7 @@
             ? state.classificationRuns.some(run => selectedIds.has(String(run.taskId || "")))
             : Boolean(selectedItem.enabled));
         const editingRunning = !admin && selectedActive;
-        elements.fields.disabled = disabled || !editAllowed || editingRunning;
+        elements.fields.disabled = disabled || !editAllowed;
         elements.newTask.hidden = !editAllowed;
         elements.newClassification.hidden = !editAllowed;
         elements.newTask.disabled = disabled || !editAllowed;
@@ -1579,7 +1581,7 @@
         const isNew = state.active && !state.draft.id;
         elements.draft.hidden = !isNew;
         page.disclose(elements.draftToggle, elements.draftBody, isNew && state.expanded,
-            elements.draftTitle.textContent);
+            elements.draftTitle.textContent, isNew ? state.localDraftId : "");
         elements.remove.hidden = !state.draft.id || !editAllowed;
         elements.remove.disabled = disabled || !editAllowed || editingRunning;
         for (const [id, row] of rows) {
@@ -1636,11 +1638,12 @@
             updateControls();
             return;
         }
-        if (!page.switchDraft(state.dirty)) return;
+        if (!page.switchDraft(state.dirty, Boolean(state.localDraftId && Drafts?.get(state.localDraftId)))) return;
         state.original = item;
         state.draftRevision = state.revision;
         state.draft = item ? Auto.draftFromTask(item)
             : Auto.newDraft(kind);
+        state.localDraftId = item ? "" : (Drafts?.newId(kind === "CLASSIFICATION" ? "classification" : "pickup") || "");
         state.active = !item;
         state.expanded = true;
         page.claim();
@@ -1722,7 +1725,11 @@
             if (response.item?.id !== id) {
                 throw new Error("任务状态未返回，请刷新重试");
             }
-            state.revision = String(response.revision || "");
+            if (state.localDraftId) {
+            Drafts?.remove(state.localDraftId);
+            state.localDraftId = "";
+        }
+        state.revision = String(response.revision || "");
             state.items = state.items.map((task) => task.id === id ? response.item : task);
             if (state.draft.id === id) {
                 state.draft.enabled = response.item.enabled;
@@ -1775,6 +1782,10 @@
         const item = response.item;
         if (!item?.id) {
             throw new Error("保存响应缺少任务内容，请刷新后重试");
+        }
+        if (state.localDraftId) {
+            Drafts?.remove(state.localDraftId);
+            state.localDraftId = "";
         }
         state.revision = String(response.revision || "");
         state.draftRevision = state.revision;
@@ -1866,7 +1877,11 @@
                     body: JSON.stringify({ revision: state.revision })
                 }
             );
-            state.revision = String(response.revision || "");
+            if (state.localDraftId) {
+            Drafts?.remove(state.localDraftId);
+            state.localDraftId = "";
+        }
+        state.revision = String(response.revision || "");
             state.items = state.items.filter((item) => item.id !== id);
             state.draft = Auto.newDraft();
             state.dirty = false;
@@ -1967,9 +1982,67 @@
         if (event.target === elements.classifyOverflowLocations) renderOverflowOrder();
         state.editVersion += 1;
         state.dirty = true;
+        if (!state.draft.id && state.active && state.localDraftId) {
+            const issues = Auto.validateDraft(state.draft, state.resources);
+            if (issues.length > 0) {
+                const isCls = state.draft.kind === "CLASSIFICATION";
+                Drafts?.save({
+                    id: state.localDraftId,
+                    type: isCls ? "classification" : "pickup",
+                    name: isCls ? "草稿 · 新建分类" : "草稿 · 新建掉落物拾取",
+                    kindLabel: isCls ? "分类" : "掉落物拾取",
+                    missingText: issues[0].split("；")[0],
+                    data: {...state.draft}
+                });
+            }
+        }
         page.changed();
         updateControls();
     });
+    for (const draftType of ["pickup", "classification"]) {
+        Drafts?.register(draftType, {
+            open(saved, options = {}) {
+                if (locked()) return;
+                const kind = draftType === "classification" ? "CLASSIFICATION" : "PICKUP";
+                if (!page.switchDraft(state.dirty, Boolean(state.localDraftId && Drafts?.get(state.localDraftId)))) return;
+                state.original = null;
+                state.draftRevision = state.revision;
+                state.draft = {...Auto.newDraft(kind), ...(saved.data || {}), id: "", kind};
+                state.localDraftId = saved.id;
+                state.active = true;
+                state.expanded = true;
+                state.dirty = true;
+                page.claim();
+                closeOpenStageDrawer();
+                state.flowHideSkipped = false;
+                state.flowStep = !state.draft.cacheLocationRef ? "source"
+                    : !(state.draft.classificationAreas || []).length ? "targets" : "source";
+                pickupFlow?.resetView(!state.draft.coordinateId ? "detect"
+                    : !state.draft.cacheLocationRef ? "cache" : "detect");
+                syncForm();
+                renderList();
+                updateControls();
+                const issues = Auto.validateDraft(state.draft, state.resources);
+                if (issues.length > 0) {
+                    page.showMessage(issues[0].split("；")[0], Boolean(options.locateMissing));
+                    if (options.locateMissing) problem(issues[0]);
+                } else {
+                    page.changed();
+                }
+            },
+            discard(id) {
+                if (state.localDraftId === id) {
+                    state.localDraftId = "";
+                    state.active = false;
+                    state.expanded = false;
+                    state.dirty = false;
+                    state.draft = Auto.newDraft();
+                    autosave.cancel();
+                    updateControls();
+                }
+            }
+        });
+    }
     elements.remove.addEventListener("click", () => void deleteTask());
     document.addEventListener("stowling:task-switch-changed", ({detail}) => {
         if (state.revision === detail.previousRevision) state.revision = detail.revision;

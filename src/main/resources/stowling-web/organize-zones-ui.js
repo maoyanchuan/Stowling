@@ -22,6 +22,7 @@
     const S = window.Stowling;
     const Picker = window.StowlingResourcePicker;
     const Autosave = window.StowlingTaskAutosave;
+    const Drafts = window.StowlingTaskDrafts;
     const endpoint = "/v1/tasks";
     const source = "organize-zones";
     const id = name => document.getElementById(name);
@@ -127,10 +128,12 @@
         const creating = current?.task === null;
         draft.hidden = !creating;
         draftToggle.disabled = locked;
-        page.disclose(draftToggle, draftBody, creating && current.expanded, "整理分类区");
+        page.disclose(draftToggle, draftBody, creating && current.expanded, "整理分类区",
+            creating ? (current?.localDraftId || "") : "");
         const running = states.has(current?.task?.id);
-        form.querySelector("fieldset").disabled = locked || !canEdit() || running;
+        form.querySelector("fieldset").disabled = locked || !canEdit();
         remove.hidden = !current?.task || !canEdit();
+        remove.disabled = locked || !canEdit() || (!admin && running);
         id("organize-selection").hidden = scope.value === "all";
         const note = mode.value === "cached"
             ? "只开缓存里有异常的箱子，不检查纯位置错乱。"
@@ -215,8 +218,9 @@
         if (current && current.task?.id === task?.id) {
             current.expanded = !current.expanded;
         } else {
-            if (!page.switchDraft(current?.dirty)) return;
-            current = {task, expanded: true, dirty: !task, revision};
+            if (!page.switchDraft(current?.dirty, Boolean(current?.localDraftId && Drafts?.get(current.localDraftId)))) return;
+            current = {task, expanded: true, dirty: !task, revision,
+                localDraftId: task ? "" : (Drafts?.newId("organize-zones") || "")};
             (task ? rows.get(task.id).body : draftBody).append(form);
             fill();
             if (!task) autosave.schedule();
@@ -318,7 +322,7 @@
     }
 
     async function save() {
-        if (!current || !canEdit() || !S.isConnected() || states.has(current.task?.id)) return;
+        if (!current || !canEdit() || !S.isConnected()) return;
         const issue = error();
         if (issue) return page.showMessage(issue, true);
         const task = current.task;
@@ -338,6 +342,10 @@
             const data = task ? await Autosave.write(endpoint + "/" + task.id, "PUT", payload,
                 () => Autosave.latestRevision(endpoint, task, latest => latest.tasks.find(t => t.id === task.id)))
                 : await Autosave.write(endpoint, "POST", payload);
+            if (current.localDraftId) {
+                Drafts?.remove(current.localDraftId);
+                current.localDraftId = "";
+            }
             current.dirty = false;
             apply(data, data.taskId || task?.id);
             page.showMessage("已保存，可用右侧开关启动整理");
@@ -399,8 +407,56 @@
         const chosen = Array.from(target.selectedOptions, option => option.value);
         selected = selected.filter(ref => chosen.includes(ref)).concat(chosen.filter(ref => !selected.includes(ref)));
         current.dirty = true;
+        if (!current.task && current.localDraftId) {
+            const issue = error();
+            if (issue) {
+                Drafts?.save({
+                    id: current.localDraftId,
+                    type: "organize-zones",
+                    name: "草稿 · 新建整理分类区",
+                    kindLabel: "整理分类区",
+                    missingText: issue,
+                    data: {scope: scope.value, selected: [...selected], mode: mode.value,
+                        overflow: overflow.value, empty: empty.value}
+                });
+            }
+        }
         page.changed();
         controls();
+    });
+    Drafts?.register("organize-zones", {
+        open(saved, options = {}) {
+            if (busy || !revision) return;
+            if (!page.switchDraft(current?.dirty, Boolean(current?.localDraftId && Drafts?.get(current.localDraftId)))) return;
+            current = {task: null, expanded: true, dirty: true, revision, localDraftId: saved.id};
+            draftBody.append(form);
+            fill();
+            const d = saved.data || {};
+            if (d.scope) scope.value = d.scope;
+            if (d.mode) mode.value = d.mode;
+            selected = Array.isArray(d.selected) ? [...d.selected] : [];
+            options(target, zones, selected);
+            options(overflow, receivers, [d.overflow || ""]);
+            options(empty, receivers, [d.empty || ""]);
+            page.claim();
+            controls();
+            count();
+            const issue = error();
+            if (issue) {
+                page.showMessage(issue, Boolean(options.locateMissing));
+            } else {
+                page.changed();
+            }
+        },
+        discard(draftId) {
+            if (current?.localDraftId === draftId) {
+                current = null;
+                autosave.cancel();
+                draftBody.append(form);
+                controls();
+                count();
+            }
+        }
     });
     id("refresh-move-tasks").addEventListener("click", () => void load());
     document.addEventListener("stowling:tasks-changed", ({detail}) => {

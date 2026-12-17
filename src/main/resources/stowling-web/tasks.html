@@ -186,8 +186,9 @@
                         <div id="hero-config-view" class="hero-config-view" hidden>
                             <div class="hero-cfg-top-row">
                                 <div id="hero-quick-tabs" class="hero-cfg-tabs" aria-label="快速切换任务"></div>
-                                <span class="hero-autosave-hint">修改后自动保存</span>
+                                <span id="hero-autosave-hint" class="hero-autosave-hint">修改后自动保存</span>
                             </div>
+                            <div id="hero-status-banner" class="hero-status-banner" role="status" hidden></div>
                             <aside id="hero-other-recent" class="task-recent-card task-recent-strip" aria-label="本任务最近记录" hidden></aside>
                             <div id="hero-editor-host" class="hero-editor-host pickup-task-module"></div>
                         </div>
@@ -205,6 +206,7 @@
                                     <button type="button" class="task-filter-pill" data-task-filter="all" aria-pressed="true">全部</button>
                                     <button type="button" class="task-filter-pill" data-task-filter="active" aria-pressed="false">活跃中</button>
                                     <button type="button" class="task-filter-pill" data-task-filter="idle" aria-pressed="false">空闲</button>
+                                    <button id="task-filter-draft" type="button" class="task-filter-pill" data-task-filter="draft" aria-pressed="false" hidden>草稿</button>
                                 </div>
                             </div>
                             <div class="task-heading-actions">
@@ -228,6 +230,8 @@
                             没有符合筛选条件的任务。
                         </p>
                         <div id="task-card-grid" class="task-card-grid">
+                            <div id="task-draft-cards" class="move-task-list"
+                                 aria-label="暂存的任务草稿"></div>
                             <div id="move-task-list" class="move-task-list"
                                  aria-label="已保存的移动任务"></div>
                             <div id="auto-task-list" class="move-task-list"

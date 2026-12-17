@@ -4,6 +4,7 @@
     const S = window.Stowling;
     const Settings = window.StowlingSettings;
     const Autosave = window.StowlingTaskAutosave;
+    const Drafts = window.StowlingTaskDrafts;
     const endpoint = "/v1/auto-eat-tasks";
     /** @param {string} id @returns {HTMLElement} */
     const $ = (id) => document.getElementById(id);
@@ -179,7 +180,7 @@
         const editingRunning = !admin && Boolean(selectedRow?.enabled);
         newTask.hidden = !editAllowed;
         newTask.disabled = disabled || !editAllowed;
-        fields.disabled = disabled || !editAllowed || editingRunning;
+        fields.disabled = disabled || !editAllowed;
         remove.hidden = editor?.id === null || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
         updateSource();
@@ -246,7 +247,8 @@
         }
         draftToggle.disabled = disabled;
         draft.hidden = !isDraft;
-        page.disclose(draftToggle, draftBody, isDraft && editor.expanded, "自动进食");
+        page.disclose(draftToggle, draftBody, isDraft && editor.expanded, "自动进食",
+            isDraft ? (editor?.localDraftId || "") : "");
         for (const [id, row] of rows) {
             const selected = editor?.id === id;
             const pending = pendingSwitch?.id === id;
@@ -573,8 +575,9 @@
         if (editor?.id === id) {
             editor.expanded = id === null || !editor.expanded;
         } else {
-            if (!page.switchDraft(editor?.dirty)) return;
-            editor = {id, revision, expanded: true, dirty: !task, original: task};
+            if (!page.switchDraft(editor?.dirty, Boolean(editor?.localDraftId && Drafts?.get(editor.localDraftId)))) return;
+            editor = {id, revision, expanded: true, dirty: !task, original: task,
+                localDraftId: task ? "" : (Drafts?.newId("auto-eat") || "")};
             fillForm(task?.settings);
             row.body.append(form);
             formHost = row.body;
@@ -678,9 +681,12 @@
             revision = response.revision;
             tasks = response.items;
             const saved = tasks.find((task) => task.id === response.taskId);
+            if (editor?.localDraftId && !deleting && saved) {
+                Drafts?.remove(editor.localDraftId);
+            }
             const stillDirty = !deleting && editVersion !== version;
             editor = saved ? {id: saved.id, revision, expanded: editor.expanded, dirty: stillDirty,
-                original: saved} : null;
+                original: saved, localDraftId: ""} : null;
             if (saved) {
                 remove.hidden = false;
                 page.showMessage(stillDirty ? "未保存修改" : "已自动保存");
@@ -719,8 +725,69 @@
         if (!editor) return;
         editVersion += 1;
         editor.dirty = true;
+        if (editor.id === null && editor.localDraftId) {
+            const err = foodError();
+            if (err) {
+                Drafts?.save({
+                    id: editor.localDraftId,
+                    type: "auto-eat",
+                    name: "草稿 · 新建自动进食",
+                    kindLabel: "自动进食",
+                    missingText: err,
+                    data: {
+                        foodItemId: food.value,
+                        foodLevelThreshold: $("auto-eat-threshold").value,
+                        intervalSeconds: $("auto-eat-interval").value,
+                        special: $("auto-eat-special").value === "true",
+                        autoRefill: source.checked,
+                        sourceKind: sourceKind.value,
+                        coordinateId: coordinate.value,
+                        categoryZoneId: zone.value,
+                        refillCount: refillCount.value
+                    }
+                });
+            }
+        }
         page.changed();
         updateControls();
+    });
+    Drafts?.register("auto-eat", {
+        open(saved, options = {}) {
+            if (locked()) return;
+            if (!page.switchDraft(editor?.dirty, Boolean(editor?.localDraftId && Drafts?.get(editor.localDraftId)))) return;
+            editor = {id: null, revision, expanded: true, dirty: true, original: null, localDraftId: saved.id};
+            const d = saved.data || {};
+            fillForm({
+                foodItemId: d.foodItemId ?? "",
+                foodLevelThreshold: Number(d.foodLevelThreshold ?? 18),
+                intervalSeconds: Number(d.intervalSeconds ?? 60),
+                special: d.special !== false,
+                autoRefill: Boolean(d.autoRefill),
+                coordinateId: d.sourceKind === "zone" ? null : (d.coordinateId || null),
+                categoryZoneId: d.sourceKind === "zone" ? (d.categoryZoneId || null) : null,
+                refillCount: Number(d.refillCount ?? 64)
+            });
+            draftBody.append(form);
+            formHost = draftBody;
+            page.claim();
+            updateControls();
+            notifyTaskCount();
+            const err = foodError();
+            if (err) {
+                page.showMessage(err, Boolean(options.locateMissing));
+                if (options.locateMissing) problem(err);
+            } else {
+                page.changed();
+            }
+        },
+        discard(id) {
+            if (editor?.localDraftId === id) {
+                editor = null;
+                autosave.cancel();
+                updateControls();
+                notifyTaskCount();
+            }
+        }
     });
     source.addEventListener("change", () => {
         refillExpanded = source.checked;

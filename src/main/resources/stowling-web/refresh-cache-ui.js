@@ -92,6 +92,7 @@
     const S = window.Stowling;
     const Settings = window.StowlingSettings;
     const Autosave = window.StowlingTaskAutosave;
+    const Drafts = window.StowlingTaskDrafts;
     const endpoint = "/v1/tasks";
     /** @param {string} value @returns {HTMLElement} */
     const id = (value) => document.getElementById(value);
@@ -265,7 +266,7 @@
         const editingRunning = !admin && selectedRunning;
         add.hidden = !editAllowed;
         add.disabled = disabled || !editAllowed;
-        fieldset.disabled = disabled || !editAllowed || editingRunning;
+        fieldset.disabled = disabled || !editAllowed;
         remove.hidden = !selectedTaskId || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
         if (flow) {
@@ -341,7 +342,8 @@
         const isDraft = current?.task === null;
         draftCard.hidden = !isDraft;
         draftToggle.disabled = disabled;
-        page.disclose(draftToggle, draftBody, isDraft && current.expanded, "刷新缓存");
+        page.disclose(draftToggle, draftBody, isDraft && current.expanded, "刷新缓存",
+            isDraft ? (current?.localDraftId || "") : "");
         for (const [taskId, {button, body, toggle, status, result}] of savedCards) {
             const selected = current?.task?.id === taskId;
             const dirty = selected && current.dirty;
@@ -564,9 +566,10 @@
         if (current && current.task?.id === task?.id) {
             current.expanded = !current.expanded;
         } else {
-            if (!page.switchDraft(current?.dirty)) return;
+            if (!page.switchDraft(current?.dirty, Boolean(current?.localDraftId && Drafts?.get(current.localDraftId)))) return;
             current = {task, revision, expanded: true, dirty: false, zone: browserZone,
-                schedule: task ? schedules[task.id] : undefined};
+                schedule: task ? schedules[task.id] : undefined,
+                localDraftId: task ? "" : (Drafts?.newId("refresh-cache") || "")};
             row.body.append(form);
             formHost = row.body;
             fillForm(task);
@@ -711,6 +714,10 @@
                         (latest) => ({task: latest.tasks.find((task) => task.id === taskId),
                             schedule: latest.schedules[taskId]})))
                 : await Autosave.write(endpoint, "POST", payload);
+            if (current.localDraftId) {
+                Drafts?.remove(current.localDraftId);
+                current.localDraftId = "";
+            }
             const savedId = response.taskId || taskId;
             current.task = response.tasks.find((task) => task.id === savedId);
             if (editVersion === version) {
@@ -823,8 +830,61 @@
         if (!current) return;
         editVersion += 1;
         current.dirty = true;
+        if (!current.task && current.localDraftId) {
+            const err = refreshError();
+            if (err) {
+                Drafts?.save({
+                    id: current.localDraftId,
+                    type: "refresh-cache",
+                    name: "草稿 · 新建刷新缓存",
+                    kindLabel: "刷新缓存",
+                    missingText: err,
+                    data: {
+                        targetRefs: [...selection],
+                        mode: mode.value,
+                        time: time.value,
+                        interval: interval.value,
+                        unit: unit.value,
+                        yieldMode: id("refresh-yield").value
+                    }
+                });
+            }
+        }
         page.changed();
         controls();
+    });
+    Drafts?.register("refresh-cache", {
+        open(saved, options = {}) {
+            if (busy || saving || switching || !ready || !S.isConnected()) return;
+            if (!page.switchDraft(current?.dirty, Boolean(current?.localDraftId && Drafts?.get(current.localDraftId)))) return;
+            current = {task: null, revision, expanded: true, dirty: true, zone: browserZone,
+                schedule: undefined, localDraftId: saved.id};
+            draftBody.append(form);
+            formHost = draftBody;
+            fillForm(null);
+            const d = saved.data || {};
+            renderOptions(Array.isArray(d.targetRefs) ? d.targetRefs : []);
+            if (d.mode) mode.value = d.mode;
+            if (d.time) time.value = d.time;
+            if (d.interval) interval.value = String(d.interval);
+            if (d.unit) unit.value = String(d.unit);
+            if (d.yieldMode) id("refresh-yield").value = d.yieldMode;
+            page.claim();
+            controls();
+            syncCount();
+            const err = refreshError();
+            if (err) {
+                page.showMessage(err, Boolean(options.locateMissing));
+                if (options.locateMissing) problem(err);
+            } else {
+                page.changed();
+            }
+        },
+        discard(draftId) {
+            if (current?.localDraftId === draftId) {
+                close();
+            }
+        }
     });
     id("refresh-move-tasks").addEventListener("click", () => void load());
     document.addEventListener("stowling:tasks-changed", (event) => {

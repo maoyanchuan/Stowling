@@ -167,7 +167,7 @@ final class WebAccess {
             String level = parts.length == 3 ? "run" : method.equals("GET") ? "view" : "edit";
             if (!grants.allows(resolveTaskModule(service.task(id)), level)) throw forbidden();
         }
-        if (id != null && (method.equals("PUT") || method.equals("DELETE"))) protectRunning(id);
+        if (id != null && method.equals("DELETE")) protectRunning(id);
     }
 
     void authorizeDefinition(List<TaskStepRequest> steps, String interruptionTaskRef) {

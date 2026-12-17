@@ -231,14 +231,15 @@
         const editingRunning = !admin && Boolean(current?.id) && activeRunsByTask.has(current.id);
         add.hidden = !editAllowed;
         add.disabled = disabled || !revision || !editAllowed;
-        form.querySelector("fieldset").disabled = disabled || !editAllowed || editingRunning;
+        form.querySelector("fieldset").disabled = disabled || !editAllowed;
         remove.hidden = !current?.id || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
         selects?.refresh(true);
         const isDraft = current?.id === null;
         draft.hidden = !isDraft;
         draftToggle.disabled = disabled;
-        page.disclose(draftToggle, draftBody, isDraft && current.expanded, "自动收集材料");
+        page.disclose(draftToggle, draftBody, isDraft && current.expanded, "自动收集材料",
+            isDraft ? (current.localDraftId || "") : "");
         for (const [id, row] of taskRows) {
             const selected = current?.id === id;
             const activeRuns = activeRunsByTask.get(id) || [];
@@ -661,36 +662,44 @@
         renderPreview();
     });
 
-    /** @param {object|null} task @returns {void} */
-    function fillForm(task) {
+    /** @param {object|null} task @param {object|null} [localDraft] @returns {void} */
+    function fillForm(task, localDraft = null) {
+        const saved = localDraft?.data || null;
         const params = task?.steps[0].parameters;
-        materials = params ? JSON.parse(params.materials) : {};
-        mode.value = task ? params.deliveryMode || "TOP_UP" : "INDEPENDENT";
-        manual = JSON.parse(params?.manualMaterials || "{}");
+        materials = saved ? {...(saved.materials || {})} : (params ? JSON.parse(params.materials) : {});
+        mode.value = saved ? (saved.mode || "INDEPENDENT") : (task ? params.deliveryMode || "TOP_UP" : "INDEPENDENT");
+        manual = saved ? {...(saved.manual || {})} : JSON.parse(params?.manualMaterials || "{}");
         query.value = "";
         quantity.value = "1";
         unit.value = "one";
         missingOnly.checked = false;
         addNote.textContent = "";
-        unsupported = {};
+        unsupported = saved ? {...(saved.unsupported || {})} : {};
         file.value = "";
-        renderDestinations(params?.targetRef || "");
-        renderSources(params?.sourceZoneRefs ? JSON.parse(params.sourceZoneRefs)
-            : params?.sourceZoneRef ? [params.sourceZoneRef] : []);
+        renderDestinations(saved ? (saved.destination || "") : (params?.targetRef || ""));
+        renderSources(saved
+            ? [...(saved.sourceSelection || [])]
+            : (params?.sourceZoneRefs ? JSON.parse(params.sourceZoneRefs)
+                : params?.sourceZoneRef ? [params.sourceZoneRef] : []));
         const policy = task?.cleanupPolicy || {};
-        byId("material-yield").value = policy.yieldMode || "STAGE";
-        renderSupply(policy.emptyBoxWarehouse?.warehouseRef
-            ? [policy.emptyBoxWarehouse.warehouseRef] : policy.emptyBoxRefs || []);
-        facilities.set({...policy, destinationRef: policy.destinationRef === params?.targetRef
+        byId("material-yield").value = saved ? (saved.yieldMode || "STAGE") : (policy.yieldMode || "STAGE");
+        renderSupply(saved
+            ? [...(saved.supplySelection || [])]
+            : (policy.emptyBoxWarehouse?.warehouseRef
+                ? [policy.emptyBoxWarehouse.warehouseRef] : policy.emptyBoxRefs || []));
+        facilities.set(saved?.cleanup || {...policy, destinationRef: policy.destinationRef === params?.targetRef
             ? null : policy.destinationRef});
         facilities.syncSummary?.();
-        boxedDelivery.checked = params?.boxedDelivery?.toLowerCase() === "true";
-        boxedMode.value = params?.singleMaterialBoxes?.toLowerCase() === "true" ? "pure" : "mixed";
-        iceInsteadOfWater.checked = params?.iceInsteadOfWater?.toLowerCase() === "true";
-        skipWater.checked = params?.skipWaterBuckets?.toLowerCase() === "true";
-        skipLava.checked = params?.skipLava === undefined
-            ? iceInsteadOfWater.checked : params.skipLava.toLowerCase() === "true";
-        skipMinecarts.checked = params?.collectMinecarts?.toLowerCase() === "false";
+        boxedDelivery.checked = saved ? Boolean(saved.boxedDelivery) : params?.boxedDelivery?.toLowerCase() === "true";
+        boxedMode.value = saved ? (saved.boxedMode || "mixed")
+            : (params?.singleMaterialBoxes?.toLowerCase() === "true" ? "pure" : "mixed");
+        iceInsteadOfWater.checked = saved ? Boolean(saved.iceInsteadOfWater)
+            : params?.iceInsteadOfWater?.toLowerCase() === "true";
+        skipWater.checked = saved ? Boolean(saved.skipWater) : params?.skipWaterBuckets?.toLowerCase() === "true";
+        skipLava.checked = saved ? Boolean(saved.skipLava)
+            : (params?.skipLava === undefined ? iceInsteadOfWater.checked : params.skipLava.toLowerCase() === "true");
+        skipMinecarts.checked = saved ? Boolean(saved.skipMinecarts)
+            : params?.collectMinecarts?.toLowerCase() === "false";
         boxedSettings.refresh();
         previewStatus.textContent = task ? "换投影会保留手动添加的材料"
             : "可选，支持单独手动添加";
@@ -703,26 +712,34 @@
         if (!catalog.size) void loadCatalog();
     }
 
-    /** @param {object|null} task @returns {void} */
-    function selectTask(task) {
+    /** @param {object|null} task @param {object|null} [localDraft] @returns {void} */
+    function selectTask(task, localDraft = null) {
         const id = task?.id ?? null;
         const row = id ? taskRows.get(id) : {button: draftToggle, body: draftBody};
         if (busy || saving || !S.isConnected() || !row) return;
-        if (current?.id === id) {
+        if (!localDraft && current?.id === id) {
             current.expanded = !current.expanded;
             if (current.expanded) {
                 void refreshStock();
                 void loadHistory();
             }
         } else {
-            if (!page.switchDraft(current?.dirty)) return;
-            current = {id, revision, task, expanded: true, dirty: false};
+            if (!page.switchDraft(current?.dirty,
+                Boolean(current?.localDraftId && window.StowlingTaskDrafts?.get(current.localDraftId)))) return;
+            current = {
+                id,
+                revision,
+                task,
+                expanded: true,
+                dirty: Boolean(localDraft),
+                localDraftId: id ? "" : (localDraft?.id || window.StowlingTaskDrafts?.newId("material") || "")
+            };
             row.body.append(form);
             formHost = row.body;
             sourceSettings.setExpanded(!task);
             deliverySettings.setExpanded(false);
             unstackableSettings.setExpanded(false);
-            fillForm(task);
+            fillForm(task, localDraft);
         }
         if (current.expanded) page.claim();
         controls();
@@ -963,9 +980,41 @@
     }
 
     /** @returns {void} */
+    function stashDraft() {
+        if (!current || current.id !== null || !current.localDraftId) return;
+        const err = materialError();
+        if (!err) return;
+        window.StowlingTaskDrafts?.save({
+            id: current.localDraftId,
+            type: "material",
+            name: "草稿 · 新建自动收集材料",
+            kindLabel: "自动收集材料",
+            missingText: err,
+            data: {
+                materials,
+                manual,
+                unsupported,
+                mode: mode.value,
+                destination: destination.value,
+                sourceSelection,
+                supplySelection,
+                yieldMode: byId("material-yield").value,
+                cleanup: facilities.read(),
+                boxedDelivery: boxedDelivery.checked,
+                boxedMode: boxedMode.value,
+                iceInsteadOfWater: iceInsteadOfWater.checked,
+                skipWater: skipWater.checked,
+                skipLava: skipLava.checked,
+                skipMinecarts: skipMinecarts.checked
+            }
+        });
+    }
+
+    /** @returns {void} */
     function markDirty() {
         editVersion += 1;
         current.dirty = true;
+        stashDraft();
         page.changed();
         controls();
     }
@@ -1012,6 +1061,10 @@
                         (latest) => latest.tasks.find((task) => task.id === id)))
                 : await Autosave.write(endpoint, "POST", payload);
             current.id = response.taskId || id;
+            if (current.localDraftId) {
+                window.StowlingTaskDrafts?.remove(current.localDraftId);
+                current.localDraftId = "";
+            }
             if (!id) void loadHistory();
             if (editVersion === version) {
                 current.dirty = false;
@@ -1173,5 +1226,20 @@
         }
         controls();
     }, window.Stowling?.pageEvents);
+    window.StowlingTaskDrafts?.register("material", {
+        open(saved, options = {}) {
+            selectTask(null, saved);
+            if (!current || current.localDraftId !== saved.id) return;
+            const err = materialError();
+            if (err) {
+                page.showMessage(err, Boolean(options.locateMissing));
+            } else {
+                page.changed();
+            }
+        },
+        discard(draftId) {
+            if (current?.localDraftId === draftId) closeEditor();
+        }
+    });
     S.onConnected(load);
 })();

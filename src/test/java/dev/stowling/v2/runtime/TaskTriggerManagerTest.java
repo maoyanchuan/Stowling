@@ -220,14 +220,25 @@ class TaskTriggerManagerTest {
         );
 
         host.pending = true;
+        var edited = TaskTriggerDefinition.droppedItems(trigger.id(), "Updated", task.id(),
+                TaskPriority.NORMAL, 1, 2, coordinateId, "minecraft:stone");
+        manager.refresh(config(task, edited));
+        assertEquals(TaskTriggerState.RUNNING, manager.snapshots().getFirst().state());
         manager.tick();
         host.pending = false;
-        droppedItems.items = List.of();
         manager.tick();
+        var afterRun = TaskTriggerDefinition.droppedItems(trigger.id(), "After run", task.id(),
+                TaskPriority.NORMAL, 1, 2, coordinateId, "minecraft:glass");
+        manager.refresh(config(task, afterRun));
         assertEquals(
                 TaskTriggerState.COOLDOWN,
                 manager.snapshots().getFirst().state()
         );
+        droppedItems.items = List.of(droppedItem("minecraft:glass"));
+        manager.tick();
+        assertEquals(1, host.startCount);
+        manager.tick();
+        assertEquals(2, host.startCount);
     }
 
     @Test

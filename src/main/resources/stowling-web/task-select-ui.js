@@ -360,7 +360,9 @@
                     : (select.dataset.emptyMessage || "暂无可选项，请先到坐标页配置。");
                 sections.push(S.element("p", "task-select-empty", emptyMsg));
             }
+            const prevScrollTop = view.drawerGroups.scrollTop || 0;
             view.drawerGroups.replaceChildren(...sections);
+            if (prevScrollTop > 0) view.drawerGroups.scrollTop = prevScrollTop;
 
             if (select.multiple) {
                 view.drawerGroups.setAttribute("aria-multiselectable", "true");

@@ -784,6 +784,21 @@ class CraftRestockRoundTest {
         assertEquals(Map.of(PRODUCT,1),result.restockedBoxes());
     }
 
+    @Test void routesLoosePickupsWithoutChangingTheirAssignedDestinations() {
+        world.reverseRoute = true;
+        world.sources = List.of(SOURCE, OTHER_SOURCE);
+        world.target("oak", TARGET, 1);
+        world.target("birch", chest(11), 1);
+        world.at(SOURCE).put("oak", 64);
+        world.at(OTHER_SOURCE).put("birch", 64);
+        world.book();
+        finish(staged(3, true, 9), TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(OTHER_SOURCE, SOURCE), world.pickups);
+        assertEquals(64, world.at(TARGET).get("oak"));
+        assertEquals(64, world.at(chest(11)).get("birch"));
+        assertTrue(world.bag.isEmpty());
+    }
+
     @Test void smallSaplingDropsShareOneSourceUnpackAndOneDeliveryTrip() {
         world.target("oak", TARGET, 2);
         world.target("birch", chest(11), 3);
@@ -2005,6 +2020,11 @@ class CraftRestockRoundTest {
     /** Each game action changes physical stock on its final tick, independently of the round's ownership ledger. */
     static final class World implements RestockWork {
         boolean detailedProgress, allowShortTake;
+        boolean reverseRoute;
+        final List<ContainerTarget> pickups = new ArrayList<>();
+        public <T> List<T> route(List<T> visits, java.util.function.Function<T, ContainerTarget> target) {
+            return reverseRoute ? visits.reversed() : visits;
+        }
         Map<String,String> names = Map.of();
         public String displayName(String itemId) { return names.getOrDefault(itemId, RestockWork.super.displayName(itemId)); }
 
@@ -2208,6 +2228,7 @@ class CraftRestockRoundTest {
         }
         public TaskModuleExecutor take(ContainerTarget from, String key, int n, IntConsumer done) {
             return action("take",() -> {
+                pickups.add(from);
                 if (!mergeSites.isEmpty() && ground.containsKey(from) && key.equals("redstone")) mergeDraws.add(n);
                 var source = ground.getOrDefault(from,at(from));
                 int moved = allowShortTake ? Math.min(n, source.getOrDefault(key,0)) : n;

@@ -787,7 +787,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
             for (var load : trip.unpack()) borrowed.put(load, fetch(load));
         }
         var unpacked = new ArrayList<RestockCargo.Box>();
-        for (var load : trip.unpack()) {
+        for (var load : game.route(trip.unpack(), l -> l.box().source())) {
             var b = borrowed.computeIfAbsent(load, this::fetch);
             openForHaul(b, b.origin, false, load.draws().getFirst().drop().target().item());
             for (var draw : load.draws()) takeForHaul(b, draw.drop(), draw.count());
@@ -804,11 +804,11 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         }
         retire(unpacked);
         var carried = new LinkedHashMap<RestockHaul.Load,RestockCargo.Box>();
-        for (var load : trip.carry()) carried.put(load, fetch(load));
-        for (var l : trip.loose()) {
+        for (var load : game.route(trip.carry(), l -> l.box().source())) carried.put(load, fetch(load));
+        routeWithdrawals(trip.loose(), RestockHaul.Loose::source, l -> {
             var origin = new RestockCargo.Origin(l.source(), l.drop().target().item());
             withdraw(l.drop().target(), l.source(), origin.key(), l.count(), n -> add(cargo.raw, origin, n));
-        }
+        });
         for (var drop : trip.drops()) {
             var sealed = carried.entrySet().stream().filter(e -> e.getKey().sealed() == drop)
                     .map(Map.Entry::getValue).toList();
@@ -831,13 +831,15 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                 if (packed < drop.count()) deliverLoose(drop, drop.count() - packed);
             }
         }
-        carried.forEach((load, b) -> {
-            if (load.sealed() != null) return;
+        // Source order must not change which product is unpacked first at storage.
+        for (var load : trip.carry()) {
+            if (load.sealed() != null) continue;
+            var b = carried.get(load);
             var first = load.draws().getFirst().drop();
             openForHaul(b, first.chest(), true, first.target().item());
             for (var draw : load.draws()) unpackAtStorage(b, draw.drop(), draw.count());
             recover(b, "回收储存区供货盒");
-        });
+        }
         next("集中归还余料盒", this::beginSettlement);
     }
 
@@ -1050,10 +1052,10 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         var toBorrow = new ArrayDeque<>(cargo.loans.values().stream().filter(b -> b.placed == null).toList());
         next("按可用背包格搬盒", () -> expand(() -> haul(toBorrow, packing)));
         for (var c : plan.cycles()) {
-            for (var l : c.loose()) {
+            routeWithdrawals(c.loose(), RestockSources.Loose::source, l -> {
                 var origin = new RestockCargo.Origin(l.source(),l.key());
                 withdraw(target, l.source(),l.key(),l.count(),n -> add(cargo.raw,origin,n));
-            }
+            });
             for (var d : c.draws()) draw(d);
             if (c.batch().craft().steps().isEmpty()) {
                 next(readyGoods(target.item()), () -> {
@@ -1163,11 +1165,11 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         var load = new ArrayList<RestockCargo.Box>();
         packing.stream().filter(b -> b.held).forEach(load::add);
         int free = game.freeBoxSlots();
-        while (free-- > 0 && !remaining.isEmpty()) {
-            var b = remaining.removeFirst();
-            borrow(b);
-            load.add(b);
-        }
+        var batch = new ArrayList<RestockCargo.Box>();
+        while (free-- > 0 && !remaining.isEmpty()) batch.add(remaining.removeFirst());
+        for (var b : game.route(batch, box -> box.origin)) borrow(b);
+        // Keep the original allocation order at the workstation.
+        load.addAll(batch);
         if (!remaining.isEmpty() && load.isEmpty()) throw new IllegalStateException("没有可搬盒的空格");
         for (var b : load) stageBox(b,false);
         if (!remaining.isEmpty()) next("核对下一趟搬盒空间", () -> expand(() -> haul(remaining,List.of())));
@@ -1279,6 +1281,15 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
             if (r.state() == TaskModuleState.SUCCEEDED && r.unconfirmed().isEmpty()) done.run();
             return r;
         });
+    }
+
+    private <T> void routeWithdrawals(List<T> visits, Function<T, ContainerTarget> source, Consumer<T> take) {
+        if (visits.size() < 2) {
+            visits.forEach(take);
+            return;
+        }
+        // Plan after earlier loans and crafting steps have settled. Never reorder the cycles.
+        next("安排本批取料路线", () -> expand(() -> game.route(visits, source).forEach(take)));
     }
 
     private void withdraw(RestockWork.Target affected, ContainerTarget from, String key, int n, IntConsumer done) {
@@ -1642,7 +1653,8 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
     }
 
     private void returnLooseMaterials() {
-        for (var e : Map.copyOf(cargo.raw).entrySet()) {
+        var returns = new LinkedHashMap<>(cargo.raw);
+        for (var e : game.route(List.copyOf(returns.entrySet()), entry -> entry.getKey().source())) {
             var origin = e.getKey();
             action("归还剩余原料 · " + game.displayName(origin.key()), () -> exact(e.getValue(),cb ->
                     game.deposit(List.of(origin.source()),origin.key(),e.getValue(),cb),n -> add(cargo.raw,origin,-n)));

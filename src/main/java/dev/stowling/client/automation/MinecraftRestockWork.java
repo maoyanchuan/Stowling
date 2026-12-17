@@ -110,6 +110,10 @@ final class MinecraftRestockWork implements RestockWork {
         return scan.containers();
     }
 
+    public <T> List<T> route(List<T> visits, Function<T, ContainerTarget> target) {
+        return WarehouseRoute.order(context, visits, target);
+    }
+
     public List<ContainerTarget> sources(List<ContainerTarget> supplies) {
         var refs = config.sources().stream().map(CraftRestockConfig.Source::ref).toList();
         return RestockSources.resolve(context, refs, zones, supplies).stream()
@@ -297,7 +301,7 @@ final class MinecraftRestockWork implements RestockWork {
     }
 
     public TaskModuleExecutor deposit(List<ContainerTarget> targets, String key, int n, IntConsumer done) {
-        var transfer = transfers.deposit(targets, Map.of(key,n), (req,r) -> {});
+        var transfer = transfers.deposit(route(targets, t -> t), Map.of(key,n), (req,r) -> {});
         return settled(transfer, r -> { done.accept(transfer.confirmed().getOrDefault(key,0)); return r; });
     }
 

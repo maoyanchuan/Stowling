@@ -13,6 +13,7 @@ import java.util.function.IntConsumer;
 /** Physical operations settle once, including confirmed partial quantities on failure. */
 interface RestockWork {
     record Target(UUID zone, String item, int limit, List<RestockTargets.Candidate> candidates) {}
+    <T> List<T> route(List<T> visits, java.util.function.Function<T, ContainerTarget> target);
     List<Target> targets();
     default String displayName(String itemId) { return RestockItemNames.fallback(itemId); }
     int stackLimit(String key);

@@ -22,6 +22,7 @@ interface RestockWork {
     List<ContainerTarget> supplies();
     List<ContainerTarget> overflow();
     boolean needsCheck(ContainerTarget target, String item);
+    Optional<RestockStock> reusable(ContainerTarget target);
     Optional<RestockStock> recorded(ContainerTarget target);
     TaskModuleExecutor inspect(List<ContainerTarget> targets, Consumer<Map<BlockPosition, RestockStock>> done);
     CraftingModule crafting();

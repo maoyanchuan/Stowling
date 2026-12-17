@@ -303,6 +303,176 @@ class CraftRestockRoundTest {
         assertEquals(List.of(barrels, List.of(TARGET)), world.inspections);
     }
 
+    private void trust(ContainerTarget... bins) {
+        for (var bin : bins) {
+            world.observe(bin);
+            world.trusted.add(bin);
+        }
+    }
+
+    @Test void smartStartReadsOnlyExpiredAndUnknownSources() {
+        world.sources = List.of(SOURCE, OTHER_SOURCE, chest(41));
+        world.target(PRODUCT, TARGET, 1);
+        world.at(SOURCE).put(RAW, 8);
+        world.at(OTHER_SOURCE).put(RAW, 30);
+        world.book(recipe(RAW, PRODUCT, 1, null));
+        trust(SOURCE, OTHER_SOURCE, TARGET);
+        world.at(OTHER_SOURCE).put(RAW, 8);
+        world.check.add(OTHER_SOURCE);
+        assertEquals(Map.of(PRODUCT, 16), finish(round(1), TaskModuleState.SUCCEEDED).restockedItems());
+        assertEquals(List.of(List.of(OTHER_SOURCE, chest(41))), world.inspections);
+    }
+
+    @Test void smartFreshBoxesAndStagedTargetsNeedNoInspection() {
+        multilevel();
+        trust(SOURCE, BOX_TARGET);
+        assertEquals(Map.of(PRODUCT, 1), finish(staged(1, false, 9),
+                TaskModuleState.SUCCEEDED).restockedBoxes());
+        assertTrue(world.inspections.isEmpty(), world.inspections::toString);
+    }
+
+    @Test void smartPackingReusesKnownEmptyShellStock() {
+        world.target(PRODUCT, BOX_TARGET, 1);
+        world.at(SOURCE).put(RAW, BOX_SIZE);
+        world.at(SUPPLY).put(EMPTY, 1);
+        world.book(recipe(RAW, PRODUCT, 1, null));
+        trust(SOURCE, BOX_TARGET, SUPPLY);
+        assertEquals(Map.of(PRODUCT, 1), finish(round(1), TaskModuleState.SUCCEEDED).restockedBoxes());
+        assertTrue(world.events.contains("supply"));
+        assertTrue(world.inspections.isEmpty(), world.inspections::toString);
+    }
+
+    @Test void smartExpiredUnreadableSourceDoesNotContributeOldIngredients() {
+        world.target(PRODUCT, TARGET, 1);
+        world.at(SOURCE).put(RAW, 16);
+        trust(SOURCE);
+        world.check.add(SOURCE);
+        world.unreadable.add(SOURCE);
+        world.book(recipe(RAW, PRODUCT, 1, null));
+        var result = finish(round(1), TaskModuleState.SUCCEEDED);
+        assertTrue(result.restockedItems().isEmpty());
+        assertEquals(0, world.crafts);
+        assertTrue(world.inspections.stream().allMatch(bins -> bins.equals(List.of(SOURCE))));
+    }
+
+    @Test void smartShortageChecksOnlySourcesOfMissingIngredient() {
+        world.sources = List.of(SOURCE, OTHER_SOURCE);
+        world.target(PRODUCT, TARGET, 1);
+        world.at(SOURCE).put(RAW, 1);
+        world.at(OTHER_SOURCE).put("other", 1);
+        var slot = new Slot(Map.of(RAW, Optional.empty()));
+        world.book(new Recipe(Layout.SHAPED, 2, 1, Map.of(0, slot, 1, slot), new Amount(PRODUCT, 1)));
+        trust(SOURCE, OTHER_SOURCE, TARGET);
+        world.at(SOURCE).put(RAW, 32);
+        assertEquals(Map.of(PRODUCT, 16), finish(round(1), TaskModuleState.SUCCEEDED).restockedItems());
+        assertEquals(List.of(List.of(SOURCE)), world.inspections);
+    }
+
+    @Test void smartShortageDoesNotReopenFreshlyInspectedIngredientChest() {
+        world.sources = List.of(SOURCE, OTHER_SOURCE);
+        world.target(PRODUCT, TARGET, 1);
+        world.at(SOURCE).put(RAW, 1);
+        world.at(OTHER_SOURCE).put("other", 1);
+        var slot = new Slot(Map.of(RAW, Optional.empty()));
+        world.book(new Recipe(Layout.SHAPED, 2, 1, Map.of(0, slot, 1, slot), new Amount(PRODUCT, 1)));
+        trust(SOURCE, OTHER_SOURCE, TARGET);
+        world.check.add(SOURCE);
+        assertTrue(finish(round(1), TaskModuleState.SUCCEEDED).restockedItems().isEmpty());
+        assertEquals(List.of(List.of(SOURCE)), world.inspections);
+    }
+
+    @Test void smartResumeChecksNewlyExpiredSourcesEvenBeforeTimer() {
+        multilevel();
+        trust(SOURCE, BOX_TARGET);
+        var round = round(2);
+        awaitAction(round, "正在合成");
+        round.requestFoodPause();
+        awaitPause(round);
+        world.check.add(SOURCE);
+        world.at(SOURCE).clear();
+        round.resumeAfterFood();
+        finish(round, TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(List.of(SOURCE)), world.inspections);
+    }
+
+    @Test void smartCraftVerifiesFastMovingItemEvenInOtherwiseReliableChest() {
+        world.target(PRODUCT, TARGET, 1);
+        world.at(SOURCE).put(RAW, 16);
+        world.at(TARGET).put(PRODUCT, 16);
+        world.book(recipe(RAW, PRODUCT, 1, null));
+        trust(SOURCE, TARGET);
+        world.at(TARGET).clear();
+        world.fastMoving.add(TARGET);
+        assertEquals(Map.of(PRODUCT, 16), finish(round(1), TaskModuleState.SUCCEEDED).restockedItems());
+        assertEquals(List.of(List.of(TARGET)), world.inspections);
+    }
+
+    @Test void smartRechecksChangedMaterialsBetweenDeliveryAndCrafting() {
+        world.sources = List.of(SOURCE, OTHER_SOURCE);
+        world.target(PRODUCT, TARGET, 1);
+        world.target("apple", chest(12), 1);
+        world.at(SOURCE).put(RAW, 16);
+        world.at(OTHER_SOURCE).put("apple", 64);
+        world.book(recipe(RAW, PRODUCT, 1, null));
+        trust(SOURCE, OTHER_SOURCE, TARGET, chest(12));
+        var round = round(1);
+        awaitAction(round, "正在补充现货");
+        world.check.add(SOURCE);
+        world.at(SOURCE).put(RAW, 5);
+        assertEquals(Map.of("apple", 64, PRODUCT, 5), finish(round, TaskModuleState.SUCCEEDED).restockedItems());
+        assertEquals(List.of(List.of(SOURCE)), world.inspections);
+    }
+
+    @Test void smartShortTakeReplansFromActualCountOnce() {
+        world.target(PRODUCT, TARGET, 1);
+        world.at(SOURCE).put(PRODUCT, 16);
+        world.book();
+        trust(SOURCE, TARGET);
+        world.at(SOURCE).put(PRODUCT, 5);
+        world.allowShortTake = true;
+        var result = finish(round(1), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(PRODUCT, 5), result.restockedItems());
+        assertEquals(List.of(List.of(SOURCE)), world.inspections);
+        assertTrue(world.bag.isEmpty() && world.ground.isEmpty());
+    }
+
+    @Test void smartMissingLoanUsesRemainingBoxAfterReturningEarlierPickup() {
+        world.target(PRODUCT, TARGET, 1);
+        world.box(SOURCE, Map.of(PRODUCT, 8));
+        world.box(SOURCE, Map.of(PRODUCT, 8));
+        world.book();
+        trust(SOURCE, TARGET);
+        world.failedLoan = 2;
+        assertEquals(Map.of(PRODUCT, 8), finish(round(1), TaskModuleState.SUCCEEDED).restockedItems());
+        assertEquals(List.of(List.of(SOURCE)), world.inspections);
+        assertTrue(world.bag.isEmpty() && world.ground.isEmpty());
+    }
+
+    @Test void smartFailedTargetCheckCannotAuthorizeCraftingFromOldGap() {
+        world.target(PRODUCT, TARGET, 1);
+        world.at(SOURCE).put(RAW, 16);
+        world.book(recipe(RAW, PRODUCT, 1, null));
+        trust(SOURCE, TARGET);
+        world.check.add(TARGET);
+        world.unreadable.add(TARGET);
+        assertTrue(finish(round(1), TaskModuleState.SUCCEEDED).restockedItems().isEmpty());
+        assertEquals(0, world.crafts);
+        assertEquals(List.of(List.of(TARGET)), world.inspections);
+    }
+
+    @Test void smartTimedRefreshRetainsReliableSourcesAndQuota() {
+        multilevel();
+        long[] now = {0};
+        var config = new CraftRestockConfig(List.of(),List.of(),null,null,null,null,null,null,
+                1,false,null,null,List.of(),9,1);
+        trust(SOURCE, BOX_TARGET);
+        var round = new CraftRestockRound(runId,config,world,saved::add,() -> now[0]);
+        awaitAction(round, "正在合成");
+        now[0] = 60_000;
+        assertEquals(Map.of(PRODUCT,1), finish(round,TaskModuleState.SUCCEEDED).restockedBoxes());
+        assertTrue(world.inspections.isEmpty(), world.inspections::toString);
+    }
+
     @Test void timedRefreshWaitsForSettlementAndRetainsQuota() {
         multilevel();
         long[] now = {0};
@@ -2094,7 +2264,14 @@ class CraftRestockRoundTest {
                     .flatMap(e -> Collections.nCopies(e.getValue(), contents.get(e.getKey())).stream()).toList();
         }
         final Set<ContainerTarget> check = new HashSet<>();
-        public boolean needsCheck(ContainerTarget target, String item) { return check.contains(target); }
+        final Set<ContainerTarget> trusted = new HashSet<>();
+        public Optional<RestockStock> reusable(ContainerTarget t) {
+            return trusted.contains(t) && !check.contains(t) ? recorded(t) : Optional.empty();
+        }
+        final Set<ContainerTarget> fastMoving = new HashSet<>();
+        public boolean needsCheck(ContainerTarget target, String item) {
+            return check.contains(target) || PRODUCT.equals(item) && fastMoving.contains(target);
+        }
         public Optional<RestockStock> recorded(ContainerTarget target) {
             cacheQueries.add(target);
             return RestockStock.recorded(history, target);
@@ -2155,6 +2332,8 @@ class CraftRestockRoundTest {
             return action("inspect",() -> {
                 var reads = new HashMap<BlockPosition,RestockStock>();
                 for (var t : targets) if (!unreadable.contains(t)) {
+                    check.remove(t);
+                    fastMoving.remove(t);
                     reads.put(t.physicalPosition(),observe(t));
                 }
                 done.accept(reads);

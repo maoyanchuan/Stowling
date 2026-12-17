@@ -137,8 +137,13 @@ final class MinecraftRestockWork implements RestockWork {
     }
 
     public boolean needsCheck(ContainerTarget target, String item) {
-        var advice = context.workspace().warehouse().advice(target, item, false);
-        return advice.uncertain() || advice.due() && (advice.frequent() || advice.hourlyLoss() > 0);
+        var stock = context.workspace().warehouse();
+        return stock.advice(target, item, false).due() || stock.recorded(target).isEmpty();
+    }
+
+    public Optional<RestockStock> reusable(ContainerTarget target) {
+        if (context.workspace().warehouse().advice(target).due()) return Optional.empty();
+        return recorded(target);
     }
 
     public Optional<RestockStock> recorded(ContainerTarget target) {

@@ -87,6 +87,20 @@ class DroppedItemPickupRoundTest {
     }
 
     @Test
+    void prefersAnAlternativeWhenTheClosestChestWasJustConfirmedFull() {
+        var g = new Game();
+        g.items.put(STONE, 9);
+        g.player = new Vec3(12, 64, 0);
+        record Slots(int slots, int occupiedSlots, Map<String, Integer> counts)
+                implements dev.stowling.automation.ContainerStockSnapshot {}
+        var full = new ContainerTarget(new BlockPosition(11, 64, 0), "minecraft:chest");
+        g.workspace.warehouse().observe(full, new Slots(27, 27, Map.of("minecraft:dirt", 1728)));
+        g.begin("region");
+        assertEquals(TaskModuleState.SUCCEEDED, g.finish().state());
+        assertEquals(List.of(10), g.opens);
+    }
+
+    @Test
     void startsUnloadingAtTheCloserChest() {
         var g = new Game();
         g.items.put(STONE, 9);

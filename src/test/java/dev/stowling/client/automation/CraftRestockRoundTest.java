@@ -1334,6 +1334,16 @@ class CraftRestockRoundTest {
         assertEquals(List.of(List.of(SOURCE)), world.inspections);
     }
 
+    @Test void activeShelfIsVerifiedBeforeShippingReadyStock() {
+        world.target(PRODUCT, TARGET, 1);
+        world.at(SOURCE).put(PRODUCT, 16);
+        world.history.observe(TARGET, new RestockStock(1, List.of(new RestockStock.Stack(PRODUCT, 16, 16, Map.of()))));
+        world.check.add(TARGET);
+        var result = finish(round(1), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(PRODUCT, 16), result.restockedItems());
+        assertEquals(List.of(TARGET), world.inspections.get(1));
+    }
+
     @Test void cachedFullTargetIsRecheckedAndFilledWhenActuallyEmpty() {
         var history = world.history;
         history.observe(TARGET,new RestockStock(1,List.of(new RestockStock.Stack(PRODUCT,16,16,Map.of()))));
@@ -2083,6 +2093,8 @@ class CraftRestockRoundTest {
             return at(t).entrySet().stream().filter(e -> ItemIdentity.isBox(e.getKey()))
                     .flatMap(e -> Collections.nCopies(e.getValue(), contents.get(e.getKey())).stream()).toList();
         }
+        final Set<ContainerTarget> check = new HashSet<>();
+        public boolean needsCheck(ContainerTarget target, String item) { return check.contains(target); }
         public Optional<RestockStock> recorded(ContainerTarget target) {
             cacheQueries.add(target);
             return RestockStock.recorded(history, target);

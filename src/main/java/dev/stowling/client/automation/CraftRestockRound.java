@@ -31,6 +31,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
     private List<RestockWork.Target> craftTargets = List.of();
     private final RestockGroups groups = new RestockGroups();
     private Set<BlockPosition> verified = Set.of();
+    private final Set<BlockPosition> failedChecks = new HashSet<>();
     private boolean deliveredThisRound, direct;
     private List<ContainerTarget> sources = List.of();
     private final Set<BlockPosition> inspected = new HashSet<>();
@@ -377,7 +378,26 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         book = null;
         stations = null;
         queuePhase(candidates);
-        next("检查现货", () -> { updateRoundProgress(); nextTarget(); });
+        checkDestinations();
+    }
+
+    private void checkDestinations() {
+        failedChecks.clear();
+        var checks = new ArrayList<ContainerTarget>();
+        for (var t : targets) {
+            for (var chest : RestockGroups.chests(List.of(t))) {
+                if (game.needsCheck(chest, t.item())) checks.add(chest);
+            }
+        }
+        var bins = ContainerTarget.distinct(checks);
+        if (!bins.isEmpty()) {
+            action(Phase.INSPECT, "核对可能缺货的储存箱", () -> game.inspect(bins, reads -> {
+                for (var chest : bins) {
+                    if (!reads.containsKey(chest.physicalPosition())) failedChecks.add(chest.physicalPosition());
+                }
+                next("检查现货", () -> { updateRoundProgress(); nextTarget(); });
+            }));
+        } else next("检查现货", () -> { updateRoundProgress(); nextTarget(); });
     }
 
     private boolean needsRecheck() {
@@ -471,7 +491,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                 stations = null;
                 craftTargets = configuredTargets;
                 queuePhase(configuredTargets);
-                next("继续补充现货", this::nextTarget);
+                checkDestinations();
                 return;
             }
             finishOrRecheck(quota.full() ? "已达每轮合成总上限" : stopping ? "已停止补货" : "已检查全部补货目标");
@@ -670,6 +690,8 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         var recorded = new HashMap<BlockPosition,RestockStock>();
         for (var chest : RestockGroups.chests(List.of(t))) {
             // A failed visit must never resurrect a stale cached slot list.
+            if (cached && (failedChecks.contains(chest.physicalPosition())
+                    || !direct && game.needsCheck(chest, t.item()))) continue;
             if (cached || verified.contains(chest.physicalPosition()))
                 recorded.computeIfAbsent(chest.physicalPosition(), p -> game.recorded(chest).orElse(null));
         }

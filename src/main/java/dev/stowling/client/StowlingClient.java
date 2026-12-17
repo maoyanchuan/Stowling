@@ -26,7 +26,7 @@ public final class StowlingClient implements ClientModInitializer {
         resources.registerReloadListener(iconListener, reloadIcons);
         resources.addListenerOrdering(ResourceReloaderKeys.Client.MODELS, iconListener);
         dev.stowling.client.automation.WorkstationSpeed.register();
-        StowlingMenu.register(() -> runtime == null ? 0 : runtime.consolePort());
+        StowlingMenu.register(() -> runtime == null ? null : runtime.webPanel());
         try {
             runtime = StowlingRuntime.start(Minecraft.getInstance());
         } catch (IOException | RuntimeException exception) {

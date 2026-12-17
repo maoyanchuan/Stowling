@@ -25,7 +25,7 @@ import dev.stowling.persistence.SqliteInventoryRepository;
 import dev.stowling.persistence.StoredInventorySnapshot;
 import dev.stowling.persistence.StowlingDatabase;
 import dev.stowling.v2.api.V2ControlServer;
-import dev.stowling.v2.api.WebAuthStore;
+import dev.stowling.v2.api.WebPanel;
 import dev.stowling.v2.cache.CategoryMarkerCacheStore;
 import dev.stowling.v2.category.CategoryRuleRegistry;
 import dev.stowling.v2.config.PlayerInventoryProtectionStore;
@@ -44,38 +44,34 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 
 public final class StowlingRuntime implements AutoCloseable {
-    public static final int DEFAULT_CONTROL_PORT = 8765;
-
     private final TaskRunManager taskRuns;
     private final MinecraftShulkerOperations shulkers;
     private final Runnable observeWarehouse;
-    private final V2ControlServer console;
+    private final WebPanel panel;
     private final ClientShutdownSequence shutdownSequence;
 
     private StowlingRuntime(
             TaskRunManager taskRuns, MinecraftShulkerOperations shulkers,
-            Runnable observeWarehouse, V2ControlServer console,
+            Runnable observeWarehouse, WebPanel panel,
             List<ClientShutdownSequence.ShutdownStep> shutdownSteps
     ) {
         this.taskRuns = taskRuns;
         this.shulkers = shulkers;
         this.observeWarehouse = observeWarehouse;
-        this.console = console;
+        this.panel = panel;
         this.shutdownSequence = new ClientShutdownSequence(shutdownSteps);
     }
 
     public static StowlingRuntime start(Minecraft minecraft) throws IOException {
         Path configDirectory = FabricLoader.getInstance().getConfigDir();
         Files.createDirectories(configDirectory);
-        var auth = WebAuthStore.load(configDirectory);
         var configuration = StartupConfiguration.load(configDirectory);
-        int port = Integer.getInteger("stowling.http.port", DEFAULT_CONTROL_PORT);
         if (!configuration.issues().isEmpty()) {
-            V2ControlServer server = V2ControlServer.recovery(configuration.issues(), port, auth);
-            server.start();
-            Stowling.LOGGER.warn("Stowling configuration requires repair. Open the console "
-                    + "on loopback port {} for details.", port);
-            return new StowlingRuntime(null, null, () -> {}, server, List.of(httpShutdown(server)));
+            var panel = new WebPanel(configDirectory, (port, auth) ->
+                    V2ControlServer.recovery(configuration.issues(), port, auth));
+            Stowling.LOGGER.warn("Stowling configuration requires repair. "
+                    + "Enable the web panel in the in-game menu for details.");
+            return new StowlingRuntime(null, null, () -> {}, panel, List.of(httpShutdown(panel)));
         }
         var configs = configuration.configs();
         var storageSettings = configuration.storageSettings();
@@ -172,29 +168,28 @@ public final class StowlingRuntime implements AutoCloseable {
         ).withCategoryScanner(new dev.stowling.client.automation.MinecraftCategoryScan(
                 minecraft, scheduler)::read, versions);
 
-        V2ControlServer server = V2ControlServer.loopback(service, port, auth, taskRuns);
-        if (versions.containsKey("litematica")) {
-            server.setLitematicaSelection(() -> LitematicaSelection.read(minecraft, scheduler));
-        }
+        var panel = new WebPanel(configDirectory, (port, auth) -> {
+            var server = V2ControlServer.loopback(service, port, auth, taskRuns);
+            if (versions.containsKey("litematica")) {
+                server.setLitematicaSelection(() -> LitematicaSelection.read(minecraft, scheduler));
+            }
+            return server;
+        });
         var baritoneCleanup = new BaritoneClientCleanup(
                 BaritoneAPI.getProvider().getPrimaryBaritone());
         StowlingRuntime runtime = new StowlingRuntime(
-                taskRuns, shulkers, warehouse::observeContext, server, List.of(
+                taskRuns, shulkers, warehouse::observeContext, panel, List.of(
                         new ClientShutdownSequence.ShutdownStep("Baritone", baritoneCleanup::close),
-                        httpShutdown(server)
+                        httpShutdown(panel)
                 ));
-        server.start();
         MinecraftContainerInteractions.onContainerCacheChange(warehouseChanged);
-        Stowling.LOGGER.info(
-                "Stowling movement runtime started on loopback port {}",
-                port
-        );
+        Stowling.LOGGER.info("Stowling movement runtime started");
         MinecraftInventoryPickups.setCollectionListener(taskRuns::receivedPickup);
         return runtime;
     }
 
-    int consolePort() {
-        return console.localAddress().getPort();
+    WebPanel webPanel() {
+        return panel;
     }
 
     public void tick() {
@@ -220,8 +215,8 @@ public final class StowlingRuntime implements AutoCloseable {
         shutdownSequence.close();
     }
 
-    private static ClientShutdownSequence.ShutdownStep httpShutdown(V2ControlServer server) {
-        return new ClientShutdownSequence.ShutdownStep("HTTP server", server::stop);
+    private static ClientShutdownSequence.ShutdownStep httpShutdown(WebPanel panel) {
+        return new ClientShutdownSequence.ShutdownStep("HTTP server", panel::close);
     }
 
     private static List<InventoryInfo> inventory(

@@ -142,13 +142,15 @@ public final class V2ControlServer implements AutoCloseable {
             sync = service.syncVersions();
             checkConfig = service::checkExternalConfig;
         }
-        if (auth.enabled) sync.changed(SyncVersionTracker.Domain.AUTH);
-        auth.onChange(() -> sync.changed(SyncVersionTracker.Domain.AUTH));
         var files = new LinkedHashMap<>(loadStaticContent());
-        AUTH_FILES.forEach((path, type) -> {
-            var file = read("stowling-web" + path, type, false);
-            if (file != null) files.put(path, file);
-        });
+        if (auth.enabled) {
+            sync.changed(SyncVersionTracker.Domain.AUTH);
+            auth.onChange(() -> sync.changed(SyncVersionTracker.Domain.AUTH));
+            AUTH_FILES.forEach((path, type) -> {
+                var file = read("stowling-web" + path, type, false);
+                if (file != null) files.put(path, file);
+            });
+        }
         files.replaceAll((path, file) -> file.contentType().startsWith("text/html")
                 ? versionedPage(file, files) : file);
         this.staticContent = Map.copyOf(files);

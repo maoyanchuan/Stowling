@@ -68,16 +68,22 @@ public final class WebAuthStore {
     static WebAuthStore disabled() { return new WebAuthStore(null, false); }
 
     public static synchronized WebAuthStore load(Path directory) throws IOException {
+        return load(directory, false);
+    }
+
+    // The in-game setting takes precedence over the legacy flag in the account file.
+    static synchronized WebAuthStore load(Path directory, boolean enable) throws IOException {
         Path file = directory.resolve("stowling-web-auth.json");
         if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
-            var store = new WebAuthStore(file, false);
+            var store = new WebAuthStore(file, enable);
             store.persist(store.accounts);
             return store;
         }
         try {
             JsonObject json = object(Files.readString(file));
             requireFields(json, Set.of("enabled", "users"));
-            var store = new WebAuthStore(file, requiredBoolean(json, "enabled"));
+            boolean legacyEnabled = requiredBoolean(json, "enabled");
+            var store = new WebAuthStore(file, enable || legacyEnabled);
             var names = new HashSet<String>();
             for (var item : array(json, "users")) {
                 JsonObject entry = jsonObject(item, "user");

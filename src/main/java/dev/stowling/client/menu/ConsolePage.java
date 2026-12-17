@@ -9,7 +9,8 @@ enum ConsolePage {
     COORDINATES("coordinates"),
     ZONES("category-zones"),
     BACKPACK("backpack"),
-    STORAGE("storage");
+    STORAGE("storage"),
+    ACCOUNTS("accounts");
 
     private final String page;
 

@@ -66,7 +66,7 @@ final class WebViews {
                 "completedSteps", run.completedSteps(), "totalSteps", run.totalSteps());
     }
 
-    static Object directory(CoordinateDirectory data, String view) {
+    static Object directory(CoordinateDirectory data, String view, boolean litematicaInstalled) {
         if ("library".equals(view) || "picker".equals(view)) {
             var zones = data.categoryZones().stream().map(zone -> {
                 var summary = new LinkedHashMap<String, Object>();
@@ -81,8 +81,14 @@ final class WebViews {
                 }
                 return summary;
             }).toList();
-            return Map.of("revision", data.revision(), "coordinates", data.coordinates(),
-                    "regions", data.regions(), "categoryZones", zones, "catalog", data.catalog());
+            var result = new LinkedHashMap<String, Object>();
+            result.put("revision", data.revision());
+            result.put("coordinates", data.coordinates());
+            result.put("regions", data.regions());
+            result.put("categoryZones", zones);
+            result.put("catalog", data.catalog());
+            if ("library".equals(view)) result.put("litematicaInstalled", litematicaInstalled);
+            return result;
         }
         if (view != null && view.startsWith("zone:")) {
             var zone = data.categoryZones().stream().filter(item -> view.equals("zone:" + item.id()))

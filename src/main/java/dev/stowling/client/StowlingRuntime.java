@@ -170,6 +170,9 @@ public final class StowlingRuntime implements AutoCloseable {
                 minecraft, scheduler)::read, versions);
 
         V2ControlServer server = V2ControlServer.loopback(service, port, auth, taskRuns);
+        if (versions.containsKey("litematica")) {
+            server.setLitematicaSelection(() -> LitematicaSelection.read(minecraft, scheduler));
+        }
         var baritoneCleanup = new BaritoneClientCleanup(
                 BaritoneAPI.getProvider().getPrimaryBaritone());
         StowlingRuntime runtime = new StowlingRuntime(taskRuns, shulkers, warehouse::observeContext, List.of(

@@ -396,6 +396,10 @@
                                         <input id="coordinate-radius" name="radius" type="number" min="0"
                                                max="128" step="1" required>
                                     </label>
+                                    <div class="projection-actions" hidden>
+                                        <button class="ghost" type="button" data-projection="first">用投影角点 1</button>
+                                        <button class="ghost" type="button" data-projection="second">用投影角点 2</button>
+                                    </div>
                                     <p class="coord-paste-hint">在 X / Y / Z 任意一格粘贴一整组三个整数坐标，校验有效后将自动填入。</p>
                                 </div>
                             </div>
@@ -442,6 +446,9 @@
                                             </label>
                                         </div>
                                     </fieldset>
+                                </div>
+                                <div class="projection-actions" hidden>
+                                    <button class="ghost" type="button" data-projection="region">读取投影选区</button>
                                 </div>
                                 <p class="coord-paste-hint">每个角点均支持直接粘贴一整组 X Y Z 整数坐标。</p>
                                 <div class="coord-section-card region-storage-card">
@@ -825,6 +832,9 @@
                                                            step="1"
                                                            required>
                                                 </label>
+                                            </div>
+                                            <div class="projection-actions" hidden>
+                                                <button class="ghost" type="button" data-projection="overall">用投影选区填入总选区</button>
                                             </div>
                                         </fieldset>
     <section id="category-scan-panel" class="category-scan-panel" hidden>

@@ -38,6 +38,7 @@
     let directory = null;
     let busy = false;
     let dirty = false;
+    let projectionRequest = null;
     const state = {
         selectedId: coordinates[0]?.id || "",
         editorKind: coordinates[0]?.kind || "point",
@@ -714,6 +715,40 @@
             values.push(parsed);
         }
         return values;
+    }
+
+    async function importProjection(target) {
+        if (busy || !S.isConnected()) return;
+        const request = Symbol();
+        projectionRequest = request;
+        const current = () => request === projectionRequest && nodes.form.isConnected && !busy;
+        setStatus("正在读取投影选区…");
+        try {
+            const area = await S.request("/v1/coordinates/litematica");
+            if (!current()) return;
+            const fields = target === "overall" ? nodes.categoryOverall : nodes.region;
+            const point = target === "first" || target === "second";
+            const corners = point ? [target] : ["first", "second"];
+            const entries = corners.flatMap(key => ["x", "y", "z"].map(axis => ({
+                input: (point ? nodes : fields[key])[axis],
+                value: area?.[key + axis.toUpperCase()]
+            })));
+            if (entries.some(({value}) => !Number.isInteger(value) || value < -2147483648 || value > 2147483647)) {
+                throw new Error("投影角点无效，请检查选区或手动填写。");
+            }
+            // Apply the complete bounds before notifying the layout editor of the change.
+            for (const {input, value} of entries) input.value = String(value);
+            projectionRequest = null;
+            entries[0].input.dispatchEvent(new Event("input", {bubbles: true}));
+            entries[0].input.dispatchEvent(new Event("change", {bubbles: true}));
+            if (target !== "overall" || nodes.status.dataset.scanBlocked !== "true") {
+                setStatus("已填入投影坐标，请核对后保存。", "success");
+            }
+        } catch (error) {
+            if (current()) setStatus(error.message || "读取投影选区失败，请手动填写。", "error");
+        } finally {
+            if (projectionRequest === request) projectionRequest = null;
+        }
     }
 
     /** @param {...HTMLInputElement} inputs @returns {void} */
@@ -1531,6 +1566,7 @@
 
     /** @param {Coordinate} coordinate @returns {void} */
     function populateEditor(coordinate) {
+        projectionRequest = null;
         const kind = state.editorKind || coordinate.kind || "point";
         nodes.form.dataset.editorKind = kind;
         nodes.kindPicker.hidden = !state.showKindPicker;
@@ -2535,6 +2571,7 @@
         const draft = selectedCoordinate();
         if ((dirty || draft && !draft.saved)
                 && !window.confirm("当前有未保存的修改，放弃修改并继续？")) return false;
+        projectionRequest = null;
         dirty = false;
         supportController?.invalidateQueries?.();
         return true;
@@ -2606,6 +2643,9 @@
     /** @param {boolean} [refreshEditor] @returns {Promise<void>} */
     async function loadDirectory(refreshEditor = true) {
         const response = await S.request("/v1/coordinate-resources", {view: "library"});
+        nodes.form.querySelectorAll(".projection-actions").forEach(row => {
+            row.hidden = !response.litematicaInstalled;
+        });
         // A folder edit changes placement, not the zone currently open in the form.
         if (!refreshEditor && selectedCoordinate()?.kind === "category-zone") {
             if (response.revision !== directory.revision) {
@@ -2741,6 +2781,10 @@
 
     nodes.form.addEventListener("input", event => {
         if (event.target?.closest?.("[data-preview-isolated='true'], [data-support-ui-only='true']")) return;
+        if (projectionRequest) {
+            projectionRequest = null;
+            setStatus("已保留手动输入的内容。");
+        }
         dirty = true;
     });
     nodes.form.addEventListener("change", event => {
@@ -4854,6 +4898,9 @@
     nodes.duplicate.addEventListener("click", duplicateCoordinate);
     nodes.remove.addEventListener("click", deleteCoordinate);
     nodes.radius.required = false;
+    nodes.form.querySelectorAll("[data-projection]").forEach(button => {
+        button.addEventListener("click", () => importProjection(button.dataset.projection));
+    });
     bindValidatedCoordinateTriple(nodes.x, nodes.y, nodes.z);
     for (const fields of [nodes.region, nodes.categoryOverall]) {
         for (const corner of [fields.first, fields.second]) {

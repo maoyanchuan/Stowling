@@ -42,6 +42,7 @@ import dev.stowling.v2.control.TaskTriggerUpdateRequest;
 import dev.stowling.v2.control.TaskUpdateRequest;
 import dev.stowling.v2.control.V2ControlService;
 import dev.stowling.v2.control.V2NotFoundException;
+import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.RegionStorageMode;
 import dev.stowling.v2.model.TaskInterruptionMode;
 import dev.stowling.v2.model.TaskPriority;
@@ -75,6 +76,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 public final class V2ControlServer implements AutoCloseable {
     private static final int MAX_REQUEST_BYTES = 64 * 1024;
@@ -100,6 +102,11 @@ public final class V2ControlServer implements AutoCloseable {
     private HttpServer server;
     private ExecutorService executor;
     private SyncEventHub events;
+    private Supplier<AreaBounds> litematicaSelection;
+
+    public void setLitematicaSelection(Supplier<AreaBounds> reader) {
+        litematicaSelection = Objects.requireNonNull(reader);
+    }
 
     public V2ControlServer(InetSocketAddress address, V2ControlService service) {
         this(address, Objects.requireNonNull(service, "service"), List.of(), WebAuthStore.disabled(), null);
@@ -557,11 +564,18 @@ public final class V2ControlServer implements AutoCloseable {
             }
             return;
         }
+        if ("/v1/coordinates/litematica".equals(path)) {
+            requireMethod(method, "GET");
+            requireEmpty(body);
+            if (litematicaSelection == null) throw new IllegalStateException("未安装投影模组。");
+            sendJson(exchange, 200, litematicaSelection.get());
+            return;
+        }
         if ("/v1/coordinate-resources".equals(path)) {
             if ("GET".equals(method)) {
                 requireEmpty(body);
                 sendJson(exchange, 200, WebViews.directory(service.coordinateDirectory(),
-                        exchange.getRequestHeaders().getFirst(VIEW)));
+                        exchange.getRequestHeaders().getFirst(VIEW), litematicaSelection != null));
             } else {
                 requireMethod(method, "PUT");
                 JsonObject json = object(body);

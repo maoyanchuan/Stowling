@@ -2406,6 +2406,22 @@
     background: var(--accent-soft);
 }
 
+:root body[data-coordinate-editor] .projection-actions:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+:root body[data-coordinate-editor] .projection-actions button {
+    min-height: 30px;
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg);
+    font-size: 12px;
+}
+
 :root body[data-coordinate-editor] .coord-paste-hint,
 :root body[data-coordinate-editor] .layout-page-hint {
     margin: 6px 0 0;

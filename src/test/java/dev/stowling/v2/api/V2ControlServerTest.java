@@ -3121,6 +3121,33 @@ class V2ControlServerTest {
         }
     }
 
+    @Test
+    void litematicaIsOptionalAndReadsOnlyOnRequest() throws Exception {
+        String path = "/v1/coordinates/litematica";
+        try (var fixture = fixture()) {
+            var library = object(fixture.send("/v1/coordinate-resources", "GET", null, "X-Stowling-View", "library"));
+            assertFalse(library.get("litematicaInstalled").getAsBoolean());
+            assertEquals(409, fixture.send(path, "GET", null).statusCode());
+        }
+        var store = new ConfigStore(directory.resolve("stowling.json"));
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var server = V2ControlServer.loopback(service, 0);
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        server.setLitematicaSelection(() -> {
+            reads.incrementAndGet();
+            return new dev.stowling.v2.model.AreaBounds(-37, -43, 82, -25, -43, 92);
+        });
+        try (var fixture = new Fixture(server)) {
+            var library = object(fixture.send("/v1/coordinate-resources", "GET", null, "X-Stowling-View", "library"));
+            assertTrue(library.get("litematicaInstalled").getAsBoolean());
+            assertEquals(0, reads.get());
+            var area = object(fixture.send(path, "GET", null));
+            assertEquals(-37, area.get("firstX").getAsInt());
+            assertEquals(92, area.get("secondZ").getAsInt());
+            assertEquals(1, reads.get());
+        }
+    }
+
     private Fixture fixture() throws IOException {
         ConfigStore store = new ConfigStore(directory.resolve("stowling.json"));
         store.loadOrReset();

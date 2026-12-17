@@ -36,6 +36,7 @@ def build_mock_common(initial_state_js: str) -> str:
         }},
         async request(path, options = {{}}) {{
             if (path === '/v1/coordinate-resources') return copy(state);
+            if (path === '/v1/coordinates/litematica') return window.__readProjection();
             if (path === '/v1/category-zones/scan/diagnostics') return {{records: []}};
             const body = JSON.parse(options.body || '{{}}');
             if (path === '/v1/category-zones/scan') {{
@@ -266,16 +267,81 @@ def mount_page(playwright: Any, state_js: str = SAMPLE_STATE_JS) -> tuple[Any, A
 
 
 @pytest.fixture
-def redesign_page() -> Iterator[Any]:
+def redesign_page(request: Any) -> Iterator[Any]:
     playwright = pytest.importorskip("playwright.sync_api")
     with playwright.sync_playwright() as runtime:
         try:
-            browser, page = mount_page(runtime)
+            browser, page = mount_page(runtime, getattr(request, "param", SAMPLE_STATE_JS))
         except playwright.Error as error:
             pytest.skip(f"Playwright Chromium is required: {error}")
         yield page
         assert not page._page_errors, f"Unexpected page errors: {page._page_errors}"
         browser.close()
+
+
+def test_litematica_absent_hides_actions(redesign_page: Any) -> None:
+    page = redesign_page
+    page.locator('[data-coordinate-id="pt-1"]').click()
+    assert page.locator(".projection-actions[hidden]").count() == 3
+    assert page.locator("#coordinate-x").is_editable()
+
+
+WITH_PROJECTION = "({...(" + SAMPLE_STATE_JS + "), litematicaInstalled: true})"
+
+
+@pytest.mark.parametrize("redesign_page", [WITH_PROJECTION], indirect=True, ids=["installed"])
+def test_litematica_imports_points_and_bounds(redesign_page: Any) -> None:
+    page = redesign_page
+    page.evaluate("""() => {
+        window.__readProjection = () => ({firstX:-37, firstY:-43, firstZ:82, secondX:-25, secondY:-43, secondZ:92});
+    }""")
+    first, second = ["-37", "-43", "82"], ["-25", "-43", "92"]
+
+    def values(prefix: str) -> list[str]:
+        return [page.locator(f"#{prefix}-{axis}").input_value() for axis in "xyz"]
+
+    page.locator('[data-coordinate-id="pt-1"]').click()
+    for key, expected in [("first", first), ("second", second)]:
+        page.locator(f'[data-projection="{key}"]').click(timeout=3000)
+        assert values("coordinate") == expected
+        assert page.locator("#coordinate-radius").input_value() == "3"
+    for resource, key, prefix in [("reg-1", "region", "region"), ("scan-zone-1", "overall", "category-overall")]:
+        page.locator(f'[data-coordinate-id="{resource}"]').click()
+        if key == "overall":
+            page.locator("#zone-tab-layout").click()
+        page.locator(f'[data-projection="{key}"]').click(timeout=3000)
+        assert values(prefix + "-first") == first
+        assert values(prefix + "-second") == second
+        assert page.locator(f"#{prefix}-second-x").is_editable()
+    assert page.locator('#coordinate-form button[type="submit"]').is_disabled()
+    assert page.locator("#editor-status").get_attribute("data-scan-blocked") == "true"
+    assert page.evaluate("window.__lastSavedBody") is None
+
+
+@pytest.mark.parametrize("redesign_page", [WITH_PROJECTION], indirect=True, ids=["installed"])
+def test_litematica_keeps_inputs_on_failure_and_late_reply(redesign_page: Any) -> None:
+    page = redesign_page
+    page.locator('[data-coordinate-id="reg-1"]').click()
+    button = page.locator('[data-projection="region"]')
+    page.locator("#region-first-x").fill("49")
+    page.evaluate("() => {window.__readProjection = () => {throw Error('投影版本不兼容')}}")
+    button.click()
+    assert "不兼容" in page.locator("#editor-status").text_content()
+    page.evaluate("() => {window.__readProjection = () => ({firstX:3,firstY:4,firstZ:5})}")
+    button.click()
+    assert "无效" in page.locator("#editor-status").text_content()
+    assert page.locator("#region-first-x").input_value() == "49"
+    page.evaluate("() => {window.__readProjection = () => new Promise(resolve => window.finishRead = resolve)}")
+    button.click()
+    page.locator("#region-first-x").fill("77")
+    page.evaluate("window.finishRead({firstX:3,firstY:4,firstZ:5,secondX:6,secondY:7,secondZ:8})")
+    assert page.locator("#region-first-x").input_value() == "77"
+    assert page.locator("#region-second-z").input_value() == "5"
+    button.click()
+    page.locator('[data-coordinate-id="pt-1"]').click()
+    page.evaluate("window.finishRead({firstX:3,firstY:4,firstZ:5,secondX:6,secondY:7,secondZ:8})")
+    assert page.locator("#coordinate-x").input_value() == "10"
+    assert page.locator("#region-first-x").input_value() == "77"
 
 
 def test_xyz_paste_validates_all_three_integers(redesign_page: Any) -> None:

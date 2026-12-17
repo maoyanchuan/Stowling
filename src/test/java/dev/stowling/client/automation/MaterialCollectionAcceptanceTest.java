@@ -114,6 +114,21 @@ class MaterialCollectionAcceptanceTest {
         service = new V2ControlServiceImpl(store, manager, List::of);
     }
 
+    @Test void firstOrdinaryRegionWinsEvenAfterCategoryAndBeforeCloserRegion() {
+        var preferred = new BlockPosition(15, 64, 0);
+        world.chest(preferred, glass(4));
+        world.chest(SOURCE, glass(60));
+        world.chest(SAMPLE, glass(64));
+        save("{\"minecraft:glass\":10}", null, Map.of("sourceZoneRefs",
+                "[\"category-zone:" + ZONE.id() + "\",\"region:" + BOX_AREA.id()
+                        + "\",\"" + REGION + "\"]"));
+        run(TaskRunState.SUCCEEDED);
+        assertEquals(Map.of(), stock(preferred));
+        assertEquals(Map.of(GLASS, 54), stock(SOURCE));
+        assertEquals(Map.of(GLASS, 10), stock(DELIVERY));
+        assertTrue(offers(SAMPLE, true).isEmpty());
+    }
+
     @Test void folderCombinesTwoZonesAndIgnoresDuplicateSelectionAndSamples() {
         var folder = new TaskFolderDefinition(UUID.randomUUID(), "材料");
         var other = new CategoryZoneDefinition(UUID.randomUUID(), "副区",

@@ -1552,6 +1552,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private MaterialCollectionPreparation.Result plan;
         private WarehouseModule warehouse;
         private List<ContainerTarget> sources;
+        private final Set<BlockPosition> preferredSources = new LinkedHashSet<>();
+        private boolean firstRegion = true;
         private final Deque<ResourceReference> remainingSources = new ArrayDeque<>();
         private final List<ContainerTarget> candidates = new ArrayList<>();
         private final List<AreaBounds> sampleAreas = new ArrayList<>();
@@ -1616,7 +1618,14 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 }
                 if (scan != null) {
                     if (!scan.isDone()) return TaskModuleResult.waiting("正在扫描取货区域");
-                    candidates.addAll(MaterialCollectionPreparation.containers(scan.join(), excluded));
+                    var regionBins = MaterialCollectionPreparation.containers(scan.join(), excluded);
+                    if (firstRegion) {
+                        for (var target : regionBins) {
+                            preferredSources.add(context.workspace().warehouse().position(target));
+                        }
+                        firstRegion = false;
+                    }
+                    candidates.addAll(regionBins);
                     scan = null;
                     resolveNextSource();
                 } else if (!remainingSources.isEmpty()) {
@@ -1807,7 +1816,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             }
             var item = new WarehouseModule.Item(id, wanted, stackLimit(id));
             var before = context.workspace().managedItems();
-            var take = warehouse.withdraw(sources, List.of(item));
+            var take = warehouse.withdrawPreferred(sources, preferredSources, List.of(item));
             withdrawal = take;
             run(take, result -> {
                 withdrawal = null;

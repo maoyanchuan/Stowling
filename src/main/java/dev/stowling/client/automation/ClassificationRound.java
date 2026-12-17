@@ -62,6 +62,7 @@ final class ClassificationRound implements TaskModuleExecutor {
     // Direct stops always come first, even on a trip carrying last trip's leftovers.
     private final Set<String> deferred = new HashSet<>();
     private final Set<String> carryOver = new HashSet<>();
+    private final Set<String> forecastAttempts = new HashSet<>();
     private final Set<String> needsShell = new LinkedHashSet<>();
     private final Map<String, ArrayDeque<ContainerTarget>> collectedShells = new HashMap<>();
     private boolean refilled;
@@ -260,6 +261,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             supplies.clear();
             returning = false;
             needsShell.clear();
+            forecastAttempts.clear();
             collectedShells.clear();
             checkedSupplies.clear();
             refilled = false;
@@ -943,6 +945,59 @@ final class ClassificationRound implements TaskModuleExecutor {
         });
     }
 
+    static boolean considerSpare(SmartRefresh.Advice advice, StoragePolicy policy,
+            CacheSnapshot previous, String item, int count, int limit) {
+        if (!advice.frequent() || advice.uncertain() || previous == null
+                || policy.mode() == StorageMode.NORMAL || policy.partialBoxDestinationRef() != null
+                || !StoragePackingPlanner.canPack(policy.allowPartialBoxes(), count, 0, limit)) return false;
+        var bin = ClassificationBin.inspect(previous, item);
+        if (bin.boxes().stream().anyMatch(b -> b.kind() == PARTIAL_BOX
+                && b.contents().containsKey(item))) return false;
+        if (policy.mode() == StorageMode.BOX_ONLY) return true;
+        int space = policy.ordered() ? WarehouseQuota.inspect(previous, policy, item, limit).looseSpace()
+                : bin.looseSpace(policy, limit);
+        return count > space && StoragePackingPlanner.canPack(policy.allowPartialBoxes(),
+                count - space, 0, limit);
+    }
+
+    private boolean spareOnWay(TransportPlanner.Action action, ClassificationCargo.Route candidate,
+            Map<String, Integer> carried, BackpackModule.Contents pack) {
+        String item = action.id();
+        if (action.kind() != TransportPlanner.Kind.DELIVER || returning || pack.freeSlots() < 2
+                || candidate.targets().isEmpty() || overflowProgress.containsKey(item)
+                || cargo.identity(item).kind() != LOOSE || forecastAttempts.contains(item)
+                || carried.keySet().stream().anyMatch(k -> cargo.identity(k).kind() == EMPTY_BOX)) return false;
+        var target = candidate.targets().getFirst();
+        if (!stand(target).equals(action.stand()) || failedTargets.contains(target.physicalPosition())
+                || failedPlacementTargets.contains(target.physicalPosition())) return false;
+        var stock = context.workspace().warehouse();
+        var advice = stock.advice(target, ItemIdentity.base(item), false);
+        if (!advice.frequent() || !considerSpare(advice, target.storagePolicy(),
+                stock.recorded(target).filter(CacheSnapshot.class::isInstance)
+                        .map(CacheSnapshot.class::cast).orElse(null),
+                item, carried.get(item), cargo.identity(item).stackLimit())) return false;
+        var from = here();
+        var shells = sourceShells();
+        var onPath = shells.keySet().stream().filter(t ->
+                GlobalRoutePlanner.onWay(from, stand(t), action.stand(), 0)).toList();
+        var source = ClassificationTrips.first(from, onPath);
+        if (source != null) {
+            forecastAttempts.add(item);
+            fetch(source, Map.of(shells.get(source), 1), WithdrawalPlacement.HOTBAR_FIRST, true);
+            return true;
+        }
+        var policy = context.workspace().cleanupPolicy().emptyBoxWarehouse();
+        if (policy == null || !policy.enabled()) return false;
+        var bins = facility(ResourceReference.parse(policy.warehouseRef())).stream()
+                .filter(t -> !checkedSupplies.contains(t)
+                        && GlobalRoutePlanner.onWay(from, stand(t), action.stand(), 0)).toList();
+        source = ClassificationTrips.first(from, bins);
+        if (source == null) return false;
+        forecastAttempts.add(item);
+        collectWarehouseShells(source, 1, 1);
+        return true;
+    }
+
     private boolean beginDelivery(Collection<String> ready) {
         var carried = backpack();
         var pack = context.inventory().backpackContents().orElseThrow();
@@ -982,7 +1037,8 @@ final class ClassificationRound implements TaskModuleExecutor {
         var entry = cargo.identity(action.id());
         var candidate = itemRoute(entry);
         if (entry.kind() == FULL_BOX && surveyQuota(candidate.targets())) return true;
-        if (!stopping && !yieldRequested && collectPackingShells(carried, pack, action)) return true;
+        if (!stopping && !yieldRequested && (collectPackingShells(carried, pack, action)
+                || spareOnWay(action, candidate, carried, pack))) return true;
         key = action.id();
         needsShell.remove(key);
         supplies.remove(key);
@@ -1231,7 +1287,9 @@ final class ClassificationRound implements TaskModuleExecutor {
             }
             // Only an external half-box point may still be unknown after reading the main chest.
             var snapshot = deposits.snapshot(target);
-            if (snapshot == null) readBin(target, count);
+            if (snapshot == null || context.workspace().warehouse().advice(target).checkBeforeRelying()) {
+                readBin(target, count);
+            }
             else planBin(target, snapshot, count);
             return;
         }

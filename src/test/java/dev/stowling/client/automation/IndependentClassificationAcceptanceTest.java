@@ -1795,6 +1795,16 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(Map.of(STONE, 6), stock(NEXT));
     }
 
+    @Test void onlyFrequentBoxStorageSuggestsASpare() {
+        var hot = new dev.stowling.v2.runtime.modules.SmartRefresh.Advice(true, true, true, false, 1, 4);
+        var cold = new dev.stowling.v2.runtime.modules.SmartRefresh.Advice(true, false, false, false, 1, 0);
+        var previous = CacheSnapshot.from(27, List.of());
+        var policy = new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null);
+        assertTrue(ClassificationRound.considerSpare(hot, policy, previous, GLASS, 8, 64));
+        assertFalse(ClassificationRound.considerSpare(cold, policy, previous, GLASS, 8, 64));
+        assertFalse(ClassificationRound.considerSpare(hot, StoragePolicy.DEFAULT, previous, GLASS, 8, 64));
+    }
+
     @Test void takesNearbySupplyBeforeReturningForDistantUnrelatedStock() {
         glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
         stoneBin();

@@ -17,6 +17,53 @@ public final class GlobalRoutePlanner {
         return new TransportPlanner(cargo);
     }
 
+    /** Use only spare capacity. A speculative stop must never start a separate trip. */
+    public static boolean onWay(BlockPosition from, BlockPosition via, BlockPosition to,
+            double budget) {
+        return extra(from, via, to) <= budget + 1e-7;
+    }
+
+    private static double extra(BlockPosition from, BlockPosition via, BlockPosition to) {
+        return Math.max(0, RouteOrder.distance(from, via) + RouteOrder.distance(via, to)
+                - RouteOrder.distance(from, to));
+    }
+
+    /** Keep every required stop. Optional work shares a single detour budget for the route. */
+    public static <T> List<T> withChecks(BlockPosition start, List<T> required,
+            List<T> optional, java.util.function.Function<T, BlockPosition> stand,
+            double budget) {
+        if (required.isEmpty()) return List.of();
+        var groups = new LinkedHashMap<BlockPosition, List<T>>();
+        for (var visit : required) {
+            groups.computeIfAbsent(stand.apply(visit), k -> new ArrayList<>()).add(visit);
+        }
+        var path = new ArrayList<>(RouteOrder.from(start, List.copyOf(groups.keySet())));
+        var seen = new HashSet<>(required);
+        for (var check : optional) {
+            if (!seen.add(check)) continue;
+            var point = stand.apply(check);
+            if (!groups.containsKey(point)) {
+                int best = -1;
+                double cost = Double.POSITIVE_INFINITY;
+                var previous = start;
+                for (int i = 0; i < path.size(); i++) {
+                    double added = extra(previous, point, path.get(i));
+                    if (added < cost) {
+                        best = i;
+                        cost = added;
+                    }
+                    previous = path.get(i);
+                }
+                if (cost > budget + 1e-7) continue;
+                budget = Math.max(0, budget - cost);
+                path.add(best, point);
+                groups.put(point, new ArrayList<>());
+            }
+            groups.get(point).add(check);
+        }
+        return path.stream().flatMap(p -> groups.get(p).stream()).toList();
+    }
+
     public enum Timing {
         SAFETY, DIRECT, SUPPLY, FOLLOW_UP
     }

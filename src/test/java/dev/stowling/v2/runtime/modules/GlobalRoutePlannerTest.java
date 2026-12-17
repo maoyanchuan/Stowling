@@ -21,6 +21,19 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class GlobalRoutePlannerTest {
+    @Test
+    void optionalChecksShareOneBudgetAndNeverCauseAReturnTrip() {
+        var near = new BlockPosition(5, 64, 1);
+        var second = new BlockPosition(15, 64, 1);
+        var required = List.of(at(20), at(10));
+        assertEquals(List.of(near, at(10), at(20)), GlobalRoutePlanner.withChecks(at(0),
+                required, List.of(near, second, at(50), at(20)), p -> p, 0.25));
+        assertEquals(List.of(), GlobalRoutePlanner.withChecks(at(0), List.of(),
+                List.of(near), p -> p, 10));
+        assertEquals(true, GlobalRoutePlanner.onWay(at(0), at(3), at(9), 0));
+        assertEquals(false, GlobalRoutePlanner.onWay(at(0), at(12), at(9), 1));
+    }
+
     private final GlobalRoutePlanner planner = new GlobalRoutePlanner();
 
     private static BlockPosition at(int x) {

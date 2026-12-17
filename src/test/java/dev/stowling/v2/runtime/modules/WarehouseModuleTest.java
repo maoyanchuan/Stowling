@@ -62,6 +62,7 @@ class WarehouseModuleTest {
         final InventorySlotFixture slots = new InventorySlotFixture();
         PlayerInventorySnapshot backpack;
         int carried;
+        PickupScan scan = PickupScan.UNAVAILABLE;
         int firstConfirmed = 20;
         int unknown;
         int cancelledWalks;
@@ -83,7 +84,8 @@ class WarehouseModuleTest {
             var context = new TaskExecutionContext(this, ports.droppedItems(), ports.containerRegions(),
                     this, ports.containerWithdrawals(), ports.containerInspections(),
                     ports.categoryMarkerCache(), ports.foodConsumption(), ports.categoryZones(),
-                    Map.of(), Map.of(), Map.of(), workspace, inventory);
+                    Map.of(), Map.of(), Map.of(), workspace, inventory, StorageAutomationPort.UNAVAILABLE,
+                    Map.of(), workspace.shulkerPolicy(), scan);
             return WarehouseModule.forContext(context, this::open, boxes);
         }
 
@@ -399,6 +401,25 @@ class WarehouseModuleTest {
         var request = game.warehouse().stocktakeBestEffort(input);
         assertEquals(TaskModuleState.SUCCEEDED, finish(request).state());
         return game.opens;
+    }
+
+    @Test
+    void plansStocktakeAndEqualStockFromPlayerWithoutPromotingUnknownBins() {
+        var game = new Game();
+        game.scan = new PickupScan() {
+            public net.minecraft.world.phys.Vec3 playerPosition() {
+                return new net.minecraft.world.phys.Vec3(4.5, 64, 0.5);
+            }
+        };
+        var warehouse = game.warehouse();
+        var snapshot = new Slots(27, 1, Map.of(STONE, 64));
+        for (var bin : List.of(A, B, C)) game.live.put(bin, snapshot);
+        finish(warehouse.stocktake(List.of(A, B, C, A)));
+        assertEquals(List.of(C, B, A), game.opens);
+        game.walks.clear();
+        var take = warehouse.withdraw(List.of(A, chest(4), C), ORDER);
+        take.start();
+        assertEquals(List.of(C.position()), game.walks);
     }
 
     @Test

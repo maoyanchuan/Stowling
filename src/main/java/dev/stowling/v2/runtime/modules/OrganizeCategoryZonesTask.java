@@ -35,6 +35,7 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
     private final ArrayDeque<Segment> sections = new ArrayDeque<>();
     private int retryIndividually;
     private final Map<BlockPosition, ContainerTarget> targets = new LinkedHashMap<>();
+    private final Map<BlockPosition, Integer> firstZone = new LinkedHashMap<>();
     private final List<ContainerTarget> selected = new ArrayList<>();
     private Iterator<ContainerTarget> remaining;
     private int unknown;
@@ -143,6 +144,7 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
                 // Keep the entrance the original single-section scan would have returned.
                 target = new ContainerTarget(target.partner(), target.type(), null, null, target.position());
             }
+            firstZone.putIfAbsent(target.physicalPosition(), index);
             targets.putIfAbsent(target.physicalPosition(),
                     target.withStandingArea(binding.standingArea(), policy).forClassificationStanding());
         }
@@ -198,7 +200,17 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
         targets.values().forEach(t -> reserved.addAll(t.entrances()));
         var empty = receivers("emptyBoxRef", "空盒仓库");
         var overflow = receivers("overflowRef", "溢出区");
-        organization = context.storageAutomation().organize(context, List.copyOf(selected), overflow, empty);
+        // Filter and deduplicate first. A route may never move a chest to an earlier zone.
+        var groups = new LinkedHashMap<Integer, List<ContainerTarget>>();
+        for (var target : selected) {
+            int group = firstZone.get(target.physicalPosition());
+            groups.computeIfAbsent(group, ignored -> new ArrayList<>()).add(target);
+        }
+        var ordered = new ArrayList<ContainerTarget>();
+        for (var group : groups.values()) {
+            ordered.addAll(WarehouseRoute.order(context, group, t -> t));
+        }
+        organization = context.storageAutomation().organize(context, List.copyOf(ordered), overflow, empty);
         return report(organization.start());
     }
 

@@ -64,6 +64,7 @@ class OrganizeCategoryZonesTaskTest {
             target -> java.util.Optional.ofNullable(history.get(target.physicalPosition())));
     private Boolean cachedOnly;
     private boolean extraChests;
+    private List<Integer> expectedPositions = List.of(2);
     private int calls;
     private int scans;
     private boolean failScan;
@@ -116,6 +117,9 @@ class OrganizeCategoryZonesTaskTest {
                 base.containerTransfers(), base.containerWithdrawals(), base.containerInspections(),
                 base.categoryMarkerCache(), base.foodConsumption(), base.categoryZones(), StandardTaskModuleFactories.create());
         registry.setPickupScan(new PickupScan() {
+            public net.minecraft.world.phys.Vec3 playerPosition() {
+                return new net.minecraft.world.phys.Vec3(8.5, 64, 0);
+            }
             public WorldScanResult containers(RegionDefinition region, String dimension) {
                 scans++;
                 return scan.apply(region);
@@ -126,7 +130,7 @@ class OrganizeCategoryZonesTaskTest {
             public TaskModuleExecutor organize(TaskExecutionContext context, List<ContainerTarget> targets,
                     List<ContainerTarget> excess, List<ContainerTarget> shells) {
                 calls++;
-                assertEquals(1, targets.size());
+                assertEquals(expectedPositions, targets.stream().map(t -> t.position().x()).toList());
                 var box = targets.getFirst();
                 assertEquals(2, box.position().x());
                 assertEquals(policy, box.storagePolicy());
@@ -167,6 +171,16 @@ class OrganizeCategoryZonesTaskTest {
         return new CategoryBindingDefinition(UUID.randomUUID(), area(0, 0), area(x, x),
                 ContainerContentsCategoryRule.ID, List.of(), List.of(),
                 x == 2 ? feet : area(7, 7), x == 2 ? policy : StoragePolicy.DEFAULT);
+    }
+
+    @Test void groupsSharedStandsAfterThePlayersCurrentStand() {
+        expectedPositions = List.of(2, 1, 3);
+        var group = new CategoryZoneDefinition(UUID.randomUUID(), "路线",
+                List.of(section(1), section(2), section(3)));
+        var result = run(false, group, region -> new WorldScanResult("",
+                List.of(single(1), single(2), single(3)), List.of()));
+        assertEquals(TaskRunState.SUCCEEDED, result.state(), result.message());
+        assertEquals(1, calls);
     }
 
     @Test void scans493SavedPositionsInEightBatchesWithoutOpeningBoxes() {

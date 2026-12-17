@@ -2254,7 +2254,7 @@ body[data-page="tasks"] .task-console.task-console-d4 {
 /* ===== 1. Fixed-Height Monitor Stage / Auto-Expanding Config Stage ===== */
 body[data-page="tasks"] .task-hero-stage {
     width: 100%;
-    height: 560px;
+    height: 610px;
     border: 1px solid var(--line);
     border-radius: 16px;
     background: var(--panel);
@@ -2266,7 +2266,7 @@ body[data-page="tasks"] .task-hero-stage {
 
 body[data-page="tasks"] .task-hero-stage[data-mode="config"] {
     height: auto;
-    min-height: 560px;
+    min-height: 610px;
     overflow: visible;
     border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
 }
@@ -2334,11 +2334,44 @@ body[data-page="tasks"] .hero-mode-btn.is-active {
 
 body[data-page="tasks"] .hero-mode-btn[hidden],
 body[data-page="tasks"] .hero-slim-run-bar[hidden],
+body[data-page="tasks"] .hero-issue-pill[hidden],
 body[data-page="tasks"] .hero-action-group[hidden],
 body[data-page="tasks"] #hero-monitor-view[hidden],
 body[data-page="tasks"] #hero-config-view[hidden],
-body[data-page="tasks"] #hero-other-recent[hidden] {
+body[data-page="tasks"] #hero-other-recent[hidden],
+body[data-page="tasks"] .log-pinned-wrap[hidden] {
     display: none !important;
+}
+
+body[data-page="tasks"] .hero-issue-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    min-height: 30px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--warning) 44%, var(--line));
+    background: color-mix(in srgb, var(--warning) 13%, var(--panel));
+    color: var(--warning);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex: none;
+}
+
+body[data-page="tasks"] .hero-issue-pill.is-error {
+    border-color: color-mix(in srgb, var(--danger) 46%, var(--line));
+    background: color-mix(in srgb, var(--danger) 13%, var(--panel));
+    color: var(--danger);
+}
+
+body[data-page="tasks"] .hero-issue-pill-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    flex: none;
 }
 
 /* Slim Live Run Bar shown during task configuration */
@@ -3017,13 +3050,15 @@ body[data-page="tasks"] .task-draft-staging {
     display: none !important;
 }
 
-/* Soft Card presentation for each saved task inside the 3-column grid */
+/* Soft Card presentation for each saved task inside the 3-column grid (strictly equal height) */
 body[data-page="tasks"] .task-card-grid .pickup-task-module {
     --pickup-padding: 16px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 15px 17px 13px;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 98px;
+    padding: 14px 16px 12px;
     border: 1px solid var(--line);
     border-radius: 14px;
     background: var(--panel);
@@ -3037,6 +3072,14 @@ body[data-page="tasks"] .task-card-grid .pickup-task-module:hover {
 
 body[data-page="tasks"] .task-card-grid .pickup-task-module.is-card-active {
     border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+}
+
+body[data-page="tasks"] .task-card-grid .pickup-task-module.is-card-warn {
+    border-color: color-mix(in srgb, var(--warning) 44%, var(--line));
+}
+
+body[data-page="tasks"] .task-card-grid .pickup-task-module.is-card-error {
+    border-color: color-mix(in srgb, var(--danger) 46%, var(--line));
 }
 
 body[data-page="tasks"] .task-card-grid .pickup-task-module.is-stage-editing {
@@ -3084,16 +3127,10 @@ body[data-page="tasks"] .task-card-grid input.settings-switch {
 }
 
 body[data-page="tasks"] .task-card-grid .move-task-result,
-body[data-page="tasks"] .task-card-grid .refresh-task-timing {
-    padding: 0;
-    margin: 0;
-    font-size: 12.5px;
-    line-height: 1.45;
-    color: var(--muted);
-}
-
-body[data-page="tasks"] .task-card-grid .craft-restock-result {
-    padding: 0;
+body[data-page="tasks"] .task-card-grid .refresh-task-timing,
+body[data-page="tasks"] .task-card-grid .craft-restock-result,
+body[data-page="tasks"] .task-card-grid .task-card-draft-desc {
+    display: none !important;
 }
 
 body[data-page="tasks"] .task-card-grid .pickup-task-body {
@@ -3117,6 +3154,18 @@ body[data-page="tasks"] .task-card-d4-meta {
     align-items: center;
     gap: 6px;
     min-width: 0;
+    overflow: hidden;
+}
+
+body[data-page="tasks"] .task-card-d4-kind {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body[data-page="tasks"] .task-card-d4-hint {
+    flex: none;
+    white-space: nowrap;
 }
 
 body[data-page="tasks"] .task-card-d4-dot {
@@ -3136,6 +3185,40 @@ body[data-page="tasks"] .pickup-task-module.is-card-active .task-card-d4-dot {
 body[data-page="tasks"] .pickup-task-module.is-card-active .task-card-d4-kind {
     color: var(--accent-strong);
     font-weight: 600;
+}
+
+body[data-page="tasks"] .pickup-task-module.is-card-warn .task-card-d4-dot {
+    background: var(--warning);
+    opacity: 1;
+}
+
+body[data-page="tasks"] .pickup-task-module.is-card-warn .task-card-d4-kind {
+    color: var(--warning);
+    font-weight: 600;
+}
+
+body[data-page="tasks"] .pickup-task-module.is-card-error .task-card-d4-dot {
+    background: var(--danger);
+    opacity: 1;
+}
+
+body[data-page="tasks"] .pickup-task-module.is-card-error .task-card-d4-kind {
+    color: var(--danger);
+    font-weight: 600;
+}
+
+body[data-page="tasks"] .task-card-d4-hint.is-issue-link {
+    color: var(--warning);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+body[data-page="tasks"] .pickup-task-module.is-card-error .task-card-d4-hint.is-issue-link {
+    color: var(--danger);
+}
+
+body[data-page="tasks"] .task-card-d4-hint.is-issue-link:hover {
+    text-decoration: underline;
 }
 
 body[data-page="tasks"] .pickup-task-module.is-stage-editing .task-card-d4-hint {
@@ -3288,6 +3371,435 @@ body[data-page="tasks"] .task-creator-dialog .move-task-option {
 .task-cleanup-inline {
     display: grid;
     gap: 2px;
+}
+
+/* ===== 5c. Log Panel Filter Chips, Pinned Anomaly Card & Visual Log Timeline ===== */
+body[data-page="tasks"] .hero-monitor-grid .task-log-panel .rail-heading-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+}
+
+body[data-page="tasks"] .log-filter-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 2px;
+}
+
+body[data-page="tasks"] .log-filter-chip {
+    height: 24px;
+    min-height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+body[data-page="tasks"] .log-filter-chip:hover {
+    color: var(--text);
+    border-color: var(--input-border);
+}
+
+body[data-page="tasks"] .log-filter-chip[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-strong);
+    font-weight: 600;
+}
+
+body[data-page="tasks"] .log-filter-chip.is-issue-chip[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--warning) 18%, var(--panel));
+    border-color: color-mix(in srgb, var(--warning) 48%, var(--line));
+    color: var(--warning);
+}
+
+body[data-page="tasks"] .log-pinned-wrap {
+    flex: none;
+    padding: 10px 14px 2px;
+}
+
+body[data-page="tasks"] .log-pinned-card {
+    border-radius: 11px;
+    border: 1px solid color-mix(in srgb, var(--warning) 42%, var(--line));
+    border-left: 3.5px solid var(--warning);
+    background: color-mix(in srgb, var(--warning) 10%, var(--panel));
+    overflow: hidden;
+    transition: box-shadow 180ms ease-out;
+}
+
+body[data-page="tasks"] .log-pinned-card.has-error {
+    border-color: color-mix(in srgb, var(--danger) 44%, var(--line));
+    border-left-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 10%, var(--panel));
+}
+
+body[data-page="tasks"] .log-pinned-card.is-flash {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 26%, transparent);
+}
+
+body[data-page="tasks"] .log-pinned-card.has-error.is-flash {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 26%, transparent);
+}
+
+body[data-page="tasks"] .log-pinned-single,
+body[data-page="tasks"] .log-pinned-subrow {
+    padding: 8px 11px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+}
+
+body[data-page="tasks"] .log-pinned-head {
+    padding: 7px 11px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px dashed color-mix(in srgb, var(--warning) 36%, var(--line));
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--warning);
+}
+
+body[data-page="tasks"] .log-pinned-card.has-error .log-pinned-head {
+    border-bottom-color: color-mix(in srgb, var(--danger) 32%, var(--line));
+    color: var(--danger);
+}
+
+body[data-page="tasks"] .log-pinned-head.is-collapsed {
+    border-bottom: 0;
+}
+
+body[data-page="tasks"] .log-pinned-head-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+body[data-page="tasks"] .log-pinned-rows {
+    display: flex;
+    flex-direction: column;
+    max-height: 124px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+}
+
+body[data-page="tasks"] .log-pinned-subrow {
+    background: color-mix(in srgb, var(--panel) 72%, transparent);
+    border-top: 1px dashed color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+body[data-page="tasks"] .log-pinned-subrow:first-child {
+    border-top: 0;
+}
+
+body[data-page="tasks"] .log-pinned-main {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 7px;
+    min-width: 0;
+    flex: 1;
+    font-size: 12.5px;
+}
+
+body[data-page="tasks"] .log-pin-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 700;
+    background: var(--panel);
+    color: var(--warning);
+    border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--line));
+    white-space: nowrap;
+    flex: none;
+}
+
+body[data-page="tasks"] .log-pin-tag.is-error {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 42%, var(--line));
+}
+
+body[data-page="tasks"] .log-pinned-task {
+    font-weight: 700;
+    color: var(--text);
+    white-space: nowrap;
+}
+
+body[data-page="tasks"] .log-pinned-badge {
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: color-mix(in srgb, var(--warning) 20%, var(--panel));
+    color: var(--warning);
+    white-space: nowrap;
+}
+
+body[data-page="tasks"] .log-pinned-badge.is-error {
+    background: color-mix(in srgb, var(--danger) 18%, var(--panel));
+    color: var(--danger);
+}
+
+body[data-page="tasks"] .log-pinned-summary {
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+body[data-page="tasks"] .log-pinned-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+}
+
+body[data-page="tasks"] .log-pin-btn {
+    height: 26px;
+    min-height: 26px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+body[data-page="tasks"] .log-pin-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent-strong);
+}
+
+body[data-page="tasks"] .log-pin-btn.is-open {
+    background: var(--theme-primary, var(--accent));
+    border-color: var(--theme-primary, var(--accent));
+    color: var(--theme-primary-text, #fffef8);
+}
+
+body[data-page="tasks"] .log-pin-dismiss {
+    height: 26px;
+    min-height: 26px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+body[data-page="tasks"] .log-pin-dismiss:hover {
+    background: var(--row-hover);
+    color: var(--text);
+}
+
+body[data-page="tasks"] .log-pinned-detail {
+    background: var(--panel);
+    border-top: 1px dashed color-mix(in srgb, var(--warning) 36%, var(--line));
+    padding: 10px 12px;
+    max-height: 230px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+}
+
+body[data-page="tasks"] .log-pinned-detail .craft-restock-result-panel {
+    margin-top: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+/* Visual Timeline Micro-Cards for Real-Time Logs */
+body[data-page="tasks"] .rail-log-entry.is-visual-card {
+    position: relative;
+    margin-left: 5px;
+    padding: 0 0 9px 17px;
+    border-left: 1.5px solid var(--line);
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card:last-child {
+    padding-bottom: 2px;
+    border-left-color: transparent;
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card::before {
+    left: -5px;
+    top: 13px;
+    width: 9px;
+    height: 9px;
+    border: 2px solid var(--theme-subtle);
+    box-shadow: 0 0 0 1px var(--line);
+    background: var(--meter-fill, var(--accent));
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card[data-log-tone="warn"]::before {
+    background: var(--warning);
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card[data-log-tone="err"]::before,
+body[data-page="tasks"] .rail-log-entry.is-visual-card.is-error::before {
+    background: var(--danger);
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card[data-log-tone="info"]::before {
+    background: var(--tile-blue-stroke, var(--muted));
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card[data-log-tone="running"]::before {
+    background: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+body[data-page="tasks"] .rail-log-card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    padding: 8px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    transition: border-color 120ms ease-out;
+}
+
+body[data-page="tasks"] .rail-log-card:hover {
+    border-color: var(--input-border);
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card[data-log-tone="warn"] .rail-log-card {
+    border-color: color-mix(in srgb, var(--warning) 40%, var(--line));
+    background: color-mix(in srgb, var(--warning) 6%, var(--panel));
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card[data-log-tone="err"] .rail-log-card,
+body[data-page="tasks"] .rail-log-entry.is-visual-card.is-error .rail-log-card {
+    border-color: color-mix(in srgb, var(--danger) 42%, var(--line));
+    background: color-mix(in srgb, var(--danger) 7%, var(--panel));
+}
+
+body[data-page="tasks"] .rail-log-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card .rail-log-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card .rail-log-task {
+    padding: 1px 8px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.55;
+    background: var(--tile-bg, var(--accent-soft));
+    color: var(--tile-stroke, var(--accent-strong));
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card .rail-log-task[data-task-tone="gold"] {
+    background: var(--tile-gold-bg, var(--theme-subtle));
+    color: var(--tile-gold-stroke, var(--text));
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card .rail-log-task[data-task-tone="amber"] {
+    background: var(--tile-amber-bg, var(--theme-subtle));
+    color: var(--tile-amber-stroke, var(--text));
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card .rail-log-task[data-task-tone="blue"] {
+    background: var(--tile-blue-bg, var(--theme-subtle));
+    color: var(--tile-blue-stroke, var(--text));
+}
+
+body[data-page="tasks"] .rail-log-state-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.5;
+    border: 1px solid var(--line);
+    background: var(--theme-subtle);
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+body[data-page="tasks"] .rail-log-state-badge[data-tone="ok"],
+body[data-page="tasks"] .rail-log-state-badge[data-tone="running"] {
+    background: var(--status-running-bg, var(--accent-soft));
+    border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+    color: var(--status-running-text, var(--accent-strong));
+}
+
+body[data-page="tasks"] .rail-log-state-badge[data-tone="warn"] {
+    background: color-mix(in srgb, var(--warning) 18%, var(--panel));
+    border-color: color-mix(in srgb, var(--warning) 42%, var(--line));
+    color: var(--warning);
+}
+
+body[data-page="tasks"] .rail-log-state-badge[data-tone="err"] {
+    background: color-mix(in srgb, var(--danger) 16%, var(--panel));
+    border-color: color-mix(in srgb, var(--danger) 42%, var(--line));
+    color: var(--danger);
+}
+
+body[data-page="tasks"] .rail-log-state-badge[data-tone="info"] {
+    background: var(--tile-blue-bg, var(--theme-subtle));
+    border-color: color-mix(in srgb, var(--tile-blue-stroke, var(--line)) 28%, var(--line));
+    color: var(--tile-blue-stroke, var(--muted));
+}
+
+body[data-page="tasks"] .rail-log-card-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card .rail-log-text {
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 400;
+    line-height: 1.5;
+    color: var(--text);
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card.is-error .rail-log-text {
+    color: var(--danger);
+    font-weight: 500;
+}
+
+body[data-page="tasks"] .rail-log-entry.is-visual-card .rail-scan-export {
+    margin-top: 0;
+    padding: 3px 9px;
+    font-size: 11.5px;
+    border: 1px solid var(--line);
+    background: var(--theme-subtle);
 }
 
 /* ===== 6. Responsive Breakpoints ===== */

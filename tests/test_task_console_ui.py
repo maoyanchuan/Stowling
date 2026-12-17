@@ -478,8 +478,8 @@ def test_task_queue_panel_shrinks_independently_of_log_panel_height() -> None:
         }""")
         browser.close()
 
-    assert metrics["monitorStageHeight"] == 560
-    assert metrics["configStageHeight"] > 560
+    assert metrics["monitorStageHeight"] == 610
+    assert metrics["configStageHeight"] > 610
     assert metrics["configOverflowY"] == "visible"
     assert metrics["logWidth"] > metrics["queueWidth"] * 2
     assert metrics["logScrolls"] is True
@@ -783,3 +783,144 @@ def test_material_collection_six_step_flow_layout_and_navigation(theme: str) -> 
         "materialsHidden": True,
         "noOverflow": True,
     }
+
+
+@pytest.mark.parametrize("theme", ["green", "dark"])
+def test_saved_cards_stay_equal_height_and_anomalies_pin_inside_log_panel(theme: str) -> None:
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runtime:
+        browser = None
+        for channel in (None, "msedge", "chrome"):
+            try:
+                browser = runtime.chromium.launch(**({"channel": channel} if channel else {}))
+                break
+            except playwright.Error:
+                continue
+        if browser is None:
+            pytest.skip("Playwright Chromium is required")
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.emulate_media(reduced_motion="reduce")
+        html = read("tasks.html")
+        html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
+        page.set_content(re.sub(r"<link\b[^>]*>", "", html))
+        for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
+            page.add_style_tag(content=read(name))
+        stage_script = read("tasks.js").split(
+            "/* === Scheme D4: Unified Fixed-Height Hero Stage Controller === */", 1
+        )[1]
+        page.add_script_tag(content=stage_script)
+        result = page.evaluate("""async (theme) => {
+            if (theme === "dark") document.documentElement.removeAttribute("data-theme");
+            else document.documentElement.setAttribute("data-theme", theme);
+
+            function makeCard(listId, taskId, name, extra) {
+                const card = document.createElement("article");
+                card.className = "pickup-task-module";
+                card.dataset.taskId = taskId;
+                const header = document.createElement("div");
+                header.className = "pickup-task-header";
+                const title = document.createElement("h3");
+                title.className = "pickup-task-title";
+                const span = document.createElement("span");
+                span.textContent = name;
+                title.append(span);
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "pickup-task-expand";
+                const sw = document.createElement("input");
+                sw.type = "checkbox";
+                sw.className = "settings-switch";
+                header.append(title, btn, sw);
+                const body = document.createElement("div");
+                body.className = "pickup-task-body";
+                body.hidden = true;
+                card.append(header);
+                if (extra) extra(card);
+                card.append(body);
+                document.getElementById(listId).append(card);
+                return card;
+            }
+
+            const c1 = makeCard("organize-zones-list", "org-1", "整理分类区");
+            const c2 = makeCard("refresh-cache-list", "ref-1", "刷新缓存");
+            const c3 = makeCard("craft-restock-list", "craft-1", "自动合成补货", (card) => {
+                const res = document.createElement("div");
+                res.className = "move-task-result craft-restock-result";
+                res.dataset.tone = "warning";
+                const summary = document.createElement("span");
+                summary.className = "craft-restock-result-summary";
+                summary.textContent = "请求 288，实际确认 0";
+                const badge = document.createElement("span");
+                badge.className = "craft-restock-result-badge";
+                badge.textContent = "缺料 284 项";
+                res.append(summary, badge);
+                card.append(res);
+            });
+
+            window.StowlingCraftRestockDetails = {
+                hasDetails: (id) => id === "craft-1",
+                render: (id, host) => {
+                    const p = document.createElement("p");
+                    p.className = "mock-detail-content";
+                    p.textContent = "缺橡木原木 64 组";
+                    host.replaceChildren(p);
+                    return true;
+                }
+            };
+
+            // Trigger sync and wait for microtask flush
+            document.dispatchEvent(new CustomEvent("stowling:craft-restock-results-updated"));
+            await Promise.resolve();
+            await Promise.resolve();
+
+            const h1 = Math.round(c1.getBoundingClientRect().height);
+            const h2 = Math.round(c2.getBoundingClientRect().height);
+            const h3 = Math.round(c3.getBoundingClientRect().height);
+
+            const pinned = document.getElementById("task-log-pinned");
+            const pinnedVisibleBefore = !pinned.hidden;
+            const pinnedText = pinned.textContent || "";
+            const cardHintText = c3.querySelector(".task-card-d4-hint")?.textContent || "";
+
+            // Expand details inside pinned card
+            pinned.querySelector(".log-pin-btn")?.click();
+            const detailRendered = Boolean(pinned.querySelector(".mock-detail-content"));
+
+            // Dismiss issue -> pinned card hides cleanly
+            pinned.querySelector(".log-pin-dismiss")?.click();
+            const pinnedHiddenAfterDismiss = pinned.hidden;
+
+            // Dispatch a FAILED run on another task -> pins as error card
+            document.dispatchEvent(new CustomEvent("stowling:task-runs-updated", {
+                detail: {
+                    runs: [{ runId: "r-fail", taskId: "org-1", state: "FAILED", message: "目标容器区不可达", updatedAt: "2026-12-18T04:30:00Z" }],
+                    queue: [],
+                    triggers: []
+                }
+            }));
+            await Promise.resolve();
+            await Promise.resolve();
+            const errorPinned = !pinned.hidden && (pinned.textContent || "").includes("目标容器区不可达");
+            const orgErrorHint = c1.querySelector(".task-card-d4-hint")?.textContent || "";
+
+            return {
+                heightsEqual: h1 === h2 && h2 === h3,
+                h1, h3,
+                pinnedVisibleBefore,
+                hasShortageText: pinnedText.includes("缺料 284 项") && pinnedText.includes("请求 288，实际确认 0"),
+                cardHintText,
+                detailRendered,
+                pinnedHiddenAfterDismiss,
+                errorPinned,
+                orgErrorHint
+            };
+        }""", theme)
+        browser.close()
+    assert result["heightsEqual"] is True
+    assert result["pinnedVisibleBefore"] is True
+    assert result["hasShortageText"] is True
+    assert result["cardHintText"] == "查看置顶 ↑"
+    assert result["detailRendered"] is True
+    assert result["pinnedHiddenAfterDismiss"] is True
+    assert result["errorPinned"] is True
+    assert result["orgErrorHint"] == "查看置顶 ↑"

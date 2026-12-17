@@ -1325,49 +1325,8 @@
         ]);
     }
 
-    /** @returns {void} */
-    function renderEditorResultDrawer() {
-        if (!detailToggle || !resultDrawer) return;
-        const task = current?.task || null;
-        const cardData = task
-            ? formatResultCard(task, latestRunFor(task.id), categoryZoneNames, catalogItemNames)
-            : null;
-        if (!cardData || !cardData.hasDetails) {
-            resultDrawerOpen = false;
-            resultDrawerSignature = "";
-            detailToggle.hidden = true;
-            detailToggle.setAttribute("aria-expanded", "false");
-            resultDrawer.hidden = true;
-            resultDrawer.replaceChildren();
-            return;
-        }
-        detailToggle.hidden = false;
-        detailToggle.setAttribute("aria-expanded", String(resultDrawerOpen));
-        detailToggle.textContent = resultDrawerOpen ? "收起上轮补货明细 ▴" : "查看上轮补货明细 ▾";
-        resultDrawer.hidden = !resultDrawerOpen;
-        if (!resultDrawerOpen) return;
-        const sig = JSON.stringify({taskId: task.id, cardData});
-        if (resultDrawerSignature === sig && resultDrawer.children.length) return;
-        resultDrawerSignature = sig;
-        resultDrawer.replaceChildren();
-
-        const head = S.element("div", "craft-restock-result-drawer-head");
-        const titleWrap = S.element("div", "craft-restock-result-drawer-title");
-        titleWrap.append(S.element("strong", "", "上轮补货明细"));
-        for (const badge of cardData.badges) {
-            const chip = S.element("span", "craft-restock-result-badge", badge.label);
-            chip.dataset.tone = badge.tone;
-            titleWrap.append(chip);
-        }
-        const closeBtn = S.element("button", "ghost compact", "收起明细");
-        closeBtn.type = "button";
-        closeBtn.addEventListener("click", () => {
-            resultDrawerOpen = false;
-            renderEditorResultDrawer();
-        });
-        head.append(titleWrap, closeBtn);
-        resultDrawer.append(head);
-
+    /** @param {object} cardData @returns {HTMLElement} */
+    function buildDetailPanelElement(cardData) {
         const panel = S.element("div", "craft-restock-result-panel");
         const overview = S.element("div", "craft-restock-detail-section");
         overview.append(
@@ -1428,9 +1387,75 @@
             section.append(groupsWrap);
             panel.append(section);
         }
-
-        resultDrawer.append(panel);
+        return panel;
     }
+
+    /** @returns {void} */
+    function renderEditorResultDrawer() {
+        if (!detailToggle || !resultDrawer) return;
+        const task = current?.task || null;
+        const cardData = task
+            ? formatResultCard(task, latestRunFor(task.id), categoryZoneNames, catalogItemNames)
+            : null;
+        if (!cardData || !cardData.hasDetails) {
+            resultDrawerOpen = false;
+            resultDrawerSignature = "";
+            detailToggle.hidden = true;
+            detailToggle.setAttribute("aria-expanded", "false");
+            resultDrawer.hidden = true;
+            resultDrawer.replaceChildren();
+            return;
+        }
+        detailToggle.hidden = false;
+        detailToggle.setAttribute("aria-expanded", String(resultDrawerOpen));
+        detailToggle.textContent = resultDrawerOpen ? "收起上轮补货明细 ▴" : "查看上轮补货明细 ▾";
+        resultDrawer.hidden = !resultDrawerOpen;
+        if (!resultDrawerOpen) return;
+        const sig = JSON.stringify({taskId: task.id, cardData});
+        if (resultDrawerSignature === sig && resultDrawer.children.length) return;
+        resultDrawerSignature = sig;
+        resultDrawer.replaceChildren();
+
+        const head = S.element("div", "craft-restock-result-drawer-head");
+        const titleWrap = S.element("div", "craft-restock-result-drawer-title");
+        titleWrap.append(S.element("strong", "", "上轮补货明细"));
+        for (const badge of cardData.badges) {
+            const chip = S.element("span", "craft-restock-result-badge", badge.label);
+            chip.dataset.tone = badge.tone;
+            titleWrap.append(chip);
+        }
+        const closeBtn = S.element("button", "ghost compact", "收起明细");
+        closeBtn.type = "button";
+        closeBtn.addEventListener("click", () => {
+            resultDrawerOpen = false;
+            renderEditorResultDrawer();
+        });
+        head.append(titleWrap, closeBtn);
+        resultDrawer.append(head);
+        resultDrawer.append(buildDetailPanelElement(cardData));
+    }
+
+    window.StowlingCraftRestockDetails = {
+        hasDetails(taskId) {
+            const task = tasks.find((item) => item.id === taskId);
+            if (!task) return false;
+            const cardData = formatResultCard(task, latestRunFor(task.id), categoryZoneNames, catalogItemNames);
+            return Boolean(cardData?.hasDetails);
+        },
+        render(taskId, container) {
+            if (!container) return false;
+            const task = tasks.find((item) => item.id === taskId);
+            const cardData = task
+                ? formatResultCard(task, latestRunFor(task.id), categoryZoneNames, catalogItemNames)
+                : null;
+            if (!cardData || !cardData.hasDetails) {
+                container.replaceChildren();
+                return false;
+            }
+            container.replaceChildren(buildDetailPanelElement(cardData));
+            return true;
+        }
+    };
 
     /** @returns {void} */
     function renderSummaries() {
@@ -1512,9 +1537,13 @@
     function renderResultBlock(cardRow, task) {
         const cardData = formatResultCard(task, latestRunFor(task.id), categoryZoneNames, catalogItemNames);
         if (!cardData) {
+            const wasVisible = !cardRow.result.hidden;
             cardRow.resultSignature = "";
             cardRow.result.hidden = true;
             cardRow.result.replaceChildren();
+            if (wasVisible) {
+                document.dispatchEvent(new CustomEvent("stowling:craft-restock-results-updated"));
+            }
             return;
         }
         const open = cardData.hasDetails && expandedResults.has(task.id);
@@ -1641,6 +1670,7 @@
         } else {
             cardRow.result.append(bar);
         }
+        document.dispatchEvent(new CustomEvent("stowling:craft-restock-results-updated"));
     }
 
     /** @returns {void} */

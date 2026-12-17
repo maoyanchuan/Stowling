@@ -49,7 +49,8 @@
         moveEditVersion: 0,
         moveDirty: false,
         movePendingRuns: new Map(),
-        stopArmedRuns: new Set()
+        stopArmedRuns: new Set(),
+        logFilter: "all"
     };
 
     const elements = {
@@ -79,6 +80,8 @@
         progressSegments: document.querySelector("#task-progress-segments"),
         progressDetail: document.querySelector("#task-progress-detail"),
         logList: document.querySelector("#task-log-list"),
+        logFilters: document.querySelector("#task-log-filters"),
+        logFootCount: document.querySelector("#task-log-foot-count"),
         exportLogs: document.querySelector("#export-task-logs"),
         fullExportLogs: document.querySelector("#export-full-task-logs"),
         clearLogs: document.querySelector("#clear-task-logs"),
@@ -769,7 +772,7 @@
     /** @returns {void} */
     function notifyTaskRuns() {
         document.dispatchEvent(new CustomEvent("stowling:task-runs-updated", {
-            detail: { runs: state.runs, queue: state.queue }
+            detail: { runs: state.runs, queue: state.queue, triggers: state.triggerStatuses }
         }));
     }
 
@@ -1376,10 +1379,104 @@
         }
     }
 
+    const LOG_FILTER_OPTIONS = [
+        { key: "all", label: "全部" },
+        { key: "issue", label: "异常", isIssue: true },
+        { key: "done", label: "完成" }
+    ];
+
+    /** @returns {void} */
+    function ensureLogFilterControls() {
+        if (!elements.logFilters || elements.logFilters.childElementCount > 0) return;
+        for (const opt of LOG_FILTER_OPTIONS) {
+            const btn = Stowling.element("button",
+                opt.isIssue ? "log-filter-chip is-issue-chip" : "log-filter-chip",
+                opt.label);
+            btn.type = "button";
+            btn.dataset.logFilter = opt.key;
+            btn.setAttribute("aria-pressed", String(state.logFilter === opt.key));
+            btn.addEventListener("click", () => {
+                if (state.logFilter === opt.key) return;
+                state.logFilter = opt.key;
+                syncLogFilterButtons();
+                renderMonitorLogs();
+            });
+            elements.logFilters.append(btn);
+        }
+    }
+
+    /** @param {number} [issueCount] @returns {void} */
+    function syncLogFilterButtons(issueCount = 0) {
+        if (!elements.logFilters) return;
+        for (const btn of elements.logFilters.querySelectorAll("[data-log-filter]")) {
+            const key = btn.dataset.logFilter || "all";
+            btn.setAttribute("aria-pressed", String(state.logFilter === key));
+            if (key === "issue") {
+                btn.textContent = issueCount > 0 ? `异常 (${issueCount})` : "异常";
+            }
+        }
+    }
+
+    /** @param {object} entry @returns {string} */
+    function resolveLogTaskTone(entry) {
+        if (entry.kind === "scan") return "blue";
+        const taskId = String(entry.taskId || "").trim();
+        if (taskId) {
+            const card = document.querySelector(`#task-card-grid article.pickup-task-module[data-task-id="${CSS.escape(taskId)}"]`);
+            if (card) {
+                if (card.dataset.taskKind === "CLASSIFICATION") return "gold";
+                const listId = card.parentElement?.id || "";
+                if (listId === "auto-eat-list") return "amber";
+                if (listId === "organize-zones-list" || listId === "refresh-cache-list") return "blue";
+                if (listId === "material-task-list") return "gold";
+                return "green";
+            }
+        }
+        const name = String(entry.taskName || "");
+        if (/进食|食物/.test(name)) return "amber";
+        if (/分类(?!区)|收集/.test(name)) return "gold";
+        if (/整理|刷新|缓存|扫描/.test(name)) return "blue";
+        return "green";
+    }
+
+    /** @param {object} entry @param {boolean} warning @returns {{tone: string, category: string, badge: string}} */
+    function classifyLogEntry(entry, warning, status) {
+        if (entry.kind === "scan") {
+            const isWarn = /失败|异常|跳过|阻挡/.test(status);
+            return {
+                tone: isWarn ? "warn" : "info",
+                category: isWarn ? "issue" : "done",
+                badge: isWarn ? "扫描异常" : "扫描记录"
+            };
+        }
+        if (entry.state === "FAILED" || entry.state === "INTERRUPTION_FAILED") {
+            return {
+                tone: "err",
+                category: "issue",
+                badge: entry.state === "INTERRUPTION_FAILED" ? "收尾失败" : "执行失败"
+            };
+        }
+        if (warning || entry.state === "SKIPPED" || entry.state === "PREEMPTED") {
+            return {
+                tone: "warn",
+                category: "issue",
+                badge: warning ? "异常提醒" : status
+            };
+        }
+        if (entry.state === "RUNNING" || entry.state === "WAITING" || entry.state === "INTERRUPTING") {
+            return { tone: "running", category: "other", badge: status };
+        }
+        if (entry.state === "SUCCEEDED") {
+            return { tone: "ok", category: "done", badge: "已完成" };
+        }
+        return { tone: "info", category: "other", badge: status || "记录" };
+    }
+
     /**
      * @returns {void}
      */
     function renderMonitorLogs() {
+        ensureLogFilterControls();
         const admin = canManageRuntime();
         const { scrollTop, scrollHeight } = elements.logList;
         const previousCount = elements.logList.querySelectorAll(".rail-log-entry").length;
@@ -1390,13 +1487,17 @@
         elements.clearLogs.hidden = !admin;
         elements.clearLogs.disabled = !admin || state.clearingLogs || entries.length === 0;
         if (entries.length === 0) {
+            syncLogFilterButtons(0);
+            if (elements.logFootCount) elements.logFootCount.textContent = "运行日志";
             if (state.lastRunResponseId > 0) {
                 elements.logList.append(Stowling.emptyState("暂无任务进度或扫描日志"));
             }
             elements.logList.scrollTop = 0;
             return;
         }
+        const prepared = [];
         let previous;
+        let issueCount = 0;
         for (const entry of entries) {
             const status = entry.kind === "scan" ? window.StowlingScanDiagnostics.label(entry)
                 : progressStatusText(entry);
@@ -1408,27 +1509,57 @@
                 : showStatus ? `${status} · ${message}` : message || status;
             if (!entry.activityKind && entry.runId && previous?.runId === entry.runId && previous.detail === detail) continue;
             previous = { runId: entry.runId, detail };
-            const row = Stowling.element("article", "rail-log-entry");
+            const visual = classifyLogEntry(entry, warning, status);
+            if (visual.category === "issue") issueCount += 1;
+            prepared.push({ entry, status, warning, detail, visual });
+        }
+        syncLogFilterButtons(issueCount);
+        const visible = prepared.filter((item) => {
+            if (state.logFilter === "issue") return item.visual.category === "issue";
+            if (state.logFilter === "done") return item.visual.category === "done";
+            return true;
+        });
+        if (elements.logFootCount) {
+            elements.logFootCount.textContent = state.logFilter === "all"
+                ? `运行日志 · ${visible.length} 条`
+                : `已筛选 ${visible.length} / ${prepared.length} 条`;
+        }
+        if (visible.length === 0) {
+            elements.logList.append(Stowling.emptyState("当前筛选条件下暂无日志记录"));
+            elements.logList.scrollTop = 0;
+            return;
+        }
+        for (const { entry, status, warning, detail, visual } of visible) {
+            const row = Stowling.element("article", "rail-log-entry is-visual-card");
+            row.dataset.logTone = visual.tone;
             row.classList.toggle("is-error", warning || [
                 "FAILED", "INTERRUPTION_FAILED"
             ].includes(entry.state));
+            const card = Stowling.element("div", "rail-log-card");
+            const head = Stowling.element("div", "rail-log-card-head");
             const meta = Stowling.element("div", "rail-log-meta");
+            const taskName = String(entry.taskName || "").trim();
+            if (taskName) {
+                const taskTag = Stowling.element("span", "rail-log-task", taskName);
+                taskTag.dataset.taskTone = resolveLogTaskTone(entry);
+                meta.append(taskTag);
+            }
+            const stateBadge = Stowling.element("span", "rail-log-state-badge", visual.badge);
+            stateBadge.dataset.tone = visual.tone;
+            meta.append(stateBadge);
             const time = Stowling.element("time", "rail-log-time");
             time.dateTime = entry.time;
             time.textContent = new Date(entry.time).toLocaleTimeString(
                 "zh-CN", { hour12: false }
             );
-            meta.append(time);
-            const taskName = String(entry.taskName || "").trim();
-            if (taskName) {
-                meta.append(Stowling.element("span", "rail-log-task", taskName));
-            }
+            head.append(meta, time);
             const summaryText = !detail ? (taskName || status)
                 : (taskName && detail.startsWith(taskName + " · "))
                     ? detail.slice(taskName.length + 3)
                     : detail;
             row.title = taskName ? `${taskName} · ${status}` : status;
-            row.append(meta, Stowling.element("p", "rail-log-text", summaryText));
+            const body = Stowling.element("div", "rail-log-card-body");
+            body.append(Stowling.element("p", "rail-log-text", summaryText));
             if (entry.kind === "scan" && admin) {
                 const button = Stowling.element("button", "ghost rail-scan-export", "导出扫描日志");
                 button.type = "button";
@@ -1442,8 +1573,10 @@
                         button.disabled = !state.scans.some(scan => scan.id === entry.scanId);
                     }
                 });
-                row.append(button);
+                body.append(button);
             }
+            card.append(head, body);
+            row.append(card);
             elements.logList.append(row);
         }
         if (followLatest) {
@@ -1874,6 +2007,8 @@
         slimLabel: document.getElementById("hero-slim-label"),
         slimSegments: document.getElementById("hero-slim-segments"),
         slimValue: document.getElementById("hero-slim-value"),
+        issuePill: document.getElementById("hero-issue-pill"),
+        logPinned: document.getElementById("task-log-pinned"),
         monitorActions: document.getElementById("hero-monitor-actions"),
         configActions: document.getElementById("hero-config-actions"),
         backMonitor: document.getElementById("hero-back-monitor"),
@@ -1929,11 +2064,18 @@
         active: null, // { source, button, body, card, name, taskId, isDraft, draftId }
         runs: [],
         queue: [],
+        triggers: [],
         filter: "all",
         search: "",
         syncQueued: false,
         quickTabsKey: "",
-        pendingNextRun: new Map() // taskId -> savedAtMs
+        pendingNextRun: new Map(), // taskId -> savedAtMs
+        cardIssues: new Map(),     // taskId -> issue object
+        dismissedIssues: new Set(),
+        pinnedExpandedKey: "",
+        pinnedCollapsed: false,
+        pinnedFlashTimer: 0,
+        lastPinnedSig: ""
     };
 
     /** @param {HTMLElement} card @returns {string} */
@@ -2127,6 +2269,7 @@
         syncEditingCardHighlight();
         renderQuickTabs();
         renderRecentRecords();
+        syncIssuePill();
     }
 
     /** @returns {void} */
@@ -2137,8 +2280,16 @@
             const editing = card === activeCard && stage.dataset.mode === "config";
             card.classList.toggle("is-stage-editing", editing);
             const hint = card.querySelector(".task-card-d4-hint");
-            const nextHint = editing ? "正在配置" : "点击配置";
-            if (hint && hint.textContent !== nextHint) hint.textContent = nextHint;
+            const taskId = card.dataset.taskId || "";
+            const issue = taskId ? state.cardIssues.get(taskId) : null;
+            if (hint) {
+                const showIssueLink = Boolean(issue && !editing);
+                const nextHint = editing ? "正在配置" : showIssueLink ? "查看置顶 ↑" : "点击配置";
+                if (hint.textContent !== nextHint) hint.textContent = nextHint;
+                hint.classList.toggle("is-issue-link", showIssueLink);
+                if (showIssueLink && issue) hint.dataset.issueKey = issue.key;
+                else delete hint.dataset.issueKey;
+            }
         }
         for (const card of draftCards()) {
             const editing = Boolean(activeDraftId && card.dataset.draftId === activeDraftId
@@ -2442,16 +2593,354 @@
         el.draftCardsHost.replaceChildren(...nodes);
     }
 
+    /** @param {string} raw @returns {string} */
+    function cleanIssueSummary(raw) {
+        return String(raw || "")
+            .replace(/^第 [\d.]+ 步（[^）]+）执行失败[:：]\s*/, "")
+            .replace(/\s+/g, " ")
+            .trim();
+    }
+
+    /** @param {string} taskId @returns {object | null} */
+    function latestRunForTaskId(taskId) {
+        if (!taskId) return null;
+        let best = null;
+        let bestMs = -Infinity;
+        for (const run of state.runs) {
+            if (!run || String(run.taskId || "") !== taskId) continue;
+            const ms = Date.parse(String(run.updatedAt || run.startedAt || "")) || 0;
+            if (!best || ms >= bestMs) {
+                best = run;
+                bestMs = ms;
+            }
+        }
+        return best;
+    }
+
+    /** @param {Array<HTMLElement>} cards @returns {Array<object>} */
+    function collectTaskIssues(cards) {
+        const rawIssues = [];
+        const seenTaskIds = new Set();
+
+        for (const card of cards) {
+            const taskId = card.dataset.taskId || "";
+            if (!taskId) continue;
+            const taskName = cardTitle(card) || cardKindLabel(card);
+            const isCraftRestock = card.parentElement?.id === "craft-restock-list";
+
+            if (isCraftRestock) {
+                const noticeEl = card.querySelector(":scope > .refresh-task-timing:not([hidden])");
+                const noticeText = cleanIssueSummary(noticeEl?.textContent || "");
+                if (noticeText) {
+                    rawIssues.push({
+                        key: `notice:${taskId}:${noticeText}`,
+                        taskId,
+                        card,
+                        taskName,
+                        level: "warn",
+                        badge: "配置未完成",
+                        cardShort: "配置未完成",
+                        summary: noticeText,
+                        hasDetail: false
+                    });
+                    seenTaskIds.add(taskId);
+                    continue;
+                }
+                const craftRes = card.querySelector(":scope > .craft-restock-result:not([hidden])");
+                const tone = craftRes?.dataset?.tone || "";
+                if (craftRes && (tone === "warning" || tone === "error")) {
+                    const badges = Array.from(craftRes.querySelectorAll(".craft-restock-result-badge"))
+                        .map((node) => String(node.textContent || "").trim())
+                        .filter(Boolean);
+                    const badge = badges[0] || (tone === "error" ? "补货失败" : "需处理");
+                    const summary = cleanIssueSummary(
+                        craftRes.querySelector(".craft-restock-result-summary")?.textContent || ""
+                    ) || (tone === "error" ? "上轮补货出现异常" : "上轮补货存在跳过项");
+                    const hasDetail = Boolean(window.StowlingCraftRestockDetails?.hasDetails?.(taskId));
+                    rawIssues.push({
+                        key: `craft:${taskId}:${tone}:${badge}:${summary}`,
+                        taskId,
+                        card,
+                        taskName,
+                        level: tone === "error" ? "error" : "warn",
+                        badge,
+                        cardShort: badge,
+                        summary,
+                        hasDetail
+                    });
+                    seenTaskIds.add(taskId);
+                    continue;
+                }
+            }
+
+            const lastRun = latestRunForTaskId(taskId);
+            if (lastRun && (lastRun.state === "FAILED" || lastRun.state === "INTERRUPTION_FAILED")) {
+                const badge = lastRun.state === "INTERRUPTION_FAILED" ? "收尾失败" : "执行失败";
+                const summary = cleanIssueSummary(lastRun.message) || "最近一次运行失败";
+                rawIssues.push({
+                    key: `run:${taskId}:${lastRun.runId || lastRun.updatedAt || lastRun.startedAt || summary}`,
+                    taskId,
+                    card,
+                    taskName,
+                    level: "error",
+                    badge,
+                    cardShort: badge,
+                    summary,
+                    hasDetail: false
+                });
+                seenTaskIds.add(taskId);
+                continue;
+            }
+
+            const errTrigger = state.triggers.find(
+                (t) => t && String(t.targetTaskId || "") === taskId && t.state === "ERROR"
+            );
+            if (errTrigger) {
+                const summary = cleanIssueSummary(errTrigger.message) || "任务监听触发异常";
+                rawIssues.push({
+                    key: `trigger:${taskId}:${summary}`,
+                    taskId,
+                    card,
+                    taskName,
+                    level: "error",
+                    badge: "监听异常",
+                    cardShort: "监听异常",
+                    summary,
+                    hasDetail: false
+                });
+                seenTaskIds.add(taskId);
+            }
+        }
+
+        // Prune dismissed keys that no longer exist so future recurrences reappear
+        const currentKeys = new Set(rawIssues.map((item) => item.key));
+        for (const dismissedKey of [...state.dismissedIssues]) {
+            if (!currentKeys.has(dismissedKey)) state.dismissedIssues.delete(dismissedKey);
+        }
+
+        const active = rawIssues
+            .filter((item) => !state.dismissedIssues.has(item.key))
+            .sort((a, b) => (a.level === "error" ? 0 : 1) - (b.level === "error" ? 0 : 1));
+
+        state.cardIssues.clear();
+        for (const item of active) state.cardIssues.set(item.taskId, item);
+        return active;
+    }
+
+    /** @returns {void} */
+    function syncIssuePill() {
+        if (!el.issuePill) return;
+        const count = state.cardIssues.size;
+        const show = stage.dataset.mode === "config" && count > 0;
+        el.issuePill.hidden = !show;
+        if (!show) return;
+        const hasError = Array.from(state.cardIssues.values()).some((item) => item.level === "error");
+        el.issuePill.classList.toggle("is-error", hasError);
+        const label = `${count} 个任务异常 · 返回查看`;
+        if (el.issuePill.dataset.label !== label) {
+            el.issuePill.dataset.label = label;
+            el.issuePill.replaceChildren();
+            const dot = document.createElement("span");
+            dot.className = "hero-issue-pill-dot";
+            dot.setAttribute("aria-hidden", "true");
+            const text = document.createElement("span");
+            text.textContent = label;
+            el.issuePill.append(dot, text);
+        }
+    }
+
+    /** @param {HTMLElement | null} card @returns {void} */
+    function openCardConfig(card) {
+        if (!card) return;
+        const expand = card.querySelector(".pickup-task-expand");
+        if (expand && !expand.disabled) expand.click();
+    }
+
+    /** @param {string} [issueKey] @returns {void} */
+    function focusPinnedIssue(issueKey = "") {
+        if (stage.dataset.mode === "config") closeActiveTask();
+        state.pinnedCollapsed = false;
+        if (issueKey) {
+            const matched = Array.from(state.cardIssues.values()).find((item) => item.key === issueKey);
+            if (matched?.hasDetail) state.pinnedExpandedKey = matched.key;
+        }
+        state.lastPinnedSig = "";
+        runSyncedEnhance();
+        const pinnedCard = el.logPinned?.querySelector(".log-pinned-card");
+        if (pinnedCard) {
+            pinnedCard.classList.add("is-flash");
+            clearTimeout(state.pinnedFlashTimer);
+            state.pinnedFlashTimer = setTimeout(() => {
+                pinnedCard.classList.remove("is-flash");
+            }, 720);
+        }
+        stage.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+
+    /** @param {object} item @param {boolean} singleMode @returns {HTMLElement} */
+    function buildPinnedRow(item, singleMode) {
+        const row = document.createElement("div");
+        row.className = singleMode ? "log-pinned-single" : "log-pinned-subrow";
+
+        const main = document.createElement("div");
+        main.className = "log-pinned-main";
+        if (singleMode) {
+            const tag = document.createElement("span");
+            tag.className = item.level === "error" ? "log-pin-tag is-error" : "log-pin-tag";
+            tag.textContent = "置顶异常";
+            main.append(tag);
+        }
+        const taskSpan = document.createElement("span");
+        taskSpan.className = "log-pinned-task";
+        taskSpan.textContent = item.taskName;
+        const badgeSpan = document.createElement("span");
+        badgeSpan.className = item.level === "error" ? "log-pinned-badge is-error" : "log-pinned-badge";
+        badgeSpan.textContent = item.badge;
+        const summarySpan = document.createElement("span");
+        summarySpan.className = "log-pinned-summary";
+        summarySpan.textContent = item.summary;
+        main.append(taskSpan, badgeSpan, summarySpan);
+
+        const actions = document.createElement("div");
+        actions.className = "log-pinned-actions";
+
+        if (item.hasDetail) {
+            const isOpen = state.pinnedExpandedKey === item.key;
+            const detailBtn = document.createElement("button");
+            detailBtn.type = "button";
+            detailBtn.className = isOpen ? "log-pin-btn is-open" : "log-pin-btn";
+            detailBtn.setAttribute("aria-expanded", String(isOpen));
+            detailBtn.textContent = isOpen ? "收起明细 ▴" : "查看明细 ▾";
+            detailBtn.addEventListener("click", () => {
+                state.pinnedExpandedKey = isOpen ? "" : item.key;
+                state.lastPinnedSig = "";
+                runSyncedEnhance();
+            });
+            actions.append(detailBtn);
+        }
+
+        const configBtn = document.createElement("button");
+        configBtn.type = "button";
+        configBtn.className = "log-pin-btn";
+        configBtn.textContent = "去配置";
+        configBtn.addEventListener("click", () => openCardConfig(item.card));
+        actions.append(configBtn);
+
+        const dismissBtn = document.createElement("button");
+        dismissBtn.type = "button";
+        dismissBtn.className = "log-pin-dismiss";
+        dismissBtn.title = "忽略本次提醒";
+        dismissBtn.setAttribute("aria-label", `忽略 ${item.taskName} 提醒`);
+        dismissBtn.textContent = "✕";
+        dismissBtn.addEventListener("click", () => {
+            state.dismissedIssues.add(item.key);
+            if (state.pinnedExpandedKey === item.key) state.pinnedExpandedKey = "";
+            state.lastPinnedSig = "";
+            runSyncedEnhance();
+        });
+        actions.append(dismissBtn);
+
+        row.append(main, actions);
+        return row;
+    }
+
+    /** @param {Array<object>} issues @returns {void} */
+    function renderPinnedIssues(issues) {
+        syncIssuePill();
+        if (!el.logPinned) return;
+        if (!issues.length) {
+            state.pinnedExpandedKey = "";
+            state.lastPinnedSig = "";
+            el.logPinned.hidden = true;
+            el.logPinned.replaceChildren();
+            return;
+        }
+        const openDetailItem = issues.find((item) => item.key === state.pinnedExpandedKey && item.hasDetail) || null;
+        if (!openDetailItem) state.pinnedExpandedKey = "";
+
+        const sig = JSON.stringify({
+            collapsed: state.pinnedCollapsed,
+            expanded: state.pinnedExpandedKey,
+            items: issues.map((i) => [i.key, i.level, i.badge, i.summary, i.hasDetail])
+        });
+        el.logPinned.hidden = false;
+        if (sig === state.lastPinnedSig && el.logPinned.childElementCount > 0) return;
+        state.lastPinnedSig = sig;
+
+        const hasError = issues.some((item) => item.level === "error");
+        const card = document.createElement("div");
+        card.className = hasError ? "log-pinned-card has-error" : "log-pinned-card";
+
+        if (issues.length === 1) {
+            card.append(buildPinnedRow(issues[0], true));
+        } else {
+            const head = document.createElement("div");
+            head.className = state.pinnedCollapsed ? "log-pinned-head is-collapsed" : "log-pinned-head";
+            const headLeft = document.createElement("div");
+            headLeft.className = "log-pinned-head-left";
+            const tag = document.createElement("span");
+            tag.className = hasError ? "log-pin-tag is-error" : "log-pin-tag";
+            tag.textContent = "置顶异常";
+            const title = document.createElement("span");
+            title.textContent = `当前有 ${issues.length} 个任务需要处理`;
+            headLeft.append(tag, title);
+
+            const headActions = document.createElement("div");
+            headActions.className = "log-pinned-actions";
+            const toggleBtn = document.createElement("button");
+            toggleBtn.type = "button";
+            toggleBtn.className = "log-pin-btn";
+            toggleBtn.textContent = state.pinnedCollapsed ? "展开列表 ▾" : "收起 ▴";
+            toggleBtn.addEventListener("click", () => {
+                state.pinnedCollapsed = !state.pinnedCollapsed;
+                if (state.pinnedCollapsed) state.pinnedExpandedKey = "";
+                state.lastPinnedSig = "";
+                runSyncedEnhance();
+            });
+            const dismissAll = document.createElement("button");
+            dismissAll.type = "button";
+            dismissAll.className = "log-pin-dismiss";
+            dismissAll.textContent = "全部忽略";
+            dismissAll.addEventListener("click", () => {
+                for (const item of issues) state.dismissedIssues.add(item.key);
+                state.pinnedExpandedKey = "";
+                state.lastPinnedSig = "";
+                runSyncedEnhance();
+            });
+            headActions.append(toggleBtn, dismissAll);
+            head.append(headLeft, headActions);
+            card.append(head);
+
+            if (!state.pinnedCollapsed) {
+                const rowsHost = document.createElement("div");
+                rowsHost.className = "log-pinned-rows";
+                for (const item of issues) rowsHost.append(buildPinnedRow(item, false));
+                card.append(rowsHost);
+            }
+        }
+
+        if (openDetailItem && !state.pinnedCollapsed) {
+            const detailBox = document.createElement("div");
+            detailBox.className = "log-pinned-detail";
+            const rendered = window.StowlingCraftRestockDetails?.render?.(openDetailItem.taskId, detailBox);
+            if (rendered) card.append(detailBox);
+        }
+
+        el.logPinned.replaceChildren(card);
+    }
+
     /** @returns {void} */
     function enhanceCardsAndFilter() {
         const cards = savedCards();
         const drafts = draftCards();
+        const activeIssues = collectTaskIssues(cards);
         let shownCount = 0;
         const query = state.search.toLowerCase();
 
         for (const card of drafts) {
             const titleText = cardTitle(card);
             const descText = String(card.querySelector(".task-card-draft-desc")?.textContent || "");
+            if (descText && card.title !== descText) card.title = descText;
             let visible = state.filter === "all" || state.filter === "draft";
             if (visible && query) {
                 const hay = `${titleText} ${descText} 草稿`.toLowerCase();
@@ -2466,6 +2955,7 @@
             const taskId = card.dataset.taskId || "";
             if (!active && taskId) state.pendingNextRun.delete(taskId);
             const pendingNext = Boolean(active && taskId && state.pendingNextRun.has(taskId));
+            const issue = taskId ? state.cardIssues.get(taskId) : null;
             const kindLabel = cardKindLabel(card);
             const titleText = cardTitle(card);
             const resultEl = card.querySelector(":scope > .move-task-result");
@@ -2475,6 +2965,8 @@
             ).trim();
 
             card.classList.toggle("is-card-active", active);
+            card.classList.toggle("is-card-warn", Boolean(issue && issue.level === "warn"));
+            card.classList.toggle("is-card-error", Boolean(issue && issue.level === "error"));
             const titleEl = card.querySelector(".pickup-task-title");
             if (titleEl) {
                 let nextBadge = titleEl.querySelector(".task-card-badge.is-next-run");
@@ -2506,24 +2998,32 @@
             }
             const kindNode = foot.querySelector(".task-card-d4-kind");
             const stateLabel = active ? (card.dataset.taskKind === "CLASSIFICATION" ? "运行中" : "已开启") : "空闲";
-            const metaText = `${kindLabel} · ${stateLabel}`;
+            const metaText = issue ? `${kindLabel} · ${issue.cardShort}` : `${kindLabel} · ${stateLabel}`;
             if (kindNode && kindNode.textContent !== metaText) kindNode.textContent = metaText;
             const hintNode = foot.querySelector(".task-card-d4-hint");
             const editing = state.active?.card === card && stage.dataset.mode === "config";
-            const nextHint = editing ? "正在配置" : "点击配置";
-            if (hintNode && hintNode.textContent !== nextHint) hintNode.textContent = nextHint;
+            const showIssueLink = Boolean(issue && !editing);
+            const nextHint = editing ? "正在配置" : showIssueLink ? "查看置顶 ↑" : "点击配置";
+            if (hintNode) {
+                if (hintNode.textContent !== nextHint) hintNode.textContent = nextHint;
+                hintNode.classList.toggle("is-issue-link", showIssueLink);
+                if (showIssueLink && issue) hintNode.dataset.issueKey = issue.key;
+                else delete hintNode.dataset.issueKey;
+            }
 
             let visible = true;
             if (state.filter === "active" && !active) visible = false;
             if (state.filter === "idle" && active) visible = false;
             if (state.filter === "draft") visible = false;
             if (visible && query) {
-                const hay = `${titleText} ${kindLabel} ${summaryText}`.toLowerCase();
+                const hay = `${titleText} ${kindLabel} ${summaryText} ${issue?.badge || ""}`.toLowerCase();
                 if (!hay.includes(query)) visible = false;
             }
             card.classList.toggle("is-filtered-out", !visible);
             if (visible) shownCount += 1;
         }
+
+        renderPinnedIssues(activeIssues);
 
         if (el.filterEmpty) {
             const hasAny = cards.length + drafts.length > 0;
@@ -2626,10 +3126,11 @@
         }
     }, pageEvents);
 
-    // Receive live runs from tasks.js for "本任务最近记录"
+    // Receive live runs from tasks.js for "本任务最近记录" & pinned log anomalies
     document.addEventListener("stowling:task-runs-updated", (event) => {
         state.runs = Array.isArray(event.detail?.runs) ? event.detail.runs : [];
         state.queue = Array.isArray(event.detail?.queue) ? event.detail.queue : [];
+        state.triggers = Array.isArray(event.detail?.triggers) ? event.detail.triggers : [];
         // Clear pending-next-run badge once a newer run finishes after the edit was saved.
         for (const [taskId, savedAt] of [...state.pendingNextRun.entries()]) {
             const finishedAfter = state.runs.some(run =>
@@ -2641,6 +3142,11 @@
         }
         syncSlimRunBar();
         renderRecentRecords();
+        scheduleSync();
+    }, pageEvents);
+
+    document.addEventListener("stowling:craft-restock-results-updated", () => {
+        state.lastPinnedSig = "";
         scheduleSync();
     }, pageEvents);
 
@@ -2668,6 +3174,12 @@
     cardGrid.addEventListener("click", (event) => {
         const target = event.target;
         if (!(target instanceof Element)) return;
+        const issueHint = target.closest(".task-card-d4-hint.is-issue-link");
+        if (issueHint) {
+            event.stopPropagation();
+            focusPinnedIssue(issueHint.dataset.issueKey || "");
+            return;
+        }
         if (target.closest("input, button, a, label, select, textarea, summary, details, .task-switch-help, .craft-restock-result")) {
             return;
         }
@@ -2681,6 +3193,7 @@
     el.modeMonitor?.addEventListener("click", () => closeActiveTask());
     el.backMonitor?.addEventListener("click", () => closeActiveTask());
     el.slimBar?.addEventListener("click", () => closeActiveTask());
+    el.issuePill?.addEventListener("click", () => focusPinnedIssue());
 
     // Filter pills & search box
     el.filterGroup?.addEventListener("click", (event) => {
@@ -2747,7 +3260,7 @@
         });
         cardGridObserver.observe(cardGrid, {
             childList: true, subtree: true, attributes: true,
-            attributeFilter: ["checked", "disabled", "hidden", "data-task-kind"]
+            attributeFilter: ["checked", "disabled", "hidden", "data-task-kind", "data-tone"]
         });
         if (el.selectionPanel) {
             selectionObserver = new MutationObserver(() => scheduleSync());
@@ -2758,6 +3271,7 @@
     }
 
     window.Stowling?.onLeave?.(() => {
+        clearTimeout(state.pinnedFlashTimer);
         progressObserver?.disconnect();
         cardGridObserver?.disconnect();
         selectionObserver?.disconnect();

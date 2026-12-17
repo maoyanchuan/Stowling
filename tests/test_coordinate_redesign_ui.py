@@ -10,7 +10,7 @@ WEB = Path(__file__).resolve().parents[1] / "src/main/resources/stowling-web"
 
 
 def build_mock_common(initial_state_js: str) -> str:
-    return f"""
+    return (WEB / "common.js").read_text(encoding="utf-8") + f"""
 (() => {{
     const handlers = [];
     let revision = 1;
@@ -22,7 +22,9 @@ def build_mock_common(initial_state_js: str) -> str:
     window.confirm = () => true;
     window.Stowling = {{
         isConnected: () => true,
-        bindCoordinateInputs() {{}},
+        bindCoordinateInputs: window.Stowling.bindCoordinateInputs,
+        isSetblockCommand: window.Stowling.isSetblockCommand,
+        parseCoordinateTriple: window.Stowling.parseCoordinateTriple,
         onConnected(handler) {{ handlers.push(handler); }},
         handleError(error) {{ window.__editorError = error.message; }},
         mountPage() {{
@@ -302,6 +304,57 @@ def test_xyz_paste_validates_all_three_integers(redesign_page: Any) -> None:
     assert page.locator("#coordinate-x").input_value() == "108"
     assert page.locator("#coordinate-y").input_value() == "64"
     assert page.locator("#coordinate-z").input_value() == "380"
+
+
+def paste_coordinates(field: Any, text: str) -> None:
+    prevented = field.evaluate("""(el, text) => {
+        const data = new DataTransfer();
+        data.setData('text/plain', text);
+        return !el.dispatchEvent(new ClipboardEvent('paste', {
+            clipboardData: data, bubbles: true, cancelable: true
+        }));
+    }""", text)
+    assert prevented
+
+
+def test_f3_i_paste_reads_only_setblock_position(redesign_page: Any) -> None:
+    page = redesign_page
+    page.locator('[data-coordinate-id="pt-1"]').click()
+    fields = [page.locator(f"#coordinate-{axis}") for axis in "xyz"]
+    chest = (
+        '/setblock -42 -23 38 minecraft:chest[facing=south,type=single,waterlogged=false]'
+        '{Items:[{Slot:0b,count:2,id:"minecraft:tripwire_hook"},{Slot:1b,count:1,id:"minecraft:packed_ice"},'
+        '{Slot:2b,count:1,id:"minecraft:redstone_torch"},{Slot:3b,count:2,id:"minecraft:observer"},'
+        '{Slot:4b,count:1,id:"minecraft:string"},{Slot:5b,count:2,id:"minecraft:redstone"},'
+        '{Slot:6b,count:1,id:"minecraft:smooth_stone"},{Slot:7b,count:48,id:"minecraft:cobblestone"}],components:{}}'
+    )
+    for field, command, expected in [
+        (fields[0], "/setblock -33 -21 47 minecraft:note_block[instrument=harp,note=0,powered=false]", [-33, -21, 47]),
+        (fields[1], "/setblock -33 -24 50 minecraft:oak_leaves[distance=7,persistent=true,waterlogged=true]", [-33, -24, 50]),
+        (fields[2], chest, [-42, -23, 38]),
+    ]:
+        paste_coordinates(field, command)
+        assert [control.input_value() for control in fields] == list(map(str, expected))
+
+    for command in [
+        "/setblock 1 2 minecraft:oak_leaves[distance=7]",
+        "/setblock 1 2 3.5 minecraft:stone",
+        "/setblock 1 2 2147483648 minecraft:stone",
+    ]:
+        paste_coordinates(fields[1], command)
+        assert [control.input_value() for control in fields] == ["-42", "-23", "38"]
+
+
+def test_standing_paste_does_not_use_block_state_as_missing_z(redesign_page: Any) -> None:
+    page = redesign_page
+    page.locator('[data-coordinate-id="manual-zone-1"]').click()
+    page.locator("#zone-tab-layout").click()
+    page.locator("#category-standing-enabled").check(timeout=3000)
+    fields = [page.locator(f'[data-standing-axis="{axis}"]').first for axis in "xyz"]
+    paste_coordinates(fields[1], "/setblock -33 -21 47 minecraft:note_block[note=0]")
+    assert [field.input_value() for field in fields] == ["-33", "-21", "47"]
+    paste_coordinates(fields[2], "/setblock 1 2 minecraft:oak_leaves[distance=7]")
+    assert [field.input_value() for field in fields] == ["-33", "-21", "47"]
 
 
 def test_saved_zones_open_on_overview_and_new_zone_defaults_to_scan(redesign_page: Any) -> None:
@@ -1566,6 +1619,11 @@ def test_support_picker_direct_coordinate_input_paste_storage_and_nearest(
     assert y_in.input_value() == "202"
     assert z_in.input_value() == "63545"
     assert "第 3 列" in qb_card.locator(".support-picker-preview").text_content()
+    assert confirm_btn.is_enabled()
+
+    paste_coordinates(z_in, "/setblock 63424 204 63560 minecraft:chest{Items:[{Slot:0b,count:48}]}")
+    assert [field.input_value() for field in (x_in, y_in, z_in)] == ["63424", "204", "63560"]
+    assert "第 241 列" in qb_card.locator(".support-picker-preview").text_content()
     assert confirm_btn.is_enabled()
 
     # 6) Expand collapsible candidate list -> sorted ascending by column number & supports empty filter

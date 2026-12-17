@@ -700,6 +700,7 @@
     function parseStrictCoordinateTriple(raw) {
         const text = String(raw ?? "").trim();
         if (!text) return null;
+        if (S.isSetblockCommand(text)) return S.parseCoordinateTriple(text);
         const cleaned = text.replace(/\b[xyz]\s*[:=：]?\s*/gi, " ").replace(/[()\[\]{}（）【】]/g, " ");
         const tokens = cleaned.split(/[\s,，;；/]+/).filter(Boolean);
         if (tokens.length !== 3) return null;
@@ -3040,6 +3041,7 @@
         function parseSupportCoordPaste(raw) {
             const trimmed = String(raw || "").trim();
             if (!trimmed || /^[+-]?\d+$/.test(trimmed)) return null;
+            if (S.isSetblockCommand(trimmed)) return S.parseCoordinateTriple(trimmed);
             const tpMatch = trimmed.match(
                 /\btp\s+(?:@[a-z](?:\[[^\]]*\])?\s+|(?![+-]?\d+(?:\.\d+)?\b)[A-Za-z0-9_]+\s+)?([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\b/i
             );

@@ -2211,11 +2211,25 @@
         return `配置版本：${raw.slice(0, 12) || "--"}`;
     }
 
+    /** @param {string} value */
+    function isSetblockCommand(value) {
+        return /^\s*\/setblock\b/i.test(value);
+    }
+
     /**
      * @param {string} value
      * @returns {number[] | null}
      */
     function parseCoordinateTriple(value) {
+        if (isSetblockCommand(value)) {
+            // F3+I 的方块状态和容器数据也有数字，只读命令开头的三个坐标。
+            const match = value.match(
+                /^\s*\/setblock[ \t]+([+-]?\d+)[ \t]+([+-]?\d+)[ \t]+([+-]?\d+)(?=\s|$)/i
+            );
+            if (!match) return null;
+            const values = match.slice(1).map(Number);
+            return values.every(n => n >= -2147483648 && n <= 2147483647) ? values : null;
+        }
         const matches = String(value ?? "").match(
             /[+-]?(?:\d+(?:\.\d+)?|\.\d+)/g
         ) || [];
@@ -2240,10 +2254,10 @@
         for (const input of inputs) {
             input.dataset.coordinateTriple = "true";
             input.addEventListener("paste", (event) => {
-                const values = parseCoordinateTriple(
-                    event.clipboardData?.getData("text") || ""
-                );
+                const raw = event.clipboardData?.getData("text") || "";
+                const values = parseCoordinateTriple(raw);
                 if (!values) {
+                    if (isSetblockCommand(raw)) event.preventDefault();
                     return;
                 }
                 event.preventDefault();
@@ -2287,6 +2301,7 @@
         hasAnyTaskPermission,
         isAdmin,
         isConnected,
+        isSetblockCommand,
         itemIcon,
         mountPage,
         onConnected,

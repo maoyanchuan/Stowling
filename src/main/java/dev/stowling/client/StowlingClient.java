@@ -2,6 +2,7 @@ package dev.stowling.client;
 
 import dev.stowling.Stowling;
 import dev.stowling.client.automation.ItemIconService;
+import dev.stowling.client.menu.MenuLitematicaSnapshot;
 import dev.stowling.client.menu.StowlingMenu;
 import java.io.IOException;
 import java.util.List;
@@ -29,7 +30,10 @@ public final class StowlingClient implements ClientModInitializer {
         dev.stowling.client.automation.WorkstationSpeed.register();
         StowlingMenu.register(() -> runtime == null ? null : runtime.controls(),
                 () -> runtime == null ? null : runtime.webPanel(),
-                () -> runtime == null ? List.of() : runtime.startupIssues());
+                () -> runtime == null ? List.of() : runtime.startupIssues(),
+                () -> runtime == null
+                ? MenuLitematicaSnapshot.unavailable("服务未就绪")
+                : runtime.readLitematicaSelection());
         try {
             runtime = StowlingRuntime.start(Minecraft.getInstance());
         } catch (IOException | RuntimeException exception) {

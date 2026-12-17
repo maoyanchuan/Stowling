@@ -20,6 +20,13 @@ public final class StowlingMenu {
 
     public static void register(Supplier<V2ControlService> controls, Supplier<WebPanel> panel,
             Supplier<List<String>> startupIssues) {
+        register(controls, panel, startupIssues,
+                () -> MenuLitematicaSnapshot.unavailable(""));
+    }
+
+    public static void register(Supplier<V2ControlService> controls, Supplier<WebPanel> panel,
+            Supplier<List<String>> startupIssues,
+            Supplier<MenuLitematicaSnapshot> litematicaReader) {
         var category = KeyMapping.Category.register(
                 Identifier.fromNamespaceAndPath(Stowling.MOD_ID, "menu"));
         var open = KeyMappingHelper.registerKeyMapping(new KeyMapping(
@@ -31,7 +38,7 @@ public final class StowlingMenu {
                         && client.gui.screen() == null && client.gui.overlay() == null
                         && player.containerMenu == player.inventoryMenu) {
                     var context = new MenuContext(
-                            controls.get(), panel.get(), startupIssues.get());
+                            controls.get(), panel.get(), startupIssues.get(), litematicaReader);
                     context.open(client, ConsoleSection.OVERVIEW);
                 }
             }

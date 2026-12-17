@@ -41,10 +41,16 @@
             ? "中断时回收潜影盒并存入指定位置，恢复后重新扫描。"
             : "中断时回收潜影盒并归还物品；保留进度可跳过已完成阶段。"));
         if (options.queueNote) content.append(options.queueNote);
-        const section = window.StowlingSettings.disclosure("中断与收尾设置",
-            options.defaultLabel || "存放位置与恢复方式", content);
-        section.root.classList.add("task-cleanup-section");
-        host.append(section.root);
+        let section = null;
+        if (options.inline) {
+            content.classList?.add?.("task-cleanup-inline");
+            host.append(content);
+        } else {
+            section = window.StowlingSettings.disclosure("中断与收尾设置",
+                options.defaultLabel || "存放位置与恢复方式", content);
+            section.root.classList.add("task-cleanup-section");
+            host.append(section.root);
+        }
         /** @param {HTMLSelectElement|null} select @returns {string} */
         function selectedLabel(select) {
             if (!select) return "";
@@ -58,6 +64,7 @@
         }
         /** @returns {void} */
         function syncSummary() {
+            if (!section) return;
             const destinationLabel = selectedLabel(destination)
                 || options.defaultLabel || "存放位置与恢复方式";
             const activeYieldRow = yieldSelect?.closest?.(".move-field") || yieldRow;
@@ -115,7 +122,7 @@
             }
             resume.value = policy?.resumeMode === "CONTINUE" ? "CONTINUE" : "RESTART";
             syncSummary();
-            section.setExpanded(false);
+            section?.setExpanded(false);
         }
         /** @returns {object} */
         function read() {

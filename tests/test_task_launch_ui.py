@@ -95,7 +95,7 @@ def test_material_task_uses_inline_disclosure_and_shared_switch() -> None:
     assert 'aria-describedby="material-boxed-note"' in draft
 
     source = read("material-collection-ui.js")
-    select = between(source, "function selectTask(task)", "function closeEditor()")
+    select = between(source, "function selectTask(task", "function closeEditor()")
     toggle, switch_task = select.split("} else {", 1)
     assert "current.expanded = !current.expanded;" in toggle
     assert "fillForm(task)" not in toggle
@@ -122,17 +122,15 @@ def test_material_task_card_keeps_delete_in_editor_and_reports_autosave() -> Non
 
 def test_material_unstackable_submenu_keeps_liquids_and_adds_collection_switches() -> None:
     html = read("tasks.html")
-    submenu = between(html, 'id="material-unstackable-settings"', "</details>")
-    assert 'id="material-unstackable-summary"' in submenu
-    assert "投影过滤选项" in submenu
+    panel = between(html, 'data-flow-panel="filter"', 'data-flow-panel="source"')
     for option in (
         "material-ice-instead-of-water", "material-skip-water", "material-skip-lava",
         "material-skip-minecarts",
     ):
-        assert f'id="{option}"' in submenu
+        assert f'id="{option}"' in panel
     for label in ("不收集水桶", "不收集岩浆桶", "不收集矿车"):
-        assert f"<span>{label}</span>" in submenu
-    assert "自动跳过投影内潜影盒" in submenu
+        assert f"<span>{label}</span>" in panel
+    assert "自动跳过投影内潜影盒" in panel
 
     source = read("material-collection-ui.js")
     assert "if (iceInsteadOfWater.checked) skipWater.checked = false;" in source
@@ -142,21 +140,24 @@ def test_material_unstackable_submenu_keeps_liquids_and_adds_collection_switches
 
 def test_material_editor_groups_source_delivery_and_unstackable_settings() -> None:
     editor = between(read("tasks.html"), 'id="material-task-form"', "</form>")
-    sections = (
-        ("source", "投影与取货", ("material-file", "material-preview-status", "material-preview")),
-        ("delivery", "交付设置", ("material-destination", "material-boxed-delivery")),
-        ("unstackable", "投影过滤选项", ("material-skip-minecarts",)),
-    )
-    assert editor.count("<details ") == 3
+    assert 'id="material-flow-section"' in editor
+    assert 'id="material-flow-canvas"' in editor
+    assert 'id="material-recent-records"' in editor
+    assert 'id="material-history-drawer-toggle"' in editor
     assert 'id="material-name"' not in editor
-    for key, title, fields in sections:
-        section = between(editor, f'id="material-{key}-settings"', "</details>")
-        assert 'class="settings-disclosure"' in section
-        assert f"<strong>{title}</strong>" in section
-        assert f'id="material-{key}-description"' in section
+    panels = (
+        ("materials", ("material-file", "material-preview-status", "material-preview")),
+        ("filter", ("material-skip-minecarts",)),
+        ("source", ("material-source-zone",)),
+        ("delivery", ("material-destination", "material-mode")),
+        ("boxed", ("material-boxed-delivery", "material-boxed-mode", "material-supply")),
+        ("cleanup", ("material-storage-settings", "material-yield")),
+    )
+    for key, fields in panels:
+        assert f'data-flow-panel="{key}"' in editor
         for field in fields:
-            assert f'id="{field}"' in section
-    assert editor.index('id="material-save-status"') > editor.rindex("</details>")
+            assert f'id="{field}"' in editor
+    assert editor.index('id="material-save-status"') > editor.index('id="material-flow-stage"')
 
 
 def test_material_boxed_delivery_has_a_switchable_submenu_and_two_radio_choices() -> None:
@@ -171,8 +172,7 @@ def test_material_boxed_delivery_has_a_switchable_submenu_and_two_radio_choices(
     source = read("material-collection-ui.js")
     assert 'Settings.optionalSection("按潜影盒交付"' in source
     assert 'byId("material-boxed-settings").replaceChildren(boxedSettings.root);' in source
-    assert ('boxedMode.value = '
-            'params?.singleMaterialBoxes?.toLowerCase() === "true" ? "pure" : "mixed"') in source
+    assert 'params?.singleMaterialBoxes?.toLowerCase() === "true" ? "pure" : "mixed"' in source
     assert 'singleMaterialBoxes: String(boxedMode.value === "pure")' in source
 
 

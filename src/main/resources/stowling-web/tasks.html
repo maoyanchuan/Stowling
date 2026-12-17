@@ -1002,266 +1002,272 @@
                             <div id="material-draft-body" class="pickup-task-body" hidden>
                                 <form id="material-task-form" class="material-task-form" data-task-editor novalidate>
                                     <fieldset disabled>
-                                        <details id="material-source-settings"
-                                                 class="settings-disclosure">
-                                            <summary id="material-source-summary"
-                                                     class="settings-row">
-                                                <span class="settings-copy">
-                                                    <strong>材料清单与取货</strong>
-                                                    <span id="material-source-description"
-                                                          class="settings-description">
-                                                        尚未添加材料
+                                        <section id="material-flow-section"
+                                                 class="classify-flow-section task-flow-section"
+                                                 data-flow-cols="3"
+                                                 aria-label="自动收集材料执行流程">
+                                            <div class="classify-flow-topbar">
+                                                <div class="classify-flow-legend" aria-hidden="true">
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-on"></span>
+                                                        <span>生效步骤</span>
                                                     </span>
-                                                </span>
-                                                <span class="settings-chevron"
-                                                      aria-hidden="true">
-                                                    <svg width="18" height="18" viewBox="0 0 24 24"
-                                                         fill="none" stroke="currentColor"
-                                                         stroke-width="1.8" stroke-linecap="round"
-                                                         stroke-linejoin="round">
-                                                        <path d="m6 9 6 6 6-6" />
-                                                    </svg>
-                                                </span>
-                                            </summary>
-                                            <div id="material-source-options"
-                                                 class="settings-detail" hidden>
-                                                <div class="task-settings-inner">
-                                                    <div class="move-field">
-                                                        <span class="settings-copy">
-                                                            <label for="material-file">
-                                                                投影文件（.litematic）
-                                                            </label>
-                                                            <span id="material-preview-status"
-                                                                  class="settings-description"
-                                                                  role="status">
-                                                                上传后自动解析所需材料。
-                                                            </span>
-                                                        </span>
-                                                        <input id="material-file" type="file"
-                                                               accept=".litematic">
+                                                    <span class="classify-legend-item" data-flow-skip-legend>
+                                                        <span class="classify-legend-swatch is-skip"></span>
+                                                        <span>默认跳过</span>
+                                                    </span>
+                                                    <span class="classify-legend-item">
+                                                        <span class="classify-legend-swatch is-warn"></span>
+                                                        <span>待填必选</span>
+                                                    </span>
+                                                </div>
+                                                <button id="material-flow-hide-skipped"
+                                                        class="classify-flow-filter-btn"
+                                                        type="button"
+                                                        data-flow-hide-skipped
+                                                        aria-pressed="false">
+                                                    隐藏跳过步骤
+                                                </button>
+                                            </div>
+                                            <div class="classify-flow-top-grid">
+                                                <div class="classify-flow-canvas-wrap task-flow-canvas-wrap">
+                                                    <div id="material-flow-canvas"
+                                                         class="classify-flow-canvas"
+                                                         data-flow-canvas
+                                                         role="tablist"
+                                                         aria-label="自动收集材料流程步骤"></div>
+                                                </div>
+                                                <aside id="material-recent-records"
+                                                       class="task-recent-card"
+                                                       data-task-recent-host
+                                                       aria-label="本任务最近记录">
+                                                    <div class="task-recent-head">
+                                                        <span>本任务最近记录</span>
+                                                        <span class="task-recent-count" data-task-recent-count>0 条</span>
                                                     </div>
-                                                    <div id="material-add-fields">
-                                                        <input id="material-query" aria-label="搜索材料" placeholder="输入物品名称或 ID" list="material-suggestions" autocomplete="off">
-                                                        <datalist id="material-suggestions"></datalist>
-                                                        <input type="number" min="1" step="1" value="1" id="material-quantity" aria-label="添加数量">
-                                                        <select id="material-unit" aria-label="数量单位">
-                                                            <option value="one">个</option>
-                                                            <option value="stack">组</option>
-                                                            <option value="box">盒</option>
-                                                        </select>
-                                                        <button type="button" id="material-add">添加</button>
+                                                    <div class="task-recent-list" data-task-recent-list>
+                                                        <p class="task-recent-empty">暂无最近运行记录</p>
                                                     </div>
-                                                    <small id="material-add-note" class="muted" role="status"></small>
-                                                    <details id="material-unstackable-settings"
-                                                             class="settings-disclosure">
-                                                        <summary id="material-unstackable-summary"
-                                                                 class="settings-row">
+                                                    <button id="material-history-drawer-toggle"
+                                                            class="craft-restock-detail-btn"
+                                                            type="button"
+                                                            aria-expanded="false"
+                                                            aria-controls="material-history"
+                                                            hidden>
+                                                        查看交付记录 ▾
+                                                    </button>
+                                                </aside>
+                                            </div>
+                                            <details id="material-history" class="settings-disclosure material-history-drawer" hidden>
+                                                <summary class="settings-row" id="material-history-toggle">
+                                                    <span class="settings-copy">
+                                                        <strong>交付记录</strong>
+                                                        <span class="settings-description" id="material-history-status"></span>
+                                                    </span>
+                                                    <span class="settings-chevron" aria-hidden="true">
+                                                        <svg width="18" height="18" viewBox="0 0 24 24"
+                                                             fill="none" stroke="currentColor"
+                                                             stroke-width="1.8" stroke-linecap="round"
+                                                             stroke-linejoin="round">
+                                                            <path d="m6 9 6 6 6-6" />
+                                                        </svg>
+                                                    </span>
+                                                </summary>
+                                                <div id="material-history-list" class="settings-detail" hidden></div>
+                                            </details>
+                                            <div id="material-flow-stage" class="classify-stage-card" data-flow-stage>
+                                                <div class="classify-stage-head">
+                                                    <span class="classify-stage-title">
+                                                        <span class="classify-stage-step-pill" data-flow-step-pill>第 01 步</span>
+                                                        <strong data-flow-step-title>材料清单</strong>
+                                                    </span>
+                                                    <span class="classify-stage-actions">
+                                                        <button class="classify-stage-btn is-reset"
+                                                                type="button" data-flow-reset hidden>恢复默认</button>
+                                                        <button class="classify-stage-btn"
+                                                                type="button" data-flow-prev>← 上一步</button>
+                                                        <button class="classify-stage-btn"
+                                                                type="button" data-flow-next>下一步 →</button>
+                                                    </span>
+                                                </div>
+                                                <div class="classify-stage-panels">
+                                                    <div class="classify-stage-panel" data-flow-panel="materials">
+                                                        <div class="move-field">
                                                             <span class="settings-copy">
-                                                                <strong>投影过滤选项</strong>
-                                                                <span id="material-unstackable-description"
-                                                                      class="settings-description">
-                                                                    默认跳过潜影盒
+                                                                <label for="material-file">
+                                                                    投影文件（.litematic）
+                                                                </label>
+                                                                <span id="material-preview-status"
+                                                                      class="settings-description"
+                                                                      role="status">
+                                                                    上传后自动解析所需材料。
                                                                 </span>
                                                             </span>
-                                                            <span class="settings-chevron"
-                                                                  aria-hidden="true">
-                                                                <svg width="18" height="18" viewBox="0 0 24 24"
-                                                                     fill="none" stroke="currentColor"
-                                                                     stroke-width="1.8" stroke-linecap="round"
-                                                                     stroke-linejoin="round">
-                                                                    <path d="m6 9 6 6 6-6" />
-                                                                </svg>
-                                                            </span>
-                                                        </summary>
-                                                        <div id="material-unstackable-options"
-                                                             class="settings-detail" hidden>
-                                                            <div class="task-settings-inner">
-                                                                <label class="move-field material-switch-field"
-                                                                       for="material-ice-instead-of-water">
-                                                                    <span>用普通冰代替水桶</span>
-                                                                    <input id="material-ice-instead-of-water"
-                                                                           type="checkbox">
-                                                                </label>
-                                                                <label class="move-field material-switch-field"
-                                                                       for="material-skip-water">
-                                                                    <span>不收集水桶</span>
-                                                                    <input id="material-skip-water"
-                                                                           type="checkbox">
-                                                                </label>
-                                                                <label class="move-field material-switch-field"
-                                                                       for="material-skip-lava">
-                                                                    <span>不收集岩浆桶</span>
-                                                                    <input id="material-skip-lava"
-                                                                           type="checkbox">
-                                                                </label>
-                                                                <label class="move-field material-switch-field"
-                                                                       for="material-skip-minecarts">
-                                                                    <span>不收集矿车</span>
-                                                                    <input id="material-skip-minecarts"
-                                                                           type="checkbox">
-                                                                </label>
-                                                                <p class="auto-config-note">
-                                                                    自动跳过投影内潜影盒，水瓶按普通药水计。
-                                                                </p>
+                                                            <input id="material-file" type="file"
+                                                                   accept=".litematic">
+                                                        </div>
+                                                        <div id="material-add-fields">
+                                                            <input id="material-query" aria-label="搜索材料" placeholder="输入物品名称或 ID" list="material-suggestions" autocomplete="off">
+                                                            <datalist id="material-suggestions"></datalist>
+                                                            <input type="number" min="1" step="1" value="1" id="material-quantity" aria-label="添加数量">
+                                                            <select id="material-unit" aria-label="数量单位">
+                                                                <option value="one">个</option>
+                                                                <option value="stack">组</option>
+                                                                <option value="box">盒</option>
+                                                            </select>
+                                                            <button type="button" id="material-add">添加</button>
+                                                        </div>
+                                                        <small id="material-add-note" class="muted" role="status"></small>
+                                                        <div id="material-preview"
+                                                             class="material-preview-panel" hidden>
+                                                            <div class="material-preview-head">
+                                                                <strong id="material-preview-title">
+                                                                    材料清单
+                                                                </strong>
+                                                                <span id="material-preview-note"
+                                                                      class="settings-description"
+                                                                      hidden></span>
                                                             </div>
+                                                            <div class="material-preview-head">
+                                                                <label><input type="checkbox" id="material-missing"> 只看缺料</label>
+                                                                <button type="button" id="material-refresh">刷新库存</button>
+                                                                <button type="button" id="material-clear">清空清单</button>
+                                                            </div>
+                                                            <p class="muted" id="material-stock-note" role="status"></p>
+                                                            <div class="material-line muted"><span>材料</span><span>需求</span><span>库存</span><span>预计缺少</span></div>
+                                                            <ul id="material-preview-items"></ul>
                                                         </div>
-                                                    </details>
-                                                    <div id="material-preview"
-                                                         class="material-preview-panel" hidden>
-                                                        <div class="material-preview-head">
-                                                            <strong id="material-preview-title">
-                                                                材料清单
-                                                            </strong>
-                                                            <span id="material-preview-note"
-                                                                  class="settings-description"
-                                                                  hidden></span>
-                                                        </div>
-                                                        <div class="material-preview-head">
-                                                            <label><input type="checkbox" id="material-missing"> 只看缺料</label>
-                                                            <button type="button" id="material-refresh">刷新库存</button>
-                                                            <button type="button" id="material-clear">清空清单</button>
-                                                        </div>
-                                                        <p class="muted" id="material-stock-note" role="status"></p>
-                                                        <div class="material-line muted"><span>材料</span><span>需求</span><span>库存</span><span>预计缺少</span></div>
-                                                        <ul id="material-preview-items"></ul>
                                                     </div>
-                                                    <div class="move-field">
-                                                        <span class="settings-copy">
-                                                            <label for="material-source-zone">
-                                                                取货来源
-                                                            </label>
-                                                            <span id="material-source-zone-note"
-                                                                  class="settings-description">
-                                                                从所选区域合并取料，自动避开交付箱与样品箱。
-                                                            </span>
-                                                        </span>
-                                                        <select id="material-source-zone" data-resource-picker="true" required multiple data-summary-limit="2" data-selection-noun="来源"
-                                                                data-placeholder="选择取货区域、分类区或文件夹"
-                                                                data-option-description="分类区储存箱或普通区域容器"
-                                                                aria-describedby="material-source-zone-note">
-                                                        </select>
+                                                    <div class="classify-stage-panel" data-flow-panel="filter" hidden>
+                                                        <label class="move-field material-switch-field"
+                                                               for="material-ice-instead-of-water">
+                                                            <span>用普通冰代替水桶</span>
+                                                            <input id="material-ice-instead-of-water"
+                                                                   type="checkbox">
+                                                        </label>
+                                                        <label class="move-field material-switch-field"
+                                                               for="material-skip-water">
+                                                            <span>不收集水桶</span>
+                                                            <input id="material-skip-water"
+                                                                   type="checkbox">
+                                                        </label>
+                                                        <label class="move-field material-switch-field"
+                                                               for="material-skip-lava">
+                                                            <span>不收集岩浆桶</span>
+                                                            <input id="material-skip-lava"
+                                                                   type="checkbox">
+                                                        </label>
+                                                        <label class="move-field material-switch-field"
+                                                               for="material-skip-minecarts">
+                                                            <span>不收集矿车</span>
+                                                            <input id="material-skip-minecarts"
+                                                                   type="checkbox">
+                                                        </label>
+                                                        <p class="auto-config-note">
+                                                            自动跳过投影内潜影盒，水瓶按普通药水计。
+                                                        </p>
                                                     </div>
-                                                </div>
-                                            </div>
-                                        </details>
-                                        <details id="material-delivery-settings"
-                                                 class="settings-disclosure">
-                                            <summary id="material-delivery-summary"
-                                                     class="settings-row">
-                                                <span class="settings-copy">
-                                                    <strong>交付设置</strong>
-                                                    <span id="material-delivery-description"
-                                                          class="settings-description">
-                                                        选择交付位置
-                                                    </span>
-                                                </span>
-                                                <span class="settings-chevron"
-                                                      aria-hidden="true">
-                                                    <svg width="18" height="18" viewBox="0 0 24 24"
-                                                         fill="none" stroke="currentColor"
-                                                         stroke-width="1.8" stroke-linecap="round"
-                                                         stroke-linejoin="round">
-                                                        <path d="m6 9 6 6 6-6" />
-                                                    </svg>
-                                                </span>
-                                            </summary>
-                                            <div id="material-delivery-options"
-                                                 class="settings-detail" hidden>
-                                                <div class="task-settings-inner">
-                                                    <div class="move-field">
-                                                        <span class="settings-copy">
-                                                            <label for="material-destination">
-                                                                交付容器或区域
-                                                            </label>
-                                                            <span id="material-destination-note"
-                                                                  class="settings-description">
-                                                                交付处已有材料会自动抵扣需求。
-                                                            </span>
-                                                        </span>
-                                                        <select id="material-destination" data-resource-picker="true" required
-                                                                data-placeholder="请选择交付位置"
-                                                                aria-describedby="material-destination-note">
-                                                        </select>
-                                                    </div>
-                                                    <div class="move-field">
-                                                        <span class="settings-copy">
-                                                            <label for="material-mode">交付模式</label>
-                                                            <span id="material-mode-note" class="settings-description"></span>
-                                                        </span>
-                                                        <select id="material-mode" aria-describedby="material-mode-note">
-                                                            <option value="INDEPENDENT">独立交付</option>
-                                                            <option value="TOP_UP">补齐交付</option>
-                                                            <option value="APPEND">追加交付</option>
-                                                        </select>
-                                                    </div>
-                                                    <div id="material-boxed-settings">
-                                                        <input id="material-boxed-delivery"
-                                                               type="checkbox"
-                                                               aria-describedby="material-boxed-note">
-                                                        <div id="material-boxed-options"
-                                                             class="settings-detail" hidden>
-                                                            <div class="task-settings-inner">
-                                                                <label class="move-field"
-                                                                       for="material-boxed-mode">
-                                                                    <span class="settings-copy">
-                                                                        <span>装盒方式</span>
-                                                                        <span id="material-boxed-note"
-                                                                              class="settings-description">
-                                                                            装箱时不限空潜影盒颜色。
-                                                                        </span>
-                                                                    </span>
-                                                                    <select id="material-boxed-mode"
-                                                                            aria-label="装盒方式"
-                                                                            aria-describedby="material-boxed-note">
-                                                                        <option value="mixed"
-                                                                                data-description="允许多种材料装进同一潜影盒">
-                                                                            杂盒（允许混装）
-                                                                        </option>
-                                                                        <option value="pure"
-                                                                                data-description="每个潜影盒只装一种材料">
-                                                                            纯盒（单装一种）
-                                                                        </option>
-                                                                    </select>
+                                                    <div class="classify-stage-panel" data-flow-panel="source" hidden>
+                                                        <div class="move-field">
+                                                            <span class="settings-copy">
+                                                                <label for="material-source-zone">
+                                                                    取货来源
                                                                 </label>
-                                                                <div class="move-field">
-                                                                    <span class="settings-copy">
-                                                                        <label for="material-supply">空盒仓库</label>
-                                                                        <span class="settings-description">选容器区域或多选箱子坐标，可与分类共用。</span>
-                                                                    </span>
-                                                                    <select id="material-supply" data-resource-picker="true" multiple data-placeholder="选择空盒仓库" data-summary-limit="2"></select>
+                                                                <span id="material-source-zone-note"
+                                                                      class="settings-description">
+                                                                    从所选区域合并取料，自动避开交付箱与样品箱。
+                                                                </span>
+                                                            </span>
+                                                            <select id="material-source-zone" data-resource-picker="true" required multiple data-summary-limit="2" data-selection-noun="来源"
+                                                                    data-placeholder="选择取货区域、分类区或文件夹"
+                                                                    data-option-description="分类区储存箱或普通区域容器"
+                                                                    aria-describedby="material-source-zone-note">
+                                                            </select>
+                                                        </div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="delivery" hidden>
+                                                        <div class="move-field">
+                                                            <span class="settings-copy">
+                                                                <label for="material-destination">
+                                                                    交付容器或区域
+                                                                </label>
+                                                                <span id="material-destination-note"
+                                                                      class="settings-description">
+                                                                    交付处已有材料会自动抵扣需求。
+                                                                </span>
+                                                            </span>
+                                                            <select id="material-destination" data-resource-picker="true" required
+                                                                    data-placeholder="请选择交付位置"
+                                                                    aria-describedby="material-destination-note">
+                                                            </select>
+                                                        </div>
+                                                        <div class="move-field">
+                                                            <span class="settings-copy">
+                                                                <label for="material-mode">交付模式</label>
+                                                                <span id="material-mode-note" class="settings-description"></span>
+                                                            </span>
+                                                            <select id="material-mode" aria-describedby="material-mode-note">
+                                                                <option value="INDEPENDENT">独立交付</option>
+                                                                <option value="TOP_UP">补齐交付</option>
+                                                                <option value="APPEND">追加交付</option>
+                                                            </select>
+                                                        </div>
+                                                    </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="boxed" hidden>
+                                                        <div id="material-boxed-settings">
+                                                            <input id="material-boxed-delivery"
+                                                                   type="checkbox"
+                                                                   aria-describedby="material-boxed-note">
+                                                            <div id="material-boxed-options"
+                                                                 class="settings-detail" hidden>
+                                                                <div class="task-settings-inner">
+                                                                    <label class="move-field"
+                                                                           for="material-boxed-mode">
+                                                                        <span class="settings-copy">
+                                                                            <span>装盒方式</span>
+                                                                            <span id="material-boxed-note"
+                                                                                  class="settings-description">
+                                                                                装箱时不限空潜影盒颜色。
+                                                                            </span>
+                                                                        </span>
+                                                                        <select id="material-boxed-mode"
+                                                                                aria-label="装盒方式"
+                                                                                aria-describedby="material-boxed-note">
+                                                                            <option value="mixed"
+                                                                                    data-description="允许多种材料装进同一潜影盒">
+                                                                                杂盒（允许混装）
+                                                                            </option>
+                                                                            <option value="pure"
+                                                                                    data-description="每个潜影盒只装一种材料">
+                                                                                纯盒（单装一种）
+                                                                            </option>
+                                                                        </select>
+                                                                    </label>
+                                                                    <div class="move-field">
+                                                                        <span class="settings-copy">
+                                                                            <label for="material-supply">空盒仓库</label>
+                                                                            <span class="settings-description">选容器区域或多选箱子坐标，可与分类共用。</span>
+                                                                        </span>
+                                                                        <select id="material-supply" data-resource-picker="true" multiple data-placeholder="选择空盒仓库" data-summary-limit="2"></select>
+                                                                    </div>
                                                                 </div>
                                                             </div>
                                                         </div>
                                                     </div>
+                                                    <div class="classify-stage-panel" data-flow-panel="cleanup" hidden>
+                                                        <div id="material-storage-settings"></div>
+                                                        <label class="move-field" for="material-yield">
+                                                            <span>中断方式</span>
+                                                            <select id="material-yield">
+                                                                <option value="STAGE">阶段完成中断</option>
+                                                                <option value="NEVER">不可中断</option>
+                                                            </select>
+                                                            <small>停止新取料，交付已有材料并收盒，恢复时复查交付箱。</small>
+                                                        </label>
+                                                    </div>
                                                 </div>
                                             </div>
-                                        </details>
-                                        <div id="material-storage-settings"></div>
-                                        <details id="material-history" class="settings-disclosure" hidden>
-                                            <summary class="settings-row" id="material-history-toggle">
-                                                <span class="settings-copy">
-                                                    <strong>交付记录</strong>
-                                                    <span class="settings-description" id="material-history-status"></span>
-                                                </span>
-                                                <span class="settings-chevron" aria-hidden="true">
-                                                    <svg width="18" height="18" viewBox="0 0 24 24"
-                                                         fill="none" stroke="currentColor"
-                                                         stroke-width="1.8" stroke-linecap="round"
-                                                         stroke-linejoin="round">
-                                                        <path d="m6 9 6 6 6-6" />
-                                                    </svg>
-                                                </span>
-                                            </summary>
-                                            <div id="material-history-list" class="settings-detail" hidden></div>
-                                        </details>
-                                        <label class="move-field" for="material-yield">
-                                            <span>中断方式</span>
-                                            <select id="material-yield">
-                                                <option value="STAGE">阶段完成中断</option>
-                                                <option value="NEVER">不可中断</option>
-                                            </select>
-                                            <small>停止新取料，交付已有材料并收盒，恢复时复查交付箱。</small>
-                                        </label>
+                                        </section>
                                         <p id="material-save-status" class="field-message"
                                            role="status" aria-live="polite"></p>
                                         <div class="coordinate-task-actions">

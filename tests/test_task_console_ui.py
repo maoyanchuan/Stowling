@@ -708,3 +708,78 @@ def test_craft_restock_eight_step_flow_layout_and_navigation(theme: str) -> None
         "targetsHidden": True,
         "noOverflow": True,
     }
+
+
+@pytest.mark.parametrize("theme", ["light", "green", "dark"])
+def test_material_collection_six_step_flow_layout_and_navigation(theme: str) -> None:
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runtime:
+        browser = None
+        for channel in (None, "msedge", "chrome"):
+            try:
+                browser = runtime.chromium.launch(**({"channel": channel} if channel else {}))
+                break
+            except playwright.Error:
+                continue
+        if browser is None:
+            pytest.skip("Playwright Chromium is required")
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        html = read("tasks.html")
+        html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
+        page.set_content(re.sub(r"<link\b[^>]*>", "", html))
+        for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
+            page.add_style_tag(content=read(name))
+        page.add_script_tag(content=read("task-autosave.js"))
+        stage_script = read("tasks.js").split(
+            "/* === Scheme D4: Unified Fixed-Height Hero Stage Controller === */", 1
+        )[1]
+        page.add_script_tag(content=stage_script)
+        result = page.evaluate("""(theme) => {
+            if (theme === "dark") document.documentElement.removeAttribute("data-theme");
+            else document.documentElement.setAttribute("data-theme", theme);
+            const editor = document.getElementById("material-editor");
+            const toggle = document.getElementById("toggle-material-draft");
+            const body = document.getElementById("material-draft-body");
+            const section = document.getElementById("material-flow-section");
+            editor.hidden = false;
+            body.hidden = false;
+            editor.querySelector("fieldset").disabled = false;
+            document.dispatchEvent(new CustomEvent("stowling:task-disclose", {
+                detail: { source: "material", button: toggle, body, open: true, name: "自动收集材料" }
+            }));
+            const flow = window.StowlingTaskFlow.create(section, { initialStep: "materials" });
+            flow.render([
+                { key: "materials", idx: "01", name: "材料清单", row: 1, state: "active", tag: "必选", tagClass: "is-req", val: "12 种材料" },
+                { key: "filter", idx: "02", name: "投影过滤", row: 1, optional: true, dashedIncoming: true, state: "skip", tag: "默认", tagClass: "is-skip", val: "默认跳过潜影盒" },
+                { key: "source", idx: "03", name: "取货来源", row: 1, state: "active", tag: "必选", tagClass: "is-req", val: "主分类区" },
+                { key: "delivery", idx: "04", name: "交付位置", row: 2, state: "active", tag: "必选", tagClass: "is-req", val: "自动收材料" },
+                { key: "boxed", idx: "05", name: "潜影盒交付", row: 2, optional: true, dashedIncoming: true, state: "skip", tag: "散装", tagClass: "is-skip", val: "散装交付" },
+                { key: "cleanup", idx: "06", name: "中断收尾", row: 2, optional: true, dashedIncoming: true, state: "skip", tag: "默认", tagClass: "is-skip", val: "阶段中断" }
+            ]);
+            const nodes = Array.from(section.querySelectorAll(".classify-flow-node"));
+            const rows = section.querySelectorAll(".classify-flow-grid.task-flow-cols-3").length;
+            const recent = document.getElementById("material-recent-records");
+            const otherRecent = document.getElementById("hero-other-recent");
+            section.querySelector('[data-flow-step="boxed"]').click();
+            const boxedVisible = !section.querySelector('[data-flow-panel="boxed"]').hidden;
+            const materialsHidden = section.querySelector('[data-flow-panel="materials"]').hidden;
+            return {
+                nodeCount: nodes.length,
+                rowCount: rows,
+                recentVisible: Boolean(recent && recent.getBoundingClientRect().width > 200),
+                otherRecentHidden: Boolean(otherRecent && otherRecent.hidden),
+                boxedVisible,
+                materialsHidden,
+                noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+            };
+        }""", theme)
+        browser.close()
+    assert result == {
+        "nodeCount": 6,
+        "rowCount": 2,
+        "recentVisible": True,
+        "otherRecentHidden": True,
+        "boxedVisible": True,
+        "materialsHidden": True,
+        "noOverflow": True,
+    }

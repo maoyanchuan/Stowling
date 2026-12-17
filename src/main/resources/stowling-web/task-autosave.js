@@ -514,15 +514,18 @@
                     });
                     canvas.replaceChildren(grid);
                 } else if (hasRows) {
+                    const rowClass = cols >= 2 && cols < 4
+                        ? `classify-flow-grid task-flow-cols-${cols}`
+                        : "classify-flow-grid";
                     const row1 = document.createElement("div");
-                    row1.className = "classify-flow-grid";
+                    row1.className = rowClass;
                     const list1 = visible.filter(step => (step.row || 1) === 1);
                     list1.forEach((step, idx) => {
                         const next = list1[idx + 1];
                         row1.append(buildCell(step, Boolean(next), Boolean(next?.dashedIncoming)));
                     });
                     const row2 = document.createElement("div");
-                    row2.className = "classify-flow-grid";
+                    row2.className = rowClass;
                     const list2 = visible.filter(step => step.row === 2);
                     list2.forEach((step, idx) => {
                         const next = list2[idx + 1];

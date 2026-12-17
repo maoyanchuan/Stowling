@@ -3281,6 +3281,15 @@ body[data-page="tasks"] .task-creator-dialog .move-task-option {
     border-top: 1px dashed var(--line);
 }
 
+.material-history-drawer {
+    margin: 0;
+}
+
+.task-cleanup-inline {
+    display: grid;
+    gap: 2px;
+}
+
 /* ===== 6. Responsive Breakpoints ===== */
 @media (max-width: 1180px) {
     body[data-page="tasks"] .classify-flow-top-grid {

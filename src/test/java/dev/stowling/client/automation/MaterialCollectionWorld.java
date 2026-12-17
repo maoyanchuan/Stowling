@@ -181,6 +181,10 @@ final class MaterialCollectionWorld {
     }
 
     TaskRunManager manager(Path directory) {
+        return manager(directory, dev.stowling.v2.runtime.modules.PickupScan.UNAVAILABLE);
+    }
+
+    TaskRunManager manager(Path directory, dev.stowling.v2.runtime.modules.PickupScan scan) {
         var client = client();
         var regions = new MinecraftContainerRegionScanner(client, new MinecraftClientActionScheduler(client));
         var nav = new NavigationPort() {
@@ -194,6 +198,7 @@ final class MaterialCollectionWorld {
         var registry = new TaskModuleRuntimeRegistry(nav, new Observer(this), regions, ports.containerTransfers(),
                 ports.containerWithdrawals(), ports.categoryZones(), StandardTaskModuleFactories.create());
 
+        registry.setPickupScan(scan);
         // The normal warehouse constructor resolves the Fabric game directory before a world exists.
         var warehouse = allocate(MinecraftWarehouseManagement.class);
         set(warehouse, MinecraftWarehouseManagement.class, "minecraft", client);

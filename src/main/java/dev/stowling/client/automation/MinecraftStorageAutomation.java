@@ -41,6 +41,7 @@ import dev.stowling.v2.runtime.modules.StorageAutomationPort;
 import dev.stowling.v2.runtime.modules.WarehouseAccess;
 import dev.stowling.v2.runtime.modules.WarehouseVisit;
 import dev.stowling.v2.runtime.modules.WarehouseModule;
+import dev.stowling.v2.runtime.modules.WarehouseRoute;
 import dev.stowling.v2.runtime.modules.WarehouseWithdrawal;
 import dev.stowling.v2.runtime.modules.WarehouseDepositRange;
 import dev.stowling.v2.runtime.modules.WarehouseStock;
@@ -1721,6 +1722,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private void emptyBox(Runnable after) {
             context.inventory().observe();
             if (context.inventory().backpackContents().orElseThrow().freeSlots() == 0) {
+                supplies = WarehouseRoute.order(context, supplies, t -> t);
                 exchangePackingBox(0);
                 return;
             }
@@ -1752,7 +1754,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             var supply = supplies.get(supplyIndex);
             var account = new WarehouseAccess(context, supply);
             var before = context.workspace().managedItems();
-            var site = placementConstraints(context, plan.destinations().getFirst(), null,
+            var site = placementConstraints(context, deliveryRoute().getFirst(), null,
                     locations.taskStorage(context).fallbackPackingPosition());
             var exchange = warehouses.storage(context, containerAccess).exchangeEmptyBox(supply, receipt -> {
                 var stored = account.deposit("managed", receipt.deposit().transferred(), false);
@@ -1867,7 +1869,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             }
             var packing = new Session(context) {
                 void initialize() {
-                    var site = placementConstraints(plan.destinations().getFirst(), null);
+                    var site = placementConstraints(deliveryRoute().getFirst(), null);
                     placeAt(site, MinecraftItemIdentity.key(box), packingStash, placed -> {
                         if (packingStash == null && stopReason != null) recover(placed, recovered -> {});
                         else if (packingStash == null) fill(placed, fits);
@@ -1920,10 +1922,14 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             return MinecraftItemIdentity.full(actual) ? null : recovered.actualBoxItemKey();
         }
 
+        private List<ContainerTarget> deliveryRoute() {
+            return WarehouseRoute.order(context, deliveryTargets, t -> t);
+        }
+
         private void deliver(Map<String, Integer> items, Runnable after) {
             var requests = warehouses.storage(context, containerAccess);
             if (plan.mode() == MaterialRequirements.DeliveryMode.INDEPENDENT) {
-                var range = new WarehouseDepositRange<>(context.navigation(), deliveryTargets, items, true,
+                var range = new WarehouseDepositRange<>(context.navigation(), deliveryRoute(), items, true,
                         (target, wanted) -> new CheckedDeposit(minecraft, context.workspace(), requests, target, wanted),
                         this::observeDelivery);
                 run(range, result -> {
@@ -1944,7 +1950,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     delivered(result, items, access.transferred(), after);
                 });
             } else {
-                var range = new WarehouseDepositRange<>(context.navigation(), plan.destinations(), items, true,
+                var range = new WarehouseDepositRange<>(context.navigation(), deliveryRoute(), items, true,
                         (target, wanted) -> requests.transfer(target, wanted, false, null),
                         this::observeDelivery);
                 run(range, result -> delivered(result, items, range.confirmed(), after));

@@ -134,6 +134,23 @@ class MaterialCollectionAcceptanceTest {
         assertTrue(offers(SAMPLE, true).isEmpty());
     }
 
+    @ParameterizedTest @ValueSource(strings = {"INDEPENDENT", "APPEND", "TOP_UP"})
+    void routesDeliveryFromTheCurrentPosition(String mode) {
+        manager = world.manager(directory, new dev.stowling.v2.runtime.modules.PickupScan() {
+            public net.minecraft.world.phys.Vec3 playerPosition() {
+                return new net.minecraft.world.phys.Vec3(14, 64, 0);
+            }
+        });
+        var second = MaterialCollectionWorld.at(13);
+        world.chest(second);
+        world.chest(SOURCE, glass(10));
+        save("{\"minecraft:glass\":10}", REGION, Map.of("deliveryMode", mode,
+                "targetRef", "region:" + DELIVERY_AREA.id()));
+        run(TaskRunState.SUCCEEDED);
+        assertEquals(Map.of(GLASS, 10), stock(second));
+        assertTrue(stock(DELIVERY).isEmpty());
+    }
+
     @Test void consecutiveRunsKeepTheirChestsSeparateAndReuseAnEmptiedChest() {
         var second = MaterialCollectionWorld.at(13);
         world.chest(second);

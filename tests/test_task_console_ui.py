@@ -630,3 +630,81 @@ def test_stashed_draft_persists_as_card_and_repeated_poll_keeps_scroll() -> None
         "draftBannerHasStashed": True,
         "remaining": 0,
     }
+
+
+@pytest.mark.parametrize("theme", ["light", "green", "dark"])
+def test_craft_restock_eight_step_flow_layout_and_navigation(theme: str) -> None:
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runtime:
+        browser = None
+        for channel in (None, "msedge", "chrome"):
+            try:
+                browser = runtime.chromium.launch(**({"channel": channel} if channel else {}))
+                break
+            except playwright.Error:
+                continue
+        if browser is None:
+            pytest.skip("Playwright Chromium is required")
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        html = read("tasks.html")
+        html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", html)
+        page.set_content(re.sub(r"<link\b[^>]*>", "", html))
+        for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
+            page.add_style_tag(content=read(name))
+        page.add_script_tag(content=read("task-autosave.js"))
+        stage_script = read("tasks.js").split(
+            "/* === Scheme D4: Unified Fixed-Height Hero Stage Controller === */", 1
+        )[1]
+        page.add_script_tag(content=stage_script)
+        result = page.evaluate("""(theme) => {
+            if (theme === "dark") document.documentElement.removeAttribute("data-theme");
+            else document.documentElement.setAttribute("data-theme", theme);
+            const editor = document.getElementById("craft-restock-editor");
+            const toggle = document.getElementById("toggle-craft-restock-draft");
+            const body = document.getElementById("craft-restock-draft-body");
+            const section = document.getElementById("craft-restock-flow-section");
+            editor.hidden = false;
+            body.hidden = false;
+            editor.querySelector("fieldset").disabled = false;
+            document.dispatchEvent(new CustomEvent("stowling:task-disclose", {
+                detail: { source: "craft-restock", button: toggle, body, open: true, name: "自动合成补货" }
+            }));
+            const flow = window.StowlingTaskFlow.create(section, { initialStep: "targets" });
+            flow.render([
+                { key: "targets", idx: "01", name: "补货目标", row: 1, state: "active", tag: "必选", tagClass: "is-req", val: "建材区" },
+                { key: "sources", idx: "02", name: "原料来源", row: 1, state: "active", tag: "必选", tagClass: "is-req", val: "2 个来源" },
+                { key: "work", idx: "03", name: "工作工位", row: 1, state: "active", tag: "必选", tagClass: "is-req", val: "合成工坊" },
+                { key: "strategy", idx: "04", name: "策略与上限", row: 1, state: "active", tag: "生效", tagClass: "is-req", val: "单3/总9盒" },
+                { key: "emptyBox", idx: "05", name: "打包空盒", row: 2, state: "active", tag: "必选", tagClass: "is-req", val: "空盒区" },
+                { key: "overflow", idx: "06", name: "超产溢出", row: 2, optional: true, dashedIncoming: true, state: "skip", tag: "跳过", tagClass: "is-skip", val: "未启用" },
+                { key: "schedule", idx: "07", name: "定时触发", row: 2, optional: true, dashedIncoming: true, state: "skip", tag: "默认", tagClass: "is-skip", val: "仅手动" },
+                { key: "cleanup", idx: "08", name: "中断收尾", row: 2, optional: true, dashedIncoming: true, state: "skip", tag: "默认", tagClass: "is-skip", val: "阶段中断" }
+            ]);
+            const nodes = Array.from(section.querySelectorAll(".classify-flow-node"));
+            const rows = section.querySelectorAll(".classify-flow-grid").length;
+            const recent = document.getElementById("craft-restock-recent-records");
+            const otherRecent = document.getElementById("hero-other-recent");
+            // Click step 06 and verify active panel switches
+            section.querySelector('[data-flow-step="overflow"]').click();
+            const overflowVisible = !section.querySelector('[data-flow-panel="overflow"]').hidden;
+            const targetsHidden = section.querySelector('[data-flow-panel="targets"]').hidden;
+            return {
+                nodeCount: nodes.length,
+                rowCount: rows,
+                recentVisible: Boolean(recent && recent.getBoundingClientRect().width > 200),
+                otherRecentHidden: Boolean(otherRecent && otherRecent.hidden),
+                overflowVisible,
+                targetsHidden,
+                noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+            };
+        }""", theme)
+        browser.close()
+    assert result == {
+        "nodeCount": 8,
+        "rowCount": 2,
+        "recentVisible": True,
+        "otherRecentHidden": True,
+        "overflowVisible": True,
+        "targetsHidden": True,
+        "noOverflow": True,
+    }

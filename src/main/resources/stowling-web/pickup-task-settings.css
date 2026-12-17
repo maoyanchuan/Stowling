@@ -3196,6 +3196,91 @@ body[data-page="tasks"] .task-creator-dialog .move-task-option {
     border-radius: 11px;
 }
 
+/* ===== 5b. Craft Restock 8-Step Flow & Report Drawer ===== */
+.craft-restock-detail-btn {
+    margin-top: auto;
+    width: 100%;
+    min-height: 28px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--accent-strong, var(--text));
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.craft-restock-detail-btn:hover {
+    border-color: var(--accent);
+    background: var(--row-hover, var(--panel-solid));
+}
+
+.craft-restock-result-drawer {
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--theme-subtle, var(--panel-solid)) 82%, var(--panel));
+    padding: 12px 15px;
+    display: grid;
+    gap: 10px;
+}
+
+.craft-restock-result-drawer[hidden] {
+    display: none !important;
+}
+
+.craft-restock-result-drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.craft-restock-result-drawer-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 13px;
+}
+
+.craft-restock-result-drawer .craft-restock-result-panel {
+    margin-top: 0;
+    border-top: 1px dashed var(--line);
+    padding-top: 10px;
+}
+
+.craft-restock-stations-grid,
+.craft-restock-quota-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+}
+
+.craft-restock-stations-grid[hidden] {
+    display: none !important;
+}
+
+.craft-restock-station-box {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel);
+    padding: 8px 12px;
+    display: grid;
+    gap: 6px;
+}
+
+.craft-restock-station-box .move-field {
+    border-top: 0;
+    padding: 6px 0;
+}
+
+.craft-restock-station-box .move-field + .move-field {
+    border-top: 1px dashed var(--line);
+}
+
 /* ===== 6. Responsive Breakpoints ===== */
 @media (max-width: 1180px) {
     body[data-page="tasks"] .classify-flow-top-grid {
@@ -3231,7 +3316,9 @@ body[data-page="tasks"] .task-creator-dialog .move-task-option {
 
 @media (max-width: 680px) {
     body[data-page="tasks"] .task-card-grid,
-    body[data-page="tasks"] .task-creator-dialog .move-task-options {
+    body[data-page="tasks"] .task-creator-dialog .move-task-options,
+    .craft-restock-stations-grid,
+    .craft-restock-quota-grid {
         grid-template-columns: minmax(0, 1fr);
     }
 

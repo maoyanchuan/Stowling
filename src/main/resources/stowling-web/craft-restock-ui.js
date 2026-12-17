@@ -9,8 +9,8 @@
         {kind: "REGION", label: "普通区域"},
         {kind: "CATEGORY_ZONE", label: "分类区"}
     ]);
-    const RESELECT_SOURCE = "此任务不再使用全局机器人仓库，请在「目标与原料」里重新选择原材料来源";
-    const SELECT_EMPTY_BOX_SOURCE = "请在「补货策略与空盒」里选择打包空盒来源";
+    const RESELECT_SOURCE = "此任务不再使用全局机器人仓库，请在「原料来源」步骤里重新选择原材料来源";
+    const SELECT_EMPTY_BOX_SOURCE = "请在「打包空盒」步骤里选择打包空盒来源";
     const VALID_SOURCE_KINDS = new Set(SOURCE_KINDS.map((item) => item.kind));
     const runLabels = Object.freeze({
         QUEUED: "排队中",
@@ -744,54 +744,33 @@
     const unit = id("craft-restock-interval-unit");
     const remove = id("delete-craft-restock-task");
     const message = id("craft-restock-message");
-    const supplyDescription = id("craft-restock-supply-description");
-    const workDescription = id("craft-restock-work-description");
-    const limitsDescription = id("craft-restock-limits-description");
-    const scheduleDescription = id("craft-restock-schedule-description");
-    const cleanupDescription = id("craft-restock-cleanup-description");
     const yieldSelect = id("craft-restock-yield");
     const cleanupDestination = id("craft-restock-cleanup-destination");
-    const supplySettings = Settings.bindDisclosure(
-        id("craft-restock-supply-settings"),
-        id("craft-restock-supply-summary"),
-        id("craft-restock-supply-options")
-    );
-    const workSettings = Settings.bindDisclosure(
-        id("craft-restock-work-settings"),
-        id("craft-restock-work-summary"),
-        id("craft-restock-work-options")
-    );
-    const limitsSettings = Settings.bindDisclosure(
-        id("craft-restock-limits-settings"),
-        id("craft-restock-limits-summary"),
-        id("craft-restock-limits-options")
-    );
-    const quotaSettings = Settings.bindDisclosure(
-        id("craft-restock-quota-settings"),
-        id("craft-restock-quota-summary"),
-        id("craft-restock-quota-options")
-    );
-    const scheduleSettings = Settings.bindDisclosure(
-        id("craft-restock-schedule-settings"),
-        id("craft-restock-schedule-summary"),
-        id("craft-restock-schedule-options")
-    );
-    const cleanupSettings = id("craft-restock-cleanup-settings")
-        ? Settings.bindDisclosure(
-            id("craft-restock-cleanup-settings"),
-            id("craft-restock-cleanup-summary"),
-            id("craft-restock-cleanup-options")
-        )
-        : null;
-    const sectionDisclosures = {
-        supply: supplySettings,
-        work: workSettings,
-        limits: limitsSettings,
-        quota: quotaSettings,
-        schedule: scheduleSettings,
-        cleanup: cleanupSettings
-    };
+    const detailToggle = id("craft-restock-detail-toggle");
+    const resultDrawer = id("craft-restock-result-drawer");
+    let resultDrawerOpen = false;
+    let resultDrawerSignature = "";
     const selects = window.StowlingTaskSelect?.create(form);
+    const flow = window.StowlingTaskFlow?.create(id("craft-restock-flow-section"), {
+        initialStep: "targets",
+        onStepChange() {
+            selects?.refresh(true);
+        },
+        onReset(stepKey) {
+            if (!current || fieldset.disabled) return;
+            if (stepKey === "overflow") {
+                overflowSelect.value = "";
+            } else if (stepKey === "schedule") {
+                mode.value = "MANUAL";
+            } else if (stepKey === "cleanup") {
+                yieldSelect.value = "STAGE";
+                cleanupDestination.value = "";
+            } else {
+                return;
+            }
+            markDirty();
+        }
+    });
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     const savedCards = new Map();
 
@@ -1155,19 +1134,308 @@
         };
     }
 
+    /**
+     * @param {object} draft
+     * @param {object|null|undefined} schedule
+     * @returns {"targets" | "sources" | "work" | "strategy" | "emptyBox" | "schedule" | null}
+     */
+    function invalidStep(draft, schedule) {
+        const targets = Array.isArray(draft?.targetRefs)
+            ? draft.targetRefs.map((v) => String(v || "").trim()).filter(Boolean)
+            : [];
+        if (!targets.length) return "targets";
+        const sources = Array.isArray(draft?.sources) ? draft.sources : [];
+        if (!sources.length || sources.some((entry) => !VALID_SOURCE_KINDS.has(String(entry?.kind || "").trim())
+                || !String(entry?.ref || "").trim())) {
+            return "sources";
+        }
+        if (!validLimit(Number(draft?.refreshMinutes ?? 30))) return "sources";
+        const workMode = draft?.workMode === "STATIONS" ? "STATIONS" : "AREA";
+        if (workMode === "AREA") {
+            if (!String(draft?.workAreaRef || "").trim()) return "work";
+        } else {
+            const ct = String(draft?.craftingTableRef || "").trim();
+            const sc = String(draft?.stonecutterRef || "").trim();
+            const ctStand = String(draft?.craftingStandRef || "").trim();
+            const scStand = String(draft?.stonecutterStandRef || "").trim();
+            if ((!ct && !sc) || (ctStand && !ct) || (scStand && !sc)) return "work";
+        }
+        if (!validLimit(Number(draft?.maxBoxes)) || !validLimit(Number(draft?.totalBoxes ?? 9))
+                || (draft?.staged && !validStages(draft?.boxStages))) {
+            return "strategy";
+        }
+        if (!String(draft?.emptyBoxSourceRef || "").trim()) return "emptyBox";
+        if (schedule?.mode === "DAILY" && !String(schedule?.time || "").trim()) return "schedule";
+        if (schedule?.mode === "INTERVAL") {
+            const minutes = Number(schedule?.intervalMinutes);
+            if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 2147483647) return "schedule";
+        }
+        return null;
+    }
+
+    /** @returns {void} */
+    function renderFlow() {
+        if (!flow) return;
+        const draft = readDraftFromForm();
+        const scheduleDraft = readScheduleDraft();
+        const nameOf = (ref) => resourceNames.get(ref) || categoryZoneNames.get(ref) || "已失效位置";
+        const targets = draft.targetRefs || [];
+        const targetMissing = !targets.length;
+        const targetVal = targetMissing
+            ? "尚未选择分类区"
+            : targets.length === 1
+                ? nameOf(targets[0])
+                : `${nameOf(targets[0])} 等 ${targets.length} 项`;
+
+        const sources = draft.sources || [];
+        const refreshOk = validLimit(Number(draft.refreshMinutes ?? 30));
+        const sourceMissing = !sources.length || sources.some((s) => !String(s?.ref || "").trim()) || !refreshOk;
+        const sourceVal = !sources.length
+            ? "未添加原料来源"
+            : sources.some((s) => !String(s?.ref || "").trim())
+                ? "尚有来源未选位置"
+                : !refreshOk
+                    ? "请检查刷新间隔"
+                    : `${sources.length} 个来源 · 每 ${draft.refreshMinutes} 分刷新`;
+
+        const workMode = draft.workMode === "STATIONS" ? "STATIONS" : "AREA";
+        let workMissing = false;
+        let workVal = "";
+        if (workMode === "STATIONS") {
+            const stations = [];
+            if (draft.craftingTableRef) stations.push(`工作台`);
+            if (draft.stonecutterRef) stations.push(`切石机`);
+            workMissing = !stations.length
+                || Boolean(draft.craftingStandRef && !draft.craftingTableRef)
+                || Boolean(draft.stonecutterStandRef && !draft.stonecutterRef);
+            workVal = stations.length ? stations.join(" + ") : "未指定工位";
+        } else {
+            workMissing = !draft.workAreaRef;
+            workVal = draft.workAreaRef ? nameOf(draft.workAreaRef) : "未选工作区";
+        }
+        if (!workMissing && draft.boxPlacementAreaRef) workVal += " · 已定放盒地";
+
+        const maxOk = validLimit(Number(draft.maxBoxes));
+        const totalOk = validLimit(Number(draft.totalBoxes ?? 9));
+        const stagesOk = !draft.staged || validStages(draft.boxStages);
+        const strategyMissing = !maxOk || !totalOk || !stagesOk;
+        const strategyVal = !maxOk || !totalOk
+            ? "请检查合成上限"
+            : !stagesOk
+                ? "请检查阶段盒数"
+                : draft.staged
+                    ? `阶段(${draft.boxStages.join("/")}盒) · 单${draft.maxBoxes}/总${draft.totalBoxes}`
+                    : `顺序补满 · 单${draft.maxBoxes}/总${draft.totalBoxes}盒`;
+
+        const emptyMissing = !draft.emptyBoxSourceRef;
+        const emptyVal = draft.emptyBoxSourceRef ? nameOf(draft.emptyBoxSourceRef) : "尚未选择空盒来源";
+
+        const hasOverflow = Boolean(draft.overflowRef);
+        const overflowVal = hasOverflow ? nameOf(draft.overflowRef) : "未启用（跳过）";
+
+        const schedMode = scheduleDraft.mode || "MANUAL";
+        let schedState = "skip";
+        let schedTag = "默认";
+        let schedTagClass = "is-skip";
+        let schedVal = "仅手动";
+        if (schedMode === "DAILY") {
+            const ok = Boolean(String(scheduleDraft.time || "").trim());
+            schedState = ok ? "active" : "missing";
+            schedTag = ok ? "定时" : "待填";
+            schedTagClass = ok ? "is-req" : "is-miss";
+            schedVal = ok ? `每天 ${scheduleDraft.time}` : "未设时间";
+        } else if (schedMode === "INTERVAL") {
+            const mins = Number(scheduleDraft.intervalMinutes);
+            const ok = Number.isSafeInteger(mins) && mins >= 1 && mins <= 2147483647;
+            schedState = ok ? "active" : "missing";
+            schedTag = ok ? "定时" : "待填";
+            schedTagClass = ok ? "is-req" : "is-miss";
+            schedVal = ok ? intervalLabel(mins) : "未设间隔";
+        }
+
+        const yieldMode = yieldSelect?.value || "STAGE";
+        const cleanupRef = draft.cleanupRef || "";
+        const cleanupCustom = yieldMode !== "STAGE" || Boolean(cleanupRef);
+        const cleanupVal = (yieldMode === "NEVER" ? "不可中断" : "阶段中断")
+            + (cleanupRef ? ` · ${nameOf(cleanupRef)}` : " · 沿用溢出点");
+
+        flow.render([
+            {
+                key: "targets", idx: "01", name: "补货目标", row: 1,
+                state: targetMissing ? "missing" : "active",
+                tag: targetMissing ? "待填" : "必选",
+                tagClass: targetMissing ? "is-miss" : "is-req",
+                val: targetVal
+            },
+            {
+                key: "sources", idx: "02", name: "原料来源", row: 1,
+                state: sourceMissing ? "missing" : "active",
+                tag: sourceMissing ? "待填" : "必选",
+                tagClass: sourceMissing ? "is-miss" : "is-req",
+                val: sourceVal
+            },
+            {
+                key: "work", idx: "03", name: "工作工位", row: 1,
+                state: workMissing ? "missing" : "active",
+                tag: workMissing ? "待填" : "必选",
+                tagClass: workMissing ? "is-miss" : "is-req",
+                val: workVal
+            },
+            {
+                key: "strategy", idx: "04", name: "策略与上限", row: 1,
+                state: strategyMissing ? "missing" : "active",
+                tag: strategyMissing ? "待填" : (draft.continuous ? "连续" : "生效"),
+                tagClass: strategyMissing ? "is-miss" : "is-req",
+                val: strategyVal
+            },
+            {
+                key: "emptyBox", idx: "05", name: "打包空盒", row: 2,
+                state: emptyMissing ? "missing" : "active",
+                tag: emptyMissing ? "待填" : "必选",
+                tagClass: emptyMissing ? "is-miss" : "is-req",
+                val: emptyVal
+            },
+            {
+                key: "overflow", idx: "06", name: "超产溢出", row: 2,
+                optional: true, dashedIncoming: !hasOverflow,
+                state: hasOverflow ? "active" : "skip",
+                tag: hasOverflow ? "生效" : "跳过",
+                tagClass: hasOverflow ? "is-req" : "is-skip",
+                val: overflowVal,
+                canReset: hasOverflow, resetLabel: "恢复跳过"
+            },
+            {
+                key: "schedule", idx: "07", name: "定时触发", row: 2,
+                optional: true, dashedIncoming: schedMode === "MANUAL",
+                state: schedState,
+                tag: schedTag,
+                tagClass: schedTagClass,
+                val: schedVal,
+                canReset: schedMode !== "MANUAL", resetLabel: "恢复仅手动"
+            },
+            {
+                key: "cleanup", idx: "08", name: "中断收尾", row: 2,
+                optional: true, dashedIncoming: !cleanupCustom,
+                state: cleanupCustom ? "active" : "skip",
+                tag: cleanupCustom ? "已改" : "默认",
+                tagClass: cleanupCustom ? "is-req" : "is-skip",
+                val: cleanupVal,
+                canReset: cleanupCustom, resetLabel: "恢复默认"
+            }
+        ]);
+    }
+
+    /** @returns {void} */
+    function renderEditorResultDrawer() {
+        if (!detailToggle || !resultDrawer) return;
+        const task = current?.task || null;
+        const cardData = task
+            ? formatResultCard(task, latestRunFor(task.id), categoryZoneNames, catalogItemNames)
+            : null;
+        if (!cardData || !cardData.hasDetails) {
+            resultDrawerOpen = false;
+            resultDrawerSignature = "";
+            detailToggle.hidden = true;
+            detailToggle.setAttribute("aria-expanded", "false");
+            resultDrawer.hidden = true;
+            resultDrawer.replaceChildren();
+            return;
+        }
+        detailToggle.hidden = false;
+        detailToggle.setAttribute("aria-expanded", String(resultDrawerOpen));
+        detailToggle.textContent = resultDrawerOpen ? "收起上轮补货明细 ▴" : "查看上轮补货明细 ▾";
+        resultDrawer.hidden = !resultDrawerOpen;
+        if (!resultDrawerOpen) return;
+        const sig = JSON.stringify({taskId: task.id, cardData});
+        if (resultDrawerSignature === sig && resultDrawer.children.length) return;
+        resultDrawerSignature = sig;
+        resultDrawer.replaceChildren();
+
+        const head = S.element("div", "craft-restock-result-drawer-head");
+        const titleWrap = S.element("div", "craft-restock-result-drawer-title");
+        titleWrap.append(S.element("strong", "", "上轮补货明细"));
+        for (const badge of cardData.badges) {
+            const chip = S.element("span", "craft-restock-result-badge", badge.label);
+            chip.dataset.tone = badge.tone;
+            titleWrap.append(chip);
+        }
+        const closeBtn = S.element("button", "ghost compact", "收起明细");
+        closeBtn.type = "button";
+        closeBtn.addEventListener("click", () => {
+            resultDrawerOpen = false;
+            renderEditorResultDrawer();
+        });
+        head.append(titleWrap, closeBtn);
+        resultDrawer.append(head);
+
+        const panel = S.element("div", "craft-restock-result-panel");
+        const overview = S.element("div", "craft-restock-detail-section");
+        overview.append(
+            S.element("h4", "craft-restock-detail-heading", "本轮概况"),
+            S.element("p", "craft-restock-overview-text", cardData.headline)
+        );
+        if (cardData.metaTags.length) {
+            const tags = S.element("div", "craft-restock-result-chips");
+            for (const tag of cardData.metaTags) {
+                tags.append(S.element("span", "craft-restock-result-chip", tag));
+            }
+            overview.append(tags);
+        }
+        panel.append(overview);
+
+        if (cardData.restockedRows.length) {
+            const section = S.element("div", "craft-restock-detail-section");
+            section.append(S.element("h4", "craft-restock-detail-heading",
+                `已补物品 · ${cardData.restockedRows.length} 种`));
+            const itemsList = S.element("ul", "craft-restock-item-list");
+            for (const item of cardData.restockedRows) {
+                const li = S.element("li", "craft-restock-item-row");
+                li.append(
+                    S.element("span", "craft-restock-item-name", item.name),
+                    S.element("span", "craft-restock-item-count", item.countText)
+                );
+                itemsList.append(li);
+            }
+            section.append(itemsList);
+            panel.append(section);
+        }
+
+        if (cardData.routedSections.length) {
+            const section = S.element("div", "craft-restock-detail-section");
+            section.append(S.element("h4", "craft-restock-detail-heading", "超产与副产物"));
+            const routedList = S.element("div", "craft-restock-routed-list");
+            for (const routed of cardData.routedSections) {
+                const block = S.element("div", "craft-restock-routed-block");
+                block.append(S.element("span", "craft-restock-routed-label", routed.label));
+                for (const entry of routed.entries) {
+                    block.append(S.element("span", "craft-restock-routed-entry",
+                        `${entry.stage}：${entry.text}`));
+                }
+                routedList.append(block);
+            }
+            section.append(routedList);
+            panel.append(section);
+        }
+
+        if (cardData.skipGroups.length) {
+            const section = S.element("div", "craft-restock-detail-section");
+            section.append(S.element("h4", "craft-restock-detail-heading",
+                `跳过目标 · 共 ${cardData.totalSkipped} 项`));
+            const groupsWrap = S.element("div", "craft-restock-skip-groups");
+            for (const group of cardData.skipGroups) {
+                groupsWrap.append(renderSkipGroupNode(group));
+            }
+            section.append(groupsWrap);
+            panel.append(section);
+        }
+
+        resultDrawer.append(panel);
+    }
+
     /** @returns {void} */
     function renderSummaries() {
-        const summary = summarizeSections(readDraftFromForm(), readScheduleDraft(), resourceNames);
-        if (supplyDescription) supplyDescription.textContent = summary.supply;
-        if (workDescription) workDescription.textContent = summary.work;
-        id("craft-restock-quota-description").textContent = summary.quota;
-        if (limitsDescription) limitsDescription.textContent = summary.limits;
-        if (scheduleDescription) scheduleDescription.textContent = summary.schedule;
-        if (cleanupDescription && yieldSelect) {
-            const chosen = yieldSelect.selectedOptions?.[0]
-                || Array.from(yieldSelect.options || []).find(option => option.value === yieldSelect.value);
-            cleanupDescription.textContent = chosen?.textContent?.trim() || "阶段完成中断";
-        }
+        renderFlow();
+        renderEditorResultDrawer();
     }
 
     /** @returns {object} */
@@ -1660,13 +1928,13 @@
             };
             row.body.append(form);
             formHost = row.body;
-            supplySettings.setExpanded(!task || row.needsSource);
-            workSettings.setExpanded(false);
-            quotaSettings.setExpanded(false);
-            limitsSettings.setExpanded(Boolean(task && row.needsEmptyBox));
-            scheduleSettings.setExpanded(false);
-            cleanupSettings?.setExpanded(false);
+            resultDrawerOpen = false;
+            resultDrawerSignature = "";
             fillForm(task, localDraft);
+            const initialStep = task
+                ? (row.needsSource ? "sources" : row.needsEmptyBox ? "emptyBox" : "targets")
+                : "targets";
+            flow?.resetView(initialStep);
         }
         if (current.expanded) page.claim();
         controls();
@@ -1879,8 +2147,8 @@
             } : null);
             page.showMessage(current.dirty ? "未保存修改" : "已自动保存");
         } catch (error) {
-            const bad = invalidSection(draft, scheduleDraft);
-            if (bad) sectionDisclosures[bad]?.setExpanded(true);
+            const badStep = invalidStep(draft, scheduleDraft);
+            if (badStep) flow?.setStep(badStep);
             page.showMessage(error.message, true);
         } finally {
             saving = false;
@@ -1968,6 +2236,10 @@
 
     page.bindEntry(add, () => current?.task === null, () => open());
     draftToggle.addEventListener("click", () => open());
+    detailToggle?.addEventListener("click", () => {
+        resultDrawerOpen = !resultDrawerOpen;
+        renderEditorResultDrawer();
+    });
     remove.addEventListener("click", () => void deleteTask());
     addStage.addEventListener("click", () => {
         const values = stageInputs.map(input => input.value);
@@ -2039,8 +2311,8 @@
             if (!current || current.localDraftId !== saved.id) return;
             const draft = readDraftFromForm();
             const scheduleDraft = readScheduleDraft();
-            const bad = invalidSection(draft, scheduleDraft);
-            if (bad && options.locateMissing) sectionDisclosures[bad]?.setExpanded(true);
+            const badStep = invalidStep(draft, scheduleDraft);
+            if (badStep && options.locateMissing) flow?.setStep(badStep);
             try {
                 parameters(draft);
                 const err = scheduleError();

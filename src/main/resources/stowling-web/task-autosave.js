@@ -122,6 +122,15 @@
     const helpers = new WeakMap();
 
     function expandParents(form, field) {
+        const flowPanel = field.closest?.("[data-flow-panel]");
+        if (flowPanel?.hidden) {
+            const stepKey = flowPanel.dataset?.flowPanel;
+            const flowSection = flowPanel.closest?.(".classify-flow-section");
+            const hideBtn = flowSection?.querySelector?.('[data-flow-hide-skipped][aria-pressed="true"]');
+            if (hideBtn && typeof hideBtn.click === "function") hideBtn.click();
+            const tab = stepKey && flowSection?.querySelector?.(`[data-flow-step="${CSS.escape(stepKey)}"]`);
+            if (tab && !tab.disabled && typeof tab.click === "function") tab.click();
+        }
         const parents = [];
         for (let node = field.parentElement; node && node !== form; node = node.parentElement) {
             parents.unshift(node);

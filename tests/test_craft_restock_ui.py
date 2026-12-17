@@ -14,19 +14,16 @@ def test_restock_yield_and_noninterruptible_pickup_controls() -> None:
     assert 'id="new-craft-restock-task"' in html
     assert 'id="craft-restock-list"' in html
     assert 'id="craft-restock-editor"' in html
-    assert 'id="craft-restock-supply-settings"' in html
-    assert 'id="craft-restock-supply-description"' in html
-    assert 'id="craft-restock-work-settings"' in html
-    assert 'id="craft-restock-work-description"' in html
-    assert 'id="craft-restock-limits-settings"' in html
-    assert 'id="craft-restock-limits-description"' in html
-    assert 'id="craft-restock-schedule-settings"' in html
-    assert 'id="craft-restock-schedule-description"' in html
+    assert 'id="craft-restock-flow-section"' in html
+    assert 'id="craft-restock-flow-canvas"' in html
+    assert 'id="craft-restock-flow-stage"' in html
+    assert 'id="craft-restock-recent-records"' in html
+    assert 'id="craft-restock-detail-toggle"' in html
+    assert 'id="craft-restock-result-drawer"' in html
     assert 'id="craft-restock-targets"' in html
     assert 'id="craft-restock-sources-list"' in html
     assert 'id="craft-restock-work-mode"' in html
     assert 'id="craft-restock-max-boxes"' in html
-    assert 'id="craft-restock-quota-settings"' in html
     assert 'id="craft-restock-total-boxes"' in html
     assert 'id="craft-restock-strategy"' in html
     assert 'id="add-craft-restock-stage"' in html
@@ -481,30 +478,61 @@ globalThis.window = {
     }
 };
 
-const mockAutosave = window.StowlingTaskAutosave;
-window.addEventListener ??= () => {};
-require(require("node:path").join(require("node:path").dirname(process.argv[1]), "task-autosave.js"));
-window.StowlingTaskAutosave = mockAutosave;
-vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
-vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
+    const mockAutosave = window.StowlingTaskAutosave;
+    const flowPanels = ["targets", "sources", "work", "strategy", "emptyBox", "overflow", "schedule", "cleanup"]
+        .map((key) => {
+            const p = new Element("div");
+            p.dataset.flowPanel = key;
+            p.hidden = key !== "targets";
+            return p;
+        });
+    const flowStage = element("craft-restock-flow-stage");
+    flowStage.querySelectorAll = (sel) => sel === "[data-flow-panel]" ? flowPanels : [];
+    const flowSection = element("craft-restock-flow-section");
+    flowSection.dataset.flowCols = "4";
+    flowSection.querySelector = (sel) => {
+        if (sel === "[data-flow-canvas]") return element("craft-restock-flow-canvas");
+        if (sel === "[data-flow-stage]") return flowStage;
+        if (sel === "[data-flow-hide-skipped]") return element("craft-restock-flow-hide-skipped");
+        if (sel === "[data-flow-prev]") return element("craft-restock-flow-prev");
+        if (sel === "[data-flow-next]") return element("craft-restock-flow-next");
+        if (sel === "[data-flow-reset]") return element("craft-restock-flow-reset");
+        if (sel === "[data-flow-step-pill]") return element("craft-restock-step-pill");
+        if (sel === "[data-flow-step-title]") return element("craft-restock-step-title");
+        return null;
+    };
+    const activePanelKey = () => flowPanels.find((p) => !p.hidden)?.dataset.flowPanel || "";
+    const flowNodes = () => {
+        const out = [];
+        const walk = (node) => {
+            if (!node?.children) return;
+            for (const c of node.children) {
+                if (c.dataset?.flowStep) out.push(c);
+                walk(c);
+            }
+        };
+        walk(element("craft-restock-flow-canvas"));
+        return out;
+    };
+    window.addEventListener ??= () => {};
+    require(require("node:path").join(require("node:path").dirname(process.argv[1]), "task-autosave.js"));
+    window.StowlingTaskAutosave = mockAutosave;
+    vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+    vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
 
 (async () => {
     await connected();
-    // 旧任务没有明确来源时，显示提示并展开来源选择。
+    // 旧任务没有明确来源时，显示提示并自动跳到「原料来源」步骤。
     const savedCard = element("craft-restock-list").children[0];
     const editBtn = savedCard.children[0].children[1];
     editBtn.emit("click");
     assert.match(savedCard.children[1].textContent, /重新选择原材料来源/);
     assert.equal(savedCard.children[0].children[2].disabled, true);
-    assert.equal(element("craft-restock-supply-settings").open, true);
-    assert.equal(element("craft-restock-work-settings").open, false);
-    assert.equal(element("craft-restock-limits-settings").open, false);
-    assert.equal(element("craft-restock-schedule-settings").open, false);
-    assert.equal(element("craft-restock-supply-description").textContent, "建材区 · 未添加原料来源");
-    assert.equal(element("craft-restock-work-description").textContent, "工作区：合成间");
-    assert.match(element("craft-restock-limits-description").textContent, /按顺序补满 · 空盒：工作台A/);
-    assert.equal(element("craft-restock-quota-description").textContent, "单种 4 盒 · 每轮 9 盒");
-    assert.equal(element("craft-restock-schedule-description").textContent, "每天 05:30");
+    assert.equal(activePanelKey(), "sources");
+    assert.equal(flowNodes().length, 8);
+    assert.equal(flowNodes().find((n) => n.dataset.flowStep === "sources").dataset.state, "missing");
+    assert.equal(flowNodes().find((n) => n.dataset.flowStep === "schedule").dataset.state, "active");
+    assert.equal(flowNodes().find((n) => n.dataset.flowStep === "overflow").dataset.state, "skip");
     assert.equal(element("craft-restock-cleanup-destination").value, "region:work");
 
     // 验证位置下拉框均接入资源分组，且点位描述含文件夹与坐标
@@ -520,16 +548,17 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     assert.match(missingBoxCard.children[1].textContent, /选择打包空盒来源/);
     assert.equal(missingBoxCard.children[0].children[2].disabled, true);
     missingBoxCard.children[0].children[1].emit("click");
-    assert.equal(element("craft-restock-limits-settings").open, true);
+    assert.equal(activePanelKey(), "emptyBox");
     assert.equal(element("craft-restock-empty-box-source").value, "");
     assert.equal(element("craft-restock-empty-box-source").options[0].textContent, "请选择打包空盒来源");
 
-    // 2. 新建草稿：仅「目标与原料」默认展开，其余 3 组收起
+    // 2. 新建草稿：停在第 01 步「补货目标」，4 个必填步骤均标记待填
     await element("new-craft-restock-task").emit("click");
-    assert.equal(element("craft-restock-supply-settings").open, true);
-    assert.equal(element("craft-restock-work-settings").open, false);
-    assert.equal(element("craft-restock-limits-settings").open, false);
-    assert.equal(element("craft-restock-schedule-settings").open, false);
+    assert.equal(activePanelKey(), "targets");
+    assert.deepEqual(
+        flowNodes().filter((n) => n.dataset.state === "missing").map((n) => n.dataset.flowStep),
+        ["targets", "sources", "work", "emptyBox"]
+    );
 
     const strategy = element("craft-restock-strategy");
     assert.equal(element("craft-restock-cleanup-destination").value, "");
@@ -544,14 +573,15 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     element("add-craft-restock-stage").emit("click");
     assert.deepEqual(stages.children.map(row => row.children[1].value), ["3","18","27","28"]);
     stages.children[1].children[3].emit("click");
-    assert.match(element("craft-restock-limits-description").textContent, /阶段 3 → 27 → 28 盒/);
+    assert.match(flowNodes().find((n) => n.dataset.flowStep === "strategy").children[2].textContent, /阶段\(3\/27\/28盒\)/);
 
-    // 缺少来源时不能保存。选择指定箱子后才继续检查工作区。
+    // 缺少来源时不能保存，自动定位到 sources -> work -> emptyBox
     const targetOption = element("craft-restock-targets").options.find((o) => o.value === "category-zone:z1");
     targetOption.selected = true;
     element("craft-restock-targets").emit("input");
     element("craft-restock-form").emit("input");
     await element("craft-restock-form").emit("submit");
+    assert.equal(activePanelKey(), "sources");
     assert.equal(element("craft-restock-message").textContent, "请至少添加一个原材料来源");
     const sources = element("craft-restock-sources-list");
     assert.equal(sources.children.length, 0);
@@ -562,11 +592,11 @@ vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
     ref.value = "coordinate:ct1";
     ref.emit("change");
     await element("craft-restock-form").emit("submit");
-    assert.equal(element("craft-restock-work-settings").open, true);
+    assert.equal(activePanelKey(), "work");
     assert.equal(element("craft-restock-message").textContent, "请选择工作区范围");
     element("craft-restock-work-area").value = "region:work";
     await element("craft-restock-form").emit("submit");
-    assert.equal(element("craft-restock-limits-settings").open, true);
+    assert.equal(activePanelKey(), "emptyBox");
     assert.match(element("craft-restock-message").textContent, /选择打包空盒来源/);
 })().catch((err) => {
     console.error(err);

@@ -189,6 +189,16 @@ class AutoEatRoundTest {
     }
 
     @Test
+    void choosesConfirmedFoodBeforeAShelfNeedingReview() {
+        var game = new Game(directory);
+        game.stock = 8;
+        game.reviewFirst = true;
+        game.listenZone(8);
+        for (int i = 0; i < 5 && game.foodChests.isEmpty(); i++) game.runs.tick();
+        assertEquals(List.of(5), game.foodChests);
+    }
+
+    @Test
     void eatsCarriedFoodBeforeWithdrawingAcrossZoneChestsAndLockingTheResult() {
         var game = new Game(directory);
         game.level = 14;
@@ -299,8 +309,22 @@ class AutoEatRoundTest {
 
         public boolean isFood(String id) { return FOOD.equals(id); }
 
+        boolean reviewFirst;
+        final List<Integer> foodChests = new ArrayList<>();
+
         public WarehouseModule warehouseManagement(TaskExecutionContext context) {
+            if (reviewFirst) {
+                record Read(int slots, int occupiedSlots, Map<String,Integer> counts) implements ContainerStockSnapshot {}
+                var ledger = context.workspace().warehouse();
+                var first = new ContainerTarget(new BlockPosition(3, 64, 7), "container");
+                var second = new ContainerTarget(new BlockPosition(5, 64, 7), "container");
+                var snapshot = new Read(27, 1, Map.of(FOOD, 8));
+                ledger.observe(first, snapshot);
+                ledger.observe(second, snapshot);
+                ledger.recheck(first);
+            }
             return WarehouseModule.forContext(context, (target, request, use) -> {
+                foodChests.add(target.position().x());
                 assertEquals(FOOD, request.itemId());
                 assertEquals(WithdrawalPlacement.CARGO, request.placement());
                 int moved = Math.min(64, Math.min(stock, request.count()));

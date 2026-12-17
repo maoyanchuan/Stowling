@@ -515,7 +515,8 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         if (!options.markerOnly()) {
             String dimension = minecraft.level == null ? null : minecraft.level.dimension().identifier().toString();
             return new ContainerInventoryRefresh(context, options.targets(), dimension,
-                    new WorldScanModule(minecraft)::scan, warehouseManagement(context));
+                    new WorldScanModule(minecraft)::scan, warehouseManagement(context), System::nanoTime,
+                    options.smartRefresh());
         }
         if (!(containerRegions instanceof MinecraftContainerRegionScanner scanner)) {
             throw new IllegalStateException("区域扫描组件不可用");

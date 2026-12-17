@@ -20,7 +20,8 @@
     /** @param {object} parameters @returns {object} */
     function settings(parameters = {}) {
         return {
-            targetRefs: readTargets(parameters)
+            targetRefs: readTargets(parameters),
+            ...(String(parameters.smartRefresh) === "true" ? {smartRefresh: true} : {})
         };
     }
 
@@ -33,7 +34,8 @@
             throw new Error("请选择刷新选区");
         }
         return {
-            targetRefs: JSON.stringify(refs)
+            targetRefs: JSON.stringify(refs),
+            ...(draft.smartRefresh ? {smartRefresh: "true"} : {})
         };
     }
 
@@ -103,6 +105,7 @@
     const form = id("refresh-cache-form");
     const fieldset = form.querySelector("fieldset");
     const list = id("refresh-cache-list");
+    const strategy = id("refresh-strategy");
     const target = id("refresh-cache-target");
     let selection = [];
     const mode = id("refresh-schedule-mode");
@@ -547,6 +550,7 @@
         const draft = settings(task?.steps?.[0]?.parameters);
         const schedule = task && schedules[task.id];
         current.zone = schedule?.zoneId || browserZone;
+        strategy.value = draft.smartRefresh ? "smart" : "full";
         renderOptions(draft.targetRefs);
         mode.value = schedule?.mode || "MANUAL";
         time.value = schedule?.time || "04:00";
@@ -694,7 +698,7 @@
                 steps: [{
                     ...(taskId ? {id: current.task.steps[0].id} : {}),
                     moduleId,
-                    parameters: parameters({targetRefs: selection})
+                    parameters: parameters({targetRefs: selection, smartRefresh: strategy.value === "smart"})
                 }]
             };
             if (taskId) {
@@ -840,7 +844,7 @@
                     kindLabel: "刷新缓存",
                     missingText: err,
                     data: {
-                        targetRefs: [...selection],
+                        targetRefs: [...selection], smartRefresh: strategy.value === "smart",
                         mode: mode.value,
                         time: time.value,
                         interval: interval.value,
@@ -863,6 +867,7 @@
             formHost = draftBody;
             fillForm(null);
             const d = saved.data || {};
+            strategy.value = d.smartRefresh ? "smart" : "full";
             renderOptions(Array.isArray(d.targetRefs) ? d.targetRefs : []);
             if (d.mode) mode.value = d.mode;
             if (d.time) time.value = d.time;

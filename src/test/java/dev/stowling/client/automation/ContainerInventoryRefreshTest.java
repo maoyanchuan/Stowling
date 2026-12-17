@@ -168,7 +168,7 @@ class ContainerInventoryRefreshTest {
                 var options = ContainerCacheRefresh.from(step.parameters());
                 var warehouse = WarehouseModule.forContext(ctx, (target, request, use) -> open(target));
                 return new ContainerInventoryRefresh(ctx, options.targets(), WORLD,
-                        ContainerInventoryRefreshTest.this::scan, warehouse, () -> scanned.size() * nanosPerScan);
+                        ContainerInventoryRefreshTest.this::scan, warehouse, () -> scanned.size() * nanosPerScan, options.smartRefresh());
             }
             public TaskModuleExecutor deposit(TaskExecutionContext ctx, ContainerTarget target, Map<String, Integer> items) {
                 throw new AssertionError();
@@ -185,6 +185,19 @@ class ContainerInventoryRefreshTest {
         for (int i = 0; i < 100 && manager.busy(); i++) manager.tick();
         assertFalse(manager.busy());
         return manager.runs().stream().filter(r -> r.runId().equals(runId)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void smartRefreshReusesConfirmedBinsButVisitsUnknownOnes() {
+        var ref = region("建材", 1, 2);
+        observe(area(1, 2), chest(1, null), chest(2, null));
+        start(Map.of("targetRef", ref, "smartRefresh", "true"));
+        manager.tick();
+        context.workspace().warehouse().observe(new ContainerTarget(at(1), "minecraft:chest"),
+                CacheSnapshot.EMPTY);
+        var result = finish();
+        assertEquals("已刷新 1 个容器，沿用 1 个近期记录", result.message());
+        assertEquals(List.of("scan 1", "open 2"), events);
     }
 
     private List<AreaBounds> startBindingScans(int count) {

@@ -52,6 +52,9 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
     private CompletableFuture<WorldScanResult> scan;
     private WarehouseModule.Stocktake stocktake;
     private int areaTotal;
+    private final boolean smart;
+    private final Map<BlockPosition, ContainerTarget> due = new LinkedHashMap<>();
+    private int reused;
     private int refreshed;
     private int skippedAreas;
     private int skippedContainers;
@@ -89,11 +92,12 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
 
     ContainerInventoryRefresh(TaskExecutionContext context, List<ResourceReference> selections,
             String currentDimension, Scanner scanner, WarehouseModule warehouse) {
-        this(context, selections, currentDimension, scanner, warehouse, System::nanoTime);
+        this(context, selections, currentDimension, scanner, warehouse, System::nanoTime, false);
     }
 
     ContainerInventoryRefresh(TaskExecutionContext context, List<ResourceReference> selections,
-            String currentDimension, Scanner scanner, WarehouseModule warehouse, LongSupplier nanoTime) {
+            String currentDimension, Scanner scanner, WarehouseModule warehouse, LongSupplier nanoTime, boolean smart) {
+        this.smart = smart;
         this.context = context;
         this.selections = selections.iterator();
         this.currentDimension = currentDimension;
@@ -128,7 +132,15 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
         if (stocktake != null) return pollStocktake();
         if (stopping) return finish();
         if (sections.isEmpty()) {
-            if (!selections.hasNext()) return finish();
+            if (!selections.hasNext()) {
+                if (due.isEmpty()) return finish();
+                name = "智能刷新";
+                candidates.putAll(due);
+                due.clear();
+                areaTotal = candidates.size();
+                beginStocktake();
+                return TaskModuleResult.running(areaProgress());
+            }
             return select(selections.next());
         }
         long started = nanoTime.getAsLong();
@@ -156,6 +168,17 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
         }
         if (sections.isEmpty()) {
             visited.addAll(candidates.keySet());
+            if (smart) {
+                var stock = context.workspace().warehouse();
+                for (var entry : candidates.entrySet()) {
+                    var target = entry.getValue();
+                    if (stock.advice(target).due() || stock.recorded(target).isEmpty()) {
+                        due.put(entry.getKey(), target);
+                    } else reused++;
+                }
+                candidates.clear();
+                return TaskModuleResult.running("待刷新 " + due.size() + " 箱，沿用 " + reused + " 箱");
+            }
             areaTotal = candidates.size();
             beginStocktake();
             return TaskModuleResult.running(areaProgress());
@@ -271,10 +294,11 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
 
     private TaskModuleResult finish() {
         String summary = "已刷新 " + refreshed + " 个容器";
+        if (smart) summary += "，沿用 " + reused + " 个近期记录";
         if (!issues.isEmpty()) {
             summary += "，跳过 " + skippedAreas + " 个区域、" + skippedContainers + " 个容器。"
                     + String.join("；", issues);
-        } else if (!stopping && refreshed == 0) {
+        } else if (!stopping && refreshed == 0 && reused == 0) {
             summary += "，范围内无符合条件的容器";
         }
         if (stopping) return terminal = TaskModuleResult.succeeded("已取消，" + summary);

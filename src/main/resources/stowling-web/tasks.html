@@ -874,7 +874,7 @@
                                                                 <label for="refresh-cache-target">刷新选区</label>
                                                                 <span id="refresh-cache-target-note"
                                                                       class="settings-description">
-                                                                    按顺序刷新所选容器，自动跳过样品箱。
+                                                                    全量逐区盘点，智能模式合并路线，只查新箱、到期箱和待核对箱。
                                                                 </span>
                                                                 <span id="refresh-target-order"
                                                                       class="settings-description"
@@ -885,6 +885,13 @@
                                                                     data-summary-limit="2" data-selection-noun="选区"
                                                                     data-option-description="普通区域或分类区储存容器"
                                                                     aria-describedby="refresh-cache-target-note">
+                                                            </select>
+                                                        </div>
+                                                        <div class="move-field">
+                                                            <label for="refresh-strategy">刷新方式</label>
+                                                            <select id="refresh-strategy">
+                                                                <option value="full">全量刷新</option>
+                                                                <option value="smart">智能刷新</option>
                                                             </select>
                                                         </div>
                                                     </div>

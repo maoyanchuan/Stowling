@@ -37,6 +37,8 @@ const model = globalThis.StowlingRefreshCacheModel;
 const draft = model.settings({targetRefs: '["category-zone:layout","region:stock"]'});
 assert.deepEqual(draft, {targetRefs: ["category-zone:layout", "region:stock"]});
 assert.deepEqual(model.settings(model.parameters(draft)), draft);
+const smart = {...draft, smartRefresh: true};
+assert.deepEqual(model.settings(model.parameters(smart)), smart);
 assert.deepEqual(model.parameters(draft), {targetRefs: '["category-zone:layout","region:stock"]'});
 assert.deepEqual(model.settings({targetRef: 'region:old'}).targetRefs, ['region:old']);
 assert.deepEqual(model.selectionOrder(['region:b', 'region:a'], ['region:a', 'region:c']),

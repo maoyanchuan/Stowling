@@ -303,6 +303,7 @@ public final class TaskModuleCatalog {
                             refreshSwitch("shulkerBoxes", "潜影盒", true),
                             refreshSwitch("otherContainers", "其他容器", false),
                             refreshSwitch("categoryStorageOnlyEnabled", "分类区仅刷新储存容器", false),
+                            refreshSwitch("smartRefresh", "智能刷新", false),
                             refreshSwitch("multiAreaEnabled", "多选区按选择顺序刷新", false),
                             refreshSwitch("scanMarkers", "扫描识别区", false),
                             refreshSwitch("includeMarkersInInventory", "识别区物品计入库存", false)

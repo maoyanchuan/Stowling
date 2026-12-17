@@ -34,6 +34,7 @@ final class RefreshCacheEditorScreen extends MenuScreen {
     private final TaskDefinition editing;
     private String name;
     private UUID folderId;
+    private boolean smart;
     private List<String> targetRefs;
     private TaskSchedule.Mode scheduleMode;
     private String dailyTime;
@@ -64,6 +65,7 @@ final class RefreshCacheEditorScreen extends MenuScreen {
             this.name = editing.name();
             this.folderId = editing.folderId();
             var params = editing.steps().getFirst().parameters();
+            smart = Boolean.parseBoolean(params.get("smartRefresh"));
             var refs = TaskEditorData.parseStringList(params.get("targetRefs"));
             if (refs.isEmpty() && params.containsKey("targetRef")) {
                 refs = List.of(params.get("targetRef"));
@@ -124,6 +126,10 @@ final class RefreshCacheEditorScreen extends MenuScreen {
                     v -> intervalMinutesText = v);
         }
 
+        addButton(Component.literal(smart ? "智能刷新" : "全量刷新"), left + 168, footerY(), 90, () -> {
+            smart = !smart;
+            rebuildWidgets();
+        });
         addButton(label("save"), left, footerY(), 80, this::save);
         addButton(Component.translatable("gui.cancel"), left + 84, footerY(), 80, this::onClose);
     }
@@ -215,6 +221,7 @@ final class RefreshCacheEditorScreen extends MenuScreen {
         }
 
         Map<String, String> params = new LinkedHashMap<>();
+        if (smart) params.put("smartRefresh", "true");
         params.put("targetRefs", TaskEditorData.toJsonStringList(targetRefs));
         String stepId = editing != null && !editing.steps().isEmpty()
                 && editing.steps().getFirst().id() != null

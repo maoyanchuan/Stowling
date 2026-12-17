@@ -9,7 +9,7 @@ import java.util.Set;
 public record ContainerCacheRefresh(List<ResourceReference> targets, boolean chests, boolean barrels,
         boolean shulkerBoxes, boolean otherContainers, boolean scanMarkers,
         boolean includeMarkersInInventory, boolean markerOnly, boolean categoryStorageOnlyEnabled,
-        boolean multiAreaEnabled) {
+        boolean multiAreaEnabled, boolean smartRefresh) {
     public static final String MODULE = "REFRESH_CONTAINER_CACHE";
     public static final String TARGET_REF = "targetRef";
     public static final String TARGET_REFS = "targetRefs";
@@ -24,7 +24,7 @@ public record ContainerCacheRefresh(List<ResourceReference> targets, boolean che
     public static final String CATEGORY_STORAGE_ONLY = "categoryStorageOnlyEnabled";
     public static final Set<String> BOOLEAN_FIELDS = Set.of(CHESTS, BARRELS, SHULKER_BOXES,
             OTHER_CONTAINERS, SCAN_MARKERS, INCLUDE_MARKERS, MARKER_ONLY, CATEGORY_STORAGE_ONLY,
-            MULTI_AREA);
+            MULTI_AREA, "smartRefresh");
 
     public ContainerCacheRefresh {
         targets = List.copyOf(targets).stream().distinct().toList();
@@ -56,7 +56,7 @@ public record ContainerCacheRefresh(List<ResourceReference> targets, boolean che
                 readBoolean(parameters, INCLUDE_MARKERS, false),
                 readBoolean(parameters, MARKER_ONLY, false),
                 readBoolean(parameters, CATEGORY_STORAGE_ONLY, false),
-                readBoolean(parameters, MULTI_AREA, false));
+                readBoolean(parameters, MULTI_AREA, false), readBoolean(parameters, "smartRefresh", false));
     }
 
     public ResourceReference target() {

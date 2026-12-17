@@ -40,6 +40,7 @@ import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.model.TaskStepKind;
 import dev.stowling.v2.model.TaskTriggerDefinition;
 import dev.stowling.v2.module.TaskModuleCatalog;
+import dev.stowling.v2.runtime.MaterialHistory;
 import dev.stowling.v2.runtime.TaskRunManager;
 import dev.stowling.v2.runtime.TaskRunSnapshot;
 import java.time.Instant;
@@ -1787,6 +1788,11 @@ public final class V2ControlServiceImpl implements V2ControlService {
         synchronized (runs) {
             return new RunListResponse(runs.runs(), runs.queued(), runs.triggerStatuses(), runs.activity());
         }
+    }
+
+    @Override
+    public List<MaterialHistory.Entry> materialHistory(UUID id) {
+        return runs.materialHistory().forTask(id);
     }
 
     @Override

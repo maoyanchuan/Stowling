@@ -7,6 +7,7 @@ import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskTriggerDefinition;
+import dev.stowling.v2.runtime.MaterialHistory;
 import dev.stowling.v2.runtime.TaskRunSnapshot;
 import dev.stowling.v2.model.CoordinateCatalog;
 import java.util.List;
@@ -230,6 +231,10 @@ public interface V2ControlService {
     RunListResponse taskRuns();
 
     RunListResponse clearTaskRunHistory();
+
+    default List<MaterialHistory.Entry> materialHistory(UUID id) {
+        return List.of();
+    }
 
     default TaskAnomalyListResponse taskAnomalies() {
         return new TaskAnomalyListResponse(List.of());

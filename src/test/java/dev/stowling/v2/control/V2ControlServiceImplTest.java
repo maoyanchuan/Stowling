@@ -30,6 +30,8 @@ import dev.stowling.v2.model.TaskTriggerDefinition;
 import dev.stowling.v2.model.TaskTriggerType;
 import dev.stowling.v2.runtime.TaskRunManager;
 import dev.stowling.v2.runtime.TaskRunState;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -706,6 +708,24 @@ class V2ControlServiceImplTest {
 
     @TempDir
     Path directory;
+
+    @Test
+    void materialHistoryReturnsDeliveriesForRequestedTask() throws IOException {
+        var store = new ConfigStore(directory.resolve("config.json"));
+        store.loadOrReset();
+        var runs = new TaskRunManager(new FailedNavigation());
+        var id = UUID.randomUUID();
+        var file = directory.resolve("history.json");
+        Files.writeString(file, """
+                [{"taskId":"%s","scope":"world","delivered":{"minecraft:glass":3}}]
+                """.formatted(id));
+        runs.materialHistory().configure(file, () -> "world");
+        V2ControlService service = new V2ControlServiceImpl(store, runs, List::of);
+
+        var history = service.materialHistory(id);
+        assertEquals(Map.of("minecraft:glass", 3), history.getFirst().delivered());
+        assertTrue(service.materialHistory(UUID.randomUUID()).isEmpty());
+    }
 
     @Test
     void createTaskResponseIncludesExactCreatedTaskId() {

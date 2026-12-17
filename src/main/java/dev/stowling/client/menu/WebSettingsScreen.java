@@ -52,8 +52,12 @@ final class WebSettingsScreen extends MenuScreen {
         int right = left + size + 8;
 
         addButton(Component.translatable("menu.returnToGame"), left, footerY(), 84, this::onClose);
-        addButton(Component.translatable("controls.keybinds"), left + 88, footerY(), 110,
+        addButton(Component.translatable("controls.keybinds"), left + 88, footerY(), 100,
                 () -> minecraft.gui.setScreen(new KeyBindsScreen(this, minecraft.options)));
+        if (context.available()) {
+            addButton(label("global_storage_settings"), left + 192, footerY(), 116,
+                    () -> minecraft.gui.setScreen(new StorageSettingsScreen(this, context)));
+        }
 
         if (panel == null) {
             return;

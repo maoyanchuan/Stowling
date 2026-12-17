@@ -1,0 +1,16 @@
+{
+    "key.category.stowling.menu": "Stowling",
+    "key.stowling.open_menu": "打开 Stowling 主菜单",
+    "menu.stowling.title": "Stowling 主菜单",
+    "menu.stowling.open_web": "打开网页面板",
+    "menu.stowling.shortcuts": "网页快捷入口",
+    "menu.stowling.search": "搜索网页入口",
+    "menu.stowling.unavailable": "网页面板未启动，请检查游戏日志",
+    "menu.stowling.empty": "没有匹配的网页入口",
+    "menu.stowling.index": "状态概览",
+    "menu.stowling.tasks": "任务管理",
+    "menu.stowling.coordinates": "坐标管理",
+    "menu.stowling.category-zones": "分类区管理",
+    "menu.stowling.backpack": "背包管理",
+    "menu.stowling.storage": "库存管理"
+}

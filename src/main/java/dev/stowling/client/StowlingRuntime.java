@@ -49,15 +49,18 @@ public final class StowlingRuntime implements AutoCloseable {
     private final TaskRunManager taskRuns;
     private final MinecraftShulkerOperations shulkers;
     private final Runnable observeWarehouse;
+    private final V2ControlServer console;
     private final ClientShutdownSequence shutdownSequence;
 
     private StowlingRuntime(
             TaskRunManager taskRuns, MinecraftShulkerOperations shulkers,
-            Runnable observeWarehouse, List<ClientShutdownSequence.ShutdownStep> shutdownSteps
+            Runnable observeWarehouse, V2ControlServer console,
+            List<ClientShutdownSequence.ShutdownStep> shutdownSteps
     ) {
         this.taskRuns = taskRuns;
         this.shulkers = shulkers;
         this.observeWarehouse = observeWarehouse;
+        this.console = console;
         this.shutdownSequence = new ClientShutdownSequence(shutdownSteps);
     }
 
@@ -72,7 +75,7 @@ public final class StowlingRuntime implements AutoCloseable {
             server.start();
             Stowling.LOGGER.warn("Stowling configuration requires repair. Open the console "
                     + "on loopback port {} for details.", port);
-            return new StowlingRuntime(null, null, () -> {}, List.of(httpShutdown(server)));
+            return new StowlingRuntime(null, null, () -> {}, server, List.of(httpShutdown(server)));
         }
         var configs = configuration.configs();
         var storageSettings = configuration.storageSettings();
@@ -175,10 +178,11 @@ public final class StowlingRuntime implements AutoCloseable {
         }
         var baritoneCleanup = new BaritoneClientCleanup(
                 BaritoneAPI.getProvider().getPrimaryBaritone());
-        StowlingRuntime runtime = new StowlingRuntime(taskRuns, shulkers, warehouse::observeContext, List.of(
-                new ClientShutdownSequence.ShutdownStep("Baritone", baritoneCleanup::close),
-                httpShutdown(server)
-        ));
+        StowlingRuntime runtime = new StowlingRuntime(
+                taskRuns, shulkers, warehouse::observeContext, server, List.of(
+                        new ClientShutdownSequence.ShutdownStep("Baritone", baritoneCleanup::close),
+                        httpShutdown(server)
+                ));
         server.start();
         MinecraftContainerInteractions.onContainerCacheChange(warehouseChanged);
         Stowling.LOGGER.info(
@@ -187,6 +191,10 @@ public final class StowlingRuntime implements AutoCloseable {
         );
         MinecraftInventoryPickups.setCollectionListener(taskRuns::receivedPickup);
         return runtime;
+    }
+
+    int consolePort() {
+        return console.localAddress().getPort();
     }
 
     public void tick() {

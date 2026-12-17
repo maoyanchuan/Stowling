@@ -1,0 +1,16 @@
+{
+    "key.category.stowling.menu": "Stowling",
+    "key.stowling.open_menu": "Open Stowling menu",
+    "menu.stowling.title": "Stowling Menu",
+    "menu.stowling.open_web": "Open Web Panel",
+    "menu.stowling.shortcuts": "Web Links",
+    "menu.stowling.search": "Search web links",
+    "menu.stowling.unavailable": "Web panel unavailable. Check the game log.",
+    "menu.stowling.empty": "No matching web links",
+    "menu.stowling.index": "Overview",
+    "menu.stowling.tasks": "Tasks",
+    "menu.stowling.coordinates": "Coordinates",
+    "menu.stowling.category-zones": "Sorting Zones",
+    "menu.stowling.backpack": "Backpack",
+    "menu.stowling.storage": "Storage"
+}

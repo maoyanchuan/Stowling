@@ -2,6 +2,7 @@ package dev.stowling.client;
 
 import dev.stowling.Stowling;
 import dev.stowling.client.automation.ItemIconService;
+import dev.stowling.client.menu.StowlingMenu;
 import java.io.IOException;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -25,6 +26,7 @@ public final class StowlingClient implements ClientModInitializer {
         resources.registerReloadListener(iconListener, reloadIcons);
         resources.addListenerOrdering(ResourceReloaderKeys.Client.MODELS, iconListener);
         dev.stowling.client.automation.WorkstationSpeed.register();
+        StowlingMenu.register(() -> runtime == null ? 0 : runtime.consolePort());
         try {
             runtime = StowlingRuntime.start(Minecraft.getInstance());
         } catch (IOException | RuntimeException exception) {

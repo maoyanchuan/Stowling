@@ -1,0 +1,30 @@
+package dev.stowling.client.menu;
+
+import dev.stowling.Stowling;
+import java.util.function.IntSupplier;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.resources.Identifier;
+import org.lwjgl.glfw.GLFW;
+
+public final class StowlingMenu {
+    private StowlingMenu() {}
+
+    public static void register(IntSupplier consolePort) {
+        var category = KeyMapping.Category.register(
+                Identifier.fromNamespaceAndPath(Stowling.MOD_ID, "menu"));
+        var open = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.stowling.open_menu", GLFW.GLFW_KEY_RIGHT_SHIFT, category));
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (open.consumeClick()) {
+                var player = client.player;
+                if (client.level != null && player != null && player.isAlive()
+                        && client.gui.screen() == null && client.gui.overlay() == null
+                        && player.containerMenu == player.inventoryMenu) {
+                    client.gui.setScreen(new MainMenuScreen(consolePort.getAsInt()));
+                }
+            }
+        });
+    }
+}

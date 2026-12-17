@@ -3,6 +3,7 @@ package dev.stowling.client.menu;
 import dev.stowling.Stowling;
 import dev.stowling.v2.api.WebPanel;
 import dev.stowling.v2.control.V2ControlService;
+import java.util.List;
 import java.util.function.Supplier;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -14,6 +15,11 @@ public final class StowlingMenu {
     private StowlingMenu() {}
 
     public static void register(Supplier<V2ControlService> controls, Supplier<WebPanel> panel) {
+        register(controls, panel, List::of);
+    }
+
+    public static void register(Supplier<V2ControlService> controls, Supplier<WebPanel> panel,
+            Supplier<List<String>> startupIssues) {
         var category = KeyMapping.Category.register(
                 Identifier.fromNamespaceAndPath(Stowling.MOD_ID, "menu"));
         var open = KeyMappingHelper.registerKeyMapping(new KeyMapping(
@@ -24,7 +30,9 @@ public final class StowlingMenu {
                 if (client.level != null && player != null && player.isAlive()
                         && client.gui.screen() == null && client.gui.overlay() == null
                         && player.containerMenu == player.inventoryMenu) {
-                    client.gui.setScreen(new MainMenuScreen(controls.get(), panel.get()));
+                    var context = new MenuContext(
+                            controls.get(), panel.get(), startupIssues.get());
+                    context.open(client, ConsoleSection.OVERVIEW);
                 }
             }
         });

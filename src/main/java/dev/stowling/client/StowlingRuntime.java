@@ -49,11 +49,13 @@ public final class StowlingRuntime implements AutoCloseable {
     private final Runnable observeWarehouse;
     private final WebPanel panel;
     private final V2ControlService controls;
+    private final List<String> startupIssues;
     private final ClientShutdownSequence shutdownSequence;
 
-    private StowlingRuntime(
+    StowlingRuntime(
             TaskRunManager taskRuns, MinecraftShulkerOperations shulkers,
             Runnable observeWarehouse, V2ControlService controls, WebPanel panel,
+            List<StartupConfiguration.Issue> issues,
             List<ClientShutdownSequence.ShutdownStep> shutdownSteps
     ) {
         this.taskRuns = taskRuns;
@@ -61,6 +63,9 @@ public final class StowlingRuntime implements AutoCloseable {
         this.observeWarehouse = observeWarehouse;
         this.panel = panel;
         this.controls = controls;
+        this.startupIssues = issues.stream()
+                .map(issue -> issue.file() + "：" + issue.detail())
+                .toList();
         this.shutdownSequence = new ClientShutdownSequence(shutdownSteps);
     }
 
@@ -73,7 +78,7 @@ public final class StowlingRuntime implements AutoCloseable {
                     V2ControlServer.recovery(configuration.issues(), port, auth));
             Stowling.LOGGER.warn("Stowling configuration requires repair. "
                     + "Enable the web panel in the in-game menu for details.");
-            return new StowlingRuntime(null, null, () -> {}, null, panel,
+            return new StowlingRuntime(null, null, () -> { }, null, panel, configuration.issues(),
                     List.of(httpShutdown(panel)));
         }
         var configs = configuration.configs();
@@ -180,11 +185,12 @@ public final class StowlingRuntime implements AutoCloseable {
         });
         var baritoneCleanup = new BaritoneClientCleanup(
                 BaritoneAPI.getProvider().getPrimaryBaritone());
+        var shutdownSteps = List.of(
+                new ClientShutdownSequence.ShutdownStep("Baritone", baritoneCleanup::close),
+                httpShutdown(panel));
         StowlingRuntime runtime = new StowlingRuntime(
-                taskRuns, shulkers, warehouse::observeContext, service, panel, List.of(
-                        new ClientShutdownSequence.ShutdownStep("Baritone", baritoneCleanup::close),
-                        httpShutdown(panel)
-                ));
+                taskRuns, shulkers, warehouse::observeContext, service, panel,
+                configuration.issues(), shutdownSteps);
         MinecraftContainerInteractions.onContainerCacheChange(warehouseChanged);
         Stowling.LOGGER.info("Stowling movement runtime started");
         MinecraftInventoryPickups.setCollectionListener(taskRuns::receivedPickup);
@@ -197,6 +203,10 @@ public final class StowlingRuntime implements AutoCloseable {
 
     V2ControlService controls() {
         return controls;
+    }
+
+    public List<String> startupIssues() {
+        return startupIssues;
     }
 
     public void tick() {

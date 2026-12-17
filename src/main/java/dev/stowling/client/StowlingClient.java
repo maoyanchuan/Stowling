@@ -4,6 +4,7 @@ import dev.stowling.Stowling;
 import dev.stowling.client.automation.ItemIconService;
 import dev.stowling.client.menu.StowlingMenu;
 import java.io.IOException;
+import java.util.List;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -27,7 +28,8 @@ public final class StowlingClient implements ClientModInitializer {
         resources.addListenerOrdering(ResourceReloaderKeys.Client.MODELS, iconListener);
         dev.stowling.client.automation.WorkstationSpeed.register();
         StowlingMenu.register(() -> runtime == null ? null : runtime.controls(),
-                () -> runtime == null ? null : runtime.webPanel());
+                () -> runtime == null ? null : runtime.webPanel(),
+                () -> runtime == null ? List.of() : runtime.startupIssues());
         try {
             runtime = StowlingRuntime.start(Minecraft.getInstance());
         } catch (IOException | RuntimeException exception) {

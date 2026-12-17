@@ -574,6 +574,24 @@ def test_refresh_multi_selection_survives_reopening_settings(
     assert page.evaluate("backend.requests.every(item => !/\\/(start|stop)$/.test(item.path))")
 
 
+def test_smart_refresh_choice_survives_reopening(refresh_page: Any) -> None:
+    page = refresh_page
+    open_refresh(page)
+    mode = page.locator("#refresh-strategy")
+    assert mode.input_value() == "full"
+    mode.evaluate("""el => {
+        el.value = 'smart';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    }""")
+    page.wait_for_function("backend.tasks[0].steps[0].parameters.smartRefresh === 'true'")
+    settle_refresh(page)
+    page.locator("#refresh-cache-list .pickup-task-expand").click()
+    settle_refresh(page)
+    open_refresh(page)
+    assert mode.input_value() == "smart"
+
+
 def test_refresh_reselect_appends_and_resource_refresh_preserves_order_and_deleted_refs(
     refresh_page: Any
 ) -> None:

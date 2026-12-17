@@ -54,6 +54,7 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
     private int areaTotal;
     private final boolean smart;
     private final Map<BlockPosition, ContainerTarget> due = new LinkedHashMap<>();
+    private int skippedSections;
     private int reused;
     private int refreshed;
     private int skippedAreas;
@@ -157,12 +158,17 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
             } catch (RuntimeException failure) {
                 var cause = failure instanceof CompletionException && failure.getCause() != null
                         ? failure.getCause() : failure;
-                return skipArea(cause.getMessage() == null ? cause.toString() : cause.getMessage());
+                result = WorldScanResult.failure(cause.getMessage() == null ? cause.toString() : cause.getMessage());
             }
             if (result == null) return TaskModuleResult.waiting(areaLabel());
             scan = null;
-            if (!result.succeeded()) return skipArea(result.error());
-            collect(result, section.binding());
+            if (!result.succeeded()) {
+                if (!smart || section.binding() == null) return skipArea(result.error());
+                skippedSections++;
+                issues.add("「" + name + "」储存区 " + section.area() + " " + result.error());
+            } else {
+                collect(result, section.binding());
+            }
             sections.remove();
             if (sections.isEmpty() || nanoTime.getAsLong() - started >= SCAN_BUDGET_NANOS) break;
         }
@@ -295,6 +301,7 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
     private TaskModuleResult finish() {
         String summary = "已刷新 " + refreshed + " 个容器";
         if (smart) summary += "，沿用 " + reused + " 个近期记录";
+        if (skippedSections > 0) summary += "，未扫描 " + skippedSections + " 片储存区";
         if (!issues.isEmpty()) {
             summary += "，跳过 " + skippedAreas + " 个区域、" + skippedContainers + " 个容器。"
                     + String.join("；", issues);

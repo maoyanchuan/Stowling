@@ -188,6 +188,20 @@ class ContainerInventoryRefreshTest {
     }
 
     @Test
+    void smartRefreshKeepsLoadedShelvesWhenAnotherSectionFails() {
+        var first = new CategoryBindingDefinition(UUID.randomUUID(), area(0, 0), area(1, 1), "DIRECT_BLOCK_ID");
+        var other = new CategoryBindingDefinition(UUID.randomUUID(), area(8, 8), area(9, 9), "DIRECT_BLOCK_ID");
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "材料", List.of(first, other));
+        zones.add(zone);
+        observe(first.storageArea(), chest(1, null));
+        observations.put(other.storageArea(), WorldScanResult.failure("区块尚未加载"));
+        start(Map.of("targetRef", "category-zone:" + zone.id(), "smartRefresh", "true"));
+        var result = finish();
+        assertTrue(result.message().contains("未扫描 1 片储存区"));
+        assertEquals(List.of("scan 1", "scan 9", "open 1"), events);
+    }
+
+    @Test
     void smartRefreshReusesConfirmedBinsButVisitsUnknownOnes() {
         var ref = region("建材", 1, 2);
         observe(area(1, 2), chest(1, null), chest(2, null));

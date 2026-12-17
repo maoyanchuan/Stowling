@@ -107,10 +107,14 @@ final class RefreshCacheEditorScreen extends MenuScreen {
 
         addButton(Component.literal("刷新选区: "
                 + TaskEditorData.summarizeRefs(directory, targetRefs)),
-                fx, y, fw, () -> minecraft.gui.setScreen(ResourcePickerScreen.multi(
+                fx, y, fw - 82, () -> minecraft.gui.setScreen(ResourcePickerScreen.multi(
                         this, label("pick_location"), directory,
                         EnumSet.of(Kind.REGION, Kind.CATEGORY_ZONE, Kind.FOLDER),
                         targetRefs, picked -> targetRefs = new ArrayList<>(picked))));
+        addButton(Component.literal(smart ? "智能刷新" : "全量刷新"), fx + fw - 78, y, 78, () -> {
+            smart = !smart;
+            rebuildWidgets();
+        });
         y += ROW + 4;
 
         addButton(Component.literal("定时模式: " + scheduleLabel(scheduleMode)), fx, y, 146, () -> {
@@ -126,10 +130,6 @@ final class RefreshCacheEditorScreen extends MenuScreen {
                     v -> intervalMinutesText = v);
         }
 
-        addButton(Component.literal(smart ? "智能刷新" : "全量刷新"), left + 168, footerY(), 90, () -> {
-            smart = !smart;
-            rebuildWidgets();
-        });
         addButton(label("save"), left, footerY(), 80, this::save);
         addButton(Component.translatable("gui.cancel"), left + 84, footerY(), 80, this::onClose);
     }

@@ -253,7 +253,8 @@
             .replace(/（\d+\s*个[^）]+）\s*$/, "").trim();
         const names = selection.map(value => cleanName(locations.get(value)) || "已失效选区：" + value);
         id("refresh-target-order").textContent = names.length > 1
-            ? "执行顺序：" + names.join(" → ") : "";
+            ? (strategy.value === "smart" ? "跨区规划路线，合并检查 " + names.length + " 个选区"
+                : "执行顺序：" + names.join(" → ")) : "";
         id("refresh-target-order").hidden = names.length < 2;
         void Settings.reveal(id("refresh-daily-field"), mode.value === "DAILY");
         void Settings.reveal(id("refresh-interval-field"), mode.value === "INTERVAL");

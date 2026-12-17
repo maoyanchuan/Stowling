@@ -262,6 +262,19 @@ class OrganizeCategoryZonesTaskTest {
         assertEquals(outcome.message(), result.message());
     }
 
+    @Test void staleNormalBoxSharesTheRequiredStop() {
+        cachedOnly = true;
+        extraChests = true;
+        expectedPositions = List.of(2, 4);
+        stock.observe(chest(2), CacheSnapshot.from(54, List.of(new ItemStack(Items.STONE, 2),
+                new ItemStack(Items.STONE, 3))));
+        stock.observe(chest(4), CacheSnapshot.from(27, List.of(new ItemStack(Items.STONE, 64))));
+        stock.recheck(chest(4));
+        var result = run(false);
+        assertEquals(1, calls);
+        assertTrue(result.message().contains("顺路核对 1 箱"));
+    }
+
     @Test void cachedModeDelegatesOnlyAbnormalBoxesAndProtectsSkippedBoxesFromDeposits() {
         cachedOnly = true;
         extraChests = true;

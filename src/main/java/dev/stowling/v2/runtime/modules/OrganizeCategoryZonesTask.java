@@ -35,7 +35,7 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
     private final ArrayDeque<Segment> sections = new ArrayDeque<>();
     private int retryIndividually;
     private final Map<BlockPosition, ContainerTarget> targets = new LinkedHashMap<>();
-    private final Map<BlockPosition, Integer> firstZone = new LinkedHashMap<>();
+    private final List<ContainerTarget> checks = new ArrayList<>();
     private final List<ContainerTarget> selected = new ArrayList<>();
     private Iterator<ContainerTarget> remaining;
     private int unknown;
@@ -144,7 +144,6 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
                 // Keep the entrance the original single-section scan would have returned.
                 target = new ContainerTarget(target.partner(), target.type(), null, null, target.position());
             }
-            firstZone.putIfAbsent(target.physicalPosition(), index);
             targets.putIfAbsent(target.physicalPosition(),
                     target.withStandingArea(binding.standingArea(), policy).forClassificationStanding());
         }
@@ -177,7 +176,11 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
                 var target = remaining.next();
                 switch (CategoryOrganizationCheck.inspect(context.workspace().warehouse(), target)) {
                     case UNKNOWN -> unknown++;
-                    case NORMAL -> normal++;
+                    case NORMAL -> {
+                        normal++;
+                        var advice = context.workspace().warehouse().advice(target);
+                        if (advice.checkBeforeRelying()) checks.add(target);
+                    }
                     case NEEDS_WORK -> selected.add(target);
                 }
             }
@@ -200,18 +203,27 @@ final class OrganizeCategoryZonesTask implements TaskModuleExecutor {
         targets.values().forEach(t -> reserved.addAll(t.entrances()));
         var empty = receivers("emptyBoxRef", "空盒仓库");
         var overflow = receivers("overflowRef", "溢出区");
-        // Filter and deduplicate first. A route may never move a chest to an earlier zone.
-        var groups = new LinkedHashMap<Integer, List<ContainerTarget>>();
-        for (var target : selected) {
-            int group = firstZone.get(target.physicalPosition());
-            groups.computeIfAbsent(group, ignored -> new ArrayList<>()).add(target);
+        var start = station(selected.getFirst());
+        try {
+            var player = context.pickupScan().playerPosition();
+            if (player != null) start = new BlockPosition((int) Math.floor(player.x),
+                    (int) Math.floor(player.y), (int) Math.floor(player.z));
+        } catch (IllegalStateException unavailable) {
+            // A scan-only provider may not expose the player's position.
         }
-        var ordered = new ArrayList<ContainerTarget>();
-        for (var group : groups.values()) {
-            ordered.addAll(WarehouseRoute.order(context, group, t -> t));
-        }
+        var ordered = GlobalRoutePlanner.withChecks(start, selected, checks,
+                OrganizeCategoryZonesTask::station, 2.0);
+        int extra = ordered.size() - selected.size();
+        if (extra > 0) summary += "顺路核对 " + extra + " 箱，";
         organization = context.storageAutomation().organize(context, List.copyOf(ordered), overflow, empty);
         return report(organization.start());
+    }
+
+    private static BlockPosition station(ContainerTarget target) {
+        var feet = target.standingArea();
+        if (feet == null) return target.position();
+        return new BlockPosition((int) Math.floorDiv((long) feet.minX() + feet.maxX(), 2),
+                feet.minY(), (int) Math.floorDiv((long) feet.minZ() + feet.maxZ(), 2));
     }
 
     private String details() {

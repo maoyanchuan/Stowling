@@ -68,7 +68,8 @@ final class PickupDeposit {
             if (candidates.isEmpty()) return TaskModuleResult.failed("目标范围内没有可用容器");
             var list = items.entrySet().stream().map(entry -> new WarehouseModule.Item(entry.getKey(),
                     entry.getValue(), stackLimits.get(entry.getKey()))).toList();
-            warehouse = context.storageAutomation().warehouseManagement(context).deposit(candidates, list);
+            var ordered = WarehouseRoute.order(context, ContainerTarget.distinct(candidates), t -> t);
+            warehouse = context.storageAutomation().warehouseManagement(context).deposit(ordered, list);
             return warehouse.start();
         }
         if (chest == null) {

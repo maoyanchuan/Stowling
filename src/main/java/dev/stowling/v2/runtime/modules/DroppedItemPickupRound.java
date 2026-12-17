@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -118,14 +119,23 @@ final class DroppedItemPickupRound implements TaskModuleExecutor {
         }
         quietTicks = 0;
         var player = context.pickupScan().playerPosition();
-        var next = drops.stream().filter(hit -> canFit(contents, hit))
-                .min(Comparator.comparingDouble((EntityHit hit) -> hit.position().distanceToSqr(player))
+        var cells = new LinkedHashMap<BlockPosition, EntityHit>();
+        drops.stream().filter(hit -> canFit(contents, hit))
+                .sorted(Comparator.comparingDouble((EntityHit hit) -> hit.position().distanceToSqr(player))
                         .thenComparingDouble(hit -> hit.position().distanceToSqr(point.x() + 0.5,
-                                point.y() + 0.5, point.z() + 0.5)));
-        if (next.isEmpty()) return unload(contents);
-        target = next.get().id();
+                                point.y() + 0.5, point.z() + 0.5)))
+                .forEach(hit -> cells.putIfAbsent(PickupScan.position(hit.cell()), hit));
+        if (cells.isEmpty()) return unload(contents);
+        // Keep tracking one live entity. The next selection uses a fresh scan and inventory.
+        var planner = new GlobalRoutePlanner();
+        cells.forEach((cell, hit) -> planner.put(new GlobalRoutePlanner.Work(hit.id().toString(),
+                cell, GlobalRoutePlanner.Timing.DIRECT, 0, Set.of())));
+        var here = new BlockPosition((int) Math.floor(player.x), (int) Math.floor(player.y),
+                (int) Math.floor(player.z));
+        var next = cells.get(planner.plan(here, 0).stops().getFirst().stand());
+        target = next.id();
         movement = CoordinateMovement.tracking(context.navigation(), 1, Duration.ofMillis(500), clock);
-        return track(next.get(), contents);
+        return track(next, contents);
     }
 
     private boolean expired() {

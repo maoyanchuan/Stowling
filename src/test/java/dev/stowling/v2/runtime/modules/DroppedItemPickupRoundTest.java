@@ -73,12 +73,36 @@ class DroppedItemPickupRoundTest {
     }
 
     @Test
-    void tracksNearestEntityAcrossCellsAndStopsWhenItDisappears() {
+    void choosesTheShorterSweepThenReplansWhenThePileDisappears() {
+        var g = new Game();
+        g.walk = NavigationStatus.NAVIGATING;
+        g.add(1, STONE);
+        var first = g.add(-2, STONE);
+        g.add(5, STONE);
+        g.begin();
+        assertEquals(List.of(-2), g.walks);
+        g.entities.remove(first.id());
+        g.tick();
+        assertEquals(List.of(-2, 1), g.walks);
+    }
+
+    @Test
+    void startsUnloadingAtTheCloserChest() {
+        var g = new Game();
+        g.items.put(STONE, 9);
+        g.player = new Vec3(12, 64, 0);
+        g.begin("region");
+        assertEquals(TaskModuleState.SUCCEEDED, g.finish().state());
+        assertEquals(List.of(11), g.opens);
+    }
+
+    @Test
+    void tracksSelectedEntityAcrossCellsAndStopsWhenItDisappears() {
         var g = new Game();
         g.walk = NavigationStatus.NAVIGATING;
         g.player = new Vec3(4.5, 64.5, 0.5);
         g.add(0, STONE);
-        g.add(5, STONE);
+        g.add(1, STONE);
         var near = g.add(3, STONE);
         g.recovery = g.add(4, "minecraft:shulker_box").id();
         g.begin();
@@ -88,7 +112,7 @@ class DroppedItemPickupRoundTest {
         assertEquals(List.of(3, 2), g.walks);
         g.entities.remove(near.id());
         g.tick();
-        assertEquals(List.of(3, 2, 5), g.walks);
+        assertEquals(List.of(3, 2, 1), g.walks);
         int cancellations = g.stops;
         g.round.requestStop();
         assertEquals(cancellations + 1, g.stops);

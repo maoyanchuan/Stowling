@@ -469,10 +469,8 @@ final class TaskTriggerManager {
     private ConditionResult foodLevelCondition(TriggerRuntime runtime) {
         TaskTriggerDefinition trigger = runtime.configuration.trigger;
         FoodStatus food = foodConsumption.observe();
-        if (!food.connected()) {
-            return ConditionResult.error("无法读取当前饱食度");
-        }
-        if (food.foodLevel() > trigger.foodLevelThreshold()) {
+        // Listeners can run before the player joins a world and between sessions.
+        if (!food.connected() || food.foodLevel() > trigger.foodLevelThreshold()) {
             return ConditionResult.miss();
         }
         if (trigger.requiredProtectedFood() != null

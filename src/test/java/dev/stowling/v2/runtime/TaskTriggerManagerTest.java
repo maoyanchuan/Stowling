@@ -242,6 +242,31 @@ class TaskTriggerManagerTest {
     }
 
     @Test
+    void foodTriggerWaitsForPlayerAndResumesAtTheConfiguredInterval() {
+        var task = task(UUID.randomUUID());
+        var trigger = TaskTriggerDefinition.foodLevelAtOrBelow(
+                UUID.randomUUID(), "Eat food", task.id(), TaskPriority.NORMAL, 2, 0, 18);
+        var host = new FakeHost();
+        var food = new FakeFood(20);
+        food.status = FoodStatus.disconnected();
+        var manager = new TaskTriggerManager(new FakeDroppedItems(), food, new NoopNavigation(), host);
+        manager.refresh(config(task, trigger));
+
+        for (int i = 0; i < 3; i++) {
+            manager.tick();
+            assertEquals(TaskTriggerState.IDLE, manager.snapshots().getFirst().state());
+            assertEquals(0, host.startCount);
+        }
+
+        food.status = new FoodStatus(true, 18, 0.0F);
+        manager.tick();
+        assertEquals(0, host.startCount);
+        manager.tick();
+        assertEquals(1, host.startCount);
+        assertEquals(TaskTriggerState.RUNNING, manager.snapshots().getFirst().state());
+    }
+
+    @Test
     void foodTriggerFiresAtOrBelowTheConfiguredLevel() {
         UUID coordinateId = UUID.randomUUID();
         TaskDefinition task = task(coordinateId);

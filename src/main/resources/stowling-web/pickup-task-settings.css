@@ -902,30 +902,6 @@ body[data-page] .task-select-option:focus-visible {
     flex-shrink: 0;
 }
 
-.craft-restock-source-row {
-    display: grid;
-    grid-template-columns: minmax(130px, 0.85fr) minmax(0, 1.55fr) auto;
-    align-items: center;
-    gap: 10px;
-}
-
-.craft-restock-source-row .task-select-wrap {
-    min-width: 0;
-    width: 100%;
-}
-
-.craft-restock-source-row select {
-    height: 42px;
-    min-height: 42px;
-    padding: 0 14px;
-    border: 1px solid var(--input-border, var(--line));
-    border-radius: 9px;
-    background: var(--theme-input, var(--surface));
-    color: var(--select-text, var(--text));
-    font: inherit;
-    font-size: 16px;
-}
-
 .craft-restock-result {
     display: flex;
     flex-direction: column;
@@ -1281,12 +1257,6 @@ body[data-page] .craft-restock-skip-more {
     }
     .craft-restock-skip-reason {
         text-align: left;
-    }
-}
-
-@media (max-width: 640px) {
-    .craft-restock-source-row {
-        grid-template-columns: minmax(0, 1fr);
     }
 }
 

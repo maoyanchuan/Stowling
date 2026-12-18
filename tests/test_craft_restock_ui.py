@@ -21,7 +21,10 @@ def test_restock_yield_and_noninterruptible_pickup_controls() -> None:
     assert 'id="craft-restock-detail-toggle"' in html
     assert 'id="craft-restock-result-drawer"' in html
     assert 'id="craft-restock-targets"' in html
-    assert 'id="craft-restock-sources-list"' in html
+    assert 'id="craft-restock-sources" data-resource-picker="true" required multiple' in html
+    assert 'id="add-craft-restock-source"' not in html
+    assert "定期复查间隔（分钟）" in html
+    assert "智能刷新会沿用可靠库存" in html
     assert 'id="craft-restock-work-mode"' in html
     assert 'id="craft-restock-max-boxes"' in html
     assert 'id="craft-restock-total-boxes"' in html
@@ -96,7 +99,7 @@ assert.equal(areaParams.totalBoxes, "9");
 assert.equal(areaParams.refreshMinutes, "30");
 assert.equal(model.settings(model.parameters({...areaDraft, refreshMinutes: 45})).refreshMinutes, 45);
 for (const refreshMinutes of [0, -1, 1.2, 2147483648]) {
-    assert.throws(() => model.parameters({...areaDraft, refreshMinutes}), /原料刷新间隔/);
+    assert.throws(() => model.parameters({...areaDraft, refreshMinutes}), /定期复查间隔/);
     assert.equal(model.invalidSection({...areaDraft, refreshMinutes}), "quota");
 }
 assert.equal(model.settings(model.parameters({...areaDraft, totalBoxes: 8})).totalBoxes, 8);
@@ -277,7 +280,7 @@ const names = new Map([
     ["warehouse:ov", "杂物仓"]
 ]);
 const defaultSummary = model.summarizeSections(model.defaultDraft(), {mode: "MANUAL"}, names);
-assert.equal(defaultSummary.supply, "未选择目标 · 未添加原料来源");
+assert.equal(defaultSummary.supply, "未选择目标 · 未选择原料来源");
 assert.equal(defaultSummary.work, "未选择工作区范围");
 assert.equal(defaultSummary.limits, "按顺序补满 · 未选择打包空盒来源");
 assert.equal(defaultSummary.schedule, "仅手动");
@@ -443,7 +446,9 @@ globalThis.window = {
                 ...savedTask, id: "missing-box", name: "缺空盒来源",
                 steps: [{...savedTask.steps[0], parameters: {
                     ...savedTask.steps[0].parameters, emptyBoxSourceRef: "",
-                    sources: JSON.stringify([{kind: "REGION", ref: "region:work"}])
+                    refreshMinutes: "45",
+                    sources: JSON.stringify([{kind: "WAREHOUSE", ref: "warehouse:w1"},
+                        {kind: "REGION", ref: "region:work"}, {kind: "CHEST", ref: "coordinate:gone"}])
                 }}]
             }],
             schedules: {"t-saved": {mode: "DAILY", time: "05:30", zoneId: "UTC"}},
@@ -454,13 +459,15 @@ globalThis.window = {
         load: async () => ({
             coordinates: [{id: "ct1", name: "工作台A", x: 1, y: 64, z: 2}],
             regions: [{id: "work", name: "合成间"}],
-            warehouses: [{id: "w1", name: "主仓"}],
             categoryZones: [{id: "z1", name: "建材区"}],
             catalog: {
+                warehouses: [{id: "w1", name: "主仓"}],
                 folders: [{id: "f1", name: "工坊"}],
                 placements: {"coordinate:ct1": "f1", "region:work": "f1"}
             }
         }),
+        folderOptions: (resources, types) => types.includes("region")
+            ? [{value: "folder:f1", label: resources.catalog.folders[0].name}] : [],
         folderLabel: (catalog, ref) => {
             const fid = catalog.placements?.[ref];
             return catalog.folders?.find((f) => f.id === fid)?.name || "未分组";
@@ -549,6 +556,15 @@ globalThis.window = {
     assert.equal(missingBoxCard.children[0].children[2].disabled, true);
     missingBoxCard.children[0].children[1].emit("click");
     assert.equal(activePanelKey(), "emptyBox");
+    const sources = element("craft-restock-sources");
+    const sourceOption = ref => sources.options.find(o => o.value === ref);
+    const selectedRefs = () => sources.selectedOptions
+        .sort((a, b) => Number(a.dataset.selectionOrder) - Number(b.dataset.selectionOrder)).map(o => o.value);
+    assert.ok(groupedSelects.some(g => g.id === sources.id));
+    assert.equal(sourceOption("warehouse:w1").textContent, "主仓");
+    assert.match(sourceOption("coordinate:gone").textContent, /已失效来源/);
+    assert.deepEqual(selectedRefs(), ["warehouse:w1", "region:work", "coordinate:gone"]);
+    assert.equal(element("craft-restock-refresh-minutes").value, "45");
     assert.equal(element("craft-restock-empty-box-source").value, "");
     assert.equal(element("craft-restock-empty-box-source").options[0].textContent, "请选择打包空盒来源");
 
@@ -582,15 +598,26 @@ globalThis.window = {
     element("craft-restock-form").emit("input");
     await element("craft-restock-form").emit("submit");
     assert.equal(activePanelKey(), "sources");
-    assert.equal(element("craft-restock-message").textContent, "请至少添加一个原材料来源");
-    const sources = element("craft-restock-sources-list");
-    assert.equal(sources.children.length, 0);
-    element("add-craft-restock-source").emit("click");
-    const [kind, ref] = sources.children[0].children;
-    assert.equal(kind.value, "CHEST");
-    assert.equal(ref.value, "");
-    ref.value = "coordinate:ct1";
-    ref.emit("change");
+    assert.equal(element("craft-restock-message").textContent, "请至少选择一个原材料来源");
+    assert.deepEqual(selectedRefs(), []);
+    function toggleSource(ref) {
+        const option = sourceOption(ref);
+        option.selected = !option.selected;
+        sources.emit("input");
+        element("craft-restock-form").emit("input", {target: sources});
+    }
+    for (const ref of ["region:work", "warehouse:w1", "folder:f1", "category-zone:z1",
+            "region:work", "coordinate:ct1", "region:work"]) toggleSource(ref);
+    assert.deepEqual(selectedRefs(), ["warehouse:w1", "folder:f1", "category-zone:z1", "coordinate:ct1", "region:work"]);
+    const sourceSummary = () => flowNodes().find(n => n.dataset.flowStep === "sources").children[2].textContent;
+    assert.equal(sourceSummary(), "5 个来源 · 智能刷新");
+    const refresh = element("craft-restock-refresh-minutes");
+    refresh.value = "0";
+    element("craft-restock-form").emit("input");
+    await element("craft-restock-form").emit("submit");
+    assert.equal(activePanelKey(), "sources");
+    assert.equal(sourceSummary(), "请检查定期复查间隔");
+    refresh.value = "40";
     await element("craft-restock-form").emit("submit");
     assert.equal(activePanelKey(), "work");
     assert.equal(element("craft-restock-message").textContent, "请选择工作区范围");
@@ -598,6 +625,20 @@ globalThis.window = {
     await element("craft-restock-form").emit("submit");
     assert.equal(activePanelKey(), "emptyBox");
     assert.match(element("craft-restock-message").textContent, /选择打包空盒来源/);
+    element("craft-restock-empty-box-source").value = "coordinate:ct1";
+    let saved;
+    mockAutosave.write = async (_url, _method, payload) => {
+        saved = payload.steps[0].parameters;
+        return {taskId: "new", tasks: [{...payload, name: "新补货", id: "new"}], schedules: {}, revision: "rev-2"};
+    };
+    await element("craft-restock-form").emit("submit");
+    assert.equal(saved.refreshMinutes, "40");
+    assert.deepEqual(JSON.parse(saved.sources), [
+        {kind: "WAREHOUSE", ref: "warehouse:w1"}, {kind: "FOLDER", ref: "folder:f1"},
+        {kind: "CATEGORY_ZONE", ref: "category-zone:z1"}, {kind: "CHEST", ref: "coordinate:ct1"},
+        {kind: "REGION", ref: "region:work"}
+    ]);
+    assert.equal(element("craft-restock-message").textContent, "已自动保存");
 })().catch((err) => {
     console.error(err);
     process.exit(1);

@@ -382,26 +382,23 @@
                                                         </div>
                                                     </div>
                                                     <div class="classify-stage-panel" data-flow-panel="sources" hidden>
-                                                        <div class="craft-restock-sources-block">
-                                                            <div class="craft-restock-sources-head">
-                                                                <span class="settings-copy">
-                                                                    <span>原材料来源</span>
-                                                                    <span class="settings-description">
-                                                                        至少添加一个来源，自动避开目标箱、样品箱与空盒点。
-                                                                    </span>
+                                                        <div class="move-field">
+                                                            <span class="settings-copy">
+                                                                <label for="craft-restock-sources">原材料来源</label>
+                                                                <span id="craft-restock-sources-note" class="settings-description">
+                                                                    文件夹可与区域、分类区和仓库混选。箱子坐标需单独选。自动避开目标箱、样品箱和空盒供应箱。
                                                                 </span>
-                                                                <button id="add-craft-restock-source"
-                                                                        class="ghost compact" type="button">
-                                                                    ＋ 添加来源
-                                                                </button>
-                                                            </div>
-                                                            <div id="craft-restock-sources-list"
-                                                                 class="craft-restock-sources-list"></div>
+                                                            </span>
+                                                            <select id="craft-restock-sources" data-resource-picker="true" required multiple
+                                                                    data-placeholder="选择原材料来源"
+                                                                    data-summary-limit="2" data-selection-noun="来源"
+                                                                    aria-describedby="craft-restock-sources-note">
+                                                            </select>
                                                         </div>
                                                         <label class="move-field" for="craft-restock-refresh-minutes">
                                                             <span class="settings-copy">
-                                                                <span>原料刷新间隔（分钟）</span>
-                                                                <span class="settings-description">到时等本批收尾，再按需开箱。缺料时复查相关原料箱。</span>
+                                                                <span>定期复查间隔（分钟）</span>
+                                                                <span class="settings-description">智能刷新会沿用可靠库存。到期后等本批收尾，再按需开箱。缺料时会提前复查相关原料箱。</span>
                                                             </span>
                                                             <input id="craft-restock-refresh-minutes" type="number"
                                                                    min="1" max="2147483647" step="1" value="30" required>

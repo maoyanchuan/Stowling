@@ -9,6 +9,10 @@
         {kind: "REGION", label: "普通区域"},
         {kind: "CATEGORY_ZONE", label: "分类区"}
     ]);
+    const SOURCE_KIND_BY_TYPE = Object.freeze({
+        folder: "FOLDER", coordinate: "CHEST", warehouse: "WAREHOUSE",
+        region: "REGION", "category-zone": "CATEGORY_ZONE"
+    });
     const RESELECT_SOURCE = "此任务不再使用全局机器人仓库，请在「原料来源」步骤里重新选择原材料来源";
     const SELECT_EMPTY_BOX_SOURCE = "请在「打包空盒」步骤里选择打包空盒来源";
     const VALID_SOURCE_KINDS = new Set(SOURCE_KINDS.map((item) => item.kind));
@@ -143,7 +147,7 @@
         }
         const rawSources = Array.isArray(draft?.sources) ? draft.sources : [];
         if (!rawSources.length) {
-            throw new Error("请至少添加一个原材料来源");
+            throw new Error("请至少选择一个原材料来源");
         }
         const sources = rawSources.map((entry) => {
             const kind = String(entry?.kind || "").trim();
@@ -166,7 +170,7 @@
             throw new Error("每轮总上限需为正整数");
         }
         const refreshMinutes = Number(draft?.refreshMinutes ?? 30);
-        if (!validLimit(refreshMinutes)) throw new Error("原料刷新间隔需为正整数");
+        if (!validLimit(refreshMinutes)) throw new Error("定期复查间隔需为正整数");
         const workMode = draft?.workMode === "STATIONS" ? "STATIONS" : "AREA";
         const out = {
             targetRefs: JSON.stringify(targetRefs),
@@ -591,7 +595,7 @@
         };
         const hasMissingSource = sources.some((entry) => !String(entry?.ref || "").trim());
         const sourceText = !sources.length
-            ? "未添加原料来源"
+            ? "未选择原料来源"
             : sources.length === 1
                 ? sourceLabel(sources[0])
                 : `${sourceLabel(sources[0])} 等 ${sources.length} 个来源${hasMissingSource ? "（待补全）" : ""}`;
@@ -717,8 +721,7 @@
     const list = id("craft-restock-list");
     const targetsSelect = id("craft-restock-targets");
     const targetOrderNote = id("craft-restock-target-order");
-    const sourcesContainer = id("craft-restock-sources-list");
-    const addSourceButton = id("add-craft-restock-source");
+    const sourcesSelect = id("craft-restock-sources");
     const workModeSelect = id("craft-restock-work-mode");
     const workAreaField = id("craft-restock-work-area-field");
     const workAreaSelect = id("craft-restock-work-area");
@@ -776,7 +779,7 @@
 
     let formHost = draftBody;
     let selection = [];
-    let draftSources = [];
+    let sourceRefs = [];
     let resourcesData = {coordinates: [], regions: [], warehouses: [], categoryZones: [], catalog: {}};
     let categoryZoneNames = new Map();
     let resourceNames = new Map();
@@ -825,12 +828,10 @@
                 text = error.message;
             }
         }
-        const missing = draftSources.findIndex(item => !item.ref);
-        const refs = sourcesContainer.querySelectorAll(".craft-restock-source-ref");
         return page.locate(text, [
             [/补货目标|目标分类区/, targetsSelect],
-            [/原料刷新间隔/, refreshInput],
-            [/原料|原材料|对应的位置/, refs[missing] || refs[0] || addSourceButton],
+            [/定期复查间隔|原料刷新间隔/, refreshInput],
+            [/原料|原材料|对应的位置/, sourcesSelect],
             [/阶段盒数/, stageInputs.find((input, i) => !validStages([Number(input.value)])
                 || i > 0 && Number(input.value) <= Number(stageInputs[i - 1].value)) || addStage],
             [/每轮总上限/, totalBoxesInput], [/单种合成上限/, maxBoxesInput], [/工作区/, workAreaSelect], [/放盒/, boxPlacementSelect],
@@ -875,57 +876,6 @@
         const folder = window.StowlingResourcePicker?.folderLabel?.(resourcesData.catalog || {}, ref) || "";
         const pos = `${coord.x}, ${coord.y}, ${coord.z}`;
         return folder ? `${folder} · ${pos}` : pos;
-    }
-
-    /** @param {string} kind @returns {string} */
-    function sourcePanelFor(kind) {
-        switch (kind) {
-            case "CATEGORY_ZONE":
-                return "category-zones";
-            case "REGION":
-                return "coordinate-regions";
-            case "WAREHOUSE":
-                return "warehouses";
-            case "CHEST":
-            default:
-                return "coordinate-points";
-        }
-    }
-
-    /** @param {string} kind @returns {Array<{value: string, label: string, description?: string}>} */
-    function sourceOptionsFor(kind) {
-        const coords = (resourcesData.coordinates || []).map((c) => ({
-            value: "coordinate:" + c.id,
-            label: c.name,
-            description: coordDescription(c)
-        }));
-        const regions = (resourcesData.regions || []).map((r) => ({
-            value: "region:" + r.id,
-            label: r.name
-        }));
-        const warehouses = (resourcesData.warehouses || []).map((w) => ({
-            value: "warehouse:" + w.id,
-            label: w.name
-        }));
-        const zones = (resourcesData.categoryZones || []).map((z) => ({
-            value: "category-zone:" + z.id,
-            label: z.name
-        }));
-        switch (kind) {
-            case "FOLDER":
-                return window.StowlingResourcePicker.folderOptions(resourcesData,
-                    ["category-zone", "region", "warehouse"]);
-            case "CHEST":
-                return coords;
-            case "WAREHOUSE":
-                return warehouses;
-            case "REGION":
-                return regions;
-            case "CATEGORY_ZONE":
-                return zones;
-            default:
-                return [];
-        }
     }
 
     /** @param {HTMLSelectElement} select @param {Array<{value: string, label: string, description?: string}>} options
@@ -984,14 +934,26 @@
             value: "warehouse:" + w.id,
             label: w.name
         }));
-        const coordsAndRegions = [
-            ...coords.map((c) => ({...c, label: `点位 · ${c.label}`})),
-            ...regions.map((r) => ({...r, label: `区域 · ${r.label}`}))
-        ];
-        const overflowOptions = [
-            ...coordsAndRegions,
-            ...warehouses.map((w) => ({...w, label: `仓库 · ${w.label}`}))
-        ];
+        const coordsAndRegions = [...coords, ...regions];
+        const overflowOptions = [...coordsAndRegions, ...warehouses];
+
+        const Picker = window.StowlingResourcePicker;
+        const folders = Picker.folderOptions(resourcesData, ["category-zone", "region", "warehouse"]);
+        const zones = resourcesData.categoryZones.map(z => ({value: "category-zone:" + z.id, label: z.name}));
+        const options = new Map([...folders, ...overflowOptions, ...zones].map(item => [item.value, item]));
+        for (const ref of sourceRefs) {
+            if (!options.has(ref)) options.set(ref, {value: ref, label: "已失效来源：" + ref});
+        }
+        sourcesSelect.replaceChildren();
+        for (const {value, label, description} of options.values()) {
+            const option = new Option(label, value);
+            if (description) option.dataset.description = description;
+            const index = sourceRefs.indexOf(value);
+            option.selected = index >= 0;
+            option.dataset.selectionOrder = String(index);
+            sourcesSelect.append(option);
+        }
+        Picker.group(sourcesSelect, undefined, "coordinate-points", false);
 
         fillSelect(workAreaSelect, regions, draft.workAreaRef, "请选择工作区区域");
         fillSelect(craftingTableSelect, coords, draft.craftingTableRef, "不指定工作台");
@@ -1003,7 +965,6 @@
         fillSelect(overflowSelect, overflowOptions, draft.overflowRef, "不指定额外溢出点");
         fillSelect(cleanupDestination, overflowOptions, draft.cleanupRef || "", "沿用溢出点");
 
-        const Picker = window.StowlingResourcePicker;
         Picker?.group(workAreaSelect, undefined, "coordinate-regions", false);
         Picker?.group(craftingTableSelect, undefined, "coordinate-points", false);
         Picker?.group(craftingStandSelect, undefined, "coordinate-points", false);
@@ -1046,54 +1007,6 @@
         stashDraft();
         page.changed();
         controls();
-    }
-
-    /** @returns {void} */
-    function renderSourcesEditor() {
-        sourcesContainer.replaceChildren();
-        const disabled = fieldset.disabled;
-        draftSources.forEach((source, index) => {
-            const row = S.element("div", "craft-restock-source-row");
-            const kindSelect = S.element("select", "craft-restock-source-kind");
-            kindSelect.setAttribute("aria-label", `第 ${index + 1} 个原料来源类型`);
-            for (const item of SOURCE_KINDS) {
-                kindSelect.append(new Option(item.label, item.kind));
-            }
-            kindSelect.value = source.kind;
-            kindSelect.disabled = disabled;
-
-            const refSelect = S.element("select", "craft-restock-source-ref");
-            if (refSelect.dataset) refSelect.dataset.resourcePicker = "true";
-            refSelect.setAttribute("aria-label", `第 ${index + 1} 个原料来源位置`);
-            const options = sourceOptionsFor(source.kind);
-            fillSelect(refSelect, options, source.ref, "请选择位置");
-            refSelect.disabled = disabled;
-
-            const removeBtn = S.element("button", "ghost compact craft-restock-source-remove", "移除");
-            removeBtn.type = "button";
-            removeBtn.disabled = disabled || draftSources.length <= 1;
-            removeBtn.addEventListener("click", () => {
-                if (draftSources.length <= 1) return;
-                draftSources.splice(index, 1);
-                renderSourcesEditor();
-                markDirty();
-            });
-
-            kindSelect.addEventListener("change", () => {
-                draftSources[index] = {kind: kindSelect.value, ref: ""};
-                renderSourcesEditor();
-                markDirty();
-            });
-            refSelect.addEventListener("change", () => {
-                draftSources[index] = {...draftSources[index], ref: refSelect.value};
-                markDirty();
-            });
-
-            row.append(kindSelect, refSelect, removeBtn);
-            sourcesContainer.append(row);
-            window.StowlingResourcePicker?.group(refSelect, undefined,
-                sourcePanelFor(source.kind), false);
-        });
     }
 
     function renderStages(values) {
@@ -1189,14 +1102,12 @@
 
         const sources = draft.sources || [];
         const refreshOk = validLimit(Number(draft.refreshMinutes ?? 30));
-        const sourceMissing = !sources.length || sources.some((s) => !String(s?.ref || "").trim()) || !refreshOk;
+        const sourceMissing = !sources.length || !refreshOk;
         const sourceVal = !sources.length
-            ? "未添加原料来源"
-            : sources.some((s) => !String(s?.ref || "").trim())
-                ? "尚有来源未选位置"
-                : !refreshOk
-                    ? "请检查刷新间隔"
-                    : `${sources.length} 个来源 · 每 ${draft.refreshMinutes} 分刷新`;
+            ? "未选择原料来源"
+            : !refreshOk
+                ? "请检查定期复查间隔"
+                : `${sources.length} 个来源 · 智能刷新`;
 
         const workMode = draft.workMode === "STATIONS" ? "STATIONS" : "AREA";
         let workMissing = false;
@@ -1467,7 +1378,7 @@
     function readDraftFromForm() {
         return {
             targetRefs: [...selection],
-            sources: draftSources.map((s) => ({kind: s.kind, ref: s.ref})),
+            sources: sourceRefs.map(ref => ({kind: SOURCE_KIND_BY_TYPE[ref.split(":")[0]], ref})),
             workMode: workModeSelect.value === "STATIONS" ? "STATIONS" : "AREA",
             workAreaRef: workAreaSelect.value,
             craftingTableRef: craftingTableSelect.value,
@@ -1713,15 +1624,6 @@
         add.hidden = !editAllowed;
         add.disabled = disabled || !editAllowed;
         fieldset.disabled = disabled || !editAllowed;
-        addSourceButton.disabled = fieldset.disabled;
-        for (const el of sourcesContainer.querySelectorAll(
-            ".craft-restock-source-row select, .craft-restock-source-remove")) {
-            if (el.classList.contains("craft-restock-source-remove")) {
-                el.disabled = fieldset.disabled || draftSources.length <= 1;
-            } else {
-                el.disabled = fieldset.disabled;
-            }
-        }
         remove.hidden = !selectedTaskId || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
         renderSummaries();
@@ -1916,7 +1818,7 @@
         const schedule = localDraft?.data?.scheduleDraft || (task && schedules[task.id]);
         current.zone = schedule?.zoneId || browserZone;
         selection = [...(draft.targetRefs || [])];
-        draftSources = Array.isArray(draft.sources) ? draft.sources.map((s) => ({...s})) : [];
+        sourceRefs = [...new Set((draft.sources || []).map(source => source.ref).filter(Boolean))];
         renderTargetOptions();
         renderLocationSelects(draft);
         workModeSelect.value = draft.workMode;
@@ -1926,7 +1828,6 @@
         strategy.value = draft.staged ? "STAGED" : "ORDERED";
         renderStages(draft.boxStages);
         continuousInput.checked = draft.continuous;
-        renderSourcesEditor();
 
         mode.value = schedule?.mode || "MANUAL";
         time.value = schedule?.time || "04:00";
@@ -2038,7 +1939,7 @@
         resourcesData = {
             coordinates: resources.coordinates || [],
             regions: resources.regions || [],
-            warehouses: resources.warehouses || [],
+            warehouses: resources.catalog?.warehouses ?? resources.warehouses ?? [],
             categoryZones: resources.categoryZones || [],
             catalog: resources.catalog || {}
         };
@@ -2069,7 +1970,6 @@
             const draft = readDraftFromForm();
             renderTargetOptions();
             renderLocationSelects(draft);
-            renderSourcesEditor();
         }
         ready = true;
         apply(response);
@@ -2278,10 +2178,11 @@
         stageInputs.at(-1).focus();
         stageInputs.at(-1).select();
     });
-    addSourceButton.addEventListener("click", () => {
-        draftSources.push({kind: "CHEST", ref: ""});
-        renderSourcesEditor();
-        markDirty();
+    sourcesSelect.addEventListener("input", () => {
+        sourceRefs = selectionOrder(sourceRefs, Array.from(sourcesSelect.selectedOptions, option => option.value));
+        for (const option of sourcesSelect.options) {
+            option.dataset.selectionOrder = String(sourceRefs.indexOf(option.value));
+        }
     });
     targetsSelect.addEventListener("input", () => {
         selection = selectionOrder(selection,
@@ -2293,10 +2194,7 @@
     stonecutterSelect.addEventListener("change", () => {
         if (!stonecutterSelect.value) stonecutterStandSelect.value = "";
     });
-    form.addEventListener("input", (event) => {
-        if (event.target?.closest?.("#craft-restock-sources-list")) return;
-        markDirty();
-    });
+    form.addEventListener("input", markDirty);
     id("refresh-move-tasks").addEventListener("click", () => void load());
     document.addEventListener("stowling:tasks-changed", (event) => {
         const detail = event?.detail;

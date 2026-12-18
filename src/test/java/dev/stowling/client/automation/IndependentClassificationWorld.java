@@ -44,6 +44,7 @@ final class IndependentClassificationWorld {
     static final String DIMENSION = "minecraft:overworld";
     final MaterialCollectionWorld game = new MaterialCollectionWorld();
     final Set<BlockPosition> blocked = new HashSet<>();
+    final List<BlockPosition> arrivals = new ArrayList<>();
     BlockPosition position = START;
     java.util.function.BiPredicate<BlockPosition, BlockPosition> inReach = BlockPosition::equals;
     final List<ShulkerOperationsPort.PlaceRequest> placements = new ArrayList<>();
@@ -95,6 +96,7 @@ final class IndependentClassificationWorld {
         var nav = new NavigationPort() {
             public NavigationStatus start(BlockPosition p) {
                 if (blocked.contains(p)) return NavigationStatus.FAILED;
+                if (!position.equals(p)) arrivals.add(p);
                 position = p;
                 try {
                     playerPosition.set(view.player, new Vec3(p.x() + 0.5, p.y(), p.z() + 0.5));

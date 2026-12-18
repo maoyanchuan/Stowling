@@ -23,6 +23,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             Map<UUID, dev.stowling.v2.category.CategoryRuleResult> zones, boolean preprocessSourceBoxes) {}
 
     private final WarehouseStoragePlan allocations;
+    private Map<String, WarehouseStoragePlan.Allocation> planned = Map.of();
     private BlockPosition approvedSupply;
     private final Set<ContainerTarget> failedReceivers = new HashSet<>();
 
@@ -556,7 +557,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             if (units > 0) requests.add(new WarehouseStoragePlan.Request(entry.key(), load,
                     (int) Math.min(Integer.MAX_VALUE, units), targets));
         }
-        var planned = allocations.plan(requests);
+        planned = allocations.plan(requests);
         var handling = new LinkedHashMap<String, TransportPlanner.Handling>();
         var routed = new ArrayList<TransportPlanner.Cargo>();
         for (var shipment : goods) {
@@ -1100,7 +1101,15 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             if (!advice.frequent() && deposits.snapshot(target) == null) continue;
             var estimate = deposits.estimate(target, policy, loadFor(entry, true), shipment.carried());
             if (estimate.isEmpty() || !considerSpare(advice, estimate.get())) continue;
-            int count = Math.min(room, estimate.get().current() ? estimate.get().newBoxes() : 1);
+            int needed = 1;
+            if (estimate.get().current()) {
+                var allocation = planned.get(item);
+                if (allocation == null || allocation.steps().stream().anyMatch(step ->
+                        step.kind() == WarehouseStoragePlan.Kind.CHECK || step.kind() == WarehouseStoragePlan.Kind.MERGE)) continue;
+                needed = allocation.shells();
+                if (needed == 0) continue;
+            }
+            int count = Math.min(room, needed);
             requested.put(item, count);
             room -= count;
             if (room == 0) break;
@@ -1589,7 +1598,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         }
         if (entry.kind() != LOOSE) {
             if (entry.kind() == FULL_BOX && stage == Stage.CATEGORY) {
-                int free = quota == null ? snapshot.slots() - snapshot.occupiedSlots() : quota.boxSpace();
+                int free = new WarehouseStoragePlan.Bin(snapshot, policy).boxSpace(policy);
                 if (free == 0) {
                     var half = exchangeCandidate(snapshot, entry);
                     if (half != null) exchange(target, entry, half);
@@ -1613,19 +1622,17 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         }
         int size = entry.stackLimit();
         var bin = ClassificationBin.inspect(snapshot, key);
-        int space = quota == null ? bin.looseSpace(policy, size) : quota.looseSpace();
-        if (policy.mode() == StorageMode.PER_ITEM_MIXED) {
-            int deficit = looseDeficit(destinations, key, size);
-            if (deficit >= 0) space = Math.min(space, deficit);
-        }
-        int loose = Math.min(count, space);
+        int deficit = policy.mode() == StorageMode.PER_ITEM_MIXED ? looseDeficit(destinations, key, size) : count;
+        if (deficit < 0) { unverifiedSpace = true; return; }
+        int loose = new WarehouseStoragePlan.Bin(snapshot, policy).looseSpace(policy, loadFor(entry, true),
+                Math.min(count, deficit));
         boolean sourceFull = quota == null && stage == Stage.CATEGORY && plan.preprocessSourceBoxes()
                 && policy.mode() == StorageMode.MIXED && count >= StoragePackingPlanner.BOX_SLOTS * size;
         if (loose > 0 && !sourceFull) {
             deposit(List.of(target), key, loose, true, moved -> {
                 if (moved == loose) {
                     var fresh = deposits.snapshot(target);
-                    var updated = quota != null && fresh != null ? ClassificationBin.inspect(fresh, key) : bin;
+                    var updated = fresh != null ? ClassificationBin.inspect(fresh, key) : bin;
                     packRemainder(target, updated, policy, count - moved);
                 }
             });
@@ -1639,9 +1646,8 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     private ClassificationManifest.Entry exchangeCandidate(CacheSnapshot snapshot, ClassificationManifest.Entry full) {
         if (packedCredit.containsKey(full.key())) return null;
         String material = full.contents().keySet().iterator().next();
-        return ClassificationBin.inspect(snapshot, material).boxes().stream()
-                .filter(box -> box.kind() == PARTIAL_BOX && box.contents().containsKey(material))
-                .min(Comparator.comparingInt(box -> box.contents().get(material))).orElse(null);
+        return receiver(ClassificationBin.inspect(snapshot, material), material, full.contentLimits().get(material),
+                full.contents().get(material), true, false);
     }
 
     private void exchange(ContainerTarget target, ClassificationManifest.Entry full, ClassificationManifest.Entry half) {
@@ -1666,12 +1672,17 @@ final class WarehouseDistribution implements TaskModuleExecutor {
 
     private ClassificationManifest.Entry matchingHalf(ClassificationBin bin, ClassificationManifest.Entry incoming) {
         String material = incoming.contents().keySet().iterator().next();
-        int fit = StoragePackingPlanner.BOX_SLOTS * incoming.contentLimits().get(material)
-                - incoming.contents().get(material);
-        // Prefer draining the carried box in one pass. Otherwise fill the fullest receiver first.
-        return bin.boxes().stream().filter(box -> box.kind() == PARTIAL_BOX && box.contents().containsKey(material))
-                .max(Comparator.comparing((ClassificationManifest.Entry box) -> box.contents().get(material) <= fit)
-                        .thenComparingInt(box -> box.contents().get(material))).orElse(null);
+        return receiver(bin, material, incoming.contentLimits().get(material), incoming.contents().get(material),
+                false, false);
+    }
+
+    private static ClassificationManifest.Entry receiver(ClassificationBin bin, String material, int size,
+            int wanted, boolean swap, boolean mixed) {
+        var load = new Load(Form.LOOSE, material, size, false, mixed);
+        var choices = bin.boxes().stream().filter(box -> box.kind() != EMPTY_BOX
+                && WarehouseStoragePlan.room(box, load) > 0).toList();
+        return choices.isEmpty() ? null : WarehouseStoragePlan.best(choices,
+                box -> WarehouseStoragePlan.room(box, load), wanted, swap);
     }
 
     private void mergeOrStoreHalf(ContainerTarget target, ClassificationManifest.Entry incoming) {
@@ -1689,8 +1700,8 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                 && !failedPlacementTargets.contains(target.physicalPosition())) {
             int limit = incoming.contentLimits().get(item);
             var policy = target.storagePolicy();
-            int space = policy.ordered() ? WarehouseQuota.inspect(current, policy, item, limit).looseSpace()
-                    : binHere.looseSpace(policy, limit);
+            int space = new WarehouseStoragePlan.Bin(current, policy).looseSpace(policy, loadFor(incoming, true),
+                    incoming.contents().get(item));
             if (space > 0) {
                 stage = null;
                 continuing.put(key, route);
@@ -1820,8 +1831,8 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         if (deficit < 0) { unverifiedSpace = true; return; }
         int packable = StoragePackingPlanner.perItemPackingAmount(remaining, 0, deficit);
         if (packable == 0) return;
-        var partial = bin.boxes().stream().filter(box -> !failedReceivers.contains(target)
-                && box.kind() != EMPTY_BOX && fits(box, limit)).findFirst();
+        var partial = Optional.ofNullable(failedReceivers.contains(target) ? null :
+                receiver(bin, key, limit, packable, false, regionMode == RegionStorageMode.BOX_MIXED));
         if (partial.isEmpty() && partialsFirst) return;
         if (partial.isEmpty() && regionMode != RegionStorageMode.NORMAL) {
             partial = bin.boxes().stream().filter(box -> box.kind() == EMPTY_BOX).findFirst();
@@ -1845,16 +1856,16 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                     if (failed.contains(source)) continue;
                     var snapshot = deposits.snapshot(source);
                     if (snapshot == null) continue;
-                    var donor = ClassificationBin.inspect(snapshot, key).boxes().stream()
-                            .filter(box -> fits(box, limit)).findFirst();
+                    var donor = Optional.ofNullable(receiver(ClassificationBin.inspect(snapshot, key),
+                            key, limit, packable, false, false));
                     if (donor.isPresent() && !failedReceivers.contains(source)) {
                         if (!deferLoan(source)) fill(target, source, donor.get(), policy, packable);
                         return;
                     }
                 }
-                newBox(target, policy, packable, bin);
+                newBox(target, policy, packable);
             });
-        } else newBox(target, policy, packable, bin);
+        } else newBox(target, policy, packable);
     }
 
     private boolean fits(ClassificationManifest.Entry box, int limit) {
@@ -1866,24 +1877,17 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     }
 
     private static int fitting(ClassificationManifest.Entry box, String key, int size, int wanted) {
-        var slots = new ArrayList<ShulkerTransferPlanner.Slot>();
-        for (var part : box.contents().entrySet()) {
-            int limit = box.contentLimits().get(part.getKey());
-            for (int n = part.getValue(); n > 0; n -= limit) {
-                slots.add(new ShulkerTransferPlanner.Slot(part.getKey(), Math.min(limit, n), limit));
-            }
-        }
-        return RobotWarehousePackingPlan.fitting(slots, StoragePackingPlanner.BOX_SLOTS, Map.of(key, wanted),
-                Map.of(key, size), true).getOrDefault(key, 0);
+        return Math.min(wanted, WarehouseStoragePlan.room(box, new Load(Form.LOOSE, key, size, false, true)));
     }
 
-    private void newBox(ContainerTarget target, StoragePolicy policy, int amount, ClassificationBin bin) {
+    private void newBox(ContainerTarget target, StoragePolicy policy, int amount) {
         int size = cargo.identity(key).stackLimit();
-        if (!StoragePackingPlanner.canPack(policy.allowPartialBoxes(), amount, 0, size)) return;
-        if (policy.ordered() && bin.boxes().size() >= bin.slots()
-                - StoragePackingPlanner.looseLimit(policy, bin.slots(), 1)
-                && (policy.partialBoxDestinationRef() == null || amount >= StoragePackingPlanner.BOX_SLOTS * size)) return;
-        if (bin.occupied() == bin.slots() && policy.partialBoxDestinationRef() == null) return;
+        var stock = deposits.snapshot(target);
+        if (stock == null) return;
+        int full = StoragePackingPlanner.BOX_SLOTS * size;
+        if (policy.partialBoxDestinationRef() == null || amount >= full) {
+            if (new WarehouseStoragePlan.Bin(stock, policy).newBoxes(policy, amount, full) == 0) return;
+        } else if (!policy.allowPartialBoxes()) return;
         for (String held : backpack().keySet()) {
             if (cargo.identity(held).kind() != EMPTY_BOX) continue;
             var origins = collectedShells.get(held);

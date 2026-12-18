@@ -51,7 +51,7 @@ final class WarehouseStoragePlan {
     private Bin bin(Map<BlockPosition, Bin> bins, ContainerTarget target) {
         return bins.computeIfAbsent(target.physicalPosition(), ignored -> {
             var stock = reads.usable(target);
-            return stock == null ? null : new Bin(stock);
+            return stock == null ? null : new Bin(stock, target.storagePolicy());
         });
     }
 
@@ -61,7 +61,7 @@ final class WarehouseStoragePlan {
         int left = request.units();
         int size = load.limit();
         int full = size * StoragePackingPlanner.BOX_SLOTS;
-        int deficit = deficit(request.targets(), load.item(), size);
+        int deficit = deficit(request.targets(), load.item(), size, bins);
         boolean loose = load.form() == Form.LOOSE;
         boolean whole = load.form() == Form.FULL_BOX;
         var split = new ArrayList<ContainerTarget>();
@@ -84,7 +84,18 @@ final class WarehouseStoragePlan {
                 }
                 continue;
             }
-            if (loose || policy.mode() == StorageMode.NORMAL || quota && load.unpackPartial()) {
+            if (bin.overQuota(policy)) {
+                int count = loose ? bin.takeLoose(policy, load, left) :
+                        load.form() == Form.PARTIAL_BOX && policy.partialBoxDestinationRef() != null ? 0 :
+                        Math.min(left, bin.boxSpace(policy) * full);
+                if (count > 0) {
+                    if (!loose) bin.boxes += Math.ceilDiv(count, full);
+                    steps.add(new Step(Kind.STORE, target, null, null, count, 0));
+                    left -= count;
+                }
+                continue;
+            }
+            if (loose || policy.mode() == StorageMode.NORMAL || quota && (whole || load.unpackPartial())) {
                 int count = bin.takeLoose(policy, load, quota ? Math.min(deficit, left) : left);
                 if (count > 0) {
                     steps.add(new Step(loose ? Kind.STORE : Kind.UNPACK, target, null, null, count, 0));
@@ -92,7 +103,7 @@ final class WarehouseStoragePlan {
                     if (quota) deficit -= count;
                 }
             }
-            if (left == 0 || policy.mode() == StorageMode.NORMAL || quota && deficit > 0) continue;
+            if (left == 0 || policy.mode() == StorageMode.NORMAL || quota && deficit > 0 && (loose || whole)) continue;
             if (whole && left >= full) {
                 int count = Math.min(left / full, bin.boxSpace(policy));
                 if (count > 0) {
@@ -106,9 +117,17 @@ final class WarehouseStoragePlan {
                 }
                 if (left == 0 || left >= full) continue;
             }
-            if (bin.overQuota(policy)) continue;
+
             left = bin.receive(target, target, load, left, full, steps, false, bin, policy);
             if (left == 0) break;
+            if (load.form() == Form.PARTIAL_BOX && policy.mode() == StorageMode.MIXED && load.unpackPartial()) {
+                int count = bin.takeLoose(policy, load, left);
+                if (count > 0) {
+                    steps.add(new Step(Kind.UNPACK, target, null, null, count, 0));
+                    left -= count;
+                }
+                if (left == 0) break;
+            }
             List<ContainerTarget> outside = policy.partialBoxDestinationRef() == null
                     ? List.of() : external.apply(policy.partialBoxDestinationRef());
             for (var point : outside) {
@@ -122,8 +141,7 @@ final class WarehouseStoragePlan {
                 left = receiver.receive(target, point, load, left, full, steps, false, bin, policy);
             }
             if (left == 0) break;
-            int count = Math.min(bin.boxSpace(policy), !outside.isEmpty() || !policy.allowPartialBoxes()
-                    ? left / full : Math.ceilDiv(left, full));
+            int count = bin.newBoxes(policy, left, full);
             if (count > 0) {
                 int amount = (int) Math.min(left, (long) count * full);
                 bin.boxes += count;
@@ -154,6 +172,10 @@ final class WarehouseStoragePlan {
     }
 
     int deficit(List<ContainerTarget> targets, String item, int size) {
+        return deficit(targets, item, size, Map.of());
+    }
+
+    private int deficit(List<ContainerTarget> targets, String item, int size, Map<BlockPosition, Bin> bins) {
         int quota = 0;
         long stored = 0;
         for (var target : targets) {
@@ -161,59 +183,97 @@ final class WarehouseStoragePlan {
             var stock = reads.usable(target);
             if (stock == null) return -1;
             quota = Math.max(quota, StoragePackingPlanner.looseLimit(target.storagePolicy(), stock.slots(), size));
+            var projected = bins.get(target.physicalPosition());
+            if (projected != null) stored += projected.added.getOrDefault(item, 0);
             stored += stock.counts().getOrDefault(item, 0);
         }
         return (int) Math.max(0, quota - stored);
     }
 
-    private static final class Bin {
+    static final class Bin {
+        final Map<String, Integer> initial;
+        final Map<String, Integer> added = new HashMap<>();
         final int slots;
         int looseSlots, boxes;
         final Map<String, Integer> slack = new HashMap<>();
         final List<Receiver> receivers = new ArrayList<>();
 
-        Bin(CacheSnapshot stock) {
+        Bin(CacheSnapshot stock, StoragePolicy policy) {
             slots = stock.slots();
-            for (var stack : stock.stacks()) {
-                String key = MinecraftItemIdentity.key(stack);
-                if (!ItemIdentity.isBox(key)) {
-                    looseSlots++;
-                    slack.merge(key, stack.getMaxStackSize() - stack.getCount(), Integer::sum);
+            initial = stock.counts();
+            var entries = ClassificationManifest.from(stock).stacks();
+            for (var entry : entries) {
+                if (!ItemIdentity.isBox(entry.key())) {
+                    if (!policy.ordered()) {
+                        looseSlots++;
+                        slack.merge(entry.key(), entry.stackLimit() - entry.count(), Integer::sum);
+                    }
                     continue;
                 }
-                boxes++;
-                if (stock.fullBoxKeys().contains(key)) continue;
-                var contents = MinecraftItemIdentity.contents(stack).nonEmptyItemCopyStream().toList();
-                receivers.add(new Receiver(key, contents));
+                boxes += entry.count();
+                if (entry.kind() != ClassificationManifest.Kind.FULL_BOX) {
+                    for (int i = 0; i < entry.count(); i++) receivers.add(new Receiver(entry));
+                }
+            }
+            if (policy.ordered()) {
+                // Ordered storage merges compatible incomplete stacks in the same opening.
+                stock.counts().forEach((key, count) -> {
+                    if (ItemIdentity.isBox(key)) return;
+                    int size = stock.stackSizes().get(key);
+                    int used = Math.ceilDiv(count, size);
+                    looseSlots += used;
+                    slack.put(key, used * size - count);
+                });
             }
         }
 
-        boolean overQuota(StoragePolicy policy) {
+        WarehouseQuota quota(StoragePolicy policy, String item, int size) {
             int reserved = StoragePackingPlanner.looseLimit(policy, slots, 1);
-            return policy.ordered() && (looseSlots > reserved || boxes > slots - reserved);
+            return new WarehouseQuota(reserved, slots - reserved, looseSlots, boxes,
+                    slack.getOrDefault(item, 0), size);
+        }
+
+        boolean overQuota(StoragePolicy policy) {
+            return policy.ordered() && quota(policy, "", 1).needsRepair();
         }
 
         int boxSpace(StoragePolicy policy) {
-            int reserved = policy.ordered() ? StoragePackingPlanner.looseLimit(policy, slots, 1) : 0;
-            return Math.max(0, slots - boxes - Math.max(looseSlots, reserved));
+            return policy.ordered() ? quota(policy, "", 1).boxSpace() : Math.max(0, slots - boxes - looseSlots);
+        }
+
+        int newBoxes(StoragePolicy policy, int left, int full) {
+            int needed = policy.partialBoxDestinationRef() != null || !policy.allowPartialBoxes()
+                    ? left / full : Math.ceilDiv(left, full);
+            return Math.min(boxSpace(policy), needed);
+        }
+
+        int looseSpace(StoragePolicy policy, Load load, int wanted) {
+            if (policy.ordered()) return Math.min(wanted, quota(policy, load.item(), load.limit()).looseSpace());
+            int size = load.limit();
+            int spare = slack.getOrDefault(load.item(), 0);
+            int same = initial.getOrDefault(load.item(), 0) + added.getOrDefault(load.item(), 0);
+            int others = looseSlots - (same + spare) / size;
+            return (int) Math.min(wanted, StoragePackingPlanner.looseSpace(policy, slots, size, same,
+                    others, looseSlots + boxes, spare));
         }
 
         int takeLoose(StoragePolicy policy, Load load, int wanted) {
-            int cap = policy.mode() == StorageMode.PER_ITEM_MIXED ? slots :
-                    StoragePackingPlanner.looseLimit(policy, slots, 1);
-            if (looseSlots > cap || cap == 0) return 0;
+            int amount = looseSpace(policy, load, wanted);
             int spare = slack.getOrDefault(load.item(), 0);
-            int room = Math.max(0, Math.min(cap, slots - boxes) - looseSlots);
-            int amount = Math.min(wanted, spare + room * load.limit());
             int used = Math.ceilDiv(Math.max(0, amount - spare), load.limit());
             looseSlots += used;
+            added.merge(load.item(), amount, Integer::sum);
             slack.put(load.item(), spare + used * load.limit() - amount);
             return amount;
         }
 
         int receive(ContainerTarget target, ContainerTarget source, Load load, int left, int full,
                 List<Step> steps, boolean swap, Bin formal, StoragePolicy policy) {
-            for (var receiver : receivers) {
+            var candidates = new ArrayList<>(receivers);
+            candidates.removeIf(r -> r.room(load) <= 0);
+            while (!candidates.isEmpty()) {
+                var receiver = best(candidates, r -> r.room(load), left, swap);
+                candidates.remove(receiver);
                 if (left <= 0 || swap && left < full) break;
                 int room = receiver.room(load);
                 if (room <= 0) continue;
@@ -224,31 +284,42 @@ final class WarehouseStoragePlan {
                 receiver.used += swap ? room : amount;
                 receiver.claim = load.item();
                 steps.add(new Step(swap ? Kind.SWAP : Kind.MERGE,
-                        seal || swap ? target : source, source, receiver.key, amount, 0));
+                        seal || swap ? target : source, source, receiver.entry.key(), amount, 0));
                 left -= amount;
             }
             return left;
         }
     }
 
+    // Prefer one operation. When none can drain the incoming box, fill the fullest first.
+    static <T> T best(List<T> choices, java.util.function.ToIntFunction<T> room, int wanted, boolean swap) {
+        if (swap) return Collections.max(choices, Comparator.comparingInt(room));
+        return Collections.min(choices, Comparator.<T, Boolean>comparing(c -> room.applyAsInt(c) < wanted)
+                .thenComparingInt(room));
+    }
+
+    static int room(ClassificationManifest.Entry box, Load load) {
+        if (box.kind() == ClassificationManifest.Kind.FULL_BOX) return 0;
+        if (!load.mixedBoxes() && (box.kind() != ClassificationManifest.Kind.PARTIAL_BOX
+                || !box.contents().containsKey(load.item()))) return 0;
+        int slots = StoragePackingPlanner.BOX_SLOTS;
+        for (var part : box.contents().entrySet()) {
+            if (!part.getKey().equals(load.item())) {
+                slots -= Math.ceilDiv(part.getValue(), box.contentLimits().get(part.getKey()));
+            }
+        }
+        return Math.max(0, slots * load.limit() - box.contents().getOrDefault(load.item(), 0));
+    }
+
     private static final class Receiver {
-        final String key;
-        final List<net.minecraft.world.item.ItemStack> contents;
+        final ClassificationManifest.Entry entry;
         int used;
         String claim;
-        Receiver(String key, List<net.minecraft.world.item.ItemStack> contents) {
-            this.key = key;
-            this.contents = contents;
-        }
+        Receiver(ClassificationManifest.Entry entry) { this.entry = entry; }
 
         int room(Load load) {
-            if (claim != null && !claim.equals(load.item()) || contents.isEmpty() && !load.mixedBoxes()) return 0;
-            int room = (StoragePackingPlanner.BOX_SLOTS - contents.size()) * load.limit();
-            for (var stack : contents) {
-                if (load.item().equals(MinecraftItemIdentity.key(stack))) room += stack.getMaxStackSize() - stack.getCount();
-                else if (!load.mixedBoxes()) return 0;
-            }
-            return room - used;
+            if (claim != null && !claim.equals(load.item())) return 0;
+            return WarehouseStoragePlan.room(entry, load) - used;
         }
     }
 }

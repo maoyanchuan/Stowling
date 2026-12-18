@@ -86,4 +86,44 @@ class WarehouseStoragePlanTest {
         ledger.observe(first, CacheSnapshot.from(54, Collections.nCopies(27, box(27))));
         assertEquals(UNPACK, planner.plan(orders).get("box").first().kind());
     }
+
+    @Test void repeatedMaterialSharesOneLooseQuotaAcrossRequests() {
+        var perItem = new StoragePolicy(StorageMode.PER_ITEM_MIXED, 0, true, null, false, 1, null);
+        var target = first.withStandingArea(null, perItem);
+        ledger.observe(target, CacheSnapshot.from(27, List.of(new ItemStack(Items.RAIL, 12))));
+        var partial = new Load(PARTIAL_BOX, loose.item(), 64, true, false);
+        var orders = List.of(new Request("loose", loose, 32, List.of(target)),
+                new Request("partial", partial, 40, List.of(target)),
+                new Request("extra", loose, 32, List.of(target)));
+        var result = planner.plan(orders);
+        assertEquals(32, result.get("loose").first().units());
+        assertEquals(UNPACK, result.get("partial").first().kind());
+        assertEquals(20, result.get("partial").first().units());
+        assertEquals(PACK, result.get("extra").first().kind());
+        assertEquals(result, planner.plan(orders));
+        assertEquals(52, planner.deficit(List.of(target), loose.item(), 64));
+    }
+
+    @Test void oneReceiverBeatsTwoAndAnUpdatedReadReplacesTheChoice() {
+        var boxed = first.withStandingArea(null, new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        var orders = List.of(new Request("loose", loose, 76, List.of(boxed)));
+        ledger.observe(boxed, CacheSnapshot.from(27, List.of(box(26), box(25))));
+        var plan = planner.plan(orders).get("loose");
+        assertEquals(1, plan.steps().size());
+        assertEquals(MinecraftItemIdentity.key(box(25)), plan.first().receiver());
+        ledger.observe(boxed, CacheSnapshot.from(27, List.of(box(26))));
+        var updated = planner.plan(orders).get("loose");
+        assertEquals(List.of(MERGE, PACK), updated.steps().stream().map(WarehouseStoragePlan.Step::kind).toList());
+        assertEquals(1, updated.shells());
+    }
+
+    @Test void orderedStorageBudgetsMergedLooseStacksOnce() {
+        var target = first.withStandingArea(null, new StoragePolicy(StorageMode.MIXED, 0, true,
+                null, false, 1, null, false, "fixed-loose"));
+        ledger.observe(target, CacheSnapshot.from(2, List.of(new ItemStack(Items.RAIL, 30),
+                new ItemStack(Items.RAIL, 30))));
+        var plan = planner.plan(List.of(new Request("a", loose, 5, List.of(target)))).get("a");
+        assertEquals(4, plan.first().units());
+        assertEquals(1, plan.shells());
+    }
 }

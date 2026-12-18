@@ -793,6 +793,12 @@ class IndependentClassificationAcceptanceTest {
         overflow();
         complete(true);
         assertEquals(List.of(Map.of(GLASS, 26 * 64), Map.of(GLASS, 106)), boxesAt(BIN));
+        assertEquals(2, world.recoveries.size());
+        assertEquals(1, offers(BIN, true).size());
+        assertEquals(1, offers(BIN, false).size());
+        // Inspect the destination, drain the incoming box, borrow the receiver, fill it and return it.
+        assertEquals(List.of(LEFT, BIN, SITE, BIN, SITE, BIN, OVERFLOW), world.arrivals);
+        assertEquals(1, Collections.frequency(game.reads, BIN));
         assertEquals(2, world.placements.size());
         assertEquals(List.of(Map.of()), boxesAt(OVERFLOW));
     }
@@ -1700,6 +1706,13 @@ class IndependentClassificationAcceptanceTest {
         lockAllBut(27, hotbarSlots);
         game.chest(LEFT, box(stacks(27)));
         complete(false);
+        int cycles = hotbarSlots == 0 ? 2 : 1;
+        assertEquals(cycles, world.placements.size());
+        assertEquals(cycles, world.recoveries.size());
+        assertEquals(cycles, offers(BIN, false).size());
+        assertEquals(cycles, Collections.frequency(world.arrivals, BIN), world.arrivals::toString);
+        assertEquals(1, Collections.frequency(world.arrivals, LEFT));
+        assertEquals(cycles, offers(SITE, true).size());
         assertEquals(hotbarSlots == 0 ? List.of(Map.of(GLASS, 26 * 64), Map.of(GLASS, 64))
                 : List.of(Map.of(GLASS, FULL)), offers(SITE, true));
         assertEquals(FULL, stock(BIN).get(GLASS));

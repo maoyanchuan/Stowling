@@ -630,6 +630,13 @@ final class ClassificationRound implements TaskModuleExecutor {
 
     private void expectBox(ContainerTarget target, StoragePolicy policy) {
         if (failedPlacementTargets.contains(target.physicalPosition())) return;
+        var entry = cargo.identity(key);
+        if (entry.kind() == LOOSE && deposits.estimate(target, policy, loadFor(entry, true),
+                backpack().getOrDefault(key, 0)).filter(e -> e.intoExisting() > 0).isPresent()) {
+            // The exact receiver is still checked on arrival, including historical hints.
+            supplies.put(key, stand(target));
+            return;
+        }
         if (policy.partialBoxDestinationRef() != null) {
             var external = partials(policy);
             if (!external.isEmpty()) supplies.put(key, stand(external.getFirst()));
@@ -653,45 +660,49 @@ final class ClassificationRound implements TaskModuleExecutor {
         }
     }
 
-    // Only carry a spare shell past a direct stop if the planner includes it on the way.
+    // Pool confirmed and forecast needs in a single visit. Speculative loans must
+    // fit after the known demand and leave a recovery slot.
     private boolean collectPackingShells(Map<String, Integer> carried, BackpackModule.Contents pack,
-            TransportPlanner.Action next) {
-        if (needsShell.isEmpty() || pack.freeSlots() == 0) return false;
-        int missing = (int) needsShell.stream().filter(carried::containsKey).count();
-        for (var item : carried.entrySet()) {
-            if (cargo.identity(item.getKey()).kind() == EMPTY_BOX) missing -= item.getValue();
-        }
-        if (missing <= 0) return false;
+            TransportPlanner.Action next, List<TransportPlanner.Cargo> goods) {
+        if (pack.freeSlots() == 0) return false;
         boolean direct = next.kind() == TransportPlanner.Kind.DELIVER;
-        if (direct && !returning && cargo.identity(next.id()).kind() == LOOSE
+        int held = carried.entrySet().stream().filter(e -> cargo.identity(e.getKey()).kind() == EMPTY_BOX)
+                .mapToInt(Map.Entry::getValue).sum();
+        int missing = Math.max(0, (int) needsShell.stream().filter(carried::containsKey).count() - held);
+        var forecast = direct && !returning && held == 0
+                ? forecastShells(goods, pack.freeSlots() - missing - 1) : Map.<String, Integer>of();
+        if (missing == 0 && forecast.isEmpty()) return false;
+        if (direct && !returning && !forecast.containsKey(next.id()) && cargo.identity(next.id()).kind() == LOOSE
                 && itemRoute(cargo.identity(next.id())).targets().stream()
                         .anyMatch(t -> t.storagePolicy().mode() == StorageMode.BOX_ONLY)) return false;
+        if (!direct && !needsShell.contains(next.id())) return false;
+        int reserve = direct && (!forecast.isEmpty() || needsPackingSlot(next.id())) ? 1 : 0;
+        int wanted = missing + forecast.values().stream().mapToInt(Integer::intValue).sum();
+        int count = Math.min(wanted, pack.freeSlots() - reserve);
+        if (count <= 0) return false;
+        var from = here();
         var shells = sourceShells();
-        var source = ClassificationTrips.first(here(), shells.keySet());
-        if (source == null) {
-            // A single dedicated loan can stay with the existing borrow/fill operation.
-            if (!direct && missing == 1) return false;
-            var empty = context.workspace().cleanupPolicy().emptyBoxWarehouse();
-            if (empty == null || !empty.enabled()) return false;
-            var bins = facility(ResourceReference.parse(empty.warehouseRef())).stream()
-                    .filter(t -> !checkedSupplies.contains(t)).toList();
-            source = ClassificationTrips.first(here(), bins);
-            if (source == null) return false;
+        var sources = shells.keySet().stream().filter(t -> !direct
+                || GlobalRoutePlanner.onWay(from, stand(t), next.stand(), 0)).toList();
+        var source = ClassificationTrips.first(from, sources);
+        if (source != null) {
+            forecastAttempts.addAll(forecast.keySet());
+            var shell = shells.get(source);
+            fetch(source, Map.of(shell, Math.min(count, cargo.sources.get(source).get(shell))),
+                    WithdrawalPlacement.HOTBAR_FIRST, true);
+            return true;
         }
-        var planner = new GlobalRoutePlanner();
-        int reserve = direct && needsPackingSlot(next.id()) ? 1 : 0;
-        planner.put(new GlobalRoutePlanner.Work("box", stand(source), GlobalRoutePlanner.Timing.SUPPLY, 1, Set.of()));
-        if (direct) {
-            planner.put(new GlobalRoutePlanner.Work("direct", next.stand(), GlobalRoutePlanner.Timing.DIRECT,
-                    reserve, Set.of()));
-        } else if (!needsShell.contains(next.id())) return false;
-        var stops = planner.plan(here(), pack.freeSlots()).stops();
-        if (stops.isEmpty() || !stops.getFirst().work().getFirst().id().equals("box")) return false;
-        var shell = shells.get(source);
-        int count = Math.min(missing, pack.freeSlots() - reserve);
-        if (shell == null) collectWarehouseShells(source, count, reserve);
-        else fetch(source, Map.of(shell, Math.min(count, cargo.sources.get(source).get(shell))),
-                WithdrawalPlacement.HOTBAR_FIRST, true);
+        // A dedicated loan can stay with the borrow/fill operation.
+        if (!direct && missing == 1) return false;
+        var empty = context.workspace().cleanupPolicy().emptyBoxWarehouse();
+        if (empty == null || !empty.enabled()) return false;
+        var bins = facility(ResourceReference.parse(empty.warehouseRef())).stream()
+                .filter(t -> !checkedSupplies.contains(t) && (!direct
+                        || GlobalRoutePlanner.onWay(from, stand(t), next.stand(), 0))).toList();
+        source = ClassificationTrips.first(from, bins);
+        if (source == null) return false;
+        forecastAttempts.addAll(forecast.keySet());
+        collectWarehouseShells(source, count, reserve);
         return true;
     }
 
@@ -955,57 +966,39 @@ final class ClassificationRound implements TaskModuleExecutor {
         });
     }
 
-    static boolean considerSpare(SmartRefresh.Advice advice, StoragePolicy policy,
-            CacheSnapshot previous, String item, int count, int limit) {
-        if (!advice.frequent() || advice.uncertain() || previous == null
-                || policy.mode() == StorageMode.NORMAL || policy.partialBoxDestinationRef() != null
-                || !StoragePackingPlanner.canPack(policy.allowPartialBoxes(), count, 0, limit)) return false;
-        var bin = ClassificationBin.inspect(previous, item);
-        if (bin.boxes().stream().anyMatch(b -> b.kind() == PARTIAL_BOX
-                && b.contents().containsKey(item))) return false;
-        if (policy.mode() == StorageMode.BOX_ONLY) return true;
-        int space = policy.ordered() ? WarehouseQuota.inspect(previous, policy, item, limit).looseSpace()
-                : bin.looseSpace(policy, limit);
-        return count > space && StoragePackingPlanner.canPack(policy.allowPartialBoxes(),
-                count - space, 0, limit);
+    static boolean considerSpare(SmartRefresh.Advice advice, WarehouseDepositQuery.PackingEstimate estimate) {
+        return !advice.checkBeforeRelying() && (estimate.current() || advice.frequent())
+                && estimate.intoExisting() == 0 && !estimate.checkExternal() && estimate.newBoxes() > 0;
     }
 
-    private boolean spareOnWay(TransportPlanner.Action action, ClassificationCargo.Route candidate,
-            Map<String, Integer> carried, BackpackModule.Contents pack) {
-        String item = action.id();
-        if (action.kind() != TransportPlanner.Kind.DELIVER || returning || pack.freeSlots() < 2
-                || candidate.targets().isEmpty() || overflowProgress.containsKey(item)
-                || cargo.identity(item).kind() != LOOSE || forecastAttempts.contains(item)
-                || carried.keySet().stream().anyMatch(k -> cargo.identity(k).kind() == EMPTY_BOX)) return false;
-        var target = candidate.targets().getFirst();
-        if (!stand(target).equals(action.stand()) || failedTargets.contains(target.physicalPosition())
-                || failedPlacementTargets.contains(target.physicalPosition())) return false;
-        var stock = context.workspace().warehouse();
-        var advice = stock.advice(target, ItemIdentity.base(item), false);
-        if (!advice.frequent() || !considerSpare(advice, target.storagePolicy(),
-                stock.recorded(target).filter(CacheSnapshot.class::isInstance)
-                        .map(CacheSnapshot.class::cast).orElse(null),
-                item, carried.get(item), cargo.identity(item).stackLimit())) return false;
-        var from = here();
-        var shells = sourceShells();
-        var onPath = shells.keySet().stream().filter(t ->
-                GlobalRoutePlanner.onWay(from, stand(t), action.stand(), 0)).toList();
-        var source = ClassificationTrips.first(from, onPath);
-        if (source != null) {
-            forecastAttempts.add(item);
-            fetch(source, Map.of(shells.get(source), 1), WithdrawalPlacement.HOTBAR_FIRST, true);
-            return true;
+    // Forecast the whole direct batch before passing a supply point. No prediction
+    // changes delivery priority or the quantities recorded by the warehouse.
+    private Map<String, Integer> forecastShells(List<TransportPlanner.Cargo> goods, int room) {
+        if (room <= 0) return Map.of();
+        var requested = new LinkedHashMap<String, Integer>();
+        for (var shipment : goods) {
+            String item = shipment.id();
+            if (!readyThisPass(item) || needsShell.contains(item) || forecastAttempts.contains(item)
+                    || overflowProgress.containsKey(item)) continue;
+            var entry = cargo.identity(item);
+            if (entry.kind() != LOOSE) continue;
+            var targets = itemRoute(entry).targets();
+            if (targets.isEmpty()) continue;
+            var target = targets.getFirst();
+            var policy = target.storagePolicy();
+            if (policy.mode() == StorageMode.NORMAL || !stand(target).equals(shipment.destination())
+                    || failedTargets.contains(target.physicalPosition())
+                    || failedPlacementTargets.contains(target.physicalPosition())) continue;
+            var advice = context.workspace().warehouse().advice(target, ItemIdentity.base(item), false);
+            if (!advice.frequent() && deposits.snapshot(target) == null) continue;
+            var estimate = deposits.estimate(target, policy, loadFor(entry, true), shipment.carried());
+            if (estimate.isEmpty() || !considerSpare(advice, estimate.get())) continue;
+            int count = Math.min(room, estimate.get().current() ? estimate.get().newBoxes() : 1);
+            requested.put(item, count);
+            room -= count;
+            if (room == 0) break;
         }
-        var policy = context.workspace().cleanupPolicy().emptyBoxWarehouse();
-        if (policy == null || !policy.enabled()) return false;
-        var bins = facility(ResourceReference.parse(policy.warehouseRef())).stream()
-                .filter(t -> !checkedSupplies.contains(t)
-                        && GlobalRoutePlanner.onWay(from, stand(t), action.stand(), 0)).toList();
-        source = ClassificationTrips.first(from, bins);
-        if (source == null) return false;
-        forecastAttempts.add(item);
-        collectWarehouseShells(source, 1, 1);
-        return true;
+        return requested;
     }
 
     // A postponed loan does not postpone its prerequisite inspection. Only the first
@@ -1071,8 +1064,7 @@ final class ClassificationRound implements TaskModuleExecutor {
         var entry = cargo.identity(action.id());
         var candidate = itemRoute(entry);
         if (entry.kind() == FULL_BOX && surveyQuota(candidate.targets())) return true;
-        if (!stopping && !yieldRequested && (collectPackingShells(carried, pack, action)
-                || spareOnWay(action, candidate, carried, pack)
+        if (!stopping && !yieldRequested && (collectPackingShells(carried, pack, action, goods)
                 || checkBeforeDeparture(carried, action))) return true;
         key = action.id();
         needsShell.remove(key);
@@ -1341,20 +1333,36 @@ final class ClassificationRound implements TaskModuleExecutor {
         }
         var batch = new LinkedHashMap<String, Integer>();
         batch.put(key, count);
-        if (stage == Stage.UNCLASSIFIABLE && ordinary.size() == destinations.size()) {
-            // These items share the whole ordered range. Keep loose packing and
-            // pure-box restrictions separate even when the first chest is the same.
+        if (ordinary.size() == destinations.size()) {
             backpack().forEach((item, n) -> {
-                if (!readyThisPass(item) || overflowProgress.containsKey(item)) return;
-                var entry = cargo.identity(item);
-                if (entry.kind() == EMPTY_BOX || !itemRoute(entry).targets().isEmpty()
-                        || unpackLimit(entry) > 0) return;
-                if (regionMode != RegionStorageMode.NORMAL && entry.kind() == LOOSE) return;
-                if (regionMode == RegionStorageMode.BOX_PURE && entry.kind() == MIXED_BOX) return;
-                batch.put(item, n);
+                if (!item.equals(key) && readyThisPass(item) && sharesRange(item)) batch.put(item, n);
             });
         }
         run(depositRange(ordinary, batch, true), false, ignored -> {});
+    }
+
+    // A common first chest alone is insufficient. Every bin, its order, stand
+    // and policy must match before a single warehouse request can own both loads.
+    private boolean sharesRange(String item) {
+        var entry = cargo.identity(item);
+        if (entry.kind() == EMPTY_BOX || unpackLimit(entry) > 0) return false;
+        if (stage == Stage.OVERFLOW) {
+            return regionMode == RegionStorageMode.NORMAL && Objects.equals(overflowProgress.get(item), overflowIndex);
+        }
+        if (overflowProgress.containsKey(item)) return false;
+        var path = itemRoute(entry);
+        if (stage == Stage.CATEGORY) {
+            return entry.kind() == LOOSE && path.targets().equals(destinations)
+                    && availabilityForFirstBin(entry);
+        }
+        if (stage != Stage.UNCLASSIFIABLE || !path.targets().isEmpty()) return false;
+        if (regionMode != RegionStorageMode.NORMAL && entry.kind() == LOOSE) return false;
+        return regionMode != RegionStorageMode.BOX_PURE || entry.kind() != MIXED_BOX;
+    }
+
+    private boolean availabilityForFirstBin(ClassificationManifest.Entry entry) {
+        var first = destinations.getFirst();
+        return deposits.query(first, first.storagePolicy(), loadFor(entry, true)) != Status.FULL;
     }
 
     private boolean hasPendingCargo() {

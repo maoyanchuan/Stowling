@@ -1796,24 +1796,37 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(Map.of(STONE, 6), stock(NEXT));
     }
 
-    @Test void onlyFrequentBoxStorageSuggestsASpare() {
-        var hot = new dev.stowling.v2.runtime.modules.SmartRefresh.Advice(true, true, true, false, 1, 4);
+    @Test void onlyFreshOrFrequentBoxStorageSuggestsASpare() {
+        var hot = new dev.stowling.v2.runtime.modules.SmartRefresh.Advice(true, false, true, false, 1, 4);
         var cold = new dev.stowling.v2.runtime.modules.SmartRefresh.Advice(true, false, false, false, 1, 0);
-        var previous = CacheSnapshot.from(27, List.of());
-        var policy = new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null);
-        assertTrue(ClassificationRound.considerSpare(hot, policy, previous, GLASS, 8, 64));
-        assertFalse(ClassificationRound.considerSpare(cold, policy, previous, GLASS, 8, 64));
-        assertFalse(ClassificationRound.considerSpare(hot, StoragePolicy.DEFAULT, previous, GLASS, 8, 64));
+        var old = new WarehouseDepositQuery.PackingEstimate(0, 0, 1, false, false);
+        assertTrue(ClassificationRound.considerSpare(hot, old));
+        assertFalse(ClassificationRound.considerSpare(cold, old));
+        assertTrue(ClassificationRound.considerSpare(cold, new WarehouseDepositQuery.PackingEstimate(0, 0, 1, false, true)));
+        assertFalse(ClassificationRound.considerSpare(hot, new WarehouseDepositQuery.PackingEstimate(8, 0, 0, false, true)));
+        assertFalse(ClassificationRound.considerSpare(hot, new WarehouseDepositQuery.PackingEstimate(0, 4, 1, false, true)));
+        assertFalse(ClassificationRound.considerSpare(new SmartRefresh.Advice(true, true, true, false, 1, 4), old));
     }
 
     @ParameterizedTest @ValueSource(booleans = {true, false})
     void refillCostUsesTheActualReachOfTheDeliveryStand(boolean reachable) {
+        checkRefill(reachable, 12, reachable);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void aReachableSourceDoesNotJustifyBacktrackingForTheNewDelivery(boolean reachable) {
+        // From 11, direct delivery at 9 then supply at 13 and delivery at 10 costs 9.
+        // Supply first, then 10, return to the pickup stand at 11, finish at 9 costs 8.
+        checkRefill(reachable, 9, false);
+    }
+
+    private void checkRefill(boolean reachable, int destination, boolean takeFirst) {
         glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
         stoneBin();
         lockAllBut(2, 1);
         game.backpack.setItem(9, glass(8));
         game.backpack.setItem(10, new ItemStack(Items.STONE, 64));
-        var nearby = new BlockPosition(9, 64, 0);
+        var nearby = new BlockPosition(destination, 64, 0);
         routing(target(nearby, RegionStorageMode.NORMAL));
         game.chest(nearby);
         game.chest(SECOND, new ItemStack(Items.ANDESITE, 5));
@@ -1822,7 +1835,7 @@ class IndependentClassificationAcceptanceTest {
                 new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
         world.inReach = (from, to) -> from.equals(to) || reachable && from.equals(NEXT) && to.equals(SECOND);
         var result = complete(false);
-        assertEquals(reachable ? SECOND : EMPTY, game.visits.get(1).at(), game.visits::toString);
+        assertEquals(takeFirst ? SECOND : EMPTY, game.visits.get(1).at(), game.visits::toString);
         assertEquals(Map.of("minecraft:andesite", 5), stock(nearby));
         assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
         assertTrue(result.message().contains("已分 77 件，异常 0 条"), result::message);
@@ -2110,6 +2123,55 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(List.of(Map.of()), boxesAt(EMPTY));
         assertEquals(List.of(Map.of(STONE, 3)), boxesAt(OVERFLOW));
         assertTrue(game.backpack.isEmpty());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void sharedStorageTakesMultipleKindsInOneOpeningAndBooksOnlyWhatFits(boolean limited) {
+        glassBin(StoragePolicy.DEFAULT);
+        var extra = new CategoryContainerOverrideDefinition(UUID.randomUUID(), BIN,
+                CategoryContainerOverrideMode.ADD, List.of(STONE));
+        var binding = world.bindings.removeFirst();
+        world.bindings.add(new CategoryBindingDefinition(binding.id(), binding.markerArea(), binding.storageArea(),
+                binding.ruleId(), List.of(), List.of(extra), null, StoragePolicy.DEFAULT));
+        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 7));
+        if (limited) {
+            overflow();
+            var stock = stacks(27);
+            stock[0] = glass(60);
+            stock[1] = new ItemStack(Items.STONE, 56);
+            game.chest(BIN, stock);
+        }
+        var result = complete(false);
+        assertEquals(List.of(Map.of(GLASS, 8, STONE, 7)), offers(BIN, false));
+        assertEquals(limited ? FULL - 64 : 8, stock(BIN).get(GLASS));
+        assertEquals(limited ? 63 : 7, stock(BIN).get(STONE));
+        if (limited) assertEquals(Map.of(GLASS, 4), stock(OVERFLOW));
+        assertTrue(result.message().contains("已分 15 件"), result::message);
+        assertTrue(world.context.workspace().managedItems().isEmpty());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void combinesKnownAndForecastNeedsBeforePassingTheSharedSupply(boolean bothObserved) {
+        var supply = new BlockPosition(7, 64, 0);
+        glassBin(bothObserved ? mixed(0, false) : new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        world.bind(NEXT, Blocks.STONE.defaultBlockState(), mixed(0, false));
+        game.chest(NEXT);
+        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 6));
+        game.chest(supply, box(), box());
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(supply), false, 0));
+        var task = world.classification(false);
+        until(task, () -> !offers(LEFT, true).isEmpty());
+        for (var target : bothObserved ? List.of(BIN, NEXT) : List.of(NEXT)) {
+            world.context.workspace().warehouse().observe(new ContainerTarget(target, "minecraft:barrel"),
+                    CacheSnapshot.from(27, List.of()));
+        }
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(Map.of(MinecraftItemIdentity.key(box()), 2)), offers(supply, true));
+        assertEquals(supply, game.visits.get(1).at());
+        assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
+        assertEquals(List.of(Map.of(STONE, 6)), boxesAt(NEXT));
+        assertTrue(result.message().contains("已分 14 件，异常 0 条"), result::message);
     }
 
     @Test void perItemQuotaUsesEachStackLimitBeforePackingTheSurplus() {

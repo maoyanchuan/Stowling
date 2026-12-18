@@ -93,7 +93,7 @@ class WarehouseShulkerRecoveryTest {
         var actualKey = MinecraftItemIdentity.key(actual);
         var recovered = new RecoveredBox(a, actualKey, Map.of("minecraft:stone", 20));
         var boxContents = new LinkedHashMap<String, Map<String, Integer>>();
-        assertEquals(actualKey, MinecraftStorageAutomation.MaterialCollection.recordPackedBox(recovered, actual, boxContents));
+        assertEquals(actualKey, MinecraftStorageAutomation.WarehouseFulfillment.recordPackedBox(recovered, actual, boxContents));
         assertEquals(Map.of(actualKey, Map.of("minecraft:stone", 17)), boxContents);
     }
 

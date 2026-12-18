@@ -44,6 +44,7 @@ final class WarehouseDelivery implements TaskModuleExecutor {
     private WarehouseCatalog catalog;
     private Map<ContainerTarget, ClassificationManifest> source;
     private List<ContainerTarget> candidates;
+    private Set<ContainerTarget> deferredReads;
     private WarehouseModule.Stocktake stocktake;
     private boolean stopping;
     private boolean stopSent;
@@ -122,10 +123,23 @@ final class WarehouseDelivery implements TaskModuleExecutor {
             return terminal = preparationFailed(TaskModuleResult.failed("已离开" + labels.operation() + "任务所在维度"));
         }
         if (candidates == null) {
-            candidates = sourceContainers();
+            candidates = ContainerTarget.distinct(sourceContainers());
             var warehouse = context.storageAutomation().warehouseManagement(context);
-            stocktake = request.failures() == FailurePolicy.STOP
-                    ? warehouse.stocktake(candidates) : warehouse.stocktakeBestEffort(candidates);
+            deferredReads = new LinkedHashSet<>();
+            if (request.failures() == FailurePolicy.STOP) {
+                stocktake = warehouse.stocktake(candidates);
+            } else {
+                for (var target : candidates) {
+                    if (round != null && !round.confirmedDuringPause(target)) continue;
+                    var recent = context.workspace().warehouse().recentRead(target);
+                    // An empty or shell-only source might never get a withdrawal visit.
+                    if (recent.filter(CacheSnapshot.class::isInstance).filter(snapshot -> snapshot.counts()
+                            .keySet().stream().anyMatch(key -> !dev.stowling.automation.ItemIdentity.isEmptyBox(key)))
+                            .isPresent()) deferredReads.add(target);
+                }
+                stocktake = warehouse.stocktakeBestEffort(candidates.stream()
+                        .filter(target -> !deferredReads.contains(target)).toList());
+            }
         }
         if (stocktake != null) {
             var result = stocktake.tick();
@@ -158,7 +172,7 @@ final class WarehouseDelivery implements TaskModuleExecutor {
         }
         var backpack = ClassificationBatch.inspect(context);
         var plan = new WarehouseDistribution.Order(java.util.Collections.unmodifiableMap(source), backpack,
-                catalog, request.preprocessSourceBoxes());
+                catalog, request.preprocessSourceBoxes(), Set.copyOf(deferredReads));
         if (refreshingSources) {
             round.applyStocktake(plan, skipped);
             refreshingSources = false;

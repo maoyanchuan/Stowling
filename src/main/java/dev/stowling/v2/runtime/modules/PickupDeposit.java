@@ -68,18 +68,7 @@ final class PickupDeposit {
             if (candidates.isEmpty()) return TaskModuleResult.failed("目标范围内没有可用容器");
             var list = items.entrySet().stream().map(entry -> new WarehouseModule.Item(entry.getKey(),
                     entry.getValue(), stackLimits.get(entry.getKey()))).toList();
-            var ordered = new ArrayList<>(WarehouseRoute.order(context, ContainerTarget.distinct(candidates), t -> t));
-            // Defer only a recently verified full bin with no matching stack. Always keep it as a fallback.
-            var stock = context.workspace().warehouse();
-            var unlikely = new java.util.HashSet<ContainerTarget>();
-            for (var bin : ordered) {
-                if (stock.advice(bin).due()) continue;
-                stock.recorded(bin).filter(s -> s.occupiedSlots() == s.slots()
-                        && s.counts().keySet().stream().noneMatch(k -> items.containsKey(ItemIdentity.base(k))))
-                        .ifPresent(s -> unlikely.add(bin));
-            }
-            ordered.sort(java.util.Comparator.comparing(unlikely::contains));
-            warehouse = context.storageAutomation().warehouseManagement(context).deposit(ordered, list);
+            warehouse = context.storageAutomation().warehouseManagement(context).depositAvailable(candidates, list);
             return warehouse.start();
         }
         if (chest == null) {

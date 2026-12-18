@@ -21,7 +21,7 @@ import static dev.stowling.client.automation.WarehouseTrips.stand;
 /** The active batch owns only confirmed cargo. The finite source lists never include returned overflow. */
 final class WarehouseDistribution implements TaskModuleExecutor {
     record Order(Map<ContainerTarget, ClassificationManifest> source, ClassificationBatch backpack,
-            WarehouseCatalog catalog, boolean preprocessSourceBoxes) {}
+            WarehouseCatalog catalog, boolean preprocessSourceBoxes, Set<ContainerTarget> deferredReads) {}
 
     private final WarehouseStoragePlan allocations;
     private Map<String, WarehouseStoragePlan.Allocation> planned = Map.of();
@@ -84,6 +84,13 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     private TaskModuleResult terminal;
     private boolean yieldRequested, paused, worked;
     private final Map<ContainerTarget, Optional<Map<String, Integer>>> pausedStock = new HashMap<>();
+    private Function<ContainerTarget, Optional<ContainerStockSnapshot>> pauseReads;
+    private final Set<ContainerTarget> deferredReads = new HashSet<>();
+
+    boolean confirmedDuringPause(ContainerTarget target) {
+        return pauseReads != null && pauseReads.apply(target).isPresent()
+                && !staged.containsKey(target.physicalPosition()) && !leftInPlace.containsKey(target.physicalPosition());
+    }
     void requestYield() { yieldRequested = true; }
     boolean yielded() { return paused; }
     boolean sourcesChangedDuringPause() {
@@ -93,6 +100,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
 
     private void pause() {
         var stock = context.workspace().warehouse();
+        pauseReads = stock.observationsFromNow();
         for (var source : sources) pausedStock.put(source, stock.contents(source));
         paused = true;
     }
@@ -161,6 +169,8 @@ final class WarehouseDistribution implements TaskModuleExecutor {
 
     void applyStocktake(Order plan, Set<BlockPosition> skipped) {
         this.plan = plan;
+        deferredReads.clear();
+        deferredReads.addAll(plan.deferredReads());
         cargo = new WarehouseCargo(context, plan);
         cargo.observeBackpack(client, plan.backpack());
         sources = List.copyOf(cargo.sources.keySet());
@@ -915,13 +925,35 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         run(moves.visit(request), phase == Phase.LOADING, result -> {
             var received = request.transferred();
             if (action != null) trips.confirm(received.getOrDefault(action.id(), 0));
-            var pending = cargo.sources.get(target);
             if (!received.isEmpty()) {
                 lastSource = target;
                 if (!carryOver.isEmpty() && placement == WithdrawalPlacement.CARGO) refilled = true;
                 if (shells) rememberShells(target, received);
             }
             var snapshot = request.hasFinalObservation() ? CacheSnapshot.from(request.contents()) : null;
+            if (deferredReads.remove(target)) {
+                if (snapshot == null) {
+                    context.workspace().warehouse().recheck(target);
+                    unverifiedSources.add(target.position());
+                    cargo.sources.remove(target);
+                    anomaly(target, "来源取货", "未核对来源箱，" + result.message());
+                    return;
+                }
+                // The first withdrawal is also the inspection. Its final menu already
+                // excludes received items and may contain newly arrived goods.
+                var pending = cargo.readSource(ClassificationManifest.from(snapshot));
+                for (var excluded : leftInPlace.getOrDefault(target.physicalPosition(), Map.of()).entrySet()) {
+                    pending.computeIfPresent(excluded.getKey(), (key, n) -> Math.max(0, n - excluded.getValue()));
+                }
+                cargo.sources.put(target, pending);
+                for (var item : items.keySet()) {
+                    if (!stopping && received.getOrDefault(item, 0) == 0 && pending.getOrDefault(item, 0) > 0) {
+                        anomaly(target, "来源取货", reconcileSource(target, item, 0, snapshot));
+                    }
+                }
+                return;
+            }
+            var pending = cargo.sources.get(target);
             items.forEach((item, amount) -> {
                 int moved = received.getOrDefault(item, 0);
                 pending.put(item, pending.get(item) - moved);

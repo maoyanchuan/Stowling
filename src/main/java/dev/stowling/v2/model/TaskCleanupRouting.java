@@ -31,7 +31,9 @@ public record TaskCleanupRouting(boolean legacyOverflowEnabled,
 
     private static void collect(List<TaskStep> steps, Map<String, String> parameters) {
         for (TaskStep step : steps) {
-            if (ConfigValidator.PACK_OVERFLOW.equals(step.moduleId())) {
+            if (AutoClassifyDefinition.CLASSIFICATION_MODULE.equals(step.moduleId())) {
+                parameters.putAll(fromParameters(step.parameters()).parameters());
+            } else if (ConfigValidator.PACK_OVERFLOW.equals(step.moduleId())) {
                 parameters.put("overflowEnabled", "true");
             } else if (ConfigValidator.ROBOT_WAREHOUSE.equals(step.moduleId())) {
                 String destination = step.parameters().get(ConfigValidator.TARGET_REF);

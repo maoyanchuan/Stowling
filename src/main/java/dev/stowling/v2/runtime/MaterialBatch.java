@@ -59,10 +59,15 @@ public final class MaterialBatch {
         return result;
     }
 
-    public Map<String, Integer> delivered(TaskRunWorkspace workspace, List<ContainerTarget> targets) {
+    public Map<BlockPosition, Map<String, Integer>> byPosition(TaskRunWorkspace workspace,
+            List<ContainerTarget> targets) {
         targets.forEach(target -> destinations.add(workspace.warehouse().position(target)));
+        return byPosition(workspace.progress());
+    }
+
+    public Map<String, Integer> delivered(TaskRunWorkspace workspace, List<ContainerTarget> targets) {
         var result = new LinkedHashMap<String, Integer>();
-        byPosition(workspace.progress()).values().forEach(counts ->
+        byPosition(workspace, targets).values().forEach(counts ->
                 counts.forEach((id, count) -> result.merge(id, count, Math::addExact)));
         return result;
     }

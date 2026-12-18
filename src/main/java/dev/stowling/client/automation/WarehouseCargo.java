@@ -19,17 +19,19 @@ final class WarehouseCargo {
     WarehouseCargo(TaskExecutionContext context, WarehouseDistribution.Order plan) {
         this.context = context;
         catalog = plan.catalog();
-        plan.source().forEach((target, manifest) -> {
-            var quantities = new LinkedHashMap<String, Integer>();
-            for (var stack : manifest.stacks()) {
-                identities.put(stack.key(), stack);
-                stack.contents().forEach((key, count) -> identities.putIfAbsent(key,
-                        new ClassificationManifest.Entry(key, count, stack.contentLimits().get(key),
-                                ClassificationManifest.Kind.LOOSE, Map.of(), Map.of())));
-                quantities.merge(stack.key(), stack.count(), Math::addExact);
-            }
-            sources.put(target, quantities);
-        });
+        plan.source().forEach((target, manifest) -> sources.put(target, readSource(manifest)));
+    }
+
+    Map<String, Integer> readSource(ClassificationManifest manifest) {
+        var quantities = new LinkedHashMap<String, Integer>();
+        for (var stack : manifest.stacks()) {
+            identities.put(stack.key(), stack);
+            stack.contents().forEach((key, count) -> identities.putIfAbsent(key,
+                    new ClassificationManifest.Entry(key, count, stack.contentLimits().get(key),
+                            ClassificationManifest.Kind.LOOSE, Map.of(), Map.of())));
+            quantities.merge(stack.key(), stack.count(), Math::addExact);
+        }
+        return quantities;
     }
 
     void observeBackpack(Minecraft client, ClassificationBatch batch) {

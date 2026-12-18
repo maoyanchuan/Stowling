@@ -568,6 +568,22 @@ class MaterialCollectionAcceptanceTest {
         }
     }
 
+    @Test void reservesShellSpaceBeforeLoadingWithAnOccupiedHotbar() {
+        for (int i = 0; i < 9; i++) world.backpack.setItem(i, new ItemStack(Items.DIRT, 64));
+        var source = new net.minecraft.world.SimpleContainer(27);
+        for (int i = 0; i < 27; i++) source.setItem(i, glass(64));
+        world.containers.put(SOURCE, source);
+        world.chest(SUPPLY, new ItemStack(Items.SHULKER_BOX), new ItemStack(Items.SHULKER_BOX));
+        glassTask(27 * 64, true);
+        run(TaskRunState.SUCCEEDED);
+        assertEquals(List.of(SUPPLY, SOURCE, SITE, DELIVERY, SUPPLY, SOURCE, SITE, DELIVERY),
+                world.visits.stream().map(Visit::at).toList());
+        assertEquals(List.of(Map.of(GLASS, 26 * 64), Map.of(GLASS, 64)), offers(SOURCE, true));
+        assertTrue(offers(SUPPLY, false).isEmpty());
+        assertEquals(2, world.placements);
+        assertEquals(2, world.recoveries);
+    }
+
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void startsDeliveryBeforeFetchingTheNextMaterialWhenCargoIsFull(boolean boxed) {
         int batch = 27 * 64;
@@ -588,6 +604,10 @@ class MaterialCollectionAcceptanceTest {
         var first = world.visits.indexOf(new Visit(SOURCE, true, takes.getFirst()));
         assertEquals(boxed ? SUPPLY : DELIVERY, world.visits.get(first + 1).at());
         assertEquals(takes, offers(boxed ? SITE : DELIVERY, false));
+        assertEquals(2, offers(DELIVERY, false).size());
+        assertEquals(boxed ? 2 : 0, world.placements);
+        assertEquals(world.placements, world.recoveries);
+        assertEquals(boxed ? 2 : 0, offers(SUPPLY, true).size());
         assertTrue(offers(SUPPLY, false).isEmpty());
     }
 }

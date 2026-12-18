@@ -2,17 +2,13 @@ package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.v2.runtime.MaterialBatch;
-import dev.stowling.automation.TemporaryContainerResolver;
+import dev.stowling.client.automation.WarehouseOrder.RegionScan;
 import dev.stowling.domain.BlockPosition;
-import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.MaterialRequirements;
 import dev.stowling.v2.model.MaterialRequirements.DeliveryMode;
-import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
-import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
-import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.WarehouseModule;
 import java.util.Collections;
@@ -23,25 +19,9 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.BlockPos;
 
 /** Prepares one run up to (but excluding) its first withdrawal. */
-final class MaterialCollectionPreparation implements TaskModuleExecutor {
-    record Result(List<ResourceReference> sources, List<ContainerTarget> destinations,
-            List<ContainerTarget> deliveryArea, DeliveryMode mode,
-            Map<String, Integer> required, Map<String, Integer> existing,
-            Map<String, Integer> remaining, boolean boxedDelivery, boolean singleMaterialBoxes) {
-        ResourceReference source() { return sources.isEmpty() ? null : sources.getFirst(); }
-    }
-
-    @FunctionalInterface
-    interface RegionScan {
-        CompletableFuture<WorldScanResult> scan(String dimension, AreaBounds area,
-                WorldScanModule.Targets targets);
-    }
-
-    private static final WorldScanModule.Targets CONTAINERS =
-            new WorldScanModule.Targets(TemporaryContainerResolver.TYPES, Set.of(), false);
+final class MaterialCollectionPreparation implements WarehouseOrder.Preparation {
     private static final String SELECT_SOURCE = "请选择取货分类区或区域";
 
     private final TaskExecutionContext context;
@@ -56,20 +36,21 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
     private CompletableFuture<WorldScanResult> scan;
     private WarehouseModule.Stocktake stocktake;
     private TaskModuleResult terminal;
-    private Result result;
+    private WarehouseOrder result;
     private String stopReason;
     private DeliveryMode mode;
     private int waitingTicks;
-    boolean waitingForSpace() { return waitingTicks > 0; }
-    private boolean checkedDestinations;
-    private boolean resuming;
+    public boolean separate() { return MaterialRequirements.deliveryMode(parameters) == DeliveryMode.INDEPENDENT; }
+    public String waitMessage() { return WAIT_FOR_SPACE; }
+    public boolean waitingForSpace() { return waitingTicks > 0; }
+    private WarehouseDeliveryCheck delivery;
     static final String WAIT_FOR_SPACE = "独立交付已暂停，请清空交付箱，约 30 秒后自动复查";
 
     static MaterialCollectionPreparation create(Minecraft minecraft, TaskExecutionContext context,
-            TaskStep step, WarehouseLocations locations) {
+            Map<String, String> settings, WarehouseLocations locations) {
         String dimension = minecraft.level == null ? null
                 : minecraft.level.dimension().identifier().toString();
-        return new MaterialCollectionPreparation(context, step.parameters(), dimension,
+        return new MaterialCollectionPreparation(context, settings, dimension,
                 new WorldScanModule(minecraft)::scan,
                 () -> locations.taskStorage(context).emptyBoxContainers(),
                 () -> context.storageAutomation().warehouseManagement(context));
@@ -87,7 +68,7 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
     }
 
     /** Only available after SUCCEEDED. An empty remaining map completes the material task. */
-    Result result() {
+    public WarehouseOrder result() {
         if (result == null) throw new IllegalStateException("尚无已确认的材料盘点结果");
         return result;
     }
@@ -105,7 +86,7 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
                 mode = MaterialRequirements.deliveryMode(parameters);
                 required = requirements(parameters);
                 MaterialBatch.of(context.workspace().progress()).begin(dimension, required);
-                if (required.isEmpty()) return finish(Map.of());
+                if (required.isEmpty()) return finish(new WarehouseDeliveryCheck.Plan(List.of(), Map.of(), Map.of(), Map.of()));
                 sources = MaterialRequirements.sources(parameters);
                 if (sources.isEmpty() || sources.stream().anyMatch(ref -> ref.type() == ResourceType.FOLDER)) {
                     return fail(SELECT_SOURCE);
@@ -118,31 +99,31 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
                 var observed = scan.join();
                 scan = null;
                 if (!observed.succeeded()) return fail(observed.error());
-                destinations = containers(observed, Set.copyOf(emptyBoxPoints.get()));
+                destinations = WarehouseOrder.containers(observed, Set.copyOf(emptyBoxPoints.get()));
                 if (destinations.isEmpty()) return fail("交付区域没有可用的箱子或木桶");
             }
             if (stopReason == null && !context.navigation().isInDimension(dimension)) {
                 stop("已离开材料收集所在维度");
                 if (terminal != null) return terminal;
             }
-            if (!checkedDestinations) {
-                var workspace = context.workspace();
-                var delivered = MaterialBatch.of(workspace.progress()).byPosition(workspace.progress());
-                var missing = new java.util.LinkedHashSet<>(delivered.keySet());
-                destinations.forEach(t -> missing.remove(workspace.warehouse().position(t)));
-                if (!missing.isEmpty()) return fail("交付箱已消失，请核对 " + missing);
-                resuming = !delivered.isEmpty();
-                checkedDestinations = true;
-            }
-            if (mode == DeliveryMode.APPEND && !resuming) return finish(priorDeliveries());
             if (waitingTicks > 0) {
                 waitingTicks--;
                 return TaskModuleResult.waiting(WAIT_FOR_SPACE);
             }
             TaskModuleResult progress;
             if (stocktake == null) {
-                stocktake = warehouse.get().forUse(WarehouseModule.ItemUse.MATERIAL)
-                        .stocktake(destinations);
+                var inventory = warehouse.get().forUse(WarehouseModule.ItemUse.MATERIAL);
+                var workspace = context.workspace();
+                var progressBook = workspace.progress();
+                var batch = MaterialBatch.of(progressBook);
+                var policy = switch (mode) {
+                    case TOP_UP -> WarehouseDeliveryCheck.Policy.COUNT_CONTENTS;
+                    case APPEND -> WarehouseDeliveryCheck.Policy.APPEND;
+                    case INDEPENDENT -> WarehouseDeliveryCheck.Policy.SEPARATE;
+                };
+                delivery = new WarehouseDeliveryCheck(inventory, workspace, policy, destinations,
+                        batch.byPosition(workspace, destinations));
+                stocktake = delivery.inspection();
                 progress = stocktake.start();
             } else {
                 progress = stocktake.tick();
@@ -150,7 +131,7 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
             return switch (progress.state()) {
                 case RUNNING, WAITING -> progress;
                 case SUCCEEDED -> stopReason == null
-                        ? finish(mode == DeliveryMode.TOP_UP ? stocktake.totals() : priorDeliveries()) : fail(stopReason);
+                        ? finish(delivery.plan(required)) : fail(stopReason);
                 case FAILED -> terminal = progress;
                 case SKIPPED -> fail(progress.message());
             };
@@ -195,77 +176,29 @@ final class MaterialCollectionPreparation implements TaskModuleExecutor {
         } else if (ref.type() == ResourceType.REGION) {
             var region = context.regions().get(ref.uuid());
             if (region == null) throw new IllegalArgumentException("交付区域不存在");
-            scan = scanRegion(scanner, dimension, region);
+            scan = WarehouseOrder.scanRegion(scanner, dimension, region);
         } else {
             throw new IllegalArgumentException("材料交付位置必须是点位或普通区域");
         }
     }
 
-    static CompletableFuture<WorldScanResult> scanRegion(RegionScan scanner, String dimension,
-            RegionDefinition region) {
-        var area = new AreaBounds(region.firstX(), region.firstY(), region.firstZ(),
-                region.secondX(), region.secondY(), region.secondZ());
-        return scanner.scan(dimension, area, CONTAINERS);
-    }
-
-    static List<ContainerTarget> containers(WorldScanResult observed, Set<BlockPosition> excluded) {
-        if (!observed.succeeded()) throw new IllegalStateException(observed.error());
-        return ContainerTarget.distinct(observed.blocks().stream().map(hit ->
-                new ContainerTarget(position(hit.position()), hit.type(), null, null,
-                        hit.partner() == null ? null : position(hit.partner())))
-                .filter(target -> target.entrances().stream().noneMatch(excluded::contains)).toList());
-    }
-
-    private static BlockPosition position(BlockPos p) {
-        return new BlockPosition(p.getX(), p.getY(), p.getZ());
-    }
-
-    private Map<String, Integer> priorDeliveries() {
-        return MaterialBatch.of(context.workspace().progress()).delivered(context.workspace(), destinations);
-    }
-
-    private boolean eligible(ContainerTarget target) {
-        var stock = context.workspace().warehouse();
-        var delivered = context.workspace().progress().deliveredTo(stock.position(target));
-        return stock.contents(target).filter(items -> CheckedDeposit.accepts(items, delivered)).isPresent();
-    }
-
-    private TaskModuleResult finish(Map<String, Integer> totals) {
-        var existing = new LinkedHashMap<String, Integer>();
-        var remaining = new LinkedHashMap<String, Integer>();
-        required.forEach((id, wanted) -> {
-            int count = totals.getOrDefault(id, 0);
-            existing.put(id, count);
-            if (count < wanted) remaining.put(id, wanted - count);
-        });
+    private TaskModuleResult finish(WarehouseDeliveryCheck.Plan deliveryPlan) {
+        deliveryPlan.changed().forEach((position, accepts) ->
+                context.workspace().recordAnomaly(null, "交付复查", position + (accepts
+                        ? " 材料减少，按已交付数量继续，不重复补交"
+                        : " 混入其他货物或数量增加，本次跳过该箱")));
+        if (deliveryPlan.needsSpace()) {
+            stocktake = null;
+            waitingTicks = 600;
+            return TaskModuleResult.waiting(WAIT_FOR_SPACE);
+        }
+        var existing = deliveryPlan.existing();
+        var remaining = deliveryPlan.remaining();
         boolean boxed = Boolean.parseBoolean(parameters.get(MaterialRequirements.BOXED_DELIVERY));
-        var allowed = destinations;
-        if (resuming && mode == DeliveryMode.INDEPENDENT) {
-            var workspace = context.workspace();
-            for (var target : destinations) {
-                var position = workspace.warehouse().position(target);
-                var expected = workspace.progress().deliveredTo(position);
-                if (expected.isEmpty()) continue;
-                var actual = workspace.warehouse().contents(target).orElseThrow();
-                if (!expected.equals(actual)) {
-                    workspace.recordAnomaly(null, "交付复查", position + (eligible(target)
-                            ? " 材料减少，按已交付数量继续，不重复补交"
-                            : " 混入其他货物或数量增加，本次跳过该箱"));
-                }
-            }
-        }
-        if (mode == DeliveryMode.INDEPENDENT) {
-            allowed = destinations.stream().filter(this::eligible).toList();
-            if (allowed.isEmpty() && !remaining.isEmpty()) {
-                stocktake = null;
-                waitingTicks = 600;
-                return TaskModuleResult.waiting(WAIT_FOR_SPACE);
-            }
-        }
         MaterialBatch.of(context.workspace().progress()).plan(context.workspace(), destinations,
                 mode == DeliveryMode.TOP_UP ? existing : Map.of());
-        result = new Result(sources, allowed, destinations, mode, required, Collections.unmodifiableMap(existing),
-                Collections.unmodifiableMap(remaining), boxed, boxed && Boolean.parseBoolean(
+        result = new WarehouseOrder(sources, deliveryPlan.allowed(), destinations, separate(), required, existing,
+                remaining, boxed, boxed && Boolean.parseBoolean(
                         parameters.get(MaterialRequirements.SINGLE_MATERIAL_BOXES)));
         String message = remaining.isEmpty() ? "交付箱已备齐材料，已完成" : "交付箱盘点完成，仍需补齐材料";
         return terminal = TaskModuleResult.succeeded(required.isEmpty() ? "无需收集、已完成" : message);

@@ -42,21 +42,7 @@ public final class AutoClassifyTaskFactory {
                 ResourceType.TASK,
                 definition.interruptionTaskId()
         ).encode();
-        Map<String, String> collectionParameters = new LinkedHashMap<>();
-        if (definition.pickupRadius() == null) {
-            collectionParameters.put(ConfigValidator.DEFAULT_PICKUP_RADIUS,
-                    Integer.toString(AutoClassifyDefinition.DEFAULT_PICKUP_RADIUS));
-        } else {
-            collectionParameters.put(ConfigValidator.PICKUP_RADIUS,
-                    Integer.toString(definition.pickupRadius()));
-        }
-        if (definition.cachePolicy().enabled()) {
-            collectionParameters.put("cacheIntakeMode", definition.cachePolicy().mode().name());
-            collectionParameters.put("cacheThresholdPercent",
-                    Integer.toString(definition.cachePolicy().thresholdPercent()));
-            collectionParameters.put("classificationTaskRef",
-                    definition.classificationEnabled() ? classificationRef : "");
-        }
+        var collectionParameters = collectionSettings(definition, classificationRef);
         List<TaskStep> collectionSteps = definition.kind() == Kind.CLASSIFICATION
                 ? new ArrayList<>() : new ArrayList<>(
                 definition.kind() == Kind.PICKUP
@@ -100,15 +86,80 @@ public final class AutoClassifyTaskFactory {
         return List.copyOf(result);
     }
 
+    private static Map<String, String> collectionSettings(AutoClassifyDefinition definition, String classificationRef) {
+        Map<String, String> collectionParameters = new LinkedHashMap<>();
+        if (definition.pickupRadius() == null) {
+            collectionParameters.put(ConfigValidator.DEFAULT_PICKUP_RADIUS,
+                    Integer.toString(AutoClassifyDefinition.DEFAULT_PICKUP_RADIUS));
+        } else {
+            collectionParameters.put(ConfigValidator.PICKUP_RADIUS,
+                    Integer.toString(definition.pickupRadius()));
+        }
+        if (definition.cachePolicy().enabled()) {
+            collectionParameters.put("cacheIntakeMode", definition.cachePolicy().mode().name());
+            collectionParameters.put("cacheThresholdPercent",
+                    Integer.toString(definition.cachePolicy().thresholdPercent()));
+            collectionParameters.put("classificationTaskRef",
+                    definition.classificationEnabled() ? classificationRef : "");
+        }
+        return collectionParameters;
+    }
+
+    private static Map<String, String> classificationSettings(AutoClassifyDefinition definition) {
+        var zones = new com.google.gson.JsonArray();
+        definition.classificationAreas().forEach(area -> zones.add(area.categoryZoneRef()));
+        var parameters = new LinkedHashMap<String, String>();
+        parameters.put(ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef());
+        parameters.put(ContainerCacheRefresh.TARGET_REFS, zones.toString());
+        parameters.put("sourceBoxPreprocessingEnabled", Boolean.toString(definition.sourceBoxPreprocessingEnabled()));
+        addFollowUp(definition, parameters);
+        return parameters;
+    }
+
+    /** Old saves still carry expanded steps. Only fold generated recipes, never user-authored flows. */
+    public static TaskDefinition runnable(TaskDefinition task, AutoClassifyDefinition owner,
+            Map<UUID, RegionDefinition> regions) {
+        if (owner == null || owner.kind() != Kind.COMBINED) return task;
+        if (!task.id().equals(owner.id()) && !task.id().equals(owner.classificationTaskId())) return task;
+        var generated = tasks(owner, List.of()).stream().filter(t -> t.id().equals(task.id())).findFirst().orElseThrow();
+        if (!sameRecipe(task.steps(), generated.steps())) return task;
+        var first = task.steps().getFirst();
+        var goals = new ArrayList<TaskStep>();
+        if (task.id().equals(owner.id()) && ConfigValidator.COLLECT_DROPPED_ITEMS.equals(first.moduleId())
+                && task.steps().size() > 1 && task.steps().get(1).kind() == TaskStepKind.REPEAT) {
+            var params = collectionSettings(owner, ResourceReference.of(ResourceType.TASK,
+                    owner.classificationTaskId()).encode());
+            params.put(ConfigValidator.AREA_REF, owner.detectionCoordinateRef());
+            params.put(ConfigValidator.CACHE_LOCATION_REF, owner.cacheLocationRef());
+            goals.add(TaskStep.action(first.id(), ConfigValidator.COLLECT_DROPPED_ITEMS, params));
+            task.steps().stream().filter(step -> step.kind() == TaskStepKind.CREATE_TASK).forEach(goals::add);
+        } else if (task.id().equals(owner.classificationTaskId()) && !owner.classificationAreas().isEmpty()
+                && ConfigValidator.SCAN_CONTAINERS_IN_REGION.equals(first.moduleId())) {
+            var params = classificationSettings(owner);
+            params.putAll(TaskCleanupRouting.fromSteps(task.steps()).parameters());
+            params.putAll(ClassificationRouting.resolve(owner, regions).parameters());
+            goals.add(TaskStep.action(first.id(), AutoClassifyDefinition.CLASSIFICATION_MODULE, params));
+        } else return task;
+        return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(), goals,
+                task.interruptionMode(), task.interruptionTaskRef(), task.defaultInterruptionFlow(),
+                task.requeueAfterInterruption(), task.folderId(), task.cleanupPolicy(), task.autoEatOptions());
+    }
+
+    // Persisted UUIDs differ across saves. A changed operation, option or nested step is a custom flow.
+    private static boolean sameRecipe(List<TaskStep> saved, List<TaskStep> generated) {
+        if (saved.size() != generated.size()) return false;
+        for (int i = 0; i < saved.size(); i++) {
+            var a = saved.get(i);
+            var b = generated.get(i);
+            if (a.kind() != b.kind() || !a.moduleId().equals(b.moduleId()) || !a.parameters().equals(b.parameters())
+                    || !sameRecipe(a.steps(), b.steps()) || !sameRecipe(a.otherwise(), b.otherwise())) return false;
+        }
+        return true;
+    }
+
     private static List<TaskStep> classificationSteps(AutoClassifyDefinition definition) {
         if (definition.kind() == Kind.CLASSIFICATION) {
-            var zones = new com.google.gson.JsonArray();
-            definition.classificationAreas().forEach(area -> zones.add(area.categoryZoneRef()));
-            var parameters = new LinkedHashMap<String, String>();
-            parameters.put(ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef());
-            parameters.put(ContainerCacheRefresh.TARGET_REFS, zones.toString());
-            parameters.put("sourceBoxPreprocessingEnabled", Boolean.toString(definition.sourceBoxPreprocessingEnabled()));
-            addFollowUp(definition, parameters);
+            var parameters = classificationSettings(definition);
             return List.of(TaskStep.action(definition.derivedId("classification-round"),
                     AutoClassifyDefinition.CLASSIFICATION_MODULE, parameters));
         }

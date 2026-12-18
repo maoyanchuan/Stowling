@@ -154,6 +154,18 @@ public final class WarehouseModule {
         return new Transfer(Operation.WITHDRAW, allowed, items, Map.of(), routes);
     }
 
+    /** A guarded deposit rechecks the open menu before moving anything. Occupied bins
+     * still need a visit because a player may have made room in the meantime. */
+    public List<ContainerTarget> inspectionsBeforeCheckedDeposit(List<ContainerTarget> targets) {
+        return WarehouseInspectionPlan.of(distinctTargets(targets), target -> stock.recentRead(target)
+                .filter(snapshot -> snapshot.occupiedSlots() == 0 && snapshot.counts().isEmpty())).pending();
+    }
+
+    public List<ContainerTarget> dueForRefresh(List<ContainerTarget> targets) {
+        return WarehouseInspectionPlan.of(targets, target -> stock.recorded(target)
+                .filter(read -> !stock.advice(target).due())).pending();
+    }
+
     /** Explicit, physical inventory. Read every chest before exposing a combined total. */
     public Stocktake stocktake(List<ContainerTarget> targets) {
         return new Stocktake(targets, false);
@@ -378,6 +390,19 @@ public final class WarehouseModule {
         return ContainerTarget.distinct(allowed).stream().filter(target -> seen.add(stock.position(target))).toList();
     }
 
+    public Transfer depositAvailable(List<ContainerTarget> allowed, List<Item> items) {
+        var ids = new HashSet<String>();
+        items.forEach(item -> ids.add(item.itemId()));
+        var route = WarehouseRoute.order(context, distinctTargets(allowed), Function.identity());
+        var ordered = WarehouseRoute.bySpace(route, 1, target -> {
+            if (stock.advice(target).due()) return -1;
+            return stock.recorded(target).filter(read -> read.occupiedSlots() == read.slots()
+                    && read.counts().keySet().stream().noneMatch(k -> ids.contains(ItemIdentity.base(k))))
+                    .map(read -> 0).orElse(-1);
+        }, Set.of());
+        return deposit(ordered, items);
+    }
+
     public Transfer deposit(List<ContainerTarget> allowed, List<Item> items) {
         return deposit(allowed, items, Map.of());
     }
@@ -401,7 +426,22 @@ public final class WarehouseModule {
     }
 
     /** Material quantities use requested IDs. Unconfirmed source boxes keep their exact keys. */
+    public enum Limit { RANGE, CAPACITY }
+
     public final class Transfer implements TaskModuleExecutor {
+        private final Map<String, Limit> limits = new LinkedHashMap<>();
+
+        /** Only ordinary, confirmed shortfalls allow a caller to continue a batch. */
+        public java.util.Optional<Limit> limit(String itemId) {
+            if (terminal == null || stopping || cleanupFailed || !unconfirmed.isEmpty()) return java.util.Optional.empty();
+            return java.util.Optional.ofNullable(limits.get(itemId));
+        }
+
+        private TaskModuleResult limited(Limit limit, String reason) {
+            limits.put(items.get(itemIndex).itemId(), limit);
+            return nextItem(reason);
+        }
+
         private final Operation operation;
         private final List<ContainerTarget> allowed;
         private final List<Item> items;
@@ -497,7 +537,7 @@ public final class WarehouseModule {
                     candidates = null;
                     return TaskModuleResult.running("从其他来源补足缺口");
                 }
-                if (withdrawalRoutes.isEmpty()) return nextItem("候选容器已用尽");
+                if (withdrawalRoutes.isEmpty()) return limited(Limit.RANGE, "候选容器已用尽");
                 return nextItem(visitFailed ? "未能取齐，部分分类箱无法核实" : "对应分类箱库存不足");
             }
             context.inventory().observe();
@@ -509,7 +549,7 @@ public final class WarehouseModule {
             if (next == candidates.size()) {
                 int wanted = Math.min(remaining.get(item.itemId()),
                         withdrawalCapacity(contents.get(), item, WithdrawalPlacement.CARGO));
-                if (wanted == 0) return nextItem("背包没有可用容量");
+                if (wanted == 0) return limited(Limit.CAPACITY, "背包没有可用容量");
                 var box = sourceBoxes.removeFirst();
                 target = box.source();
                 dev.stowling.v2.runtime.TaskTrace.event("DECISION", "warehouse.unpack",
@@ -522,7 +562,7 @@ public final class WarehouseModule {
             dev.stowling.v2.runtime.TaskTrace.event("DECISION", "warehouse.withdraw",
                     "目标=" + target.position() + "，候选序号=" + next + "/" + candidates.size()
                             + "，物品=" + item.itemId() + "，剩余需求=" + remaining.get(item.itemId()) + "，本次可取=" + sent);
-            if (sent == 0) return nextItem("背包没有可用容量");
+            if (sent == 0) return limited(Limit.CAPACITY, "背包没有可用容量");
             var request = new ContainerInteraction(operation, ResourceReference.output("storage"),
                     item.itemId(), sent, use.withdrawalPlacement());
             visit = new WarehouseVisit(context.navigation(), target, () -> {

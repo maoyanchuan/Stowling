@@ -175,13 +175,9 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
         if (sections.isEmpty()) {
             visited.addAll(candidates.keySet());
             if (smart) {
-                var stock = context.workspace().warehouse();
-                for (var entry : candidates.entrySet()) {
-                    var target = entry.getValue();
-                    if (stock.advice(target).due() || stock.recorded(target).isEmpty()) {
-                        due.put(entry.getKey(), target);
-                    } else reused++;
-                }
+                var pending = warehouse.dueForRefresh(List.copyOf(candidates.values()));
+                reused += candidates.size() - pending.size();
+                for (var target : pending) due.put(target.physicalPosition(), target);
                 candidates.clear();
                 return TaskModuleResult.running("待刷新 " + due.size() + " 箱，沿用 " + reused + " 箱");
             }

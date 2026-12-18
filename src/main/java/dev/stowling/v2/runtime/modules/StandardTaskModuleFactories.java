@@ -5,6 +5,7 @@ import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.model.TaskCleanupRouting;
+import dev.stowling.v2.tasks.TaskGoal;
 import java.util.List;
 import java.util.function.BiFunction;
 
@@ -18,15 +19,11 @@ public final class StandardTaskModuleFactories {
 
     public static List<TaskModuleRuntimeFactory> create(java.util.function.BiConsumer<java.util.UUID,
             dev.stowling.v2.model.CraftRestockResult> saveRestock) {
-        return List.of(
-                factory(dev.stowling.v2.model.TaskDefinition.AUTO_CRAFT_RESTOCK, (context, step) ->
-                        context.storageAutomation().craftRestock(context,
-                                dev.stowling.v2.model.CraftRestockConfig.from(step.parameters()),
-                                result -> {
-                                    var diagnostics = context.workspace().diagnostics();
-                                    if (diagnostics != null) diagnostics.recordRestockResult(result);
-                                    saveRestock.accept(context.workspace().taskId(), result);
-                                })),
+        var factories = new java.util.ArrayList<TaskModuleRuntimeFactory>();
+        for (var goal : TaskGoal.values()) {
+            factories.add(new GoalBinding(goal, saveRestock));
+        }
+        factories.addAll(List.of(
                 factory(TaskModuleIds.CONTAINER_INTERACTION, (context, step) -> {
                     var request = ContainerInteraction.from(step);
                     var reference = request.target();
@@ -39,16 +36,7 @@ public final class StandardTaskModuleFactories {
                         UnstackableZoneRemaindersModule::create),
                 factory(dev.stowling.v2.model.EmptyBoxWarehousePolicy.SETTLE_MODULE,
                         (context, step) -> context.storageAutomation().settleEmptyBoxes(context)),
-                factory(dev.stowling.v2.model.TaskDefinition.ORGANIZE_ZONES, OrganizeCategoryZonesTask::new),
-                factory(dev.stowling.v2.model.ContainerCacheRefresh.MODULE,
-                        (context, step) -> context.storageAutomation()
-                                .refreshContainerCache(context, step)),
-                factory(dev.stowling.v2.model.AutoClassifyDefinition.CLASSIFICATION_MODULE,
-                        (context, step) -> context.storageAutomation().classifyItems(context, step)),
                 factory("MANAGE_CACHE_INTAKE", ManageCacheIntakeModule::new),
-                factory(dev.stowling.v2.model.MaterialRequirements.MODULE,
-                        (context, step) -> context.storageAutomation()
-                                .collectMaterials(context, step)),
                 factory(ConfigValidator.PACK_OVERFLOW, OverflowItemsModule::create),
                 factory(ConfigValidator.ROBOT_WAREHOUSE, OverflowItemsModule::create),
                 factory(dev.stowling.v2.model.ClassificationRemainderPolicy.MODULE,
@@ -56,10 +44,6 @@ public final class StandardTaskModuleFactories {
                 factory("GLOBAL_INVENTORY_CLEANUP",
                         (context, step) -> context.storageAutomation().cleanup(context,
                                 TaskCleanupRouting.fromParameters(step.parameters()))),
-                factory(
-                        TaskModuleIds.MOVE_TO_COORDINATE,
-                        MoveToCoordinateModule::new
-                ),
                 factory(
                         TaskModuleIds.COLLECT_DROPPED_ITEMS,
                         (context, step) -> step.parameters()
@@ -97,8 +81,6 @@ public final class StandardTaskModuleFactories {
                         TaskModuleIds.WITHDRAW_FOOD,
                         WithdrawFoodModule::create
                 ),
-                factory(ConfigValidator.DROPPED_ITEM_PICKUP, DroppedItemPickupRound::new),
-                factory(ConfigValidator.AUTO_EAT, AutoEatRound::new),
                 factory(
                         TaskModuleIds.EAT_FOOD,
                         EatFoodModule::new
@@ -139,13 +121,17 @@ public final class StandardTaskModuleFactories {
                         TaskModuleIds.WAIT_FOR_DROPPED_ITEMS,
                         WaitForDroppedItemsModule::new
                 )
-        );
+        ));
+        return List.copyOf(factories);
     }
 
     private static TaskModuleRuntimeFactory factory(
             String moduleId,
             BiFunction<TaskExecutionContext, TaskStep, TaskModuleExecutor> creator
     ) {
+        for (var goal : TaskGoal.values()) {
+            if (goal.name().equals(moduleId)) throw new IllegalArgumentException("任务只能由目标入口注册 " + moduleId);
+        }
         return new Factory(moduleId, creator);
     }
 

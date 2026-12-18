@@ -14,7 +14,7 @@ import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.StorageMode;
 import dev.stowling.v2.model.StoragePolicy;
 import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
-import dev.stowling.client.automation.MinecraftStorageAutomation.MaterialCollection;
+import dev.stowling.client.automation.MinecraftStorageAutomation.WarehouseFulfillment;
 import dev.stowling.v2.runtime.modules.WarehouseModule;
 import java.time.Instant;
 import java.util.List;
@@ -268,7 +268,7 @@ class MinecraftNamedItemClassificationTest {
         assertTrue(use.matches("minecraft:water_bucket", MinecraftItemIdentity.key(water)));
         assertTrue(WarehouseModule.ItemUse.PACKING.matches("minecraft:shulker_box", MinecraftItemIdentity.key(empty)));
         assertFalse(WarehouseModule.ItemUse.PACKING.matches("minecraft:shulker_box", MinecraftItemIdentity.key(loaded)));
-        assertEquals(Map.of("minecraft:stone", 4), MaterialCollection.materialsInBox(loaded));
+        assertEquals(Map.of("minecraft:stone", 4), WarehouseFulfillment.materialsInBox(loaded));
     }
 
     @Test

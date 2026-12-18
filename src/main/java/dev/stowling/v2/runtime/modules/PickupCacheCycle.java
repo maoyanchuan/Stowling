@@ -11,6 +11,7 @@ final class PickupCacheCycle implements TaskModuleExecutor {
     private final ResourceReference cache;
     private DroppedItemCollectionEngine collection;
     private WarehousePickupDeposit deposits;
+    private ManageCacheIntakeModule intake;
     private boolean stopping;
     private TaskModuleResult terminal;
 
@@ -30,6 +31,18 @@ final class PickupCacheCycle implements TaskModuleExecutor {
     public TaskModuleResult tick() {
         if (terminal != null) return terminal;
         if (collection != null) return collect();
+        if (intake != null) {
+            var result = intake.tick();
+            if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) return result;
+            intake = null;
+            if (result.state() != TaskModuleState.SUCCEEDED || !result.unconfirmed().isEmpty()) {
+                context.containerTransfers().finishPickupCacheDeposit();
+                return terminal = result;
+            }
+            if (stopping) return finish("缓存处理已安全停止", false);
+            collection = CollectDroppedItemsModule.createEngine(context, step, true);
+            return TaskModuleResult.running("本批已存入，重新检测掉落物");
+        }
         if (deposits.inFlight()) {
             if (stopping && deposits.cancelApproach()) return finish("已在缓存开箱前停止", false);
             return handle(deposits.poll());
@@ -69,13 +82,17 @@ final class PickupCacheCycle implements TaskModuleExecutor {
         }
         collection.endMovement();
         collection = null;
-        if (deposits == null) {
+        if (deposits == null || step.parameters().containsKey("cacheIntakeMode")) {
             var scan = CacheLocations.scan(context, cache, TaskModuleSupport.containerTypes(step),
                     TaskModuleSupport.integerParameter(step, TaskModuleIds.MAX_VOLUME,
                             TaskModuleSupport.DEFAULT_SCAN_VOLUME), false);
             if (!scan.succeeded()) return finish(scan.message(), true);
             deposits = new WarehousePickupDeposit(context, cache, scan.containers());
             context.workspace().refreshContainerScan(cache.uuid(), scan);
+        }
+        if (step.parameters().containsKey("cacheIntakeMode")) {
+            intake = new ManageCacheIntakeModule(context, step);
+            return TaskModuleResult.running("准备按缓存设置存入");
         }
         deposits.beginUnload();
         return TaskModuleResult.running("本轮拾取结束，准备存入全部未锁定物品");
@@ -107,11 +124,12 @@ final class PickupCacheCycle implements TaskModuleExecutor {
     public void requestStop() {
         stopping = true;
         if (collection != null) collection.requestStop();
+        if (intake != null) intake.requestStop();
     }
 
     @Override
     public boolean safeToStop() {
-        return (deposits == null || !deposits.inFlight()) && (collection == null || collection.safeToStop());
+        return (intake == null || intake.safeToStop()) && (deposits == null || !deposits.inFlight()) && (collection == null || collection.safeToStop());
     }
 
     @Override

@@ -51,6 +51,12 @@ public final class WarehouseStock {
         return record == null ? Optional.empty() : Optional.ofNullable(record.slots());
     }
 
+    /** Only a complete live reading can defer an inspection to the transfer itself. */
+    public Optional<ContainerStockSnapshot> recentRead(ContainerTarget target) {
+        if (advice(target).due() || lastSlotRead(target).isEmpty()) return Optional.empty();
+        return recorded(target).filter(snapshot -> snapshot.slots() > 0);
+    }
+
     /** Read-only planning. A historical read must never count as a successful physical visit. */
     public Optional<ContainerStockSnapshot> recorded(ContainerTarget target) {
         var key = position(target);

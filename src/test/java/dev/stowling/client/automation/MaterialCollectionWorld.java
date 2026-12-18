@@ -78,6 +78,7 @@ final class MaterialCollectionWorld {
     record Fault(BlockPosition at, boolean withdrawal, int confirmed, int unknown, boolean awaitCancel) {}
     Fault fault;
     boolean awaitingCancel;
+    int placements, recoveries;
     private ItemStack shell;
 
     // These two final game adapters have concrete types at their call sites. Bind their names
@@ -433,6 +434,7 @@ final class MaterialCollectionWorld {
                 return new SiteCheckResult(Availability.AVAILABLE, null);
             }
             public CompletableFuture<PlaceResult> place(PlaceRequest r) {
+                placements++;
                 assertNull(shell, "必须先回收原盒");
                 String key = r.boxes().getFirst();
                 var item = new SimpleContainer(1);
@@ -447,6 +449,7 @@ final class MaterialCollectionWorld {
                         List.of(placed), null, List.of()));
             }
             public CompletableFuture<RecoverResult> recover(RecoverRequest r) {
+                recoveries++;
                 var handle = r.handles().getFirst();
                 assertEquals(SITE, handle.position());
                 var contents = containers.remove(SITE);

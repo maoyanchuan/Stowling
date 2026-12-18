@@ -100,6 +100,26 @@ class ClassificationOverflowOrderTest {
     }
 
     @Test
+    void generatedPairRunsAsGoalsAndKeepsItsDestinations() {
+        var owner = definition(AutoClassifyDefinition.Kind.COMBINED, true, true);
+        var saved = TaskFlowNormalizer.normalize(config(owner, AutoClassifyTaskFactory.tasks(owner, List.of()))).tasks();
+        var pickup = AutoClassifyTaskFactory.runnable(saved.getFirst(), owner, java.util.Map.of());
+        assertEquals(2, pickup.steps().size());
+        assertEquals(owner.cacheLocationRef(), pickup.steps().getFirst().parameters().get(ConfigValidator.CACHE_LOCATION_REF));
+        assertEquals(TaskStepKind.CREATE_TASK, pickup.steps().getLast().kind());
+        var original = classification(saved, owner);
+        var sorting = AutoClassifyTaskFactory.runnable(original, owner, java.util.Map.of());
+        assertTrue(AutoClassifyDefinition.isClassificationRound(sorting.steps()));
+        assertEquals(TaskCleanupRouting.fromSteps(original.steps()), TaskCleanupRouting.fromSteps(sorting.steps()));
+        var routing = ClassificationRouting.fromParameters(sorting.steps().getFirst().parameters());
+        assertEquals(List.of(owner.overflowDestinationRef(), owner.remainderPolicy().overflowDestinationRef()),
+                routing.overflowTargets().stream().map(t -> t.ref().encode()).toList());
+        assertEquals(owner.remainderPolicy().unclassifiableDestinationRef(), routing.unclassifiableTarget().ref().encode());
+        var custom = new TaskDefinition(owner.id(), "custom", saved.getFirst().steps().subList(0, 2));
+        assertEquals(custom, AutoClassifyTaskFactory.runnable(custom, owner, java.util.Map.of()));
+    }
+
+    @Test
     void pickupAndOrdinaryCleanupDoNotAcquireAClassificationHandoff() {
         var pickup = definition(AutoClassifyDefinition.Kind.PICKUP, true, true);
         assertTrue(AutoClassifyTaskFactory.tasks(pickup, List.of()).stream()

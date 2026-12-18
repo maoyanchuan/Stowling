@@ -8,6 +8,7 @@ import dev.stowling.schedule.StopOutcome;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.AutoClassifyDefinition;
+import dev.stowling.v2.model.AutoClassifyTaskFactory;
 import dev.stowling.v2.model.AutoEatOptions;
 import dev.stowling.v2.model.ContainerCacheRefresh;
 import dev.stowling.v2.model.MaterialRequirements;
@@ -1713,12 +1714,25 @@ public final class TaskRunManager {
         Map<UUID, RegionDefinition> frozenRegions = indexRegions(regions);
         Map<UUID, CategoryZoneDefinition> frozenCategoryZones =
                 indexCategoryZones(categoryZones);
+        AutoClassifyDefinition owner = taskSettings.stream()
+                .filter(definition -> definition.id().equals(task.id())
+                        || definition.classificationTaskId().equals(task.id())
+                        || definition.interruptionTaskId().equals(task.id()))
+                .findFirst().orElse(null);
         Map<UUID, TaskDefinition> frozenTasks = Map.copyOf(tasks);
+        // Inline intake and scheduled classification use the same frozen destinations.
+        if (owner != null && owner.kind() == AutoClassifyDefinition.Kind.COMBINED
+                && tasks.containsKey(owner.classificationTaskId())) {
+            var runnable = new LinkedHashMap<>(tasks);
+            runnable.computeIfPresent(owner.classificationTaskId(),
+                    (id, saved) -> AutoClassifyTaskFactory.runnable(saved, owner, frozenRegions));
+            frozenTasks = Map.copyOf(runnable);
+        }
         List<TaskTriggerDefinition> frozenTriggers = List.copyOf(
                 triggerDefinitions
         );
         TaskDefinition compiledTask = TaskInteractionCompiler.compile(
-                task,
+                AutoClassifyTaskFactory.runnable(task, owner, frozenRegions),
                 frozenTriggers
         );
         TaskPriority priority = priorityOverride == null
@@ -1732,11 +1746,6 @@ public final class TaskRunManager {
                 frozenTasks,
                 frozenTriggers
         );
-        AutoClassifyDefinition owner = taskSettings.stream()
-                .filter(definition -> definition.id().equals(task.id())
-                        || definition.classificationTaskId().equals(task.id())
-                        || definition.interruptionTaskId().equals(task.id()))
-                .findFirst().orElse(null);
         return new PreparedRun(
                 compiledTask,
                 List.copyOf(compiledTask.steps()),
@@ -1752,7 +1761,7 @@ public final class TaskRunManager {
                 interruptionTask,
                 owner,
                 owner != null && owner.classificationTaskId().equals(task.id())
-                        && (task.equals(frozenTasks.get(task.id())) || task == knownTasks.get(task.id()))
+                        && (task.equals(tasks.get(task.id())) || task == knownTasks.get(task.id()))
         );
     }
 

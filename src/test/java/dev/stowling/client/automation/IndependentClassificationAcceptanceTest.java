@@ -380,6 +380,41 @@ class IndependentClassificationAcceptanceTest {
         until(task, task::yielded);
     }
 
+    @Test void recentSourceIsCheckedOnWithdrawalAndNewGoodsJoinTheSameTrip() {
+        glassBin(StoragePolicy.DEFAULT);
+        stoneBin();
+        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 12));
+        var task = world.classification(false);
+        world.context.workspace().warehouse().observe(new ContainerTarget(LEFT, "minecraft:chest"),
+                CacheSnapshot.from(54, List.of(glass(8))));
+        finish(task, TaskModuleState.SUCCEEDED);
+        assertTrue(stock(LEFT).isEmpty());
+        assertEquals(Map.of(GLASS, 8), stock(BIN));
+        assertEquals(Map.of(STONE, 12), stock(NEXT));
+        assertEquals(0, Collections.frequency(game.reads, LEFT));
+        assertEquals(1, Collections.frequency(world.arrivals, LEFT));
+        assertEquals(2, offers(LEFT, true).size());
+        assertEquals(4, game.visits.size());
+        assertTrue(world.placements.isEmpty() && world.recoveries.isEmpty());
+    }
+
+    @Test void resumedSourceUsesACompleteReadFromTheInterveningTurn() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, glass(8));
+        var task = (TaskModuleExecutor.Yieldable) world.classification(false);
+        yieldAfterWithdrawal(task, 1);
+        game.chest(LEFT, glass(12));
+        world.context.workspace().warehouse().observe(new ContainerTarget(LEFT, "minecraft:chest"),
+                CacheSnapshot.from(54, List.of(glass(12))));
+        task.resumeTurn();
+        finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(GLASS, 20), stock(BIN));
+        assertEquals(1, Collections.frequency(game.reads, LEFT));
+        assertEquals(2, Collections.frequency(world.arrivals, LEFT));
+        assertEquals(4, game.visits.size());
+        assertTrue(world.placements.isEmpty() && world.recoveries.isEmpty());
+    }
+
     @Test void resumeCombinesPickupWithRemainingStockOnEveryTurn() {
         glassBin(StoragePolicy.DEFAULT);
         game.chest(LEFT, glass(64), glass(5));

@@ -74,3 +74,15 @@ checkstyle {
 tasks.named('check') {
     dependsOn tasks.named('checkstyleTest')
 }
+
+def taskBoundaries = tasks.register('checkTaskBoundaries', Exec) {
+    def checker = file('gradle/TaskBoundaries.java')
+    def sources = file('src/main/java/dev/stowling')
+    inputs.file(checker)
+    inputs.files(fileTree(sources) { include '**/*.java' })
+    def jdk = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    commandLine jdk.get().executablePath.asFile, '-Dfile.encoding=UTF-8', checker, sources
+}
+
+tasks.named('compileJava') { dependsOn taskBoundaries }
+tasks.named('sourcesJar') { dependsOn taskBoundaries }

@@ -19,6 +19,19 @@ public record ClassificationRouting(List<Target> overflowTargets, Target unclass
 
     public static ClassificationRouting resolve(AutoClassifyDefinition definition, Map<UUID, RegionDefinition> regions) {
         var policy = definition.resolvedRemainderPolicy();
+        if (definition.kind() == AutoClassifyDefinition.Kind.COMBINED) {
+            var overflow = new ArrayList<Target>();
+            if (definition.overflowEnabled()) {
+                overflow.add(target(definition.overflowDestinationRef(), definition.robotWarehouseMixedBoxes()
+                        ? RegionStorageMode.BOX_MIXED : RegionStorageMode.BOX_PURE, regions));
+            }
+            if (policy.overflowEnabled() && (!definition.overflowEnabled()
+                    || !definition.overflowDestinationRef().equals(policy.overflowDestinationRef()))) {
+                overflow.add(target(policy.overflowDestinationRef(), RegionStorageMode.NORMAL, regions));
+            }
+            return new ClassificationRouting(overflow, policy.unclassifiableEnabled()
+                    ? target(policy.unclassifiableDestinationRef(), RegionStorageMode.NORMAL, regions) : null);
+        }
         var overflow = policy.overflowDestinationRefs().stream()
                 .map(ref -> target(ref, definition.legacyOverflowMode(ref), regions)).toList();
         return new ClassificationRouting(overflow, target(policy.unclassifiableDestinationRef(),

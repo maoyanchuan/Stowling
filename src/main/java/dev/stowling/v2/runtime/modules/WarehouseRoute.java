@@ -64,6 +64,40 @@ public final class WarehouseRoute {
         return List.copyOf(ordered);
     }
 
+    private static BlockPosition station(ContainerTarget target) {
+        var feet = target.standingArea();
+        if (feet == null) return target.position();
+        return new BlockPosition((int) Math.floorDiv((long) feet.minX() + feet.maxX(), 2),
+                feet.minY(), (int) Math.floorDiv((long) feet.minZ() + feet.maxZ(), 2));
+    }
+
+    static List<ContainerTarget> withChecks(TaskExecutionContext context, List<ContainerTarget> selected,
+            List<ContainerTarget> checks, double detour) {
+        var start = station(selected.getFirst());
+        try {
+            var player = context.pickupScan().playerPosition();
+            if (player != null) start = new BlockPosition((int) Math.floor(player.x),
+                    (int) Math.floor(player.y), (int) Math.floor(player.z));
+        } catch (IllegalStateException unavailable) {
+            // Scan-only ports have no live player position.
+        }
+        return GlobalRoutePlanner.withChecks(start, selected, checks, WarehouseRoute::station, detour);
+    }
+
+    private enum Priority { RELEASED, FITS, PARTIAL, UNKNOWN, FULL }
+
+    /** Stable within a priority group. Even a previously full chest remains a fallback. */
+    public static List<ContainerTarget> bySpace(List<ContainerTarget> route, int count,
+            java.util.function.ToIntFunction<ContainerTarget> available, Set<ContainerTarget> released) {
+        var priority = new LinkedHashMap<ContainerTarget, Priority>();
+        for (var chest : route) {
+            int space = available.applyAsInt(chest);
+            priority.put(chest, space < 0 ? Priority.UNKNOWN : space == 0 ? Priority.FULL
+                    : space < count ? Priority.PARTIAL : released.contains(chest) ? Priority.RELEASED : Priority.FITS);
+        }
+        return route.stream().sorted(java.util.Comparator.comparing(priority::get)).toList();
+    }
+
     static List<ContainerTarget> withdrawals(TaskExecutionContext context,
             List<WarehouseModule.Candidate> candidates) {
         if (candidates.size() < 2) return candidates.stream().map(WarehouseModule.Candidate::target).toList();

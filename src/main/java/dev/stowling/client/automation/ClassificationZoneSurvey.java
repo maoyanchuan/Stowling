@@ -33,7 +33,7 @@ final class ClassificationZoneSurvey {
 
     private static final Set<String> FRAME_TYPES = Set.of("minecraft:item_frame", "minecraft:glow_item_frame");
 
-    ClassificationZoneSurvey(MaterialCollectionPreparation.RegionScan scanner, CategoryZoneDefinition configured,
+    ClassificationZoneSurvey(WarehouseOrder.RegionScan scanner, CategoryZoneDefinition configured,
             String currentDimension, int minY, int maxY) {
         zone = UnstackableZoneRouting.forExecution(configured, true);
         String dimension = zone.scan() == null ? currentDimension : zone.scan().dimension();

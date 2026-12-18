@@ -145,6 +145,25 @@ class MaterialCollectionPreparationTest {
     }
 
     @Test
+    void onlyFreshEmptyBinsCanWaitForTheGuardedDeposit() {
+        var params = parameters("{\"minecraft:glass\":10}");
+        params.put("targetRef", REGION);
+        params.put("deliveryMode", "INDEPENDENT");
+        var empty = new ContainerTarget(at(1), "minecraft:chest");
+        var uncertain = new ContainerTarget(at(8), "minecraft:barrel");
+        workspace.warehouse().observe(empty, CacheSnapshot.from(27, List.of()));
+        workspace.warehouse().observe(uncertain, CacheSnapshot.from(27, List.of()));
+        workspace.warehouse().recheck(uncertain);
+        live.put(at(8), CacheSnapshot.from(List.of(new ItemStack(Items.GLASS, 10))));
+        scan.complete(new WorldScanResult("", List.of(hit("chest", 1, null), hit("barrel", 8, null)), List.of()));
+        var task = task(params);
+        assertEquals(TaskModuleState.SUCCEEDED, finish(task).state());
+        assertEquals(List.of(uncertain), opened);
+        assertEquals(List.of(empty), task.result().destinations());
+        assertEquals(Map.of(GLASS, 10), task.result().remaining());
+    }
+
+    @Test
     void independentKeepsOccupiedDestinationsExcludedFromSourcesButNotAvailableForDelivery() {
         var params = parameters("{\"minecraft:glass\":10}");
         params.put("targetRef", REGION);

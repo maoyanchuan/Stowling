@@ -116,6 +116,7 @@ final class ManageCacheIntakeModule implements TaskModuleExecutor {
         var task = context.workspace().task(ResourceReference.parse(classificationRef).uuid());
         if (task == null) throw new IllegalStateException("缓存分类任务不存在");
         sortingWorkspace = context.workspace().beginInlineClassification();
+        sortingWorkspace.useWarehouse(context.workspace().warehouse());
         TaskExecutionContext sorting = new TaskExecutionContext(context.navigation(),
                 context.droppedItems(), context.containerRegions(), context.containerTransfers(),
                 context.containerWithdrawals(), context.containerInspections(),

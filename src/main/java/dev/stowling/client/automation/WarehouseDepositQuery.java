@@ -18,15 +18,56 @@ final class WarehouseDepositQuery {
     /** For a pure box the item and limit describe its contents. Sealed boxes cannot be exchanged. */
     record Load(Form form, String item, int limit, boolean unpackPartial, boolean mixedBoxes) {}
 
+    /** One receiving bin. These estimates never reserve space or settle a transfer. */
+    record PackingEstimate(int direct, int intoExisting, int newBoxes, boolean checkExternal,
+            boolean current) {}
+
+    private final WarehouseStock ledger;
     private final Function<ContainerTarget, Optional<ContainerStockSnapshot>> reads;
 
     WarehouseDepositQuery(WarehouseStock stock) {
+        ledger = stock;
         reads = stock.observationsFromNow();
     }
 
     CacheSnapshot snapshot(ContainerTarget target) {
         return reads.apply(target).filter(CacheSnapshot.class::isInstance).map(CacheSnapshot.class::cast)
                 .filter(s -> s.slots() > 0).orElse(null);
+    }
+
+    Optional<PackingEstimate> estimate(ContainerTarget target, StoragePolicy policy, Load load, int count) {
+        if (load.form() != Form.LOOSE || load.limit() < 1 || count < 1) return Optional.empty();
+        if (ledger.advice(target, load.item(), false).checkBeforeRelying()) return Optional.empty();
+        var current = snapshot(target);
+        var stock = current != null ? current : ledger.recorded(target)
+                .filter(CacheSnapshot.class::isInstance).map(CacheSnapshot.class::cast).orElse(null);
+        if (stock == null || stock.slots() <= 0 || stock.occupiedSlots() > stock.slots()) return Optional.empty();
+        var quota = policy.ordered() ? WarehouseQuota.inspect(stock, policy, load.item(), load.limit()) : null;
+        int loose = quota == null ? looseSpace(stock, policy, load) : quota.looseSpace();
+        int direct = Math.min(count, loose);
+        if (direct == count || policy.mode() == StorageMode.NORMAL || quota != null && quota.needsRepair()) {
+            return Optional.of(new PackingEstimate(direct, 0, 0, false, current != null));
+        }
+        int remaining = count - direct;
+        int slack = 0;
+        for (var stack : stock.stacks()) {
+            if (MinecraftItemIdentity.isBox(stack)) {
+                remaining -= Math.min(remaining, receiverSpace(stack, load));
+            } else if (load.item().equals(MinecraftItemIdentity.key(stack))) {
+                slack += stack.getMaxStackSize() - stack.getCount();
+            }
+        }
+        int intoExisting = count - direct - remaining;
+        boolean external = remaining > 0 && policy.partialBoxDestinationRef() != null;
+        int needed = 0;
+        if (!external && remaining > 0) {
+            int used = Math.ceilDiv(Math.max(0, direct - slack), load.limit());
+            int free = quota == null ? stock.slots() - stock.occupiedSlots() - used : quota.boxSpace();
+            int size = Math.multiplyExact(StoragePackingPlanner.BOX_SLOTS, load.limit());
+            int boxes = policy.allowPartialBoxes() ? Math.ceilDiv(remaining, size) : remaining / size;
+            needed = Math.min(boxes, Math.max(0, free));
+        }
+        return Optional.of(new PackingEstimate(direct, intoExisting, needed, external, current != null));
     }
 
     Status query(List<ContainerTarget> targets, Load load) {
@@ -85,13 +126,21 @@ final class WarehouseDepositQuery {
     private static boolean hasReceiver(CacheSnapshot stock, Load load) {
         for (var stack : stock.stacks()) {
             if (!MinecraftItemIdentity.isBox(stack) || stock.fullBoxKeys().contains(MinecraftItemIdentity.key(stack))) continue;
-            var items = MinecraftItemIdentity.contents(stack).nonEmptyItemCopyStream().toList();
-            boolean mixed = load.form() == Form.LOOSE && load.mixedBoxes();
-            if (!mixed && (items.isEmpty() || !items.stream().allMatch(s ->
-                    load.item().equals(MinecraftItemIdentity.key(s))))) continue;
-            if (items.size() < StoragePackingPlanner.BOX_SLOTS || items.stream().anyMatch(s ->
-                    s.getCount() < s.getMaxStackSize() && load.item().equals(MinecraftItemIdentity.key(s)))) return true;
+            if (receiverSpace(stack, load) > 0) return true;
         }
         return false;
+    }
+
+    private static int receiverSpace(net.minecraft.world.item.ItemStack box, Load load) {
+        var items = MinecraftItemIdentity.contents(box).nonEmptyItemCopyStream().toList();
+        boolean mixed = load.form() == Form.LOOSE && load.mixedBoxes();
+        if (items.isEmpty() && !mixed) return 0;
+        int room = Math.max(0, StoragePackingPlanner.BOX_SLOTS - items.size()) * load.limit();
+        for (var stack : items) {
+            if (load.item().equals(MinecraftItemIdentity.key(stack))) {
+                room += stack.getMaxStackSize() - stack.getCount();
+            } else if (!mixed) return 0;
+        }
+        return room;
     }
 }

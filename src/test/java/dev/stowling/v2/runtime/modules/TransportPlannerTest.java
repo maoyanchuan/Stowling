@@ -85,6 +85,26 @@ class TransportPlannerTest {
     }
 
     @Test
+    void comparesAllOutstandingStopsBeforeReturningForAnotherLoad() {
+        var a = new Cargo("a", 64, 64, Map.of(), at(-4), at(2));
+        var b = new Cargo("b", 64, 64, Map.of(), at(8), at(-5));
+        var next = new Cargo("new", 64, 0, Map.of(at(12), 64), at(-10), null);
+        // Returning saves distance for b in isolation, but adds 16 across both loans.
+        var plan = run(a, b, next).plan(at(0), 1, 2);
+        assertEquals(new Action(1, SUPPLY, "a", at(2), 1), plan.actions().getFirst());
+        assertEquals(Status.FINISHED, plan.status());
+    }
+
+    @Test
+    void includesTheNewLoadsSupplyOnTheFirstLeg() {
+        var direct = new Cargo("direct", 64, 0, Map.of(at(2), 64), at(9), null);
+        var detour = new Cargo("detour", 64, 0, Map.of(at(1), 64), at(3), at(50));
+        var p = run(detour, direct);
+        assertEquals("direct", p.plan(at(0), 1, 2).actions().getFirst().id());
+        assertEquals("detour", p.plan(at(50), 1, 2).actions().getLast().id());
+    }
+
+    @Test
     void partialDeliveryCarriesOnlyTheConfirmedBalanceIntoTheNextLoad() {
         var p = run(cargo("a", 64, 32, 10), cargo("b", 64, 0, 20));
         var send = p.plan(at(9), 0, 0).actions().getFirst();

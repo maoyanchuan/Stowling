@@ -248,9 +248,15 @@ public final class TransportPlanner {
         private record Choice(Action action, int priority, double distance) {}
 
         private Action pickup(BlockPosition from, int free, int total, boolean refill) {
+            if (goods.values().stream().noneMatch(c -> !c.sources().isEmpty())) return null;
             var options = new ArrayList<Choice>();
             boolean canUnload = goods.values().stream().anyMatch(this::direct);
             var held = goods.values().stream().filter(c -> c.carried() > 0).toList();
+            var pending = refill ? held.stream().filter(this::usable).toList() : List.<Cargo>of();
+            if (refill && pending.isEmpty()) return null;
+            // Preview one common finish for all candidate pickups, not one return per item.
+            boolean compare = refill && pending.stream().noneMatch(this::waiting);
+            var finish = compare ? estimate(from, total, pending, null) : null;
             int number = loading ? trip : trip + 1;
             if (refill && trip == 0) {
                 number = 2;
@@ -271,49 +277,71 @@ public final class TransportPlanner {
                         .min().orElse(Double.POSITIVE_INFINITY);
                 for (var source : c.sources().entrySet()) {
                     var stand = source.getKey();
-                    if (failed.contains(new Attempt(Kind.LOAD, c.id(), stand))
-                            || refill && !worthCombining(from, stand, c, held)) {
+                    if (failed.contains(new Attempt(Kind.LOAD, c.id(), stand))) {
                         continue;
                     }
                     var action = new Action(number, Kind.LOAD, c.id(), stand,
                             (int) Math.min(capacity, source.getValue()));
                     int priority = c.carried() > 0 ? 0 : nearby == 0 ? 1 : 2;
                     double travel = RouteOrder.distance(from, stand);
-                    options.add(new Choice(action, priority, travel + (Double.isFinite(nearby)
-                            ? nearby : RouteOrder.distance(stand, c.destination()))));
+                    double cost = travel + (Double.isFinite(nearby) ? nearby : onward(stand, c));
+                    if (compare) {
+                        if (pending.stream().anyMatch(item -> needsSupply(item)
+                                && RouteOrder.onSegment(from, item.supply(), item.destination())
+                                && !RouteOrder.onSegment(from, stand, item.supply()))) continue;
+                        var loaded = new Cargo(c.id(), c.stackSize(), c.carried() + action.count(),
+                                Map.of(), c.destination(), c.supply());
+                        int space = total - (loaded.slots() - c.slots());
+                        var combined = estimate(stand, space, pending, loaded);
+                        cost = travel + combined.distance();
+                        double separate = finish.distance() + RouteOrder.distance(finish.end(), stand)
+                                + onward(stand, c);
+                        if (!Double.isFinite(cost) || cost > separate + 1e-7
+                                || c.carried() == 0 && cost >= separate - 1e-7) continue;
+                    }
+                    options.add(new Choice(action, priority, cost));
                 }
             }
             return options.stream().min(Comparator.comparingInt(Choice::priority)
                     .thenComparingDouble(Choice::distance)).map(Choice::action).orElse(null);
         }
 
-        private boolean worthCombining(BlockPosition from, BlockPosition source, Cargo next,
-                List<Cargo> carried) {
-            for (var held : carried) {
-                if (!usable(held)) {
-                    continue;
-                }
-                if (waiting(held)) {
-                    return true;
-                }
-                var target = held.destination();
-                var via = needsSupply(held) ? held.supply() : target;
-                if (needsSupply(held) && RouteOrder.onSegment(from, via, target)
-                        && !RouteOrder.onSegment(from, source, via)) {
-                    continue;
-                }
-                double separate = RouteOrder.distance(from, via)
-                        + RouteOrder.distance(via, target) + RouteOrder.distance(target, source)
-                        + RouteOrder.distance(source, next.destination());
-                double together = RouteOrder.distance(from, source)
-                        + RouteOrder.distance(source, via) + RouteOrder.distance(via, target)
-                        + RouteOrder.distance(target, next.destination());
-                if (together < separate || held.id().equals(next.id())
-                        && Math.abs(together - separate) < 1e-7) {
-                    return true;
+        private double onward(BlockPosition source, Cargo c) {
+            var via = needsSupply(c) ? c.supply() : c.destination();
+            return RouteOrder.distance(source, via) + RouteOrder.distance(via, c.destination());
+        }
+
+        private record Journey(BlockPosition end, double distance) {}
+
+        // Refill starts a new trip and releases prior partial balances. Run the
+        // same stop planner as execution without changing stock or retry state.
+        private Journey estimate(BlockPosition start, int space, List<Cargo> pending, Cargo loaded) {
+            var route = new GlobalRoutePlanner();
+            for (var c : pending) {
+                if (loaded == null || !c.id().equals(loaded.id())) {
+                    addStops(route, c, loaded == null ? direct(c) : c.supply() == null);
                 }
             }
-            return false;
+            if (loaded != null) addStops(route, loaded, loaded.supply() == null);
+            var plan = route.plan(start, space);
+            if (!plan.blocked().isEmpty()) return new Journey(start, Double.POSITIVE_INFINITY);
+            double distance = 0;
+            var cursor = start;
+            for (var stop : plan.stops()) {
+                distance += RouteOrder.distance(cursor, stop.stand());
+                cursor = stop.stand();
+            }
+            return new Journey(cursor, distance);
+        }
+
+        private void addStops(GlobalRoutePlanner route, Cargo c, boolean direct) {
+            String supply = "s/" + c.id();
+            if (needsSupply(c)) {
+                route.put(new Work(supply, c.supply(), Timing.SUPPLY, 1, Set.of()));
+            }
+            int freed = c.slots() + (c.supply() == null ? 0 : 1);
+            route.put(new Work("d/" + c.id(), c.destination(), direct ? Timing.DIRECT : Timing.FOLLOW_UP,
+                    -freed, needsSupply(c) ? Set.of(supply) : Set.of()));
         }
 
         private Action delivery(BlockPosition from, int totalFree) {
@@ -326,17 +354,11 @@ public final class TransportPlanner {
                         || hasDirect && remainder.contains(c.id())) {
                     continue;
                 }
-                String supply = "s/" + c.id();
-                String send = "d/" + c.id();
+                addStops(route, c, direct(c));
                 if (needsSupply(c)) {
-                    route.put(new Work(supply, c.supply(), Timing.SUPPLY, 1, Set.of()));
-                    work.put(supply, new Action(number, Kind.SUPPLY, c.id(), c.supply(), 1));
+                    work.put("s/" + c.id(), new Action(number, Kind.SUPPLY, c.id(), c.supply(), 1));
                 }
-                var timing = direct(c) ? Timing.DIRECT : Timing.FOLLOW_UP;
-                int freed = c.slots() + (c.supply() == null ? 0 : 1);
-                route.put(new Work(send, c.destination(), timing, -freed,
-                        needsSupply(c) ? Set.of(supply) : Set.of()));
-                work.put(send, new Action(number, Kind.DELIVER, c.id(), c.destination(),
+                work.put("d/" + c.id(), new Action(number, Kind.DELIVER, c.id(), c.destination(),
                         c.carried()));
             }
             var stops = route.plan(from, totalFree).stops();

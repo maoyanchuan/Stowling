@@ -35,6 +35,10 @@ final class WarehouseDepositQuery {
                 .filter(s -> s.slots() > 0).orElse(null);
     }
 
+    CacheSnapshot usable(ContainerTarget target) {
+        return ledger.advice(target).checkBeforeRelying() ? null : snapshot(target);
+    }
+
     Optional<PackingEstimate> estimate(ContainerTarget target, StoragePolicy policy, Load load, int count) {
         if (load.form() != Form.LOOSE || load.limit() < 1 || count < 1) return Optional.empty();
         if (ledger.advice(target, load.item(), false).checkBeforeRelying()) return Optional.empty();

@@ -239,4 +239,46 @@ class TransportPlannerTest {
         assertFalse(preview.complete());
         assertEquals(64, preview.actions().getFirst().count());
     }
+
+    @Test void comparesFinishingBothTripsInsteadOfTakingTheClosestLoadFirst() {
+        // Far delivery first would force a long return. The last trip need not return.
+        var near = new Cargo("near", 64, 0, Map.of(at(1), 64), at(15), null);
+        var far = new Cargo("far", 64, 0, Map.of(at(0), 64), at(-10), null);
+        var p = run(near, far);
+        var work = new TransportPlanner.Handling(0, 0, 2, 1, List.of(at(-40)));
+        var plan = p.plan(at(0), new TransportPlanner.Space(1, 0), Map.of("far", work));
+        assertEquals("near", plan.actions().getFirst().id());
+        assertEquals(2, plan.actions().getLast().trip());
+        assertEquals(Status.FINISHED, plan.status());
+    }
+
+    @Test void mainStackSlackAndHotbarRecoveryAreIndependent() {
+        var p = run(cargo("a", 8, 128, 20));
+        var work = Map.of("a", new TransportPlanner.Handling(3, 1, 1, 1, List.of()));
+        var tight = p.plan(at(0), new TransportPlanner.Space(1, 0), work);
+        assertEquals(3, tight.actions().getFirst().count());
+        var free = p.plan(at(0), new TransportPlanner.Space(1, 1), work);
+        assertEquals(67, free.actions().getFirst().count());
+        assertThrows(IllegalStateException.class, () -> p.report(tight.actions().getFirst(), DONE, 3));
+        assertThrows(IllegalArgumentException.class, () -> new TransportPlanner.Space(28, 0));
+        assertThrows(IllegalArgumentException.class, () -> new TransportPlanner.Space(1, 10));
+    }
+
+    @Test void changedReceiverReplansBeforeDedicatedSupplyAndRejectsOldStep() {
+        var p = run(cargo("glass", 12, 0, 1), cargo("stone", 64, 0, 2));
+        var space = new TransportPlanner.Space(0, 1);
+        var stale = p.plan(at(1), space, Map.of()).actions().getFirst();
+        p.update(new Cargo("glass", 64, 12, Map.of(), at(1), at(-30)));
+        var updated = p.plan(at(1), space, Map.of());
+        assertEquals(List.of(DELIVER, SUPPLY, DELIVER), updated.actions().stream().map(Action::kind).toList());
+        assertEquals("stone", updated.actions().getFirst().id());
+        assertThrows(IllegalStateException.class, () -> p.report(stale, DONE, 12));
+    }
+
+    @Test void choosesTheSupplyOnTheRemainingRouteAndNeverStartsAnUnplannedDetour() {
+        var bins = List.of(at(-2), at(5));
+        assertEquals(at(5), TransportPlanner.supplyStop(at(0), bins, x -> x, null, List.of(at(20)), 1));
+        assertEquals(null, TransportPlanner.supplyStop(at(0), bins, x -> x, at(1), List.of(at(20)), 1));
+        assertEquals(null, TransportPlanner.supplyStop(at(0), bins, x -> x, null, List.of(at(20)), 0));
+    }
 }

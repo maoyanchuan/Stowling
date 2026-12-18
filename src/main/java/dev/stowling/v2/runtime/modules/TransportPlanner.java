@@ -18,6 +18,50 @@ import java.util.Set;
 public final class TransportPlanner {
     private static final int PREVIEW_LIMIT = 256;
 
+    /** Unlocked empty slots, after any reservations for work outside this plan. */
+    public record Space(int main, int hotbar) {
+        public Space {
+            if (main < 0 || main > 27 || hotbar < 0 || hotbar > 9)
+                throw new IllegalArgumentException("背包空位超出范围");
+        }
+    }
+
+    /** Slack belongs to main-inventory stacks only. Visits after the first are conditional estimates. */
+    public record Handling(int slack, int workSlots, int openings, int boxCycles, List<BlockPosition> visits) {
+        public Handling {
+            visits = List.copyOf(visits);
+            if (slack < 0 || workSlots < 0 || openings < 0 || boxCycles < 0)
+                throw new IllegalArgumentException("搬运需求不能为负数");
+        }
+    }
+
+    /** Choose a single permitted supply source. Compare the onward route, not just distance to stock.
+     * With direct work pending only an incidental visit is allowed. */
+    public static <T> T supplyStop(BlockPosition from, List<T> candidates,
+            java.util.function.Function<T, BlockPosition> stand, BlockPosition direct,
+            List<BlockPosition> remaining, int available) {
+        if (available <= 0) return null;
+        T best = null;
+        double shortest = Double.POSITIVE_INFINITY;
+        var stops = remaining.stream().distinct().toList();
+        for (T candidate : candidates) {
+            var point = stand.apply(candidate);
+            if (direct != null && !RouteOrder.onSegment(from, point, direct)) continue;
+            double cost = RouteOrder.distance(from, point);
+            if (direct == null) {
+                for (var stop : RouteOrder.from(point, stops)) {
+                    cost += RouteOrder.distance(point, stop);
+                    point = stop;
+                }
+            }
+            if (cost < shortest) {
+                shortest = cost;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
     public enum Kind {
         LOAD, SUPPLY, DELIVER
     }
@@ -80,6 +124,7 @@ public final class TransportPlanner {
     private final Set<Attempt> failed = new HashSet<>();
     private Action offered;
     private boolean uncertain;
+    private Map<String, Handling> handling = Map.of();
 
     TransportPlanner(List<Cargo> cargo) {
         for (var item : cargo) {
@@ -117,29 +162,95 @@ public final class TransportPlanner {
         if (uncertain) {
             return new Plan(List.of(), Status.UNCONFIRMED);
         }
+        handling = Map.of();
+        return offer(preview(start, cargoFree, totalFree, null, null));
+    }
+
+    /** Compare complete rollouts from alternative first loads. Never compare different truncated horizons. */
+    public Plan plan(BlockPosition start, Space space, Map<String, Handling> requirements) {
+        Objects.requireNonNull(start);
+        if (uncertain) return new Plan(List.of(), Status.UNCONFIRMED);
+        handling = Map.copyOf(requirements);
+        int total = space.main() + space.hotbar();
+        var choices = new ArrayList<Action>();
+        var best = preview(start, space.main(), total, null, choices);
+        if (!best.actions().isEmpty() && best.status() != Status.MORE) {
+            double cost = seconds(start, best);
+            // Bound the extra work on the game thread for large manifests.
+            int trials = Math.min(8, 256 / Math.max(1, best.actions().size() * live.goods.size()));
+            for (var alternative : choices.stream().distinct().filter(a -> !a.equals(choices.getFirst()))
+                    .limit(trials).toList()) {
+                var plan = preview(start, space.main(), total, alternative, null);
+                if (plan.status() != Status.FINISHED) continue;
+                double time = seconds(start, plan);
+                if (best.status() != Status.FINISHED || time + 1e-7 < cost) {
+                    best = plan;
+                    cost = time;
+                }
+            }
+        }
+        return offer(best);
+    }
+
+    private Plan offer(Plan plan) {
+        offered = plan.actions().isEmpty() ? null : plan.actions().getFirst();
+        return plan;
+    }
+
+    // Relative estimates in seconds. Changing the number of visits or box operations changes the score.
+    private double seconds(BlockPosition from, Plan plan) {
+        double seconds = 0;
+        Action previous = null;
+        for (var action : plan.actions()) {
+            seconds += RouteOrder.distance(from, action.stand()) / 4.3;
+            boolean shared = previous != null && previous.kind() == action.kind() && from.equals(action.stand());
+            if (!shared) seconds += 0.45;
+            from = action.stand();
+            var work = handling.get(action.id());
+            if (action.kind() == Kind.DELIVER && work != null) {
+                seconds += Math.max(0, work.openings() - 1) * 0.45 + work.boxCycles() * 2.5;
+                for (var visit : work.visits()) {
+                    seconds += RouteOrder.distance(from, visit) / 4.3;
+                    from = visit;
+                }
+            }
+            previous = action;
+        }
+        return seconds;
+    }
+
+    private Plan preview(BlockPosition start, int cargoFree, int totalFree, Action first, List<Action> choices) {
         var simulation = new State(live);
+        handling.forEach((id, work) -> simulation.slack.put(id, work.slack()));
         var actions = new ArrayList<Action>();
         var position = start;
         var status = Status.MORE;
         while (actions.size() < PREVIEW_LIMIT) {
-            var action = simulation.next(position, cargoFree, totalFree);
+            simulation.choices = actions.isEmpty() ? choices : null;
+            var action = actions.isEmpty() && first != null ? first : simulation.next(position, cargoFree, totalFree);
             if (action == null) {
                 status = simulation.status();
                 break;
             }
             actions.add(action);
             position = action.stand();
-            int cargoChange = simulation.apply(action, action.count());
-            cargoFree += cargoChange;
-            totalFree += cargoChange;
+            var work = handling.get(action.id());
+            if (work != null && action.kind() == Kind.DELIVER && !work.visits().isEmpty())
+                position = work.visits().getLast();
+            int change = simulation.apply(action, action.count());
+            cargoFree += change;
+            totalFree += change;
             if (action.kind() == Kind.SUPPLY) {
+                if (totalFree == cargoFree) {
+                    simulation.mainLoans.add(action.id());
+                    cargoFree--;
+                }
                 totalFree--;
-            } else if (action.kind() == Kind.DELIVER
-                    && simulation.goods.get(action.id()).supply() != null) {
+            } else if (action.kind() == Kind.DELIVER && simulation.goods.get(action.id()).supply() != null) {
+                if (simulation.mainLoans.remove(action.id())) cargoFree++;
                 totalFree++;
             }
         }
-        offered = actions.isEmpty() ? null : actions.getFirst();
         return new Plan(actions, status);
     }
 
@@ -183,6 +294,9 @@ public final class TransportPlanner {
         private final Set<String> remainder = new HashSet<>();
         private final Set<String> combined = new HashSet<>();
         private final Set<Attempt> postponed = new HashSet<>();
+        private final Map<String, Integer> slack = new LinkedHashMap<>();
+        private final Set<String> mainLoans = new HashSet<>();
+        private List<Action> choices;
         private int trip;
         private boolean loading;
 
@@ -252,6 +366,8 @@ public final class TransportPlanner {
             var options = new ArrayList<Choice>();
             boolean canUnload = goods.values().stream().anyMatch(this::direct);
             var held = goods.values().stream().filter(c -> c.carried() > 0).toList();
+            int reserveHeld = held.stream().map(holding -> handling.get(holding.id()))
+                    .filter(Objects::nonNull).mapToInt(Handling::workSlots).max().orElse(0);
             var pending = refill ? held.stream().filter(this::usable).toList() : List.<Cargo>of();
             if (refill && pending.isEmpty()) return null;
             // Preview one common finish for all candidate pickups, not one return per item.
@@ -266,8 +382,11 @@ public final class TransportPlanner {
                     continue;
                 }
                 int reserve = needsSupply(c) && !canUnload ? 1 : 0;
+                var work = handling.get(c.id());
+                reserve = Math.max(reserve, Math.max(reserveHeld, work == null ? 0 : work.workSlots()));
                 int slots = Math.min(free, total - reserve);
-                long capacity = ((long) c.slots() + slots) * c.stackSize() - c.carried();
+                long capacity = (long) slots * c.stackSize()
+                        + slack.getOrDefault(c.id(), c.slots() * c.stackSize() - c.carried());
                 capacity = Math.min(capacity, Integer.MAX_VALUE - c.carried());
                 if (slots < 0 || capacity <= 0) {
                     continue;
@@ -291,7 +410,8 @@ public final class TransportPlanner {
                                 && !RouteOrder.onSegment(from, stand, item.supply()))) continue;
                         var loaded = new Cargo(c.id(), c.stackSize(), c.carried() + action.count(),
                                 Map.of(), c.destination(), c.supply());
-                        int space = total - (loaded.slots() - c.slots());
+                        int space = total - (slack.containsKey(c.id()) ? Math.ceilDiv(
+                                Math.max(0, action.count() - slack.get(c.id())), c.stackSize()) : loaded.slots() - c.slots());
                         var combined = estimate(stand, space, pending, loaded);
                         cost = travel + combined.distance();
                         double separate = finish.distance() + RouteOrder.distance(finish.end(), stand)
@@ -302,8 +422,15 @@ public final class TransportPlanner {
                     options.add(new Choice(action, priority, cost));
                 }
             }
-            return options.stream().min(Comparator.comparingInt(Choice::priority)
-                    .thenComparingDouble(Choice::distance)).map(Choice::action).orElse(null);
+            var rank = Comparator.comparingInt(Choice::priority).thenComparingDouble(Choice::distance);
+            if (choices != null) {
+                options.stream().sorted(rank).map(Choice::action).forEach(choices::add);
+                if (!choices.isEmpty() && refill) {
+                    var finishFirst = delivery(from, total);
+                    if (finishFirst != null) choices.add(finishFirst);
+                }
+            }
+            return options.stream().min(rank).map(Choice::action).orElse(null);
         }
 
         private double onward(BlockPosition source, Cargo c) {
@@ -392,6 +519,15 @@ public final class TransportPlanner {
                 } else {
                     remainder.add(c.id());
                 }
+            }
+            if (slack.containsKey(c.id())) {
+                if (action.kind() == Kind.LOAD) {
+                    int spare = slack.get(c.id());
+                    int slots = Math.ceilDiv(Math.max(0, count - spare), c.stackSize());
+                    slack.put(c.id(), spare + slots * c.stackSize() - count);
+                    return -slots;
+                }
+                slack.put(c.id(), 0);
             }
             return c.slots() - updated.slots();
         }

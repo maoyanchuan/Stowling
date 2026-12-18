@@ -1,7 +1,6 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
-import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.runtime.modules.ClassificationBatch;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import java.util.ArrayList;
@@ -15,18 +14,11 @@ final class WarehouseCargo {
     final Map<ContainerTarget, Map<String, Integer>> sources = new LinkedHashMap<>();
     private final Map<String, ClassificationManifest.Entry> identities = new LinkedHashMap<>();
     private final WarehouseCatalog catalog;
-    private final WarehouseCatalog.Route fixed;
     private final TaskExecutionContext context;
 
-    WarehouseCargo(TaskExecutionContext context, WarehouseDistribution.Order plan, WarehouseDeliveryPolicy policy) {
-        fixed = policy.fixedTargets().isEmpty() ? null
-                : new WarehouseCatalog.Route(0, policy.fixedTargets(), null, null);
+    WarehouseCargo(TaskExecutionContext context, WarehouseDistribution.Order plan) {
         this.context = context;
-        catalog = new WarehouseCatalog(plan.zones(), id -> {
-            var options = context.categoryZones().get(id).categoryOptions();
-            return options == null || options.unstackableOverflowRef().isEmpty()
-                    ? null : ResourceReference.parse(options.unstackableOverflowRef());
-        });
+        catalog = plan.catalog();
         plan.source().forEach((target, manifest) -> {
             var quantities = new LinkedHashMap<String, Integer>();
             for (var stack : manifest.stacks()) {
@@ -74,6 +66,6 @@ final class WarehouseCargo {
     }
 
     WarehouseCatalog.Route route(String key, int stackLimit) {
-        return fixed != null ? fixed : catalog.route(key, stackLimit);
+        return catalog.route(key, stackLimit);
     }
 }

@@ -41,6 +41,7 @@ final class WarehouseDelivery implements TaskModuleExecutor {
     private final java.util.function.Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> placement;
     private final String dimension;
     private final WarehouseZoneSurvey survey;
+    private WarehouseCatalog catalog;
     private Map<ContainerTarget, ClassificationManifest> source;
     private List<ContainerTarget> candidates;
     private WarehouseModule.Stocktake stocktake;
@@ -81,10 +82,14 @@ final class WarehouseDelivery implements TaskModuleExecutor {
         this.containers = containers;
         this.boxes = boxes;
         this.placement = placement;
-        var scanner = new WorldScanModule(client);
         dimension = client.level == null ? null : client.level.dimension().identifier().toString();
-        survey = new WarehouseZoneSurvey(client, context, containers, scanner, dimension,
-                request.zones());
+        if (request.zones().isEmpty()) {
+            survey = null;
+            catalog = new WarehouseCatalog(request.policy().fixedTargets());
+        } else {
+            survey = new WarehouseZoneSurvey(client, context, containers, new WorldScanModule(client), dimension,
+                    request.zones());
+        }
     }
 
     @Override
@@ -145,12 +150,15 @@ final class WarehouseDelivery implements TaskModuleExecutor {
             }
             stocktake = null;
         }
-        var checked = survey.tick();
-        if (pending(checked)) return checked;
-        if (checked.state() != TaskModuleState.SUCCEEDED) return terminal = preparationFailed(checked);
+        if (catalog == null) {
+            var checked = survey.tick();
+            if (pending(checked)) return checked;
+            if (checked.state() != TaskModuleState.SUCCEEDED) return terminal = preparationFailed(checked);
+            catalog = survey.catalog();
+        }
         var backpack = ClassificationBatch.inspect(context);
         var plan = new WarehouseDistribution.Order(java.util.Collections.unmodifiableMap(source), backpack,
-                survey.catalog(), request.preprocessSourceBoxes());
+                catalog, request.preprocessSourceBoxes());
         if (refreshingSources) {
             round.applyStocktake(plan, skipped);
             refreshingSources = false;
@@ -211,7 +219,7 @@ final class WarehouseDelivery implements TaskModuleExecutor {
     @Override
     public void cancel() {
         requestStop();
-        survey.cancel();
+        if (survey != null) survey.cancel();
         if (stocktake != null) stocktake.cancel();
     }
 }

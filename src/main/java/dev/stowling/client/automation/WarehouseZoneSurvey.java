@@ -34,9 +34,13 @@ final class WarehouseZoneSurvey implements TaskModuleExecutor {
         remainingZones = new ArrayDeque<>(locations);
     }
 
-    Map<UUID, CategoryRuleResult> catalog() {
+    WarehouseCatalog catalog() {
         if (!remainingZones.isEmpty()) throw new IllegalStateException("尚未完成分类区识别");
-        return Collections.unmodifiableMap(zones);
+        return new WarehouseCatalog(zones, id -> {
+            var options = context.categoryZones().get(id).categoryOptions();
+            return options == null || options.unstackableOverflowRef().isEmpty()
+                    ? null : ResourceReference.parse(options.unstackableOverflowRef());
+        });
     }
 
     public TaskModuleResult start() { return tick(); }

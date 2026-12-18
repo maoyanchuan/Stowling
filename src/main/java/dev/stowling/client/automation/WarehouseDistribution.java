@@ -6,6 +6,7 @@ import dev.stowling.backpack.BackpackModule;
 import dev.stowling.client.automation.WarehouseDepositQuery.Form;
 import dev.stowling.client.automation.WarehouseDepositQuery.Load;
 import dev.stowling.client.automation.WarehouseDepositQuery.Status;
+import dev.stowling.client.automation.WarehouseStoragePlan.Bin;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.*;
 import dev.stowling.v2.runtime.modules.*;
@@ -20,7 +21,7 @@ import static dev.stowling.client.automation.WarehouseTrips.stand;
 /** The active batch owns only confirmed cargo. The finite source lists never include returned overflow. */
 final class WarehouseDistribution implements TaskModuleExecutor {
     record Order(Map<ContainerTarget, ClassificationManifest> source, ClassificationBatch backpack,
-            Map<UUID, dev.stowling.v2.category.CategoryRuleResult> zones, boolean preprocessSourceBoxes) {}
+            WarehouseCatalog catalog, boolean preprocessSourceBoxes) {}
 
     private final WarehouseStoragePlan allocations;
     private Map<String, WarehouseStoragePlan.Allocation> planned = Map.of();
@@ -138,20 +139,6 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     private boolean borrowedSourceShell;
 
     WarehouseDistribution(Minecraft client, TaskExecutionContext context, Order plan,
-            ClassificationRouting routing, ResourceReference interruption,
-            MinecraftWarehouseManagement warehouses, MinecraftContainerModule containers,
-            ShulkerOperationsPort boxes, Function<ContainerTarget, PlacementConstraints> placement, Set<BlockPosition> skipped) {
-        this(client, context, plan, new WarehouseDeliveryPolicy(List.of(),
-                routing.overflowTargets().stream().map(t -> new WarehouseDeliveryPolicy.Target(t.ref(), t.mode())).toList(),
-                routing.unclassifiableTarget() == null ? null : new WarehouseDeliveryPolicy.Target(
-                        routing.unclassifiableTarget().ref(), routing.unclassifiableTarget().mode()),
-                true, WarehouseDeliveryPolicy.Priority.MATCHED_FIRST, WarehouseDeliveryPolicy.LocalFallback.BEFORE_SHARED,
-                new WarehouseDeliveryPolicy.Pause(interruption, interruption != null, true),
-                new WarehouseDeliveryPolicy.Labels("分类", "待分类区", "已分", "不可分类位置")),
-                warehouses, containers, boxes, placement, skipped);
-    }
-
-    WarehouseDistribution(Minecraft client, TaskExecutionContext context, Order plan,
             WarehouseDeliveryPolicy routing, MinecraftWarehouseManagement warehouses, MinecraftContainerModule containers,
             ShulkerOperationsPort boxes, Function<ContainerTarget, PlacementConstraints> placement, Set<BlockPosition> skipped) {
         labels = routing.labels();
@@ -174,7 +161,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
 
     void applyStocktake(Order plan, Set<BlockPosition> skipped) {
         this.plan = plan;
-        cargo = new WarehouseCargo(context, plan, routing);
+        cargo = new WarehouseCargo(context, plan);
         cargo.observeBackpack(client, plan.backpack());
         sources = List.copyOf(cargo.sources.keySet());
         anomalies += skipped.size();
@@ -555,19 +542,14 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             var entry = cargo.identity(shipment.id());
             var path = itemRoute(entry);
             if (path.targets().isEmpty() || overflowProgress.containsKey(entry.key())) continue;
-            var targets = new ArrayList<ContainerTarget>();
-            for (var group = path; group != null; group = group.next()) {
-                for (var bin : group.targets()) {
-                    if (!failedTargets.contains(bin.physicalPosition())) targets.add(bin);
-                }
-            }
-            if (targets.isEmpty()) continue;
+            var groups = path.availableGroups(failedTargets);
+            if (groups.isEmpty()) continue;
             long units = shipment.carried() + shipment.sources().values().stream().mapToLong(Integer::longValue).sum();
             var load = loadFor(entry, true);
             if (load.form() == Form.FULL_BOX || load.form() == Form.PARTIAL_BOX)
                 units *= entry.contents().get(load.item());
             if (units > 0) requests.add(new WarehouseStoragePlan.Request(entry.key(), load,
-                    (int) Math.min(Integer.MAX_VALUE, units), targets));
+                    (int) Math.min(Integer.MAX_VALUE, units), groups.getFirst(), groups.subList(1, groups.size())));
         }
         planned = allocations.plan(requests);
         var handling = new LinkedHashMap<String, TransportPlanner.Handling>();
@@ -744,8 +726,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             return;
         }
         var snapshot = deposits.usable(target);
-        if (snapshot != null && ClassificationBin.inspect(snapshot, key).boxes().stream()
-                .anyMatch(box -> fits(box, cargo.identity(key).stackLimit()))) {
+        if (snapshot != null && new Bin(snapshot, policy).hasReceiver(loadFor(entry, true))) {
             supplies.put(key, stand(target));
             return;
         }
@@ -980,7 +961,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         var pending = continuing.get(entry.key());
         if (pending != null) return pending;
         // A mixed box is ready for delivery only after all claimed contents have been removed.
-        if (entry.kind() == MIXED_BOX && routing.fixedTargets().isEmpty()) return new WarehouseCatalog.Route(plan.zones().size(), List.of(), null, null);
+        if (entry.kind() == MIXED_BOX) return plan.catalog().mixedBoxRoute();
         if (entry.contents().size() == 1) {
             String material = entry.contents().keySet().iterator().next();
             return cargo.route(material, entry.contentLimits().get(material));
@@ -991,7 +972,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     private int unpackLimit(ClassificationManifest.Entry entry) {
         if (packedCredit.containsKey(entry.key()) || overflowProgress.containsKey(entry.key())) return 0;
         if (entry.kind() == MIXED_BOX) {
-            if (!routing.fixedTargets().isEmpty() && !plan.preprocessSourceBoxes()) return 0;
+            if (!plan.catalog().mixedBoxRoute().targets().isEmpty() && !plan.preprocessSourceBoxes()) return 0;
             return entry.contents().keySet().stream().anyMatch(item -> hasTarget(entry, item))
                     ? Integer.MAX_VALUE : 0;
         }
@@ -1111,16 +1092,18 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                     || failedTargets.contains(target.physicalPosition())
                     || failedPlacementTargets.contains(target.physicalPosition())) continue;
             var advice = context.workspace().warehouse().advice(target, ItemIdentity.base(item), false);
-            if (!advice.frequent() && deposits.snapshot(target) == null) continue;
-            var estimate = deposits.estimate(target, policy, loadFor(entry, true), shipment.carried());
-            if (estimate.isEmpty() || !considerSpare(advice, estimate.get())) continue;
-            int needed = 1;
-            if (estimate.get().current()) {
+            if (advice.checkBeforeRelying()) continue;
+            int needed;
+            if (deposits.snapshot(target) != null) {
                 var allocation = planned.get(item);
-                if (allocation == null || allocation.steps().stream().anyMatch(step ->
-                        step.kind() == WarehouseStoragePlan.Kind.CHECK || step.kind() == WarehouseStoragePlan.Kind.MERGE)) continue;
+                if (allocation == null || allocation.requiresInspectionOrLoan()) continue;
                 needed = allocation.shells();
                 if (needed == 0) continue;
+            } else {
+                if (!advice.frequent()) continue;
+                var estimate = deposits.estimate(target, policy, loadFor(entry, true), shipment.carried());
+                if (estimate.isEmpty() || !considerSpare(advice, estimate.get())) continue;
+                needed = 1;
             }
             int count = Math.min(room, needed);
             requested.put(item, count);
@@ -1566,15 +1549,15 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         return status;
     }
 
-    private Load loadFor(ClassificationManifest.Entry entry, boolean category) {
+    private Load loadFor(ClassificationManifest.Entry entry, boolean primary) {
         if (entry.kind() == LOOSE) {
-            return new Load(Form.LOOSE, entry.key(), entry.stackLimit(), false, false);
+            return new Load(Form.LOOSE, entry.key(), entry.stackLimit(), false, false, primary && plan.preprocessSourceBoxes());
         }
         if (!packedCredit.containsKey(entry.key())
-                && (entry.kind() == PARTIAL_BOX || category && entry.kind() == FULL_BOX)) {
+                && (entry.kind() == PARTIAL_BOX || primary && entry.kind() == FULL_BOX)) {
             String material = entry.contents().keySet().iterator().next();
             return new Load(entry.kind() == FULL_BOX ? Form.FULL_BOX : Form.PARTIAL_BOX,
-                    material, entry.contentLimits().get(material), category && plan.preprocessSourceBoxes(), false);
+                    material, entry.contentLimits().get(material), primary && plan.preprocessSourceBoxes(), false);
         }
         return new Load(Form.SEALED_BOX, entry.key(), entry.stackLimit(), false, false);
     }
@@ -1604,7 +1587,8 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         reachable = true;
         var entry = cargo.identity(key);
         var policy = packingPolicy(target);
-        var quota = policy.ordered() ? WarehouseQuota.inspect(snapshot, policy, key, entry.stackLimit()) : null;
+        var capacity = new Bin(snapshot, policy);
+        var quota = policy.ordered() ? capacity.quota(policy, key, entry.stackLimit()) : null;
         if (quota != null && quota.needsRepair()) {
             // Leave existing stock in place. Send anything that doesn't fit to the next destination.
             int free = entry.kind() == LOOSE ? quota.looseSpace() : quota.boxSpace();
@@ -1614,20 +1598,23 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         }
         if (entry.kind() != LOOSE) {
             if (entry.kind() == FULL_BOX && stage == Stage.PRIMARY) {
-                int free = new WarehouseStoragePlan.Bin(snapshot, policy).boxSpace(policy);
+                int free = capacity.boxSpace(policy);
                 if (free == 0) {
-                    var half = exchangeCandidate(snapshot, entry);
+                    var half = exchangeCandidate(capacity, entry);
                     if (half != null) exchange(target, entry, half);
                     return;
                 }
                 int amount = Math.min(free, count);
                 deposit(List.of(target), key, amount, true, moved -> {
-                    if (moved == amount && amount < count && canExchange(snapshot, entry)) destination--;
+                    if (moved == amount && amount < count) {
+                        var fresh = deposits.snapshot(target);
+                        if (fresh == null || exchangeCandidate(new Bin(fresh, policy), entry) != null) destination--;
+                    }
                 });
                 return;
             }
             if (entry.kind() == PARTIAL_BOX && !packedCredit.containsKey(key)) {
-                mergeOrStoreHalf(target, entry);
+                mergeOrStoreHalf(target, entry, capacity);
             } else {
                 var bins = entry.kind() == PARTIAL_BOX && policy.partialBoxDestinationRef() != null
                         ? partials(policy) : List.of(target);
@@ -1637,33 +1624,28 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             return;
         }
         int size = entry.stackLimit();
-        var bin = ClassificationBin.inspect(snapshot, key);
         int deficit = policy.mode() == StorageMode.PER_ITEM_MIXED ? looseDeficit(destinations, key, size) : count;
         if (deficit < 0) { unverifiedSpace = true; return; }
-        int loose = new WarehouseStoragePlan.Bin(snapshot, policy).looseSpace(policy, loadFor(entry, true),
-                Math.min(count, deficit));
-        boolean sourceFull = quota == null && stage == Stage.PRIMARY && plan.preprocessSourceBoxes()
-                && policy.mode() == StorageMode.MIXED && count >= StoragePackingPlanner.BOX_SLOTS * size;
-        if (loose > 0 && !sourceFull) {
+        int loose = capacity.looseSpace(policy, loadFor(entry, stage == Stage.PRIMARY), Math.min(count, deficit));
+        if (loose > 0) {
             deposit(List.of(target), key, loose, true, moved -> {
                 if (moved == loose) {
                     var fresh = deposits.snapshot(target);
-                    var updated = fresh != null ? ClassificationBin.inspect(fresh, key) : bin;
-                    packRemainder(target, updated, policy, count - moved);
+                    if (count == moved) return;
+                    if (fresh == null) {
+                        destination--; // Re-read before committing the remainder to any receiver.
+                        return;
+                    }
+                    packRemainder(target, new Bin(fresh, policy), policy, count - moved);
                 }
             });
-        } else packRemainder(target, bin, policy, count);
+        } else packRemainder(target, capacity, policy, count);
     }
 
-    private boolean canExchange(CacheSnapshot snapshot, ClassificationManifest.Entry full) {
-        return stage == Stage.PRIMARY && exchangeCandidate(snapshot, full) != null;
-    }
-
-    private ClassificationManifest.Entry exchangeCandidate(CacheSnapshot snapshot, ClassificationManifest.Entry full) {
+    private ClassificationManifest.Entry exchangeCandidate(Bin bin, ClassificationManifest.Entry full) {
         if (packedCredit.containsKey(full.key())) return null;
-        String material = full.contents().keySet().iterator().next();
-        return receiver(ClassificationBin.inspect(snapshot, material), material, full.contentLimits().get(material),
-                full.contents().get(material), true, false);
+        var load = loadFor(full, true);
+        return bin.receiver(load, full.contents().get(load.item()), true);
     }
 
     private void exchange(ContainerTarget target, ClassificationManifest.Entry full, ClassificationManifest.Entry half) {
@@ -1681,30 +1663,18 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                 delivered += units(full.key(), 1) - half.contents().values().iterator().next();
                 continuing.put(half.key(), route);
                 var updated = deposits.snapshot(target);
-                if (updated != null && canExchange(updated, full)) destination--;
+                if (updated != null && exchangeCandidate(new Bin(updated, target.storagePolicy()), full) != null) destination--;
             });
         });
     }
 
-    private ClassificationManifest.Entry matchingHalf(ClassificationBin bin, ClassificationManifest.Entry incoming) {
-        String material = incoming.contents().keySet().iterator().next();
-        return receiver(bin, material, incoming.contentLimits().get(material), incoming.contents().get(material),
-                false, false);
+    private ClassificationManifest.Entry matchingHalf(Bin bin, ClassificationManifest.Entry incoming) {
+        var load = loadFor(incoming, true);
+        return bin.receiver(load, incoming.contents().get(load.item()), false);
     }
 
-    private static ClassificationManifest.Entry receiver(ClassificationBin bin, String material, int size,
-            int wanted, boolean swap, boolean mixed) {
-        var load = new Load(Form.LOOSE, material, size, false, mixed);
-        var choices = bin.boxes().stream().filter(box -> box.kind() != EMPTY_BOX
-                && WarehouseStoragePlan.room(box, load) > 0).toList();
-        return choices.isEmpty() ? null : WarehouseStoragePlan.best(choices,
-                box -> WarehouseStoragePlan.room(box, load), wanted, swap);
-    }
-
-    private void mergeOrStoreHalf(ContainerTarget target, ClassificationManifest.Entry incoming) {
-        var current = deposits.snapshot(target);
+    private void mergeOrStoreHalf(ContainerTarget target, ClassificationManifest.Entry incoming, Bin binHere) {
         String item = incoming.contents().keySet().iterator().next();
-        var binHere = ClassificationBin.inspect(current, item);
         if (!failedPlacementTargets.contains(target.physicalPosition())
                 && matchingHalf(binHere, incoming) != null) {
             if (deferLoan(target)) return;
@@ -1714,9 +1684,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         if (stage == Stage.PRIMARY && plan.preprocessSourceBoxes()
                 && target.storagePolicy().mode() == StorageMode.MIXED
                 && !failedPlacementTargets.contains(target.physicalPosition())) {
-            int limit = incoming.contentLimits().get(item);
-            var policy = target.storagePolicy();
-            int space = new WarehouseStoragePlan.Bin(current, policy).looseSpace(policy, loadFor(incoming, true),
+            int space = binHere.looseSpace(target.storagePolicy(), loadFor(incoming, true),
                     incoming.contents().get(item));
             if (space > 0) {
                 stage = null;
@@ -1781,7 +1749,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             var sourcePolicy = origin.storagePolicy();
             if (sourcePolicy.ordered() && WarehouseQuota.inspect(snapshot, sourcePolicy,
                     material, limit).needsRepair()) continue;
-            var receiver = matchingHalf(ClassificationBin.inspect(snapshot, material), incoming);
+            var receiver = matchingHalf(new Bin(snapshot, sourcePolicy), incoming);
             if (receiver == null) continue;
             if (deferLoan(origin)) return;
             if (capacity <= 0) {
@@ -1838,7 +1806,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         return true;
     }
 
-    private void packRemainder(ContainerTarget target, ClassificationBin bin, StoragePolicy policy,
+    private void packRemainder(ContainerTarget target, Bin bin, StoragePolicy policy,
             int remaining) {
         if (failedPlacementTargets.contains(target.physicalPosition())) return;
         int limit = cargo.identity(key).stackLimit();
@@ -1848,10 +1816,10 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         int packable = StoragePackingPlanner.perItemPackingAmount(remaining, 0, deficit);
         if (packable == 0) return;
         var partial = Optional.ofNullable(failedReceivers.contains(target) ? null :
-                receiver(bin, key, limit, packable, false, regionMode == RegionStorageMode.BOX_MIXED));
+                bin.receiver(new Load(Form.LOOSE, key, limit, false, regionMode == RegionStorageMode.BOX_MIXED), packable, false));
         if (partial.isEmpty() && partialsFirst) return;
         if (partial.isEmpty() && regionMode != RegionStorageMode.NORMAL) {
-            partial = bin.boxes().stream().filter(box -> box.kind() == EMPTY_BOX).findFirst();
+            partial = bin.emptyBox();
         }
         if (partial.isPresent()) {
             if (deferLoan(target)) return;
@@ -1872,8 +1840,8 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                     if (failed.contains(source)) continue;
                     var snapshot = deposits.snapshot(source);
                     if (snapshot == null) continue;
-                    var donor = Optional.ofNullable(receiver(ClassificationBin.inspect(snapshot, key),
-                            key, limit, packable, false, false));
+                    var donor = Optional.ofNullable(new Bin(snapshot, source.storagePolicy())
+                            .receiver(new Load(Form.LOOSE, key, limit, false, false), packable, false));
                     if (donor.isPresent() && !failedReceivers.contains(source)) {
                         if (!deferLoan(source)) fill(target, source, donor.get(), policy, packable);
                         return;
@@ -1882,14 +1850,6 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                 newBox(target, policy, packable);
             });
         } else newBox(target, policy, packable);
-    }
-
-    private boolean fits(ClassificationManifest.Entry box, int limit) {
-        if (regionMode == RegionStorageMode.BOX_MIXED) {
-            return fitting(box, key, limit, Integer.MAX_VALUE) > 0;
-        }
-        if (regionMode == RegionStorageMode.BOX_PURE && box.kind() == EMPTY_BOX) return true;
-        return box.kind() == PARTIAL_BOX && box.contents().containsKey(key);
     }
 
     private static int fitting(ClassificationManifest.Entry box, String key, int size, int wanted) {
@@ -1902,7 +1862,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         if (stock == null) return;
         int full = StoragePackingPlanner.BOX_SLOTS * size;
         if (policy.partialBoxDestinationRef() == null || amount >= full) {
-            if (new WarehouseStoragePlan.Bin(stock, policy).newBoxes(policy, amount, full) == 0) return;
+            if (new Bin(stock, policy).newBoxes(policy, amount, full) == 0) return;
         } else if (!policy.allowPartialBoxes()) return;
         for (String held : backpack().keySet()) {
             if (cargo.identity(held).kind() != EMPTY_BOX) continue;

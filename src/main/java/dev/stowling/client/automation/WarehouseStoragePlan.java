@@ -16,9 +16,15 @@ final class WarehouseStoragePlan {
     enum Kind { CHECK, STORE, UNPACK, MERGE, SWAP, PACK, REMAINDER }
 
     // Units are surface items, except for incoming pure boxes whose quantities are in material units.
-    record Request(String id, Load load, int units, List<ContainerTarget> targets) {
+    record Request(String id, Load load, int units, List<ContainerTarget> targets,
+            List<List<ContainerTarget>> following) {
+        Request(String id, Load load, int units, List<ContainerTarget> targets) {
+            this(id, load, units, targets, List.of());
+        }
+
         Request {
             targets = ContainerTarget.distinct(targets);
+            following = following.stream().map(ContainerTarget::distinct).toList();
             if (units <= 0 || load.limit() < 1) throw new IllegalArgumentException("货物数量或堆叠上限无效");
         }
     }
@@ -28,6 +34,9 @@ final class WarehouseStoragePlan {
         Allocation { steps = List.copyOf(steps); }
         Step first() { return steps.getFirst(); }
         int shells() { return steps.stream().mapToInt(Step::shells).sum(); }
+        boolean requiresInspectionOrLoan() {
+            return steps.stream().anyMatch(s -> s.kind() == Kind.CHECK || s.pickup() != null);
+        }
     }
 
     private final WarehouseDepositQuery reads;
@@ -56,22 +65,35 @@ final class WarehouseStoragePlan {
     }
 
     private Allocation allocate(Request request, Map<BlockPosition, Bin> bins) {
-        var load = request.load();
         var steps = new ArrayList<Step>();
-        int left = request.units();
+        int left = allocateGroup(request.targets(), request.load(), request.units(), bins, steps);
+        for (var group : request.following()) {
+            if (left == 0) break;
+            left = allocateGroup(group, request.load(), left, bins, steps);
+        }
+        if (left > 0) steps.add(new Step(Kind.REMAINDER, null, null, null, left, 0));
+        return new Allocation(steps);
+    }
+
+    // A quota applies to the current group only. Physical capacity remains shared across the order.
+    private int allocateGroup(List<ContainerTarget> targets, Load load, int left,
+            Map<BlockPosition, Bin> bins, List<Step> steps) {
         int size = load.limit();
         int full = size * StoragePackingPlanner.BOX_SLOTS;
-        int deficit = deficit(request.targets(), load.item(), size, bins);
+        int deficit = deficit(targets, load.item(), size, bins);
         boolean loose = load.form() == Form.LOOSE;
         boolean whole = load.form() == Form.FULL_BOX;
         var split = new ArrayList<ContainerTarget>();
-        for (var target : request.targets()) {
+        for (var target : targets) {
             if (left == 0) break;
             var policy = target.storagePolicy();
             var bin = bin(bins, target);
             boolean quota = policy.mode() == StorageMode.PER_ITEM_MIXED;
             if (bin == null || quota && deficit < 0) {
-                steps.add(new Step(Kind.CHECK, target, null, null, left, 0));
+                var check = bin == null ? target : targets.stream()
+                        .filter(t -> t.storagePolicy().mode() == StorageMode.PER_ITEM_MIXED && reads.usable(t) == null)
+                        .findFirst().orElse(target);
+                steps.add(new Step(Kind.CHECK, check, null, null, left, 0));
                 left = 0;
                 break;
             }
@@ -167,8 +189,7 @@ final class WarehouseStoragePlan {
                 left -= count;
             }
         }
-        if (left > 0) steps.add(new Step(Kind.REMAINDER, null, null, null, left, 0));
-        return new Allocation(steps);
+        return left;
     }
 
     int deficit(List<ContainerTarget> targets, String item, int size) {
@@ -250,6 +271,8 @@ final class WarehouseStoragePlan {
         int looseSpace(StoragePolicy policy, Load load, int wanted) {
             if (policy.ordered()) return Math.min(wanted, quota(policy, load.item(), load.limit()).looseSpace());
             int size = load.limit();
+            if (load.preferFullBoxes() && policy.mode() == StorageMode.MIXED
+                    && wanted >= StoragePackingPlanner.BOX_SLOTS * size) return 0;
             int spare = slack.getOrDefault(load.item(), 0);
             int same = initial.getOrDefault(load.item(), 0) + added.getOrDefault(load.item(), 0);
             int others = looseSlots - (same + spare) / size;
@@ -267,16 +290,36 @@ final class WarehouseStoragePlan {
             return amount;
         }
 
+        boolean hasReceiver(Load load) {
+            return receivers.stream().anyMatch(r -> r.room(load) > 0);
+        }
+
+        Optional<ClassificationManifest.Entry> emptyBox() {
+            return receivers.stream().map(r -> r.entry)
+                    .filter(box -> box.kind() == ClassificationManifest.Kind.EMPTY_BOX).findFirst();
+        }
+
+        ClassificationManifest.Entry receiver(Load load, int wanted, boolean swap) {
+            var choice = choose(receivers, load, wanted, swap);
+            return choice == null ? null : choice.entry;
+        }
+
+        private static Receiver choose(List<Receiver> candidates, Load load, int wanted, boolean swap) {
+            Comparator<Receiver> byRoom = Comparator.comparingInt(r -> r.room(load));
+            var order = swap ? byRoom.reversed() : Comparator.<Receiver, Boolean>comparing(
+                    r -> r.room(load) < wanted).thenComparing(byRoom);
+            return candidates.stream().filter(r -> r.entry.kind() != ClassificationManifest.Kind.EMPTY_BOX
+                    && r.room(load) > 0).min(order).orElse(null);
+        }
+
         int receive(ContainerTarget target, ContainerTarget source, Load load, int left, int full,
                 List<Step> steps, boolean swap, Bin formal, StoragePolicy policy) {
             var candidates = new ArrayList<>(receivers);
-            candidates.removeIf(r -> r.room(load) <= 0);
-            while (!candidates.isEmpty()) {
-                var receiver = best(candidates, r -> r.room(load), left, swap);
+            while (left > 0 && (!swap || left >= full)) {
+                var receiver = choose(candidates, load, left, swap);
+                if (receiver == null) break;
                 candidates.remove(receiver);
-                if (left <= 0 || swap && left < full) break;
                 int room = receiver.room(load);
-                if (room <= 0) continue;
                 int amount = swap ? full : Math.min(room, left);
                 boolean seal = !swap && amount == room && formal != this;
                 if (seal && formal.boxSpace(policy) == 0) continue;
@@ -289,13 +332,6 @@ final class WarehouseStoragePlan {
             }
             return left;
         }
-    }
-
-    // Prefer one operation. When none can drain the incoming box, fill the fullest first.
-    static <T> T best(List<T> choices, java.util.function.ToIntFunction<T> room, int wanted, boolean swap) {
-        if (swap) return Collections.max(choices, Comparator.comparingInt(room));
-        return Collections.min(choices, Comparator.<T, Boolean>comparing(c -> room.applyAsInt(c) < wanted)
-                .thenComparingInt(room));
     }
 
     static int room(ClassificationManifest.Entry box, Load load) {

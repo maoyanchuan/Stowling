@@ -16,7 +16,12 @@ final class WarehouseDepositQuery {
     enum Form { LOOSE, FULL_BOX, PARTIAL_BOX, SEALED_BOX }
 
     /** For a pure box the item and limit describe its contents. Sealed boxes cannot be exchanged. */
-    record Load(Form form, String item, int limit, boolean unpackPartial, boolean mixedBoxes) {}
+    record Load(Form form, String item, int limit, boolean unpackPartial, boolean mixedBoxes,
+            boolean preferFullBoxes) {
+        Load(Form form, String item, int limit, boolean unpackPartial, boolean mixedBoxes) {
+            this(form, item, limit, unpackPartial, mixedBoxes, false);
+        }
+    }
 
     /** One receiving bin. These estimates never reserve space or settle a transfer. */
     record PackingEstimate(int direct, int intoExisting, int newBoxes, boolean checkExternal,
@@ -76,16 +81,16 @@ final class WarehouseDepositQuery {
         var bin = new WarehouseStoragePlan.Bin(stock, policy);
         int boxes = bin.boxSpace(policy);
         if (load.form() == Form.SEALED_BOX) return room(boxes);
-        int loose = bin.looseSpace(policy, load, Integer.MAX_VALUE);
+        int loose = bin.looseSpace(policy, load, 1);
         if (policy.mode() == StorageMode.NORMAL) return room(loose);
         if (bin.overQuota(policy)) return room(load.form() == Form.LOOSE ? loose : boxes);
         if (load.form() == Form.FULL_BOX) {
-            return boxes > 0 || hasReceiver(stock, load) ? Status.AVAILABLE : Status.FULL;
+            return boxes > 0 || bin.hasReceiver(load) ? Status.AVAILABLE : Status.FULL;
         }
         if (load.form() == Form.LOOSE || load.unpackPartial() && policy.mode() == StorageMode.MIXED) {
             if (loose > 0) return Status.AVAILABLE;
         }
-        if (hasReceiver(stock, load)) return Status.AVAILABLE;
+        if (bin.hasReceiver(load)) return Status.AVAILABLE;
         if (policy.partialBoxDestinationRef() != null
                 && (load.form() == Form.PARTIAL_BOX || boxes == 0)) return Status.UNKNOWN;
         return room(boxes);
@@ -93,10 +98,5 @@ final class WarehouseDepositQuery {
 
     private static Status room(int count) {
         return count > 0 ? Status.AVAILABLE : Status.FULL;
-    }
-
-    private static boolean hasReceiver(CacheSnapshot stock, Load load) {
-        return ClassificationBin.inspect(stock, load.item()).boxes().stream()
-                .anyMatch(box -> WarehouseStoragePlan.room(box, load) > 0);
     }
 }

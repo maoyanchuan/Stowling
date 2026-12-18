@@ -1003,7 +1003,8 @@
         let scope;
         function write(event, message) {
             const clock = asText(event.time).replace(/^.*T/, "").replace(/(\.\d{3})\d+Z$/, "$1Z");
-            lines.push(`${clock}  ${event.phase === "CLEANUP" ? "收尾" : "执行"} ${event.step || "—"}  ${message}`);
+            const prefix = event.mealName ? `【${event.mealName}】` : "";
+            lines.push(`${clock}  ${prefix}${event.phase === "CLEANUP" ? "收尾" : "执行"} ${event.step || "—"}  ${message}`);
         }
         function flushChecks() {
             for (const check of checks.values()) {
@@ -1017,7 +1018,7 @@
         for (const event of events) {
             const { kind, operation } = event;
             const details = asText(event.details);
-            const step = [event.phase, event.step, event.module].join("/");
+            const step = [event.runId, event.phase, event.step, event.module].join("/");
             if (step !== scope) {
                 flushChecks();
                 lastProgress.clear();
@@ -1060,7 +1061,7 @@
             const label = actionLabels[operation] || diagnosticLabel(kind) || operation || "记录";
             const action = operation === "game.useItemOn" && details.startsWith("openContainer=")
                 ? "打开容器" : label;
-            const extra = action === "打开容器" ? chestConfiguration(details, zones) : "";
+            const extra = action === "打开容器" && !event.mealName ? chestConfiguration(details, zones) : "";
             const elapsed = kind === "WAIT" && event.elapsedMillis > 0 ? `（已等待 ${event.elapsedMillis / 1000} 秒）` : "";
             write(event, `${action}  ${displayDetails(details)}${extra}${elapsed}`);
         }
@@ -1068,10 +1069,52 @@
         return lines;
     }
 
-    function exportCurrentRun(batch, runId, run = {}) {
+    function logExportTarget({runs, scans, triggerStatuses, eatingTaskIds}) {
+        const foodIds = new Set(eatingTaskIds);
+        for (const trigger of asObjects(triggerStatuses)) {
+            if (trigger.type === "FOOD_LEVEL_AT_OR_BELOW" && trigger.targetTaskId) foodIds.add(trigger.targetTaskId);
+        }
+        const candidates = exportRuns(runs);
+        const main = candidates.filter(item => !foodIds.has(item.taskId));
+        const active = main.find(item => item.state === "RUNNING")
+            || main.find(item => ACTIVE_RUN_STATES.includes(item.state));
+        const run = active || main[0];
+        const scan = scans?.[0];
+        if (!active && scan && (!run || Date.parse(scan.finishedAt) > Date.parse(run.updatedAt || run.startedAt))) {
+            return {scan};
+        }
+        if (!run) return {run: candidates[0], meals: []};
+        const start = Date.parse(run.startedAt);
+        const end = active ? Infinity : Date.parse(run.updatedAt);
+        const meals = candidates.filter(item => foodIds.has(item.taskId)
+            && Date.parse(item.startedAt) <= end && Date.parse(item.updatedAt) >= start);
+        return {run, meals};
+    }
+
+    function exportCurrentRun(batch, runId, run = {}, mealLogs = []) {
         const context = batch.context;
         const snapshot = { ...context?.run, ...run };
         const events = asObjects(batch.events).filter(event => event.runId === runId);
+        // Queue time can precede actual execution. Sequence numbers also disambiguate same-tick events.
+        const started = batch.truncated ? null
+            : events.find(event => event.kind === "STATE" && event.operation === "RUNNING");
+        const startTime = Date.parse(context?.capturedAt || started?.time || snapshot.startedAt);
+        const active = ACTIVE_RUN_STATES.includes(snapshot.state);
+        const endTime = active ? Infinity : Date.parse(snapshot.updatedAt);
+        const finalSequence = active ? Infinity : events.at(-1)?.sequence;
+        let missingMeals = false;
+        for (const {meal, log} of mealLogs) {
+            if (!log || log.session !== batch.session || log.truncated || !log.events?.length) missingMeals = true;
+            if (!log || log.session !== batch.session) continue;
+            for (const event of asObjects(log.events)) {
+                if (event.runId !== meal.runId || event.operation === "QUEUED") continue;
+                const time = Date.parse(event.time);
+                if (!(time >= startTime && time <= endTime)
+                        || event.sequence < started?.sequence || event.sequence > finalSequence) continue;
+                events.push({...event, mealName: meal.taskName || "自动进食"});
+            }
+        }
+        if (mealLogs.length) events.sort((a, b) => a.sequence - b.sequence || Date.parse(a.time) - Date.parse(b.time));
         const zones = asObjects(context?.categoryZones);
         const status = RUN_STATE_LABELS[snapshot.state] || snapshot.state || "未记录";
         const end = [events.at(-1)?.time, snapshot.updatedAt].filter(Boolean).sort((a, b) =>
@@ -1094,6 +1137,7 @@
         }
         lines.push("", "【运行经过】");
         if (batch.truncated) lines.push("保留日志已轮换，较早记录可能缺失。");
+        if (missingMeals) lines.push("部分进食明细未能读取或已轮换。");
         const timeline = compactTimeline(events, zones);
         if (!timeline.length) lines.push("暂无关键事件记录。");
         for (const line of timeline) lines.push(line);
@@ -1114,8 +1158,8 @@
      */
     function exportRuns(runs) {
         return asObjects(runs).filter((run) => run.runId && run.state !== "QUEUED")
-            .slice().sort((left, right) => asText(right.updatedAt || right.startedAt)
-                .localeCompare(asText(left.updatedAt || left.startedAt)));
+            .sort((left, right) => (Date.parse(right.updatedAt || right.startedAt) || 0)
+                - (Date.parse(left.updatedAt || left.startedAt) || 0));
     }
 
     const DIAGNOSTIC_HEADER = "序号\t时间\t运行ID\t阶段\t步骤\t模块\t类型\t接口/操作\t耗时毫秒\t合并次数\t详情";
@@ -1171,6 +1215,7 @@
         exportDiagnostics,
         exportCurrentRun,
         exportRuns,
+        logExportTarget,
         diagnosticLabel
     });
 })();

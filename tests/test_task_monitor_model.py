@@ -830,6 +830,85 @@ def test_download_fetches_complete_run_data_and_names_the_file_with_the_mod_vers
         assert result["name"].endswith(".txt") and "Stowling 版本：0.1.0-alpha.302" in result["text"]
 
 
+def test_export_keeps_paused_main_task_while_eating_and_merges_only_its_meals() -> None:
+    source = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
+    start = source.index("    async function exportMonitorLogs(")
+    handler = source[start:source.index("\n    }", start) + len("\n    }")]
+    result = _run_model("""
+        (async () => {
+            const Monitor = window.StowlingTaskMonitorModel;
+            const time = n => `2026-12-18T10:00:${String(n).padStart(2,"0")}Z`;
+            const run = (runId, taskId, state, first, last) => ({
+                runId, taskId, taskName: taskId === "food" ? "金萝卜" : "分类",
+                state, startedAt: time(first), updatedAt: time(last)
+            });
+            const state = {triggerStatuses: [{type:"FOOD_LEVEL_AT_OR_BELOW", targetTaskId:"food"}],
+                scans: [{id:"scan", finishedAt:time(12)}], runs: [
+                    run("before","food","SUCCEEDED",0,1), run("main","sort","WAITING",2,10),
+                    run("other","x","SUCCEEDED",5,6), run("first","food","SUCCEEDED",7,8),
+                    run("second","food","RUNNING",10,13), run("queued","x","QUEUED",15,15)
+                ]};
+            const events = [
+                ["main",3,"RUNNING","分类开始"], ["other",6,"SUCCEEDED","无关任务"],
+                ["main",7,"WAITING","第一次暂停"], ["first",8,"SUCCEEDED","第一次已进食"],
+                ["main",9,"RUNNING","第一次恢复"], ["main",10,"WAITING","第二次暂停"],
+                ["second",13,"RUNNING","正在吃第二根"]
+            ].map(([runId, n, operation, details], sequence) =>
+                ({runId,time:time(n),sequence,operation,details,kind:"STATE"}));
+            const requests = [];
+            const Stowling = {request: async path => {
+                const id = path.split("/").pop();
+                requests.push(id);
+                return {session:"s", context:{task:{name:"原分类配置"}},
+                    events:events.filter(event => event.runId === id)};
+            }, handleError: e => {throw e;}};
+            let file;
+            const downloadLog = (blob,name) => {file = {blob,name};};
+            """ + handler + """
+            await exportMonitorLogs();
+            return {requests,name:file.name,text:await file.blob.text()};
+        })()
+    """)
+    assert sorted(result["requests"]) == ["first", "main", "second"]
+    assert "task-log-main-" in result["name"]
+    text = result["text"]
+    assert "任务：分类" in text and "启动任务：原分类配置" in text
+    assert "无关任务" not in text and text.count("【金萝卜】") == 2
+    order = ["分类开始", "第一次暂停", "第一次已进食", "第一次恢复", "第二次暂停", "正在吃第二根", "【结果】"]
+    assert [text.index(part) for part in order] == sorted(text.index(part) for part in order)
+
+
+def test_finished_main_export_excludes_outside_meals_and_preserves_scan_and_food_fallbacks() -> None:
+    result = _run_model("""
+        (() => {
+            const m = window.StowlingTaskMonitorModel;
+            const time = n => `2026-12-18T10:00:0${n}Z`;
+            const task = (runId, taskId, start, end) => ({runId, taskId, state:"SUCCEEDED",
+                startedAt:time(start), updatedAt:time(end), taskName:"同名任务"});
+            const main = task("a","main",0,6), meal = task("b","eat",2,5), later = task("c","eat",7,8);
+            const state = {runs:[main,meal,later], eatingTaskIds:["eat"]};
+            const chosen = m.logExportTarget(state);
+            const event = (runId,sequence,n,operation,details) =>
+                ({sequence,runId,time:time(n),kind:"STATE",operation,details});
+            const batch = {session:"s",events:[event("a",3,3,"RUNNING","开始分类"),
+                event("a",6,6,"SUCCEEDED","完成分类")]};
+            const log = {session:"s",events:[event("b",2,2,"RUNNING","排队时的进食"),
+                event("b",4,4,"FAILED","食物不足"),event("b",7,6,"RUNNING","结束后的进食"),
+                event("other",5,5,"RUNNING","无关任务")]};
+            const text = m.exportCurrentRun(batch,"a",main,[{meal,log},{meal,log:null},
+                {meal,log:{session:"other",events:[event("b",5,5,"RUNNING","其他会话")]}}]);
+            const scan = m.logExportTarget({...state,scans:[{id:"scan",finishedAt:time(7)}]});
+            const only = m.logExportTarget({...state,runs:[meal,later]});
+            return {main:chosen.run.runId, meals:chosen.meals.map(r=>r.runId),
+                scan:scan.scan.id,only:only.run.runId,text};
+        })()
+    """)
+    assert (result["main"], result["meals"], result["scan"], result["only"]) == ("a", ["b"], "scan", "c")
+    text = result["text"]
+    assert "食物不足" in text and "部分进食明细" in text and "完成分类" in text
+    assert all(part not in text for part in ("排队时的进食", "结束后的进食", "无关任务", "其他会话"))
+
+
 def test_old_runs_report_missing_metadata_without_using_current_configuration() -> None:
     result = _run_model(
         """

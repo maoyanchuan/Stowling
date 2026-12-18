@@ -3344,6 +3344,34 @@ body[data-page="tasks"] .task-creator-dialog .move-task-option {
 }
 
 /* ===== 5c. Log Panel Filter Chips, Pinned Anomaly Card & Visual Log Timeline ===== */
+body[data-page="tasks"] .task-log-panel .rail-heading {
+    position: relative;
+}
+
+body[data-page="tasks"] .rail-log-hint {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 12px;
+    z-index: 2;
+    max-width: min(22rem, calc(100% - 24px));
+    padding: 7px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    box-shadow: 0 3px 12px #0002;
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.5;
+    pointer-events: none;
+}
+
+@media (any-hover: hover) {
+    body[data-page="tasks"] .rail-log-action:hover + .rail-log-hint {
+        display: block;
+    }
+}
+
 body[data-page="tasks"] .hero-monitor-grid .task-log-panel .rail-heading-title {
     display: flex;
     align-items: center;

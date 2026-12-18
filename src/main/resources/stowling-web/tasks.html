@@ -152,23 +152,24 @@
                                     </div>
                                     <div class="rail-heading-actions">
                                         <button id="export-task-logs" class="ghost rail-log-action"
-                                                type="button" aria-label="导出日志"
-                                                title="导出最近一次任务或扫描日志" disabled>
+                                                type="button" aria-label="导出日志" aria-describedby="export-task-hint" disabled>
                                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                                  stroke-width="1.8" stroke-linecap="round"
                                                  stroke-linejoin="round" aria-hidden="true">
                                                 <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
                                             </svg>
                                         </button>
+                                        <span class="rail-log-hint" id="export-task-hint">导出主任务日志（含期间的自动进食）或最近扫描日志</span>
                                         <button id="export-full-task-logs" class="ghost rail-log-action"
-                                                type="button" aria-label="完整导出" title="导出近期任务和 24 小时内的异常、卡死现场（重启后可导出，ZIP 最大 500 KB）" disabled>
+                                                type="button" aria-label="完整导出" aria-describedby="export-full-task-hint" disabled>
                                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                                                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                                 <path d="M4 4h16v4H4zM6 8v12h12V8M10 12h4" />
                                             </svg>
                                         </button>
+                                        <span class="rail-log-hint" id="export-full-task-hint">导出近期任务和 24 小时内的异常、卡死现场（重启后可导出，ZIP 最大 500 KB）</span>
                                         <button id="clear-task-logs" class="ghost rail-log-action"
-                                                type="button" aria-label="清空日志" title="清空日志" disabled>
+                                                type="button" aria-label="清空日志" disabled>
                                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                                  stroke-width="1.8" stroke-linecap="round"
                                                  stroke-linejoin="round" aria-hidden="true">
@@ -176,6 +177,7 @@
                                                 <path d="M10 11v5m4-5v5" />
                                             </svg>
                                         </button>
+                                        <span class="rail-log-hint">清空日志</span>
                                     </div>
                                 </div>
                                 <div id="task-log-pinned" class="log-pinned-wrap" aria-live="polite" hidden></div>

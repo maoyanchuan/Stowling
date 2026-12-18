@@ -25,6 +25,7 @@
         moveDraftRevision: "",
         moveOriginal: null,
         moveTasks: [],
+        eatingTaskIds: [],
         autoTaskCount: 0,
         autoEatTaskCount: 0,
         materialTaskCount: 0,
@@ -164,6 +165,8 @@
             const definitions = Array.isArray(tasks?.tasks)
                 ? tasks.tasks.map(Model.normalizeTask) : [];
             state.moveTasks = definitions.filter(Move.isMoveTask);
+            state.eatingTaskIds = definitions.filter(task => task.steps.length === 1
+                && task.steps[0].moduleId === "AUTO_EAT").map(task => task.id);
             state.coordinates = Coordinates.normalizeCoordinates(coordinates).coordinates;
             state.moveResourcesReady = true;
             if (state.moveDraft.id && !state.moveDirty) {
@@ -1645,10 +1648,8 @@
      * @returns {Promise<void>}
      */
     async function exportMonitorLogs(full = false) {
-        const [run] = Monitor.exportRuns(state.runs);
-        const [scan] = state.scans || [];
-        if (!full && scan && (!run || (Date.parse(scan.finishedAt) || 0)
-                > (Date.parse(run.updatedAt || run.startedAt) || 0))) {
+        const {run, scan, meals} = full ? {} : Monitor.logExportTarget(state);
+        if (scan) {
             try { await window.StowlingScanDiagnostics.download(scan.id); }
             catch (error) { Stowling.handleError(error, "导出扫描日志失败"); }
             return;
@@ -1668,9 +1669,15 @@
                 prefix = "stowling-diagnostics";
             } else {
                 const { runId } = run;
-                const batch = await Stowling.request(
-                    `/v1/task-diagnostics/run/${encodeURIComponent(runId)}`);
-                blob = new Blob([Monitor.exportCurrentRun(batch, runId, run)], { type: "text/plain;charset=utf-8" });
+                const readRun = id => Stowling.request(`/v1/task-diagnostics/run/${encodeURIComponent(id)}`);
+                const batch = await readRun(runId);
+                const mealLogs = [];
+                for (const meal of meals) {
+                    const log = await readRun(meal.runId).catch(() => null);
+                    mealLogs.push({meal, log});
+                }
+                const text = Monitor.exportCurrentRun(batch, runId, run, mealLogs);
+                blob = new Blob([text], { type: "text/plain;charset=utf-8" });
                 modVersion = batch.context?.versions?.stowling;
                 prefix = `stowling-task-log-${runId}`;
             }

@@ -98,17 +98,57 @@ def test_log_panel_has_summary_full_export_and_clear_buttons() -> None:
     assert segments.count("<i></i>") == 8
     assert monitor.index('id="task-progress-meter"') < monitor.index('id="task-log-list"')
     assert panel.count("<button ") == 3
-    for button_id, label, title in (
-        ("export-task-logs", "导出日志", "导出最近一次任务或扫描日志"),
+    for button_id, label, hint in (
+        ("export-task-logs", "导出日志", "导出主任务日志（含期间的自动进食）或最近扫描日志"),
         ("export-full-task-logs", "完整导出", "导出近期任务和 24 小时内的异常、卡死现场（重启后可导出，ZIP 最大 500 KB）"),
         ("clear-task-logs", "清空日志", "清空日志"),
     ):
         button = between(panel, f'<button id="{button_id}"', "</button>")
         assert f'aria-label="{label}"' in button
-        assert f'title="{title}"' in button
+        assert 'title=' not in button
+        after = panel.split(f'<button id="{button_id}"', 1)[1].split("</button>", 1)[1]
+        assert re.match(r'\s*<span class="rail-log-hint"[^>]*>' + re.escape(hint) + r'</span>', after)
         assert "<svg " in button
     assert "<select " not in panel
     assert "<input " not in panel
+
+
+@pytest.mark.parametrize("width", [1680, 390])
+def test_log_hints_follow_mouse_only_even_when_disabled_or_refreshing(width: int) -> None:
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runtime:
+        try:
+            browser = runtime.chromium.launch()
+        except playwright.Error as error:
+            pytest.skip(f"Playwright Chromium is required: {error}")
+        page = browser.new_page(viewport={"width": width, "height": 990})
+        page.set_content(re.sub(r"<script.*?</script>|<link[^>]+>", "", read("tasks.html"), flags=re.S))
+        for name in ("styles.css", "workbench.css", "pickup-task-settings.css"):
+            page.add_style_tag(content=read(name))
+        buttons = page.locator(".rail-log-action")
+        visible = page.locator(".rail-log-hint:visible")
+        for disabled in (True, False):
+            buttons.evaluate_all("(buttons,d) => buttons.forEach(b => b.disabled = d)", disabled)
+            for i in range(3):
+                button = buttons.nth(i)
+                button.scroll_into_view_if_needed()
+                bounds = button.bounding_box()
+                panel = page.locator(".task-log-panel").bounding_box()
+                assert bounds and panel
+                for x, y in [(3, 4), (bounds["width"] / 2, bounds["height"] / 2)]:
+                    page.mouse.move(bounds["x"] + x, bounds["y"] + y)
+                    page.evaluate("document.querySelector('#task-log-list').replaceChildren('刷新')")
+                    assert visible.count() == 1 and page.locator(".rail-log-hint").nth(i).is_visible()
+                    hint = visible.bounding_box()
+                    assert hint and panel["x"] <= hint["x"]
+                    assert hint["x"] + hint["width"] <= panel["x"] + panel["width"]
+                    assert hint["y"] + hint["height"] <= panel["y"] + panel["height"]
+        page.mouse.move(1, 1)
+        assert visible.count() == 0
+        buttons.first.focus()
+        page.keyboard.press("Tab")
+        assert visible.count() == 0
+        browser.close()
 
 
 def test_log_icons_download_one_current_run_file_and_clear_the_buffer() -> None:
@@ -121,9 +161,9 @@ def test_log_icons_download_one_current_run_file_and_clear_the_buffer() -> None:
     assert "ingestDiagnostics" not in javascript
     assert "/v1/task-diagnostics/since/" not in javascript
     assert 'elements.exportLogs.addEventListener("click", () => exportMonitorLogs())' in javascript
-    assert "const [run] = Monitor.exportRuns(state.runs)" in export
-    assert "/v1/task-diagnostics/run/${encodeURIComponent(runId)}" in export
-    assert "Monitor.exportCurrentRun(batch, runId, run)" in export
+    assert "Monitor.logExportTarget(state)" in export
+    assert "/v1/task-diagnostics/run/${encodeURIComponent(id)}" in export
+    assert "Monitor.exportCurrentRun(batch, runId, run, mealLogs)" in export
     assert export.count("downloadLog(") == 1
     assert '"text/plain;charset=utf-8"' in export
     assert "URL.createObjectURL(blob)" in javascript

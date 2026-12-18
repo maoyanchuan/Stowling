@@ -49,17 +49,34 @@ final class ClassificationTrips {
         if (offered != null) transport.report(offered, GlobalRoutePlanner.Result.UNCONFIRMED, 0);
     }
 
+    // Compare pending checks with all direct stops in the current preview. A
+    // check cannot release a slot or receive credit for a shipment.
+    ContainerTarget nextCheck(BlockPosition here, Set<String> deferred, List<ContainerTarget> checks) {
+        if (checks.isEmpty()) return null;
+        var direct = previous.values().stream().filter(c -> c.carried() > 0 && c.supply() == null
+                && !deferred.contains(c.id())).map(Cargo::destination).distinct().toList();
+        return firstBefore(here, checks, direct);
+    }
+
     // A source may have multiple different boxes for the same material. Pick one visit,
     // then wait for the actual box and remaining capacity before requesting another.
     static ContainerTarget first(BlockPosition here, Collection<ContainerTarget> choices) {
         if (choices.size() <= 1) return choices.stream().findFirst().orElse(null);
+        return firstBefore(here, new ArrayList<>(choices), List.of());
+    }
+
+    static ContainerTarget firstBefore(BlockPosition here, List<ContainerTarget> targets,
+            List<BlockPosition> deliveries) {
         var planner = new GlobalRoutePlanner();
-        var targets = new ArrayList<>(choices);
+        for (var point : deliveries) {
+            planner.put(new GlobalRoutePlanner.Work("deliver/" + point, point,
+                    GlobalRoutePlanner.Timing.DIRECT, -1, Set.of()));
+        }
         for (int i = 0; i < targets.size(); i++) {
             planner.put(new GlobalRoutePlanner.Work(Integer.toString(i), stand(targets.get(i)),
                     GlobalRoutePlanner.Timing.DIRECT, 0, Set.of()));
         }
-        var work = planner.plan(here, 0).stops().getFirst().work().getFirst();
-        return targets.get(Integer.parseInt(work.id()));
+        var id = planner.plan(here, 0).stops().getFirst().work().getFirst().id();
+        return id.startsWith("deliver/") ? null : targets.get(Integer.parseInt(id));
     }
 }

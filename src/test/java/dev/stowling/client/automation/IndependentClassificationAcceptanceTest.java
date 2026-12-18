@@ -962,6 +962,7 @@ class IndependentClassificationAcceptanceTest {
 
         assertEquals(Map.of(MinecraftItemIdentity.key(full), 1, MinecraftItemIdentity.key(partial), 1),
                 stock(OVERFLOW), result::message);
+        assertEquals(1, offers(OVERFLOW, false).size());
         assertEquals(List.of(Map.of()), boxesAt(LEFT));
         assertTrue(world.placements.isEmpty() && stock(EMPTY).isEmpty() && game.backpack.isEmpty());
     }
@@ -1805,6 +1806,28 @@ class IndependentClassificationAcceptanceTest {
         assertFalse(ClassificationRound.considerSpare(hot, StoragePolicy.DEFAULT, previous, GLASS, 8, 64));
     }
 
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void refillCostUsesTheActualReachOfTheDeliveryStand(boolean reachable) {
+        glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        stoneBin();
+        lockAllBut(2, 1);
+        game.backpack.setItem(9, glass(8));
+        game.backpack.setItem(10, new ItemStack(Items.STONE, 64));
+        var nearby = new BlockPosition(9, 64, 0);
+        routing(target(nearby, RegionStorageMode.NORMAL));
+        game.chest(nearby);
+        game.chest(SECOND, new ItemStack(Items.ANDESITE, 5));
+        game.chest(EMPTY, box());
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
+        world.inReach = (from, to) -> from.equals(to) || reachable && from.equals(NEXT) && to.equals(SECOND);
+        var result = complete(false);
+        assertEquals(reachable ? SECOND : EMPTY, game.visits.get(1).at(), game.visits::toString);
+        assertEquals(Map.of("minecraft:andesite", 5), stock(nearby));
+        assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
+        assertTrue(result.message().contains("已分 77 件，异常 0 条"), result::message);
+    }
+
     @Test void takesNearbySupplyBeforeReturningForDistantUnrelatedStock() {
         glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
         stoneBin();
@@ -2120,6 +2143,70 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(BIN));
         assertTrue(offers(BIN, true).isEmpty());
         assertFalse(game.containers.containsKey(SITE));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void plansRequiredChecksAlongsideTheRemainingDirectStops(boolean near) {
+        var store = new BlockPosition(near ? 10 : 32, 64, 0);
+        var rest = new BlockPosition(20, 64, 0);
+        world.bind(store, Blocks.GLASS.defaultBlockState(),
+                new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null, false, null, world.point(PARTIAL)));
+        game.chest(store);
+        game.chest(PARTIAL, box(glass(1)));
+        game.chest(rest);
+        routing(target(rest, RegionStorageMode.NORMAL));
+        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 3));
+        var task = world.classification(false);
+        until(task, () -> !offers(rest, false).isEmpty());
+        assertEquals(near, game.reads.contains(store), game.reads::toString);
+        assertTrue(offers(PARTIAL, true).isEmpty());
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(1, Collections.frequency(game.reads, store));
+        assertEquals(List.of(Map.of(GLASS, 9)), boxesAt(PARTIAL));
+        assertTrue(result.message().contains("已分 11 件，异常 0 条"), result::message);
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"room", "tight", "uncertain", "redirect"})
+    void finishesNearbyPackingBeforeTakingSealedCargoAway(String scenario) {
+        var store = new BlockPosition(48, 64, 0);
+        world.bind(store, Blocks.GLASS.defaultBlockState(),
+                new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null, false, null, world.point(PARTIAL)));
+        game.chest(store);
+        var almostFull = stacks(27);
+        almostFull[26] = glass(60);
+        game.chest(PARTIAL, box(almostFull));
+        game.chest(LEFT, glass(9));
+        game.chest(EMPTY, box());
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
+        boolean spare = !scenario.equals("tight");
+        if (!spare) lockAllBut(1, 1);
+        if (scenario.equals("uncertain")) {
+            game.fault = new MaterialCollectionWorld.Fault(store, false, 0, 1, false);
+            var stopped = finish(world.classification(false), TaskModuleState.FAILED);
+            assertFalse(stopped.unconfirmed().isEmpty());
+            assertEquals(store, game.visits.getLast().at());
+            assertEquals(List.of(Map.of(GLASS, 5)), boxesAt(PARTIAL));
+            assertTrue(stopped.message().contains("已分 5 件"), stopped::message);
+            return;
+        }
+        if (scenario.equals("redirect")) {
+            overflow();
+            game.fault = new MaterialCollectionWorld.Fault(store, false, 0, 0, false);
+            var redirected = complete(false);
+            assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(OVERFLOW));
+            assertEquals(List.of(Map.of(GLASS, 5)), boxesAt(PARTIAL));
+            assertTrue(redirected.message().contains("已分 9 件"), redirected::message);
+            assertTrue(world.context.workspace().managedItems().isEmpty());
+            return;
+        }
+        var result = complete(false);
+        assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(store));
+        assertEquals(List.of(Map.of(GLASS, 5)), boxesAt(PARTIAL));
+        assertEquals(spare ? store : PARTIAL, game.visits.getLast().at(), game.visits::toString);
+        assertEquals(1, Collections.frequency(game.reads, PARTIAL), game.reads::toString);
+        assertTrue(result.message().contains("已分 9 件，异常 0 条"), result::message);
+        assertTrue(world.context.workspace().managedItems().isEmpty());
     }
 
     @Test void boxOnlySendsPartialOutsideAndBorrowsItOnTheNextRun() {

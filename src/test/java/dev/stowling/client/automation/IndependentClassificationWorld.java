@@ -45,6 +45,7 @@ final class IndependentClassificationWorld {
     final MaterialCollectionWorld game = new MaterialCollectionWorld();
     final Set<BlockPosition> blocked = new HashSet<>();
     BlockPosition position = START;
+    java.util.function.BiPredicate<BlockPosition, BlockPosition> inReach = BlockPosition::equals;
     final List<ShulkerOperationsPort.PlaceRequest> placements = new ArrayList<>();
     final Map<BlockPosition, ShulkerOperationsPort.PlaceResult> placementFailures = new HashMap<>();
     final List<ShulkerOperationsPort.RecoverRequest> recoveries = new ArrayList<>();
@@ -104,7 +105,7 @@ final class IndependentClassificationWorld {
             }
             public NavigationStatus startInteraction(BlockPosition p, AreaBounds area) { return start(p); }
             public NavigationStatus status(BlockPosition p) { return start(p); }
-            public boolean isWithinInteractionRange(BlockPosition p) { return position.equals(p); }
+            public boolean isWithinInteractionRange(BlockPosition p) { return inReach.test(position, p); }
             public dev.stowling.schedule.StopOutcome requestStop() { return dev.stowling.schedule.StopOutcome.CLEAN; }
             public void cancel() {}
         };

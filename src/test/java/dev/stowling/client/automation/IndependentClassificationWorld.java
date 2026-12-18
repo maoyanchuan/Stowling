@@ -188,6 +188,20 @@ final class IndependentClassificationWorld {
                 registry.storageAutomation(), warehouses);
     }
 
+    TaskModuleExecutor delivery(WarehouseDelivery.Request request) {
+        var workspace = new TaskRunWorkspace();
+        workspace.configureCleanup(cleanup);
+        regions.put(source.id(), source);
+        workspace.configureAnomalies(anomalies, UUID.randomUUID(), "配送", UUID.randomUUID(), DIMENSION, Clock.systemUTC());
+        context = new TaskExecutionContext(registry.navigation(), registry.droppedItems(), registry.containerRegions(),
+                registry.containerTransfers(), registry.containerWithdrawals(), registry.containerInspections(),
+                registry.categoryMarkerCache(), registry.foodConsumption(), registry.categoryZones(), points,
+                regions, zones, workspace, registry.inventory(), registry.storageAutomation(), warehouses);
+        return new WarehouseDelivery(view, context, request, warehouse, containers, shulkers.forAccount(context),
+                target -> MinecraftStorageAutomation.constraints(context.shulkerPolicy(), DIMENSION, target,
+                        null, null, Set.of(), Set.of()));
+    }
+
     TaskModuleExecutor classification(boolean preprocess) {
         configure(preprocess);
         var port = shulkers.forAccount(context);

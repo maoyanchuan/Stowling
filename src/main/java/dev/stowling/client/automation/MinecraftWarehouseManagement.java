@@ -57,6 +57,13 @@ public final class MinecraftWarehouseManagement {
                 .resolve("stowling-robot-warehouse-cache.json"));
     }
 
+    /** Creates a lazy delivery. Scanning and inventory changes begin only when the caller starts it. */
+    WarehouseDelivery delivery(Minecraft client, TaskExecutionContext context, WarehouseDelivery.Request request,
+            MinecraftContainerModule containers, ShulkerOperationsPort boxes,
+            Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> placement) {
+        return new WarehouseDelivery(client, context, request, this, containers, boxes, placement);
+    }
+
     WarehouseModule requests(TaskExecutionContext context, MinecraftContainerModule containers,
             ShulkerOperationsPort shulkers, Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> sites,
             Function<ResourceReference, List<ContainerTarget>> sources) {

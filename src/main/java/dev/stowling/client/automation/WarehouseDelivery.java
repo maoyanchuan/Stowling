@@ -1,0 +1,217 @@
+package dev.stowling.client.automation;
+
+import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ShulkerOperationsPort;
+import dev.stowling.automation.TemporaryContainerResolver;
+import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.model.ResourceReference;
+import dev.stowling.v2.runtime.modules.*;
+import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.client.Minecraft;
+
+/** One managed delivery, from source survey through the last confirmed deposit or safe stop. */
+final class WarehouseDelivery implements TaskModuleExecutor {
+    enum Resume { EXCLUSIVE_PAUSE, SHARED_TURN }
+    enum FailurePolicy { STOP, SKIP_UNREADABLE }
+    record Request(ResourceReference source, List<ResourceReference> zones, FailurePolicy failures,
+            boolean preprocessSourceBoxes, WarehouseDeliveryPolicy policy) {
+        Request {
+            zones = List.copyOf(zones);
+            java.util.Objects.requireNonNull(failures);
+            if (source != null && source.equals(policy.pause().destination())) {
+                policy = policy.returnToSource();
+            }
+            if (!zones.isEmpty() && !policy.fixedTargets().isEmpty()) {
+                throw new IllegalArgumentException("不能同时指定固定箱和标记分区");
+            }
+        }
+    }
+
+    private final Minecraft client;
+    private final TaskExecutionContext context;
+    private final Request request;
+    private final WarehouseDeliveryPolicy.Labels labels;
+    private final MinecraftWarehouseManagement warehouses;
+    private final MinecraftContainerModule containers;
+    private final ShulkerOperationsPort boxes;
+    private final java.util.function.Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> placement;
+    private final String dimension;
+    private final WarehouseZoneSurvey survey;
+    private Map<ContainerTarget, ClassificationManifest> source;
+    private List<ContainerTarget> candidates;
+    private WarehouseModule.Stocktake stocktake;
+    private boolean stopping;
+    private boolean stopSent;
+    private boolean refreshingSources;
+    private boolean yieldPending;
+    private final Set<BlockPosition> skipped = new LinkedHashSet<>();
+    private TaskModuleResult terminal;
+    private WarehouseDistribution round;
+
+    void requestYield() {
+        if (round != null && !refreshingSources) round.requestYield();
+        else yieldPending = true;
+    }
+    boolean yielded() { return round != null && round.yielded(); }
+
+    void resume(Resume reason) {
+        if (!yielded()) return;
+        boolean reuse = reason == Resume.EXCLUSIVE_PAUSE && request.policy().pause().reuseIfUnchanged()
+                && !round.sourcesChangedDuringPause();
+        round.resumeTurn();
+        if (reuse) return;
+        refreshingSources = true;
+        candidates = null;
+        skipped.clear();
+    }
+
+    WarehouseDelivery(Minecraft client, TaskExecutionContext context, Request request,
+            MinecraftWarehouseManagement warehouses, MinecraftContainerModule containers,
+            ShulkerOperationsPort boxes,
+            java.util.function.Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> placement) {
+        this.client = client;
+        this.context = context;
+        this.request = request;
+        labels = request.policy().labels();
+        this.warehouses = warehouses;
+        this.containers = containers;
+        this.boxes = boxes;
+        this.placement = placement;
+        var scanner = new WorldScanModule(client);
+        dimension = client.level == null ? null : client.level.dimension().identifier().toString();
+        survey = new WarehouseZoneSurvey(client, context, containers, scanner, dimension,
+                request.zones());
+    }
+
+    @Override
+    public TaskModuleResult start() { return tick(); }
+
+    @Override
+    public TaskModuleResult tick() {
+        if (terminal != null) return terminal;
+        try {
+            return advance();
+        } catch (RuntimeException failure) {
+            cancel();
+            String reason = failure.getMessage() == null ? labels.operation() + "执行失败" : failure.getMessage();
+            return terminal = round == null ? TaskModuleResult.failed(reason) : round.finish(reason, Map.of(), true);
+        }
+    }
+
+    private TaskModuleResult advance() {
+        if (round != null && !refreshingSources) {
+            if (!context.navigation().isInDimension(dimension)) {
+                return terminal = round.finish("已离开" + labels.operation() + "任务所在维度", Map.of(), true);
+            }
+            var result = round.tick();
+            if (!pending(result)) terminal = result;
+            return result;
+        }
+        if (stopping) return settleStop();
+        if (dimension == null || !context.navigation().isInDimension(dimension)) {
+            cancel();
+            return terminal = preparationFailed(TaskModuleResult.failed("已离开" + labels.operation() + "任务所在维度"));
+        }
+        if (candidates == null) {
+            candidates = sourceContainers();
+            var warehouse = context.storageAutomation().warehouseManagement(context);
+            stocktake = request.failures() == FailurePolicy.STOP
+                    ? warehouse.stocktake(candidates) : warehouse.stocktakeBestEffort(candidates);
+        }
+        if (stocktake != null) {
+            var result = stocktake.tick();
+            if (pending(result)) return result;
+            if (!result.unconfirmed().isEmpty() || stocktake.cancelled()
+                    || result.state() == TaskModuleState.FAILED && (request.failures() == FailurePolicy.STOP || !stocktake.hasFailures())) {
+                return terminal = preparationFailed(result);
+            }
+            source = new LinkedHashMap<>();
+            var failed = new java.util.HashSet<ContainerTarget>();
+            for (var failure : stocktake.failures()) {
+                failed.add(failure.target());
+                skip(failure.target(), failure.reason());
+            }
+            for (var target : candidates) {
+                if (failed.contains(target)) continue;
+                var read = warehouses.lastSlotRead(context, target);
+                if (read.isPresent()) source.put(target, ClassificationManifest.from(read.get()));
+                else if (request.failures() == FailurePolicy.STOP) {
+                    return terminal = preparationFailed(TaskModuleResult.failed("缺少本轮盘点明细 " + target.position()));
+                } else skip(target, "缺少本轮表层盘点明细");
+            }
+            stocktake = null;
+        }
+        var checked = survey.tick();
+        if (pending(checked)) return checked;
+        if (checked.state() != TaskModuleState.SUCCEEDED) return terminal = preparationFailed(checked);
+        var backpack = ClassificationBatch.inspect(context);
+        var plan = new WarehouseDistribution.Order(java.util.Collections.unmodifiableMap(source), backpack,
+                survey.catalog(), request.preprocessSourceBoxes());
+        if (refreshingSources) {
+            round.applyStocktake(plan, skipped);
+            refreshingSources = false;
+        } else {
+            round = new WarehouseDistribution(client, context, plan, request.policy(),
+                    warehouses, containers, boxes, placement, skipped);
+        }
+        if (yieldPending) round.requestYield();
+        yieldPending = false;
+        return TaskModuleResult.running(labels.source() + "盘点完成，准备" + labels.operation());
+    }
+
+    private TaskModuleResult preparationFailed(TaskModuleResult result) {
+        return round == null ? result : round.finish(result.message(), result.unconfirmed(), true);
+    }
+
+    private List<ContainerTarget> sourceContainers() {
+        if (request.source() == null) return List.of();
+        var scan = CacheLocations.scan(context, request.source(), TemporaryContainerResolver.TYPES,
+                1_000_000, true);
+        if (!scan.succeeded()) throw new IllegalStateException(scan.message());
+        return scan.containers();
+    }
+
+    private void skip(ContainerTarget target, String reason) {
+        skipped.add(target.position());
+        context.workspace().recordAnomaly(target.position(), labels.source() + "盘点", "未核对来源箱，" + reason);
+    }
+
+    private static boolean pending(TaskModuleResult result) {
+        return result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING;
+    }
+
+    @Override
+    public void requestStop() {
+        stopping = true;
+        if (round != null) round.requestStop();
+    }
+
+    private TaskModuleResult settleStop() {
+        TaskModuleExecutor active = stocktake == null ? survey : stocktake;
+        if (active != null && !stopSent) {
+            active.requestStop();
+            stopSent = true;
+        }
+        if (active != null && !active.safeToStop()) {
+            var result = active.tick();
+            if (pending(result)) return result;
+            if (!result.unconfirmed().isEmpty()) return terminal = preparationFailed(result);
+        }
+        if (round != null) return terminal = round.finish(labels.operation() + "已停止", Map.of(), false);
+        return terminal = TaskModuleResult.succeeded(labels.operation() + "已停止，尚未搬运物品");
+    }
+
+    @Override
+    public boolean safeToStop() { return terminal != null; }
+
+    @Override
+    public void cancel() {
+        requestStop();
+        survey.cancel();
+        if (stocktake != null) stocktake.cancel();
+    }
+}

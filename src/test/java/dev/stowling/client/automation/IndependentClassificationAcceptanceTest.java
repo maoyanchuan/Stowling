@@ -73,6 +73,26 @@ class IndependentClassificationAcceptanceTest {
         game = world.game;
     }
 
+    @Test void fixedDeliveryUsesNoMarkersAndCombinesTwoKindsInOneTrip() {
+        game.chest(LEFT, glass(8), new ItemStack(Items.STONE, 12));
+        var bin = new ContainerTarget(BIN, "minecraft:barrel");
+        var policy = new WarehouseDeliveryPolicy(List.of(bin, bin), List.of(), null, false,
+                WarehouseDeliveryPolicy.Priority.ROUTE_COST, WarehouseDeliveryPolicy.LocalFallback.DISABLED,
+                new WarehouseDeliveryPolicy.Pause(null, false, false),
+                new WarehouseDeliveryPolicy.Labels("配送", "货源", "已送", "未匹配位置"));
+        var request = new WarehouseDelivery.Request(ResourceReference.parse("region:" + world.source.id()),
+                List.of(), WarehouseDelivery.FailurePolicy.STOP, false, policy);
+        var result = finish(world.delivery(request), TaskModuleState.SUCCEEDED);
+        assertTrue(result.message().contains("已送 20 件"), result::message);
+        assertFalse(result.message().contains("分类"));
+        assertEquals(Map.of(GLASS, 8, STONE, 12), stock(BIN));
+        assertTrue(stock(LEFT).isEmpty());
+        assertEquals(List.of(LEFT), game.reads);
+        assertEquals(List.of(LEFT, BIN), world.arrivals);
+        assertEquals(2, game.visits.size());
+        assertTrue(world.placements.isEmpty() && world.recoveries.isEmpty());
+    }
+
     private void glassBin(StoragePolicy policy) { world.bind(BIN, Blocks.GLASS.defaultBlockState(), policy); }
     private static StoragePolicy mixed(int slots, boolean refill) {
         return new StoragePolicy(StorageMode.MIXED, 0, true, null, refill, slots, null, refill);

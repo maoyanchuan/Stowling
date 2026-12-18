@@ -15,9 +15,12 @@ final class WarehouseCargo {
     final Map<ContainerTarget, Map<String, Integer>> sources = new LinkedHashMap<>();
     private final Map<String, ClassificationManifest.Entry> identities = new LinkedHashMap<>();
     private final WarehouseCatalog catalog;
+    private final WarehouseCatalog.Route fixed;
     private final TaskExecutionContext context;
 
-    WarehouseCargo(TaskExecutionContext context, WarehouseDistribution.Order plan) {
+    WarehouseCargo(TaskExecutionContext context, WarehouseDistribution.Order plan, WarehouseDeliveryPolicy policy) {
+        fixed = policy.fixedTargets().isEmpty() ? null
+                : new WarehouseCatalog.Route(0, policy.fixedTargets(), null, null);
         this.context = context;
         catalog = new WarehouseCatalog(plan.zones(), id -> {
             var options = context.categoryZones().get(id).categoryOptions();
@@ -71,6 +74,6 @@ final class WarehouseCargo {
     }
 
     WarehouseCatalog.Route route(String key, int stackLimit) {
-        return catalog.route(key, stackLimit);
+        return fixed != null ? fixed : catalog.route(key, stackLimit);
     }
 }

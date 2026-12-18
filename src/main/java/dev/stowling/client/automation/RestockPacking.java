@@ -32,7 +32,11 @@ public final class RestockPacking {
     }
     public record Trip(List<Loan> loans, int extraBoxes) {}
     public record Draw(Loan loan, String key, int count) {}
-    public record Cycle(RestockCraftBatches.Batch batch, List<Draw> draws, List<Loose> loose) {}
+    public record Cycle(RestockCraftBatches.Batch batch, List<Draw> draws, List<Loose> loose, List<Draw> beforePacking) {
+        Cycle(RestockCraftBatches.Batch batch, List<Draw> draws, List<Loose> loose) {
+            this(batch, draws, loose, List.of());
+        }
+    }
     public record Plan(int productBoxes, int extraBoxes, List<Trip> trips, List<Cycle> cycles, boolean carryLoose, String reason) {
         int items() { return cycles.stream().mapToInt(c -> c.batch().pack()).sum(); }
     }
@@ -257,16 +261,22 @@ public final class RestockPacking {
         for (int i = 0; i < cycles.size(); i++) {
             var cycle = cycles.get(i);
             int required = Math.ceilDiv(packed + cycle.batch().pack(), size);
-            if (stageTail && empty + extra < required) {
-                for (var draw : cycle.draws()) {
-                    if (remaining.getOrDefault(draw.loan(), 0) > draw.count())
-                        stageSource(cycles, i, draw.loan(), space.workspace(), limit);
-                }
-                cycle = cycles.get(i);
-            }
             for (var draw : cycle.draws()) {
                 var left = remaining.computeIfPresent(draw.loan(), (loan, count) -> count - draw.count());
                 if (left != null && left == 0) empty++;
+            }
+            if (empty + extra < required) {
+                // One cycle adds at most one box. Only stage a source that can actually be emptied.
+                var candidates = cycle.draws().stream().map(Draw::loan).distinct()
+                        .filter(l -> remaining.getOrDefault(l, 0) > 0)
+                        .sorted(Comparator.comparingInt(remaining::get)).toList();
+                for (var loan : candidates) {
+                    if (stageSource(cycles, i, loan, space.workspace(), limit, stageTail)) {
+                        remaining.remove(loan);
+                        empty++;
+                        break;
+                    }
+                }
             }
             packed += cycle.batch().pack();
             extra = Math.max(extra, Math.ceilDiv(packed, size) - empty);
@@ -274,9 +284,8 @@ public final class RestockPacking {
         return new Plan(boxes, extra, trips(load, extra, space), List.copyOf(cycles), false, "");
     }
 
-    // Empty a reusable source before crafting when its tail and all intermediate products fit.
-    private static void stageSource(List<Cycle> cycles, int start, Loan loan, int workspace,
-            ToIntFunction<String> limit) {
+    private static boolean stageSource(List<Cycle> cycles, int start, Loan loan, int workspace,
+            ToIntFunction<String> limit, boolean tryBeforeCraft) {
         var staged = new LinkedHashMap<String, Integer>();
         int last = start;
         for (int i = start + 1; i < cycles.size(); i++) {
@@ -285,34 +294,50 @@ public final class RestockPacking {
                 last = i;
             }
         }
-        if (staged.isEmpty()) return;
+        if (staged.isEmpty()) return false;
+        // A large intermediate can fill the entire backpack. The finished product may be
+        // much smaller, leaving room for the rest of the source just before packing.
+        boolean early = tryBeforeCraft && fits(cycles, start, last, loan, staged, workspace, limit, true);
+        if (!early && !fits(cycles, start, last, loan, staged, workspace, limit, false)) return false;
+        for (int i = start; i <= last; i++) {
+            var c = cycles.get(i);
+            var draws = new ArrayList<>(c.draws());
+            var beforePacking = new ArrayList<Draw>();
+            if (i == start) {
+                if (early) draws.removeIf(d -> {
+                    if (!d.loan().equals(loan)) return false;
+                    staged.merge(d.key(), d.count(), Math::addExact);
+                    return true;
+                });
+                staged.forEach((k, n) -> (early ? draws : beforePacking).add(new Draw(loan, k, n)));
+            } else draws.removeIf(d -> d.loan().equals(loan));
+            cycles.set(i, new Cycle(c.batch(), List.copyOf(draws), c.loose(), List.copyOf(beforePacking)));
+        }
+        return true;
+    }
+
+    private static boolean fits(List<Cycle> cycles, int start, int last, Loan loan, Map<String,Integer> staged,
+            int workspace, ToIntFunction<String> limit, boolean early) {
         var held = new HashMap<String, Integer>();
-        // Include earlier staged materials when checking physical backpack occupancy.
         for (int i = 0; i <= last; i++) {
             var c = cycles.get(i);
-            if (i == start) staged.forEach((k, n) -> held.merge(k, n, Math::addExact));
+            if (i == start && early) staged.forEach((k, n) -> held.merge(k, n, Math::addExact));
             for (var draw : c.draws()) {
                 if (i > start && draw.loan().equals(loan)) continue;
                 held.merge(draw.key(), draw.count(), Math::addExact);
             }
             c.loose().forEach(l -> held.merge(l.key(), l.count(), Math::addExact));
-            if (RestockCraftBatches.replay(c.batch().craft(), held, limit) > workspace) return;
-            c.batch().release().forEach((k, n) -> held.merge(k, -n, Integer::sum));
-            held.merge(c.batch().craft().targetKey(), -c.batch().pack(), Integer::sum);
+            if (RestockCraftBatches.replay(c.batch().craft(), held, limit) > workspace) return false;
+            var product = c.batch().craft().targetKey();
+            c.batch().release().forEach((k, n) -> {
+                if (!k.equals(product)) held.merge(k, -n, Integer::sum);
+            });
+            c.beforePacking().forEach(d -> held.merge(d.key(), d.count(), Math::addExact));
+            if (i == start && !early) staged.forEach((k, n) -> held.merge(k, n, Math::addExact));
+            if (RestockCraftBatches.slots(held, limit) > workspace) return false;
+            held.merge(product, -c.batch().pack(), Integer::sum);
         }
-        for (int i = start; i <= last; i++) {
-            var c = cycles.get(i);
-            var draws = new ArrayList<>(c.draws());
-            if (i == start) {
-                draws.removeIf(d -> {
-                    if (!d.loan().equals(loan)) return false;
-                    staged.merge(d.key(), d.count(), Math::addExact);
-                    return true;
-                });
-                staged.forEach((k, n) -> draws.add(new Draw(loan, k, n)));
-            } else draws.removeIf(d -> d.loan().equals(loan));
-            cycles.set(i, new Cycle(c.batch(), List.copyOf(draws), c.loose()));
-        }
+        return true;
     }
 
     // Loose ingredients stay in their source until the corresponding crafting cycle.

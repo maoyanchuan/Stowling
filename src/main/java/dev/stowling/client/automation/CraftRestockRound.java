@@ -1,6 +1,7 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ContainerStockSnapshot;
 import dev.stowling.automation.CraftingRecipeSnapshot;
 import dev.stowling.automation.ItemIdentity;
 import dev.stowling.automation.ShulkerOperationsPort;
@@ -86,6 +87,8 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
     private boolean cleaningAfterFailure;
     private int reused, delivered, plannedItems;
     private List<ContainerTarget> supplies = List.of();
+    private Function<ContainerTarget, Optional<ContainerStockSnapshot>> supplyReads;
+    private final Set<ContainerTarget> drawnFrom = new HashSet<>();
     private Map<BlockPosition,RestockStock> targetReads = Map.of();
     private final Map<ContainerTarget,RestockCargo.LooseRoom> spareRooms = new LinkedHashMap<>();
 
@@ -337,6 +340,8 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         if (stages != null) stages.reset();
         craftTargets = configuredTargets;
         supplies = game.supplies();
+        supplyReads = game.observationsFromNow();
+        drawnFrom.clear();
         if (supplies.isEmpty()) throw new IllegalStateException("打包空盒来源没有可用容器，请检查所选位置");
         sources = game.sources(supplies);
         stock = null;
@@ -1112,8 +1117,16 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                 if (batch != plan) retryTarget = true;
                 if (needed == 0) { schedule(batch); return; }
                 plannedItems = batch.items();
-                action("领取打包空盒", () -> exact(needed, counted ->
+                action("领取打包空盒", () -> {
+                    var pickupReads = game.observationsFromNow();
+                    return exact(needed, counted ->
                         game.supply(stocked.reversed(), needed, keys -> {
+                            drawnFrom.clear();
+                            for (var source : stocked) {
+                                var before = reads.get(source.physicalPosition());
+                                pickupReads.apply(source).filter(s -> s.occupiedSlots() < before.occupiedSlots())
+                                        .ifPresent(s -> drawnFrom.add(source));
+                            }
                             keys.forEach((key,n) -> {
                                 for (int i = 0; i < n; i++) {
                                     var box = new RestockCargo.Box(null,key,Map.of(),false);
@@ -1122,7 +1135,8 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                                 }
                             });
                             counted.accept(keys.values().stream().mapToInt(Integer::intValue).sum());
-                        }), ignored -> {}));
+                        }), ignored -> {});
+                });
                 next("安排本批搬运", () -> schedule(batch));
             });
         }));
@@ -1209,6 +1223,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                 if (!key.equals(target.item())) release(key,n);
             })));
             if (plan.carryLoose()) continue;
+            for (var draw : c.beforePacking()) draw(draw);
             next("装盒 · " + game.displayName(target.item()), () -> expand(() -> pack(c.batch().pack())));
         }
         next("回收工作区临时盒",this::beginSettlement);
@@ -1345,16 +1360,43 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
         recover(b);
     }
 
+    private int knownSpace(ContainerTarget chest) {
+        return supplyReads.apply(chest).map(s -> s.slots() - s.occupiedSlots()).orElse(-1);
+    }
+
+    private enum ReturnPriority { JUST_EMPTIED_SPACE, FITS, PARTIAL, UNKNOWN, FULL }
+
+    private List<ContainerTarget> returnOrder(int count) {
+        var priority = new HashMap<ContainerTarget, ReturnPriority>();
+        for (var chest : supplies) {
+            int space = knownSpace(chest);
+            if (space < 0) priority.put(chest, ReturnPriority.UNKNOWN);
+            else if (space == 0) priority.put(chest, ReturnPriority.FULL);
+            else if (space < count) priority.put(chest, ReturnPriority.PARTIAL);
+            else priority.put(chest, drawnFrom.contains(chest) ? ReturnPriority.JUST_EMPTIED_SPACE : ReturnPriority.FITS);
+        }
+        // Preserve the route within each group. Unknown and previously full chests remain fallbacks.
+        return game.route(supplies, t -> t).stream().sorted(Comparator.comparing(priority::get)).toList();
+    }
+
     private void returnEmpties(List<RestockCargo.Box> boxes) {
+        returnEmpties(boxes, null);
+    }
+
+    private void returnEmpties(List<RestockCargo.Box> boxes, ContainerTarget onWay) {
         var byKey = new LinkedHashMap<String, List<RestockCargo.Box>>();
         for (var b : boxes) {
             if (b.held && b.contents.isEmpty() && b.packed == 0)
                 byKey.computeIfAbsent(b.key, k -> new ArrayList<>()).add(b);
         }
-        byKey.forEach((key, batch) -> action("归还多余空盒", () ->
-                exact(batch.size(), cb -> game.deposit(supplies, key, batch.size(), cb), n -> {
-                    for (int i = 0; i < n; i++) batch.get(i).held = false;
-                })));
+        byKey.forEach((key, batch) -> action(onWay == null ? "归还多余空盒" : "顺路归还空盒", () -> {
+            IntConsumer received = n -> {
+                for (int i = 0; i < n; i++) batch.get(i).held = false;
+            };
+            // A changed chest may take only part of the load. Carry the remainder through delivery.
+            if (onWay != null) return game.depositInOrder(List.of(onWay), key, batch.size(), received);
+            return exact(batch.size(), cb -> game.depositInOrder(returnOrder(batch.size()), key, batch.size(), cb), received);
+        }));
     }
 
     private void recover(RestockCargo.Box b) {
@@ -1488,8 +1530,44 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                 if (stopping || turnDue || foodPause == FoodPause.REQUESTED) recoverForReturn(b, cargo.boxes);
                 else if (b.packed > 0) recover(b);
             }
+            if (!stopping && !turnDue && foodPause == FoodPause.NONE
+                    && cargo.boxes.stream().anyMatch(b -> b.placed != null && b.packed == 0))
+                next("核对随行盒位", () -> expand(this::collectForDelivery));
         }));
         next("安排送回" + game.displayName(target.item()),this::deliver);
+    }
+
+    private boolean mayContinueTarget() {
+        return retryTarget && (direct || quota.available(target) > 0)
+                && !turnDue && !stopping && foodPause == FoodPause.NONE;
+    }
+
+    private void collectForDelivery() {
+        boolean continuing = mayContinueTarget();
+        boolean keepEmpty = continuing;
+        // Keep working room for borrowing a partial box and unpacking loose deliveries.
+        int reserve = gap != null && gap.rooms().stream().anyMatch(r -> r.unpackedSpace() > 0) ? 2 : 0;
+        int free = game.freeBoxSlots() - reserve;
+        for (var b : cargo.boxes) {
+            if (free <= 0) break;
+            if (b.placed == null || b.packed > 0) continue;
+            if (continuing && b.loan && !b.contents.isEmpty()) continue;
+            if (keepEmpty && b.contents.isEmpty()) {
+                keepEmpty = false;
+                continue;
+            }
+            recover(b);
+            free--;
+        }
+    }
+
+    private void returnOnWay(ContainerTarget destination) {
+        var empties = cargo.boxes.stream().filter(b -> b.held && b.packed == 0 && b.contents.isEmpty()).toList();
+        if (empties.isEmpty() || stopping || turnDue || foodPause != FoodPause.NONE) return;
+        var first = returnOrder(empties.size()).getFirst();
+        if (knownSpace(first) < empties.size()
+                || !game.route(List.of(destination, first), t -> t).getFirst().equals(first)) return;
+        returnEmpties(empties, first);
     }
 
     private void deliver() {
@@ -1510,6 +1588,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
                     shipments.computeIfAbsent(allocation.target(), k -> new ArrayList<>()).add(b);
                 }
             }
+            if (!shipments.isEmpty()) returnOnWay(shipments.keySet().iterator().next());
             shipments.forEach(this::sendBoxes);
             for (var allocation : delivery.allocations()) {
                 if (allocation.loose()>0) sendLoose(allocation.target(),allocation.loose());
@@ -1704,8 +1783,7 @@ final class CraftRestockRound implements TaskModuleExecutor.FoodPausable, TaskFl
             for (var e : Map.copyOf(cargo.returns).entrySet()) route(e.getKey(),e.getValue(),cargo.returns,byproducts);
         }));
         returnLooseMaterials();
-        boolean another = retryTarget && delivered > 0 && delivered >= plannedItems
-                && (direct || quota.available(target) > 0) && !turnDue && !stopping && foodPause == FoodPause.NONE;
+        boolean another = mayContinueTarget() && delivered > 0 && delivered >= plannedItems;
         var retiring = new ArrayList<RestockCargo.Box>();
         boolean keepEmpty = another;
         for (var b : List.copyOf(cargo.boxes)) {

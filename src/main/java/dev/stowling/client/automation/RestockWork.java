@@ -1,6 +1,7 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ContainerStockSnapshot;
 import dev.stowling.automation.CraftingRecipeSnapshot;
 import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.automation.WorkstationType;
@@ -8,6 +9,7 @@ import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.runtime.modules.*;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 
 /** Physical operations settle once, including confirmed partial quantities on failure. */
@@ -24,6 +26,7 @@ interface RestockWork {
     boolean needsCheck(ContainerTarget target, String item);
     Optional<RestockStock> reusable(ContainerTarget target);
     Optional<RestockStock> recorded(ContainerTarget target);
+    Function<ContainerTarget, Optional<ContainerStockSnapshot>> observationsFromNow();
     TaskModuleExecutor inspect(List<ContainerTarget> targets, Consumer<Map<BlockPosition, RestockStock>> done);
     CraftingModule crafting();
     RestockPacking.Plan plan(RestockTargets.Gap gap, RestockSources.Ledger stock, CraftingRecipeSnapshot recipes);
@@ -42,7 +45,10 @@ interface RestockWork {
     int pickupRoom(String key, int limit, int reserveBoxSlots);
     TaskModuleExecutor recover(PlacedBox box, Consumer<RecoveredBox> done);
     TaskModuleExecutor take(ContainerTarget source, String key, int n, IntConsumer done);
-    TaskModuleExecutor deposit(List<ContainerTarget> targets, String key, int n, IntConsumer done);
+    default TaskModuleExecutor deposit(List<ContainerTarget> targets, String key, int n, IntConsumer done) {
+        return depositInOrder(route(targets, t -> t), key, n, done);
+    }
+    TaskModuleExecutor depositInOrder(List<ContainerTarget> targets, String key, int n, IntConsumer done);
     TaskModuleExecutor depositBoxes(ContainerTarget target, Map<String,Integer> counts, Consumer<Map<String,Integer>> done);
     TaskModuleExecutor craft(CraftingRecipeSnapshot book, CraftingPlan plan, Consumer<CraftingExecutionResult> done);
 }

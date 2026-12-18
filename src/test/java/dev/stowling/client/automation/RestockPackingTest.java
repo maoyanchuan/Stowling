@@ -158,6 +158,36 @@ class RestockPackingTest {
         verifyPhysicalDraws(fallback, restricted);
     }
 
+    @Test void tailFitsTheFinishedProductButWouldCrowdOutTheNextIntermediate() {
+        var space = new RestockPacking.Space(18, 2, 18);
+        var plan = plan("product", 1, inventory(box(Map.of("log", 864))), space,
+                PLANKS, recipe("product", 1, "plank", "plank"));
+        var first = plan.cycles().getFirst();
+        assertEquals(576, first.batch().pack());
+        assertEquals(288, first.batch().withdraw().get("log"));
+        // Nine stacks of product plus nine of logs fit now. The next 18 stacks of
+        // planks would still have to share the backpack with the third cycle's logs.
+        assertEquals(1, plan.extraBoxes());
+        assertTrue(first.beforePacking().isEmpty());
+        verifyPhysicalDraws(plan, space);
+    }
+
+    @Test void mixedSourceCanStageSeveralIngredientsButMustLeaveUnrelatedContentsAlone() {
+        var space = new RestockPacking.Space(27, 1, 27);
+        var product = recipe("product", 1, "plank", "board");
+        var board = recipe("board", 4, "wood");
+        var mixed = inventory(box(Map.of("log", 416, "wood", 416)));
+        var plan = plan("product", 1, mixed, space, PLANKS, board, product);
+        assertEquals(0, plan.extraBoxes());
+        assertEquals(2, plan.cycles().getFirst().beforePacking().size());
+        verifyPhysicalDraws(plan, space);
+        var leftovers = inventory(box(Map.of("log", 416, "wood", 416, "other", 1)));
+        var fallback = plan("product", 1, leftovers, space, PLANKS, board, product);
+        assertEquals(1, fallback.extraBoxes());
+        assertTrue(fallback.cycles().stream().allMatch(c -> c.beforePacking().isEmpty()));
+        verifyPhysicalDraws(fallback, space);
+    }
+
     @Test void packsEveryExpansionBatchBeforeTakingMoreFromTheSource() {
         var space = new RestockPacking.Space(20, 1, 20);
         var many = plan("product", 4, inventory(box(Map.of("raw", 1728))), space, recipe("product", 4, "raw"));
@@ -233,8 +263,13 @@ class RestockPackingTest {
                     left -= n;
                 }
             }
-            batch.release().forEach((k, n) -> held.merge(k, -n, Integer::sum));
+            batch.release().forEach((k, n) -> {
+                if (!k.equals(batch.craft().targetKey())) held.merge(k, -n, Integer::sum);
+            });
+            c.beforePacking().forEach(draw);
+            assertTrue(RestockCraftBatches.slots(held, RestockPackingTest::limit) <= space.workspace());
             held.merge(batch.craft().targetKey(), -batch.pack(), Integer::sum);
+            held.merge(batch.craft().targetKey(), -batch.release().getOrDefault(batch.craft().targetKey(),0), Integer::sum);
             packed += batch.pack();
             long empties = boxContents.values().stream().filter(m -> m.values().stream().allMatch(n -> n == 0)).count();
             assertTrue(Math.ceilDiv(packed, 1728) <= plan.extraBoxes() + empties);

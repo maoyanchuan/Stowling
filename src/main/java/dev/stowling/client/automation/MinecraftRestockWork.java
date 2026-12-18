@@ -150,6 +150,10 @@ final class MinecraftRestockWork implements RestockWork {
         return RestockStock.recorded(context.workspace().warehouse(), target);
     }
 
+    public Function<ContainerTarget, Optional<ContainerStockSnapshot>> observationsFromNow() {
+        return context.workspace().warehouse().observationsFromNow();
+    }
+
     public TaskModuleExecutor inspect(List<ContainerTarget> targets, Consumer<Map<BlockPosition,RestockStock>> done) {
         var freshReads = context.workspace().warehouse().observationsFromNow();
         var read = warehouse.stocktakeBestEffort(targets);
@@ -310,8 +314,8 @@ final class MinecraftRestockWork implements RestockWork {
         });
     }
 
-    public TaskModuleExecutor deposit(List<ContainerTarget> targets, String key, int n, IntConsumer done) {
-        var transfer = transfers.deposit(route(targets, t -> t), Map.of(key,n), (req,r) -> {});
+    public TaskModuleExecutor depositInOrder(List<ContainerTarget> targets, String key, int n, IntConsumer done) {
+        var transfer = transfers.deposit(targets, Map.of(key,n), (req,r) -> {});
         return settled(transfer, r -> { done.accept(transfer.confirmed().getOrDefault(key,0)); return r; });
     }
 

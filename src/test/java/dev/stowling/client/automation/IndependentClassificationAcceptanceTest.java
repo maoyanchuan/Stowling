@@ -1796,16 +1796,77 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(Map.of(STONE, 6), stock(NEXT));
     }
 
+    @Test void lostReceiverIsReplannedWithOtherLoansBeforeGoingForALongShellTrip() {
+        var remote = new BlockPosition(70, 64, 0);
+        glassBin(mixed(0, false));
+        world.bind(NEXT, Blocks.STONE.defaultBlockState(), mixed(0, false));
+        game.chest(LEFT, glass(9), new ItemStack(Items.STONE, 7));
+        game.chest(BIN);
+        game.chest(NEXT, box(new ItemStack(Items.STONE, 1)));
+        game.chest(remote, box());
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(remote), false, 0));
+        var task = world.classification(false);
+        until(task, () -> !offers(LEFT, true).isEmpty());
+        world.context.workspace().warehouse().observe(new ContainerTarget(BIN, "minecraft:barrel"),
+                CacheSnapshot.from(27, List.of(box(glass(2)))));
+        world.context.workspace().warehouse().observe(new ContainerTarget(NEXT, "minecraft:barrel"),
+                CacheSnapshot.from(27, List.of(box(new ItemStack(Items.STONE, 1)))));
+        finish(task, TaskModuleState.SUCCEEDED);
+        var visits = game.visits.stream().map(MaterialCollectionWorld.Visit::at).toList();
+        assertTrue(visits.indexOf(NEXT) >= 0 && visits.indexOf(NEXT) < visits.indexOf(remote), visits::toString);
+        assertEquals(1, offers(remote, true).size());
+        assertEquals(List.of(Map.of(GLASS, 9)), boxesAt(BIN));
+        assertEquals(List.of(Map.of(STONE, 8)), boxesAt(NEXT));
+        assertTrue(game.backpack.isEmpty());
+    }
+
+    @Test void replacedReceiverUsesTheNewIdentityWithoutBorrowingAnEmptyBox() {
+        glassBin(mixed(0, false));
+        game.chest(LEFT, glass(9));
+        game.chest(BIN, box(glass(6)));
+        game.chest(EMPTY, box());
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
+        var task = world.classification(false);
+        until(task, () -> !offers(LEFT, true).isEmpty());
+        world.context.workspace().warehouse().observe(new ContainerTarget(BIN, "minecraft:barrel"),
+                CacheSnapshot.from(27, List.of(box(glass(2)))));
+        finish(task, TaskModuleState.SUCCEEDED);
+        assertTrue(offers(EMPTY, true).isEmpty());
+        assertEquals(List.of(Map.of(GLASS, 15)), boxesAt(BIN));
+        assertTrue(game.backpack.isEmpty());
+    }
+
+    @Test void staleBoxOnlyReadIsCheckedBeforeDispatchingASeparateSupplyTrip() {
+        glassBin(new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null));
+        game.chest(LEFT, glass(11));
+        game.chest(BIN, box(glass(10)));
+        game.chest(EMPTY, box());
+        world.cleanup = new TaskCleanupPolicy(null, TaskResumeMode.RESTART, List.of(), null,
+                new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
+        var task = world.classification(false);
+        until(task, () -> !offers(LEFT, true).isEmpty());
+        var target = new ContainerTarget(BIN, "minecraft:barrel");
+        var ledger = world.context.workspace().warehouse();
+        ledger.observe(target, CacheSnapshot.from(27, List.of()));
+        ledger.recheck(target);
+        finish(task, TaskModuleState.SUCCEEDED);
+        assertTrue(game.reads.contains(BIN));
+        assertFalse(game.reads.contains(EMPTY));
+        assertEquals(List.of(Map.of(GLASS, 21)), boxesAt(BIN));
+    }
+
     @Test void onlyFreshOrFrequentBoxStorageSuggestsASpare() {
         var hot = new dev.stowling.v2.runtime.modules.SmartRefresh.Advice(true, false, true, false, 1, 4);
         var cold = new dev.stowling.v2.runtime.modules.SmartRefresh.Advice(true, false, false, false, 1, 0);
         var old = new WarehouseDepositQuery.PackingEstimate(0, 0, 1, false, false);
-        assertTrue(ClassificationRound.considerSpare(hot, old));
-        assertFalse(ClassificationRound.considerSpare(cold, old));
-        assertTrue(ClassificationRound.considerSpare(cold, new WarehouseDepositQuery.PackingEstimate(0, 0, 1, false, true)));
-        assertFalse(ClassificationRound.considerSpare(hot, new WarehouseDepositQuery.PackingEstimate(8, 0, 0, false, true)));
-        assertFalse(ClassificationRound.considerSpare(hot, new WarehouseDepositQuery.PackingEstimate(0, 4, 1, false, true)));
-        assertFalse(ClassificationRound.considerSpare(new SmartRefresh.Advice(true, true, true, false, 1, 4), old));
+        assertTrue(WarehouseDistribution.considerSpare(hot, old));
+        assertFalse(WarehouseDistribution.considerSpare(cold, old));
+        assertTrue(WarehouseDistribution.considerSpare(cold, new WarehouseDepositQuery.PackingEstimate(0, 0, 1, false, true)));
+        assertFalse(WarehouseDistribution.considerSpare(hot, new WarehouseDepositQuery.PackingEstimate(8, 0, 0, false, true)));
+        assertFalse(WarehouseDistribution.considerSpare(hot, new WarehouseDepositQuery.PackingEstimate(0, 4, 1, false, true)));
+        assertFalse(WarehouseDistribution.considerSpare(new SmartRefresh.Advice(true, true, true, false, 1, 4), old));
     }
 
     @ParameterizedTest @ValueSource(booleans = {true, false})

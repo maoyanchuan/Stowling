@@ -4,30 +4,23 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ShulkerOperationsPort;
 import dev.stowling.automation.TemporaryContainerResolver;
 import dev.stowling.domain.BlockPosition;
-import dev.stowling.v2.category.CategoryRuleResult;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.ClassificationRouting;
 import dev.stowling.v2.model.ContainerCacheRefresh;
-import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
 import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.runtime.modules.*;
-import java.util.ArrayDeque;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import net.minecraft.client.Minecraft;
 
 /** Independent task. All operations run on the client thread, one warehouse or sample visit at a time. */
 final class IndependentClassification implements TaskModuleExecutor.Yieldable {
-    record Plan(Map<ContainerTarget, ClassificationManifest> source, ClassificationBatch backpack,
-            Map<UUID, CategoryRuleResult> zones, boolean preprocessSourceBoxes) {}
-
     private final Minecraft client;
     private final TaskExecutionContext context;
     private final TaskStep step;
@@ -39,21 +32,16 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
     private final java.util.function.Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> placement;
     private final WorldScanModule scanner;
     private final String dimension;
-    private final ArrayDeque<ResourceReference> remainingZones;
+    private final WarehouseZoneSurvey survey;
     private Map<ContainerTarget, ClassificationManifest> source;
-    private final Map<UUID, CategoryRuleResult> zones = new LinkedHashMap<>();
     private List<ContainerTarget> candidates;
     private WarehouseModule.Stocktake stocktake;
-    private ClassificationZoneSurvey survey;
-    private final ArrayDeque<ContainerTarget> samples = new ArrayDeque<>();
-    private WarehouseVisit visit;
-    private MinecraftContainerModule.StorageRequest sampleRead;
     private boolean stopping;
     private boolean stopSent;
     private boolean refreshingSources;
     private final Set<BlockPosition> skipped = new LinkedHashSet<>();
     private TaskModuleResult terminal;
-    private ClassificationRound round;
+    private WarehouseDistribution round;
 
     public void requestYield(boolean immediate) {
         if (round != null) round.requestYield();
@@ -89,7 +77,8 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
         this.placement = placement;
         scanner = new WorldScanModule(client);
         dimension = client.level == null ? null : client.level.dimension().identifier().toString();
-        remainingZones = new ArrayDeque<>(ContainerCacheRefresh.readTargets(step.parameters()));
+        survey = new WarehouseZoneSurvey(client, context, containers, scanner, dimension,
+                ContainerCacheRefresh.readTargets(step.parameters()));
     }
 
     @Override
@@ -146,10 +135,12 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
             }
             stocktake = null;
         }
-        if (!remainingZones.isEmpty()) return surveyNext();
+        var checked = survey.tick();
+        if (pending(checked)) return checked;
+        if (checked.state() != TaskModuleState.SUCCEEDED) return terminal = preparationFailed(checked);
         var backpack = ClassificationBatch.inspect(context);
-        var plan = new Plan(java.util.Collections.unmodifiableMap(source), backpack,
-                java.util.Collections.unmodifiableMap(zones),
+        var plan = new WarehouseDistribution.Order(java.util.Collections.unmodifiableMap(source), backpack,
+                survey.catalog(),
                 Boolean.parseBoolean(step.parameters().get("sourceBoxPreprocessingEnabled")));
         if (refreshingSources) {
             round.applyStocktake(plan, skipped);
@@ -159,7 +150,7 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
         var destination = context.workspace().cleanupPolicy().destinationRef();
         var interruption = destination == null || destination.equals(sourceRef.encode())
                 ? null : ResourceReference.parse(destination);
-        round = new ClassificationRound(client, context, plan, routing, interruption,
+        round = new WarehouseDistribution(client, context, plan, routing, interruption,
                 warehouses, containers, boxes, placement, skipped);
         return TaskModuleResult.running("盘点完成，准备认领本轮分类货");
     }
@@ -204,40 +195,6 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
         context.workspace().recordAnomaly(target.position(), "待分类区盘点", "未核对来源箱，" + reason);
     }
 
-    private TaskModuleResult surveyNext() {
-        var ref = remainingZones.element();
-        if (survey == null) {
-            var zone = context.categoryZones().get(ref.uuid());
-            if (zone == null) return terminal = TaskModuleResult.failed("引用的分类区不存在");
-            survey = new ClassificationZoneSurvey(scanner::scan, zone, dimension, client.level.getMinY(), client.level.getMaxY());
-            samples.addAll(survey.samples());
-        }
-        if (!samples.isEmpty()) {
-            var target = samples.element();
-            if (visit == null) {
-                visit = new WarehouseVisit(context.navigation(), target, () -> {
-                    sampleRead = containers.interact(context, target, new ContainerInteraction(
-                            ContainerInteraction.Operation.OPEN, ResourceReference.output("marker"), "", 0));
-                    return sampleRead;
-                });
-            }
-            var result = visit.tick();
-            if (pending(result)) return result;
-            if (result.state() != TaskModuleState.SUCCEEDED) return terminal = result;
-            if (!sampleRead.hasFinalObservation()) return terminal = TaskModuleResult.failed("未取得样品箱表层明细");
-            survey.recordSample(target, sampleRead.contents().stream().filter(stack -> !stack.isEmpty())
-                    .map(MinecraftItemIdentity::base).distinct().toList());
-            visit = null;
-            sampleRead = null;
-            samples.remove();
-            return TaskModuleResult.running("已读取样品箱 " + target.position());
-        }
-        zones.put(ref.uuid(), survey.resolve());
-        remainingZones.remove();
-        survey = null;
-        return TaskModuleResult.running("已识别分类区");
-    }
-
     private static boolean pending(TaskModuleResult result) {
         return result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING;
     }
@@ -249,7 +206,7 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
     }
 
     private TaskModuleResult settleStop() {
-        TaskModuleExecutor active = visit != null ? visit : stocktake;
+        TaskModuleExecutor active = stocktake == null ? survey : stocktake;
         if (active != null && !stopSent) {
             active.requestStop();
             stopSent = true;
@@ -269,7 +226,7 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
     @Override
     public void cancel() {
         requestStop();
-        if (visit != null) visit.cancel();
+        survey.cancel();
         if (stocktake != null) stocktake.cancel();
     }
 }

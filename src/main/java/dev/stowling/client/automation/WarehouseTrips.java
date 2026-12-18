@@ -9,11 +9,23 @@ import dev.stowling.v2.runtime.modules.TransportPlanner.Action;
 import dev.stowling.v2.runtime.modules.TransportPlanner.Cargo;
 import java.util.*;
 
-/** Classification's view of confirmed stock. Only the offered action can own a receipt. */
-final class ClassificationTrips {
+/** Transport view of confirmed stock. Only the offered action can own a receipt. */
+final class WarehouseTrips {
     private final TransportPlanner transport = GlobalRoutePlanner.transport(List.of());
     private final Map<String, Cargo> previous = new LinkedHashMap<>();
     private Action offered;
+    private List<Action> preview = List.of();
+
+    // Coalesce stock from this physical opening, including a later planned return.
+    // The caller clips additional lines to actual main capacity and recovery space.
+    Map<String, Integer> pickupBatch() {
+        var batch = new LinkedHashMap<String, Integer>();
+        for (var action : preview) {
+            if (action.kind() == TransportPlanner.Kind.LOAD && action.stand().equals(offered.stand()))
+                batch.putIfAbsent(action.id(), action.count());
+        }
+        return batch;
+    }
 
     static BlockPosition stand(ContainerTarget target) {
         var area = target.standingArea();
@@ -24,6 +36,11 @@ final class ClassificationTrips {
 
     // Hide ineligible work (e.g. boxes awaiting unpacking) without losing trip and retry history.
     Action next(BlockPosition here, BackpackModule.Contents pack, Collection<Cargo> available) {
+        return next(here, pack, available, Map.of());
+    }
+
+    Action next(BlockPosition here, BackpackModule.Contents pack, Collection<Cargo> available,
+            Map<String, TransportPlanner.Handling> handling) {
         var current = new LinkedHashMap<String, Cargo>();
         for (var item : available) current.put(item.id(), item);
         for (var old : previous.values()) {
@@ -34,8 +51,11 @@ final class ClassificationTrips {
         previous.clear();
         previous.putAll(current);
         current.values().forEach(transport::update);
-        var actions = transport.plan(here, pack.cargoFreeSlots(), pack.freeSlots()).actions();
-        offered = actions.isEmpty() ? null : actions.getFirst();
+        preview = handling.isEmpty()
+                ? transport.plan(here, pack.cargoFreeSlots(), pack.freeSlots()).actions()
+                : transport.plan(here, new TransportPlanner.Space(pack.cargoFreeSlots(),
+                        pack.hotbarFreeSlots()), handling).actions();
+        offered = preview.isEmpty() ? null : preview.getFirst();
         return offered;
     }
 

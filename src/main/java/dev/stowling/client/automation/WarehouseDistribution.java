@@ -15,18 +15,25 @@ import java.util.function.Function;
 import net.minecraft.client.Minecraft;
 
 import static dev.stowling.client.automation.ClassificationManifest.Kind.*;
-import static dev.stowling.client.automation.ClassificationTrips.stand;
+import static dev.stowling.client.automation.WarehouseTrips.stand;
 
 /** The active batch owns only confirmed cargo. The finite source lists never include returned overflow. */
-final class ClassificationRound implements TaskModuleExecutor {
+final class WarehouseDistribution implements TaskModuleExecutor {
+    record Order(Map<ContainerTarget, ClassificationManifest> source, ClassificationBatch backpack,
+            Map<UUID, dev.stowling.v2.category.CategoryRuleResult> zones, boolean preprocessSourceBoxes) {}
+
+    private final WarehouseStoragePlan allocations;
+    private BlockPosition approvedSupply;
+    private final Set<ContainerTarget> failedReceivers = new HashSet<>();
+
     private enum Phase { LOADING, DELIVERING }
     private enum Stage { CATEGORY, LOCAL, OVERFLOW, UNCLASSIFIABLE }
     private record StagedCargo(ContainerTarget target, Map<String, Integer> items, Map<String, Integer> stockAfter) {}
     private static final StoragePolicy BOX_ONLY = new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null);
     private final Minecraft client;
     private final TaskExecutionContext context;
-    private IndependentClassification.Plan plan;
-    private ClassificationCargo cargo;
+    private Order plan;
+    private WarehouseCargo cargo;
     private final ClassificationTransfers moves;
     private final ResourceReference interruption;
     private final MinecraftContainerModule.Storage storage;
@@ -51,8 +58,8 @@ final class ClassificationRound implements TaskModuleExecutor {
     private final Map<String, Integer> stranded = new LinkedHashMap<>();
     private final Map<String, Integer> packedCredit = new HashMap<>();
     // Only the first eligible zone for each individual item competes for the next stop.
-    private final Map<String, ClassificationCargo.Route> continuing = new HashMap<>();
-    private ClassificationTrips trips = new ClassificationTrips();
+    private final Map<String, WarehouseCatalog.Route> continuing = new HashMap<>();
+    private WarehouseTrips trips = new WarehouseTrips();
     private final Map<String, BlockPosition> supplies = new HashMap<>();
     private final Set<String> partialDeliveries = new HashSet<>();
     private TransportPlanner.Action delivery;
@@ -88,7 +95,7 @@ final class ClassificationRound implements TaskModuleExecutor {
     }
 
     void resumeTurn() {
-        trips = new ClassificationTrips();
+        trips = new WarehouseTrips();
         partialDeliveries.clear();
         supplies.clear();
         paused = yieldRequested = worked = false;
@@ -96,6 +103,8 @@ final class ClassificationRound implements TaskModuleExecutor {
         claimBatch = true;
         failedTargets.clear();
         failedBoxSources.clear();
+        failedReceivers.clear();
+        approvedSupply = null;
         checkedSupplies.clear();
         facilities.clear();
         needsShell.clear();
@@ -112,7 +121,7 @@ final class ClassificationRound implements TaskModuleExecutor {
     private int retainedEmpty;
     private String status = "准备背包分类批次";
     private String key;
-    private ClassificationCargo.Route route;
+    private WarehouseCatalog.Route route;
     private Stage stage;
     private int overflowIndex;
     private RegionStorageMode regionMode = RegionStorageMode.NORMAL;
@@ -126,7 +135,7 @@ final class ClassificationRound implements TaskModuleExecutor {
     private String borrowedKey;
     private boolean borrowedSourceShell;
 
-    ClassificationRound(Minecraft client, TaskExecutionContext context, IndependentClassification.Plan plan,
+    WarehouseDistribution(Minecraft client, TaskExecutionContext context, Order plan,
             ClassificationRouting routing, ResourceReference interruption,
             MinecraftWarehouseManagement warehouses, MinecraftContainerModule containers,
             ShulkerOperationsPort boxes, Function<ContainerTarget, PlacementConstraints> placement, Set<BlockPosition> skipped) {
@@ -140,13 +149,15 @@ final class ClassificationRound implements TaskModuleExecutor {
         this.placement = placement;
         warehouse = context.storageAutomation().warehouseManagement(context);
         deposits = new WarehouseDepositQuery(context.workspace().warehouse());
+        allocations = new WarehouseStoragePlan(deposits, ref -> facility(ResourceReference.parse(ref))
+                .stream().filter(bin -> !failedReceivers.contains(bin)).toList());
         moves = new ClassificationTransfers(context, containers);
         applyStocktake(plan, skipped);
     }
 
-    void applyStocktake(IndependentClassification.Plan plan, Set<BlockPosition> skipped) {
+    void applyStocktake(Order plan, Set<BlockPosition> skipped) {
         this.plan = plan;
-        cargo = new ClassificationCargo(context, plan);
+        cargo = new WarehouseCargo(context, plan);
         cargo.observeBackpack(client, plan.backpack());
         sources = List.copyOf(cargo.sources.keySet());
         anomalies += skipped.size();
@@ -220,6 +231,7 @@ final class ClassificationRound implements TaskModuleExecutor {
     }
 
     private void next() {
+        approvedSupply = null;
         if (delivery != null) {
             // A borrowed, split or exchanged box can change identity. Only an actual
             // deposit of the offered item counts as a transport receipt.
@@ -460,7 +472,7 @@ final class ClassificationRound implements TaskModuleExecutor {
         if (pickup != null) {
             takePlanned(pickup, options.get(pickup.target()), carried, pack);
         } else if (!unpack.isEmpty()) {
-            var source = ClassificationTrips.first(here(), unpack.keySet());
+            var source = WarehouseTrips.first(here(), unpack.keySet());
             fetch(source, Map.of(unpack.get(source), 1), WithdrawalPlacement.CARGO);
         } else if (hasCargo) {
             if (!beginDelivery(carried.keySet())) endDeliveryPass(carried);
@@ -521,6 +533,83 @@ final class ClassificationRound implements TaskModuleExecutor {
                 .findFirst().orElse(null);
     }
 
+    // Rebuild from the whole offered manifest. Even shipments from different source
+    // chests must compete for the same remaining space at a destination.
+    private TransportPlanner.Action schedule(BlockPosition from, BackpackModule.Contents pack,
+            List<TransportPlanner.Cargo> goods) {
+        var requests = new ArrayList<WarehouseStoragePlan.Request>();
+        for (var shipment : goods) {
+            var entry = cargo.identity(shipment.id());
+            var path = itemRoute(entry);
+            if (path.targets().isEmpty() || overflowProgress.containsKey(entry.key())) continue;
+            var targets = new ArrayList<ContainerTarget>();
+            for (var group = path; group != null; group = group.next()) {
+                for (var bin : group.targets()) {
+                    if (!failedTargets.contains(bin.physicalPosition())) targets.add(bin);
+                }
+            }
+            if (targets.isEmpty()) continue;
+            long units = shipment.carried() + shipment.sources().values().stream().mapToLong(Integer::longValue).sum();
+            var load = loadFor(entry, true);
+            if (load.form() == Form.FULL_BOX || load.form() == Form.PARTIAL_BOX)
+                units *= entry.contents().get(load.item());
+            if (units > 0) requests.add(new WarehouseStoragePlan.Request(entry.key(), load,
+                    (int) Math.min(Integer.MAX_VALUE, units), targets));
+        }
+        var planned = allocations.plan(requests);
+        var handling = new LinkedHashMap<String, TransportPlanner.Handling>();
+        var routed = new ArrayList<TransportPlanner.Cargo>();
+        for (var shipment : goods) {
+            var item = shipment.id();
+            var entry = cargo.identity(item);
+            var allocation = planned.get(item);
+            var destination = shipment.destination();
+            var supply = shipment.supply();
+            int cycles = 0, openings = 1;
+            var visits = new ArrayList<BlockPosition>();
+            if (allocation != null) {
+                var first = allocation.first();
+                if (first.target() != null) destination = stand(first.target());
+                // Never pre-empt a required inspection on the strength of history.
+                if (first.kind() == WarehouseStoragePlan.Kind.CHECK && supply != null
+                        && !needsShell.contains(item)) supply = destination;
+                if (first.pickup() != null && (supply != null || !shipment.sources().isEmpty()))
+                    supply = stand(first.pickup());
+                if (first.kind() == WarehouseStoragePlan.Kind.PACK && supply == null
+                        && !shipment.sources().isEmpty() && pack.boxes().stream()
+                                .noneMatch(b -> !b.locked() && ItemIdentity.isEmptyBox(b.key()))) {
+                    var options = List.copyOf(sourceShells().keySet());
+                    var origin = TransportPlanner.supplyStop(from, options.isEmpty() ? shellBins() : options,
+                            WarehouseTrips::stand, null, List.of(destination), 1);
+                    if (origin != null) supply = stand(origin);
+                }
+                for (var step : allocation.steps()) {
+                    if (step.target() == null) continue;
+                    if (step != first) {
+                        if (step.pickup() != null) visits.add(stand(step.pickup()));
+                        visits.add(stand(step.target()));
+                        openings++;
+                    }
+                    cycles += switch (step.kind()) {
+                        case PACK -> step.shells();
+                        case UNPACK, MERGE -> 1;
+                        default -> 0;
+                    };
+                }
+            }
+            int workSlots = needsPackingSlot(item) || supply != null || cycles > 0 ? 1 : 0;
+            handling.put(item, new TransportPlanner.Handling(stackSlack(pack, entry), workSlots,
+                    openings, cycles, visits));
+            routed.add(new TransportPlanner.Cargo(item, shipment.stackSize(), shipment.carried(),
+                    shipment.sources(), destination, supply));
+        }
+        // A check has no confirmed yield. Keep such arrivals on the rolling preview
+        // until the first real read, without comparing fictitious completed journeys.
+        boolean uncertain = !planned.isEmpty() && planned.values().stream().allMatch(a ->
+                a.first().kind() == WarehouseStoragePlan.Kind.CHECK);
+        return trips.next(from, pack, routed, uncertain ? Map.of() : handling);
+    }
+
     private record Pickup(TransportPlanner.Action action, ContainerTarget target) {}
 
     private Pickup planLoad(Map<ContainerTarget, Map<String, Integer>> options,
@@ -550,7 +639,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             goods.add(new TransportPlanner.Cargo(item, entry.stackLimit(), carried.getOrDefault(item, 0),
                     stock.getOrDefault(item, Map.of()), destinationOf(item), refill ? supplies.get(item) : null));
         }
-        var action = trips.next(from, pack, goods);
+        var action = schedule(from, pack, goods);
         if (action == null || action.kind() != TransportPlanner.Kind.LOAD) return null;
         var target = stands.keySet().stream().filter(t -> stands.get(t).equals(action.stand())
                 && options.get(t).getOrDefault(action.id(), 0) > 0).findFirst().orElseThrow();
@@ -562,13 +651,12 @@ final class ClassificationRound implements TaskModuleExecutor {
         var action = pickup.action();
         // One opening can also take other compatible stacks. Recheck actual main-inventory
         // slack and reserve the recovery slot before adding anything to this request.
-        var order = new LinkedHashSet<String>();
-        order.add(action.id());
-        order.addAll(stock.keySet());
+        var planned = trips.pickupBatch();
         int slots = pack.cargoFreeSlots();
         boolean reserve = carried.keySet().stream().anyMatch(this::needsPackingSlot);
         var request = new LinkedHashMap<String, Integer>();
-        for (var item : order) {
+        for (var item : planned.keySet()) {
+            if (!stock.containsKey(item)) continue;
             var entry = cargo.identity(item);
             int size = entry.stackLimit();
             int slack = stackSlack(pack, entry);
@@ -576,7 +664,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             int spare = slots - (keep ? operationSlots(pack) : 0);
             if (spare < 0) continue;
             int amount = Math.min(stock.get(item), slack + spare * size);
-            if (item.equals(action.id())) amount = Math.min(amount, action.count());
+            amount = Math.min(amount, planned.get(item));
             if (amount <= 0) continue;
             request.put(item, amount);
             slots -= Math.ceilDiv(Math.max(0, amount - slack), size);
@@ -642,22 +730,35 @@ final class ClassificationRound implements TaskModuleExecutor {
             if (!external.isEmpty()) supplies.put(key, stand(external.getFirst()));
             return;
         }
-        var snapshot = deposits.snapshot(target);
+        var snapshot = deposits.usable(target);
         if (snapshot != null && ClassificationBin.inspect(snapshot, key).boxes().stream()
                 .anyMatch(box -> fits(box, cargo.identity(key).stackLimit()))) {
             supplies.put(key, stand(target));
             return;
         }
+        requestShell(target);
+    }
+
+    private List<ContainerTarget> shellBins() {
+        var empty = context.workspace().cleanupPolicy().emptyBoxWarehouse();
+        if (empty == null || !empty.enabled()) return List.of();
+        return facility(ResourceReference.parse(empty.warehouseRef())).stream()
+                .filter(t -> !checkedSupplies.contains(t)).toList();
+    }
+
+    private boolean requestShell(ContainerTarget target) {
         needsShell.add(key);
-        var source = ClassificationTrips.first(here(), sourceShells().keySet());
-        if (source != null) supplies.put(key, stand(source));
-        else {
-            var empty = context.workspace().cleanupPolicy().emptyBoxWarehouse();
-            if (empty != null && empty.enabled()) {
-                var bins = facility(ResourceReference.parse(empty.warehouseRef()));
-                if (!bins.isEmpty()) supplies.put(key, stand(bins.getFirst()));
-            }
+        var sources = List.copyOf(sourceShells().keySet());
+        var options = sources.isEmpty() ? shellBins() : sources;
+        var source = TransportPlanner.supplyStop(here(), options, WarehouseTrips::stand,
+                null, List.of(stand(target)), 1);
+        if (source == null) {
+            supplies.remove(key);
+            needsShell.remove(key);
+            return false;
         }
+        supplies.put(key, stand(source));
+        return true;
     }
 
     // Pool confirmed and forecast needs in a single visit. Speculative loans must
@@ -682,9 +783,10 @@ final class ClassificationRound implements TaskModuleExecutor {
         if (count <= 0) return false;
         var from = here();
         var shells = sourceShells();
-        var sources = shells.keySet().stream().filter(t -> !direct
-                || GlobalRoutePlanner.onWay(from, stand(t), next.stand(), 0)).toList();
-        var source = ClassificationTrips.first(from, sources);
+        var stops = goods.stream().map(TransportPlanner.Cargo::destination).toList();
+        var sources = shells.keySet().stream().filter(t -> direct || stand(t).equals(next.stand())).toList();
+        var source = TransportPlanner.supplyStop(from, sources, WarehouseTrips::stand,
+                direct ? next.stand() : null, stops, count);
         if (source != null) {
             forecastAttempts.addAll(forecast.keySet());
             var shell = shells.get(source);
@@ -692,14 +794,9 @@ final class ClassificationRound implements TaskModuleExecutor {
                     WithdrawalPlacement.HOTBAR_FIRST, true);
             return true;
         }
-        // A dedicated loan can stay with the borrow/fill operation.
-        if (!direct && missing == 1) return false;
-        var empty = context.workspace().cleanupPolicy().emptyBoxWarehouse();
-        if (empty == null || !empty.enabled()) return false;
-        var bins = facility(ResourceReference.parse(empty.warehouseRef())).stream()
-                .filter(t -> !checkedSupplies.contains(t) && (!direct
-                        || GlobalRoutePlanner.onWay(from, stand(t), next.stand(), 0))).toList();
-        source = ClassificationTrips.first(from, bins);
+        var bins = shellBins().stream().filter(t -> direct || stand(t).equals(next.stand())).toList();
+        source = TransportPlanner.supplyStop(from, bins, WarehouseTrips::stand,
+                direct ? next.stand() : null, stops, count);
         if (source == null) return false;
         forecastAttempts.addAll(forecast.keySet());
         collectWarehouseShells(source, count, reserve);
@@ -710,11 +807,20 @@ final class ClassificationRound implements TaskModuleExecutor {
         checkedSupplies.add(source);
         var scan = warehouse.stocktakeBestEffort(List.of(source));
         run(scan, false, result -> {
-            if (stopping || yieldRequested || scan.successfulCount() == 0) return;
+            if (yieldRequested || stopping && !returning) return;
+            if (scan.successfulCount() == 0) {
+                anomaly(source, "空盒仓库", result.message());
+                return;
+            }
             refresh(false);
             int slots = context.inventory().backpackContents().orElseThrow().freeSlots() - reserve;
             var snapshot = warehouses.lastSlotRead(context, source);
-            if (slots <= 0 || snapshot.isEmpty()) return;
+            if (slots <= 0) {
+                waitingForSpace.addAll(needsShell);
+                checkedSupplies.remove(source);
+                return;
+            }
+            if (snapshot.isEmpty()) return;
             var request = new LinkedHashMap<String, Integer>();
             int left = Math.min(slots, requested);
             for (var stack : ClassificationManifest.from(snapshot.get()).stacks()) {
@@ -728,6 +834,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             var take = moves.withdrawal(source, request, WithdrawalPlacement.HOTBAR_FIRST);
             run(moves.visit(take), false, receipt -> {
                 rememberShells(source, take.transferred());
+                if (!take.transferred().isEmpty()) checkedSupplies.remove(source);
                 if (receipt.state() == TaskModuleState.FAILED) anomaly(source, "顺路取空盒", receipt.message());
             });
         });
@@ -856,11 +963,11 @@ final class ClassificationRound implements TaskModuleExecutor {
         return kind == PARTIAL_BOX || kind == MIXED_BOX;
     }
 
-    private ClassificationCargo.Route itemRoute(ClassificationManifest.Entry entry) {
+    private WarehouseCatalog.Route itemRoute(ClassificationManifest.Entry entry) {
         var pending = continuing.get(entry.key());
         if (pending != null) return pending;
         // A mixed box is ready for delivery only after all claimed contents have been removed.
-        if (entry.kind() == MIXED_BOX) return new ClassificationCargo.Route(plan.zones().size(), List.of(), null, null);
+        if (entry.kind() == MIXED_BOX) return new WarehouseCatalog.Route(plan.zones().size(), List.of(), null, null);
         if (entry.contents().size() == 1) {
             String material = entry.contents().keySet().iterator().next();
             return cargo.route(material, entry.contentLimits().get(material));
@@ -1050,10 +1157,10 @@ final class ClassificationRound implements TaskModuleExecutor {
                         carried.get(item), Map.of(), destinationOf(item), null));
             }
         }
-        var action = trips.next(here(), pack, goods);
+        var action = schedule(here(), pack, goods);
         if (action != null && deferred.contains(action.id())) {
             goods.removeIf(c -> deferred.contains(c.id()));
-            action = trips.next(here(), pack, goods);
+            action = schedule(here(), pack, goods);
         }
         if (action == null) {
             if (pack.freeSlots() == 0) {
@@ -1064,9 +1171,11 @@ final class ClassificationRound implements TaskModuleExecutor {
         var entry = cargo.identity(action.id());
         var candidate = itemRoute(entry);
         if (entry.kind() == FULL_BOX && surveyQuota(candidate.targets())) return true;
-        if (!stopping && !yieldRequested && (collectPackingShells(carried, pack, action, goods)
+        if ((!stopping && !yieldRequested || returning && action.kind() == TransportPlanner.Kind.SUPPLY)
+                && (collectPackingShells(carried, pack, action, goods)
                 || checkBeforeDeparture(carried, action))) return true;
         key = action.id();
+        approvedSupply = action.kind() == TransportPlanner.Kind.SUPPLY ? action.stand() : null;
         needsShell.remove(key);
         supplies.remove(key);
         route = candidate;
@@ -1219,7 +1328,7 @@ final class ClassificationRound implements TaskModuleExecutor {
         }
         if (context.inventory().backpackContents().orElseThrow().freeSlots() == 0) return false;
         var shells = sourceShells();
-        var source = ClassificationTrips.first(here(), shells.keySet());
+        var source = WarehouseTrips.first(here(), shells.keySet());
         if (source == null) return false;
         fetch(source, Map.of(shells.get(source), 1), WithdrawalPlacement.HOTBAR_FIRST);
         return true;
@@ -1227,7 +1336,7 @@ final class ClassificationRound implements TaskModuleExecutor {
 
     private boolean surveyQuota(List<ContainerTarget> targets) {
         var pending = targets.stream().filter(t -> t.storagePolicy().mode() == StorageMode.PER_ITEM_MIXED)
-                .filter(t -> !failedTargets.contains(t.physicalPosition()) && deposits.snapshot(t) == null).toList();
+                .filter(t -> !failedTargets.contains(t.physicalPosition()) && deposits.usable(t) == null).toList();
         if (pending.isEmpty()) return false;
         var scan = warehouse.stocktakeBestEffort(pending);
         run(scan, phase == Phase.LOADING, result -> {
@@ -1240,17 +1349,8 @@ final class ClassificationRound implements TaskModuleExecutor {
     }
 
     private int looseDeficit(List<ContainerTarget> targets, String item, int limit) {
-        int quota = 0;
-        long stored = 0;
-        for (var target : targets) {
-            if (target.storagePolicy().mode() != StorageMode.PER_ITEM_MIXED
-                    || failedTargets.contains(target.physicalPosition())) continue;
-            var stock = deposits.snapshot(target);
-            if (stock == null) return -1;
-            quota = Math.max(quota, StoragePackingPlanner.looseLimit(target.storagePolicy(), stock.slots(), limit));
-            stored += stock.counts().getOrDefault(item, 0);
-        }
-        return (int) Math.max(0, quota - stored);
+        return allocations.deficit(targets.stream().filter(t -> !failedTargets.contains(t.physicalPosition()))
+                .toList(), item, limit);
     }
 
     private void startRoute() {
@@ -1293,7 +1393,8 @@ final class ClassificationRound implements TaskModuleExecutor {
         if (count == 0) { stage = null; return; }
         if (destination == destinations.size()) { advanceStage(count); return; }
         if (stage == Stage.CATEGORY && destination == 0) {
-            if (deposits.query(destinations, loadFor(cargo.identity(key), true)) == Status.FULL) {
+            if (destinations.stream().noneMatch(this::needsInspection)
+                    && deposits.query(destinations, loadFor(cargo.identity(key), true)) == Status.FULL) {
                 reachable = true;
                 advanceStage(count);
                 return;
@@ -1302,8 +1403,16 @@ final class ClassificationRound implements TaskModuleExecutor {
         }
         ContainerTarget target = destinations.get(destination++);
         if (failedTargets.contains(target.physicalPosition())) { accessFailed = true; return; }
-        if (availability(target) == Status.FULL) { reachable = true; return; }
+        if (!needsInspection(target) && availability(target) == Status.FULL) { reachable = true; return; }
         if (packsAt(target)) {
+            if (context.workspace().warehouse().advice(target).checkBeforeRelying()) {
+                inspectBin(target, () -> {
+                    supplies.remove(key);
+                    needsShell.remove(key);
+                    stage = null;
+                });
+                return;
+            }
             if (stage == Stage.CATEGORY && cargo.identity(key).kind() == LOOSE
                     && packingPolicy(target).mode() == StorageMode.BOX_ONLY
                     && !failedPlacementTargets.contains(target.physicalPosition())
@@ -1314,10 +1423,30 @@ final class ClassificationRound implements TaskModuleExecutor {
             }
             // Only an external half-box point may still be unknown after reading the main chest.
             var snapshot = deposits.snapshot(target);
-            if (snapshot == null || context.workspace().warehouse().advice(target).checkBeforeRelying()) {
+            if (snapshot == null) {
                 readBin(target, count);
             }
             else planBin(target, snapshot, count);
+            return;
+        }
+        // The warehouse settles one ordinary stop. On a short receipt, put the rest
+        // of the ordered range back in competition with other shipments.
+        if (stage == Stage.CATEGORY && destination < destinations.size() && cargo.identity(key).kind() != EMPTY_BOX) {
+            var request = new LinkedHashMap<String, Integer>();
+            request.put(key, count);
+            if (destination == 1 && destinations.stream().allMatch(t -> t.storagePolicy().mode() == StorageMode.NORMAL)) {
+                backpack().forEach((item, n) -> {
+                    if (!item.equals(key) && readyThisPass(item) && sharesRange(item)) request.put(item, n);
+                });
+            }
+            var visit = depositRange(List.of(target), request, true);
+            run(visit, false, result -> {
+                if (visit.confirmed().getOrDefault(key, 0) < count) {
+                    continuing.put(key, new WarehouseCatalog.Route(route.zoneIndex(),
+                            destinations.subList(destination, destinations.size()), route.localOverflow(), route.next()));
+                }
+                stage = null;
+            });
             return;
         }
         // A range receives only consecutive ordinary bins. A later policy cannot take their place.
@@ -1580,8 +1709,7 @@ final class ClassificationRound implements TaskModuleExecutor {
             }
         }
         var unread = owners.keySet().stream().filter(this::needsInspection).toList();
-        if ((!unread.isEmpty() || packingPolicy(target).partialBoxDestinationRef() != null)
-                && deferLoan(unread.isEmpty() ? target : unread.getFirst())) return;
+        if (!unread.isEmpty() && deferLoan(unread.getFirst())) return;
         inspectMissing(unread, "查找同种半盒", failed -> {
             owners.keySet().removeAll(failed);
             finishHalfSurvey(target, incoming, owners);
@@ -1670,8 +1798,16 @@ final class ClassificationRound implements TaskModuleExecutor {
     }
 
     private boolean deferLoan(ContainerTarget origin) {
-        if (!deferDelivery()) return false;
+        if (failedReceivers.contains(origin)) return true;
+        if (deferDelivery()) {
+            supplies.put(key, stand(origin));
+            return true;
+        }
+        if (stand(origin).equals(approvedSupply) || stand(origin).equals(here())
+                || stopping || packedCredit.containsKey(key)) return false;
         supplies.put(key, stand(origin));
+        stage = null;
+        status = "核对后的借盒位置已变化，重新安排运输";
         return true;
     }
 
@@ -1684,7 +1820,8 @@ final class ClassificationRound implements TaskModuleExecutor {
         if (deficit < 0) { unverifiedSpace = true; return; }
         int packable = StoragePackingPlanner.perItemPackingAmount(remaining, 0, deficit);
         if (packable == 0) return;
-        var partial = bin.boxes().stream().filter(box -> box.kind() != EMPTY_BOX && fits(box, limit)).findFirst();
+        var partial = bin.boxes().stream().filter(box -> !failedReceivers.contains(target)
+                && box.kind() != EMPTY_BOX && fits(box, limit)).findFirst();
         if (partial.isEmpty() && partialsFirst) return;
         if (partial.isEmpty() && regionMode != RegionStorageMode.NORMAL) {
             partial = bin.boxes().stream().filter(box -> box.kind() == EMPTY_BOX).findFirst();
@@ -1699,7 +1836,8 @@ final class ClassificationRound implements TaskModuleExecutor {
                 expectBox(target, policy);
                 return;
             }
-            if (blockedLoan()) return;
+            if (backpack().keySet().stream().noneMatch(k -> cargo.identity(k).kind() == EMPTY_BOX)
+                    && blockedLoan()) return;
             var outside = partials(policy);
             var unread = outside.stream().filter(this::needsInspection).toList();
             inspectMissing(unread, "未满盒点", failed -> {
@@ -1709,7 +1847,10 @@ final class ClassificationRound implements TaskModuleExecutor {
                     if (snapshot == null) continue;
                     var donor = ClassificationBin.inspect(snapshot, key).boxes().stream()
                             .filter(box -> fits(box, limit)).findFirst();
-                    if (donor.isPresent()) { fill(target, source, donor.get(), policy, packable); return; }
+                    if (donor.isPresent() && !failedReceivers.contains(source)) {
+                        if (!deferLoan(source)) fill(target, source, donor.get(), policy, packable);
+                        return;
+                    }
                 }
                 newBox(target, policy, packable, bin);
             });
@@ -1755,36 +1896,24 @@ final class ClassificationRound implements TaskModuleExecutor {
             fill(target, null, cargo.identity(held), policy, amount);
             return;
         }
-        if (deferDelivery()) {
-            expectBox(target, policy);
-            return;
-        }
-        var shells = sourceShells();
-        var origin = ClassificationTrips.first(here(), shells.keySet());
-        if (origin != null) {
-            fill(target, origin, cargo.identity(shells.get(origin)), policy, amount);
-            return;
-        }
-        var empty = context.workspace().cleanupPolicy().emptyBoxWarehouse();
-        if (empty == null || !empty.enabled()) {
-            packingFailure = "没有可用空潜影盒";
-            anomaly(target, "分类打包", packingFailure);
-            return;
-        }
+        // A missing receiver changes the manifest. Return even during the final delivery
+        // pass: neither a stale half-box stop nor a delivery authorizes a warehouse trip.
         if (blockedLoan()) return;
-        var supplies = facility(ResourceReference.parse(empty.warehouseRef()));
-        var scan = warehouse.stocktakeBestEffort(supplies);
-        run(scan, false, result -> {
-            for (var failure : scan.failures()) anomaly(failure.target(), "空盒仓库", failure.reason());
-            for (var supply : supplies) {
-                if (scan.failures().stream().anyMatch(f -> f.target().equals(supply))) continue;
-                var shell = warehouses.lastSlotRead(context, supply).stream()
-                        .flatMap(s -> ClassificationManifest.from(s).stacks().stream()).filter(b -> b.kind() == EMPTY_BOX).findFirst();
-                if (shell.isPresent()) { fill(target, supply, shell.get(), policy, amount); return; }
-            }
-            packingFailure = "空盒仓库没有可用空盒";
+        if (!requestShell(target)) {
+            var store = context.workspace().cleanupPolicy().emptyBoxWarehouse();
+            packingFailure = store != null && store.enabled() ? "空盒仓库没有可用空盒" : "没有可用空潜影盒";
             anomaly(target, "分类打包", packingFailure);
-        });
+            return;
+        }
+        if (returning && !carryOver.contains(key) && hasPendingCargo() && !stopping && !yieldRequested) {
+            // A previously viable receiver vanished. Reopen the refill comparison once
+            // for this balance, even if the original route was already on its return leg.
+            returning = false;
+        }
+        if (!deferDelivery()) {
+            stage = null;
+            status = "装盒需求发生变化，按剩余货物重新安排补给";
+        }
     }
 
     // Recovery releases the packing site. A sealed shipment may travel later if the
@@ -1797,12 +1926,12 @@ final class ClassificationRound implements TaskModuleExecutor {
                 || context.inventory().backpackContents().orElseThrow().freeSlots() == 0) return false;
         var sealed = new Load(Form.SEALED_BOX, packed.key(), packed.stackLimit(), false, false);
         if (deposits.query(target, policy, sealed) != Status.AVAILABLE) return false;
-        if (ClassificationTrips.firstBefore(here(), partials(policy), List.of(stand(target))) == null) return false;
+        if (WarehouseTrips.firstBefore(here(), partials(policy), List.of(stand(target))) == null) return false;
 
         // The box is in the backpack, not delivered. Retain the exact zone and
         // count only the newly packed units when its deposit is confirmed.
         packedCredit.put(packed.key(), moved);
-        continuing.put(packed.key(), new ClassificationCargo.Route(route.zoneIndex(),
+        continuing.put(packed.key(), new WarehouseCatalog.Route(route.zoneIndex(),
                 destinations.subList(destination - 1, destinations.size()), route.localOverflow(), route.next()));
         clearBorrowedBox();
         destination--;
@@ -1900,6 +2029,20 @@ final class ClassificationRound implements TaskModuleExecutor {
             } else {
                 packingFailure = "未能借到潜影盒";
                 anomaly(source, "借盒", result.message());
+                if (!stopping && failedReceivers.add(source)) {
+                    var scan = warehouse.stocktakeBestEffort(List.of(source));
+                    run(scan, false, checked -> {
+                        if (scan.successfulCount() == 0) {
+                            failedTargets.add(source.physicalPosition());
+                        } else {
+                            var read = deposits.snapshot(source);
+                            if (read != null && !read.counts().containsKey(box)) failedReceivers.remove(source);
+                        }
+                        supplies.remove(key);
+                        needsShell.remove(key);
+                        stage = null;
+                    });
+                }
             }
         });
     }

@@ -9,15 +9,14 @@ import org.junit.jupiter.api.Test;
 
 class RobotWarehouseOverflowHandoffTest {
     @Test
-    void confirmedFailureHandsLeftoversToTotalOverflowOnlyOnce() {
+    void confirmedFailureIsForwardedUnchangedWithoutCancellingOrRetrying() {
         var warehouse = new Warehouse();
         var handoff = new RobotWarehouseOverflowHandoff(warehouse, () -> true, false);
         var result = handoff.start();
-        assertEquals(TaskModuleState.SUCCEEDED, result.state());
-        assertTrue(result.message().contains("总溢出"));
-        assertTrue(result.message().contains("仓库已满"));
-        assertTrue(warehouse.cancelled);
+        assertEquals(TaskModuleState.FAILED, result.state());
+        assertSame(warehouse.result, result);
         assertSame(result, handoff.tick());
+        assertFalse(warehouse.cancelled);
         assertEquals(1, warehouse.calls);
     }
 
@@ -57,15 +56,15 @@ class RobotWarehouseOverflowHandoffTest {
     }
 
     @Test
-    void pendingQuantityBlocksOnlyTheEnabledHandoffEvenAfterTheVisitStops() {
+    void unconfirmedQuantitiesArePreservedRegardlessOfConfirmationPolicy() {
         for (boolean enabled : new boolean[] {false, true}) {
             var warehouse = new Warehouse();
             warehouse.result = TaskModuleResult.unconfirmed("仓库回执超时", java.util.Map.of("minecraft:stone", 3));
             var handoff = new RobotWarehouseOverflowHandoff(warehouse, () -> true, enabled);
             var result = handoff.tick();
-            if (enabled) assertSame(warehouse.result, result);
-            else assertEquals(TaskModuleState.SUCCEEDED, result.state());
-            assertEquals(!enabled, warehouse.cancelled);
+            assertSame(warehouse.result, result);
+            assertEquals(TaskModuleState.FAILED, result.state());
+            assertFalse(warehouse.cancelled);
         }
     }
 

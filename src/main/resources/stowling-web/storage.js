@@ -2,23 +2,34 @@
     "use strict";
     const S = window.Stowling;
     const Model = globalThis.StowlingWarehouseModel;
+    const Picker = window.StowlingResourcePicker;
+    const TaskSelect = window.StowlingTaskSelect;
     const PAGE_SIZE = 50;
+    const panel = document.querySelector("#storage-panel");
     const area = document.querySelector("#inventory-area");
     const query = document.querySelector("#inventory-query");
     const list = document.querySelector("#inventory-list");
     const metrics = document.querySelector("#inventory-metrics");
     const message = document.querySelector("#storage-message");
+    const syncPill = document.querySelector("#storage-sync-pill");
+    const helpToggle = document.querySelector("#warehouse-help-toggle");
+    const helpBox = document.querySelector("#warehouse-help-box");
     const refresh = document.querySelector("#refresh-storage-button");
     const previous = document.querySelector("#inventory-previous");
     const next = document.querySelector("#inventory-next");
     const pageLabel = document.querySelector("#inventory-page");
     let snapshot = {containers: [], areas: []};
+    let catalogResources = null;
     let partitions = new WeakMap();
     let page = 0;
     let busy = false;
     let refreshPending = false;
     let generation = 0;
     let timer = 0;
+
+    const selectUi = panel && TaskSelect ? TaskSelect.create(panel) : null;
+    selectUi?.refresh(true);
+
     const observer = typeof IntersectionObserver === "function"
         ? new IntersectionObserver(entries => {
             for (const {target, isIntersecting} of entries) {
@@ -42,6 +53,66 @@
         if (refreshPending && document.visibilityState === "visible") void load({background: true});
     }, S.pageEvents);
 
+    helpToggle?.addEventListener("click", () => {
+        if (!helpBox) return;
+        const nextOpen = helpBox.hidden;
+        helpBox.hidden = !nextOpen;
+        helpToggle.setAttribute("aria-expanded", String(nextOpen));
+    });
+
+    function loadCatalogSoftly() {
+        if (!Picker || catalogResources) return;
+        if (typeof S.canViewPage === "function" && !S.canViewPage("coordinates")) return;
+        Picker.load().then(resources => {
+            catalogResources = resources || null;
+            if (snapshot.areas?.length) {
+                populateAreas(snapshot.areas);
+            }
+        }).catch(() => {});
+    }
+
+    /** @param {Array<{id: string, name: string, label?: string}>} areas */
+    function populateAreas(areas) {
+        const selectedArea = area.value;
+        const catalog = catalogResources?.catalog || {};
+        const groups = new Map();
+        const rootOptions = [new Option("整个仓库", "")];
+        const storageLabels = { NORMAL: "散装", BOX_MIXED: "杂盒", BOX_PURE: "纯盒" };
+
+        for (const value of areas || []) {
+            const option = new Option(value.label || value.name, value.id);
+            const cleanName = String(value.label || value.name || "")
+                .replace(/^(?:\[(?:区域|分类区|仓库)\]\s*|(?:区域|分类区|仓库|储存区)\s*·\s*)/, "")
+                .trim() || value.name;
+            option.dataset.cleanLabel = cleanName;
+            const kind = value.id.startsWith("category-zone:") ? "zone" : "region";
+            option.dataset.resourceType = kind;
+
+            if (kind === "region" && catalogResources?.regions) {
+                const rawId = value.id.includes(":") ? value.id.slice(value.id.indexOf(":") + 1) : value.id;
+                const found = catalogResources.regions.find(r => String(r.id) === rawId);
+                if (found?.storageMode && storageLabels[found.storageMode]) {
+                    option.dataset.resourceMeta = storageLabels[found.storageMode];
+                }
+            }
+
+            const folderId = catalog.placements?.[value.id];
+            const folderName = catalog.folders?.find(f => f.id === folderId)?.name || "未分组";
+            option.dataset.resourceFolder = folderName;
+
+            if (!groups.has(folderName)) {
+                const groupNode = document.createElement("optgroup");
+                groupNode.label = folderName;
+                groups.set(folderName, groupNode);
+            }
+            groups.get(folderName).append(option);
+        }
+
+        area.replaceChildren(...rootOptions, ...groups.values());
+        area.value = (areas || []).some(value => value.id === selectedArea) ? selectedArea : "";
+        selectUi?.refresh(true);
+    }
+
     /** @param {{force?: boolean, background?: boolean}} [options] @returns {Promise<void>} */
     async function load(options = {}) {
         const force = options?.force === true;
@@ -57,9 +128,14 @@
         busy = true;
         if (!background) {
             refresh.disabled = true;
-            message.textContent = "正在读取 Chest Tracker 记录…";
+            if (syncPill) {
+                syncPill.textContent = "读取中";
+                syncPill.dataset.tone = "neutral";
+            }
+            message.textContent = "正在读取仓库容器记录…";
         }
         try {
+            loadCatalogSoftly();
             const path = force ? "/v1/warehouse-inventory?force=true" : "/v1/warehouse-inventory";
             const response = await S.request(path, {view: selection});
             if (id !== generation) return;
@@ -67,18 +143,22 @@
             if (Array.isArray(response.rows) && selection === "inventory:::0:") {
                 S.previews?.set("storage", response);
             }
-            const selectedArea = area.value;
-            area.replaceChildren(new Option("整个仓库", ""));
-            snapshot.areas.forEach(value => area.append(new Option(value.name, value.id)));
-            area.value = snapshot.areas.some(value => value.id === selectedArea) ? selectedArea : "";
+            populateAreas(snapshot.areas || []);
             message.classList.remove("error");
-            message.textContent =
-                snapshot.message + " · 页面读取：" + S.formatDate(snapshot.readAt);
+            message.textContent = snapshot.message || "已汇总当前仓库容器记录。";
+            if (syncPill) {
+                syncPill.textContent = snapshot.readAt ? `同步于 ${S.formatDate(snapshot.readAt)}` : "已同步";
+                syncPill.dataset.tone = snapshot.state === "READY" ? "ok" : "warn";
+            }
             render();
         } catch (error) {
             if (id !== generation) return;
             message.classList.add("error");
             message.textContent = "库存读取失败；当前列表保留上次成功读取的数据。";
+            if (syncPill) {
+                syncPill.textContent = "读取失败";
+                syncPill.dataset.tone = "error";
+            }
             if (!background) {
                 S.handleError(error, "读取库存失败");
             }
@@ -104,23 +184,36 @@
         const full = snapshot.full ?? containers.reduce((sum, value) => sum + value.fullBoxes, 0);
         const partial = snapshot.partial ?? containers.reduce((sum, value) => sum + value.partialBoxes, 0);
         const empty = snapshot.empty ?? containers.reduce((sum, value) => sum + value.emptyBoxes, 0);
-        for (const [label, value] of [["物品条目", count], ["已记录容器", containerCount],
-                ["满盒", full], ["未满盒", partial], ["空盒", empty]]) {
-            const metric = S.element("div", "metric");
-            metric.append(S.element("span", "muted compact-help", label),
-                S.element("strong", "", String(value)));
+        const metricSpecs = [
+            { label: "物品条目", value: count, dot: "" },
+            { label: "已记录容器", value: containerCount, dot: "point" },
+            { label: "满盒", value: full, dot: "region" },
+            { label: "未满盒", value: partial, dot: "zone" },
+            { label: "空盒", value: empty, dot: "muted" }
+        ];
+        for (const item of metricSpecs) {
+            const metric = S.element("div", "warehouse-metric-card");
+            const head = S.element("span", "warehouse-metric-label");
+            if (item.dot) {
+                const dot = S.element("span", "warehouse-metric-dot");
+                dot.dataset.tone = item.dot;
+                dot.setAttribute("aria-hidden", "true");
+                head.append(dot);
+            }
+            head.append(document.createTextNode(item.label));
+            metric.append(head, S.element("strong", "", format(item.value)));
             metrics.append(metric);
         }
         const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
         page = Math.min(page, pages - 1);
         previous.disabled = page === 0;
         next.disabled = page === pages - 1;
-        pageLabel.textContent = `第 ${page + 1} / ${pages} 页 · ${count} 条`;
+        pageLabel.textContent = `第 ${page + 1} / ${pages} 页 · 共 ${format(count)} 条`;
         list.replaceChildren();
         if (rows.length === 0) {
             list.append(S.emptyState(snapshot.state !== "READY" ? snapshot.message
                 : containerCount === 0 ? "尚无容器记录，请先在游戏中打开仓库箱子。"
-                    : "当前范围或搜索条件下没有物品。"));
+                    : "当前范围或搜索条件下没有匹配的物品。"));
             return;
         }
         for (const item of paged ? rows : rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) {
@@ -133,8 +226,13 @@
             title.append(S.element("strong", "", item.name),
                 S.element("small", "muted", item.itemId));
             heading.append(itemIcon(item), title);
-            summary.append(heading, numberCell("总数量", item.total), numberCell("散装", item.loose),
-                numberCell("盒子数量", item.boxCount), numberCell("存放容器", item.locationCount ?? item.locations.length));
+            summary.append(
+                heading,
+                numberCell("总数量", item.total, true),
+                numberCell("散装", item.loose, false),
+                numberCell("潜影盒", item.boxCount, false),
+                numberCell("存放容器", item.locationCount ?? item.locations.length, false)
+            );
             const locations = S.element("div", "warehouse-locations");
             let loaded = false;
             const showLocations = async () => {
@@ -174,14 +272,19 @@
             if (!location.partition && !partitions.has(container)) {
                 partitions.set(container, Model.partition(container, details.areas, area.value));
             }
-            const partition = S.element("strong", "", location.partition ?? partitions.get(container));
+            const partition = S.element("span", "warehouse-partition-pill",
+                location.partition ?? partitions.get(container));
             partition.title = container.name;
-            row.append(partition,
-                S.element("span", "", `${position.x}, ${position.y}, ${position.z}`),
-                S.element("span", "", `散装 ${format(location.loose)}`),
-                S.element("span", "", `盒子数量 ${format(location.boxCount)}`),
-                S.element("span", "muted compact-help", "记录时间 "
-                    + (container.recordedAt ? S.formatDate(container.recordedAt) : "未知")));
+            const coordChip = S.element("span", "warehouse-coord-chip",
+                `${position.x}, ${position.y}, ${position.z}`);
+            row.append(
+                partition,
+                coordChip,
+                S.element("span", "warehouse-loc-stat", `散装 ${format(location.loose)}`),
+                S.element("span", "warehouse-loc-stat", `盒子 ${format(location.boxCount)}`),
+                S.element("span", "muted compact-help warehouse-loc-time",
+                    container.recordedAt ? S.formatDate(container.recordedAt) : "时间未知")
+            );
             locations.append(row);
         }
     }
@@ -207,9 +310,9 @@
         return icon;
     }
 
-    /** @param {string} label @param {number} value @returns {HTMLElement} */
-    function numberCell(label, value) {
-        const cell = S.element("div", "warehouse-number");
+    /** @param {string} label @param {number} value @param {boolean} primary @returns {HTMLElement} */
+    function numberCell(label, value, primary = false) {
+        const cell = S.element("div", primary ? "warehouse-number is-primary" : "warehouse-number");
         cell.append(S.element("small", "muted compact-help", label),
             S.element("strong", "", format(value)));
         return cell;
@@ -257,6 +360,7 @@
         const preview = S.previews?.get("storage");
         if (preview) {
             snapshot = preview;
+            populateAreas(snapshot.areas || []);
             message.textContent = "正在更新，暂时显示上次库存…";
             render();
         }

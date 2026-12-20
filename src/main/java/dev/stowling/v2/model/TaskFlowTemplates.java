@@ -1,6 +1,7 @@
 package dev.stowling.v2.model;
 
 import dev.stowling.v2.config.ConfigValidator;
+import dev.stowling.v2.runtime.modules.TaskModuleIds;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -445,49 +446,20 @@ public final class TaskFlowTemplates {
     }
 
     public static List<TaskStep> interruption(String regionRef) {
-        TaskStep scan = TaskStep.action(
+        return List.of(returnManagedItems(regionRef));
+    }
+
+    public static TaskStep returnManagedItems(String cacheLocationRef) {
+        return TaskStep.action(
                 UUID.randomUUID(),
-                ConfigValidator.SCAN_CONTAINERS_IN_REGION,
-                Map.of(cacheLocationKey(regionRef), regionRef)
+                TaskModuleIds.RETURN_MANAGED_ITEMS_TO_CACHE,
+                Map.of(cacheLocationKey(cacheLocationRef), cacheLocationRef)
         );
-        TaskStep select = TaskStep.action(
-                UUID.randomUUID(),
-                ConfigValidator.SELECT_CONTAINER,
-                Map.of(RESET_CACHE_HAS_MORE, "true")
-        );
-        TaskStep deposit = TaskStep.action(
-                UUID.randomUUID(),
-                ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
-                cacheDepositParameters("managed")
-        );
-        TaskStep depositManaged = TaskStep.repeat(
-                UUID.randomUUID(),
-                conditionParameters(TaskCondition.HAS_MANAGED_ITEMS, Map.of()),
-                List.of(select, deposit)
-        );
-        TaskStep assertClean = TaskStep.action(
-                UUID.randomUUID(),
-                ConfigValidator.ASSERT_NO_MANAGED_ITEMS,
-                Map.of()
-        );
-        return List.of(scan, depositManaged, assertClean);
     }
 
     public static List<TaskStep> sortUnstackable(String cacheRegionRef, String storageRegionRef) {
-        TaskStep scan = TaskStep.action(UUID.randomUUID(),
-                ConfigValidator.SCAN_CONTAINERS_IN_REGION,
-                Map.of(ConfigValidator.REGION_REF, cacheRegionRef,
-                        ConfigValidator.SCAN_CONTENTS, "true"));
-        List<TaskStep> classify = new ArrayList<>();
-        classify.add(TaskStep.action(UUID.randomUUID(), ConfigValidator.RESOLVE_UNSTACKABLE_STORAGE,
-                Map.of(ConfigValidator.REGION_REF, storageRegionRef)));
-        classify.addAll(sortTail());
-        return List.of(scan, TaskStep.conditional(UUID.randomUUID(),
-                conditionParameters(TaskCondition.HAS_CONTAINERS, Map.of()), classify, List.of()));
-    }
-
-    private static List<TaskStep> sortTail() {
-        return sortTail(false);
+        return List.of(TaskStep.action(UUID.randomUUID(), ConfigValidator.SORT_UNSTACKABLE_ITEMS,
+                Map.of(ConfigValidator.REGION_REF, cacheRegionRef, ConfigValidator.TARGET_REF, storageRegionRef)));
     }
 
     private static List<TaskStep> sortTail(boolean classificationTask) {

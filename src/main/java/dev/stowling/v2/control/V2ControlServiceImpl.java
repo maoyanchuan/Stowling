@@ -1308,7 +1308,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
         runs.refreshTriggers(saved.config());
-        if (enabled.kind() == Kind.COMBINED) {
+        if (enabled.kind() == Kind.COMBINED && enabled.classificationEnabled()) {
             TaskDefinition classification = requireTask(saved.config(), enabled.classificationTaskId());
             runs.start(classification, saved.config(), TaskPriority.BACKGROUND);
         }

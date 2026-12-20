@@ -10,55 +10,75 @@ import dev.stowling.v2.config.ConfigValidator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class AutoClassifyTaskFactoryTest {
+    private static final Set<String> LOW_LEVEL_ACTIONS = Set.of(
+            ConfigValidator.SELECT_CONTAINER, ConfigValidator.SELECT_STORAGE_TARGET,
+            ConfigValidator.SELECT_MARKER_CONTAINER, ConfigValidator.ASSERT_NO_MANAGED_ITEMS);
+
     @Test
-    void generatedPickupClassificationAndReturnFlowsKeepTheirCacheDepositSources() {
+    void generatedPickupClassificationAndReturnFlowsSubmitOneGoalPerStage() {
         var area = new AutoClassifyAreaDefinition("category-zone:" + UUID.randomUUID());
         for (var kind : AutoClassifyDefinition.Kind.values()) {
             var definition = new AutoClassifyDefinition(UUID.randomUUID(), "Task", false, true,
                     true, "coordinate:" + UUID.randomUUID(), null, "region:" + UUID.randomUUID(),
                     List.of(area), TaskPriority.NORMAL, false, null, null, null, null, kind, null);
             var tasks = AutoClassifyTaskFactory.tasks(definition, List.of());
+            for (var task : tasks) {
+                assertNoLowLevelSteps(kind + " / " + task.name(), task.steps());
+            }
             var primary = tasks.getFirst();
             var cleanup = tasks.getLast();
             assertEquals(kind == AutoClassifyDefinition.Kind.PICKUP ? null : "task:" + cleanup.id(),
                     primary.interruptionTaskRef());
             assertEquals(definition.interruptionTaskId(), cleanup.id());
-            assertEquals(List.of("managed"), cacheDepositSources(cleanup.steps()));
+            assertEquals(1, cleanup.steps().size());
+            assertEquals(ConfigValidator.RETURN_MANAGED_ITEMS_TO_CACHE,
+                    cleanup.steps().getFirst().moduleId());
             switch (kind) {
                 case PICKUP -> {
-                    assertEquals(List.of(), cacheDepositSources(primary.steps()));
                     assertEquals(1, primary.steps().size());
                     assertEquals(ConfigValidator.DROPPED_ITEM_PICKUP, primary.steps().getFirst().moduleId());
                     assertEquals(definition.cacheLocationRef(), primary.steps().getFirst().parameters()
                             .get(ConfigValidator.CACHE_LOCATION_REF));
                 }
                 case COMBINED -> {
-                    assertEquals(List.of("collected", "collected"), cacheDepositSources(primary.steps()));
+                    assertEquals(2, primary.steps().size());
+                    var pickup = primary.steps().getFirst();
+                    assertEquals(ConfigValidator.COLLECT_DROPPED_ITEMS, pickup.moduleId());
+                    assertEquals(Map.of(ConfigValidator.AREA_REF, definition.detectionCoordinateRef(),
+                            ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef(),
+                            ConfigValidator.DEFAULT_PICKUP_RADIUS,
+                            Integer.toString(AutoClassifyDefinition.DEFAULT_PICKUP_RADIUS)), pickup.parameters());
+                    assertEquals(TaskStepKind.CREATE_TASK, primary.steps().getLast().kind());
                     assertEquals(definition.classificationTaskId(), tasks.get(1).id());
                     assertEquals(primary.interruptionTaskRef(), tasks.get(1).interruptionTaskRef());
-                    assertEquals(List.of("collected"), cacheDepositSources(tasks.get(1).steps()));
+                    assertTrue(AutoClassifyDefinition.isClassificationRound(tasks.get(1).steps()));
                 }
                 case CLASSIFICATION -> assertTrue(AutoClassifyDefinition.isClassificationRound(primary.steps()));
             }
         }
     }
 
-    private static List<String> cacheDepositSources(List<TaskStep> steps) {
-        List<String> sources = new ArrayList<>();
+    private static void assertNoLowLevelSteps(String task, List<TaskStep> steps) {
         for (var step : steps) {
-            assertFalse(step.parameters().containsKey("pickupFullInventoryOpenFallback"));
-            if (ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS.equals(step.moduleId())
-                    && "output:container".equals(step.parameters().get(ConfigValidator.TARGET_REF))) {
-                sources.add(step.parameters().get(ConfigValidator.ITEM_SOURCE));
-            }
-            sources.addAll(cacheDepositSources(step.steps()));
-            sources.addAll(cacheDepositSources(step.otherwise()));
+            assertFalse(step.kind() == TaskStepKind.REPEAT || step.kind() == TaskStepKind.IF,
+                    () -> task + " contains " + step.kind());
+            assertFalse(LOW_LEVEL_ACTIONS.contains(step.moduleId()), () -> task + " contains " + step.moduleId());
+            assertNoLowLevelSteps(task, step.steps());
+            assertNoLowLevelSteps(task, step.otherwise());
         }
-        return sources;
+    }
+
+    private static TaskDefinition legacyTask(TaskDefinition task, AutoClassifyDefinition owner) {
+        var steps = task.id().equals(owner.id()) ? AutoClassifyTaskFactory.legacyCollectionSteps(owner)
+                : AutoClassifyTaskFactory.legacyClassificationSteps(owner);
+        return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(), steps,
+                task.interruptionMode(), task.interruptionTaskRef(), task.defaultInterruptionFlow(),
+                task.requeueAfterInterruption(), task.folderId(), task.cleanupPolicy());
     }
 
     @Test
@@ -96,12 +116,11 @@ class AutoClassifyTaskFactoryTest {
                 updated.classificationAreas());
         assertEquals(UnstackableCategoryRule.ID, binding.ruleId());
         assertEquals(new AreaBounds(10, 64, 0, 12, 65, 1), binding.storageArea());
-        var resolve = steps.get(1).steps().stream()
-                .filter(step -> ConfigValidator.RESOLVE_CONTAINER_CATEGORIES.equals(step.moduleId()))
-                .findFirst().orElseThrow();
-        assertEquals(layoutRef, resolve.parameters().get(ConfigValidator.CATEGORY_ZONE_REF));
-        assertEquals(ConfigValidator.ROBOT_WAREHOUSE, steps.get(2).moduleId());
-        assertEquals(overflowRef, steps.get(2).parameters().get(ConfigValidator.TARGET_REF));
+        assertTrue(AutoClassifyDefinition.isClassificationRound(steps));
+        assertEquals(List.of(ResourceReference.parse(layoutRef)),
+                ContainerCacheRefresh.readTargets(steps.getFirst().parameters()));
+        var runnable = AutoClassifyTaskFactory.runnable(migrated.tasks().get(1), updated, Map.of());
+        assertEquals(overflowRef, TaskCleanupRouting.fromSteps(runnable.steps()).robotWarehouse().encode());
         ConfigValidator.requireValid(migrated);
         assertEquals(migrated, TaskFlowNormalizer.normalize(migrated));
 
@@ -128,7 +147,7 @@ class AutoClassifyTaskFactoryTest {
     }
 
     @Test
-    void overflowIsOptInAndRunsAfterEveryClassificationAreaButBeforeReconciliation() {
+    void overflowIsBoundOnlyToTheRunnableClassificationGoal() {
         AutoClassifyDefinition original = definition(true);
         assertFalse(original.overflowEnabled());
         String destination = "warehouse:" + UUID.randomUUID();
@@ -138,23 +157,15 @@ class AutoClassifyTaskFactoryTest {
                 original.classificationAreas(), original.collectionPriority(), true,
                 original.cleanupPolicy(), null, destination);
         List<TaskDefinition> tasks = AutoClassifyTaskFactory.tasks(enabled, List.of());
-        List<TaskStep> collect = tasks.getFirst().steps();
-        List<TaskStep> batch = collect.get(1).steps();
-        assertEquals(ConfigValidator.ASSERT_NO_MANAGED_ITEMS, batch.get(2).moduleId());
-        assertEquals(ConfigValidator.COLLECT_DROPPED_ITEMS, batch.getLast().moduleId());
-        assertEquals(ConfigValidator.SYNC_PLAYER_INVENTORY, collect.get(2).moduleId());
-        List<TaskStep> latePickups = collect.get(3).steps();
-        assertEquals(ConfigValidator.SYNC_PLAYER_INVENTORY, latePickups.get(2).moduleId());
-        List<TaskStep> classify = tasks.get(1).steps();
-        int index = original.classificationAreas().size() * 2;
-        assertEquals(ConfigValidator.ROBOT_WAREHOUSE, classify.get(index).moduleId());
-        assertEquals(original.cacheLocationRef(), classify.get(index).parameters()
-                .get(ConfigValidator.REGION_REF));
-        assertEquals(destination, classify.get(index).parameters().get(ConfigValidator.TARGET_REF));
-        assertEquals(ConfigValidator.SYNC_PLAYER_INVENTORY, classify.get(index + 1).moduleId());
-        assertTrue(AutoClassifyTaskFactory.tasks(original, List.of()).stream()
-                .flatMap(task -> task.steps().stream())
-                .noneMatch(step -> ConfigValidator.ROBOT_WAREHOUSE.equals(step.moduleId())));
+        var classify = tasks.get(1);
+        assertTrue(AutoClassifyDefinition.isClassificationRound(classify.steps()));
+        assertFalse(TaskCleanupRouting.fromSteps(classify.steps()).enabled());
+        var runnable = AutoClassifyTaskFactory.runnable(classify, enabled, Map.of());
+        assertTrue(AutoClassifyDefinition.isClassificationRound(runnable.steps()));
+        assertEquals(destination, TaskCleanupRouting.fromSteps(runnable.steps()).robotWarehouse().encode());
+        var disabled = AutoClassifyTaskFactory.tasks(original, List.of()).get(1);
+        assertFalse(TaskCleanupRouting.fromSteps(AutoClassifyTaskFactory.runnable(
+                disabled, original, Map.of()).steps()).enabled());
         AppConfig config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), tasks,
                 List.of(), List.of(), List.of(), List.of(), List.of(enabled));
         AppConfig normalized = TaskFlowNormalizer.normalize(config);
@@ -231,7 +242,7 @@ class AutoClassifyTaskFactoryTest {
         List<TaskDefinition> tasks = new ArrayList<>(
                 AutoClassifyTaskFactory.tasks(definition, List.of())
         );
-        TaskDefinition classification = tasks.get(1);
+        TaskDefinition classification = legacyTask(tasks.get(1), definition);
         List<TaskStep> sorting = classification.steps().subList(
                 0, classification.steps().size() - 4
         );
@@ -258,7 +269,7 @@ class AutoClassifyTaskFactoryTest {
         List<TaskDefinition> tasks = new ArrayList<>(
                 AutoClassifyTaskFactory.tasks(definition, List.of())
         );
-        TaskDefinition collection = tasks.getFirst();
+        TaskDefinition collection = legacyTask(tasks.getFirst(), definition);
         List<TaskStep> batch = collection.steps().get(1).steps();
         List<TaskStep> oldSteps = List.of(
                 collection.steps().get(0),
@@ -325,7 +336,7 @@ class AutoClassifyTaskFactoryTest {
         AutoClassifyDefinition definition = definition(true);
         List<TaskDefinition> tasks = new ArrayList<>(
                 AutoClassifyTaskFactory.tasks(definition, List.of()));
-        TaskDefinition collection = tasks.getFirst();
+        TaskDefinition collection = legacyTask(tasks.getFirst(), definition);
         List<TaskStep> oldSteps = new ArrayList<>(List.of(collection.steps().getFirst()));
         oldSteps.addAll(collection.steps().get(1).steps().subList(0, 2));
         oldSteps.addAll(collection.steps().subList(2, collection.steps().size()));
@@ -351,7 +362,7 @@ class AutoClassifyTaskFactoryTest {
         AutoClassifyDefinition definition = definition(true);
         List<TaskDefinition> tasks = new ArrayList<>(
                 AutoClassifyTaskFactory.tasks(definition, List.of()));
-        TaskDefinition collection = tasks.getFirst();
+        TaskDefinition collection = legacyTask(tasks.getFirst(), definition);
         List<TaskStep> steps = new ArrayList<>(collection.steps());
         TaskStep batches = steps.get(1);
         List<TaskStep> batch = new ArrayList<>(batches.steps());
@@ -414,101 +425,53 @@ class AutoClassifyTaskFactoryTest {
                 TaskPriority.BACKGROUND.name(),
                 createTask.parameters().get(ConfigValidator.PRIORITY)
         );
-        assertEquals(
-                ConfigValidator.ASSERT_PLAYER_INVENTORY_RESTORED,
-                collection.steps().get(collection.steps().size() - 2)
-                        .moduleId()
-        );
-        TaskStep latePickupLoop = collection.steps().get(
-                collection.steps().size() - 4
-        );
-        assertEquals(TaskStepKind.REPEAT, latePickupLoop.kind());
-        assertEquals(
-                TaskCondition.HAS_MANAGED_ITEMS.name(),
-                latePickupLoop.parameters().get(TaskFlowTemplates.CONDITION)
-        );
-        assertEquals(
-                ConfigValidator.SYNC_PLAYER_INVENTORY,
-                collection.steps().get(collection.steps().size() - 5)
-                        .moduleId()
-        );
-        assertEquals(
-                ConfigValidator.SCAN_CONTAINERS_IN_REGION,
-                classification.steps().getFirst().moduleId()
-        );
-        assertEquals(TaskStepKind.IF, classification.steps().get(1).kind());
-        assertEquals(
-                ContainerCacheRefresh.MODULE,
-                classification.steps().get(1).steps().getFirst().moduleId()
-        );
+        assertEquals(2, collection.steps().size());
+        assertEquals("16", collection.steps().getFirst().parameters().get(ConfigValidator.PICKUP_RADIUS));
+        assertTrue(AutoClassifyDefinition.isClassificationRound(classification.steps()));
     }
 
     @Test
-    void interruptionDepositLoopStopsOnceManagedItemsAreGone() {
-        TaskStep depositLoop = TaskFlowTemplates.interruption(
+    void interruptionUsesSingleManagedItemsReturnAction() {
+        TaskStep returnAction = TaskFlowTemplates.interruption(
                 "region:" + UUID.randomUUID()
-        ).get(1);
+        ).getFirst();
 
-        assertEquals(TaskStepKind.REPEAT, depositLoop.kind());
-        assertEquals(
-                TaskCondition.HAS_MANAGED_ITEMS.name(),
-                depositLoop.parameters().get(TaskFlowTemplates.CONDITION)
-        );
+        assertEquals(TaskStepKind.ACTION, returnAction.kind());
+        assertEquals(ConfigValidator.RETURN_MANAGED_ITEMS_TO_CACHE, returnAction.moduleId());
+        assertTrue(returnAction.parameters().containsKey(ConfigValidator.REGION_REF));
     }
 
     @Test
-    void scansCacheBeforeRefreshingLayoutMarkersInsideHasContainersBranch() {
-        AutoClassifyDefinition definition = definition(false);
-
-        TaskDefinition classification = AutoClassifyTaskFactory.tasks(
-                definition,
-                List.of()
-        ).get(1);
-
-        assertEquals(6, classification.steps().size());
-        assertEquals(ConfigValidator.SYNC_PLAYER_INVENTORY,
-                classification.steps().get(2).moduleId());
-        TaskStep cacheScan = classification.steps().getFirst();
-        assertEquals(
-                ConfigValidator.SCAN_CONTAINERS_IN_REGION,
-                cacheScan.moduleId()
-        );
-        assertEquals(
-                definition.cacheLocationRef(),
-                cacheScan.parameters().get(ConfigValidator.REGION_REF)
-        );
-        assertEquals("true", cacheScan.parameters().get(ConfigValidator.SCAN_CONTENTS));
-        TaskDefinition collection = AutoClassifyTaskFactory.tasks(definition, List.of()).getFirst();
-        assertFalse(collection.steps().get(1).parameters()
-                .containsKey(ConfigValidator.SCAN_CONTENTS));
-        TaskStep hasContainers = classification.steps().get(1);
-        assertEquals(TaskStepKind.IF, hasContainers.kind());
-        assertEquals(
-                TaskCondition.HAS_CONTAINERS.name(),
-                hasContainers.parameters().get(TaskFlowTemplates.CONDITION)
-        );
-        assertTrue(hasContainers.otherwise().isEmpty());
-        List<TaskStep> classify = hasContainers.steps();
-        TaskStep markerScan = classify.getFirst();
-        assertEquals(ContainerCacheRefresh.MODULE, markerScan.moduleId());
-        assertEquals(
-                definition.classificationAreas().getFirst().categoryZoneRef(),
-                markerScan.parameters().get(ContainerCacheRefresh.TARGET_REF)
-        );
-        assertEquals("true", markerScan.parameters().get(ContainerCacheRefresh.MARKER_ONLY));
-        TaskStep resolve = classify.get(1);
-        assertEquals(ConfigValidator.RESOLVE_CONTAINER_CATEGORIES, resolve.moduleId());
-        assertFalse(markerScan.parameters().containsKey(ConfigValidator.MARKER_SOURCES));
-        assertFalse(markerScan.parameters().containsKey(ConfigValidator.CATEGORY_RULE_ID));
-        assertFalse(resolve.parameters().containsKey(ConfigValidator.MARKER_SOURCES));
-        assertFalse(resolve.parameters().containsKey(ConfigValidator.CATEGORY_RULE_ID));
+    void expandedSavesFoldOnlyWhenAllNestedStepsStillMatch() {
+        var owner = definition(false);
+        var generated = AutoClassifyTaskFactory.tasks(owner, List.of());
+        for (var task : generated.subList(0, 2)) {
+            var saved = legacyTask(task, owner);
+            var runnable = AutoClassifyTaskFactory.runnable(saved, owner, Map.of());
+            assertEquals(task.steps().size(), runnable.steps().size());
+            assertEquals(saved.steps().getFirst().id(), runnable.steps().getFirst().id());
+            if (task.id().equals(owner.id())) {
+                assertEquals(saved.steps().getLast(), runnable.steps().getLast());
+                assertEquals(task.steps().getFirst().parameters(), runnable.steps().getFirst().parameters());
+            } else {
+                assertTrue(AutoClassifyDefinition.isClassificationRound(runnable.steps()));
+            }
+            var custom = new ArrayList<>(saved.steps());
+            var branch = custom.get(1);
+            var body = new ArrayList<>(branch.steps());
+            body.removeLast();
+            custom.set(1, new TaskStep(branch.id(), branch.kind(), branch.moduleId(), branch.parameters(),
+                    body, branch.otherwise()));
+            var edited = new TaskDefinition(task.id(), task.name(), custom);
+            assertEquals(edited, AutoClassifyTaskFactory.runnable(edited, owner, Map.of()));
+        }
     }
 
     @Test
     void migratesAnExistingGeneratedMarkerSequenceWithItsOriginalStepId() {
         var definition = definition(false);
         var generated = AutoClassifyTaskFactory.tasks(definition, List.of());
-        var task = generated.get(1);
+        var task = legacyTask(generated.get(1), definition);
         var branch = task.steps().get(1);
         var body = new java.util.ArrayList<>(branch.steps());
         var legacy = TaskFlowTemplates.refreshMarkers(
@@ -588,7 +551,7 @@ class AutoClassifyTaskFactoryTest {
     }
 
     @Test
-    void buildsAnIndependentClassificationFlowForEachSelectedZone() {
+    void submitsAllSelectedZonesInOrderInOneClassificationGoal() {
         String firstZoneRef = "category-zone:" + UUID.randomUUID();
         String secondZoneRef = "category-zone:" + UUID.randomUUID();
         AutoClassifyDefinition definition = definition(List.of(
@@ -601,35 +564,12 @@ class AutoClassifyTaskFactoryTest {
                 List.of()
         ).get(1);
 
-        assertEquals(8, classification.steps().size());
-        TaskStep firstResolve = classification.steps().get(1).steps().stream()
-                .filter(step -> step.moduleId().equals(
-                        ConfigValidator.RESOLVE_CONTAINER_CATEGORIES
-                ))
-                .findFirst()
-                .orElseThrow();
-        TaskStep secondResolve = classification.steps().get(3).steps().stream()
-                .filter(step -> step.moduleId().equals(
-                        ConfigValidator.RESOLVE_CONTAINER_CATEGORIES
-                ))
-                .findFirst()
-                .orElseThrow();
-        assertEquals(
-                firstZoneRef,
-                firstResolve.parameters().get(
-                        ConfigValidator.CATEGORY_ZONE_REF
-                )
-        );
-        assertFalse(firstResolve.parameters().containsKey(ConfigValidator.CATEGORY_RULE_ID));
-        assertEquals(
-                secondZoneRef,
-                secondResolve.parameters().get(
-                        ConfigValidator.CATEGORY_ZONE_REF
-                )
-        );
-        assertFalse(secondResolve.parameters().containsKey(ConfigValidator.CATEGORY_RULE_ID));
-        assertFalse(firstResolve.parameters().containsKey(ConfigValidator.MARKER_SOURCES));
-        assertFalse(secondResolve.parameters().containsKey(ConfigValidator.MARKER_SOURCES));
+        assertTrue(AutoClassifyDefinition.isClassificationRound(classification.steps()));
+        var parameters = classification.steps().getFirst().parameters();
+        assertEquals(definition.cacheLocationRef(), parameters.get(ConfigValidator.CACHE_LOCATION_REF));
+        assertEquals("false", parameters.get("sourceBoxPreprocessingEnabled"));
+        assertEquals(List.of(firstZoneRef, secondZoneRef), ContainerCacheRefresh.readTargets(parameters)
+                .stream().map(ResourceReference::encode).toList());
     }
 
     private static AutoClassifyDefinition definition(boolean enabled) {
@@ -637,7 +577,7 @@ class AutoClassifyTaskFactoryTest {
     }
 
     @Test
-    void enabledEmptyBoxWarehouseSettlesSurplusAfterOrdinaryInventoryIsReturned() {
+    void passesEmptyBoxWarehouseWithoutAnExtraSettlementAction() {
         var original = definition(true);
         var boxes = new EmptyBoxWarehousePolicy(true, "region:" + UUID.randomUUID(), true, 9);
         var cleanup = new TaskCleanupPolicy(original.cacheLocationRef(), TaskResumeMode.RESTART,
@@ -650,9 +590,7 @@ class AutoClassifyTaskFactoryTest {
         var sorting = AutoClassifyTaskFactory.tasks(configured, List.of()).stream()
                 .filter(task -> task.id().equals(original.classificationTaskId()))
                 .findFirst().orElseThrow();
-        assertEquals(EmptyBoxWarehousePolicy.SETTLE_MODULE, sorting.steps().getLast().moduleId());
-        assertEquals(ConfigValidator.ASSERT_PLAYER_INVENTORY_RESTORED,
-                sorting.steps().get(sorting.steps().size() - 2).moduleId());
+        assertTrue(AutoClassifyDefinition.isClassificationRound(sorting.steps()));
         assertTrue(TaskFlowNormalizer.references(sorting,
                 ResourceReference.parse(boxes.warehouseRef())));
         assertEquals(boxes, sorting.cleanupPolicy().emptyBoxWarehouse());

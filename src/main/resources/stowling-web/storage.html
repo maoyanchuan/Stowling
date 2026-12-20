@@ -9,6 +9,8 @@
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/workbench.css">
     <script src="/common.js" defer></script>
+    <script src="/resource-picker.js" defer></script>
+    <script src="/task-select-ui.js" defer></script>
     <script src="/warehouse-model.js" defer></script>
     <script src="/storage.js" defer></script>
 </head>
@@ -23,7 +25,7 @@
         </div>
         <nav id="app-nav" class="workspace-nav" aria-label="页面导航">
             <a class="workspace-nav-link" href="/index.html" data-page="dashboard" title="状态概览" aria-label="状态概览"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M3 13h8V3H3v10Zm10 8h8V11h-8v10ZM3 21h8v-6H3v6Zm10-18v6h8V3h-8Z"/></svg><span class="nav-label">状态概览</span></a>
-            <a class="workspace-nav-link" href="/coordinates.html" data-page="coordinates" title="坐标" aria-label="坐标"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0ZM14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg><span class="nav-label">坐标</span></a>
+            <a class="workspace-nav-link" href="/coordinates.html" data-page="coordinates" title="坐标管理" aria-label="坐标管理"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0ZM14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg><span class="nav-label">坐标管理</span></a>
             <a class="workspace-nav-link" href="/tasks.html" data-page="tasks" title="任务管理" aria-label="任务管理"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="m3 6 1.5 1.5L7 4.5M10 6h10M3 12l1.5 1.5L7 10.5M10 12h10M3 18l1.5 1.5L7 16.5M10 18h10"/></svg><span class="nav-label">任务管理</span></a>
             <a class="workspace-nav-link" href="/backpack.html" data-page="backpack" title="背包管理" aria-label="背包管理"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M9 6V5a3 3 0 0 1 6 0v1M5 10a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-9Zm4 4h6"/></svg><span class="nav-label">背包管理</span></a>
             <a class="workspace-nav-link active" href="/storage.html" data-page="storage" aria-current="page" title="库存管理" aria-label="库存管理"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/></svg><span class="nav-label">库存管理</span></a>
@@ -61,35 +63,63 @@
                         <p class="route-loading" role="status">正在载入控制台…</p>
                     </div>
                     <div id="workspace" class="workspace page-workspace" aria-hidden="false">
-            <section class="panel wide" aria-labelledby="inventory-title">
-                <div class="panel-heading">
-                    <div>
-                        <h2 id="inventory-title">仓库库存</h2>
-                        <p class="muted compact-help">默认汇总当前记忆库的全部实体容器。</p>
+                        <section id="storage-panel" class="panel wide warehouse-panel" aria-labelledby="inventory-title">
+                            <div class="panel-heading warehouse-header">
+                                <div class="warehouse-header-copy">
+                                    <div class="warehouse-title-row">
+                                        <h2 id="inventory-title">仓库库存</h2>
+                                        <span id="storage-sync-pill" class="warehouse-sync-pill" role="status" aria-live="polite">读取中</span>
+                                    </div>
+                                    <p id="storage-message" class="field-message warehouse-status-line" role="status" aria-live="polite">默认汇总当前记忆库的全部实体容器。</p>
+                                </div>
+                                <div class="warehouse-header-actions">
+                                    <button id="warehouse-help-toggle" class="ghost compact" type="button"
+                                            aria-expanded="false" aria-controls="warehouse-help-box">统计说明</button>
+                                    <button id="refresh-storage-button" class="secondary compact" type="button">刷新记录</button>
+                                </div>
+                            </div>
+
+                            <div id="warehouse-help-box" class="warehouse-help-box" hidden>
+                                总数量包含散装和盒内的物品。盒子数量按装有该物品的潜影盒计，同一盒内多组只算一盒。
+                                点击任意物品行可展开查看所属分区与具体坐标。刷新记录只重读已有库存记忆，他人改动过的箱子需在游戏中重新开箱或运行刷新缓存任务核对。
+                            </div>
+
+                            <div id="warehouse-toolbar" class="warehouse-filters" data-coord-drawer-anchor>
+                                <div class="warehouse-filter-field">
+                                    <label for="inventory-area">查看范围</label>
+                                    <select id="inventory-area" data-resource-picker="true" data-placeholder="整个仓库"
+                                            data-empty-message="当前还没有可按范围筛选的区域或分类区。">
+                                        <option value="">整个仓库</option>
+                                    </select>
+                                </div>
+                                <div class="warehouse-filter-field warehouse-search-field">
+                                    <label for="inventory-query">搜索物品</label>
+                                    <div class="warehouse-search-wrap">
+                                        <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15"
+                                             fill="none" stroke="currentColor" stroke-width="1.8"
+                                             stroke-linecap="round" stroke-linejoin="round">
+                                            <circle cx="11" cy="11" r="7"/>
+                                            <path d="m20 20-3.5-3.5"/>
+                                        </svg>
+                                        <input id="inventory-query" type="search" placeholder="输入物品名称或编号筛选…" autocomplete="off">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div id="inventory-metrics" class="warehouse-metrics"></div>
+
+                            <div id="inventory-list" class="warehouse-list" aria-live="polite"></div>
+
+                            <div class="warehouse-pagination">
+                                <span id="inventory-page" class="warehouse-page-info"></span>
+                                <div class="warehouse-pagination-actions">
+                                    <button id="inventory-previous" type="button" class="secondary compact">上一页</button>
+                                    <button id="inventory-next" type="button" class="secondary compact">下一页</button>
+                                </div>
+                            </div>
+                        </section>
                     </div>
-                    <button id="refresh-storage-button" class="secondary" type="button">刷新记录</button>
-                </div>
-                <div class="warehouse-filters">
-                    <label>查看范围<select id="inventory-area">
-                        <option value="">整个仓库</option></select></label>
-                    <label>搜索物品<input id="inventory-query" type="search"
-                        placeholder="输入名称或物品 ID"></label>
-                </div>
-                <div id="inventory-metrics" class="warehouse-metrics"></div>
-                <p id="storage-message" class="field-message" role="status" aria-live="polite"></p>
-                <p class="muted compact-help warehouse-help">
-                    总数量包含散装和盒内的物品。盒子数量按装有该物品的潜影盒计，同一盒内多组只算一盒。
-                    展开物品可查看所属分区和坐标。刷新记录只重读已有库存，其他人改动过的箱子需要重新开箱核对。
-                </p>
-                <div id="inventory-list" aria-live="polite"></div>
-                <div class="warehouse-pagination">
-                    <button id="inventory-previous" type="button" class="ghost">上一页</button>
-                    <span id="inventory-page" class="muted compact-help"></span>
-                    <button id="inventory-next" type="button" class="ghost">下一页</button>
-                </div>
-            </section>
-        </div>
-    </main>
+                </main>
             </div>
         </div>
     </div>

@@ -254,19 +254,255 @@
         }).catch(() => {});
     }
 
+    /** @param {CategorySelect} control @returns {boolean} */
+    function isLocationCategorySelect(control) {
+        return control?.key === "unstackableOverflowRef" || control?.key === "noCacheLocation";
+    }
+
+    /** @param {string} ref @returns {string} */
+    function folderNameForRef(ref) {
+        const folderId = directory?.catalog?.placements?.[ref];
+        return (directory?.catalog?.folders || []).find(f => f.id === folderId)?.name || "未分组";
+    }
+
+    /** @param {object} resource @returns {string} */
+    function resourceMetaText(resource) {
+        if (!resource) return "";
+        if (resource.kind === "point" && Number.isFinite(Number(resource.x))
+                && Number.isFinite(Number(resource.y)) && Number.isFinite(Number(resource.z))) {
+            return `${resource.x}, ${resource.y}, ${resource.z}`;
+        }
+        if (resource.kind === "region") {
+            return ({ NORMAL: "散装", BOX_MIXED: "杂盒", BOX_PURE: "纯盒" })[resource.storageMode] || "";
+        }
+        return "";
+    }
+
+    /** @param {CategorySelect} control @returns {void} */
+    function ensureCategoryLocationDrawer(control) {
+        if (control.drawer) return;
+        const drawer = document.createElement("div");
+        drawer.className = "coord-inline-drawer";
+        drawer.hidden = true;
+        drawer.inert = true;
+
+        const drawerBar = document.createElement("div");
+        drawerBar.className = "coord-drawer-bar";
+        const filterStrip = document.createElement("div");
+        filterStrip.className = "coord-filter-strip";
+        const searchInput = document.createElement("input");
+        searchInput.type = "search";
+        searchInput.className = "coord-drawer-search";
+        searchInput.placeholder = "筛选坐标…";
+        searchInput.setAttribute("aria-label", "筛选坐标");
+        searchInput.autocomplete = "off";
+        searchInput.spellcheck = false;
+        drawerBar.append(filterStrip, searchInput);
+
+        const drawerGroups = document.createElement("div");
+        drawerGroups.className = "coord-drawer-groups";
+        drawerGroups.setAttribute("role", "listbox");
+
+        const drawerFoot = document.createElement("div");
+        drawerFoot.className = "coord-drawer-foot";
+        const drawerStatus = document.createElement("span");
+        drawerStatus.className = "coord-drawer-status";
+        drawerStatus.textContent = "点选胶囊立即生效";
+        const drawerClose = document.createElement("button");
+        drawerClose.type = "button";
+        drawerClose.className = "coord-drawer-close";
+        drawerClose.textContent = "收起";
+        drawerFoot.append(drawerStatus, drawerClose);
+        drawer.append(drawerBar, drawerGroups, drawerFoot);
+
+        control.drawer = drawer;
+        control.drawerBar = drawerBar;
+        control.filterStrip = filterStrip;
+        control.searchInput = searchInput;
+        control.drawerGroups = drawerGroups;
+        control.drawerQuery = "";
+        control.drawerType = "all";
+
+        searchInput.addEventListener("input", event => {
+            event.stopPropagation();
+            control.drawerQuery = searchInput.value;
+            renderCategoryLocationDrawer(control);
+        });
+        searchInput.addEventListener("change", event => event.stopPropagation());
+        drawerClose.addEventListener("click", () => setCategoryMenuOpen(control, false, true));
+        drawer.addEventListener("keydown", event => {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                setCategoryMenuOpen(control, false, true);
+            }
+        });
+    }
+
+    /** @param {CategorySelect} control @returns {void} */
+    function renderCategoryLocationDrawer(control) {
+        ensureCategoryLocationDrawer(control);
+        const allOptions = Array.from(control.select.options);
+        const defaultOption = allOptions.find(opt => !opt.value || opt.value === "inside-box") || null;
+        const realOptions = allOptions.filter(opt => opt !== defaultOption && Boolean(opt.value));
+
+        const presentTypes = ["point", "region"].filter(t =>
+            realOptions.some(opt => opt.dataset.resourceType === t));
+        if (control.drawerType !== "all" && !presentTypes.includes(control.drawerType)) {
+            control.drawerType = "all";
+        }
+
+        control.filterStrip.replaceChildren();
+        if (presentTypes.length > 1) {
+            control.filterStrip.hidden = false;
+            const addChip = (value, label, dotType) => {
+                const chip = document.createElement("button");
+                chip.type = "button";
+                chip.className = "coord-filter-chip";
+                chip.setAttribute("aria-pressed", String(control.drawerType === value));
+                if (dotType) {
+                    const dot = document.createElement("span");
+                    dot.className = "coord-dot";
+                    dot.dataset.type = dotType;
+                    dot.setAttribute("aria-hidden", "true");
+                    chip.append(dot);
+                }
+                chip.append(document.createTextNode(label));
+                chip.addEventListener("click", () => {
+                    control.drawerType = value;
+                    renderCategoryLocationDrawer(control);
+                });
+                control.filterStrip.append(chip);
+            };
+            addChip("all", "全部", "");
+            addChip("point", "坐标点", "point");
+            addChip("region", "区域", "region");
+        } else {
+            control.filterStrip.hidden = true;
+        }
+
+        if (control.searchInput.value !== control.drawerQuery) {
+            control.searchInput.value = control.drawerQuery;
+        }
+        control.drawerBar.hidden = realOptions.length === 0 && !control.drawerQuery;
+
+        const query = control.drawerQuery.trim().toLowerCase();
+        const sections = [];
+
+        const makePill = (option, isDefault = false) => {
+            const pill = document.createElement("button");
+            pill.type = "button";
+            pill.className = isDefault ? "coord-pill is-none" : "coord-pill";
+            pill.setAttribute("role", "option");
+            pill.setAttribute("aria-selected", String(control.select.value === option.value));
+            pill.dataset.categoryValue = option.value;
+            if (!isDefault && option.dataset.resourceType) {
+                const dot = document.createElement("span");
+                dot.className = "coord-dot";
+                dot.dataset.type = option.dataset.resourceType;
+                dot.setAttribute("aria-hidden", "true");
+                pill.append(dot);
+            }
+            const nameSpan = document.createElement("span");
+            nameSpan.className = "coord-pill-name";
+            nameSpan.textContent = option.dataset.cleanLabel || option.textContent;
+            pill.append(nameSpan);
+            if (!isDefault && option.dataset.resourceMeta) {
+                const metaSpan = document.createElement("span");
+                metaSpan.className = "coord-pill-meta";
+                metaSpan.textContent = option.dataset.resourceMeta;
+                pill.append(metaSpan);
+            }
+            pill.addEventListener("click", () => selectCategoryOption(control, option.value));
+            return pill;
+        };
+
+        if (defaultOption && !query && control.drawerType === "all") {
+            const noneCloud = document.createElement("div");
+            noneCloud.className = "coord-pill-cloud coord-none-cloud";
+            noneCloud.append(makePill(defaultOption, true));
+            sections.push(noneCloud);
+        }
+
+        const groups = new Map();
+        for (const opt of realOptions) {
+            const type = opt.dataset.resourceType || "";
+            if (control.drawerType !== "all" && type !== control.drawerType) continue;
+            const label = opt.dataset.cleanLabel || opt.textContent || "";
+            const folder = opt.dataset.resourceFolder || "未分组";
+            const meta = opt.dataset.resourceMeta || "";
+            if (query) {
+                const hay = `${label} ${folder} ${meta} ${type === "point" ? "坐标点" : "区域"}`.toLowerCase();
+                if (!hay.includes(query)) continue;
+            }
+            if (!groups.has(folder)) groups.set(folder, []);
+            groups.get(folder).push(opt);
+        }
+
+        const folderKeys = Array.from(groups.keys()).sort((a, b) => {
+            if (a === "未分组") return 1;
+            if (b === "未分组") return -1;
+            return 0;
+        });
+        const showHeadings = folderKeys.length > 1 || (folderKeys.length === 1 && folderKeys[0] !== "未分组");
+        for (const folder of folderKeys) {
+            const groupWrap = document.createElement("div");
+            groupWrap.className = "coord-pill-group";
+            if (showHeadings) {
+                const heading = document.createElement("div");
+                heading.className = "coord-group-heading";
+                heading.textContent = folder;
+                groupWrap.append(heading);
+            }
+            const cloud = document.createElement("div");
+            cloud.className = "coord-pill-cloud";
+            for (const opt of groups.get(folder)) cloud.append(makePill(opt, false));
+            groupWrap.append(cloud);
+            sections.push(groupWrap);
+        }
+
+        if (!sections.length) {
+            const empty = document.createElement("p");
+            empty.className = "task-select-empty";
+            empty.textContent = query ? "没有找到匹配的坐标，换个关键词试试。" : "暂无可选的坐标点或区域。";
+            sections.push(empty);
+        }
+        control.drawerGroups.replaceChildren(...sections);
+    }
+
     /** @param {CategorySelect} control @returns {void} */
     function syncCategorySelect(control) {
         const selected = Array.from(control.select.selectedOptions);
-        control.current.textContent = control.select.multiple
-            ? selected.length > 2 ? `已选 ${selected.length} 个区域`
-                : selected.map(option => option.textContent).join("、") || "请选择识别区与储存区"
-            : selected[0]?.textContent || "";
+        if (isLocationCategorySelect(control)) {
+            const opt = selected[0];
+            control.current.replaceChildren();
+            const isDefault = !opt || !opt.value || opt.value === "inside-box";
+            if (!isDefault && opt.dataset.resourceType) {
+                const dot = document.createElement("span");
+                dot.className = "coord-dot";
+                dot.dataset.type = opt.dataset.resourceType;
+                dot.setAttribute("aria-hidden", "true");
+                control.current.append(dot);
+            }
+            const labelSpan = document.createElement("span");
+            labelSpan.className = isDefault ? "coord-current-text is-placeholder" : "coord-current-text";
+            labelSpan.textContent = opt ? (opt.dataset.cleanLabel || opt.textContent) : "";
+            control.current.append(labelSpan);
+            control.trigger.classList.add("is-coord-trigger");
+        } else {
+            control.current.textContent = control.select.multiple
+                ? selected.length > 2 ? `已选 ${selected.length} 个区域`
+                    : selected.map(option => option.textContent).join("、") || "请选择识别区与储存区"
+                : selected[0]?.textContent || "";
+        }
         control.trigger.disabled = control.select.disabled;
         control.options.forEach(option => {
             const active = selected.some(value => value.value === option.dataset.categoryValue);
             option.setAttribute("aria-selected", String(active));
             option.tabIndex = active ? 0 : -1;
         });
+        if (isLocationCategorySelect(control) && categoryMenuOpen === control) {
+            renderCategoryLocationDrawer(control);
+        }
     }
 
     /** @param {CategorySelect} control @param {boolean} open
@@ -279,6 +515,37 @@
         const optionRow = control.wrap.closest(".category-option-row, .category-option-sub");
         if (open) optionRow?.setAttribute("data-menu-open", "true");
         else optionRow?.removeAttribute("data-menu-open");
+
+        if (isLocationCategorySelect(control)) {
+            ensureCategoryLocationDrawer(control);
+            control.menu.hidden = true;
+            if (open) {
+                control.drawerQuery = "";
+                control.drawerType = "all";
+                if (optionRow && optionRow.parentElement && optionRow.nextElementSibling !== control.drawer) {
+                    optionRow.after(control.drawer);
+                }
+                renderCategoryLocationDrawer(control);
+                control.drawer.hidden = false;
+                control.drawer.inert = false;
+                control.trigger.setAttribute("aria-expanded", "true");
+            } else {
+                control.drawer.hidden = true;
+                control.drawer.inert = true;
+                control.trigger.setAttribute("aria-expanded", "false");
+            }
+            if (!open && categoryMenuOpen === control) categoryMenuOpen = null;
+            if (focus) {
+                if (open) {
+                    (control.drawer.querySelector('.coord-pill[aria-selected="true"]')
+                        || control.drawer.querySelector(".coord-pill"))?.focus();
+                } else {
+                    control.trigger.focus();
+                }
+            }
+            return;
+        }
+
         if (open) {
             control.menu.hidden = false;
             const bounds = control.trigger.getBoundingClientRect();
@@ -2581,12 +2848,20 @@
     function populateCacheOptions(context) {
         const control = context.selects.find(item => item.key === "noCacheLocation");
         const current = control.menu.querySelector(".category-select-option").cloneNode(true);
-        control.select.replaceChildren(new Option("当前存储位置", "inside-box"));
+        const defaultOpt = new Option("当前存储位置", "inside-box");
+        defaultOpt.dataset.cleanLabel = "当前存储位置";
+        control.select.replaceChildren(defaultOpt);
         control.menu.replaceChildren(current);
         for (const resource of coordinates.filter(item => item.saved
                 && ["point", "region"].includes(item.kind))) {
             const ref = Model.ref(resource);
-            control.select.append(new Option(`指定缓存位置 · ${resource.name}`, ref));
+            const optNode = new Option(resource.name, ref);
+            optNode.dataset.cleanLabel = resource.name;
+            optNode.dataset.resourceType = resource.kind === "point" ? "point" : "region";
+            optNode.dataset.resourceFolder = folderNameForRef(ref);
+            const meta = resourceMetaText(resource);
+            if (meta) optNode.dataset.resourceMeta = meta;
+            control.select.append(optNode);
             const option = current.cloneNode(true);
             option.dataset.categoryValue = ref;
             option.setAttribute("aria-selected", "false");
@@ -2594,7 +2869,7 @@
             const text = option.querySelector("span");
             text.replaceChildren(document.createTextNode(resource.name));
             const detail = document.createElement("small");
-            detail.textContent = `指定缓存位置 · ${kindLabel(resource.kind)}`;
+            detail.textContent = kindLabel(resource.kind);
             text.append(detail);
             control.menu.append(option);
         }
@@ -2605,16 +2880,28 @@
     function populateUnstackableOverflow(context, saved) {
         const control = context.selects.find(item => item.key === "unstackableOverflowRef");
         const empty = control.menu.firstElementChild.cloneNode(true);
-        control.select.replaceChildren(new Option("不设置", ""));
+        const defaultOpt = new Option("不设置", "");
+        defaultOpt.dataset.cleanLabel = "不设置";
+        control.select.replaceChildren(defaultOpt);
         control.menu.replaceChildren(empty);
         const resources = coordinates.filter(item => item.saved
             && ["point", "region"].includes(item.kind));
-        const choices = resources.map(item => [Model.ref(item), item.name, kindLabel(item.kind)]);
+        const choices = resources.map(item => [Model.ref(item), item.name, kindLabel(item.kind), item]);
         if (saved && !choices.some(item => item[0] === saved)) {
-            choices.push([saved, "原溢出位置已删除，请重新选择", "失效引用"]);
+            choices.push([saved, "原溢出位置已删除，请重新选择", "失效引用", null]);
         }
-        for (const [ref, name, description] of choices) {
-            control.select.add(new Option(name, ref));
+        for (const [ref, name, description, resource] of choices) {
+            const optNode = new Option(name, ref);
+            optNode.dataset.cleanLabel = name;
+            if (resource) {
+                optNode.dataset.resourceType = resource.kind === "point" ? "point" : "region";
+                optNode.dataset.resourceFolder = folderNameForRef(ref);
+                const meta = resourceMetaText(resource);
+                if (meta) optNode.dataset.resourceMeta = meta;
+            } else {
+                optNode.dataset.resourceMeta = "已删除";
+            }
+            control.select.add(optNode);
             const option = empty.cloneNode(true);
             option.dataset.categoryValue = ref;
             option.querySelector("span").replaceChildren(document.createTextNode(name));
@@ -4856,7 +5143,8 @@
     });
     document.addEventListener("pointerdown", event => {
         if (kindMenuOpen && !nodes.kindWrap.contains(event.target)) setKindMenuOpen(false);
-        if (categoryMenuOpen && !categoryMenuOpen.wrap.contains(event.target)) {
+        if (categoryMenuOpen && !categoryMenuOpen.wrap.contains(event.target)
+                && !categoryMenuOpen.drawer?.contains(event.target)) {
             setCategoryMenuOpen(categoryMenuOpen, false);
         }
         if (folderMenuState

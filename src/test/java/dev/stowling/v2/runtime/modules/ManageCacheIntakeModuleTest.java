@@ -13,6 +13,7 @@ import dev.stowling.automation.PlayerInventorySnapshot;
 import dev.stowling.automation.ShulkerOperationsPort.ShulkerHandle;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AppConfig;
+import dev.stowling.v2.model.AutoClassifyDefinition;
 import dev.stowling.v2.model.EmptyBoxWarehousePolicy;
 import dev.stowling.v2.runtime.TaskRunManager;
 import dev.stowling.v2.runtime.TaskRunState;
@@ -116,8 +117,8 @@ class ManageCacheIntakeModuleTest {
     void forceStopReleasesBothOwnersWhileInlineRecoveryCannotStopSafely() {
         var scenario = new Scenario(100, true);
         var registry = TaskModuleRuntimeRegistry.unavailablePorts(scenario);
-        var child = new TaskDefinition(UUID.randomUUID(), "Child", List.of(TaskStep.action(
-                UUID.randomUUID(), EmptyBoxWarehousePolicy.SETTLE_MODULE, Map.of())));
+        scenario.recoveryResult = TaskModuleResult.waiting("回收中");
+        var child = new TaskDefinition(UUID.randomUUID(), "Child", List.of(scenario.classificationStep));
         var parent = new TaskDefinition(UUID.randomUUID(), "Parent", List.of(
                 TaskStep.action(UUID.randomUUID(), EmptyBoxWarehousePolicy.SETTLE_MODULE, Map.of()),
                 TaskStep.action(UUID.randomUUID(), "MANAGE_CACHE_INTAKE", Map.of(
@@ -127,7 +128,6 @@ class ManageCacheIntakeModuleTest {
         var manager = new TaskRunManager(scenario, registry);
         var run = manager.startOnce(parent, new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                 List.of(), List.of(parent, child)));
-        scenario.parent = run.runId();
         for (int tick = 0; tick < 20 && scenario.sorting == null; tick++) manager.tick();
         UUID inline = scenario.sorting.inventoryAccount().ownerId();
         assertNotEquals(run.runId(), inline);
@@ -145,10 +145,11 @@ class ManageCacheIntakeModuleTest {
         private final int occupied;
         private boolean blocked;
         private TaskRunWorkspace sorting;
-        private UUID parent;
+        private final TaskStep classificationStep = TaskStep.action(UUID.randomUUID(),
+                AutoClassifyDefinition.CLASSIFICATION_MODULE, Map.of("cacheLocationRef", "region:" + UUID.randomUUID()));
         private final List<ShulkerHandle> activeBoxes = new ArrayList<>();
         private final List<UUID> released = new ArrayList<>();
-        private TaskModuleResult recoveryResult = TaskModuleResult.waiting("回收中");
+        private TaskModuleResult recoveryResult;
         private List<UUID> adoption;
 
         private Scenario(int occupied, boolean blocked) {
@@ -159,8 +160,7 @@ class ManageCacheIntakeModuleTest {
         }
 
         private TaskModuleResult run(String mode, boolean classificationEnabled) {
-            var module = module(mode, classificationEnabled, TaskStep.action(UUID.randomUUID(),
-                    "MOVE_TO_COORDINATE", Map.of("x", "20", "y", "64", "z", "0")));
+            var module = module(mode, classificationEnabled);
             TaskModuleResult result = module.start();
             for (int tick = 0; tick < 30 && (result.state() == TaskModuleState.RUNNING
                     || result.state() == TaskModuleState.WAITING); tick++) {
@@ -170,17 +170,17 @@ class ManageCacheIntakeModuleTest {
         }
 
         private ManageCacheIntakeModule startBoxRecovery() {
-            var module = module("PACK_FIRST", true,
-                    TaskStep.action(UUID.randomUUID(), EmptyBoxWarehousePolicy.SETTLE_MODULE, Map.of()));
+            recoveryResult = TaskModuleResult.waiting("回收中");
+            var module = module("PACK_FIRST", true);
             for (int tick = 0; sorting == null && tick < 10; tick++) module.tick();
             org.junit.jupiter.api.Assertions.assertNotNull(sorting);
             return module;
         }
 
-        private ManageCacheIntakeModule module(String mode, boolean classificationEnabled, TaskStep step) {
+        private ManageCacheIntakeModule module(String mode, boolean classificationEnabled) {
             var registry = TaskModuleRuntimeRegistry.unavailablePorts(this);
             var task = new TaskDefinition(UUID.randomUUID(), "Classify", TaskPriority.BACKGROUND,
-                    false, List.of(step));
+                    false, List.of(classificationStep));
             workspace.configureTasks(Map.of(task.id(), task));
             var inventory = new PlayerInventoryManager(() -> Optional.of(
                     new PlayerInventorySnapshot(workspace.managedItems())));
@@ -198,15 +198,20 @@ class ManageCacheIntakeModuleTest {
 
         @Override
         public TaskModuleExecutor settleEmptyBoxes(TaskExecutionContext context) {
-            if (context.workspace().inventoryAccount().ownerId().equals(parent)) {
-                return action(() -> {
-                    context.workspace().setContainerScan(ContainerScanResult.success(List.of(CACHE)));
-                    context.workspace().recordCacheCapacity(CACHE, 100, occupied);
-                });
-            }
+            return action(() -> {
+                context.workspace().setContainerScan(ContainerScanResult.success(List.of(CACHE)));
+                context.workspace().recordCacheCapacity(CACHE, 100, occupied);
+            });
+        }
+
+        @Override
+        public TaskModuleExecutor classifyItems(TaskExecutionContext context, TaskStep step) {
+            assertEquals(classificationStep, step);
+            events.add("classify");
             sorting = context.workspace();
             assertEquals(new ShulkerPolicy(false, false, false, false, true, false),
                     context.shulkerPolicy());
+            if (recoveryResult == null) return action(() -> blocked = false);
             activeBoxes.add(new ShulkerHandle(UUID.randomUUID(), sorting.inventoryAccount().ownerId(),
                     "overworld", CACHE.position(), BOX, Map.of(STONE, 64), null, true));
             return new TaskModuleExecutor() {
@@ -274,9 +279,7 @@ class ManageCacheIntakeModuleTest {
 
         @Override
         public NavigationStatus start(BlockPosition target) {
-            events.add("classify");
-            blocked = false;
-            return NavigationStatus.ARRIVED;
+            throw new AssertionError("unexpected navigation during cache intake");
         }
 
         @Override

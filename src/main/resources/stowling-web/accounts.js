@@ -11,6 +11,8 @@
 
     const elements = {
         list: document.querySelector("#accounts-list"),
+        count: document.querySelector("#accounts-count"),
+        search: document.querySelector("#accounts-search"),
         summary: document.querySelector("#accounts-list-summary"),
         newButton: document.querySelector("#new-account-button"),
         editorTitle: document.querySelector("#account-editor-title"),
@@ -41,6 +43,7 @@
     let users = [];
     let schema = { pages: [], tasks: [] };
     let selectedId = null;
+    let searchQuery = "";
     let draft = createEmptyDraft();
     let busy = false;
     let lastCredentialText = "";
@@ -138,13 +141,24 @@
     function renderUserList() {
         elements.list.replaceChildren();
         const enabledCount = users.filter((user) => user.enabled).length;
-        elements.summary.textContent = `共 ${users.length} 个账号，其中 ${enabledCount} 个已启用。`;
+        if (elements.count) {
+            elements.count.textContent = String(users.length);
+        }
+        elements.summary.textContent = `共 ${users.length} 个账号 · ${enabledCount} 个已启用`;
         if (users.length === 0) {
             elements.list.append(S.emptyState("暂无账号记录。"));
             return;
         }
+        const keyword = searchQuery.trim().toLowerCase();
+        const filtered = keyword
+            ? users.filter((user) => `${user.username || ""} ${user.note || ""}`.toLowerCase().includes(keyword))
+            : users;
+        if (filtered.length === 0) {
+            elements.list.append(S.emptyState("没有找到匹配的账号。"));
+            return;
+        }
         const me = S.currentUser();
-        for (const user of users) {
+        for (const user of filtered) {
             const li = document.createElement("li");
             const button = S.element("button", "account-list-button");
             button.type = "button";
@@ -191,10 +205,7 @@
             row.dataset.moduleId = item.id;
 
             const info = S.element("div", "perm-row-info");
-            info.append(
-                S.element("strong", "", item.label),
-                S.element("code", "", item.id)
-            );
+            info.append(S.element("strong", "", item.label));
 
             const segmented = S.element("div", "perm-segmented");
             segmented.setAttribute("role", "group");
@@ -443,6 +454,10 @@
         }
     }
 
+    elements.search?.addEventListener("input", () => {
+        searchQuery = elements.search.value;
+        renderUserList();
+    });
     elements.newButton.addEventListener("click", () => {
         selectedId = null;
         draft = createEmptyDraft();

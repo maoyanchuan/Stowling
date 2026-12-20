@@ -305,6 +305,44 @@ class TaskRunManagerTest {
     }
 
     @Test
+    void legacyUnstackableSortSubmitsOneWarehouseRequestWithoutManualVisits() {
+        var source = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 1, 64, 1);
+        var target = new RegionDefinition(UUID.randomUUID(), "Tools", 4, 64, 0, 5, 64, 1);
+        var steps = dev.stowling.v2.model.TaskFlowTemplates.sortUnstackable(
+                "region:" + source.id(), "region:" + target.id());
+        var task = new TaskDefinition(UUID.randomUUID(), "Sort", steps);
+        var navigation = new RecordingNavigation();
+        var ports = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
+        var requests = new ArrayList<TaskStep>();
+        ports.setStorageAutomation(new StorageAutomationPort() {
+            public TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target,
+                    Map<String, Integer> items) { throw new AssertionError("unexpected deposit"); }
+            public TaskModuleExecutor cleanup(TaskExecutionContext context) {
+                throw new AssertionError("unexpected cleanup");
+            }
+            public TaskModuleExecutor classifyItems(TaskExecutionContext context, TaskStep step) {
+                requests.add(step);
+                var zone = dev.stowling.v2.model.ContainerCacheRefresh.readTargets(step.parameters()).getFirst();
+                assertEquals(new AreaBounds(4, 64, 0, 5, 64, 1),
+                        context.categoryZones().get(zone.uuid()).bindings().getFirst().storageArea());
+                return new TaskModuleExecutor() {
+                    public TaskModuleResult start() { return TaskModuleResult.succeeded("done"); }
+                    public TaskModuleResult tick() { throw new AssertionError("repeated classification"); }
+                    public void cancel() {}
+                };
+            }
+        });
+        var runs = new TaskRunManager(navigation, ports);
+        var run = runs.start(task, List.of(), List.of(source, target));
+        runs.tick();
+        assertEquals(1, run.totalSteps());
+        assertEquals(1, requests.size());
+        assertEquals(steps.getFirst().id(), requests.getFirst().id());
+        assertEquals(TaskRunState.SUCCEEDED, runs.runs().getFirst().state());
+        assertTrue(navigation.positions().isEmpty());
+    }
+
+    @Test
     void pickupDiagnosticsIncludeItsUserSettingsAndThePreparedCacheRegion() throws Exception {
         var point = new CoordinatePoint(UUID.randomUUID(), "Drops", 5, -43, 32);
         var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 3, -44, 32, 7, -43, 32);

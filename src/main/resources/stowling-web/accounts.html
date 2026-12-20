@@ -23,7 +23,7 @@
         </div>
         <nav id="app-nav" class="workspace-nav" aria-label="页面导航">
             <a class="workspace-nav-link" href="/index.html" data-page="dashboard" title="状态概览" aria-label="状态概览"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M3 13h8V3H3v10Zm10 8h8V11h-8v10ZM3 21h8v-6H3v6Zm10-18v6h8V3h-8Z"/></svg><span class="nav-label">状态概览</span></a>
-            <a class="workspace-nav-link" href="/coordinates.html" data-page="coordinates" title="坐标" aria-label="坐标"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0ZM14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg><span class="nav-label">坐标</span></a>
+            <a class="workspace-nav-link" href="/coordinates.html" data-page="coordinates" title="坐标管理" aria-label="坐标管理"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0ZM14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg><span class="nav-label">坐标管理</span></a>
             <a class="workspace-nav-link" href="/tasks.html" data-page="tasks" title="任务管理" aria-label="任务管理"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="m3 6 1.5 1.5L7 4.5M10 6h10M3 12l1.5 1.5L7 10.5M10 12h10M3 18l1.5 1.5L7 16.5M10 18h10"/></svg><span class="nav-label">任务管理</span></a>
             <a class="workspace-nav-link" href="/backpack.html" data-page="backpack" title="背包管理" aria-label="背包管理"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M9 6V5a3 3 0 0 1 6 0v1M5 10a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-9Zm4 4h6"/></svg><span class="nav-label">背包管理</span></a>
             <a class="workspace-nav-link" href="/storage.html" data-page="storage" title="库存管理" aria-label="库存管理"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/></svg><span class="nav-label">库存管理</span></a>
@@ -66,10 +66,23 @@
             <div class="accounts-layout">
                 <section class="panel accounts-list-panel" aria-labelledby="accounts-list-title">
                     <div class="accounts-list-header">
-                        <h2 id="accounts-list-title">已创建账号</h2>
-                        <button id="new-account-button" class="primary" type="button">新建账号</button>
+                        <div class="accounts-list-title-wrap">
+                            <h2 id="accounts-list-title">已创建账号</h2>
+                            <span id="accounts-count" class="count-label">0</span>
+                        </div>
+                        <button id="new-account-button" class="primary compact" type="button">＋ 新建账号</button>
                     </div>
-                    <p id="accounts-list-summary" class="muted compact-help">正在读取账号列表…</p>
+                    <label class="accounts-search-wrap">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15"
+                             fill="none" stroke="currentColor" stroke-width="1.8"
+                             stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="11" cy="11" r="7"/>
+                            <path d="m20 20-3.5-3.5"/>
+                        </svg>
+                        <input id="accounts-search" type="search" placeholder="筛选用户名或备注…"
+                               aria-label="筛选账号" autocomplete="off">
+                    </label>
+                    <p id="accounts-list-summary" class="muted compact-help accounts-list-summary">正在读取账号列表…</p>
                     <ul id="accounts-list" class="account-list" aria-label="账号列表"></ul>
                 </section>
 
@@ -125,7 +138,7 @@
                                     <strong>账号已启用</strong>
                                     <small>关闭后该账号无法登录，已登录会话会立即下线。</small>
                                 </span>
-                                <input id="account-enabled" class="accounts-checkbox" type="checkbox" checked>
+                                <input id="account-enabled" class="settings-switch" type="checkbox" role="switch" checked>
                             </label>
 
                             <label class="accounts-toggle-card" for="account-admin">
@@ -133,7 +146,7 @@
                                     <strong>管理员权限</strong>
                                     <small>拥有全部模块控制权、日志导出清理、任务强停和账号管理。</small>
                                 </span>
-                                <input id="account-admin" class="accounts-checkbox" type="checkbox">
+                                <input id="account-admin" class="settings-switch" type="checkbox" role="switch">
                             </label>
                         </div>
 
@@ -143,11 +156,11 @@
 
                         <div id="permissions-editor">
                             <div class="accounts-presets">
-                                <span class="accounts-presets-label">快捷模板：</span>
-                                <button type="button" class="secondary" data-preset="storage-only">仅查库存</button>
-                                <button type="button" class="secondary" data-preset="viewer">状态与库存只读</button>
-                                <button type="button" class="secondary" data-preset="task-runner">全部任务可运行</button>
-                                <button type="button" class="ghost" data-preset="clear">清空权限</button>
+                                <span class="accounts-presets-label">快捷模板</span>
+                                <button type="button" class="accounts-preset-pill" data-preset="storage-only">仅查库存</button>
+                                <button type="button" class="accounts-preset-pill" data-preset="viewer">状态与库存只读</button>
+                                <button type="button" class="accounts-preset-pill" data-preset="task-runner">全部任务可运行</button>
+                                <button type="button" class="accounts-preset-pill is-clear" data-preset="clear">清空权限</button>
                             </div>
 
                             <section class="perm-section" aria-labelledby="perm-pages-title">

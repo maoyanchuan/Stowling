@@ -458,6 +458,32 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     }
 
     @Override
+    public TaskModuleExecutor returnManagedItems(TaskExecutionContext context,
+            ResourceReference cacheLocation) {
+        context.inventory().claimUnexpected(context.workspace().inventoryAccount(), Set.of());
+        if (!context.workspace().hasManagedItems()) {
+            return new TaskModuleExecutor() {
+                @Override
+                public TaskModuleResult start() {
+                    return TaskModuleResult.succeeded("没有待归还的托管物品");
+                }
+
+                @Override
+                public TaskModuleResult tick() {
+                    return TaskModuleResult.succeeded("没有待归还的托管物品");
+                }
+
+                @Override
+                public void cancel() {
+                }
+            };
+        }
+        var scan = CacheLocations.scan(context, cacheLocation, Set.of(), 1_000_000, true);
+        if (!scan.succeeded()) throw new IllegalStateException(scan.message());
+        return new CacheIntake(context, scan.containers(), false);
+    }
+
+    @Override
     public TaskModuleExecutor overflow(TaskExecutionContext context, RegionDefinition cacheRegion) {
         return new Overflow(context, cacheRegion == null ? null
                 : ResourceReference.of(ResourceType.REGION, cacheRegion.id()), false, null);

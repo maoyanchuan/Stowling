@@ -27,6 +27,8 @@ public final class TaskModuleIds {
     public static final String SYNC_COLLECTED_INVENTORY =
             "SYNC_COLLECTED_INVENTORY";
     public static final String SYNC_PLAYER_INVENTORY = "SYNC_PLAYER_INVENTORY";
+    public static final String RETURN_MANAGED_ITEMS_TO_CACHE =
+            "RETURN_MANAGED_ITEMS_TO_CACHE";
     public static final String WAIT_FOR_DROPPED_ITEMS =
             "WAIT_FOR_DROPPED_ITEMS";
 

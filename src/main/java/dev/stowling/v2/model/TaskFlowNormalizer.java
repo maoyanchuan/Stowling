@@ -311,7 +311,7 @@ public final class TaskFlowNormalizer {
 
     private static TaskDefinition classificationOverflowBaseline(TaskDefinition task,
             AutoClassifyDefinition definition) {
-        if (definition == null) return task;
+        if (definition == null || AutoClassifyDefinition.isClassificationRound(task.steps())) return task;
         List<TaskStep> steps = new ArrayList<>();
         Map<String, UUID> existingIds = new LinkedHashMap<>();
         int insertion = -1;
@@ -359,7 +359,8 @@ public final class TaskFlowNormalizer {
             TaskDefinition task,
             AutoClassifyDefinition definition
     ) {
-        if (definition == null || task.steps().stream().anyMatch(step ->
+        if (definition == null || AutoClassifyDefinition.isClassificationRound(task.steps())
+                || task.steps().stream().anyMatch(step ->
                 ConfigValidator.SYNC_PLAYER_INVENTORY.equals(step.moduleId()))) {
             return task;
         }
@@ -409,26 +410,35 @@ public final class TaskFlowNormalizer {
 
     private static TaskDefinition upgradeAutoCollection(
             TaskDefinition task, AutoClassifyDefinition definition) {
-        if (definition == null || task.steps().size() < 2) return task;
+        if (definition == null) return task;
         List<TaskStep> steps = task.steps();
-        TaskStep generatedBatch = AutoClassifyTaskFactory.tasks(definition, List.of())
-                .getFirst().steps().get(1);
-        TaskStep intake = generatedBatch.steps().get(1);
-        List<TaskStep> upgraded = new ArrayList<>(steps);
+        var first = steps.getFirst();
+        if (ConfigValidator.COLLECT_DROPPED_ITEMS.equals(first.moduleId())
+                && first.parameters().containsKey(ConfigValidator.CACHE_LOCATION_REF)) {
+            var updated = AutoClassifyTaskFactory.syncCollectionPolicy(definition, steps);
+            if (updated == steps) return task;
+            return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
+                    updated, task.interruptionMode(), task.interruptionTaskRef(),
+                    task.defaultInterruptionFlow(), task.requeueAfterInterruption(), task.folderId(),
+                    task.cleanupPolicy(), task.autoEatOptions());
+        }
+        if (steps.size() < 2) return task;
         TaskStep second = steps.get(1);
-        if (second.kind() == TaskStepKind.REPEAT && second.steps().size() >= 3
-                && ConfigValidator.SCAN_CONTAINERS_IN_REGION
-                        .equals(second.steps().getFirst().moduleId())) {
-            if (containsCacheIntake(second.steps()) == definition.cachePolicy().enabled()) {
-                return task;
-            }
+        boolean batched = second.kind() == TaskStepKind.REPEAT && second.steps().size() >= 3
+                && ConfigValidator.SCAN_CONTAINERS_IN_REGION.equals(second.steps().getFirst().moduleId());
+        if (batched && containsCacheIntake(second.steps()) == definition.cachePolicy().enabled()) return task;
+        if (!batched && (steps.size() < 4 || !ConfigValidator.SCAN_CONTAINERS_IN_REGION.equals(second.moduleId()))) {
+            return task;
+        }
+        TaskStep intake = AutoClassifyTaskFactory.legacyCollectionSteps(definition).get(1).steps().get(1);
+        List<TaskStep> upgraded = new ArrayList<>(steps);
+        if (batched) {
             List<TaskStep> body = new ArrayList<>(second.steps());
             body.set(1, remapStepIds(List.of(intake), definition.derivedId("cache-intake"))
                     .getFirst());
             upgraded.set(1, new TaskStep(second.id(), second.kind(), second.moduleId(),
                     second.parameters(), body, second.otherwise()));
-        } else if (steps.size() >= 4
-                && ConfigValidator.SCAN_CONTAINERS_IN_REGION.equals(second.moduleId())) {
+        } else {
             boolean legacyTail = ConfigValidator.ASSERT_NO_MANAGED_ITEMS
                     .equals(steps.get(3).moduleId());
             TaskStep batch = TaskFlowTemplates.collectionBatches(steps.getFirst(), second, intake);
@@ -441,8 +451,6 @@ public final class TaskFlowNormalizer {
                         definition.cacheLocationRef(), parameters), steps.get(3).id()));
             }
             upgraded.addAll(steps.subList(legacyTail ? 4 : 3, steps.size()));
-        } else {
-            return task;
         }
         return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(),
                 upgraded, task.interruptionMode(), task.interruptionTaskRef(),

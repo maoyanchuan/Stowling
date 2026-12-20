@@ -77,6 +77,8 @@ public final class ConfigValidator {
     public static final String SYNC_COLLECTED_INVENTORY =
             "SYNC_COLLECTED_INVENTORY";
     public static final String SYNC_PLAYER_INVENTORY = "SYNC_PLAYER_INVENTORY";
+    public static final String RETURN_MANAGED_ITEMS_TO_CACHE =
+            "RETURN_MANAGED_ITEMS_TO_CACHE";
 
     public static final String WAIT_FOR_DROPPED_ITEMS =
             "WAIT_FOR_DROPPED_ITEMS";
@@ -240,7 +242,15 @@ public final class ConfigValidator {
             for (int stepIndex = 0; stepIndex < task.steps().size(); stepIndex++) {
                 TaskStep step = task.steps().get(stepIndex);
                 try {
-                    requireValidStep(step, coordinates, regions, categoryZones, tasks.keySet());
+                    // A combined pickup keeps its hidden classification task even when no zones are enabled.
+                    if (AutoClassifyDefinition.isClassificationRound(task.steps())
+                            && config.autoClassifyTasks().stream().anyMatch(owner -> owner.kind() == Kind.COMBINED
+                            && !owner.classificationEnabled() && owner.classificationAreas().isEmpty()
+                            && owner.classificationTaskId().equals(task.id()))) {
+                        requireActionStep(step, coordinates, regions, categoryZones, tasks.keySet(), true);
+                    } else {
+                        requireValidStep(step, coordinates, regions, categoryZones, tasks.keySet());
+                    }
                 } catch (V2ValidationException exception) {
                     throw new V2ValidationException(
                             "tasks[" + taskIndex + "].steps[" + stepIndex + "]: "
@@ -709,7 +719,7 @@ public final class ConfigValidator {
                     coordinates,
                     regions,
                     categoryZones,
-                    taskIds
+                    taskIds, false
             );
         }
     }
@@ -850,7 +860,7 @@ public final class ConfigValidator {
             Map<UUID, CoordinatePoint> coordinates,
             Map<UUID, RegionDefinition> regions,
             Map<UUID, CategoryZoneDefinition> categoryZones,
-            Set<UUID> taskIds
+            Set<UUID> taskIds, boolean inactiveClassification
     ) {
         if (!step.steps().isEmpty() || !step.otherwise().isEmpty()) {
             throw new V2ValidationException(
@@ -900,14 +910,15 @@ public final class ConfigValidator {
                 requireParameters(step, Set.of("cacheIntakeMode", "cacheThresholdPercent",
                         "classificationTaskRef"), Set.of("cacheIntakeMode",
                         "cacheThresholdPercent"));
-                new dev.stowling.v2.model.CacheIntakePolicy(
-                        dev.stowling.v2.model.CacheIntakePolicy.Mode.valueOf(
-                                step.parameters().get("cacheIntakeMode")),
-                        Integer.parseInt(step.parameters().get("cacheThresholdPercent")));
-                String taskRef = step.parameters().get("classificationTaskRef");
-                if (taskRef != null && !taskRef.isBlank()
-                        && ResourceReference.parse(taskRef).type() != ResourceType.TASK) {
-                    throw new V2ValidationException("缓存分类需要引用任务");
+                requireCacheIntake(step);
+            }
+            case RETURN_MANAGED_ITEMS_TO_CACHE -> {
+                requireParameters(step, Set.of(REGION_REF, CACHE_LOCATION_REF), Set.of());
+                if (step.parameters().containsKey(CACHE_LOCATION_REF)) {
+                    requireSpatialReference(step.parameters().get(CACHE_LOCATION_REF),
+                            coordinates, regions);
+                } else {
+                    requireRegionReference(step, regions, REGION_REF);
                 }
             }
             case dev.stowling.v2.model.UnstackableZoneRouting.MODULE -> {
@@ -1021,7 +1032,7 @@ public final class ConfigValidator {
                         Set.of(CACHE_LOCATION_REF, zones));
                 requireSpatialReference(step.parameters().get(CACHE_LOCATION_REF), coordinates, regions);
                 var refs = dev.stowling.v2.model.ContainerCacheRefresh.readTargets(step.parameters());
-                if (refs.isEmpty() || refs.stream().anyMatch(ref -> ref.type() != ResourceType.FOLDER
+                if ((!inactiveClassification && refs.isEmpty()) || refs.stream().anyMatch(ref -> ref.type() != ResourceType.FOLDER
                         && (ref.type() != ResourceType.CATEGORY_ZONE || !categoryZones.containsKey(ref.uuid())))) {
                     throw new V2ValidationException("请选择有效的目标分类区");
                 }
@@ -1370,6 +1381,19 @@ public final class ConfigValidator {
         }
     }
 
+    private static void requireCacheIntake(TaskStep step) {
+        try {
+            new dev.stowling.v2.model.CacheIntakePolicy(
+                    dev.stowling.v2.model.CacheIntakePolicy.Mode.valueOf(
+                            step.parameters().getOrDefault("cacheIntakeMode", "")),
+                    Integer.parseInt(step.parameters().get("cacheThresholdPercent")));
+        } catch (IllegalArgumentException invalid) {
+            throw new V2ValidationException("缓存模式或容量阈值无效", invalid);
+        }
+        String taskRef = step.parameters().get("classificationTaskRef");
+        if (taskRef != null && !taskRef.isBlank()) requireReference(step, "classificationTaskRef", ResourceType.TASK);
+    }
+
     private static void requireCollectStep(
             TaskStep step,
             Map<UUID, CoordinatePoint> coordinates,
@@ -1385,10 +1409,18 @@ public final class ConfigValidator {
                         ITEM_FILTER,
                         TIMEOUT_SECONDS,
                         PICKUP_RADIUS, DEFAULT_PICKUP_RADIUS, CACHE_LOCATION_REF,
+                        "cacheIntakeMode", "cacheThresholdPercent", "classificationTaskRef",
                         CONTAINER_TYPES, MAX_VOLUME
                 ),
                 Set.of()
         );
+        if (step.parameters().containsKey("cacheIntakeMode") || step.parameters().containsKey("cacheThresholdPercent")
+                || step.parameters().containsKey("classificationTaskRef")) {
+            if (!step.parameters().containsKey(CACHE_LOCATION_REF)) {
+                throw new V2ValidationException("缓存处理需要指定缓存位置");
+            }
+            requireCacheIntake(step);
+        }
         if (!"detector".equals(step.parameters().get(AREA_REF))) {
             requireAreaExists(areaReference(step), coordinates, regions);
         }

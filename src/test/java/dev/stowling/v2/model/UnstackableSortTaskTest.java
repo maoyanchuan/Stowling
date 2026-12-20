@@ -2,16 +2,16 @@ package dev.stowling.v2.model;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.stowling.v2.category.UnstackableCategoryRule;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.config.V2ValidationException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 class UnstackableSortTaskTest {
@@ -19,46 +19,43 @@ class UnstackableSortTaskTest {
     private final RegionDefinition storage = region("Unstackable", 10);
 
     @Test
-    void compactTaskCompilesToInventoryScanAndCompleteTransferFlow() {
-        TaskDefinition task = task(sort(reference(cache), reference(storage)));
-        TaskDefinition compiled = TaskInteractionCompiler.compile(task, List.of());
-        List<TaskStep> steps = flatten(compiled.steps()).toList();
-        List<String> modules = steps.stream().map(TaskStep::moduleId).toList();
+    void compactTaskBindsOneClassificationGoalToTheCurrentStorageBounds() {
+        var task = task(sort(reference(cache), reference(storage)));
+        assertEquals(task, TaskInteractionCompiler.compile(task, List.of()));
+        var zones = new LinkedHashMap<UUID, CategoryZoneDefinition>();
+        var compiled = TaskInteractionCompiler.compileForRun(task, List.of(),
+                Map.of(cache.id(), cache, storage.id(), storage), zones);
 
         assertEquals(task.id(), compiled.id());
-        assertEquals(ConfigValidator.SCAN_CONTAINERS_IN_REGION, steps.getFirst().moduleId());
-        assertEquals(Map.of(ConfigValidator.REGION_REF, reference(cache),
-                ConfigValidator.SCAN_CONTENTS, "true"), steps.getFirst().parameters());
-        TaskStep resolve = steps.stream()
-                .filter(step -> step.moduleId().equals(ConfigValidator.RESOLVE_UNSTACKABLE_STORAGE))
-                .findFirst().orElseThrow();
-        assertEquals(reference(storage), resolve.parameters().get(ConfigValidator.REGION_REF));
-        assertTrue(modules.containsAll(List.of(ConfigValidator.SELECT_CONTAINER,
-                ConfigValidator.WITHDRAW_ITEMS,
-                ConfigValidator.SELECT_STORAGE_TARGET, ConfigValidator.DEPOSIT_ITEMS_TO_CONTAINERS,
-                ConfigValidator.ASSERT_NO_MANAGED_ITEMS)));
-        assertFalse(modules.contains(ConfigValidator.MOVE_TO_COORDINATE));
-        assertFalse(modules.contains(ConfigValidator.SORT_UNSTACKABLE_ITEMS));
-        assertFalse(modules.contains(ConfigValidator.SCAN_CATEGORY_MARKERS));
-        TaskStep target = steps.stream()
-                .filter(step -> step.moduleId().equals(ConfigValidator.SELECT_STORAGE_TARGET))
-                .findFirst().orElseThrow();
-        assertEquals("true", target.parameters().get(ConfigValidator.ALLOW_CACHE_FALLBACK));
+        assertTrue(AutoClassifyDefinition.isClassificationRound(compiled.steps()));
+        var goal = compiled.steps().getFirst();
+        assertEquals(task.steps().getFirst().id(), goal.id());
+        assertEquals(reference(cache), goal.parameters().get(ConfigValidator.CACHE_LOCATION_REF));
+        var targets = ContainerCacheRefresh.readTargets(goal.parameters());
+        assertEquals(1, targets.size());
+        assertEquals(ResourceType.CATEGORY_ZONE, targets.getFirst().type());
+        assertEquals(1, zones.size());
+        var binding = zones.get(targets.getFirst().uuid()).bindings().getFirst();
+        assertEquals(UnstackableCategoryRule.ID, binding.ruleId());
+        assertEquals(new AreaBounds(10, 64, 0, 11, 65, 1), binding.storageArea());
+        assertEquals(binding.storageArea(), binding.markerArea());
+        ConfigValidator.requireValidStep(goal, Map.of(), Map.of(cache.id(), cache), zones);
     }
 
     @Test
     void compilesSortInsideBothConditionalBranches() {
-        TaskStep sort = sort(reference(cache), reference(storage));
-        TaskStep conditional = TaskStep.conditional(UUID.randomUUID(),
-                Map.of("condition", "ALWAYS"), List.of(sort),
-                List.of(sort(reference(cache), reference(storage))));
-        TaskStep compiled = TaskInteractionCompiler.compile(task(conditional), List.of())
-                .steps().getFirst();
-
-        assertEquals(2, compiled.steps().size());
-        assertEquals(2, compiled.otherwise().size());
-        assertFalse(flatten(List.of(compiled))
-                .anyMatch(step -> step.moduleId().equals(ConfigValidator.SORT_UNSTACKABLE_ITEMS)));
+        var conditional = TaskStep.conditional(UUID.randomUUID(), Map.of("condition", "ALWAYS"),
+                List.of(sort(reference(cache), reference(storage))),
+                List.of(sort(reference(storage), reference(cache))));
+        var zones = new LinkedHashMap<UUID, CategoryZoneDefinition>();
+        var compiled = TaskInteractionCompiler.compileForRun(task(conditional), List.of(),
+                Map.of(cache.id(), cache, storage.id(), storage), zones).steps().getFirst();
+        assertEquals(conditional.id(), compiled.id());
+        assertTrue(AutoClassifyDefinition.isClassificationRound(compiled.steps()));
+        assertTrue(AutoClassifyDefinition.isClassificationRound(compiled.otherwise()));
+        assertEquals(reference(cache), compiled.steps().getFirst().parameters().get(ConfigValidator.CACHE_LOCATION_REF));
+        assertEquals(reference(storage), compiled.otherwise().getFirst().parameters().get(ConfigValidator.CACHE_LOCATION_REF));
+        assertEquals(2, zones.size());
     }
 
     @Test
@@ -90,6 +87,11 @@ class UnstackableSortTaskTest {
                 task(sort(reference(cache), reference(cache))), List.of()));
         assertThrows(IllegalArgumentException.class, () -> TaskInteractionCompiler.compile(
                 task(sort(reference(cache), "output:container")), List.of()));
+        var valid = task(sort(reference(cache), reference(storage)));
+        for (var missing : List.of(cache, storage)) {
+            assertThrows(IllegalArgumentException.class, () -> TaskInteractionCompiler.compileForRun(
+                    valid, List.of(), Map.of(missing.id(), missing), new LinkedHashMap<>()));
+        }
     }
 
     private AppConfig config(TaskStep step) {
@@ -112,10 +114,5 @@ class UnstackableSortTaskTest {
 
     private static RegionDefinition region(String name, int x) {
         return new RegionDefinition(UUID.randomUUID(), name, x, 64, 0, x + 1, 65, 1);
-    }
-
-    private static Stream<TaskStep> flatten(List<TaskStep> steps) {
-        return steps.stream().flatMap(step -> Stream.concat(Stream.of(step),
-                Stream.concat(flatten(step.steps()), flatten(step.otherwise()))));
     }
 }

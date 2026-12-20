@@ -32,7 +32,7 @@
         if (!option?.value) return "";
         if (option.dataset?.resourceType) return option.dataset.resourceType;
         if (option.value.startsWith("folder:")) return "folder";
-        if (option.value.startsWith("coordinate:")) return "point";
+        if (option.value.startsWith("coordinate:") || option.value.startsWith("point:")) return "point";
         if (option.value.startsWith("region:") || option.value.startsWith("warehouse:")) return "region";
         if (option.value.startsWith("category-zone:")) return "zone";
         return "";
@@ -63,7 +63,7 @@
 
     /** @param {HTMLSelectElement} select @param {HTMLElement} wrap @returns {HTMLElement} */
     function anchorRow(select, wrap) {
-        return select.closest(".move-field, .craft-restock-source-row") || wrap;
+        return select.closest("[data-coord-drawer-anchor], .move-field, .craft-restock-source-row") || wrap;
     }
 
     /** @param {HTMLElement} root @returns {{refresh: (enabled: boolean) => void}} */
@@ -461,7 +461,8 @@
             trigger.setAttribute("aria-controls", `${id}-menu`);
             const description = select.getAttribute("aria-describedby");
             if (description) trigger.setAttribute("aria-describedby", description);
-            const label = wrap.parentElement.querySelector("span");
+            const label = (select.id && document.querySelector(`label[for="${select.id}"]`))
+                || wrap.parentElement.querySelector("span");
             if (label) {
                 label.id ||= `${id}-label`;
                 select.setAttribute("aria-labelledby", label.id);

@@ -32,32 +32,26 @@ class ClassificationOverflowOrderTest {
                 for (boolean robot : List.of(false, true)) {
                     var definition = definition(kind, total, robot);
                     var tasks = AutoClassifyTaskFactory.tasks(definition, List.of());
-                    var steps = classification(tasks, definition).steps();
-                    boolean combined = kind == AutoClassifyDefinition.Kind.COMBINED;
-                    if (!combined) {
-                        assertTrue(AutoClassifyDefinition.isClassificationRound(steps));
-                        assertTrue(AutoClassifyDefinition.isClassificationRound(classification(TaskFlowNormalizer.normalize(
-                                config(definition, tasks)).tasks(), definition).steps()));
-                        continue;
-                    }
-                    var expected = new ArrayList<String>();
-                    if (combined) expected.add(ClassificationRemainderPolicy.UNCLASSIFIABLE);
-                    if (robot) expected.add(ConfigValidator.ROBOT_WAREHOUSE);
-                    if (total) expected.add(combined ? ClassificationRemainderPolicy.OVERFLOW
-                            : ClassificationRemainderPolicy.OVERFLOW_AND_UNCLASSIFIABLE);
-                    assertEquals(expected, routing(steps));
+                    var saved = classification(tasks, definition);
+                    assertTrue(AutoClassifyDefinition.isClassificationRound(saved.steps()));
                     var normalized = classification(TaskFlowNormalizer.normalize(
-                            config(definition, tasks)).tasks(), definition).steps();
-                    assertEquals(expected, routing(normalized));
-                    var cleanup = TaskCleanupRouting.fromSteps(steps);
+                            config(definition, tasks)).tasks(), definition);
+                    assertTrue(AutoClassifyDefinition.isClassificationRound(normalized.steps()));
+                    if (kind == AutoClassifyDefinition.Kind.CLASSIFICATION) continue;
+                    assertEquals(saved, normalized);
+                    var runnable = AutoClassifyTaskFactory.runnable(normalized, definition, java.util.Map.of());
+                    var routing = ClassificationRouting.fromParameters(runnable.steps().getFirst().parameters());
+                    var expected = new ArrayList<String>();
+                    if (robot) expected.add(definition.overflowDestinationRef());
+                    if (total) expected.add(definition.remainderPolicy().overflowDestinationRef());
+                    assertEquals(expected, routing.overflowTargets().stream().map(t -> t.ref().encode()).toList());
+                    assertEquals(definition.remainderPolicy().unclassifiableDestinationRef(),
+                            routing.unclassifiableTarget().ref().encode());
+                    var cleanup = TaskCleanupRouting.fromSteps(runnable.steps());
+                    assertEquals(TaskCleanupRouting.fromSteps(AutoClassifyTaskFactory.legacyClassificationSteps(definition)),
+                            cleanup);
                     assertEquals(cleanup, TaskCleanupRouting.fromParameters(cleanup.parameters()));
                     assertFalse(cleanup.parameters().containsKey("robotWarehouseFirstEnabled"));
-                    if (robot) {
-                        var warehouse = steps.stream().filter(step -> ConfigValidator.ROBOT_WAREHOUSE
-                                .equals(step.moduleId())).findFirst().orElseThrow();
-                        assertEquals(total, Boolean.parseBoolean(warehouse.parameters()
-                                .get(ClassificationRemainderPolicy.TOTAL_OVERFLOW_FOLLOWS)));
-                    }
                 }
             }
         }
@@ -73,10 +67,10 @@ class ClassificationOverflowOrderTest {
                 var tasks = new ArrayList<>(TaskFlowNormalizer.normalize(
                         config(definition, generated)).tasks());
                 var task = classification(tasks, definition);
-                var legacy = new ArrayList<>(task.steps());
-                if (kind == AutoClassifyDefinition.Kind.CLASSIFICATION) {
-                    legacy = new ArrayList<>(AutoClassifyTaskFactory.classificationOverflowSteps(definition));
-                }
+                var expected = kind == AutoClassifyDefinition.Kind.COMBINED
+                        ? AutoClassifyTaskFactory.legacyClassificationSteps(definition) : task.steps();
+                var legacy = new ArrayList<>(kind == AutoClassifyDefinition.Kind.COMBINED
+                        ? expected : AutoClassifyTaskFactory.classificationOverflowSteps(definition));
                 var robot = legacy.stream().filter(step -> ConfigValidator.ROBOT_WAREHOUSE
                         .equals(step.moduleId())).findFirst().orElseThrow();
                 legacy.remove(robot);
@@ -93,7 +87,7 @@ class ClassificationOverflowOrderTest {
                         task.interruptionTaskRef(), task.defaultInterruptionFlow(),
                         task.requeueAfterInterruption(), task.folderId(), task.cleanupPolicy()));
                 var normalized = TaskFlowNormalizer.normalize(config(definition, tasks));
-                assertEquals(task.steps(), classification(normalized.tasks(), definition).steps());
+                assertEquals(expected, classification(normalized.tasks(), definition).steps());
                 assertEquals(normalized, TaskFlowNormalizer.normalize(normalized));
             }
         }
@@ -110,12 +104,16 @@ class ClassificationOverflowOrderTest {
         var original = classification(saved, owner);
         var sorting = AutoClassifyTaskFactory.runnable(original, owner, java.util.Map.of());
         assertTrue(AutoClassifyDefinition.isClassificationRound(sorting.steps()));
-        assertEquals(TaskCleanupRouting.fromSteps(original.steps()), TaskCleanupRouting.fromSteps(sorting.steps()));
+        var legacy = new TaskDefinition(original.id(), "Old", AutoClassifyTaskFactory.legacyClassificationSteps(owner));
+        var folded = AutoClassifyTaskFactory.runnable(legacy, owner, java.util.Map.of());
+        assertEquals(sorting.steps().getFirst().parameters(), folded.steps().getFirst().parameters());
+        assertEquals(TaskCleanupRouting.fromSteps(legacy.steps()), TaskCleanupRouting.fromSteps(sorting.steps()));
         var routing = ClassificationRouting.fromParameters(sorting.steps().getFirst().parameters());
         assertEquals(List.of(owner.overflowDestinationRef(), owner.remainderPolicy().overflowDestinationRef()),
                 routing.overflowTargets().stream().map(t -> t.ref().encode()).toList());
         assertEquals(owner.remainderPolicy().unclassifiableDestinationRef(), routing.unclassifiableTarget().ref().encode());
-        var custom = new TaskDefinition(owner.id(), "custom", saved.getFirst().steps().subList(0, 2));
+        var custom = new TaskDefinition(owner.id(), "custom",
+                AutoClassifyTaskFactory.legacyCollectionSteps(owner).subList(0, 2));
         assertEquals(custom, AutoClassifyTaskFactory.runnable(custom, owner, java.util.Map.of()));
     }
 
@@ -128,14 +126,6 @@ class ClassificationOverflowOrderTest {
         var cleanup = new TaskCleanupRouting(true, null, null, true);
         assertEquals(cleanup, TaskCleanupRouting.fromParameters(cleanup.parameters()));
         assertTrue(cleanup.legacyOverflowEnabled());
-    }
-
-    private static List<String> routing(List<TaskStep> steps) {
-        return steps.stream().filter(step -> ClassificationRemainderPolicy.MODULE
-                        .equals(step.moduleId()) || ConfigValidator.ROBOT_WAREHOUSE
-                        .equals(step.moduleId()))
-                .map(step -> step.parameters().getOrDefault(
-                        ClassificationRemainderPolicy.KIND, step.moduleId())).toList();
     }
 
     private static TaskDefinition classification(List<TaskDefinition> tasks,

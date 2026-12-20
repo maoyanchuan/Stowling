@@ -217,8 +217,8 @@ class TaskFlowNormalizerTest {
         assertEquals(TaskStepKind.REPEAT, cacheLoop.kind());
         assertEquals(ConfigValidator.SELECT_CONTAINER,
                 cacheLoop.steps().getFirst().moduleId());
-        assertEquals(ConfigValidator.ASSERT_NO_MANAGED_ITEMS,
-                normalized.tasks().get(1).steps().getLast().moduleId());
+        assertEquals(ConfigValidator.RETURN_MANAGED_ITEMS_TO_CACHE,
+                normalized.tasks().get(1).steps().getFirst().moduleId());
         AppConfig normalizedAgain = TaskFlowNormalizer.normalize(normalized);
         assertEquals(2, normalizedAgain.tasks().size());
         assertEquals(

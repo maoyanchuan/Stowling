@@ -73,6 +73,11 @@ public interface StorageAutomationPort {
 
     TaskModuleExecutor cleanup(TaskExecutionContext context);
 
+    default TaskModuleExecutor returnManagedItems(TaskExecutionContext context,
+            ResourceReference cacheLocation) {
+        throw new IllegalStateException("当前环境不支持按指定缓存范围归还托管物品");
+    }
+
     default WarehouseStock warehouse(TaskRunWorkspace workspace) {
         return workspace.warehouse();
     }

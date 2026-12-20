@@ -133,27 +133,22 @@ class GlobalPlayerInventoryTest {
     }
 
     @Test
-    void combinedTasksKeepCollectedCacheReturns() {
-        var cache = new RegionDefinition(UUID.randomUUID(), "Cache", 1, 64, 0, 2, 64, 0);
-        var tail = classificationReconciliation(cache, AutoClassifyDefinition.Kind.COMBINED);
-        var pass = tail.get(1).steps();
-        assertEquals(3, pass.size());
-        assertEquals("collected", pass.get(1).steps().getLast().parameters().get("itemSource"));
-        assertEquals(TaskModuleIds.SYNC_PLAYER_INVENTORY, pass.getLast().moduleId());
-    }
-
-    private static List<TaskStep> classificationReconciliation(RegionDefinition cache,
-            AutoClassifyDefinition.Kind kind) {
-        var settings = new AutoClassifyDefinition(UUID.randomUUID(), "Sort", false, false, true,
-                "coordinate:" + UUID.randomUUID(), null, "region:" + cache.id(),
+    void combinedTasksUseTheSameCacheWithoutAnExtraInventoryLoop() {
+        var cacheRef = "region:" + UUID.randomUUID();
+        var settings = new AutoClassifyDefinition(UUID.randomUUID(), "Sort", false, true, true,
+                "coordinate:" + UUID.randomUUID(), null, cacheRef,
                 List.of(new AutoClassifyAreaDefinition("category-zone:" + UUID.randomUUID())),
-                TaskPriority.NORMAL, false, null, null, null, null, kind, null, null, null, null,
-                null, null);
-        var steps = AutoClassifyTaskFactory.tasks(settings, List.of()).stream()
-                .filter(task -> task.id().equals(settings.classificationTaskId()))
-                .findFirst().orElseThrow().steps();
-        return steps.stream().dropWhile(step -> !TaskModuleIds.SYNC_PLAYER_INVENTORY.equals(step.moduleId()))
-                .toList();
+                TaskPriority.NORMAL);
+        var tasks = AutoClassifyTaskFactory.tasks(settings, List.of());
+        assertEquals(cacheRef, tasks.getFirst().steps().getFirst().parameters().get(ConfigValidator.CACHE_LOCATION_REF));
+        var classification = tasks.get(1);
+        assertTrue(AutoClassifyDefinition.isClassificationRound(classification.steps()));
+        assertEquals(cacheRef, classification.steps().getFirst().parameters().get(ConfigValidator.CACHE_LOCATION_REF));
+        assertEquals(cacheRef, classification.cleanupPolicy().destinationRef());
+        var interruption = tasks.getLast().steps();
+        assertEquals(1, interruption.size());
+        assertEquals(TaskModuleIds.RETURN_MANAGED_ITEMS_TO_CACHE, interruption.getFirst().moduleId());
+        assertEquals(cacheRef, interruption.getFirst().parameters().get(ConfigValidator.REGION_REF));
     }
 
     @Test

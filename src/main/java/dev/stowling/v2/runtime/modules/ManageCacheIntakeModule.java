@@ -3,9 +3,7 @@ package dev.stowling.v2.runtime.modules;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.v2.model.CacheIntakePolicy;
 import dev.stowling.v2.model.ResourceReference;
-import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStep;
-import dev.stowling.v2.runtime.TaskFlowExecutor;
 import java.util.List;
 
 /** Experimental cache pressure handling, generated only when packing intake is enabled. */
@@ -15,7 +13,7 @@ final class ManageCacheIntakeModule implements TaskModuleExecutor {
     private final String classificationRef;
     private final List<ContainerTarget> caches;
     private TaskModuleExecutor action;
-    private TaskFlowExecutor classification;
+    private TaskModuleExecutor classification;
     private TaskRunWorkspace sortingWorkspace;
     private TaskModuleResult terminal;
     private int phase;
@@ -115,6 +113,9 @@ final class ManageCacheIntakeModule implements TaskModuleExecutor {
     private void beginClassification() {
         var task = context.workspace().task(ResourceReference.parse(classificationRef).uuid());
         if (task == null) throw new IllegalStateException("缓存分类任务不存在");
+        if (task.steps().size() != 1) {
+            throw new IllegalStateException("cache classification task must expose one classification entry point");
+        }
         sortingWorkspace = context.workspace().beginInlineClassification();
         sortingWorkspace.useWarehouse(context.workspace().warehouse());
         TaskExecutionContext sorting = new TaskExecutionContext(context.navigation(),
@@ -123,19 +124,7 @@ final class ManageCacheIntakeModule implements TaskModuleExecutor {
                 context.categoryMarkerCache(), context.foodConsumption(), context.categoryZonesPort(),
                 context.coordinates(), context.regions(), context.categoryZones(), sortingWorkspace,
                 context.inventory(), context.storageAutomation(), context.warehouses(), sortingWorkspace.shulkerPolicy());
-        classification = new TaskFlowExecutor(task.steps(), sorting, new TaskFlowExecutor.Host() {
-            @Override
-            public TaskModuleExecutor createAction(TaskStep step) {
-                return StandardTaskModuleFactories.create().stream()
-                        .filter(factory -> factory.moduleId().equals(step.moduleId()))
-                        .findFirst().orElseThrow().create(step, sorting);
-            }
-
-            @Override
-            public void createTask(String taskRef, TaskPriority priority) {
-                throw new IllegalStateException("缓存分类不能递归创建任务");
-            }
-        }, false);
+        classification = context.storageAutomation().classifyItems(sorting, task.steps().getFirst());
         action = null;
     }
 

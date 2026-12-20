@@ -34,40 +34,17 @@ public final class AutoClassifyTaskFactory {
                 definition.name() + " 返缓存",
                 names
         );
-        String classificationRef = ResourceReference.of(
-                ResourceType.TASK,
-                definition.classificationTaskId()
-        ).encode();
         String interruptionRef = ResourceReference.of(
                 ResourceType.TASK,
                 definition.interruptionTaskId()
         ).encode();
-        var collectionParameters = collectionSettings(definition, classificationRef);
-        List<TaskStep> collectionSteps = definition.kind() == Kind.CLASSIFICATION
-                ? new ArrayList<>() : new ArrayList<>(
-                definition.kind() == Kind.PICKUP
-                        ? List.of(pickupStep(definition, UUID.randomUUID()))
-                        : TaskFlowTemplates.collect(
-                        definition.detectionCoordinateRef(),
-                        definition.cacheLocationRef(),
-                        collectionParameters
-                )
-        );
-        if (definition.kind() == Kind.COMBINED && definition.classificationEnabled()) {
-            collectionSteps.add(TaskStep.createTask(
-                    UUID.randomUUID(),
-                    Map.of(
-                            ConfigValidator.TASK_REF,
-                            classificationRef,
-                            ConfigValidator.PRIORITY,
-                            TaskPriority.BACKGROUND.name()
-                    )
-            ));
-        }
         List<TaskDefinition> result = new ArrayList<>();
         if (definition.kind() != Kind.CLASSIFICATION) {
+            var steps = definition.kind() == Kind.PICKUP
+                    ? List.of(pickupStep(definition, UUID.randomUUID()))
+                    : collectionSteps(definition, definition.cachePolicy().enabled());
             result.add(new TaskDefinition(definition.id(), definition.name(),
-                    definition.collectionPriority(), false, collectionSteps,
+                    definition.collectionPriority(), false, steps,
                     definition.kind() == Kind.PICKUP ? TaskInterruptionMode.NONE : TaskInterruptionMode.CUSTOM,
                     definition.kind() == Kind.PICKUP ? null : interruptionRef, false, false, null,
                     definition.cleanupPolicy()));
@@ -76,7 +53,9 @@ public final class AutoClassifyTaskFactory {
             boolean combined = definition.kind() == Kind.COMBINED;
             result.add(new TaskDefinition(definition.classificationTaskId(),
                     combined ? classificationName : definition.name(), TaskPriority.BACKGROUND,
-                    false, classificationSteps(definition), TaskInterruptionMode.CUSTOM, interruptionRef,
+                    false, List.of(TaskStep.action(definition.derivedId("classification-round"),
+                            AutoClassifyDefinition.CLASSIFICATION_MODULE, classificationSettings(definition))),
+                    TaskInterruptionMode.CUSTOM, interruptionRef,
                     false, combined, null, definition.cleanupPolicy()));
         }
         result.add(new TaskDefinition(definition.interruptionTaskId(), interruptionName,
@@ -86,7 +65,24 @@ public final class AutoClassifyTaskFactory {
         return List.copyOf(result);
     }
 
-    private static Map<String, String> collectionSettings(AutoClassifyDefinition definition, String classificationRef) {
+    private static List<TaskStep> collectionSteps(AutoClassifyDefinition definition, boolean intakeEnabled) {
+        var pickup = TaskFlowTemplates.pickupToCache(definition.detectionCoordinateRef(),
+                definition.cacheLocationRef(), collectionSettings(definition, intakeEnabled));
+        if (!definition.classificationEnabled()) return pickup;
+        return List.of(pickup.getFirst(), createClassification(definition));
+    }
+
+    private static TaskStep createClassification(AutoClassifyDefinition definition) {
+        return TaskStep.createTask(UUID.randomUUID(), Map.of(
+                ConfigValidator.TASK_REF, classificationRef(definition),
+                ConfigValidator.PRIORITY, TaskPriority.BACKGROUND.name()));
+    }
+
+    private static String classificationRef(AutoClassifyDefinition definition) {
+        return ResourceReference.of(ResourceType.TASK, definition.classificationTaskId()).encode();
+    }
+
+    private static Map<String, String> collectionSettings(AutoClassifyDefinition definition, boolean intakeEnabled) {
         Map<String, String> collectionParameters = new LinkedHashMap<>();
         if (definition.pickupRadius() == null) {
             collectionParameters.put(ConfigValidator.DEFAULT_PICKUP_RADIUS,
@@ -95,14 +91,25 @@ public final class AutoClassifyTaskFactory {
             collectionParameters.put(ConfigValidator.PICKUP_RADIUS,
                     Integer.toString(definition.pickupRadius()));
         }
-        if (definition.cachePolicy().enabled()) {
+        if (intakeEnabled) {
             collectionParameters.put("cacheIntakeMode", definition.cachePolicy().mode().name());
             collectionParameters.put("cacheThresholdPercent",
                     Integer.toString(definition.cachePolicy().thresholdPercent()));
             collectionParameters.put("classificationTaskRef",
-                    definition.classificationEnabled() ? classificationRef : "");
+                    definition.classificationEnabled() ? classificationRef(definition) : "");
         }
         return collectionParameters;
+    }
+
+    static List<TaskStep> syncCollectionPolicy(AutoClassifyDefinition definition, List<TaskStep> steps) {
+        var first = steps.getFirst();
+        boolean enabled = definition.cachePolicy().enabled();
+        if (first.parameters().containsKey("cacheIntakeMode") == enabled
+                || !sameRecipe(steps, collectionSteps(definition, !enabled))) return steps;
+        var updated = new ArrayList<>(steps);
+        var pickup = collectionSteps(definition, enabled).getFirst();
+        updated.set(0, TaskStep.action(first.id(), first.moduleId(), pickup.parameters()));
+        return updated;
     }
 
     private static Map<String, String> classificationSettings(AutoClassifyDefinition definition) {
@@ -120,25 +127,30 @@ public final class AutoClassifyTaskFactory {
     public static TaskDefinition runnable(TaskDefinition task, AutoClassifyDefinition owner,
             Map<UUID, RegionDefinition> regions) {
         if (owner == null || owner.kind() != Kind.COMBINED) return task;
-        if (!task.id().equals(owner.id()) && !task.id().equals(owner.classificationTaskId())) return task;
-        var generated = tasks(owner, List.of()).stream().filter(t -> t.id().equals(task.id())).findFirst().orElseThrow();
-        if (!sameRecipe(task.steps(), generated.steps())) return task;
         var first = task.steps().getFirst();
-        var goals = new ArrayList<TaskStep>();
-        if (task.id().equals(owner.id()) && ConfigValidator.COLLECT_DROPPED_ITEMS.equals(first.moduleId())
-                && task.steps().size() > 1 && task.steps().get(1).kind() == TaskStepKind.REPEAT) {
-            var params = collectionSettings(owner, ResourceReference.of(ResourceType.TASK,
-                    owner.classificationTaskId()).encode());
-            params.put(ConfigValidator.AREA_REF, owner.detectionCoordinateRef());
-            params.put(ConfigValidator.CACHE_LOCATION_REF, owner.cacheLocationRef());
-            goals.add(TaskStep.action(first.id(), ConfigValidator.COLLECT_DROPPED_ITEMS, params));
-            task.steps().stream().filter(step -> step.kind() == TaskStepKind.CREATE_TASK).forEach(goals::add);
-        } else if (task.id().equals(owner.classificationTaskId()) && !owner.classificationAreas().isEmpty()
-                && ConfigValidator.SCAN_CONTAINERS_IN_REGION.equals(first.moduleId())) {
+        List<TaskStep> goals;
+        if (task.id().equals(owner.id())) {
+            if (task.steps().size() < 2 || task.steps().get(1).kind() != TaskStepKind.REPEAT
+                    || !sameRecipe(task.steps(), legacyCollectionSteps(owner))) return task;
+            var pickup = collectionSteps(owner, owner.cachePolicy().enabled()).getFirst();
+            var goal = TaskStep.action(first.id(), pickup.moduleId(), pickup.parameters());
+            goals = owner.classificationEnabled() ? List.of(goal, task.steps().getLast()) : List.of(goal);
+        } else if (task.id().equals(owner.classificationTaskId()) && !owner.classificationAreas().isEmpty()) {
             var params = classificationSettings(owner);
-            params.putAll(TaskCleanupRouting.fromSteps(task.steps()).parameters());
+            if (AutoClassifyDefinition.isClassificationRound(task.steps())) {
+                if (!first.parameters().equals(params)) return task;
+            } else if (!ConfigValidator.SCAN_CONTAINERS_IN_REGION.equals(first.moduleId())
+                    || !sameRecipe(task.steps(), legacyClassificationSteps(owner))) {
+                return task;
+            }
+            var policy = owner.remainderPolicy();
+            var cleanup = new TaskCleanupRouting(false,
+                    policy.overflowEnabled() ? ResourceReference.parse(policy.overflowDestinationRef()) : null,
+                    owner.overflowEnabled() ? ResourceReference.parse(owner.overflowDestinationRef()) : null,
+                    !owner.overflowEnabled() || owner.robotWarehouseMixedBoxes());
+            params.putAll(cleanup.parameters());
             params.putAll(ClassificationRouting.resolve(owner, regions).parameters());
-            goals.add(TaskStep.action(first.id(), AutoClassifyDefinition.CLASSIFICATION_MODULE, params));
+            goals = List.of(TaskStep.action(first.id(), AutoClassifyDefinition.CLASSIFICATION_MODULE, params));
         } else return task;
         return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(), goals,
                 task.interruptionMode(), task.interruptionTaskRef(), task.defaultInterruptionFlow(),
@@ -157,12 +169,15 @@ public final class AutoClassifyTaskFactory {
         return true;
     }
 
-    private static List<TaskStep> classificationSteps(AutoClassifyDefinition definition) {
-        if (definition.kind() == Kind.CLASSIFICATION) {
-            var parameters = classificationSettings(definition);
-            return List.of(TaskStep.action(definition.derivedId("classification-round"),
-                    AutoClassifyDefinition.CLASSIFICATION_MODULE, parameters));
-        }
+    // Only for matching and migrating expanded saves. New tasks never execute these recipes.
+    static List<TaskStep> legacyCollectionSteps(AutoClassifyDefinition definition) {
+        var steps = new ArrayList<>(TaskFlowTemplates.collect(definition.detectionCoordinateRef(),
+                definition.cacheLocationRef(), collectionSettings(definition, definition.cachePolicy().enabled())));
+        if (definition.classificationEnabled()) steps.add(createClassification(definition));
+        return steps;
+    }
+
+    static List<TaskStep> legacyClassificationSteps(AutoClassifyDefinition definition) {
         List<TaskStep> classificationSteps = new ArrayList<>();
         for (AutoClassifyAreaDefinition area : definition.classificationAreas()) {
             Map<String, String> scan = new LinkedHashMap<>();

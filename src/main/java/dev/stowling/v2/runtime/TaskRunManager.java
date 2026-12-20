@@ -715,9 +715,9 @@ public final class TaskRunManager {
                             || definition.collectionEnabled() && !classify)) {
                 TaskDefinition task = knownTasks.get(definition.id());
                 if (task != null) {
-                    List<TaskStep> steps = new ArrayList<>(
-                            dev.stowling.v2.model.TaskFlowTemplates.reconcileInventory(
-                                    definition.cacheLocationRef(), Map.of()));
+                    List<TaskStep> steps = new ArrayList<>(List.of(
+                            dev.stowling.v2.model.TaskFlowTemplates.returnManagedItems(
+                                    definition.cacheLocationRef())));
                     if (definition.classificationEnabled()) {
                         steps.add(TaskStep.createTask(UUID.randomUUID(), Map.of(
                                 "taskRef", "task:" + definition.classificationTaskId(),
@@ -1731,9 +1731,9 @@ public final class TaskRunManager {
         List<TaskTriggerDefinition> frozenTriggers = List.copyOf(
                 triggerDefinitions
         );
-        TaskDefinition compiledTask = TaskInteractionCompiler.compile(
+        TaskDefinition compiledTask = TaskInteractionCompiler.compileForRun(
                 AutoClassifyTaskFactory.runnable(task, owner, frozenRegions),
-                frozenTriggers
+                frozenTriggers, frozenRegions, frozenCategoryZones
         );
         TaskPriority priority = priorityOverride == null
                 ? compiledTask.priority()
@@ -1741,11 +1741,11 @@ public final class TaskRunManager {
         boolean repeating = allowRepeat
                 && priority == TaskPriority.BACKGROUND
                 && compiledTask.repeatWhenIdle();
-        TaskDefinition interruptionTask = interruptionTask(
-                compiledTask,
-                frozenTasks,
-                frozenTriggers
-        );
+        TaskDefinition interruptionTask = interruptionTask(compiledTask, frozenTasks);
+        if (interruptionTask != null) {
+            interruptionTask = TaskInteractionCompiler.compileForRun(interruptionTask, frozenTriggers,
+                    frozenRegions, frozenCategoryZones);
+        }
         return new PreparedRun(
                 compiledTask,
                 List.copyOf(compiledTask.steps()),
@@ -1767,8 +1767,7 @@ public final class TaskRunManager {
 
     private static TaskDefinition interruptionTask(
             TaskDefinition task,
-            Map<UUID, TaskDefinition> tasks,
-            List<TaskTriggerDefinition> triggers
+            Map<UUID, TaskDefinition> tasks
     ) {
         TaskInterruptionMode mode = task.interruptionMode();
         if (mode == TaskInterruptionMode.NONE) {
@@ -1784,7 +1783,7 @@ public final class TaskRunManager {
                         "interruption task does not exist: " + reference
                 );
             }
-            return TaskInteractionCompiler.compile(cleanup, triggers);
+            return cleanup;
         }
         List<TaskDefinition> defaults = tasks.values().stream()
                 .filter(TaskDefinition::defaultInterruptionFlow)
@@ -1794,9 +1793,7 @@ public final class TaskRunManager {
                     "only one default interruption flow is allowed"
             );
         }
-        return defaults.isEmpty()
-                ? null
-                : TaskInteractionCompiler.compile(defaults.getFirst(), triggers);
+        return defaults.isEmpty() ? null : defaults.getFirst();
     }
 
     private TaskRunSnapshot startQueued(QueuedRun queued) {

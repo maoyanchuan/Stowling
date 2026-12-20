@@ -880,6 +880,21 @@ class V2ControlServiceImplTest {
     }
 
     @Test
+    void startingCombinedPickupWithClassificationDisabledOnlyArmsTheDetector() {
+        var store = new ConfigStore(directory.resolve("combined.json"));
+        store.loadOrReset();
+        var runs = new TaskRunManager(new FailedNavigation());
+        var service = new V2ControlServiceImpl(store, runs, List::of);
+        var point = "coordinate:" + createPoint(service, "Drops").id();
+        var created = service.createAutoClassifyTask(new AutoClassifyTaskRequest("Collect", false,
+                true, false, new AutoClassifyDetectionRequest(point, 8), point, List.of(),
+                TaskPriority.NORMAL, false, null, null, null, Kind.COMBINED, null));
+        var started = service.startAutoClassifyTask(created.item().id(), new RevisionRequest(created.revision()));
+        assertEquals(1, started.item().triggerIds().size());
+        assertTrue(runs.runs().isEmpty());
+    }
+
+    @Test
     void createsDraftAutoClassifyAndHidesDerivedTasks() {
         V2ControlService service = service();
         CoordinatePoint point = createPoint(service, "Drops");

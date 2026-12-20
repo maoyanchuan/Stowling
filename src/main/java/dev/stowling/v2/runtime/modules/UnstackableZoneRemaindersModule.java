@@ -56,18 +56,6 @@ final class UnstackableZoneRemaindersModule implements TaskModuleExecutor {
                     : "未配置不可堆叠溢出区，余物保留来源");
         }
         var target = ResourceReference.parse(destination);
-        var containers = CacheLocations.scan(context, target, Set.of(), 1_000_000, true);
-        if (!containers.succeeded()) return TaskModuleResult.failed(containers.message());
-        for (ContainerTarget container : containers.containers()) {
-            boolean overlapsSource = scan.containers().stream().anyMatch(cache ->
-                    cache.entrances().stream().anyMatch(container.entrances()::contains));
-            boolean overlapsStorage = zone.bindings().stream().anyMatch(binding ->
-                    container.entrances().stream().anyMatch(position ->
-                            binding.storageArea().contains(position)));
-            if (overlapsSource || overlapsStorage) {
-                return TaskModuleResult.failed("不可堆叠溢出区必须独立于来源及分类储存容器");
-            }
-        }
         delegate = context.storageAutomation().routeClassificationRemainders(context,
                 source, target, UnstackableZoneRouting.KIND);
         return delegate.start();

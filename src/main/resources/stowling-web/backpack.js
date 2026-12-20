@@ -5,10 +5,17 @@
     const list = document.querySelector("#backpack-items");
     const empty = document.querySelector("#backpack-empty");
     const tooltip = document.querySelector("#backpack-tooltip");
+    const editorEmpty = document.querySelector("#backpack-editor-empty");
     const editor = document.querySelector("#backpack-editor");
+    const editorIcon = document.querySelector("#backpack-editor-icon");
+    const lockBadge = document.querySelector("#backpack-lock-badge");
+    const sourceBox = document.querySelector("#backpack-source-box");
     const lock = document.querySelector("#backpack-lock");
     const unlock = document.querySelector("#backpack-unlock");
     const status = document.querySelector("#backpack-status");
+    const statePill = document.querySelector("#backpack-state-pill");
+    const occupiedPill = document.querySelector("#backpack-occupied-pill");
+    const lockedPill = document.querySelector("#backpack-locked-pill");
     const message = document.querySelector("#backpack-message");
     let snapshot = null;
     let draft = null;
@@ -47,7 +54,7 @@
         const lines = Model.slotDetails(entry.slot, snapshot.lockSources[entry.index] || []);
         const title = S.element("strong", "backpack-tooltip-title", entry.item?.name || "空栏位");
         tooltip.replaceChildren(title,
-            ...lines.map(line => S.element("div", "", line)));
+            ...lines.map(line => S.element("div", "backpack-tooltip-line", line)));
         entry.button.setAttribute("aria-describedby", tooltip.id);
         positionTooltip();
     }
@@ -59,7 +66,8 @@
         const image = S.element("img", "backpack-icon");
         const fallback = S.element("span", "backpack-icon-fallback");
         const count = S.element("span", "backpack-quantity");
-        const protection = S.element("span", "backpack-protection", "锁");
+        const protection = S.element("span", "backpack-protection");
+        protection.innerHTML = '<svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>';
         button.type = "button";
         button.hidden = true;
         button.setAttribute("aria-pressed", "false");
@@ -71,7 +79,7 @@
         button.append(image, fallback, count, protection);
         square.append(button);
         list.append(square);
-        const entry = {index, button, image, fallback, count, protection,
+        const entry = {index, square, button, image, fallback, count, protection,
             item: null, slot: null, signature: "", model: ""};
         button.addEventListener("pointerenter", event => {
             if (event.pointerType === "touch") return;
@@ -117,7 +125,26 @@
             entry.image.src = source;
             entry.image.hidden = false;
             entry.fallback.hidden = true;
+            if (selectedIndex === entry.index) syncEditorIcon(entry);
         });
+    }
+
+    /** @param {object | null} entry */
+    function syncEditorIcon(entry) {
+        if (!editorIcon) return;
+        editorIcon.replaceChildren();
+        if (!entry?.item) {
+            editorIcon.textContent = "空";
+            return;
+        }
+        if (!entry.image.hidden && entry.image.src) {
+            const img = document.createElement("img");
+            img.src = entry.image.src;
+            img.alt = "";
+            editorIcon.append(img);
+        } else {
+            editorIcon.textContent = Array.from(entry.item.name || "").slice(0, 2).join("") || "物";
+        }
     }
 
     /** @param {object} entry @param {?object} slot @param {?object} item @returns {void} */
@@ -129,6 +156,8 @@
             entry.slot = slot;
             entry.item = item;
             entry.button.hidden = !snapshot.available;
+            entry.square.dataset.locked = String(locked);
+            entry.square.dataset.occupied = String(Boolean(slot?.count));
             const name = item?.name || "空栏位";
             entry.button.setAttribute("aria-label",
                 `栏位 ${entry.index + 1}，${name}，${slot?.count || 0} 件，`
@@ -148,14 +177,49 @@
             || !selected?.slot?.count;
         lock.disabled = disabled || snapshot?.lockedSlots.includes(selectedIndex);
         unlock.disabled = disabled || !snapshot?.lockedSlots.includes(selectedIndex);
-        if (!canEdit) {
-            status.textContent = !snapshot?.available ? "等待游戏中的完整背包数据"
-                : `仅查看权限 · 已锁定 ${snapshot.lockedSlots.length} 组`;
+
+        const occupiedCount = Array.isArray(snapshot?.slots)
+            ? snapshot.slots.filter(slot => Number(slot?.count) > 0).length
+            : 0;
+        const lockedCount = Array.isArray(snapshot?.lockedSlots) ? snapshot.lockedSlots.length : 0;
+
+        if (occupiedPill) {
+            occupiedPill.textContent = snapshot?.available ? `已占 ${occupiedCount} / 36` : "已占 -- / 36";
+        }
+        if (lockedPill) {
+            lockedPill.textContent = `已锁定 ${lockedCount} 组`;
+            lockedPill.dataset.tone = lockedCount > 0 ? "ok" : "neutral";
+        }
+
+        if (!snapshot?.available) {
+            if (statePill) {
+                statePill.textContent = "等待数据";
+                statePill.dataset.tone = "neutral";
+            }
+            status.textContent = "等待游戏中的完整背包数据，进入世界后会自动同步。";
             return;
         }
-        status.textContent = !snapshot?.available ? "等待游戏中的完整背包数据"
-            : snapshot.busy ? "任务正在运行，可查看栏位；安全停止后可修改锁定"
-                : `空闲 · 已锁定 ${snapshot.lockedSlots.length} 组`;
+        if (!canEdit) {
+            if (statePill) {
+                statePill.textContent = "仅查看";
+                statePill.dataset.tone = "neutral";
+            }
+            status.textContent = `当前账号仅拥有背包查看权限 · 已锁定 ${lockedCount} 组。`;
+            return;
+        }
+        if (snapshot.busy) {
+            if (statePill) {
+                statePill.textContent = "任务运行中";
+                statePill.dataset.tone = "warn";
+            }
+            status.textContent = "任务正在运行，可实时查看栏位；安全停止后可调整整组锁定。";
+            return;
+        }
+        if (statePill) {
+            statePill.textContent = "可调整锁定";
+            statePill.dataset.tone = "ok";
+        }
+        status.textContent = "点击任意物品栏位可查看锁定来源或调整锁定，自动存货会自动跳过已锁定整组。";
     }
 
     /** @param {number} index @returns {void} */
@@ -164,14 +228,23 @@
         selected = slots.get(index);
         draft = snapshot;
         editor.hidden = false;
+        if (editorEmpty) editorEmpty.hidden = true;
+        const isHotbar = index < 9;
+        const slotLabel = isHotbar ? `快捷栏 ${index + 1}` : `主背包 ${index - 8}`;
         document.querySelector("#backpack-item-name").textContent =
-            `栏位 ${index + 1} · ${selected.item?.name || "空栏位"}`;
-        document.querySelector("#backpack-item-id").textContent = selected.item?.itemId || "";
-        document.querySelector("#backpack-counts").textContent =
-            `此格 ${selected.slot?.count || 0} 件 · `
-                + (snapshot.lockedSlots.includes(index) ? "已锁定" : "未锁定");
-        document.querySelector("#backpack-preview").textContent =
-            (snapshot.lockSources[index] || []).join("、");
+            selected.item?.name || `${slotLabel} · 空栏位`;
+        document.querySelector("#backpack-item-id").textContent =
+            selected.item?.itemId ? `${slotLabel} · ${selected.item.itemId}` : slotLabel;
+        const isLocked = snapshot.lockedSlots.includes(index);
+        document.querySelector("#backpack-counts").textContent = `数量 ${selected.slot?.count || 0} 件`;
+        if (lockBadge) {
+            lockBadge.textContent = isLocked ? "已锁定整组" : "未锁定";
+            lockBadge.dataset.tone = isLocked ? "ok" : "neutral";
+        }
+        const sources = snapshot.lockSources[index] || [];
+        document.querySelector("#backpack-preview").textContent = sources.join("、");
+        if (sourceBox) sourceBox.hidden = sources.length === 0;
+        syncEditorIcon(selected);
         for (const entry of slots.values()) {
             entry.button.setAttribute("aria-pressed", String(entry.index === index));
         }
@@ -187,8 +260,12 @@
             const slot = occupied.get(entry.index) || null;
             updateSlot(entry, slot, items.get(slot?.key) || null);
         }
-        if (selectedIndex >= 0 && snapshot.available) select(selectedIndex);
-        else editor.hidden = true;
+        if (selectedIndex >= 0 && snapshot.available) {
+            select(selectedIndex);
+        } else {
+            editor.hidden = true;
+            if (editorEmpty) editorEmpty.hidden = false;
+        }
         refreshState();
     }
 

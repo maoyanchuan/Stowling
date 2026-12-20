@@ -23,7 +23,7 @@
         </div>
         <nav id="app-nav" class="workspace-nav" aria-label="页面导航">
             <a class="workspace-nav-link" href="/index.html" data-page="dashboard" title="状态概览" aria-label="状态概览"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M3 13h8V3H3v10Zm10 8h8V11h-8v10ZM3 21h8v-6H3v6Zm10-18v6h8V3h-8Z"/></svg><span class="nav-label">状态概览</span></a>
-            <a class="workspace-nav-link" href="/coordinates.html" data-page="coordinates" title="坐标" aria-label="坐标"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0ZM14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg><span class="nav-label">坐标</span></a>
+            <a class="workspace-nav-link" href="/coordinates.html" data-page="coordinates" title="坐标管理" aria-label="坐标管理"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0ZM14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg><span class="nav-label">坐标管理</span></a>
             <a class="workspace-nav-link" href="/tasks.html" data-page="tasks" title="任务管理" aria-label="任务管理"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="m3 6 1.5 1.5L7 4.5M10 6h10M3 12l1.5 1.5L7 10.5M10 12h10M3 18l1.5 1.5L7 16.5M10 18h10"/></svg><span class="nav-label">任务管理</span></a>
             <a class="workspace-nav-link active" href="/backpack.html" data-page="backpack" aria-current="page" title="背包管理" aria-label="背包管理"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="M9 6V5a3 3 0 0 1 6 0v1M5 10a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-9Zm4 4h6"/></svg><span class="nav-label">背包管理</span></a>
             <a class="workspace-nav-link" href="/storage.html" data-page="storage" title="库存管理" aria-label="库存管理"><svg aria-hidden="true" viewBox="0 0 24 24" class="shell-icon"><path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/></svg><span class="nav-label">库存管理</span></a>
@@ -61,43 +61,78 @@
                         <p class="route-loading" role="status">正在载入控制台…</p>
                     </div>
                     <div id="workspace" class="workspace page-workspace" aria-hidden="false">
-            <section class="panel wide" aria-labelledby="backpack-title">
-                <div class="panel-heading">
-                    <div>
-                        <h2 id="backpack-title">当前背包</h2>
-                        <p class="muted compact-help">
-                            点击一组物品可查看锁定来源或调整锁定。自动存入会跳过锁定的整组物品。
-                        </p>
+                        <section class="panel wide backpack-panel" aria-labelledby="backpack-title">
+                            <div class="panel-heading backpack-header">
+                                <div class="backpack-header-copy">
+                                    <div class="backpack-title-row">
+                                        <h2 id="backpack-title">当前背包</h2>
+                                        <span id="backpack-state-pill" class="backpack-pill" data-tone="neutral">读取中</span>
+                                        <span id="backpack-occupied-pill" class="backpack-pill is-subtle">已占 -- / 36</span>
+                                        <span id="backpack-locked-pill" class="backpack-pill is-subtle">已锁定 0 组</span>
+                                    </div>
+                                    <p id="backpack-status" class="field-message backpack-status-line" role="status">
+                                        点击任意物品可查看锁定来源或调整锁定，自动存货会自动跳过已锁定整组。
+                                    </p>
+                                </div>
+                                <button id="backpack-refresh" class="secondary compact" type="button">刷新背包</button>
+                            </div>
+
+                            <div class="backpack-browser">
+                                <div class="backpack-grid-stage">
+                                    <div class="backpack-grid-head">
+                                        <span>主背包（27 格）与快捷栏（9 格）</span>
+                                        <span class="backpack-legend">
+                                            <span class="backpack-legend-dot" aria-hidden="true"></span>
+                                            已锁定整组
+                                        </span>
+                                    </div>
+                                    <div id="backpack-items" class="backpack-items"
+                                         role="group" aria-label="背包和快捷栏"></div>
+                                    <p id="backpack-empty" class="muted compact-help backpack-empty-note" hidden>当前背包中没有物品</p>
+                                </div>
+
+                                <aside class="backpack-inspector" aria-label="栏位详情与锁定控制">
+                                    <div id="backpack-editor-empty" class="backpack-editor-empty">
+                                        <span class="backpack-empty-icon" aria-hidden="true">
+                                            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                                                <rect x="4" y="11" width="16" height="9" rx="2"/>
+                                                <path d="M8 11V7a4 4 0 1 1 8 0v4"/>
+                                            </svg>
+                                        </span>
+                                        <strong>点选左侧任意栏位</strong>
+                                        <p>查看该格物品的耐久、锁定状态与锁定来源，并在空闲时一键锁定或解锁整组物品。</p>
+                                    </div>
+
+                                    <form id="backpack-editor" class="backpack-editor" hidden>
+                                        <div class="backpack-editor-head">
+                                            <span id="backpack-editor-icon" class="warehouse-item-icon backpack-editor-thumb" aria-hidden="true"></span>
+                                            <div class="backpack-editor-title-wrap">
+                                                <h3 id="backpack-item-name"></h3>
+                                                <p id="backpack-item-id" class="muted compact-help"></p>
+                                            </div>
+                                        </div>
+                                        <div class="backpack-editor-badges">
+                                            <span id="backpack-counts" class="backpack-pill is-subtle"></span>
+                                            <span id="backpack-lock-badge" class="backpack-pill" data-tone="neutral"></span>
+                                        </div>
+                                        <div id="backpack-source-box" class="backpack-source-box" hidden>
+                                            <span class="backpack-source-label">锁定来源</span>
+                                            <p id="backpack-preview" class="backpack-source-text" aria-live="polite"></p>
+                                        </div>
+                                        <div class="backpack-editor-actions">
+                                            <button id="backpack-lock" class="primary" type="button">锁定整组</button>
+                                            <button id="backpack-unlock" class="secondary" type="button">解锁整组</button>
+                                        </div>
+                                        <p class="muted compact-help backpack-editor-tip">
+                                            任务和收尾运行时可以查看背包，安全停止后可调整锁定。
+                                        </p>
+                                    </form>
+                                </aside>
+                            </div>
+                            <p id="backpack-message" class="field-message backpack-feedback" role="status" aria-live="polite"></p>
+                        </section>
                     </div>
-                    <button id="backpack-refresh" class="secondary" type="button">刷新背包</button>
-                </div>
-                <p id="backpack-status" class="field-message" role="status"></p>
-                <div class="backpack-browser">
-                    <div>
-                        <div id="backpack-items" class="backpack-items"
-                             role="group" aria-label="背包和快捷栏"></div>
-                        <p id="backpack-empty" class="muted compact-help" hidden>背包中没有物品</p>
-                    </div>
-                    <form id="backpack-editor" class="backpack-editor" hidden>
-                        <h3 id="backpack-item-name"></h3>
-                        <p id="backpack-item-id" class="muted compact-help"></p>
-                        <p id="backpack-counts"></p>
-                        <p id="backpack-preview" class="muted compact-help" aria-live="polite"></p>
-                        <div class="move-form-actions">
-                            <button id="backpack-lock" class="primary" type="button">锁定整组</button>
-                            <button id="backpack-unlock" class="secondary" type="button">
-                                解锁整组
-                            </button>
-                        </div>
-                        <p class="muted compact-help">
-                            任务和收尾运行时可以查看背包，安全停止后可调整锁定。
-                        </p>
-                    </form>
-                </div>
-                <p id="backpack-message" class="field-message" role="status" aria-live="polite"></p>
-            </section>
-        </div>
-    </main>
+                </main>
             </div>
         </div>
     </div>

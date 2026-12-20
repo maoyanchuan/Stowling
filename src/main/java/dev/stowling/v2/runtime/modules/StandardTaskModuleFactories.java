@@ -1,6 +1,7 @@
 package dev.stowling.v2.runtime.modules;
 
 import dev.stowling.v2.model.ResourceType;
+import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.TaskStep;
@@ -44,6 +45,17 @@ public final class StandardTaskModuleFactories {
                 factory("GLOBAL_INVENTORY_CLEANUP",
                         (context, step) -> context.storageAutomation().cleanup(context,
                                 TaskCleanupRouting.fromParameters(step.parameters()))),
+                factory(TaskModuleIds.RETURN_MANAGED_ITEMS_TO_CACHE,
+                        (context, step) -> {
+                            String value = step.parameters().get(ConfigValidator.CACHE_LOCATION_REF);
+                            if (value == null) value = step.parameters().get(ConfigValidator.REGION_REF);
+                            if (value == null || value.isBlank()) {
+                                throw new IllegalArgumentException("missing task parameter: "
+                                        + ConfigValidator.CACHE_LOCATION_REF);
+                            }
+                            return context.storageAutomation().returnManagedItems(
+                                    context, ResourceReference.parse(value));
+                        }),
                 factory(
                         TaskModuleIds.COLLECT_DROPPED_ITEMS,
                         (context, step) -> step.parameters()

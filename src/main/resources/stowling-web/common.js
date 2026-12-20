@@ -28,7 +28,7 @@
     const SSE_BACKOFF_MS = Object.freeze([2000, 4000, 8000, 15000, 30000]);
     const NAV_ITEMS = Object.freeze([
         { page: "dashboard", href: "/index.html", label: "状态概览" },
-        { page: "coordinates", href: "/coordinates.html", label: "坐标" },
+        { page: "coordinates", href: "/coordinates.html", label: "坐标管理" },
         { page: "tasks", href: "/tasks.html", label: "任务管理" },
         { page: "backpack", href: "/backpack.html", label: "背包管理" },
         { page: "storage", href: "/storage.html", label: "库存管理" }

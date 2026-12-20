@@ -1530,26 +1530,26 @@ body[data-page] .classify-flow-filter-btn.is-active {
     top: 0;
     left: 50%;
     right: 0;
-    height: 13.5px;
-    border-right: 1.5px solid var(--flow-connector);
-    border-bottom: 1.5px solid var(--flow-connector);
+    height: 12px;
+    border-right: 1px solid var(--flow-connector);
+    border-bottom: 1px solid var(--flow-connector);
     border-bottom-right-radius: 10px;
 }
 
 .classify-turn-lower {
     position: absolute;
-    top: 12px;
+    top: 11px;
     left: 0;
     right: 50%;
-    height: 13px;
-    border-left: 1.5px solid var(--flow-connector);
-    border-top: 1.5px solid var(--flow-connector);
+    height: 14px;
+    border-left: 1px solid var(--flow-connector);
+    border-top: 1px solid var(--flow-connector);
     border-top-left-radius: 10px;
 }
 
 .classify-turn-arrow-down {
     position: absolute;
-    left: -5.25px;
+    left: -5.5px;
     bottom: -1px;
     width: 12px;
     height: 8px;
@@ -2832,17 +2832,17 @@ body[data-page="tasks"] .classify-flow-arrow-h svg {
 }
 
 body[data-page="tasks"] .classify-flow-turn {
-    height: 18px;
+    height: 16px;
     margin: 0 calc((100% - 60px) / 8);
 }
 
 body[data-page="tasks"] .classify-turn-upper {
-    height: 9.5px;
+    height: 8px;
 }
 
 body[data-page="tasks"] .classify-turn-lower {
-    top: 8px;
-    height: 9px;
+    top: 7px;
+    height: 8px;
 }
 
 body[data-page="tasks"] .classify-flow-node {

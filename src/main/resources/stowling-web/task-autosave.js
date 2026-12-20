@@ -377,6 +377,7 @@
         upper.className = "classify-turn-upper";
         const lower = document.createElement("div");
         lower.className = "classify-turn-lower";
+        turn.append(upper, lower);
         if (typeof document.createElementNS === "function") {
             const ns = "http://www.w3.org/2000/svg";
             const svg = document.createElementNS(ns, "svg");
@@ -390,9 +391,8 @@
             path.setAttribute("stroke-linecap", "round");
             path.setAttribute("stroke-linejoin", "round");
             svg.append(path);
-            lower.append(svg);
+            turn.append(svg);
         }
-        turn.append(upper, lower);
         return turn;
     }
 

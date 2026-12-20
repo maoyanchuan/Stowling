@@ -1,11 +1,11 @@
 package dev.stowling.client.menu;
 
-import dev.stowling.v2.control.CategoryBindingRequest;
 import dev.stowling.v2.control.CategoryScanRequest;
 import dev.stowling.v2.control.CategoryZoneRequest;
 import dev.stowling.v2.control.CategoryZoneUpdateRequest;
 import dev.stowling.v2.control.V2ControlService.CoordinateDirectory;
 import dev.stowling.v2.model.AreaBounds;
+import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CategoryZoneOptions;
 import dev.stowling.v2.model.StoragePolicy;
@@ -14,7 +14,6 @@ import dev.stowling.v2.model.TaskFolderDefinition;
 import dev.stowling.v2.scan.CategoryScanDefinition;
 import dev.stowling.v2.scan.CategoryScanDiagnosticLog;
 import dev.stowling.v2.scan.CategoryScanResult;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -35,6 +34,7 @@ final class CategoryZoneEditorScreen extends MenuScreen {
     private final MenuContext context;
     private final CoordinateDirectory directory;
     private final CategoryZoneDefinition editing;
+    private final CategoryZoneOptions baseOptions;
     private final List<TaskFolderDefinition> folders;
     private String name;
     private UUID folderId;
@@ -52,7 +52,7 @@ final class CategoryZoneEditorScreen extends MenuScreen {
     private String supportBlock;
     private boolean ignoreRepeatedBlocks;
     private CategoryScanDefinition scan;
-    private List<CategoryBindingRequest> bindings;
+    private List<CategoryBindingDefinition> bindings;
     private List<SupportBlockAssignment> supportAssignments;
     private EditBox x1Box;
     private EditBox y1Box;
@@ -70,13 +70,19 @@ final class CategoryZoneEditorScreen extends MenuScreen {
 
     CategoryZoneEditorScreen(Screen parent, MenuContext context, CoordinateDirectory directory,
             CategoryZoneDefinition editing) {
+        this(parent, context, directory, editing, null);
+    }
+
+    CategoryZoneEditorScreen(Screen parent, MenuContext context, CoordinateDirectory directory,
+            CategoryZoneDefinition editing, LocationMenuData.ScanCopy copy) {
         super(parent, label(editing == null ? "loc_add_zone" : "loc_edit_zone"));
         this.context = context;
         this.directory = directory;
         this.editing = editing;
         this.folders = LocationMenuData.folders(directory);
-        var opts = editing != null && editing.categoryOptions() != null
+        var opts = copy != null ? copy.options() : editing != null && editing.categoryOptions() != null
                 ? editing.categoryOptions() : LocationMenuData.defaultOptions();
+        this.baseOptions = opts;
         this.recognitionMode = opts.recognitionMode() == null ? "marker" : opts.recognitionMode();
         this.storageMethod = opts.storageMethod() == null ? "bulk" : opts.storageMethod();
         this.bulkPercentText = opts.bulkPercent() == null
@@ -85,38 +91,36 @@ final class CategoryZoneEditorScreen extends MenuScreen {
         this.ignoreSupportBlock = opts.ignoreSupportBlock();
         this.supportBlock = opts.supportBlock() == null ? "" : opts.supportBlock();
         this.ignoreRepeatedBlocks = opts.ignoreRepeatedBlocks();
+        AreaBounds area;
         if (editing == null) {
-            this.name = "";
-            this.folderId = null;
-            this.x1 = "0";
-            this.y1 = "64";
-            this.z1 = "0";
-            this.x2 = "0";
-            this.y2 = "64";
-            this.z2 = "0";
+            this.name = copy == null ? "" : copy.name();
+            this.folderId = copy == null ? null : copy.folderId();
+            area = copy == null ? null : copy.area();
+            if (copy != null) {
+                setFeedback(Component.literal("已复制通用设置，请选择新位置并扫描布局"), false);
+            }
             this.scan = null;
-            this.bindings = new ArrayList<>();
+            this.bindings = List.of();
             this.supportAssignments = List.of();
         } else {
             this.name = editing.name();
             this.folderId = directory.catalog() == null ? null
                     : directory.catalog().placements().get("category-zone:" + editing.id());
-            var area = editing.overallArea();
+            area = editing.overallArea();
             if (area == null && editing.bindings() != null && !editing.bindings().isEmpty()) {
                 area = editing.bindings().getFirst().storageArea();
             }
-            this.x1 = area == null ? "0" : Integer.toString(area.firstX());
-            this.y1 = area == null ? "64" : Integer.toString(area.firstY());
-            this.z1 = area == null ? "0" : Integer.toString(area.firstZ());
-            this.x2 = area == null ? "0" : Integer.toString(area.secondX());
-            this.y2 = area == null ? "64" : Integer.toString(area.secondY());
-            this.z2 = area == null ? "0" : Integer.toString(area.secondZ());
             this.scan = editing.scan();
-            this.bindings = new ArrayList<>(
-                    LocationMenuData.toBindingRequests(editing.bindings(), null));
+            this.bindings = editing.bindings();
             this.supportAssignments = editing.supportBlockAssignments() == null
                     ? List.of() : editing.supportBlockAssignments();
         }
+        this.x1 = area == null ? "0" : Integer.toString(area.firstX());
+        this.y1 = area == null ? "64" : Integer.toString(area.firstY());
+        this.z1 = area == null ? "0" : Integer.toString(area.firstZ());
+        this.x2 = area == null ? "0" : Integer.toString(area.secondX());
+        this.y2 = area == null ? "64" : Integer.toString(area.secondY());
+        this.z2 = area == null ? "0" : Integer.toString(area.secondZ());
     }
 
     @Override
@@ -243,8 +247,7 @@ final class CategoryZoneEditorScreen extends MenuScreen {
     }
 
     private CategoryZoneOptions buildOptions() {
-        var base = editing != null && editing.categoryOptions() != null
-                ? editing.categoryOptions() : LocationMenuData.defaultOptions();
+        var base = baseOptions;
         Integer bulkPercent = base.bulkPercent();
         try {
             if (!bulkPercentText.strip().isEmpty()) {
@@ -301,9 +304,7 @@ final class CategoryZoneEditorScreen extends MenuScreen {
             }
             if (failure == null && confirmed != null) {
                 scan = confirmed.scan();
-                var policy = options.storagePolicy(StoragePolicy.DEFAULT);
-                bindings = new ArrayList<>(
-                        LocationMenuData.toBindingRequests(confirmed.bindings(), policy));
+                bindings = confirmed.bindings();
                 setFeedback(Component.literal("扫描完成：识别 " + bindings.size() + " 组绑定，点保存生效"),
                         false);
             } else {
@@ -411,17 +412,7 @@ final class CategoryZoneEditorScreen extends MenuScreen {
         }
         var options = buildOptions();
         var policy = options.storagePolicy(StoragePolicy.DEFAULT);
-        List<CategoryBindingRequest> payloadBindings = new ArrayList<>();
-        for (var b : bindings) {
-            payloadBindings.add(new CategoryBindingRequest(
-                    b.markerFirstX(), b.markerFirstY(), b.markerFirstZ(),
-                    b.markerSecondX(), b.markerSecondY(), b.markerSecondZ(),
-                    b.storageFirstX(), b.storageFirstY(), b.storageFirstZ(),
-                    b.storageSecondX(), b.storageSecondY(), b.storageSecondZ(),
-                    b.ruleId(), b.ignoredMarkerBlockIds(), b.containerOverrides(),
-                    b.standingArea(), policy, b.wholeStorage(), b.name(),
-                    b.optionsEnabled(), b.categoryOptions(), b.standingPlan()));
-        }
+        var payloadBindings = LocationMenuData.toBindingRequests(bindings, scan, policy);
         if (payloadBindings.isEmpty()) {
             setFeedback(label("zone_need_scan_or_binding"), true);
             return;
@@ -467,7 +458,8 @@ final class CategoryZoneEditorScreen extends MenuScreen {
                         && failure.getCause() != null ? failure.getCause() : failure;
                 String msg = cause != null && cause.getMessage() != null
                         ? cause.getMessage() : label("action_failed").getString();
-                setFeedback(Component.literal(msg), true);
+                setFeedback(Component.literal("category storage areas must not overlap".equals(msg)
+                        ? "箱子已属于其他分类区，请换个位置重新扫描" : msg), true);
             }
         }));
     }

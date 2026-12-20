@@ -223,8 +223,16 @@ final class LocationScreen extends MenuScreen {
             return;
         }
         setFeedback(label("saving"), false);
-        CompletableFuture.runAsync(() -> LocationMenuData.copyEntry(controls, current, entry))
-                .whenComplete((ok, failure) -> minecraft.execute(() -> {
+        CompletableFuture.supplyAsync(() -> LocationMenuData.copyEntry(controls, current, entry))
+                .whenComplete((copy, failure) -> minecraft.execute(() -> {
+                    if (copy != null) {
+                        setFeedback(null, false);
+                        if (minecraft.gui.screen() == this) {
+                            minecraft.gui.setScreen(new CategoryZoneEditorScreen(
+                                    this, context, current, null, copy));
+                        }
+                        return;
+                    }
                     if (failure == null) {
                         setFeedback(label("copied_item"), false);
                     } else {

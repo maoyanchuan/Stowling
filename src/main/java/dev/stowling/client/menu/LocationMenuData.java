@@ -20,6 +20,7 @@ import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.RegionStorageMode;
 import dev.stowling.v2.model.StoragePolicy;
 import dev.stowling.v2.model.TaskFolderDefinition;
+import dev.stowling.v2.scan.CategoryScanDefinition;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -195,10 +196,13 @@ final class LocationMenuData {
     }
 
     static List<CategoryBindingRequest> toBindingRequests(
-            List<CategoryBindingDefinition> definitions, StoragePolicy overridePolicy) {
-        if (definitions == null || definitions.isEmpty()) {
+            List<CategoryBindingDefinition> bindings, CategoryScanDefinition scan,
+            StoragePolicy overridePolicy) {
+        if (bindings == null || bindings.isEmpty()) {
             return List.of();
         }
+        // The panel counts all verified groups. Saving expands the scan templates again.
+        var definitions = scan == null ? bindings : scan.templates();
         List<CategoryBindingRequest> result = new ArrayList<>(definitions.size());
         for (var def : definitions) {
             var m = def.markerArea();
@@ -208,7 +212,7 @@ final class LocationMenuData {
                     : def.containerOverrides().stream()
                             .map(LocationMenuData::toOverrideRequest)
                             .toList();
-            var policy = overridePolicy != null
+            var policy = scan == null && overridePolicy != null
                     ? overridePolicy
                     : (def.storagePolicy() == null ? StoragePolicy.DEFAULT : def.storagePolicy());
             result.add(new CategoryBindingRequest(
@@ -274,7 +278,23 @@ final class LocationMenuData {
                 "none");
     }
 
-    static void copyEntry(V2ControlService controls, CoordinateDirectory directory, Entry entry) {
+    record ScanCopy(String name, UUID folderId, AreaBounds area, CategoryZoneOptions options) {}
+
+    // The original chests already belong to a zone. Only copy settings independent of their positions.
+    private static CategoryZoneOptions copyScanOptions(CategoryZoneOptions source) {
+        if (source == null) return defaultOptions();
+        var rules = source.multiItemBindings().stream()
+                .filter(rule -> "marker-id".equals(rule.targetType())).toList();
+        return new CategoryZoneOptions(source.scopeMode(), source.recognitionMode(),
+                source.storageMethod(), source.noCacheLocation(), source.cacheDestination(),
+                source.ignoreSupportBlock(), source.supportBlock(), source.bulkStacks(),
+                false, List.of(), source.ignoreRepeatedBlocks(),
+                source.multiItemBindingsEnabled() && !rules.isEmpty(), rules,
+                source.unstackableOverflowRef(), source.refillLoose(), source.refillLooseFullBoxes(),
+                source.perItemLooseStacks(), source.bulkPercent(), source.arrangement());
+    }
+
+    static ScanCopy copyEntry(V2ControlService controls, CoordinateDirectory directory, Entry entry) {
         String copyName = entry.name() + " 副本";
         switch (entry.kind()) {
             case POINT -> {
@@ -304,9 +324,13 @@ final class LocationMenuData {
                 var zone = directory.categoryZones().stream()
                         .filter(z -> z.id().equals(entry.id())).findFirst().orElse(null);
                 if (zone != null) {
+                    if (zone.scan() != null) {
+                        return new ScanCopy(copyName, entry.folderId(), zone.scan().area(),
+                                copyScanOptions(zone.categoryOptions()));
+                    }
                     var res = controls.createCategoryZone(new CategoryZoneRequest(
                             copyName,
-                            toBindingRequests(zone.bindings(), null),
+                            toBindingRequests(zone.bindings(), zone.scan(), null),
                             toExpansionRequest(zone.expansion()),
                             zone.categoryOptions(),
                             zone.overallArea(),
@@ -320,6 +344,7 @@ final class LocationMenuData {
                 // Not an entry kind.
             }
         }
+        return null;
     }
 
     static List<TaskFolderDefinition> folders(CoordinateDirectory directory) {

@@ -220,5 +220,6 @@
     "menu.stowling.state.ready": "待运行",
     "menu.stowling.state.scheduled": "定时已开启",
     "menu.stowling.state.listening": "监听中",
-    "menu.stowling.state.off": "已关闭"
+    "menu.stowling.state.off": "已关闭",
+    "modmenu.descriptionTranslation.stowling": "面向 Minecraft 客户端的自动化仓储与任务助手，支持寻路拾取、分类整理、自动合成补货，并内置网页控制台远程管理。"
 }

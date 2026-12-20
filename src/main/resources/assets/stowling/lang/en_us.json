@@ -220,5 +220,6 @@
     "menu.stowling.state.ready": "Ready",
     "menu.stowling.state.scheduled": "Scheduled",
     "menu.stowling.state.listening": "Listening",
-    "menu.stowling.state.off": "Off"
+    "menu.stowling.state.off": "Off",
+    "modmenu.descriptionTranslation.stowling": "A Minecraft client automation mod for storage, item sorting, task scheduling, and inventory management with a built-in web console."
 }

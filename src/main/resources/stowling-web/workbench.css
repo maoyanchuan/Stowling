@@ -388,8 +388,9 @@ body[data-page] :is(.panel, .editor-card, .coordinate-create-form, .connection-p
 }
 
 .sidebar-brand .brand-mark {
-    border-radius: 10px;
+    border-radius: 0;
     flex: none;
+    display: block;
 }
 
 .sidebar-brand strong {

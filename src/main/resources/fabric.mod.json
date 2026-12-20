@@ -3,7 +3,7 @@
     "id": "stowling",
     "version": "${version}",
     "name": "Stowling",
-    "description": "Baritone-backed coordinates, item pickup, and container tasks.",
+    "description": "A Minecraft client automation mod for storage, item sorting, task scheduling, and inventory management with a built-in web console.",
     "icon": "assets/stowling/icon.png",
     "authors": [
         "Stowling contributors"

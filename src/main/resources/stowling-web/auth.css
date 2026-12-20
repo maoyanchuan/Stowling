@@ -29,7 +29,8 @@
 }
 
 .auth-card-brand .brand-mark {
-    border-radius: 10px;
+    border-radius: 0;
+    display: block;
 }
 
 .auth-card-eyebrow {

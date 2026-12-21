@@ -350,7 +350,7 @@ public final class MinecraftWarehouseManagement {
         return storage(context, containers, true);
     }
 
-    private MinecraftContainerModule.Storage storage(TaskExecutionContext context, MinecraftContainerModule containers,
+    MinecraftContainerModule.Storage storage(TaskExecutionContext context, MinecraftContainerModule containers,
             boolean delivery) {
         return containers.storage(context, target -> {
             var visit = new WarehouseAccess(context, target);

@@ -93,6 +93,60 @@ class IndependentClassificationAcceptanceTest {
         assertTrue(world.placements.isEmpty() && world.recoveries.isEmpty());
     }
 
+    @Test void warehouseKeepsInspectedMenusForThreeTripsOfIntactBoxes() {
+        var full = box(stacks(27));
+        var id = MinecraftItemIdentity.key(full);
+        var source = new net.minecraft.world.SimpleContainer(54);
+        for (int i = 0; i < 54; i++) source.setItem(i, full.copy());
+        game.containers.put(LEFT, source);
+        game.chest(SECOND, Collections.nCopies(5, full).toArray(ItemStack[]::new));
+        game.chest(BIN, stacks(27));
+        var bins = java.util.stream.IntStream.range(20, 32).mapToObj(MaterialCollectionWorld::at).toList();
+        for (var bin : bins) game.chest(bin, stacks(27));
+        game.chest(bins.get(8));
+        game.chest(bins.get(9), stacks(22));
+        game.chest(bins.get(11));
+        var storage = new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null);
+        var target = new ContainerTarget(BIN, "minecraft:barrel", null, storage);
+        var area = new RegionDefinition(UUID.randomUUID(), "整盒库", bins.getFirst().x(), 64, 0,
+                bins.getLast().x(), 64, 0, RegionStorageMode.BOX_PURE);
+        world.regions.put(area.id(), area);
+        var fallback = new WarehouseDeliveryPolicy.Target(ResourceReference.parse("region:" + area.id()),
+                RegionStorageMode.BOX_PURE);
+        var policy = new WarehouseDeliveryPolicy(List.of(target), List.of(fallback), null, false,
+                WarehouseDeliveryPolicy.Priority.ROUTE_COST, WarehouseDeliveryPolicy.LocalFallback.DISABLED,
+                new WarehouseDeliveryPolicy.Pause(null, false, false),
+                new WarehouseDeliveryPolicy.Labels("配送", "货源", "已送", "未匹配位置"));
+        var task = world.delivery(new WarehouseDelivery.Request(ResourceReference.parse("region:" + world.source.id()),
+                List.of(), WarehouseDelivery.FailurePolicy.STOP, false, policy));
+        var result = finish(task, TaskModuleState.SUCCEEDED);
+        assertTrue(result.message().contains("已送 " + 59 * FULL + " 件，异常 0 条"), result::message);
+        var expected = new ArrayList<>(bins);
+        expected.add(bins.getLast()); // Only the last chest receives cargo on two trips.
+        assertEquals(expected, game.opens.stream().filter(bins::contains).toList());
+        assertEquals(1, Collections.frequency(game.opens, BIN));
+        assertEquals(List.of(27, 5, 22, 5), game.visits.stream().filter(v -> !v.withdrawal())
+                .map(v -> v.offered().get(id)).toList());
+        var trips = new ArrayList<Integer>();
+        boolean loading = false;
+        for (var visit : game.visits) {
+            if (visit.withdrawal()) {
+                if (!loading) trips.add(0);
+                trips.set(trips.size() - 1, trips.getLast() + visit.offered().get(id));
+            }
+            loading = visit.withdrawal();
+        }
+        assertEquals(List.of(27, 27, 5), trips);
+        assertEquals(expected, world.arrivals.stream().filter(bins::contains).toList());
+        assertEquals(27, stock(bins.get(8)).get(id));
+        assertEquals(5, stock(bins.get(9)).get(id));
+        assertEquals(27, stock(bins.get(11)).get(id));
+        assertTrue(stock(LEFT).isEmpty() && stock(SECOND).isEmpty() && game.backpack.isEmpty());
+        assertEquals(0, game.placements);
+        assertEquals(0, game.recoveries);
+        assertNull(game.menus.menu());
+    }
+
     private void glassBin(StoragePolicy policy) { world.bind(BIN, Blocks.GLASS.defaultBlockState(), policy); }
     private static StoragePolicy mixed(int slots, boolean refill) {
         return new StoragePolicy(StorageMode.MIXED, 0, true, null, refill, slots, null, refill);
@@ -239,6 +293,8 @@ class IndependentClassificationAcceptanceTest {
         game.fault = new MaterialCollectionWorld.Fault(BIN, false, 12, 1, false);
         var result = finish(world.classification(false), TaskModuleState.FAILED);
         assertEquals(Map.of(GLASS, 1), result.unconfirmed());
+        assertEquals(1, Collections.frequency(game.opens, BIN));
+        assertNull(game.menus.menu());
         assertTrue(result.message().contains("已分 12 件"), result::message);
         assertTrue(offers(OVERFLOW, false).isEmpty() && offers(BIN, true).isEmpty());
         assertTrue(world.context.workspace().warehouse().contents(

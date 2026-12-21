@@ -121,7 +121,8 @@ public final class WarehouseStock {
         publish(target, snapshot, false);
     }
 
-    void inspected(ContainerTarget target, ContainerStockSnapshot snapshot) {
+    /** A complete on-site read before any movement, including a menu kept open for delivery. */
+    public void inspected(ContainerTarget target, ContainerStockSnapshot snapshot) {
         publish(target, snapshot, true);
     }
 

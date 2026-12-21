@@ -81,6 +81,9 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     private final Set<String> waitingForSpace = new HashSet<>();
     private TaskModuleExecutor active;
     private Consumer<TaskModuleResult> after;
+    // Only the current read and its immediate, same-bin deposit may own this menu.
+    private MinecraftStorageSession menu;
+    private ContainerTarget inspectedBin;
     private TaskModuleResult terminal;
     private boolean yieldRequested, paused, worked;
     private final Map<ContainerTarget, Optional<Map<String, Integer>>> pausedStock = new HashMap<>();
@@ -155,7 +158,8 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         this.context = context;
         this.routing = routing;
         this.interruption = routing.pause().destination();
-        storage = warehouses.storage(context, containers);
+        // Distribution settles delivered units itself, including the contents of intact boxes.
+        storage = warehouses.storage(context, containers, false);
         this.warehouses = warehouses;
         this.boxes = boxes;
         this.placement = placement;
@@ -195,7 +199,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     public TaskModuleResult tick() {
         if (terminal != null) return terminal;
         if (active != null) {
-            var result = active.tick();
+            var result = tickAction();
             if (ClassificationTransfers.pending(result)) return result;
             var completed = after;
             active = null;
@@ -222,6 +226,24 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         active = action;
         after = done;
         taking = acquisition;
+    }
+
+    private TaskModuleResult tickAction() {
+        try {
+            var result = active.tick();
+            // Uncertain receipts stop the round before its normal completion callback.
+            if (!result.unconfirmed().isEmpty()) closeMenu();
+            return result;
+        } catch (RuntimeException error) {
+            closeMenu();
+            throw error;
+        }
+    }
+
+    private void closeMenu() {
+        if (menu != null) menu.close();
+        menu = null;
+        inspectedBin = null;
     }
 
     private Map<String, Integer> backpack() {
@@ -1165,7 +1187,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         }
         var first = trips.nextCheck(here(), deferred, checks);
         if (first == null) return false;
-        inspectBin(first, () -> {});
+        inspectBin(first, snapshot -> {});
         return true;
     }
 
@@ -1443,11 +1465,9 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         if (!needsInspection(target) && availability(target) == Status.FULL) { reachable = true; return; }
         if (packsAt(target)) {
             if (context.workspace().warehouse().advice(target).checkBeforeRelying()) {
-                inspectBin(target, () -> {
-                    supplies.remove(key);
-                    needsShell.remove(key);
-                    stage = null;
-                });
+                supplies.remove(key);
+                needsShell.remove(key);
+                readBin(target, count);
                 return;
             }
             if (stage == Stage.PRIMARY && cargo.identity(key).kind() == LOOSE
@@ -1595,23 +1615,36 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     }
 
     private void readBin(ContainerTarget target, int count) {
-        inspectBin(target, () -> {
+        inspectBin(target, snapshot -> {
             if (availability(target) == Status.FULL) { reachable = true; return; }
-            planBin(target, Objects.requireNonNull(deposits.snapshot(target)), count);
+            planBin(target, snapshot, count);
         });
     }
 
-    private void inspectBin(ContainerTarget target, Runnable ready) {
+    private void inspectBin(ContainerTarget target, Consumer<CacheSnapshot> ready) {
         status = "核对存放空间 " + target.position();
-        var check = warehouse.stocktakeBestEffort(List.of(target));
-        run(check, false, result -> {
-            if (check.successfulCount() == 0 || deposits.snapshot(target) == null) {
-                accessFailed = true;
-                failedTargets.add(target.physicalPosition());
-                anomaly(target, "储存区盘点", check.failures().isEmpty() ? result.message() : check.failures().getFirst().reason());
-                return;
+        menu = new MinecraftStorageSession(client);
+        inspectedBin = target;
+        var read = storage.read(target, menu);
+        run(new WarehouseVisit(context.navigation(), target, () -> read), false, result -> {
+            try {
+                var stock = context.workspace().warehouse();
+                if (result.state() != TaskModuleState.SUCCEEDED || !read.hasFinalObservation()
+                        || read.contents().isEmpty()) {
+                    stock.recheck(target);
+                    accessFailed = true;
+                    failedTargets.add(target.physicalPosition());
+                    anomaly(target, "储存区盘点", result.state() == TaskModuleState.SUCCEEDED
+                            ? "未收到容器库存明细" : result.message());
+                    return;
+                }
+                var snapshot = CacheSnapshot.from(read.contents());
+                stock.inspected(target, snapshot);
+                ready.accept(snapshot);
+            } finally {
+                // A loan, a different destination or a full chest ends the visit.
+                if (inspectedBin != null) closeMenu();
             }
-            ready.run();
         });
     }
 
@@ -1650,7 +1683,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             } else {
                 var bins = entry.kind() == PARTIAL_BOX && policy.partialBoxDestinationRef() != null
                         ? partials(policy) : List.of(target);
-                int allowed = quota == null || !bins.contains(target) ? count : Math.min(count, quota.boxSpace());
+                int allowed = bins.contains(target) ? Math.min(count, capacity.boxSpace(policy)) : count;
                 if (allowed > 0) deposit(bins, key, allowed, true, ignored -> {});
             }
             return;
@@ -2264,32 +2297,44 @@ final class WarehouseDistribution implements TaskModuleExecutor {
 
     private WarehouseDepositRange<MinecraftContainerModule.StorageRequest> depositRange(
             List<ContainerTarget> bins, Map<String, Integer> items, boolean delivery) {
-        return moves.deposit(bins, items, (request, result) -> {
-            status = "存入 " + items + "，位置 " + request.target().position();
-            if (delivery) request.transferred().forEach((item, n) -> {
-                if (this.delivery != null && item.equals(this.delivery.id())) confirmedDelivery += n;
-                if (n > 0) delivered += units(item, n);
+        if (bins.size() == 1 && bins.getFirst().equals(inspectedBin)) {
+            var request = storage.transfer(inspectedBin, items, false, menu);
+            if (inspectedBin.storagePolicy().ordered()) request.useTargetLayout();
+            inspectedBin = null;
+            return new WarehouseDepositRange<>(bins, items, true, (target, remaining) -> request, (visit, result) -> {
+                closeMenu();
+                moves.observe(visit, result);
+                settleDeposit(visit, result, delivery);
             });
-            if (result.state() == TaskModuleState.FAILED) {
-                accessFailed = true;
-                if (result.unconfirmed().isEmpty()) {
-                    failedTargets.add(request.target().physicalPosition());
-                    anomaly(request.target(), "存入", result.message());
-                }
-            } else {
-                reachable = true;
-                var remaining = request.remaining();
-                if (delivery && remaining.values().stream().anyMatch(n -> n > 0)) {
-                    boolean stillFits = !request.hasFinalObservation() || request.contents().stream()
-                            .anyMatch(stack -> stack.isEmpty() || remaining.getOrDefault(MinecraftItemIdentity.key(stack), 0) > 0
-                                    && stack.getCount() < stack.getMaxStackSize());
-                    if (stillFits) {
-                        unverifiedSpace = true;
-                        anomaly(request.target(), "存入", "余量未存入，无法确认该箱已满");
-                    }
+        }
+        return moves.deposit(bins, items, (request, result) -> settleDeposit(request, result, delivery));
+    }
+
+    private void settleDeposit(MinecraftContainerModule.StorageRequest request, TaskModuleResult result, boolean delivery) {
+        status = "存入 " + request.transferred() + "，位置 " + request.target().position();
+        if (delivery) request.transferred().forEach((item, n) -> {
+            if (this.delivery != null && item.equals(this.delivery.id())) confirmedDelivery += n;
+            if (n > 0) delivered += units(item, n);
+        });
+        if (result.state() == TaskModuleState.FAILED) {
+            accessFailed = true;
+            if (result.unconfirmed().isEmpty()) {
+                failedTargets.add(request.target().physicalPosition());
+                anomaly(request.target(), "存入", result.message());
+            }
+        } else {
+            reachable = true;
+            var remaining = request.remaining();
+            if (delivery && remaining.values().stream().anyMatch(n -> n > 0)) {
+                boolean stillFits = !request.hasFinalObservation() || request.contents().stream()
+                        .anyMatch(stack -> stack.isEmpty() || remaining.getOrDefault(MinecraftItemIdentity.key(stack), 0) > 0
+                                && stack.getCount() < stack.getMaxStackSize());
+                if (stillFits) {
+                    unverifiedSpace = true;
+                    anomaly(request.target(), "存入", "余量未存入，无法确认该箱已满");
                 }
             }
-        });
+        }
     }
 
     private long units(String item, int count) {

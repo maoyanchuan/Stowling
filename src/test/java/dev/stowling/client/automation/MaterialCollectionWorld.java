@@ -74,6 +74,20 @@ final class MaterialCollectionWorld {
     record Visit(BlockPosition at, boolean withdrawal, Map<String, Integer> offered) {}
     final List<Visit> visits = new ArrayList<>();
     final List<BlockPosition> reads = new ArrayList<>();
+    final List<BlockPosition> opens = new ArrayList<>();
+    final Menus menus = new Menus();
+    final class Menus implements MinecraftStorageSession.Access {
+        private Object displayed;
+        public Object menu() { return displayed; }
+        public boolean valid(ContainerTarget target, Object menu) {
+            return menu != null && menu == displayed && menu == containers.get(target.position());
+        }
+        public void close(Object menu) { if (displayed == menu) displayed = null; }
+        void open(ContainerTarget target) {
+            opens.add(target.position());
+            displayed = containers.get(target.position());
+        }
+    }
     // A stopped or uncertain receipt can confirm part of a single transfer.
     record Fault(BlockPosition at, boolean withdrawal, int confirmed, int unknown, boolean awaitCancel) {}
     Fault fault;
@@ -304,7 +318,7 @@ final class MaterialCollectionWorld {
                 case READ -> null;
                 case WITHDRAW, WITHDRAW_HOTBAR_FIRST, DEPOSIT -> plan != null ? plan : stacks -> items;
                 default -> throw new AssertionError(operation);
-            }, client.player.getInventory(), operation.placement, confirm);
+            }, client.player.getInventory(), operation.placement, confirm, session);
             assertNull(warehouseConfirmation);
             assertNull(counted);
             assertNull(direct);
@@ -332,18 +346,22 @@ final class MaterialCollectionWorld {
         private final WithdrawalPlacement placement;
         private final Inventory inventory;
         private final MinecraftContainerModule.StorageConfirmation confirm;
+        private final MinecraftStorageSession session;
+        private boolean opened;
         private Map<String, Integer> offer;
         private final Map<String, Integer> moved = new LinkedHashMap<>();
         private boolean stopped;
         private TaskModuleResult result;
 
         Access(ContainerTarget target, Function<List<ItemStack>, Map<String, Integer>> plan,
-                Inventory inventory, WithdrawalPlacement placement, MinecraftContainerModule.StorageConfirmation confirm) {
+                Inventory inventory, WithdrawalPlacement placement, MinecraftContainerModule.StorageConfirmation confirm,
+                MinecraftStorageSession session) {
             this.target = target;
             this.plan = plan;
             this.placement = placement;
             this.inventory = inventory;
             this.confirm = confirm;
+            this.session = session;
         }
 
         public ContainerTarget target() { return target; }
@@ -365,6 +383,13 @@ final class MaterialCollectionWorld {
             if (result != null) return result;
             boolean withdrawal = placement != null;
             var chest = Objects.requireNonNull(containers.get(target.position()), "没有该容器");
+            if (!opened) {
+                if (session != null) set(session, MinecraftStorageSession.class, "access", menus);
+                if (session == null || session.begin(target) == null) menus.open(target);
+                if (session != null) assertTrue(session.retain(target, target.type()));
+                else menus.close(chest);
+                opened = true;
+            }
             if (plan == null) {
                 reads.add(target.position());
                 return result = TaskModuleResult.succeeded("已开箱");

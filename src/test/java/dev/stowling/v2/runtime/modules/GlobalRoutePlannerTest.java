@@ -37,6 +37,14 @@ class GlobalRoutePlannerTest {
                 .orElseThrow().openAtSource());
     }
 
+    @Test void mixedLoadReservesSpaceForRecoveryAfterDirectDelivery() {
+        assertTrue(GlobalRoutePlanner.load(1, 0, 0, List.of(2), n -> n, 0).isEmpty());
+        assertTrue(GlobalRoutePlanner.load(2, 0, 0, List.of(3, 3), n -> n, 1).isEmpty());
+        var plan = GlobalRoutePlanner.load(2, 0, 0, List.of(3), n -> n, 1).orElseThrow();
+        assertEquals(1, plan.sealedBoxes());
+        assertEquals(List.of(3), plan.openAtDestination());
+    }
+
     @Test
     void optionalChecksShareOneBudgetAndNeverCauseAReturnTrip() {
         var near = new BlockPosition(5, 64, 1);

@@ -35,7 +35,8 @@ public final class GlobalRoutePlanner {
             unpacked = Math.addExact(unpacked, count);
         }
         int best = -1, split = 0;
-        for (int carry = 0; carry <= ordered.size() && carry <= slots; carry++) {
+        // After direct deliveries, one slot must remain for drawing and recovering a donor.
+        for (int carry = 0; carry <= ordered.size() && (carry == 0 || carry < slots); carry++) {
             if (unpacked <= main && (carry == ordered.size() || unpacked < slots)) {
                 int sealed = Math.min(requestedBoxes, slots - unpacked - carry);
                 if (sealed > best) {

@@ -45,7 +45,7 @@ final class CraftRestockEditorScreen extends MenuScreen {
     private String overflowRef;
     private String maxBoxesText;
     private String totalBoxesText;
-    private String refreshMinutesText;
+    private boolean refreshOnStart;
     private boolean continuous;
     private String stagesText;
     private TaskSchedule.Mode scheduleMode;
@@ -77,7 +77,6 @@ final class CraftRestockEditorScreen extends MenuScreen {
             this.overflowRef = "";
             this.maxBoxesText = "3";
             this.totalBoxesText = "9";
-            this.refreshMinutesText = "30";
             this.continuous = false;
             this.stagesText = "";
             this.scheduleMode = TaskSchedule.Mode.MANUAL;
@@ -105,7 +104,7 @@ final class CraftRestockEditorScreen extends MenuScreen {
             this.overflowRef = params.getOrDefault("overflowRef", "");
             this.maxBoxesText = params.getOrDefault("maxBoxes", "3");
             this.totalBoxesText = params.getOrDefault("totalBoxes", "9");
-            this.refreshMinutesText = params.getOrDefault("refreshMinutes", "30");
+            this.refreshOnStart = Boolean.parseBoolean(params.get("refreshOnStart"));
             this.continuous = "true".equalsIgnoreCase(params.get("continuous"));
             var stages = TaskEditorData.parseIntList(params.get("boxStages"));
             this.stagesText = stages.isEmpty() ? ""
@@ -214,8 +213,11 @@ final class CraftRestockEditorScreen extends MenuScreen {
         addInput(Component.literal("单种盒"), left, y, numW, maxBoxesText, v -> maxBoxesText = v);
         addInput(Component.literal("总盒数"), left + numW + 4, y, numW, totalBoxesText,
                 v -> totalBoxesText = v);
-        addInput(Component.literal("刷新分"), left + (numW + 4) * 2, y, numW, refreshMinutesText,
-                v -> refreshMinutesText = v);
+        addButton(Component.literal(refreshOnStart ? "开始前刷新" : "自适应缓存"),
+                left + (numW + 4) * 2, y, numW, () -> {
+                    refreshOnStart = !refreshOnStart;
+                    rebuildWidgets();
+                });
         addInput(Component.literal("分阶段(如9,18)"), left + (numW + 4) * 3, y,
                 Math.max(80, totalW - (numW + 4) * 3), stagesText, v -> stagesText = v);
         y += ROW + 2;
@@ -257,11 +259,9 @@ final class CraftRestockEditorScreen extends MenuScreen {
         }
         int maxBoxes;
         int totalBoxes;
-        int refreshMinutes;
         try {
             maxBoxes = Integer.parseInt(maxBoxesText.strip());
             totalBoxes = Integer.parseInt(totalBoxesText.strip());
-            refreshMinutes = Integer.parseInt(refreshMinutesText.strip());
         } catch (NumberFormatException error) {
             feedback = label("invalid_number");
             feedbackError = true;
@@ -334,7 +334,7 @@ final class CraftRestockEditorScreen extends MenuScreen {
         }
         params.put("maxBoxes", Integer.toString(maxBoxes));
         params.put("totalBoxes", Integer.toString(totalBoxes));
-        params.put("refreshMinutes", Integer.toString(refreshMinutes));
+        params.put("refreshOnStart", Boolean.toString(refreshOnStart));
         params.put("continuous", Boolean.toString(continuous));
         if (!stages.isEmpty()) {
             params.put("boxStages", TaskEditorData.toJsonIntList(stages));

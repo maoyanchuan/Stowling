@@ -146,6 +146,10 @@ final class MinecraftRestockWork implements RestockWork {
         return recorded(target);
     }
 
+    public void reportCache(List<ContainerTarget> targets, Set<BlockPosition> reused) {
+        context.workspace().warehouse().reportCache(targets, reused, "缺料、消耗加快或明细不完整");
+    }
+
     public Optional<RestockStock> recorded(ContainerTarget target) {
         return RestockStock.recorded(context.workspace().warehouse(), target);
     }

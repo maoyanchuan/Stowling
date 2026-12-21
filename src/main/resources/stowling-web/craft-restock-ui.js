@@ -51,7 +51,7 @@
             boxPlacementAreaRef: "",
             maxBoxes: 3,
             totalBoxes: 9,
-            refreshMinutes: 30,
+            refreshOnStart: false,
             staged: false,
             boxStages: [9, 18, 27],
             continuous: false,
@@ -128,7 +128,7 @@
             boxPlacementAreaRef: String(parameters.boxPlacementAreaRef || "").trim(),
             maxBoxes: Number.isSafeInteger(parsedMax) && parsedMax >= 1 ? parsedMax : base.maxBoxes,
             totalBoxes: Number(parameters.totalBoxes ?? base.totalBoxes),
-            refreshMinutes: Number(parameters.refreshMinutes ?? base.refreshMinutes),
+            refreshOnStart: String(parameters.refreshOnStart) === "true",
             staged: parameters.boxStages !== undefined,
             boxStages: parameters.boxStages === undefined ? base.boxStages : JSON.parse(parameters.boxStages),
             continuous: parameters.continuous === "true",
@@ -169,15 +169,13 @@
         if (!validLimit(totalBoxes)) {
             throw new Error("每轮总上限需为正整数");
         }
-        const refreshMinutes = Number(draft?.refreshMinutes ?? 30);
-        if (!validLimit(refreshMinutes)) throw new Error("定期复查间隔需为正整数");
         const workMode = draft?.workMode === "STATIONS" ? "STATIONS" : "AREA";
         const out = {
             targetRefs: JSON.stringify(targetRefs),
             sources: JSON.stringify(sources),
             maxBoxes: String(maxBoxes),
             totalBoxes: String(totalBoxes),
-            refreshMinutes: String(refreshMinutes)
+            refreshOnStart: String(draft.refreshOnStart === true)
         };
         if (draft.continuous) out.continuous = "true";
         if (draft.staged) {
@@ -676,8 +674,7 @@
             if ((!ct && !sc) || (ctStand && !ct) || (scStand && !sc)) return "work";
         }
         const max = Number(draft?.maxBoxes);
-        if (!validLimit(max) || !validLimit(Number(draft.totalBoxes ?? 9))
-                || !validLimit(Number(draft.refreshMinutes ?? 30))) return "quota";
+        if (!validLimit(max) || !validLimit(Number(draft.totalBoxes ?? 9))) return "quota";
         if (draft.staged && !validStages(draft.boxStages)) return "limits";
         if (!String(draft.emptyBoxSourceRef || "").trim()) return "limits";
         if (schedule?.mode === "DAILY" && !String(schedule?.time || "").trim()) return "schedule";
@@ -731,7 +728,7 @@
     const stonecutterSelect = id("craft-restock-stonecutter");
     const stonecutterStandSelect = id("craft-restock-stonecutter-stand");
     const boxPlacementSelect = id("craft-restock-box-area");
-    const refreshInput = id("craft-restock-refresh-minutes");
+    const refreshInput = id("craft-restock-refresh-mode");
     const totalBoxesInput = id("craft-restock-total-boxes");
     const maxBoxesInput = id("craft-restock-max-boxes");
     const strategy = id("craft-restock-strategy");
@@ -830,7 +827,7 @@
         }
         return page.locate(text, [
             [/补货目标|目标分类区/, targetsSelect],
-            [/定期复查间隔|原料刷新间隔/, refreshInput],
+            [/原料刷新方式|refreshOnStart/, refreshInput],
             [/原料|原材料|对应的位置/, sourcesSelect],
             [/阶段盒数/, stageInputs.find((input, i) => !validStages([Number(input.value)])
                 || i > 0 && Number(input.value) <= Number(stageInputs[i - 1].value)) || addStage],
@@ -1062,7 +1059,6 @@
                 || !String(entry?.ref || "").trim())) {
             return "sources";
         }
-        if (!validLimit(Number(draft?.refreshMinutes ?? 30))) return "sources";
         const workMode = draft?.workMode === "STATIONS" ? "STATIONS" : "AREA";
         if (workMode === "AREA") {
             if (!String(draft?.workAreaRef || "").trim()) return "work";
@@ -1101,13 +1097,9 @@
                 : `${nameOf(targets[0])} 等 ${targets.length} 项`;
 
         const sources = draft.sources || [];
-        const refreshOk = validLimit(Number(draft.refreshMinutes ?? 30));
-        const sourceMissing = !sources.length || !refreshOk;
-        const sourceVal = !sources.length
-            ? "未选择原料来源"
-            : !refreshOk
-                ? "请检查定期复查间隔"
-                : `${sources.length} 个来源 · 智能刷新`;
+        const sourceMissing = !sources.length;
+        const refreshLabel = draft.refreshOnStart ? "每次开始前刷新" : "自适应缓存";
+        const sourceVal = sourceMissing ? "未选择原料来源" : sources.length + " 个来源 · " + refreshLabel;
 
         const workMode = draft.workMode === "STATIONS" ? "STATIONS" : "AREA";
         let workMissing = false;
@@ -1388,7 +1380,7 @@
             boxPlacementAreaRef: boxPlacementSelect.value,
             maxBoxes: Number(maxBoxesInput.value),
             totalBoxes: Number(totalBoxesInput.value),
-            refreshMinutes: Number(refreshInput.value),
+            refreshOnStart: refreshInput.value === "start",
             staged: strategy.value === "STAGED",
             boxStages: stageInputs.map(input => Number(input.value)),
             continuous: continuousInput.checked,
@@ -1823,7 +1815,7 @@
         renderLocationSelects(draft);
         workModeSelect.value = draft.workMode;
         totalBoxesInput.value = String(draft.totalBoxes);
-        refreshInput.value = String(draft.refreshMinutes ?? 30);
+        refreshInput.value = draft.refreshOnStart ? "start" : "adaptive";
         maxBoxesInput.value = String(draft.maxBoxes);
         strategy.value = draft.staged ? "STAGED" : "ORDERED";
         renderStages(draft.boxStages);

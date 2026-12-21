@@ -15,15 +15,13 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
         ResourceReference workArea, ResourceReference craftingTable, ResourceReference craftingStand,
         ResourceReference stonecutter, ResourceReference stonecutterStand, ResourceReference boxPlacementArea,
         int maxBoxes, boolean continuous, ResourceReference emptyBoxSource, ResourceReference overflow,
-        List<Integer> boxStages, int totalBoxes, int refreshMinutes) {
-    public static final int DEFAULT_REFRESH_MINUTES = 30;
+        List<Integer> boxStages, int totalBoxes, boolean refreshOnStart) {
     public static final Set<String> PARAMETERS = Set.of("targetRefs", "sources", "workAreaRef",
             "craftingTableRef", "craftingStandRef", "stonecutterRef", "stonecutterStandRef",
-            "boxPlacementAreaRef", "maxBoxes", "totalBoxes", "refreshMinutes", "continuous", "emptyBoxSourceRef", "overflowRef", "boxStages");
+            "boxPlacementAreaRef", "maxBoxes", "totalBoxes", "refreshMinutes", "refreshOnStart", "continuous", "emptyBoxSourceRef", "overflowRef", "boxStages");
 
     public CraftRestockConfig {
         if (maxBoxes < 1 || totalBoxes < 1) throw new IllegalArgumentException("合成上限必须是正整数");
-        if (refreshMinutes < 1) throw new IllegalArgumentException("原料刷新间隔必须是正整数");
         boxStages = List.copyOf(boxStages);
         int previous = 0;
         for (int stage : boxStages) {
@@ -56,7 +54,7 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
             int maxBoxes, boolean continuous, ResourceReference emptyBoxSource, ResourceReference overflow,
             List<Integer> boxStages, int totalBoxes) {
         this(targets, sources, workArea, craftingTable, craftingStand, stonecutter, stonecutterStand,
-                boxPlacementArea, maxBoxes, continuous, emptyBoxSource, overflow, boxStages, totalBoxes, DEFAULT_REFRESH_MINUTES);
+                boxPlacementArea, maxBoxes, continuous, emptyBoxSource, overflow, boxStages, totalBoxes, false);
     }
 
     private static List<Integer> readStages(String raw) {
@@ -121,6 +119,13 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
         }
         int boxes = limit(params, "maxBoxes", 3);
         int total = limit(params, "totalBoxes", 9);
+        // Accept old saved tasks, but a legacy interval never schedules an inventory check.
+        if (params.containsKey("refreshMinutes")) limit(params, "refreshMinutes", 1);
+        boolean refreshOnStart = switch (params.getOrDefault("refreshOnStart", "false")) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw new IllegalArgumentException("refreshOnStart 必须是 true 或 false");
+        };
         boolean continuous = switch (params.getOrDefault("continuous", "false")) {
             case "true" -> true;
             case "false" -> false;
@@ -131,7 +136,7 @@ public record CraftRestockConfig(List<ResourceReference> targets, List<Source> s
                 params.getOrDefault("emptyBoxSourceRef", "").isBlank() ? null
                         : optional(params, "emptyBoxSourceRef", COORDINATE, REGION),
                 optional(params, "overflowRef", COORDINATE, REGION, WAREHOUSE), readStages(params.get("boxStages")), total,
-                limit(params, "refreshMinutes", DEFAULT_REFRESH_MINUTES));
+                refreshOnStart);
     }
 
     private static List<Source> readSources(String encoded) {

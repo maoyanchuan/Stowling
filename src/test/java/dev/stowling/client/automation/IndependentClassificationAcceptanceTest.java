@@ -1926,15 +1926,15 @@ class IndependentClassificationAcceptanceTest {
     }
 
     @Test void onlyFreshOrFrequentBoxStorageSuggestsASpare() {
-        var hot = new dev.stowling.v2.runtime.modules.SmartRefresh.Advice(true, false, true, false, 1, 4);
-        var cold = new dev.stowling.v2.runtime.modules.SmartRefresh.Advice(true, false, false, false, 1, 0);
+        var hot = new dev.stowling.v2.runtime.modules.AdaptiveCache.Advice(true, false, true, false, 1, 4);
+        var cold = new dev.stowling.v2.runtime.modules.AdaptiveCache.Advice(true, false, false, false, 1, 0);
         var old = new WarehouseDepositQuery.PackingEstimate(0, 0, 1, false, false);
         assertTrue(WarehouseDistribution.considerSpare(hot, old));
         assertFalse(WarehouseDistribution.considerSpare(cold, old));
         assertTrue(WarehouseDistribution.considerSpare(cold, new WarehouseDepositQuery.PackingEstimate(0, 0, 1, false, true)));
         assertFalse(WarehouseDistribution.considerSpare(hot, new WarehouseDepositQuery.PackingEstimate(8, 0, 0, false, true)));
         assertFalse(WarehouseDistribution.considerSpare(hot, new WarehouseDepositQuery.PackingEstimate(0, 4, 1, false, true)));
-        assertFalse(WarehouseDistribution.considerSpare(new SmartRefresh.Advice(true, true, true, false, 1, 4), old));
+        assertFalse(WarehouseDistribution.considerSpare(new AdaptiveCache.Advice(true, true, true, false, 1, 4), old));
     }
 
     @ParameterizedTest @ValueSource(booleans = {true, false})

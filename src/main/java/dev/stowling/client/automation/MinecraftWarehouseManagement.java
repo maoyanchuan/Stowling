@@ -280,7 +280,7 @@ public final class MinecraftWarehouseManagement {
             stock = new WarehouseStock(target -> MinecraftContainerRegionScanner.physicalPosition(current, target),
                     target -> minecraft.level == current
                             ? ChestTrackerInventorySource.recorded(current, target) : Optional.empty(),
-                    new dev.stowling.v2.runtime.modules.SmartRefresh(java.time.Clock.systemDefaultZone(), file),
+                    new dev.stowling.v2.runtime.modules.AdaptiveCache(java.time.Clock.systemDefaultZone(), file),
                     MinecraftWarehouseManagement::materialCounts);
         }
         return stock;

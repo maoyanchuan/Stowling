@@ -1100,7 +1100,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         });
     }
 
-    static boolean considerSpare(SmartRefresh.Advice advice, WarehouseDepositQuery.PackingEstimate estimate) {
+    static boolean considerSpare(AdaptiveCache.Advice advice, WarehouseDepositQuery.PackingEstimate estimate) {
         return !advice.checkBeforeRelying() && (estimate.current() || advice.frequent())
                 && estimate.intoExisting() == 0 && !estimate.checkExternal() && estimate.newBoxes() > 0;
     }

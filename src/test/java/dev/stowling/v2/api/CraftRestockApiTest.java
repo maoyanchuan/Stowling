@@ -131,7 +131,10 @@ class CraftRestockApiTest {
             assertEquals(List.of(second.id(), first.id()), decoded.targets().stream().map(ResourceReference::uuid).toList());
             assertEquals(3, decoded.maxBoxes());
             assertEquals(9, decoded.totalBoxes());
-            assertEquals(30, decoded.refreshMinutes());
+            assertFalse(decoded.refreshOnStart());
+            var legacy = new java.util.HashMap<>(service.task(id).steps().getFirst().parameters());
+            legacy.put("refreshMinutes", "45");
+            assertFalse(CraftRestockConfig.from(legacy).refreshOnStart());
             assertFalse(decoded.continuous());
             assertTrue(decoded.boxStages().isEmpty());
             assertEquals(regionRef, decoded.emptyBoxSource().encode());
@@ -160,7 +163,7 @@ class CraftRestockApiTest {
             params.addProperty("boxPlacementAreaRef", regionRef);
             params.addProperty("maxBoxes", "5");
             params.addProperty("totalBoxes", "8");
-            params.addProperty("refreshMinutes", "45");
+            params.addProperty("refreshOnStart", "true");
             params.addProperty("continuous", "true");
             params.addProperty("boxStages", "[1,3,9,27]");
             params.addProperty("emptyBoxSourceRef", coordinateRef);
@@ -170,7 +173,7 @@ class CraftRestockApiTest {
             var task = new ConfigStore(directory.resolve("config.json")).read().config().tasks().getFirst();
             assertEquals(5, CraftRestockConfig.from(task.steps().getFirst().parameters()).maxBoxes());
             assertEquals(8, CraftRestockConfig.from(task.steps().getFirst().parameters()).totalBoxes());
-            assertEquals(45, CraftRestockConfig.from(task.steps().getFirst().parameters()).refreshMinutes());
+            assertTrue(CraftRestockConfig.from(task.steps().getFirst().parameters()).refreshOnStart());
             assertTrue(CraftRestockConfig.from(task.steps().getFirst().parameters()).continuous());
             assertEquals(List.of(1,3,9,27), CraftRestockConfig.from(task.steps().getFirst().parameters()).boxStages());
             assertEquals(result, task.lastRestockResult());
@@ -253,7 +256,7 @@ class CraftRestockApiTest {
             {"sources", "[{\"kind\":\"ROBOT_WAREHOUSE\"}]", "重新选择原材料来源"},
             {"sources", "[{\"kind\":\"CHEST\"}]", "来源"},
             {"targetRefs", null, "目标"}, {"sources", "[]", "来源"}, {"workAreaRef", null, "工作区"},
-            {"refreshMinutes", "0", "refreshMinutes"}, {"refreshMinutes", "1.5", "refreshMinutes"},
+            {"refreshOnStart", "sometimes", "refreshOnStart"}, {"refreshMinutes", "0", "refreshMinutes"}, {"refreshMinutes", "1.5", "refreshMinutes"},
             {"totalBoxes", "0", "totalBoxes"}, {"totalBoxes", "1.5", "totalBoxes"},
             {"maxBoxes", "0", "maxBoxes"}, {"maxBoxes", "-1", "maxBoxes"}, {"maxBoxes", "1.5", "maxBoxes"},
             {"targetRefs", "[\"category-zone:" + missing + "\"]", "分类区不存在"},

@@ -111,7 +111,7 @@ final class RefreshCacheEditorScreen extends MenuScreen {
                         this, label("pick_location"), directory,
                         EnumSet.of(Kind.REGION, Kind.CATEGORY_ZONE, Kind.FOLDER),
                         targetRefs, picked -> targetRefs = new ArrayList<>(picked))));
-        addButton(Component.literal(smart ? "智能刷新" : "全量刷新"), fx + fw - 78, y, 78, () -> {
+        addButton(Component.literal(smart ? "自适应缓存" : "全量刷新"), fx + fw - 78, y, 78, () -> {
             smart = !smart;
             rebuildWidgets();
         });

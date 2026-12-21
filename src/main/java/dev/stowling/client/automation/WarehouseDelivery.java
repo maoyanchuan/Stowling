@@ -137,6 +137,9 @@ final class WarehouseDelivery implements TaskModuleExecutor {
                             .keySet().stream().anyMatch(key -> !dev.stowling.automation.ItemIdentity.isEmptyBox(key)))
                             .isPresent()) deferredReads.add(target);
                 }
+                context.workspace().warehouse().reportCache(candidates, deferredReads.stream()
+                        .map(ContainerTarget::physicalPosition).collect(java.util.stream.Collectors.toSet()),
+                        "空箱、仅空盒或恢复时需核实");
                 stocktake = warehouse.stocktakeBestEffort(candidates.stream()
                         .filter(target -> !deferredReads.contains(target)).toList());
             }

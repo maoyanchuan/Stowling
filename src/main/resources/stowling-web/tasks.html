@@ -397,13 +397,15 @@
                                                                     aria-describedby="craft-restock-sources-note">
                                                             </select>
                                                         </div>
-                                                        <label class="move-field" for="craft-restock-refresh-minutes">
+                                                        <label class="move-field" for="craft-restock-refresh-mode">
                                                             <span class="settings-copy">
-                                                                <span>定期复查间隔（分钟）</span>
-                                                                <span class="settings-description">智能刷新会沿用可靠库存。到期后等本批收尾，再按需开箱。缺料时会提前复查相关原料箱。</span>
+                                                                <span>原料刷新方式</span>
+                                                                <span class="settings-description">自适应缓存根据库存变化按需开箱。选择每次开始前刷新后，任务启动时会盘点全部原料箱。</span>
                                                             </span>
-                                                            <input id="craft-restock-refresh-minutes" type="number"
-                                                                   min="1" max="2147483647" step="1" value="30" required>
+                                                            <select id="craft-restock-refresh-mode">
+                                                                <option value="adaptive">自适应缓存</option>
+                                                                <option value="start">每次开始前刷新</option>
+                                                            </select>
                                                         </label>
                                                     </div>
                                                     <div class="classify-stage-panel" data-flow-panel="work" hidden>
@@ -873,7 +875,7 @@
                                                                 <label for="refresh-cache-target">刷新选区</label>
                                                                 <span id="refresh-cache-target-note"
                                                                       class="settings-description">
-                                                                    全量逐区盘点，智能模式合并路线，只查新箱、到期箱和待核对箱。
+                                                                    全量刷新会逐区盘点。自适应缓存会合并路线，优先核对新箱、记录不完整或库存可能变化的箱子。
                                                                 </span>
                                                                 <span id="refresh-target-order"
                                                                       class="settings-description"
@@ -890,7 +892,7 @@
                                                             <label for="refresh-strategy">刷新方式</label>
                                                             <select id="refresh-strategy">
                                                                 <option value="full">全量刷新</option>
-                                                                <option value="smart">智能刷新</option>
+                                                                <option value="smart">自适应缓存</option>
                                                             </select>
                                                         </div>
                                                     </div>

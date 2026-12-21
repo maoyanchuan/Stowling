@@ -303,7 +303,7 @@ public final class TaskModuleCatalog {
                             refreshSwitch("shulkerBoxes", "潜影盒", true),
                             refreshSwitch("otherContainers", "其他容器", false),
                             refreshSwitch("categoryStorageOnlyEnabled", "分类区仅刷新储存容器", false),
-                            refreshSwitch("smartRefresh", "智能刷新", false),
+                            refreshSwitch("smartRefresh", "自适应缓存", false),
                             refreshSwitch("multiAreaEnabled", "多选区按选择顺序刷新", false),
                             refreshSwitch("scanMarkers", "扫描识别区", false),
                             refreshSwitch("includeMarkersInInventory", "识别区物品计入库存", false)
@@ -325,7 +325,7 @@ public final class TaskModuleCatalog {
                             text("boxStages", "散货补满后的累计盒数阶段", false),
                             integer("maxBoxes", "单种合成上限", false, 1, Integer.MAX_VALUE, "3"),
                             integer("totalBoxes", "每轮合成总上限", false, 1, Integer.MAX_VALUE, "9"),
-                            integer("refreshMinutes", "原料刷新间隔（分钟）", false, 1, Integer.MAX_VALUE, "30"),
+                            refreshSwitch("refreshOnStart", "每次开始前刷新原料", false),
                             booleanParameter("continuous", "连续补货", false),
                             reference("emptyBoxSourceRef", "打包空盒来源", "area-reference", true),
                             reference("overflowRef", "超产溢出点", "resource-reference", false)

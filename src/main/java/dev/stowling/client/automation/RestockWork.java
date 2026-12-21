@@ -25,6 +25,7 @@ interface RestockWork {
     List<ContainerTarget> overflow();
     boolean needsCheck(ContainerTarget target, String item);
     Optional<RestockStock> reusable(ContainerTarget target);
+    default void reportCache(List<ContainerTarget> targets, Set<BlockPosition> reused) {}
     Optional<RestockStock> recorded(ContainerTarget target);
     Function<ContainerTarget, Optional<ContainerStockSnapshot>> observationsFromNow();
     TaskModuleExecutor inspect(List<ContainerTarget> targets, Consumer<Map<BlockPosition, RestockStock>> done);

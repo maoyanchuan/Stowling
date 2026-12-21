@@ -157,13 +157,17 @@ public final class WarehouseModule {
     /** A guarded deposit rechecks the open menu before moving anything. Occupied bins
      * still need a visit because a player may have made room in the meantime. */
     public List<ContainerTarget> inspectionsBeforeCheckedDeposit(List<ContainerTarget> targets) {
-        return WarehouseInspectionPlan.of(distinctTargets(targets), target -> stock.recentRead(target)
-                .filter(snapshot -> snapshot.occupiedSlots() == 0 && snapshot.counts().isEmpty())).pending();
+        var plan = WarehouseInspectionPlan.of(distinctTargets(targets), target -> stock.recentRead(target)
+                .filter(snapshot -> snapshot.occupiedSlots() == 0 && snapshot.counts().isEmpty()));
+        stock.reportCache(targets, plan.reused().keySet(), "需核实可用空间");
+        return plan.pending();
     }
 
     public List<ContainerTarget> dueForRefresh(List<ContainerTarget> targets) {
-        return WarehouseInspectionPlan.of(targets, target -> stock.recorded(target)
-                .filter(read -> !stock.advice(target).due())).pending();
+        var plan = WarehouseInspectionPlan.of(targets, target -> stock.recorded(target)
+                .filter(read -> !stock.advice(target).due()));
+        stock.reportCache(targets, plan.reused().keySet(), "明细不完整");
+        return plan.pending();
     }
 
     /** Explicit, physical inventory. Read every chest before exposing a combined total. */
@@ -305,6 +309,8 @@ public final class WarehouseModule {
             Function<ResourceReference, Map<String, List<ContainerTarget>>> resolveCategories, ItemUse use) {
         this.use = Objects.requireNonNull(use);
         this.stock = context.workspace().warehouse();
+        stock.useAreas(new WarehouseCacheAreas(context.warehouses(), context.regions(),
+                context.categoryZones(), context.coordinates()));
         this.context = context;
         this.open = open;
         this.boxes = boxes;

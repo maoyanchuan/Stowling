@@ -23,8 +23,10 @@ def test_restock_yield_and_noninterruptible_pickup_controls() -> None:
     assert 'id="craft-restock-targets"' in html
     assert 'id="craft-restock-sources" data-resource-picker="true" required multiple' in html
     assert 'id="add-craft-restock-source"' not in html
-    assert "定期复查间隔（分钟）" in html
-    assert "智能刷新会沿用可靠库存" in html
+    assert "定期复查间隔（分钟）" not in html
+    assert '<select id="craft-restock-refresh-mode">' in html
+    assert '<option value="adaptive">自适应缓存</option>' in html
+    assert '<option value="start">每次开始前刷新</option>' in html
     assert 'id="craft-restock-work-mode"' in html
     assert 'id="craft-restock-max-boxes"' in html
     assert 'id="craft-restock-total-boxes"' in html
@@ -96,12 +98,10 @@ assert.equal(areaParams.sources,
 assert.equal(areaParams.workAreaRef, "region:work");
 assert.equal(areaParams.maxBoxes, "3");
 assert.equal(areaParams.totalBoxes, "9");
-assert.equal(areaParams.refreshMinutes, "30");
-assert.equal(model.settings(model.parameters({...areaDraft, refreshMinutes: 45})).refreshMinutes, 45);
-for (const refreshMinutes of [0, -1, 1.2, 2147483648]) {
-    assert.throws(() => model.parameters({...areaDraft, refreshMinutes}), /定期复查间隔/);
-    assert.equal(model.invalidSection({...areaDraft, refreshMinutes}), "quota");
-}
+assert.equal(areaParams.refreshOnStart, "false");
+assert.equal(areaParams.refreshMinutes, undefined);
+assert.equal(model.settings({refreshMinutes: "45"}).refreshOnStart, false);
+assert.equal(model.settings(model.parameters({...areaDraft, refreshOnStart: true})).refreshOnStart, true);
 assert.equal(model.settings(model.parameters({...areaDraft, totalBoxes: 8})).totalBoxes, 8);
 for (const totalBoxes of [0, -1, 1.2, 2147483648]) {
     assert.throws(() => model.parameters({...areaDraft, totalBoxes}), /每轮总上限/);
@@ -564,7 +564,7 @@ globalThis.window = {
     assert.equal(sourceOption("warehouse:w1").textContent, "主仓");
     assert.match(sourceOption("coordinate:gone").textContent, /已失效来源/);
     assert.deepEqual(selectedRefs(), ["warehouse:w1", "region:work", "coordinate:gone"]);
-    assert.equal(element("craft-restock-refresh-minutes").value, "45");
+    assert.equal(element("craft-restock-refresh-mode").value, "adaptive");
     assert.equal(element("craft-restock-empty-box-source").value, "");
     assert.equal(element("craft-restock-empty-box-source").options[0].textContent, "请选择打包空盒来源");
 
@@ -610,14 +610,11 @@ globalThis.window = {
             "region:work", "coordinate:ct1", "region:work"]) toggleSource(ref);
     assert.deepEqual(selectedRefs(), ["warehouse:w1", "folder:f1", "category-zone:z1", "coordinate:ct1", "region:work"]);
     const sourceSummary = () => flowNodes().find(n => n.dataset.flowStep === "sources").children[2].textContent;
-    assert.equal(sourceSummary(), "5 个来源 · 智能刷新");
-    const refresh = element("craft-restock-refresh-minutes");
-    refresh.value = "0";
+    assert.equal(sourceSummary(), "5 个来源 · 自适应缓存");
+    const refresh = element("craft-restock-refresh-mode");
+    refresh.value = "start";
     element("craft-restock-form").emit("input");
-    await element("craft-restock-form").emit("submit");
-    assert.equal(activePanelKey(), "sources");
-    assert.equal(sourceSummary(), "请检查定期复查间隔");
-    refresh.value = "40";
+    assert.equal(sourceSummary(), "5 个来源 · 每次开始前刷新");
     await element("craft-restock-form").emit("submit");
     assert.equal(activePanelKey(), "work");
     assert.equal(element("craft-restock-message").textContent, "请选择工作区范围");
@@ -632,7 +629,8 @@ globalThis.window = {
         return {taskId: "new", tasks: [{...payload, name: "新补货", id: "new"}], schedules: {}, revision: "rev-2"};
     };
     await element("craft-restock-form").emit("submit");
-    assert.equal(saved.refreshMinutes, "40");
+    assert.equal(saved.refreshOnStart, "true");
+    assert.equal(saved.refreshMinutes, undefined);
     assert.deepEqual(JSON.parse(saved.sources), [
         {kind: "WAREHOUSE", ref: "warehouse:w1"}, {kind: "FOLDER", ref: "folder:f1"},
         {kind: "CATEGORY_ZONE", ref: "category-zone:z1"}, {kind: "CHEST", ref: "coordinate:ct1"},

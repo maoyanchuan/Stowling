@@ -3,6 +3,8 @@ package dev.stowling.v2.runtime.modules;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerStockSnapshot;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.runtime.TaskTrace;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -19,14 +21,56 @@ public final class WarehouseStock {
     private final Function<ContainerTarget, Optional<ContainerStockSnapshot>> history;
     private final Set<BlockPosition> invalidated = new HashSet<>();
     private long reading;
-    private final SmartRefresh refresh;
+    private final AdaptiveCache refresh;
     private final Function<ContainerStockSnapshot, Map<String, Integer>> materials;
+    private WarehouseCacheAreas areas;
 
-    public SmartRefresh.Advice advice(ContainerTarget target, String item, boolean quietArea) {
+    void useAreas(WarehouseCacheAreas current) {
+        if (current.equals(areas)) return;
+        areas = current;
+        refresh.groupBy(current.index());
+    }
+
+    /** Only report actual inspection plans, never repeated capacity or route queries. */
+    public void reportCache(Collection<ContainerTarget> candidates, Set<BlockPosition> reused,
+            String requiredCheck) {
+        if (!TaskTrace.active() || candidates.isEmpty()) return;
+        var reasons = new LinkedHashMap<String, Integer>();
+        long matches = 0, comparisons = 0;
+        var seen = new HashSet<BlockPosition>();
+        int hits = 0;
+        for (var target : candidates) {
+            if (!seen.add(target.physicalPosition())) continue;
+            var key = position(target);
+            var accuracy = refresh.accuracy(key);
+            matches += accuracy.matches();
+            comparisons += accuracy.comparisons();
+            if (reused.contains(target.physicalPosition())) {
+                hits++;
+                continue;
+            }
+            var recommendation = advice(target);
+            String reason;
+            if (recommendation.uncertain() || invalidated.contains(key)) reason = "上次读数异常";
+            else if (!recommendation.known()) reason = "首次核对";
+            else if (recommendation.due()) reason = "库存变化风险升高";
+            else if (lastSlotRead(target).isEmpty()) reason = "缺少现场明细";
+            else reason = requiredCheck;
+            reasons.merge(reason, 1, Integer::sum);
+        }
+        String accuracy = comparisons == 0 ? "暂无独立复查" :
+                "历史核对相符 " + matches + "/" + comparisons + "（" + Math.round(matches * 100.0 / comparisons) + "%）";
+        String message = "自适应缓存命中 " + hits + "/" + seen.size() + "（"
+                + Math.round(hits * 100.0 / seen.size()) + "%），省去 " + hits + " 次单独盘点，" + accuracy;
+        if (!reasons.isEmpty()) message += "，复查原因 " + reasons;
+        TaskTrace.event("DECISION", "cache.summary", message);
+    }
+
+    public AdaptiveCache.Advice advice(ContainerTarget target, String item, boolean quietArea) {
         return refresh.advice(position(target), item, quietArea);
     }
 
-    public SmartRefresh.Advice advice(ContainerTarget target) {
+    public AdaptiveCache.Advice advice(ContainerTarget target) {
         return advice(target, "", false);
     }
 
@@ -109,12 +153,12 @@ public final class WarehouseStock {
 
     public WarehouseStock(Function<ContainerTarget, BlockPosition> identity,
             Function<ContainerTarget, Optional<ContainerStockSnapshot>> history) {
-        this(identity, history, new SmartRefresh(), ContainerStockSnapshot::counts);
+        this(identity, history, new AdaptiveCache(), ContainerStockSnapshot::counts);
     }
 
     public WarehouseStock(Function<ContainerTarget, BlockPosition> identity,
             Function<ContainerTarget, Optional<ContainerStockSnapshot>> history,
-            SmartRefresh refresh, Function<ContainerStockSnapshot, Map<String, Integer>> materials) {
+            AdaptiveCache refresh, Function<ContainerStockSnapshot, Map<String, Integer>> materials) {
         this.refresh = refresh;
         this.materials = materials;
         this.identity = identity;

@@ -49,6 +49,22 @@ class WarehouseModuleTest {
 
     private record Slots(int slots, int occupiedSlots, Map<String, Integer> counts) implements ContainerStockSnapshot {}
 
+    @Test void cacheReportCountsEachPhysicalContainerOnceAndExplainsRechecks() {
+        var game = new Game();
+        var module = game.warehouse();
+        game.stock.observe(A, new Slots(27, 0, Map.of()));
+        game.stock.observe(B, new Slots(27, 1, Map.of(STONE, 1)));
+        game.stock.recheck(B);
+        var log = new dev.stowling.v2.runtime.TaskDiagnosticLog();
+        var pending = dev.stowling.v2.runtime.TaskTrace.within(log, java.util.UUID.randomUUID(),
+                "TASK", "1", "warehouse", () -> module.dueForRefresh(List.of(A, A, B, C)));
+        assertEquals(List.of(B, C), pending);
+        assertTrue(game.walks.isEmpty() && game.opens.isEmpty());
+        var report = log.read(0, 10).events().getFirst().details();
+        assertTrue(report.contains("命中 1/3（33%）") && report.contains("省去 1 次"), report);
+        assertTrue(report.contains("上次读数异常=1") && report.contains("首次核对=1"), report);
+    }
+
     private static class Game implements NavigationPort, ContainerTransferPort {
         final TaskRunWorkspace workspace = new TaskRunWorkspace();
         final WarehouseStock stock = workspace.warehouse();

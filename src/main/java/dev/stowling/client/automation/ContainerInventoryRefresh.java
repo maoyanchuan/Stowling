@@ -135,7 +135,7 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
         if (sections.isEmpty()) {
             if (!selections.hasNext()) {
                 if (due.isEmpty()) return finish();
-                name = "智能刷新";
+                name = "自适应缓存";
                 candidates.putAll(due);
                 due.clear();
                 areaTotal = candidates.size();

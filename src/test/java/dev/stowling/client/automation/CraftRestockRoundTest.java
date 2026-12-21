@@ -381,7 +381,7 @@ class CraftRestockRoundTest {
         assertEquals(List.of(List.of(SOURCE)), world.inspections);
     }
 
-    @Test void smartResumeChecksNewlyExpiredSourcesEvenBeforeTimer() {
+    @Test void smartResumeRechecksOnlyUnreliableSources() {
         multilevel();
         trust(SOURCE, BOX_TARGET);
         var round = round(2);
@@ -460,50 +460,49 @@ class CraftRestockRoundTest {
         assertEquals(List.of(List.of(TARGET)), world.inspections);
     }
 
-    @Test void smartTimedRefreshRetainsReliableSourcesAndQuota() {
+    @Test void adaptiveStartRetainsReliableSourcesAndQuota() {
         multilevel();
-        long[] now = {0};
-        var config = new CraftRestockConfig(List.of(),List.of(),null,null,null,null,null,null,
-                1,false,null,null,List.of(),9,1);
         trust(SOURCE, BOX_TARGET);
-        var round = new CraftRestockRound(runId,config,world,saved::add,() -> now[0]);
+        var round = round(1);
         awaitAction(round, "正在合成");
-        now[0] = 60_000;
         assertEquals(Map.of(PRODUCT,1), finish(round,TaskModuleState.SUCCEEDED).restockedBoxes());
         assertTrue(world.inspections.isEmpty(), world.inspections::toString);
     }
 
-    @Test void timedRefreshWaitsForSettlementAndRetainsQuota() {
-        multilevel();
-        long[] now = {0};
+    @Test void refreshOnStartChecksAllSourcesOnceAndUsesTheActualStock() {
+        world.sources = List.of(SOURCE, OTHER_SOURCE);
+        world.target(PRODUCT, TARGET, 1);
+        world.book(recipe(RAW, PRODUCT, 1, null));
+        trust(SOURCE, OTHER_SOURCE, TARGET);
+        world.at(SOURCE).put(RAW, 8);
+        world.at(OTHER_SOURCE).put(RAW, 8);
         var config = new CraftRestockConfig(List.of(),List.of(),null,null,null,null,null,null,
-                1,false,null,null,List.of(),9,1);
-        var round = new CraftRestockRound(runId,config,world,saved::add,() -> now[0]);
-        awaitAction(round, "正在合成");
-        now[0] = 60_000;
-        awaitAction(round, "正在定时盘点原料区");
-        assertTrue(world.ground.isEmpty() && world.bag.isEmpty());
-        assertEquals(1, world.boxesAt(BOX_TARGET).size());
-        assertEquals(Map.of(PRODUCT,1), finish(round,TaskModuleState.SUCCEEDED).restockedBoxes());
-        assertEquals(2, Collections.frequency(world.inspections, List.of(SOURCE)));
+                1,false,null,null,List.of(),9,true);
+        var round = new CraftRestockRound(runId, config, world, saved::add);
+        assertEquals(Map.of(PRODUCT,16), finish(round,TaskModuleState.SUCCEEDED).restockedItems());
+        assertEquals(List.of(List.of(SOURCE, OTHER_SOURCE)), world.inspections);
+        assertEquals(0, Collections.frequency(world.events, "place"));
+        assertEquals(0, Collections.frequency(world.events, "recover"));
+        assertEquals(1, Collections.frequency(world.events, "deposit"));
     }
 
-    @Test void timedRefreshOnResumeAlsoConfirmsDepletion() {
+    @Test void refreshOnStartDoesNotRepeatOnResume() {
         multilevel();
-        long[] now = {0};
+        trust(SOURCE, BOX_TARGET);
         var config = new CraftRestockConfig(List.of(),List.of(),null,null,null,null,null,null,
-                2,true,null,null);
-        var round = new CraftRestockRound(runId,config,world,saved::add,() -> now[0]);
+                2,false,null,null,List.of(),9,true);
+        var round = new CraftRestockRound(runId,config,world,saved::add);
         awaitAction(round, "正在合成");
         round.requestYield(false);
         awaitPause(round);
-        assertEquals(1, Collections.frequency(world.inspections,List.of(SOURCE)));
-        world.at(SOURCE).clear();
-        now[0] = 30 * 60_000;
+        assertEquals(1, world.boxesAt(BOX_TARGET).size());
         round.resumeTurn();
-        var result = finish(round,TaskModuleState.SUCCEEDED);
-        assertEquals(Map.of(PRODUCT,1), result.restockedBoxes());
-        assertEquals(2, Collections.frequency(world.inspections,List.of(SOURCE)));
+        assertEquals(Map.of(PRODUCT,2), finish(round,TaskModuleState.SUCCEEDED).restockedBoxes());
+        assertEquals(1, Collections.frequency(world.inspections,List.of(SOURCE)));
+        assertEquals(2, Collections.frequency(world.freightStops, BOX_TARGET));
+        assertEquals(2, Collections.frequency(world.events, "place"), world.events::toString);
+        assertEquals(2, Collections.frequency(world.events, "recover"));
+        assertTrue(world.ground.isEmpty() && world.bag.isEmpty());
     }
 
     @Test void shortageRecheckFindsAddedMaterialsWithoutRestartingTheTask() {

@@ -41,11 +41,9 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
     private final Set<BlockPosition> correctedSources = new HashSet<>();
     private final Set<String> missingMaterials = new HashSet<>();
     private boolean replanAfterReturn;
-    private final LongSupplier elapsedMillis;
-    private final long refreshInterval;
-    private long lastInspection;
+    private final boolean refreshOnStart;
     private enum SourceCheck {
-        START("盘点原料区"), TIMED("定时盘点原料区"), SHORTAGE("缺料复查原料区");
+        START("盘点原料区"), SHORTAGE("缺料复查原料区");
         final String label;
         SourceCheck(String label) { this.label = label; }
     }
@@ -92,14 +90,12 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
     private Map<BlockPosition,RestockStock> targetReads = Map.of();
     private final Map<ContainerTarget,RestockCargo.LooseRoom> spareRooms = new LinkedHashMap<>();
 
-    record Policy(int maxBoxes, int totalBoxes, boolean continuous, List<Integer> boxStages, int refreshMinutes) {
+    record Policy(int maxBoxes, int totalBoxes, boolean continuous, List<Integer> boxStages, boolean refreshOnStart) {
         Policy { boxStages = List.copyOf(boxStages); }
     }
 
-    WarehouseReplenishment(UUID runId, Policy config, RestockWork game, Consumer<CraftRestockResult> save,
-            LongSupplier elapsedMillis) {
-        this.elapsedMillis = elapsedMillis;
-        refreshInterval = 60_000L * config.refreshMinutes();
+    WarehouseReplenishment(UUID runId, Policy config, RestockWork game, Consumer<CraftRestockResult> save) {
+        refreshOnStart = config.refreshOnStart();
         this.runId = runId;
         this.game = game;
         this.save = save;
@@ -319,15 +315,8 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
         } else {
             var pending = yielded ? List.copyOf(targets) : configuredTargets;
             if (!direct) craftTargets = pending;
-            next("核对补货库存", () -> {
-                if (refreshDue()) inspectSources(SourceCheck.TIMED);
-                else recheckDueSources(true, () -> checkReadyGoods(pending));
-            });
+            next("核对补货库存", () -> recheckDueSources(true, () -> checkReadyGoods(pending)));
         }
-    }
-
-    private boolean refreshDue() {
-        return elapsedMillis.getAsLong() - lastInspection >= refreshInterval;
     }
 
     private void inspectSources(SourceCheck check) {
@@ -360,10 +349,8 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
             if (stopping) return;
             inspected.addAll(reads.keySet());
             if (foodPause == FoodPause.REQUESTED && inspected.size() < sources.size()) return;
-            if (sourceCheck == SourceCheck.TIMED && !cachedSources.isEmpty()) rechecked = false;
             sourceCheck = null;
             missingMaterials.clear();
-            lastInspection = elapsedMillis.getAsLong();
             stock = RestockSources.inventory(sources, t -> {
                 var pos = t.physicalPosition();
                 if (!inspected.contains(pos)) return Optional.empty();
@@ -393,13 +380,18 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
     // The warehouse plans one route for just the misses. Never substitute an old read on failure.
     private TaskModuleExecutor smartInspect(List<ContainerTarget> chests, boolean source,
             Set<BlockPosition> due, Consumer<Map<BlockPosition, RestockStock>> done) {
+        boolean forceRead = source && sourceCheck == SourceCheck.START && refreshOnStart;
         var plan = WarehouseInspectionPlan.of(chests, chest -> {
             var pos = chest.physicalPosition();
-            if (due.contains(pos)) return Optional.<RestockStock>empty();
+            if (forceRead || due.contains(pos)) return Optional.<RestockStock>empty();
             return game.reusable(chest).filter(read -> !(source && sourceCheck == SourceCheck.SHORTAGE
                     && beforeRecheck.cached().contains(pos) && couldSupplyShortage(read)));
         });
         var reads = new LinkedHashMap<>(plan.reused());
+        if (forceRead) {
+            dev.stowling.v2.runtime.TaskTrace.event("DECISION", "cache.summary",
+                    "每次开始前刷新，需实查 " + plan.pending().size() + " 个原料箱");
+        } else game.reportCache(chests, plan.reused().keySet());
         if (source) cachedSources.addAll(reads.keySet());
         var pending = plan.pending();
         if (!reads.isEmpty()) dev.stowling.v2.runtime.TaskTrace.milestone("沿用 " + reads.size() + " 箱，现场核对 " + pending.size() + " 箱");
@@ -545,10 +537,6 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
                 unavailable.clear();
                 correctedSources.clear();
                 missingMaterials.clear();
-                if (refreshDue()) {
-                    inspectSources(SourceCheck.TIMED);
-                    return;
-                }
                 craftTargets = configuredTargets;
                 recheckDueSources(true, () -> checkReadyGoods(configuredTargets));
                 return;
@@ -1905,10 +1893,6 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
                 return;
             }
             settling = false;
-            if (!quota.full() && refreshDue()) {
-                clearStaged(() -> inspectSources(SourceCheck.TIMED));
-                return;
-            }
             if (completed && !direct && stages != null) {
                 stages.queueCraft(target, readTargets(target, false));
             } else if ((wasHauling || completed && (retryTarget || stages != null))

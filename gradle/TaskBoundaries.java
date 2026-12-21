@@ -27,7 +27,7 @@ public final class TaskBoundaries {
             "diagnostics", "recordRestockResult", "report", "accept", "cleanupPolicy", "destinationRef",
             "targets", "markerOnly", "smartRefresh", "dimension", "identifier", "warehouseManagement",
             "shulkerOperations", "placementConstraints", "storagePolicy", "packingArea", "taskStorage",
-            "fallbackPackingPosition", "maxBoxes", "totalBoxes", "continuous", "boxStages", "refreshMinutes",
+            "fallbackPackingPosition", "maxBoxes", "totalBoxes", "continuous", "boxStages", "refreshOnStart",
             "nanoTime", "overflowTargets", "unclassifiableTarget", "target", "ref", "mode", "stream", "map",
             "toList", "delivery", "create", "requireNonNull", "start", "tick", "requestStop", "safeToStop",
             "cancel", "requestYield", "yielded", "resume", "resumeTurn", "resumeAfterFood", "delayTicks",

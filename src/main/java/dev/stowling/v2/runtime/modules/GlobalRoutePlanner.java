@@ -12,6 +12,45 @@ import java.util.Set;
 
 /** Planning never moves the player or confirms work. Each session stays in one dimension. */
 public final class GlobalRoutePlanner {
+    /** Deliver the sealed freight and loose stacks before opening the remaining supply boxes. */
+    public record LoadPlan<T>(List<T> openAtSource, List<T> openAtDestination, int sealedBoxes) {}
+
+    /**
+     * Fit one independent delivery leg. Loose stacks require main slots. Unopened boxes
+     * can use the hotbar too. Keep enough room to pick up each source box after drawing.
+     * Maximise intact freight first, then minimise boxes that must travel back.
+     */
+    public static <T> java.util.Optional<LoadPlan<T>> load(int main, int hotbar, int looseStacks,
+            List<T> supplies, java.util.function.ToIntFunction<T> stacks, int requestedBoxes) {
+        if (main < 0 || hotbar < 0 || looseStacks < 0 || requestedBoxes < 0)
+            throw new IllegalArgumentException("空位和载货量不能为负数");
+        int slots = main + hotbar;
+        if (looseStacks > main || main == 0 && !supplies.isEmpty()) return java.util.Optional.empty();
+        var ordered = new ArrayList<>(supplies);
+        ordered.sort(Comparator.comparingInt(stacks).reversed());
+        int unpacked = looseStacks;
+        for (T supply : ordered) {
+            int count = stacks.applyAsInt(supply);
+            if (count < 1) throw new IllegalArgumentException("拆盒需要正数格位");
+            unpacked = Math.addExact(unpacked, count);
+        }
+        int best = -1, split = 0;
+        for (int carry = 0; carry <= ordered.size() && carry <= slots; carry++) {
+            if (unpacked <= main && (carry == ordered.size() || unpacked < slots)) {
+                int sealed = Math.min(requestedBoxes, slots - unpacked - carry);
+                if (sealed > best) {
+                    best = sealed;
+                    split = carry;
+                    if (best == requestedBoxes) break;
+                }
+            }
+            if (carry < ordered.size()) unpacked -= stacks.applyAsInt(ordered.get(carry));
+        }
+        if (best < 0) return java.util.Optional.empty();
+        return java.util.Optional.of(new LoadPlan<>(List.copyOf(ordered.subList(split, ordered.size())),
+                List.copyOf(ordered.subList(0, split)), best));
+    }
+
     /** Start a transport run spanning multiple loads, including cargo already on hand. */
     public static TransportPlanner transport(List<TransportPlanner.Cargo> cargo) {
         return new TransportPlanner(cargo);

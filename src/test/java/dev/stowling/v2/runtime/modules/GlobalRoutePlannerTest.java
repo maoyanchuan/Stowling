@@ -21,6 +21,22 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class GlobalRoutePlannerTest {
+    @Test void mixedLoadKeepsTheLargeSupplyBoxClosedUntilDirectFreightIsDelivered() {
+        var plan = GlobalRoutePlanner.load(27, 7, 0, List.of(1, 2, 26), n -> n, 9).orElseThrow();
+        assertEquals(9, plan.sealedBoxes());
+        assertEquals(List.of(2, 1), plan.openAtSource());
+        assertEquals(List.of(26), plan.openAtDestination());
+    }
+
+    @Test void mixedLoadLimitsSealedFreightAndProtectsLooseSlots() {
+        var plan = GlobalRoutePlanner.load(3, 1, 1, List.of(5), n -> n, 9).orElseThrow();
+        assertEquals(2, plan.sealedBoxes());
+        assertEquals(List.of(5), plan.openAtDestination());
+        assertTrue(GlobalRoutePlanner.load(1, 7, 2, List.<Integer>of(), n -> n, 2).isEmpty());
+        assertEquals(List.of(2), GlobalRoutePlanner.load(4, 1, 1, List.of(2), n -> n, 2)
+                .orElseThrow().openAtSource());
+    }
+
     @Test
     void optionalChecksShareOneBudgetAndNeverCauseAReturnTrip() {
         var near = new BlockPosition(5, 64, 1);

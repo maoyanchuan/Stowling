@@ -14,7 +14,7 @@ import java.util.function.IntConsumer;
 
 /** Physical operations settle once, including confirmed partial quantities on failure. */
 interface RestockWork {
-    record Target(UUID zone, String item, int limit, List<RestockTargets.Candidate> candidates) {}
+    record Target(UUID zone, String item, int limit, List<RestockTargets.Candidate> candidates) implements WarehouseHaul.Goods {}
     <T> List<T> route(List<T> visits, java.util.function.Function<T, ContainerTarget> target);
     List<Target> targets();
     default String displayName(String itemId) { return RestockItemNames.fallback(itemId); }
@@ -31,6 +31,7 @@ interface RestockWork {
     CraftingModule crafting();
     RestockPacking.Plan plan(RestockTargets.Gap gap, RestockSources.Ledger stock, CraftingRecipeSnapshot recipes);
     TaskModuleExecutor borrow(ContainerTarget source, String key);
+    TaskModuleExecutor borrowBoxes(ContainerTarget source, Map<String,Integer> counts, Consumer<Map<String,Integer>> done);
     TaskModuleExecutor giveBack(ContainerTarget source, String key);
     TaskModuleExecutor supply(List<ContainerTarget> sources, int n, Consumer<Map<String,Integer>> done);
     TaskModuleExecutor place(String key, Consumer<PlacedBox> done);

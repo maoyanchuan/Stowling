@@ -202,6 +202,14 @@ final class MinecraftRestockWork implements RestockWork {
     public TaskModuleExecutor borrow(ContainerTarget source, String key) {
         return warehouse.withdrawBox(source, key);
     }
+    public TaskModuleExecutor borrowBoxes(ContainerTarget source, Map<String,Integer> counts,
+            Consumer<Map<String,Integer>> done) {
+        var request = transfers.withdrawal(source, counts, WithdrawalPlacement.HOTBAR_FIRST);
+        return settled(transfers.visit(request), result -> {
+            done.accept(request.transferred());
+            return result;
+        });
+    }
     public TaskModuleExecutor giveBack(ContainerTarget source, String key) { return warehouse.returnBox(source, key); }
 
     public TaskModuleExecutor supply(List<ContainerTarget> sources, int n, Consumer<Map<String,Integer>> done) {

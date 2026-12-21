@@ -827,8 +827,9 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
     private boolean planHaul() {
         var space = game.haulSpace();
         if (space == null) return false;
-        var manifest = new RestockHaul(stock, space);
-        int first = manifest.add(target, gap, gap.wantedItems());
+        var manifest = new WarehouseHaul<RestockWork.Target>(stock, space.mainFree(), space.hotbarFree());
+        int first = manifest.add(target, gap.rooms().getFirst(), gap.wantedItems(),
+                stages == null ? gap.wantedItems() : stageBoxRoom);
         if (first == 0) return false;
         int checked = 0;
         var companions = stages != null && targets.isEmpty() ? stages.companions(target) : targets;
@@ -840,31 +841,68 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
             var reads = readTargets(new RestockWork.Target(t.zone(), t.item(), t.limit(), candidates), true);
             if (stages != null) {
                 var choice = stages.choose(t, reads);
-                if (choice.stage() != stages.stage(target)) continue;
-                if (manifest.add(t, choice.gap(), Integer.MAX_VALUE) > 0) stages.include(t, choice.stage());
+                if (choice.gap() == null || choice.stage() != stages.stage(target)) continue;
+                if (manifest.add(t, choice.gap().rooms().getFirst(), choice.gap().wantedItems(),
+                        choice.boxRoom()) > 0) stages.include(t, choice.stage());
             } else {
                 var room = RestockTargets.assess(t.item(), t.limit(), candidates, Integer.MAX_VALUE, reads);
-                manifest.add(t, room, Integer.MAX_VALUE);
+                if (room.wantedItems() > 0)
+                    manifest.add(t, room.rooms().getFirst(), room.wantedItems(), room.wantedItems());
             }
         }
         var trip = manifest.plan();
         if (trip.drops().size() == 1 && trip.unpack().isEmpty() && trip.carry().size() <= 1
                 && trip.carry().stream().allMatch(l -> l.sealed() != null)) return false;
         hauling = true;
-        tripKinds = trip.drops().size();
-        log("集中搬运 " + trip.drops().size() + " 种现货，原料区拆 " + trip.unpack().size()
+        tripKinds = trip.kinds();
+        log("集中搬运 " + tripKinds + " 种现货，原料区拆 " + trip.unpack().size()
                 + " 盒，携带 " + trip.carry().size() + " 盒");
         scheduleHaul(trip);
         return true;
     }
 
-    private RestockCargo.Box fetch(RestockHaul.Load load) {
-        var source = load.box();
-        var b = new RestockCargo.Box(source.source(), source.key(), source.contents(), true);
-        var affected = load.sealed() != null ? List.of(load.sealed().target())
+    private List<RestockWork.Target> affected(WarehouseHaul.Load<RestockWork.Target> load) {
+        return load.sealed() != null ? List.of(load.sealed().target())
                 : load.draws().stream().map(d -> d.drop().target()).toList();
-        borrow(b, affected);
-        return b;
+    }
+
+    private void fetchGroup(List<WarehouseHaul.Load<RestockWork.Target>> group,
+            Map<WarehouseHaul.Load<RestockWork.Target>,RestockCargo.Box> borrowed) {
+        var counts = new LinkedHashMap<String,Integer>();
+        for (var load : group) {
+            var box = load.box();
+            borrowed.put(load, new RestockCargo.Box(box.source(), box.key(), box.contents(), true));
+            counts.merge(box.key(), 1, Integer::sum);
+        }
+        var first = group.getFirst();
+        if (group.size() == 1) {
+            borrow(borrowed.get(first), affected(first));
+            return;
+        }
+        var source = first.box().source();
+        action(readyGoods(affected(first).getFirst().item()), () -> {
+            if (game.freeBoxSlots() < group.size())
+                return WarehouseVisit.declined("背包空位变化，无法取齐本批盒子");
+            var missing = new LinkedHashSet<RestockWork.Target>();
+            var transfer = game.borrowBoxes(source, counts, receipt -> {
+                var left = new HashMap<>(receipt);
+                for (var load : group) {
+                    var box = borrowed.get(load);
+                    if (left.getOrDefault(box.key, 0) == 0) {
+                        missing.addAll(affected(load));
+                        continue;
+                    }
+                    left.merge(box.key, -1, Integer::sum);
+                    box.held = true;
+                    cargo.boxes.add(box);
+                }
+            });
+            return MinecraftRestockWork.settled(transfer, result -> {
+                if (result.state() == TaskModuleState.SUCCEEDED && result.unconfirmed().isEmpty()
+                        && !missing.isEmpty()) return missingLoans(source, true, missing);
+                return result;
+            });
+        });
     }
 
     private void openForHaul(RestockCargo.Box b, ContainerTarget near, boolean storage, String item) {
@@ -881,17 +919,17 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
         }));
     }
 
-    private void scheduleHaul(RestockHaul.Trip trip) {
-        // Verify all source loans before opening any when they fit together.
-        var borrowed = new LinkedHashMap<RestockHaul.Load,RestockCargo.Box>();
-        int slots = trip.unpack().stream().mapToInt(RestockHaul.Load::slots).sum();
-        if (slots < game.freeBoxSlots()
-                && trip.unpack().stream().map(l -> l.box().source()).distinct().count() == 1) {
-            for (var load : trip.unpack()) borrowed.put(load, fetch(load));
-        }
+    private void scheduleHaul(WarehouseHaul.Trip<RestockWork.Target> trip) {
+        var borrowed = new LinkedHashMap<WarehouseHaul.Load<RestockWork.Target>,RestockCargo.Box>();
+        int slots = trip.unpack().stream().mapToInt(WarehouseHaul.Load::slots).sum();
+        int spare = game.freeBoxSlots() - slots;
         var unpacked = new ArrayList<RestockCargo.Box>();
         for (var load : game.route(trip.unpack(), l -> l.box().source())) {
-            var b = borrowed.computeIfAbsent(load, this::fetch);
+            if (!borrowed.containsKey(load)) {
+                var group = trip.sourceBatch(load, spare);
+                fetchGroup(group, borrowed);
+            }
+            var b = borrowed.get(load);
             openForHaul(b, b.origin, false, load.draws().getFirst().drop().target().item());
             for (var draw : load.draws()) takeForHaul(b, draw.drop(), draw.count());
             unpacked.add(b);
@@ -906,47 +944,70 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
             });
         }
         retire(unpacked);
-        var carried = new LinkedHashMap<RestockHaul.Load,RestockCargo.Box>();
-        for (var load : game.route(trip.carry(), l -> l.box().source())) carried.put(load, fetch(load));
-        routeWithdrawals(trip.loose(), RestockHaul.Loose::source, l -> {
+        next("安排整盒取货路线", () -> expand(() -> {
+            var pending = trip.carry().stream().filter(l -> !borrowed.containsKey(l)).toList();
+            for (var load : game.route(pending, l -> l.box().source())) {
+                if (!borrowed.containsKey(load)) fetchGroup(trip.carriedFrom(load.box().source()), borrowed);
+            }
+        }));
+        routeWithdrawals(trip.loose(), WarehouseHaul.Loose::source, l -> {
             var origin = new RestockCargo.Origin(l.source(), l.drop().target().item());
             withdraw(l.drop().target(), l.source(), origin.key(), l.count(), n -> add(cargo.raw, origin, n));
         });
-        for (var drop : trip.drops()) {
-            var sealed = carried.entrySet().stream().filter(e -> e.getKey().sealed() == drop)
+        next("安排配送路线", () -> expand(() -> deliverHaul(trip, borrowed)));
+    }
+
+    private void deliverHaul(WarehouseHaul.Trip<RestockWork.Target> trip,
+            Map<WarehouseHaul.Load<RestockWork.Target>,RestockCargo.Box> borrowed) {
+        for (var drop : game.route(trip.direct(), WarehouseHaul.Drop::chest)) {
+            var sealed = borrowed.entrySet().stream().filter(e -> e.getKey().sealed() == drop)
                     .map(Map.Entry::getValue).toList();
             if (!sealed.isEmpty()) {
-                var counts = new LinkedHashMap<String,Integer>();
-                sealed.forEach(b -> counts.merge(b.key, 1, Integer::sum));
-                action(delivery(drop.target().item(), sealed.size(), "盒"), () -> game.depositBoxes(drop.chest(), counts, receipt -> {
-                    var left = new HashMap<>(receipt);
-                    int moved = 0;
-                    for (var b : sealed) if (left.getOrDefault(b.key, 0) > 0) {
-                        b.held = false;
-                        left.merge(b.key, -1, Integer::sum);
-                        moved += 27 * drop.target().limit();
-                    }
-                    confirmDrop(drop, drop.count(), moved);
-                }));
+                action(delivery(drop.target().item(), sealed.size(), "盒"), () ->
+                        depositHeld(drop.chest(), sealed, moved ->
+                                confirmDrop(drop, drop.count(), moved * 27 * drop.target().limit())));
             } else {
-                int packed = trip.carry().stream().flatMap(l -> l.draws().stream())
-                        .filter(d -> d.drop() == drop).mapToInt(RestockHaul.Draw::count).sum();
-                if (packed < drop.count()) deliverLoose(drop, drop.count() - packed);
+                deliverLoose(drop, trip.directCount(drop));
             }
         }
-        // Source order must not change which product is unpacked first at storage.
-        for (var load : trip.carry()) {
-            if (load.sealed() != null) continue;
-            var b = carried.get(load);
-            var first = load.draws().getFirst().drop();
-            openForHaul(b, first.chest(), true, first.target().item());
-            for (var draw : load.draws()) unpackAtStorage(b, draw.drop(), draw.count());
-            recover(b, "回收储存区供货盒");
+        next("核对储存区拆盒路线", () -> expand(() -> unpackHaul(trip, borrowed)));
+    }
+
+    private TaskModuleExecutor depositHeld(ContainerTarget chest, List<RestockCargo.Box> boxes, IntConsumer done) {
+        var counts = new LinkedHashMap<String,Integer>();
+        boxes.forEach(b -> counts.merge(b.key, 1, Integer::sum));
+        return game.depositBoxes(chest, counts, receipt -> {
+            var left = new HashMap<>(receipt);
+            int moved = 0;
+            for (var box : boxes) if (left.getOrDefault(box.key, 0) > 0) {
+                box.held = false;
+                left.merge(box.key, -1, Integer::sum);
+                moved++;
+            }
+            done.accept(moved);
+        });
+    }
+
+    private void unpackHaul(WarehouseHaul.Trip<RestockWork.Target> trip,
+            Map<WarehouseHaul.Load<RestockWork.Target>,RestockCargo.Box> borrowed) {
+        for (var load : game.route(trip.donors(), l -> l.draws().getFirst().drop().chest())) {
+            next("核对供货盒去向", () -> expand(() -> {
+                var draws = load.draws().stream().filter(d -> {
+                    var t = d.drop().target();
+                    return !unavailable.contains(new Destination(t.zone(), t.item()));
+                }).toList();
+                if (draws.isEmpty()) return;
+                var b = borrowed.get(load);
+                var first = draws.getFirst().drop();
+                openForHaul(b, first.chest(), true, first.target().item());
+                for (var draw : draws) unpackAtStorage(b, draw.drop(), draw.count());
+                recover(b, "回收储存区供货盒");
+            }));
         }
         next("集中归还余料盒", this::beginSettlement);
     }
 
-    private void takeForHaul(RestockCargo.Box b, RestockHaul.Drop drop, int count) {
+    private void takeForHaul(RestockCargo.Box b, WarehouseHaul.Drop<RestockWork.Target> drop, int count) {
         String item = drop.target().item();
         action(readyGoods(item), () -> exact(count, cb -> game.take(b.placed.target(), item, count, cb), n -> {
             add(b.contents, item, -n);
@@ -954,7 +1015,7 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
         }));
     }
 
-    private void unpackAtStorage(RestockCargo.Box b, RestockHaul.Drop drop, int left) {
+    private void unpackAtStorage(RestockCargo.Box b, WarehouseHaul.Drop<RestockWork.Target> drop, int left) {
         next("核对储存区拆盒空间", () -> expand(() -> {
             var t = drop.target();
             if (unavailable.contains(new Destination(t.zone(), t.item()))) return;
@@ -966,7 +1027,7 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
         }));
     }
 
-    private void deliverLoose(RestockHaul.Drop drop, int count) {
+    private void deliverLoose(WarehouseHaul.Drop<RestockWork.Target> drop, int count) {
         String item = drop.target().item();
         action(delivery(item, count, "件"), () -> game.deposit(List.of(drop.chest()), item, count, moved -> {
             int left = moved;
@@ -979,7 +1040,7 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
         }));
     }
 
-    private void confirmDrop(RestockHaul.Drop drop, int wanted, int moved) {
+    private void confirmDrop(WarehouseHaul.Drop<RestockWork.Target> drop, int wanted, int moved) {
         var t = drop.target();
         received(t, moved);
         if (moved < wanted) {
@@ -1254,21 +1315,24 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
                 b.held = true;
                 if (!cargo.boxes.contains(b)) cargo.boxes.add(b);
             } else if (result.state() == TaskModuleState.FAILED && "指定的潜影盒未完成搬运".equals(result.message())) {
-                // Only the warehouse's explicit zero-transfer receipt permits continuing.
-                if (b.loan) changed(b.origin);
-                for (var t : affected) {
-                    note(t, "未取到指定潜影盒，跳过本批 " + b.origin.position());
-                    if (!replanAfterReturn) unavailable.add(new Destination(t.zone(), t.item()));
-                }
-                retryTarget = false;
-                steps.clear();
-                settling = true;
-                for (var box : cargo.boxes) if (box.placed != null) recoverForReturn(box, cargo.boxes);
-                next("归还本批已取物品", this::returns);
-                return TaskModuleResult.succeeded("未取到指定潜影盒，跳过本批");
+                return missingLoans(b.origin, b.loan, affected);
             }
             return result;
         }));
+    }
+
+    private TaskModuleResult missingLoans(ContainerTarget source, boolean loan, Collection<RestockWork.Target> affected) {
+        if (loan) changed(source);
+        for (var t : affected) {
+            note(t, "未取到指定潜影盒，跳过本批 " + source.position());
+            if (!replanAfterReturn) unavailable.add(new Destination(t.zone(), t.item()));
+        }
+        retryTarget = false;
+        steps.clear();
+        settling = true;
+        for (var box : cargo.boxes) if (box.placed != null) recoverForReturn(box, cargo.boxes);
+        next("归还本批已取物品", this::returns);
+        return TaskModuleResult.succeeded("未取到指定潜影盒，跳过本批");
     }
 
     private void place(RestockCargo.Box b) {
@@ -1319,13 +1383,31 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
         });
     }
 
+    private void returnHaul(List<RestockCargo.Box> pending) {
+        var groups = new LinkedHashMap<BlockPosition,List<RestockCargo.Box>>();
+        for (var b : pending) if (!b.contents.isEmpty())
+            groups.computeIfAbsent(b.origin.physicalPosition(), k -> new ArrayList<>()).add(b);
+        for (var batch : game.route(List.copyOf(groups.values()), g -> g.getFirst().origin)) {
+            var first = batch.getFirst();
+            if (batch.size() == 1) returnBox(first);
+            else action("归还余料盒", () -> MinecraftRestockWork.settled(
+                    depositHeld(first.origin, batch, moved -> {}), result -> {
+                        if (result.state() == TaskModuleState.SUCCEEDED && result.unconfirmed().isEmpty()
+                                && batch.stream().anyMatch(b -> b.held))
+                            return TaskModuleResult.failed("原箱未收齐余料盒 " + first.origin.position());
+                        return result;
+                    }));
+        }
+    }
+
     // The same list can contain delivered boxes, source loans, and empty shells.
     // Only pool shells after pickup has confirmed their actual item identity.
     private void retire(List<RestockCargo.Box> boxes) {
         if (boxes.isEmpty()) return;
         next("核对待归还的盒子", () -> expand(() -> {
-            for (var b : boxes) {
-                if (!b.held && b.placed == null) continue;
+            var pending = boxes.stream().filter(b -> b.held || b.placed != null).toList();
+            if (hauling && pending.stream().noneMatch(b -> b.placed != null)) returnHaul(pending);
+            else for (var b : pending) {
                 if (b.placed != null) recoverForReturn(b, boxes);
                 if (!b.contents.isEmpty()) returnBox(b);
             }

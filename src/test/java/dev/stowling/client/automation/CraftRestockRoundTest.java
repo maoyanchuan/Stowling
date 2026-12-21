@@ -1071,6 +1071,148 @@ class CraftRestockRoundTest {
         assertTrue(world.bag.isEmpty());
     }
 
+    @Test void mixedShelfCombinesNineFullBoxesAndOneDonorOnTheSameTrip() {
+        var store = TARGET.withStandingArea(null, new StoragePolicy(StorageMode.MIXED, 50, false, null, false, 27, null));
+        world.space = new RestockPacking.Space(27, 7, 26);
+        world.target("redstone", chest(11), 1);
+        world.target("stick", chest(12), 2);
+        world.target("gravel", store, 54);
+        world.at(chest(11)).put("redstone", 31);
+        world.at(chest(12)).put("stick", 9);
+        world.at(store).put("gravel", 77);
+        world.sources = List.of(OTHER_SOURCE, chest(41), SOURCE);
+        world.box(OTHER_SOURCE, Map.of("redstone", 1728));
+        world.box(chest(41), Map.of("stick", 1728));
+        var full = world.identity(Map.of("gravel", 1728));
+        world.at(SOURCE).put(full, 25);
+        world.book();
+        var result = finish(staged(3, false, 9, 18, 27), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of("gravel", 1651 + 9 * 1728, "stick", 119, "redstone", 33), result.restockedItems());
+        assertEquals(1728, world.at(store).get("gravel"));
+        assertEquals(9, world.at(store).get(full));
+        assertEquals(15, world.at(SOURCE).get(full));
+        assertTrue(world.boxesAt(SOURCE).contains(Map.of("gravel", 77)));
+        assertEquals(List.of(Map.of(full, 10)), world.boxPickups.get(SOURCE));
+        assertEquals(List.of(Map.of(full, 9)), world.boxShipments);
+        assertEquals(List.of(SOURCE, store, store, SOURCE), world.freightStops.stream()
+                .filter(c -> c.equals(SOURCE) || c.equals(store)).toList());
+        assertEquals(1, world.boxPickups.get(OTHER_SOURCE).size());
+        assertEquals(1, world.boxPickups.get(chest(41)).size());
+        assertEquals(1, Collections.frequency(world.mergeSites, store));
+        assertEquals(3, Collections.frequency(world.events, "place"));
+        assertEquals(3, Collections.frequency(world.events, "recover"));
+        assertEquals(4, Collections.frequency(world.events, "deposit"));
+        assertTrue(world.events.lastIndexOf("borrow") < world.events.indexOf("deposit"));
+        assertTrue(world.events.lastIndexOf("place") > world.events.indexOf("deposit"));
+        assertTrue(world.ground.isEmpty() && world.bag.isEmpty());
+    }
+
+    private ContainerTarget mixedFreight(int count) {
+        var store = TARGET.withStandingArea(null, new StoragePolicy(StorageMode.MIXED, 50, false, null, false, 27, null));
+        world.target("gravel", store, 54);
+        world.at(store).put("gravel", 77);
+        world.at(SOURCE).put(world.identity(Map.of("gravel", 1728)), count);
+        world.book();
+        return store;
+    }
+
+    @Test void mixedShelfUsesTwoTripsWhenOnlyFiveBoxesFit() {
+        var store = mixedFreight(10);
+        world.space = new RestockPacking.Space(5, 0, 4);
+        world.mergeCapacity = 4 * 64;
+        var result = finish(staged(3, false, 9), TaskModuleState.SUCCEEDED);
+        assertEquals(1651 + 9 * 1728, result.restockedItems().get("gravel"));
+        assertEquals(List.of(5, 5), world.boxPickups.get(SOURCE).stream()
+                .map(m -> m.values().stream().mapToInt(Integer::intValue).sum()).toList());
+        assertEquals(List.of(4, 5), world.boxShipments.stream()
+                .map(m -> m.values().stream().mapToInt(Integer::intValue).sum()).toList());
+        assertEquals(1, Collections.frequency(world.events, "place"));
+        assertEquals(1, Collections.frequency(world.events, "recover"));
+        assertEquals(9, Collections.frequency(world.freightStops, store));
+        assertEquals(3, Collections.frequency(world.freightStops, SOURCE));
+        assertEquals(List.of(Map.of("gravel", 77)), world.boxesAt(SOURCE));
+        assertTrue(world.bag.isEmpty() && world.ground.isEmpty());
+    }
+
+    @Test void mixedShelfReturnsOnlyConfirmedLoansAfterAShortPickup() {
+        var store = mixedFreight(3);
+        world.failedLoan = 2;
+        var result = finish(staged(3, false, 9), TaskModuleState.SUCCEEDED);
+        assertTrue(result.restockedItems().isEmpty());
+        assertEquals(1, world.boxPickups.get(SOURCE).size());
+        assertEquals(2, world.boxesAt(SOURCE).size());
+        assertEquals(1, Collections.frequency(world.events, "return"));
+        assertEquals(List.of(SOURCE, SOURCE), world.freightStops);
+        assertEquals(Map.of("gravel", 77), world.at(store));
+        assertFalse(world.events.contains("place"));
+        assertFalse(world.events.contains("recover"));
+        assertFalse(world.events.contains("deposit"));
+        assertTrue(world.bag.isEmpty() && world.ground.isEmpty());
+    }
+
+    @Test void mixedShelfStopsOnUncertainBatchWithoutRetry() {
+        var store = mixedFreight(3);
+        world.failedLoan = 2;
+        world.uncertainLoan = true;
+        var result = finish(staged(3, false, 9), TaskModuleState.FAILED);
+        assertTrue(result.restockedItems().isEmpty());
+        assertEquals(1, world.boxPickups.get(SOURCE).size());
+        assertEquals(List.of(SOURCE), world.freightStops);
+        assertEquals(Map.of("gravel", 77), world.at(store));
+        assertFalse(world.events.contains("place"));
+        assertFalse(world.events.contains("recover"));
+        assertTrue(world.ground.isEmpty());
+    }
+
+    @Test void mixedShelfDoesNotOpenTheDonorAfterDestinationFills() {
+        var store = mixedFreight(10);
+        var round = staged(3, false, 9);
+        awaitAction(round, "正在送回gravel · 9 盒");
+        world.at(store).put("other", 52 * 64);
+        var result = finish(round, TaskModuleState.SUCCEEDED);
+        assertTrue(result.restockedItems().isEmpty());
+        assertEquals(1, world.boxPickups.get(SOURCE).size());
+        assertEquals(1, world.boxShipments.size());
+        assertEquals(10, world.boxesAt(SOURCE).size());
+        assertEquals(List.of(SOURCE, store, SOURCE), world.freightStops);
+        assertFalse(world.events.contains("place"));
+        assertFalse(world.events.contains("recover"));
+        assertTrue(world.bag.isEmpty() && world.ground.isEmpty());
+    }
+
+    @Test void mixedShelfGroupsSourceDrawsEvenWhenTheRouteReverses() {
+        world.reverseRoute = true;
+        world.target("oak", TARGET, 1);
+        world.target("birch", chest(11), 2);
+        world.box(SOURCE, Map.of("oak", 128));
+        world.box(SOURCE, Map.of("birch", 192));
+        world.book();
+        var result = finish(staged(3, false, 9), TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of("oak", 64, "birch", 128), result.restockedItems());
+        assertEquals(1, world.boxPickups.get(SOURCE).size());
+        assertEquals(2, Collections.frequency(world.events, "place"));
+        assertEquals(2, Collections.frequency(world.events, "recover"));
+        assertEquals(2, Collections.frequency(world.events, "deposit"));
+        assertTrue(world.bag.isEmpty() && world.ground.isEmpty());
+    }
+
+    @Test void mixedShelfDoesNotPromiseOnePhysicalBoxTwice() {
+        var store = TARGET.withStandingArea(null, new StoragePolicy(StorageMode.MIXED, 50, false, null, false, 27, null));
+        world.target("gravel", store, 54);
+        world.at(store).put("gravel", 77);
+        var full = world.identity(Map.of("gravel", 1728));
+        world.at(SOURCE).put(full, 2);
+        world.book();
+        var result = finish(staged(3, false, 9), TaskModuleState.SUCCEEDED);
+        assertEquals(1651 + 1728, result.restockedItems().get("gravel"));
+        assertEquals(List.of(Map.of(full, 2)), world.boxPickups.get(SOURCE));
+        assertEquals(List.of(Map.of(full, 1)), world.boxShipments);
+        assertEquals(1, Collections.frequency(world.events, "place"));
+        assertEquals(1, Collections.frequency(world.events, "recover"));
+        assertEquals(List.of(Map.of("gravel", 77)), world.boxesAt(SOURCE));
+        assertTrue(world.bag.isEmpty() && world.ground.isEmpty());
+    }
+
     @Test void wholeBoxesAndLooseGoodsCanTravelTogether() {
         world.target(PRODUCT, BOX_TARGET, 3);
         world.target("apple", chest(11), 1);
@@ -2296,6 +2438,7 @@ class CraftRestockRoundTest {
         boolean detailedProgress, allowShortTake;
         boolean reverseRoute;
         final List<ContainerTarget> pickups = new ArrayList<>();
+        final List<ContainerTarget> freightStops = new ArrayList<>();
         public <T> List<T> route(List<T> visits, java.util.function.Function<T, ContainerTarget> target) {
             return reverseRoute ? visits.reversed() : visits;
         }
@@ -2312,6 +2455,7 @@ class CraftRestockRoundTest {
         final List<ContainerTarget> mergeSites = new ArrayList<>();
         final List<Integer> mergeDraws = new ArrayList<>();
         final List<Map<String,Integer>> boxShipments = new ArrayList<>();
+        final Map<ContainerTarget,List<Map<String,Integer>>> boxPickups = new HashMap<>();
         int storageBoxSlots = 2, mergeCapacity = 1728, boxesBeforeUncertainty;
         int workshopSites = Integer.MAX_VALUE;
         boolean sharedIdentities;
@@ -2437,12 +2581,14 @@ class CraftRestockRoundTest {
             });
         }
         public RestockPacking.Plan plan(RestockTargets.Gap gap, RestockSources.Ledger stock, CraftingRecipeSnapshot book) {
-            plannedGaps.add(Math.ceilDiv(gap.wantedItems(), 27 * gap.stackLimit()));
-            return RestockPacking.plan(crafting,book,stations,gap,stock,
+            var plan = RestockPacking.plan(crafting,book,stations,gap,stock,
                     space,key -> {
                         stackQueries.merge(key, 1, Integer::sum);
                         return limit(key);
                     });
+            // A time-sliced recipe search can yield and resume before a plan exists.
+            plannedGaps.add(Math.ceilDiv(gap.wantedItems(), 27 * gap.stackLimit()));
+            return plan;
         }
         static void change(Map<String,Integer> items, String key, int delta) {
             int n = items.getOrDefault(key,0)+delta;
@@ -2450,6 +2596,7 @@ class CraftRestockRoundTest {
             if (n==0) items.remove(key); else items.put(key,n);
         }
         public TaskModuleExecutor borrow(ContainerTarget from, String key) {
+            boxPickups.computeIfAbsent(from, k -> new ArrayList<>()).add(Map.of(key, 1));
             if (++loanAttempts == failedLoan) {
                 return MinecraftRestockWork.settled(action("missing loan", () -> {
                     if (!uncertainLoan) { change(at(from),key,-1); observe(from); }
@@ -2457,7 +2604,30 @@ class CraftRestockRoundTest {
                         : TaskModuleResult.failed("指定的潜影盒未完成搬运"));
             }
             if (contents.getOrDefault(key,Map.of()).containsKey("block")) blockLoansAfterShipments.add(boxShipments.size());
-            return action("borrow",() -> { change(at(from),key,-1); change(bag,key,1); observe(from); });
+            return action("borrow",() -> { freightStops.add(from); change(at(from),key,-1); change(bag,key,1); observe(from); });
+        }
+        public TaskModuleExecutor borrowBoxes(ContainerTarget from, Map<String,Integer> counts,
+                Consumer<Map<String,Integer>> done) {
+            boxPickups.computeIfAbsent(from, k -> new ArrayList<>()).add(Map.copyOf(counts));
+            var unknown = new HashMap<String,Integer>();
+            return MinecraftRestockWork.settled(action("borrow", () -> {
+                freightStops.add(from);
+                var moved = new LinkedHashMap<String,Integer>();
+                counts.forEach((key,n) -> {
+                    for (int i = 0; i < n; i++) {
+                        if (++loanAttempts == failedLoan) {
+                            if (uncertainLoan) unknown.put(key, 1);
+                            else change(at(from), key, -1);
+                            continue;
+                        }
+                        change(at(from), key, -1);
+                        change(bag, key, 1);
+                        moved.merge(key, 1, Integer::sum);
+                    }
+                });
+                observe(from);
+                done.accept(moved);
+            }), r -> unknown.isEmpty() ? r : TaskModuleResult.unconfirmed("取盒待核对", unknown));
         }
         boolean failOneReturn;
         public TaskModuleExecutor giveBack(ContainerTarget to, String key) {
@@ -2466,7 +2636,7 @@ class CraftRestockRoundTest {
                 return MinecraftRestockWork.settled(action("blocked", () -> {}),
                         r -> TaskModuleResult.failed("原箱暂时不可达"));
             }
-            return action("return",() -> { change(bag,key,-1); change(at(to),key,1); observe(to); });
+            return action("return",() -> { freightStops.add(to); change(bag,key,-1); change(at(to),key,1); observe(to); });
         }
         public TaskModuleExecutor supply(List<ContainerTarget> from, int n, Consumer<Map<String,Integer>> done) {
             return action("supply",() -> {
@@ -2518,6 +2688,7 @@ class CraftRestockRoundTest {
         public TaskModuleExecutor take(ContainerTarget from, String key, int n, IntConsumer done) {
             return action("take",() -> {
                 pickups.add(from);
+                if (!ground.containsKey(from)) freightStops.add(from);
                 if (!mergeSites.isEmpty() && ground.containsKey(from) && key.equals("redstone")) mergeDraws.add(n);
                 var source = ground.getOrDefault(from,at(from));
                 int moved = allowShortTake ? Math.min(n, source.getOrDefault(key,0)) : n;
@@ -2536,6 +2707,7 @@ class CraftRestockRoundTest {
             return action("deposit",() -> {
                 int left = n;
                 for (var t : targets) {
+                    if (!ground.containsKey(t)) freightStops.add(t);
                     var stock = ground.getOrDefault(t,at(t));
                     int max = capacity.getOrDefault(t,Map.of()).getOrDefault(key,Integer.MAX_VALUE);
                     int moved = Math.min(left,max-stock.getOrDefault(key,0));
@@ -2548,7 +2720,8 @@ class CraftRestockRoundTest {
             });
         }
         public TaskModuleExecutor depositBoxes(ContainerTarget target, Map<String,Integer> counts, Consumer<Map<String,Integer>> done) {
-            boxShipments.add(Map.copyOf(counts));
+            boolean returning = sources.contains(target);
+            if (!returning) boxShipments.add(Map.copyOf(counts));
             if (uncertainDelivery) {
                 var key = counts.keySet().iterator().next();
                 return MinecraftRestockWork.settled(action("unconfirmed delivery", () -> {
@@ -2557,7 +2730,8 @@ class CraftRestockRoundTest {
                     done.accept(Map.of(key, boxesBeforeUncertainty));
                 }), r -> TaskModuleResult.unconfirmed("箱内数量待核对", Map.of(key, counts.get(key) - boxesBeforeUncertainty)));
             }
-            return action("deposit", () -> {
+            return action(returning ? "return" : "deposit", () -> {
+                freightStops.add(target);
                 if (observe(target).occupiedSlots() == slots.getOrDefault(target,54)) {
                     done.accept(Map.of());
                     return;

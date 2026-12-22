@@ -12,6 +12,7 @@ import dev.stowling.v2.model.CategoryContainerOverrideDefinition;
 import dev.stowling.v2.model.CategoryContainerOverrideMode;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.ContainerCacheRefresh;
+import dev.stowling.v2.model.CoordinateCatalog;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskDefinition;
@@ -57,7 +58,7 @@ class ConfigValidatorTest {
                 Map.of(), Map.of(region.id(), region), Map.of()));
         assertDoesNotThrow(() -> ConfigValidator.requireValidStep(step,
                 Map.of(), Map.of(), Map.of(zone.id(), zone)));
-        assertEquals("未选择需要刷新的区域或分类区", assertThrows(V2ValidationException.class,
+        assertEquals("未选择需要刷新的区域、仓库或分类区", assertThrows(V2ValidationException.class,
                 () -> ConfigValidator.requireValidStep(
                 TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE, Map.of()),
                 Map.of(), Map.of(), Map.of())).getMessage());
@@ -65,6 +66,19 @@ class ConfigValidatorTest {
                 Map.of("targetRef", "category-zone:" + zone.id(), "markerOnly", "true"));
         assertThrows(V2ValidationException.class, () -> ConfigValidator.requireValidStep(
                 markers, Map.of(), Map.of(), Map.of()));
+    }
+
+    @Test
+    void refreshChecksSavedWarehouseAgainstTheDirectory() {
+        var point = new CoordinatePoint(UUID.randomUUID(), "箱子", 1, 64, 0);
+        var id = UUID.randomUUID();
+        var catalog = CoordinateCatalog.EMPTY.editWarehouse(id, "石材", List.of("coordinate:" + point.id()));
+        var step = TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE,
+                Map.of("targetRef", "warehouse:" + id));
+        var task = new TaskDefinition(UUID.randomUUID(), "刷新缓存", List.of(step));
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point), List.of(task));
+        assertDoesNotThrow(() -> ConfigValidator.requireValid(config.withCoordinateCatalog(catalog)));
+        assertThrows(V2ValidationException.class, () -> ConfigValidator.requireValid(config));
     }
 
     @Test
@@ -650,6 +664,29 @@ class ConfigValidatorTest {
                         Map.of()
                 )
         );
+    }
+
+    @Test
+    void autoEatChecksSourceTypesAndDirectoryMembership() {
+        var region = new RegionDefinition(UUID.randomUUID(), "食物区", 1, 64, 0, 2, 64, 0);
+        String area = "region:" + region.id();
+        UUID warehouse = UUID.randomUUID(), folder = UUID.randomUUID();
+        var catalog = dev.stowling.v2.model.CoordinateCatalog.EMPTY.editWarehouse(warehouse, "仓库", List.of(area))
+                .editFolder(folder, "食物").move(area, folder);
+        for (var ref : List.of(area, "warehouse:" + warehouse, "folder:" + folder, "output:storage",
+                "task:" + UUID.randomUUID(), "region:invalid", "region:" + UUID.randomUUID(),
+                "warehouse:" + UUID.randomUUID(), "folder:" + UUID.randomUUID())) {
+            var step = TaskStep.action(UUID.randomUUID(), ConfigValidator.AUTO_EAT,
+                    Map.of("foodItemId", "minecraft:bread", "foodLevelThreshold", "15", "targetRef", ref));
+            var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
+                    List.of(new TaskDefinition(UUID.randomUUID(), "午餐", List.of(step))), List.of(region), List.of())
+                    .withCoordinateCatalog(catalog);
+            if (config.coordinateBookmarkIds().contains(ref)) {
+                assertDoesNotThrow(() -> ConfigValidator.requireValid(config));
+            } else {
+                assertThrows(V2ValidationException.class, () -> ConfigValidator.requireValid(config), ref);
+            }
+        }
     }
 
     @Test

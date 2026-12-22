@@ -34,8 +34,9 @@ final class GroundCollection implements TaskModuleExecutor {
     private int quietTicks;
     private Instant lastProgress;
     private PickupDeposit deposit;
-    private int depositObserved;
-    private int deposited;
+    private long depositObserved;
+    private long deposited;
+    private boolean rangeFull;
     private boolean pickedUp;
     private boolean stopped;
     private boolean timedOut;
@@ -75,7 +76,7 @@ final class GroundCollection implements TaskModuleExecutor {
                 deposit.requestStop();
             }
             var result = deposit.tick();
-            int confirmed = deposit.confirmed();
+            long confirmed = deposit.confirmed();
             if (confirmed > depositObserved) {
                 deposited += confirmed - depositObserved;
                 depositObserved = confirmed;
@@ -84,14 +85,16 @@ final class GroundCollection implements TaskModuleExecutor {
             if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) {
                 return result;
             }
+            rangeFull = deposit.rangeFull();
             deposit = null;
             if (!result.unconfirmed().isEmpty()) {
+                context.workspace().retainPickupCargoOnFailure();
                 return new TaskModuleResult(TaskModuleState.FAILED, "存箱数量待核实：" + result.message(),
                         result.unconfirmed());
             }
             if (confirmed > 0) dev.stowling.v2.runtime.TaskTrace.milestone("本批已存箱 " + confirmed + " 件");
             if (!stopped && !timedOut && result.state() != TaskModuleState.SUCCEEDED) {
-                return TaskModuleResult.failed(result.message() + "（本轮已确认存入 " + deposited + " 个）");
+                return depositFailed(result.message());
             }
             quietTicks = 0;
             if (!stopped && !timedOut) return TaskModuleResult.running("已确认存箱，重新检查掉落物");
@@ -105,6 +108,9 @@ final class GroundCollection implements TaskModuleExecutor {
         if (!scan.succeeded()) return fail(scan.error());
         var drops = PickupScan.items(scan, context.storageAutomation()::isRecoveryDrop).stream()
                 .filter(hit -> !skipped.contains(hit.id()) && !receipts.contains(hit.id())).toList();
+        if (rangeFull && (!drops.isEmpty() || !contents.unlockedItems().isEmpty())) {
+            return depositFailed("所有缓存均已满，已停止继续拾取");
+        }
         if (target != null) {
             var current = drops.stream().filter(hit -> hit.id().equals(target) && canFit(contents, hit)).findFirst();
             if (current.isPresent()) return track(current.get(), contents);
@@ -194,9 +200,18 @@ final class GroundCollection implements TaskModuleExecutor {
         Map<String, Integer> cargo = contents.unlockedItems();
         if (cargo.isEmpty()) return TaskModuleResult.failed("背包空间不足");
         context.inventory().claimAllUnprotectedForCollection(context.workspace().inventoryAccount());
-        deposit = new PickupDeposit(context, destination, point.dimension(), cargo);
+        try {
+            deposit = new PickupDeposit(context, destination, cargo);
+        } catch (IllegalArgumentException e) {
+            return depositFailed(e.getMessage());
+        }
         depositObserved = 0;
         return TaskModuleResult.running("准备存入全部未锁定物品");
+    }
+
+    private TaskModuleResult depositFailed(String reason) {
+        context.workspace().retainPickupCargoOnFailure();
+        return fail(reason + "（本轮已确认存入 " + deposited + " 个，余物保留在背包）");
     }
 
     private TaskModuleResult fail(String reason) {

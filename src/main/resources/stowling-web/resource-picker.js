@@ -103,7 +103,10 @@
                     meta = "储存区";
                 } else {
                     const region = (resources.regions || []).find(item => String(item.id) === rawId);
-                    if (region?.storageMode && STORAGE_LABELS[region.storageMode]) {
+                    const enabled = typeof region?.storageEnabled === "boolean"
+                        ? region.storageEnabled
+                        : (region?.storageMode === "BOX_MIXED" || region?.storageMode === "BOX_PURE");
+                    if (enabled && region?.storageMode && STORAGE_LABELS[region.storageMode]) {
                         meta = STORAGE_LABELS[region.storageMode];
                     }
                 }

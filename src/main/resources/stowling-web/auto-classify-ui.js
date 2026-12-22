@@ -619,7 +619,8 @@
         const cachePlaces = Auto.cacheLocations(state.resources);
         populateSelect(elements.cache, cachePlaces,
             draft.cacheLocationRef,
-            draft.kind === "CLASSIFICATION" ? "请选择物品来源" : "请选择缓存位置");
+            draft.kind === "CLASSIFICATION" ? "请选择物品来源" : "请选择缓存位置",
+            {showStorageMode: draft.kind !== "CLASSIFICATION"});
         Picker.group(elements.cache, undefined, "coordinate-points", draft.kind !== "CLASSIFICATION");
         populateSelect(elements.warehouse, Auto.robotWarehouseLocations(state.resources),
             draft.overflowDestinationRef, "请选择机器人仓库区域");

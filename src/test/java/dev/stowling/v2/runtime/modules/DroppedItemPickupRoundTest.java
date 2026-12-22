@@ -2,6 +2,7 @@ package dev.stowling.v2.runtime.modules;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.stowling.automation.ContainerScanResult;
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ContainerTransferPort;
 import dev.stowling.automation.ContainerTransferResult;
@@ -11,17 +12,21 @@ import dev.stowling.automation.InventorySlotFixture;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.PlayerInventorySnapshot;
+import dev.stowling.client.automation.PickupRangeWorld;
 import dev.stowling.client.automation.WorldScanResult;
 import dev.stowling.client.automation.WorldScanResult.BlockHit;
 import dev.stowling.client.automation.WorldScanResult.EntityHit;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.model.AreaBounds;
-import dev.stowling.v2.model.ContainerInteraction;
+import dev.stowling.v2.model.ResourceReference;
+import dev.stowling.v2.model.TaskCleanupPolicy;
+import dev.stowling.v2.model.EmptyBoxWarehousePolicy;
 import dev.stowling.v2.model.CoordinateCatalog;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskStep;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -30,11 +35,35 @@ import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class DroppedItemPickupRoundTest {
     private static final String STONE = "minecraft:stone", DIRT = "minecraft:dirt";
+
+    @ParameterizedTest
+    @ValueSource(strings = {"coordinate", "temporary", "mixed", "pure", "preferHalf", "spareBoxes",
+            "onlyBoxes", "missing", "noSite", "warehouse", "justFull", "lastDrop", "supplied",
+            "supplyPoint", "partialFailure"})
+    void pickupStorageActions(String scenario, @TempDir Path directory) throws Throwable {
+        PickupRangeWorld.verify(scenario, directory);
+    }
+
+    @Test
+    void passesBothApprovedSuppliersAndExactPackingPoint() {
+        var g = new Game();
+        var supply = "coordinate:" + g.second.id();
+        var store = "region:" + g.region.id();
+        g.workspace.configureCleanup(new TaskCleanupPolicy(null, null, List.of(supply),
+                "coordinate:" + g.point.id(), new EmptyBoxWarehousePolicy(true, store, false, null)));
+        g.items.put(STONE, 2);
+        g.begin();
+        assertEquals(TaskModuleState.SUCCEEDED, g.finish().state());
+        assertEquals(List.of(ResourceReference.parse(store), ResourceReference.parse(supply)),
+                g.request.emptyBoxSources());
+        assertEquals(new AreaBounds(0, 64, 0, 0, 64, 0), g.request.packingArea());
+    }
 
     @Test
     void checksInventoryBeforeScanningAndPropagatesTheScanFailure() {
@@ -305,7 +334,7 @@ class DroppedItemPickupRoundTest {
         assertTrue(g.finish().message().contains(g.areaError));
         g.blockedX = 10;
         g.begin();
-        assertTrue(g.finish().message().contains("无法到达目标容器"));
+        assertTrue(g.finish().message().contains("无法到达"));
         assertTrue(g.opens.isEmpty());
     }
 
@@ -368,6 +397,7 @@ class DroppedItemPickupRoundTest {
                 () -> available ? Optional.of(slots.snapshot(items)) : Optional.empty());
         final TaskRunWorkspace workspace = new TaskRunWorkspace();
         DroppedItemPickupRound round;
+        WarehouseModule.RangeDeposit request;
         Vec3 player = new Vec3(0.5, 64.5, 0.5);
         NavigationStatus walk = NavigationStatus.ARRIVED;
         UUID recovery;
@@ -402,7 +432,15 @@ class DroppedItemPickupRoundTest {
         TaskModuleResult begin() { return begin("coordinate"); }
         TaskModuleResult begin(String type) {
             var ports = TaskModuleRuntimeRegistry.unavailablePorts(this);
-            var context = new TaskExecutionContext(this, ports.droppedItems(), ports.containerRegions(),
+            var context = new TaskExecutionContext(this, ports.droppedItems(), (area, types, volume) -> {
+                if (area.id().equals(region.id())) {
+                    var scan = containers(area, null);
+                    return scan.succeeded() ? ContainerScanResult.success(PickupScan.targets(scan))
+                            : ContainerScanResult.failure(scan.error());
+                }
+                return ContainerScanResult.success(List.of(new ContainerTarget(
+                        new BlockPosition(area.firstX(), area.firstY(), area.firstZ()), "minecraft:chest")));
+            },
                     this, ports.containerWithdrawals(), ports.containerInspections(),
                     ports.categoryMarkerCache(), ports.foodConsumption(), ports.categoryZones(),
                     Map.of(point.id(), point, chest.id(), chest, second.id(), second), Map.of(region.id(), region),
@@ -460,23 +498,13 @@ class DroppedItemPickupRoundTest {
         public void cancel() { stops++; }
 
         public WarehouseModule warehouseManagement(TaskExecutionContext context) {
-            return WarehouseModule.forContext(context, (target, request, use) -> interact(context, target, request));
-        }
-
-        public TaskModuleExecutor interact(TaskExecutionContext context, ContainerTarget target, ContainerInteraction request) {
-            return new TaskModuleExecutor() {
-                public TaskModuleResult start() {
-                    return settle(startDeposit(target, Map.of(request.itemId(), request.count())));
-                }
-                public TaskModuleResult tick() { return settle(pollDeposit()); }
-                private TaskModuleResult settle(ContainerTransferResult result) {
-                    if (result.state() == ContainerTransferState.PENDING) return TaskModuleResult.waiting(result.message());
-                    return new ContainerInteractionReceipt(request, target, result.transferred(), result.unconfirmed())
-                            .finish(TaskModuleResult.succeeded(result.message()));
-                }
-                public void requestStop() { stopInteraction = true; }
-                public void cancel() { throw new AssertionError("应先等待容器回执"); }
-            };
+            return WarehouseModule.forContext(context, null, null, null, null, ref -> Map.of(), range -> {
+                request = range;
+                var scan = CacheLocations.scan(context, range.destinations().getFirst(), Set.of("minecraft:chest"),
+                        262144, true);
+                if (!scan.succeeded()) throw new IllegalArgumentException(scan.message());
+                return new PickupTestTransfer(context, range, scan.containers(), () -> false);
+            });
         }
 
         public ContainerTransferResult startDeposit(ContainerTarget target, Map<String, Integer> plan) {

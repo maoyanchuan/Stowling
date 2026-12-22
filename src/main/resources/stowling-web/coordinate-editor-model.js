@@ -222,11 +222,16 @@
             values.push({...copy(point), kind: "point"});
         }
         for (const bounds of directory.regions || []) {
+            const storageMode = bounds.storageMode || "NORMAL";
+            const storageEnabled = typeof bounds.storageEnabled === "boolean"
+                ? bounds.storageEnabled
+                : (storageMode === "BOX_MIXED" || storageMode === "BOX_PURE");
             values.push({
                 ...copy(bounds),
                 kind: "region",
                 region: region(bounds),
-                storageMode: bounds.storageMode || "NORMAL"
+                storageEnabled,
+                storageMode
             });
         }
         for (const raw of directory.categoryZones || []) {
@@ -302,7 +307,11 @@
                 dimension: value.dimension || null, radius: value.radius ?? null};
         }
         if (value.kind === "region") {
-            return {name, ...area(value.region), storageMode: value.storageMode || "NORMAL"};
+            const storageMode = value.storageMode || "NORMAL";
+            const storageEnabled = typeof value.storageEnabled === "boolean"
+                ? value.storageEnabled
+                : (storageMode === "BOX_MIXED" || storageMode === "BOX_PURE");
+            return {name, ...area(value.region), storageEnabled, storageMode};
         }
         const globalOptions = {...value.categoryOptions, ...optionsPayload(value.categoryOptions)};
         const bindings = value.bindings.map(binding => {

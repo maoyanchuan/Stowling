@@ -12,6 +12,7 @@ import com.google.gson.JsonParser;
 import dev.stowling.v2.category.CategoryMarkerSource;
 import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.CraftRestockResult;
+import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.RegionStorageMode;
 import dev.stowling.v2.model.TaskFlowNormalizer;
 import java.io.IOException;
@@ -383,8 +384,14 @@ public final class ConfigStore {
         removeRetiredErrorSettings(options);
         options.remove("preferInventory");
         options.remove("storageExperiments");
-        requireFields(options, "autoEatOptions", Set.of("autoRefill", "coordinateId", "refillCount", "categoryZoneId", "special"),
+        requireFields(options, "autoEatOptions",
+                Set.of("autoRefill", "coordinateId", "refillCount", "categoryZoneId", "special", "sourceRef"),
                 Set.of("autoRefill", "refillCount"));
+        JsonElement source = options.get("sourceRef");
+        if (source != null && !source.isJsonNull()
+                && (!source.isJsonPrimitive() || !source.getAsJsonPrimitive().isString())) {
+            throw new V2ValidationException("autoEatOptions.sourceRef 必须是字符串");
+        }
         requireOptionalBoolean(options, "special", "autoEatOptions");
         requireOptionalBoolean(options, "autoRefill", "autoEatOptions");
         JsonElement count = options.get("refillCount");
@@ -585,18 +592,24 @@ public final class ConfigStore {
         );
         var allowed = new java.util.HashSet<>(required);
         allowed.add("storageMode");
+        allowed.add("storageEnabled");
         for (JsonElement item : requireArray(value, "regions")) {
             JsonObject region = requireObject(item, "region");
             requireFields(region, "regions", allowed, required);
+            requireOptionalBoolean(region, "storageEnabled", "regions");
             JsonElement mode = region.get("storageMode");
-            if (mode == null) continue;
-            if (!mode.isJsonPrimitive() || !mode.getAsJsonPrimitive().isString()) {
+            if (mode != null && (!mode.isJsonPrimitive() || !mode.getAsJsonPrimitive().isString())) {
                 throw new V2ValidationException("regions.storageMode 必须是字符串");
             }
+            RegionStorageMode parsed;
             try {
-                RegionStorageMode.valueOf(mode.getAsString());
+                parsed = mode == null ? RegionStorageMode.NORMAL : RegionStorageMode.valueOf(mode.getAsString());
             } catch (IllegalArgumentException exception) {
                 throw new V2ValidationException("regions.storageMode 储存方式无效", exception);
+            }
+            // Migrate before Gson turns an absent primitive boolean into false.
+            if (!region.has("storageEnabled")) {
+                region.addProperty("storageEnabled", RegionDefinition.legacyStorageEnabled(parsed));
             }
         }
     }

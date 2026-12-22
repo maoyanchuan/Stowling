@@ -8,9 +8,14 @@ import dev.stowling.domain.BlockPosition;
 import dev.stowling.inventory.WarehouseInventory;
 import dev.stowling.v2.category.ContainerContentsCategoryRule;
 import dev.stowling.v2.category.DirectBlockIdCategoryRule;
+import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
+import dev.stowling.v2.model.CoordinateCatalog;
+import dev.stowling.v2.model.CoordinatePoint;
+import dev.stowling.v2.model.RegionDefinition;
+import dev.stowling.v2.model.RegionStorageMode;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -22,6 +27,46 @@ class ChestTrackerInventorySourceTest {
     private static final BlockPosition MARKER = new BlockPosition(10, 65, 20);
     private static final BlockPosition STORAGE = new BlockPosition(10, 64, 20);
     private static final BlockPosition PLACED_MARKER = new BlockPosition(11, 65, 20);
+
+    @Test
+    void savedWarehouseIncludesOnlyMemberBoundsInThisDimensionAndKeepsBothRegionSwitchStates() {
+        var shelf = new RegionDefinition(UUID.randomUUID(), "货架", 12, 64, 20, 10, 64, 20);
+        var enabled = new RegionDefinition(UUID.randomUUID(), "储存区", 15, 64, 20, 16, 64, 20,
+                true, RegionStorageMode.NORMAL);
+        var point = new CoordinatePoint(UUID.randomUUID(), "单箱", 11, 65, 20, OVERWORLD, 4);
+        var nether = new CoordinatePoint(UUID.randomUUID(), "地狱箱", 10, 65, 20, "minecraft:the_nether", null);
+        var id = UUID.randomUUID();
+        var catalog = CoordinateCatalog.EMPTY.editWarehouse(id, "建材", List.of("region:" + shelf.id(),
+                "coordinate:" + point.id(), "coordinate:" + nether.id()));
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point, nether), List.of(),
+                List.of(shelf, enabled)).withCoordinateCatalog(catalog);
+        var areas = ChestTrackerInventorySource.inventoryAreas(config, OVERWORLD, Set.of());
+        assertEquals(List.of("region:" + shelf.id(), "region:" + enabled.id(), "warehouse:" + id),
+                areas.entries().stream().map(WarehouseInventory.Area::id).toList());
+        var warehouse = areas.entries().getLast();
+        assertEquals("建材", warehouse.label());
+        assertEquals(OVERWORLD, warehouse.dimension());
+        assertEquals(List.of(new AreaBounds(12, 64, 20, 10, 64, 20), at(PLACED_MARKER)), warehouse.bounds());
+        assertTrue(ChestTrackerInventorySource.inAreas(List.of(STORAGE), warehouse.bounds()));
+        assertFalse(ChestTrackerInventorySource.inAreas(List.of(MARKER), warehouse.bounds()));
+        assertFalse(ChestTrackerInventorySource.excludedFacility(List.of(MARKER, PLACED_MARKER),
+                Set.of(MARKER), List.of(), areas.storage()));
+        assertFalse(ChestTrackerInventorySource.excludedFacility(List.of(STORAGE),
+                Set.of(), List.of(at(STORAGE)), areas.storage()));
+    }
+
+    @Test
+    void enabledStorageKeepsFacilityStockVisibleWithoutExposingUnrelatedFacilities() {
+        var enabled = new RegionDefinition(UUID.randomUUID(), "储存区", 10, 64, 20, 10, 64, 20,
+                true, RegionStorageMode.NORMAL);
+        var disabled = new RegionDefinition(UUID.randomUUID(), "普通区", 10, 65, 20, 10, 65, 20);
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(), List.of(enabled, disabled));
+        var storage = ChestTrackerInventorySource.inventoryAreas(config, OVERWORLD, Set.of()).storage();
+        var facilities = List.of(at(STORAGE), at(MARKER));
+        assertFalse(ChestTrackerInventorySource.excludedFacility(List.of(STORAGE), Set.of(), facilities, storage));
+        assertTrue(ChestTrackerInventorySource.excludedFacility(List.of(MARKER), Set.of(), facilities, storage));
+        assertTrue(ChestTrackerInventorySource.excludedFacility(List.of(STORAGE), Set.of(), facilities, List.of()));
+    }
 
     @Test
     void selectedStorageScopeIncludesEitherChestHalfAndExcludesOtherStorage() {

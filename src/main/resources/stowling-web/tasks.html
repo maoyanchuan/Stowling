@@ -757,6 +757,15 @@
                                                             <span class="settings-copy"><label for="organize-empty">空盒仓库</label></span>
                                                             <select id="organize-empty" data-resource-picker="true" aria-label="空盒仓库"></select>
                                                         </div>
+                                                        <div id="organize-borrow-empty-row" class="move-field material-switch-field" hidden>
+                                                            <span class="settings-copy">
+                                                                <label for="organize-borrow-empty">允许借用空盒打包溢出</label>
+                                                                <span class="settings-description">默认只归还整理空出的盒子；开启后在盒装溢出区缺空盒时可从空盒仓库借用。</span>
+                                                            </span>
+                                                            <input id="organize-borrow-empty" class="settings-switch"
+                                                                   type="checkbox" role="switch"
+                                                                   aria-label="允许借用空盒打包溢出">
+                                                        </div>
                                                         <p class="move-target-note">接收位置请选在整理范围外；不指定时超额物留在原箱。</p>
                                                     </div>
                                                 </div>
@@ -882,9 +891,9 @@
                                                                       aria-live="polite" hidden></span>
                                                             </span>
                                                             <select id="refresh-cache-target" data-resource-picker="true" required multiple
-                                                                    data-placeholder="选择区域、分类区或文件夹"
+                                                                    data-placeholder="选择区域、仓库、分类区或文件夹"
                                                                     data-summary-limit="2" data-selection-noun="选区"
-                                                                    data-option-description="普通区域或分类区储存容器"
+                                                                    data-option-description="普通区域、已保存仓库或分类区储存容器"
                                                                     aria-describedby="refresh-cache-target-note">
                                                             </select>
                                                         </div>
@@ -1191,8 +1200,8 @@
                                                                 </span>
                                                             </span>
                                                             <select id="material-source-zone" data-resource-picker="true" required multiple data-summary-limit="2" data-selection-noun="来源"
-                                                                    data-placeholder="选择取货区域、分类区或文件夹"
-                                                                    data-option-description="分类区储存箱或普通区域容器"
+                                                                    data-placeholder="选择取货区域、仓库、分类区或文件夹"
+                                                                    data-option-description="分类区储存箱、普通区域或已保存仓库"
                                                                     aria-describedby="material-source-zone-note">
                                                             </select>
                                                         </div>
@@ -1226,6 +1235,7 @@
                                                         </div>
                                                     </div>
                                                     <div class="classify-stage-panel" data-flow-panel="boxed" hidden>
+                                                        <p id="material-region-storage-note" class="auto-config-note" hidden></p>
                                                         <div id="material-boxed-settings">
                                                             <input id="material-boxed-delivery"
                                                                    type="checkbox"
@@ -1462,6 +1472,7 @@
                                                                     <select id="auto-eat-source" disabled>
                                                                         <option value="coordinate">指定箱子</option>
                                                                         <option value="zone">分类区</option>
+                                                                        <option value="range">区域 / 仓库 / 文件夹</option>
                                                                     </select>
                                                                 </div>
                                                                 <div id="auto-eat-zone-field" class="move-field" hidden>
@@ -1477,6 +1488,20 @@
                                                                     <select id="auto-eat-zone" data-resource-picker="true" disabled
                                                                             data-empty-message="请先创建分类区"
                                                                             aria-describedby="auto-eat-zone-note"></select>
+                                                                </div>
+                                                                <div id="auto-eat-range-field" class="move-field" hidden>
+                                                                    <span class="settings-copy">
+                                                                        <label for="auto-eat-range">选择区域、仓库或文件夹</label>
+                                                                        <span id="auto-eat-range-note"
+                                                                              class="settings-description">
+                                                                            支持普通区域、储存区、已保存仓库与文件夹，自动支持拆盒取食。
+                                                                            <a href="/coordinates.html#regions"
+                                                                               class="text-link">管理区域 →</a>
+                                                                        </span>
+                                                                    </span>
+                                                                    <select id="auto-eat-range" data-resource-picker="true" disabled
+                                                                            data-empty-message="请先创建区域或储存区"
+                                                                            aria-describedby="auto-eat-range-note"></select>
                                                                 </div>
                                                                 <div id="auto-eat-coordinate-field"
                                                                      class="move-field">

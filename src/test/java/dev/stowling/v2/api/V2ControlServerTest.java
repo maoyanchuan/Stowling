@@ -1037,7 +1037,79 @@ class V2ControlServerTest {
             var settings = object(fixture.send(path, "GET", null)).getAsJsonArray("items")
                     .get(0).getAsJsonObject().getAsJsonObject("settings");
             assertEquals(zone.get("id"), settings.get("categoryZoneId"));
+            assertEquals("category-zone:" + zone.get("id").getAsString(), settings.get("sourceRef").getAsString());
+            assertTrue(settings.get("coordinateId").isJsonNull());
             assertTrue(settings.get("autoRefill").getAsBoolean());
+        }
+    }
+
+    @Test
+    void autoEatSourceRefRoundTripsAndRejectsInvalidOrConflictingSelections() throws Exception {
+        var store = new ConfigStore(directory.resolve("food-sources.json"));
+        var point = new CoordinatePoint(UUID.randomUUID(), "面包箱", 3, 64, 7);
+        var region = new RegionDefinition(UUID.randomUUID(), "食物区", 3, 64, 7, 5, 64, 7);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "分类", List.of(
+                new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(3, 65, 7, 5, 65, 7),
+                        new AreaBounds(3, 64, 7, 5, 64, 7), "DIRECT_BLOCK_ID")));
+        UUID warehouse = UUID.randomUUID(), folder = UUID.randomUUID();
+        String area = "region:" + region.id();
+        var catalog = CoordinateCatalog.EMPTY.editWarehouse(warehouse, "粮仓", List.of(area))
+                .editFolder(folder, "补给").move("warehouse:" + warehouse, folder);
+        var saved = store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                List.of(point), List.of(), List.of(region), List.of(zone)).withCoordinateCatalog(catalog));
+        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        try (var fixture = new Fixture(service)) {
+            String path = "/v1/auto-eat-tasks";
+            var payload = new JsonObject();
+            payload.addProperty("revision", saved.revision());
+            payload.addProperty("foodItemId", "minecraft:bread");
+            payload.addProperty("foodLevelThreshold", 14);
+            payload.addProperty("intervalSeconds", 4);
+            payload.addProperty("coordinateId", point.id().toString());
+            var created = fixture.send(path, "POST", payload.toString());
+            assertEquals(201, created.statusCode(), created.body());
+            var response = object(created);
+            String edit = path + "/" + response.get("taskId").getAsString();
+            var settings = response.getAsJsonArray("items").get(0).getAsJsonObject().getAsJsonObject("settings");
+            assertEquals("coordinate:" + point.id(), settings.get("sourceRef").getAsString());
+            payload.add("revision", response.get("revision"));
+            payload.addProperty("sourceRef", area);
+            assertEquals(400, fixture.send(edit, "PUT", payload.toString()).statusCode());
+            payload.remove("coordinateId");
+            for (var invalid : List.of("", "region:abc", "output:storage", "task:" + point.id(),
+                    "region:" + point.id(), "warehouse:" + point.id(), "folder:" + point.id())) {
+                payload.addProperty("sourceRef", invalid);
+                assertEquals(400, fixture.send(edit, "PUT", payload.toString()).statusCode(), invalid);
+            }
+            payload.addProperty("sourceRef", 3);
+            assertEquals(400, fixture.send(edit, "PUT", payload.toString()).statusCode());
+            payload.addProperty("sourceRef", "warehouse:" + point.id());
+            payload.addProperty("autoRefill", false);
+            assertEquals(400, fixture.send(edit, "PUT", payload.toString()).statusCode());
+            payload.remove("autoRefill");
+            for (String ref : List.of("coordinate:" + point.id(), "category-zone:" + zone.id(),
+                    area, "warehouse:" + warehouse, "folder:" + folder)) {
+                payload.addProperty("sourceRef", ref);
+                var updated = fixture.send(edit, "PUT", payload.toString());
+                assertEquals(200, updated.statusCode(), updated.body());
+                response = object(fixture.send(path, "GET", null));
+                payload.add("revision", response.get("revision"));
+                settings = response.getAsJsonArray("items").get(0).getAsJsonObject().getAsJsonObject("settings");
+                assertEquals(ref, settings.get("sourceRef").getAsString());
+                assertTrue(settings.get("autoRefill").getAsBoolean());
+                if (ref.startsWith("coordinate:")) assertEquals(point.id().toString(), settings.get("coordinateId").getAsString());
+                else assertTrue(settings.get("coordinateId").isJsonNull());
+                if (ref.startsWith("category-zone:")) assertEquals(zone.id().toString(), settings.get("categoryZoneId").getAsString());
+                else assertTrue(settings.get("categoryZoneId").isJsonNull());
+                assertEquals(ref, store.read().config().tasks().getFirst().steps().getFirst().parameters().get("targetRef"));
+            }
+            payload.addProperty("autoRefill", false);
+            var paused = fixture.send(edit, "PUT", payload.toString());
+            assertEquals(200, paused.statusCode(), paused.body());
+            settings = object(paused).getAsJsonArray("items").get(0).getAsJsonObject().getAsJsonObject("settings");
+            assertFalse(settings.get("autoRefill").getAsBoolean());
+            assertEquals("folder:" + folder, settings.get("sourceRef").getAsString());
+            assertFalse(store.read().config().tasks().getFirst().steps().getFirst().parameters().containsKey("targetRef"));
         }
     }
 
@@ -2784,6 +2856,7 @@ class V2ControlServerTest {
             String id = region.get("id").getAsString();
             assertEquals(10, region.get("secondX").getAsInt());
             assertEquals("NORMAL", region.get("storageMode").getAsString());
+            assertFalse(region.get("storageEnabled").getAsBoolean());
 
             HttpResponse<String> updated = fixture.send(
                     "/v1/regions/" + id,
@@ -2799,6 +2872,7 @@ class V2ControlServerTest {
             var fieldRegion = updatedList.getAsJsonArray("regions").get(0).getAsJsonObject();
             assertEquals("Field", fieldRegion.get("name").getAsString());
             assertEquals("BOX_MIXED", fieldRegion.get("storageMode").getAsString());
+            assertTrue(fieldRegion.get("storageEnabled").getAsBoolean());
             String path = "/v1/regions/" + id;
             for (String field : List.of("", ",\"storageMode\":null")) {
                 var edit = fixture.send(path, "PUT", """
@@ -2812,6 +2886,7 @@ class V2ControlServerTest {
             }
             var detail = object(fixture.send(path, "GET", null));
             assertEquals("BOX_MIXED", detail.get("storageMode").getAsString());
+            assertTrue(detail.get("storageEnabled").getAsBoolean());
             assertEquals(detail, object(fixture.send("/v1/regions", "GET", null))
                     .getAsJsonArray("regions").get(0));
 
@@ -2827,6 +2902,91 @@ class V2ControlServerTest {
                                     )
                     ).statusCode()
             );
+        }
+    }
+
+    @Test
+    void supportsExplicitRegionStorageAndLegacyModeUpdates() throws Exception {
+        try (var fixture = fixture()) {
+            String path = "/v1/regions";
+            var request = JsonParser.parseString("""
+                    {"name":"Area","firstX":0,"firstY":64,"firstZ":0,"secondX":2,"secondY":64,"secondZ":2,
+                     "storageEnabled":false,"storageMode":"BOX_PURE"}
+                    """).getAsJsonObject();
+            var created = fixture.send(path, "POST", request.toString());
+            assertEquals(201, created.statusCode(), created.body());
+            var list = object(created);
+            var region = list.getAsJsonArray("regions").get(0).getAsJsonObject();
+            assertFalse(region.get("storageEnabled").getAsBoolean());
+            assertEquals("BOX_PURE", region.get("storageMode").getAsString());
+            String detail = path + "/" + region.get("id").getAsString();
+            record Update(Boolean enabled, String mode, boolean expectedEnabled, String expectedMode) {}
+            for (var edit : List.of(
+                    new Update(null, null, false, "BOX_PURE"),
+                    new Update(true, null, true, "BOX_PURE"),
+                    new Update(null, "NORMAL", true, "NORMAL"),
+                    new Update(false, "BOX_MIXED", false, "BOX_MIXED"),
+                    new Update(null, "NORMAL", false, "NORMAL"),
+                    new Update(null, "BOX_PURE", true, "BOX_PURE"))) {
+                request.add("revision", list.get("revision"));
+                request.remove("storageEnabled");
+                request.remove("storageMode");
+                if (edit.enabled() != null) request.addProperty("storageEnabled", edit.enabled());
+                if (edit.mode() != null) request.addProperty("storageMode", edit.mode());
+                var updated = fixture.send(detail, "PUT", request.toString());
+                assertEquals(200, updated.statusCode(), updated.body());
+                list = object(updated);
+                var saved = list.getAsJsonArray("regions").get(0).getAsJsonObject();
+                assertTrue(saved.getAsJsonPrimitive("storageEnabled").isBoolean());
+                assertEquals(edit.expectedEnabled(), saved.get("storageEnabled").getAsBoolean());
+                assertEquals(edit.expectedMode(), saved.get("storageMode").getAsString());
+                assertEquals(saved, object(fixture.send(detail, "GET", null)));
+            }
+            request.remove("revision");
+            request.remove("storageMode");
+            request.addProperty("name", "Loose");
+            request.addProperty("storageEnabled", true);
+            var loose = fixture.send(path, "POST", request.toString());
+            assertEquals(201, loose.statusCode(), loose.body());
+            request.addProperty("name", "Legacy");
+            request.remove("storageEnabled");
+            request.addProperty("storageMode", "BOX_MIXED");
+            var legacy = fixture.send(path, "POST", request.toString());
+            assertEquals(201, legacy.statusCode(), legacy.body());
+            var regions = object(fixture.send(path, "GET", null)).getAsJsonArray("regions");
+            assertTrue(regions.get(1).getAsJsonObject().get("storageEnabled").getAsBoolean());
+            assertEquals("NORMAL", regions.get(1).getAsJsonObject().get("storageMode").getAsString());
+            assertTrue(regions.get(2).getAsJsonObject().get("storageEnabled").getAsBoolean());
+            assertEquals("BOX_MIXED", regions.get(2).getAsJsonObject().get("storageMode").getAsString());
+            assertEquals(regions, object(fixture.send("/v1/coordinate-resources", "GET", null)).getAsJsonArray("regions"));
+            for (String view : List.of("picker", "library")) {
+                var directory = object(fixture.send("/v1/coordinate-resources", "GET", null, "X-Stowling-View", view));
+                assertEquals(regions, directory.getAsJsonArray("regions"));
+            }
+        }
+    }
+
+    @Test
+    void rejectsInvalidRegionStorageFlags() throws Exception {
+        try (var fixture = fixture()) {
+            String path = "/v1/regions";
+            var request = JsonParser.parseString("""
+                    {"name":"Area","firstX":0,"firstY":64,"firstZ":0,"secondX":2,"secondY":64,"secondZ":2}
+                    """).getAsJsonObject();
+            var list = object(fixture.send(path, "POST", request.toString()));
+            String id = list.getAsJsonArray("regions").get(0).getAsJsonObject().get("id").getAsString();
+            request.addProperty("name", "Other");
+            for (String invalid : List.of("null", "\"true\"", "0", "1", "{}", "[]")) {
+                request.add("storageEnabled", JsonParser.parseString(invalid));
+                var post = fixture.send(path, "POST", request.toString());
+                assertEquals(400, post.statusCode());
+                assertTrue(post.body().contains("storageEnabled"), post.body());
+                request.add("revision", list.get("revision"));
+                var put = fixture.send(path + "/" + id, "PUT", request.toString());
+                assertEquals(400, put.statusCode());
+                assertTrue(put.body().contains("storageEnabled"), put.body());
+                request.remove("revision");
+            }
         }
     }
 

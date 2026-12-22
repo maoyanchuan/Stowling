@@ -125,6 +125,9 @@
                 z: document.querySelector("#region-second-z")
             }
         },
+        regionStorageEnabled: document.querySelector("#region-storage-enabled"),
+        regionStorageModeField: document.querySelector("#region-storage-mode-field"),
+        regionStorageOffHint: document.querySelector("#region-storage-off-hint"),
         regionStorageModeWrap: document.querySelector("#region-storage-mode-wrap"),
         regionStorageMode: document.querySelector("#region-storage-mode"),
         duplicate: document.querySelector("#duplicate-coordinate"),
@@ -273,6 +276,7 @@
             return `${resource.x}, ${resource.y}, ${resource.z}`;
         }
         if (resource.kind === "region") {
+            if (!resource.storageEnabled) return "";
             return ({ NORMAL: "散装", BOX_MIXED: "杂盒", BOX_PURE: "纯盒" })[resource.storageMode] || "";
         }
         return "";
@@ -1807,6 +1811,9 @@
                 coordinate.radius = integerValue(nodes.radius.value);
             } else if (state.editorKind === "region") {
                 coordinate.region = readRegionFields(nodes.region) || coordinate.region;
+                if (nodes.regionStorageEnabled) {
+                    coordinate.storageEnabled = Boolean(nodes.regionStorageEnabled.checked);
+                }
                 if (nodes.regionStorageMode) {
                     coordinate.storageMode = nodes.regionStorageMode.value || "NORMAL";
                 }
@@ -1889,6 +1896,7 @@
                 nodes.regionStorageMode.value = coordinate.storageMode || "NORMAL";
                 if (regionStorageModeControl) syncCategorySelect(regionStorageModeControl);
             }
+            syncRegionStorageToggle(Boolean(coordinate.storageEnabled));
         }
         nodes.form.querySelector("button[type=submit]").textContent = `保存${kindLabel(kind)}`;
         nodes.duplicate.textContent = `复制${kindLabel(kind)}`;
@@ -1900,11 +1908,13 @@
     function coordinateSummary(coordinate) {
         const format = corner => `${corner.x}, ${corner.y}, ${corner.z}`;
         if (coordinate.kind === "region" && coordinate.region) {
-            const modeLabel = coordinate.storageMode === "BOX_MIXED"
-                ? "盒装储存 · 杂盒"
-                : coordinate.storageMode === "BOX_PURE"
-                    ? "盒装储存 · 纯盒"
-                    : "";
+            const modeLabel = !coordinate.storageEnabled
+                ? ""
+                : coordinate.storageMode === "BOX_MIXED"
+                    ? "盒装储存 · 杂盒"
+                    : coordinate.storageMode === "BOX_PURE"
+                        ? "盒装储存 · 纯盒"
+                        : "普通散装";
             const range = `${format(coordinate.region.first)} → ${format(coordinate.region.second)}`;
             return modeLabel ? `${modeLabel} · ${range}` : range;
         }
@@ -1928,7 +1938,7 @@
         if (kind === "point") {
             return {...coordinate, x: 0, y: 64, z: 0, radius: 3};
         }
-        if (kind === "region") return {...coordinate, region: emptyRegion(), storageMode: "NORMAL"};
+        if (kind === "region") return {...coordinate, region: emptyRegion(), storageEnabled: false, storageMode: "NORMAL"};
         return {
             ...coordinate,
             setupMode: "scan",
@@ -2706,6 +2716,7 @@
         } else if (coordinate.kind === "region") {
             coordinate.region = readRegionFields(nodes.region);
             if (!coordinate.region) return;
+            coordinate.storageEnabled = Boolean(nodes.regionStorageEnabled?.checked);
             coordinate.storageMode = nodes.regionStorageMode?.value || "NORMAL";
         } else {
             if (scanEditor && !scanEditor.canSave()) {
@@ -5005,6 +5016,36 @@
     }
 
     bindCategoryOptions(globalCategoryContext);
+    /** @param {boolean} enabled @returns {void} */
+    function syncRegionStorageToggle(enabled) {
+        const active = Boolean(enabled);
+        if (nodes.regionStorageEnabled) {
+            nodes.regionStorageEnabled.checked = active;
+            nodes.regionStorageEnabled.setAttribute("aria-expanded", String(active));
+        }
+        if (nodes.regionStorageModeField) {
+            nodes.regionStorageModeField.hidden = !active;
+        }
+        if (nodes.regionStorageOffHint) {
+            nodes.regionStorageOffHint.hidden = active;
+        }
+        if (nodes.regionStorageMode) {
+            nodes.regionStorageMode.disabled = !active;
+        }
+        if (regionStorageModeControl?.trigger) {
+            regionStorageModeControl.trigger.disabled = !active;
+        }
+        if (!active && categoryMenuOpen === regionStorageModeControl) {
+            setCategoryMenuOpen(regionStorageModeControl, false);
+        }
+    }
+
+    if (nodes.regionStorageEnabled) {
+        nodes.regionStorageEnabled.addEventListener("change", () => {
+            dirty = true;
+            syncRegionStorageToggle(nodes.regionStorageEnabled.checked);
+        });
+    }
     if (regionStorageModeControl) {
         bindCategorySelect(regionStorageModeControl, () => {
             dirty = true;

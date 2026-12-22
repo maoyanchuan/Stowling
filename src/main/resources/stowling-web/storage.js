@@ -88,10 +88,15 @@
             const kind = value.id.startsWith("category-zone:") ? "zone" : "region";
             option.dataset.resourceType = kind;
 
-            if (kind === "region" && catalogResources?.regions) {
+            if (value.id.startsWith("warehouse:")) {
+                option.dataset.resourceMeta = "储存区";
+            } else if (kind === "region" && catalogResources?.regions) {
                 const rawId = value.id.includes(":") ? value.id.slice(value.id.indexOf(":") + 1) : value.id;
                 const found = catalogResources.regions.find(r => String(r.id) === rawId);
-                if (found?.storageMode && storageLabels[found.storageMode]) {
+                const enabled = typeof found?.storageEnabled === "boolean"
+                    ? found.storageEnabled
+                    : (found?.storageMode === "BOX_MIXED" || found?.storageMode === "BOX_PURE");
+                if (enabled && found?.storageMode && storageLabels[found.storageMode]) {
                     option.dataset.resourceMeta = storageLabels[found.storageMode];
                 }
             }

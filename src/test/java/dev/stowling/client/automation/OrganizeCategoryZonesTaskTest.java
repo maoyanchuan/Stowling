@@ -18,6 +18,7 @@ import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CoordinateCatalog;
 import dev.stowling.v2.model.RegionDefinition;
+import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.StorageMode;
 import dev.stowling.v2.model.StoragePolicy;
 import dev.stowling.v2.model.TaskAreaSelection;
@@ -40,6 +41,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import net.minecraft.core.BlockPos;
@@ -63,6 +65,7 @@ class OrganizeCategoryZonesTaskTest {
     private final WarehouseStock stock = new WarehouseStock(ContainerTarget::physicalPosition,
             target -> java.util.Optional.ofNullable(history.get(target.physicalPosition())));
     private Boolean cachedOnly;
+    private String borrow;
     private boolean extraChests;
     private List<Integer> expectedPositions = List.of(2);
     private int calls;
@@ -128,8 +131,17 @@ class OrganizeCategoryZonesTaskTest {
         registry.setStorageAutomation(new StorageAutomationPort() {
             public WarehouseStock warehouse(TaskRunWorkspace workspace) { return stock; }
             public TaskModuleExecutor organize(TaskExecutionContext context, List<ContainerTarget> targets,
-                    List<ContainerTarget> excess, List<ContainerTarget> shells) {
+                    List<ContainerTarget> excess, List<ContainerTarget> shells,
+                    ResourceReference overflowRef, ResourceReference emptyBoxRef, boolean allowBorrowEmptyBoxes,
+                    Set<BlockPosition> protectedPositions) {
                 calls++;
+                assertEquals("region:" + overflow.id(), overflowRef.encode());
+                assertEquals("region:" + empty.id(), emptyBoxRef.encode());
+                assertEquals(Boolean.parseBoolean(borrow), allowBorrowEmptyBoxes);
+                assertTrue(protectedPositions.contains(chest(0).position()));
+                assertTrue(protectedPositions.contains(chest(2).position()));
+                if (extraChests) assertTrue(protectedPositions.contains(chest(4).position()));
+                assertFalse(protectedPositions.contains(chest(10).position()));
                 assertEquals(expectedPositions, targets.stream().map(t -> t.position().x()).toList());
                 var box = targets.getFirst();
                 assertEquals(2, box.position().x());
@@ -152,6 +164,7 @@ class OrganizeCategoryZonesTaskTest {
         var parameters = new LinkedHashMap<>(Map.of(
                 "allZones", "true", "overflowRef", "region:" + overflow.id(), "emptyBoxRef", "region:" + empty.id()));
         if (cachedOnly != null) parameters.put("cachedOnly", cachedOnly.toString());
+        if (borrow != null) parameters.put("allowBorrowEmptyBoxes", borrow);
         var step = TaskStep.action(UUID.randomUUID(), TaskDefinition.ORGANIZE_ZONES, parameters);
         var task = new TaskDefinition(UUID.randomUUID(), "整理分类区", List.of(step));
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(task),
@@ -253,6 +266,20 @@ class OrganizeCategoryZonesTaskTest {
         assertTrue(result.message().contains("另有 1 项异常"));
         assertEquals(3, scans);
         assertEquals(1, calls);
+    }
+
+    @Test void forwardsOptInToBorrowEmptyBoxes() {
+        borrow = "true";
+        assertEquals(TaskRunState.SUCCEEDED, run(false).state());
+        assertEquals(1, calls);
+    }
+
+    @Test void rejectsInvalidBorrowSettingBeforeOpeningChests() {
+        borrow = "yes";
+        var error = assertThrows(dev.stowling.v2.config.V2ValidationException.class, () -> run(false));
+        assertTrue(error.getMessage().contains("allowBorrowEmptyBoxes"));
+        assertEquals(0, scans);
+        assertEquals(0, calls);
     }
 
     @Test void delegatesOneCompleteBatchAndRetainsTheSummary() {

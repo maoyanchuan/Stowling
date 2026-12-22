@@ -190,7 +190,9 @@ public interface StorageAutomationPort {
     }
 
     default TaskModuleExecutor organize(TaskExecutionContext context, List<ContainerTarget> targets,
-            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes) {
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes,
+            ResourceReference overflowRef, ResourceReference emptyBoxRef, boolean allowBorrowEmptyBoxes,
+            Set<dev.stowling.domain.BlockPosition> protectedPositions) {
         return WarehouseVisit.declined("当前环境未提供容器整理");
     }
 

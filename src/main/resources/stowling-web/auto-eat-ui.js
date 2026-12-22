@@ -23,11 +23,13 @@
     const coordinate = $("auto-eat-coordinate");
     const sourceKind = $("auto-eat-source");
     const zone = $("auto-eat-zone");
+    const range = $("auto-eat-range");
     const food = $("auto-eat-food");
     const foodNote = $("auto-eat-food-note");
     const foods = new Map();
     const foodNames = new Map();
     let zones = [];
+    let resourceDirectory = {coordinates: [], regions: [], categoryZones: [], catalog: {}};
     let loadingFoods = false;
     const message = $("auto-eat-message");
     const selects = window.StowlingTaskSelect.create(form);
@@ -82,8 +84,10 @@
 
     function foodError() {
         if (!selectedFood()) return "请从列表选择食物，或输入完整物品 ID";
-        if (source.checked && (sourceKind.value === "zone" ? !zone.value : !coordinate.value)) {
-            return sourceKind.value === "zone" ? "请选择分类区" : "请选择食物箱坐标";
+        if (source.checked) {
+            if (sourceKind.value === "zone" && !zone.value) return "请选择分类区";
+            if (sourceKind.value === "range" && !range?.value) return "请选择区域、仓库或文件夹";
+            if (sourceKind.value === "coordinate" && !coordinate.value) return "请选择食物箱坐标";
         }
         return form.checkValidity() ? "" : "请填写有效的食物和进食设置";
     }
@@ -91,8 +95,10 @@
     function problem(reason) {
         const text = reason || foodError();
         const invalid = form.querySelector(":invalid:not(fieldset)");
+        const activeSource = sourceKind.value === "zone" ? zone
+            : sourceKind.value === "range" ? range : coordinate;
         const located = page.locate(text, [
-            [/分类区|食物箱|食物来源/, sourceKind.value === "zone" ? zone : coordinate],
+            [/分类区|食物箱|食物来源|区域|仓库|文件夹/, activeSource],
             [/间隔/, "auto-eat-interval"], [/阈值|饱食度/, "auto-eat-threshold"],
             [/补给数量|拿取数量/, "auto-eat-refill-count"],
             [/有效的食物和进食设置/, invalid], [/食物/, "auto-eat-food"]
@@ -194,8 +200,8 @@
             const foodId = selectedFood();
             const foodLabel = foodId ? (foods.get(foodId) || foodId.replace(/^minecraft:/, "")) : "";
             const refillOn = source.checked;
-            const fromZone = sourceKind.value === "zone";
-            const activeLocSelect = fromZone ? zone : coordinate;
+            const activeLocSelect = sourceKind.value === "zone" ? zone
+                : sourceKind.value === "range" ? range : coordinate;
             const chosenLoc = activeLocSelect?.selectedOptions?.[0]
                 || Array.from(activeLocSelect?.options || []).find(opt => opt.value === activeLocSelect?.value);
             const locName = activeLocSelect?.value
@@ -425,10 +431,16 @@
                 window.StowlingResourcePicker?.load() ?? S.request("/v1/coordinates"),
                 window.StowlingResourcePicker?.load() ?? S.request("/v1/category-zones")
             ]);
-            zones = areas.categoryZones || [];
+            resourceDirectory = {
+                coordinates: points.coordinates || [],
+                regions: points.regions || areas.regions || [],
+                categoryZones: areas.categoryZones || points.categoryZones || [],
+                catalog: points.catalog || areas.catalog || {}
+            };
+            zones = resourceDirectory.categoryZones;
             revision = response.revision;
             tasks = response.items;
-            coordinates = points.coordinates;
+            coordinates = resourceDirectory.coordinates;
             ready = true;
             const selected = tasks.find((task) => task.id === editor?.id);
             if (editor?.id && !selected) {
@@ -498,15 +510,23 @@
         const enabled = source.checked;
         const switchRow = source.closest?.(".auto-eat-switch-row");
         if (switchRow) switchRow.dataset.enabled = String(enabled);
-        const fromZone = sourceKind.value === "zone";
+        const kind = sourceKind.value;
+        const fromZone = kind === "zone";
+        const fromRange = kind === "range";
+        const fromCoordinate = !fromZone && !fromRange;
         $("auto-eat-inventory-note").hidden = enabled;
-        $("auto-eat-coordinate-field").hidden = fromZone;
+        $("auto-eat-coordinate-field").hidden = !fromCoordinate;
         $("auto-eat-zone-field").hidden = !fromZone;
+        if ($("auto-eat-range-field")) $("auto-eat-range-field").hidden = !fromRange;
         sourceKind.disabled = !enabled;
-        coordinate.required = enabled && !fromZone;
+        coordinate.required = enabled && fromCoordinate;
         coordinate.disabled = !coordinate.required;
         zone.required = enabled && fromZone;
         zone.disabled = !zone.required;
+        if (range) {
+            range.required = enabled && fromRange;
+            range.disabled = !range.required;
+        }
         refillCount.disabled = !enabled;
         refillToggle.hidden = !enabled;
         refillToggle.disabled = !enabled || unavailable();
@@ -532,17 +552,62 @@
         $("auto-eat-threshold").value = settings?.foodLevelThreshold ?? 18;
         $("auto-eat-interval").value = settings?.intervalSeconds ?? 60;
         $("auto-eat-special").value = String(settings?.special !== false);
-        source.checked = settings?.autoRefill ?? Boolean(settings?.coordinateId || settings?.categoryZoneId);
-        sourceKind.value = settings?.categoryZoneId ? "zone" : "coordinate";
+        const rawSourceRef = String(settings?.sourceRef || "").trim();
+        let initialKind = "coordinate";
+        let initialCoordId = settings?.coordinateId ?? "";
+        let initialZoneId = settings?.categoryZoneId ?? "";
+        let initialRangeRef = "";
+        if (rawSourceRef.startsWith("coordinate:")) {
+            initialKind = "coordinate";
+            initialCoordId = rawSourceRef.slice("coordinate:".length);
+            initialZoneId = "";
+        } else if (rawSourceRef.startsWith("category-zone:")) {
+            initialKind = "zone";
+            initialZoneId = rawSourceRef.slice("category-zone:".length);
+            initialCoordId = "";
+        } else if (rawSourceRef.startsWith("region:") || rawSourceRef.startsWith("warehouse:")
+                || rawSourceRef.startsWith("folder:")) {
+            initialKind = "range";
+            initialRangeRef = rawSourceRef;
+            initialCoordId = "";
+            initialZoneId = "";
+        } else if (settings?.categoryZoneId) {
+            initialKind = "zone";
+        }
+        source.checked = settings?.autoRefill
+            ?? Boolean(rawSourceRef || settings?.coordinateId || settings?.categoryZoneId);
+        sourceKind.value = initialKind;
         zone.replaceChildren(new Option("请选择分类区", ""));
         for (const area of zones) zone.append(new Option(area.name, area.id));
-        if (settings?.categoryZoneId && !zones.some(area => area.id === settings.categoryZoneId)) {
-            const missing = new Option("原分类区已不存在，请重新选择", settings.categoryZoneId);
+        if (initialZoneId && !zones.some(area => area.id === initialZoneId)) {
+            const missing = new Option("原分类区已不存在，请重新选择", initialZoneId);
             missing.disabled = true;
             zone.append(missing);
         }
-        zone.value = settings?.categoryZoneId ?? "";
+        zone.value = initialZoneId;
         window.StowlingResourcePicker?.group(zone, "category-zone", "category-zones", false);
+        if (range) {
+            const rangeChoices = new Map();
+            for (const {value, label} of window.StowlingResourcePicker?.folderOptions?.(
+                    resourceDirectory, ["category-zone", "region", "warehouse"]) || []) {
+                rangeChoices.set(value, label);
+            }
+            for (const warehouse of resourceDirectory.catalog?.warehouses || []) {
+                rangeChoices.set("warehouse:" + warehouse.id, "储存区 · " + warehouse.name);
+            }
+            for (const region of resourceDirectory.regions || []) {
+                rangeChoices.set("region:" + region.id, "区域 · " + region.name);
+            }
+            range.replaceChildren(new Option("请选择区域、仓库或文件夹", ""));
+            for (const [value, label] of rangeChoices) range.append(new Option(label, value));
+            if (initialRangeRef && !rangeChoices.has(initialRangeRef)) {
+                const missing = new Option("原食物来源已不存在，请重新选择", initialRangeRef);
+                missing.disabled = true;
+                range.append(missing);
+            }
+            range.value = initialRangeRef;
+            window.StowlingResourcePicker?.group(range, undefined, "regions", false);
+        }
         refillCount.value = settings?.refillCount ?? 64;
         refillExpanded = source.checked;
         coordinate.replaceChildren(new Option("请选择食物箱所在方块", ""));
@@ -550,13 +615,13 @@
             coordinate.append(new Option(
                 `${point.name} · ${point.x}, ${point.y}, ${point.z}`, point.id));
         }
-        if (settings?.coordinateId
-                && !coordinates.some((point) => point.id === settings.coordinateId)) {
-            const missing = new Option("原食物箱坐标已不存在，请重新选择", settings.coordinateId);
+        if (initialCoordId
+                && !coordinates.some((point) => point.id === initialCoordId)) {
+            const missing = new Option("原食物箱坐标已不存在，请重新选择", initialCoordId);
             missing.disabled = true;
             coordinate.append(missing);
         }
-        coordinate.value = settings?.coordinateId ?? "";
+        coordinate.value = initialCoordId;
         window.StowlingResourcePicker?.group(coordinate, "coordinate", "coordinate-points", false);
         flow?.resetView(!selectedFood() ? "food" : "trigger");
         updateSource();
@@ -653,8 +718,14 @@
         const path = id ? `${endpoint}/${encodeURIComponent(id)}` : endpoint;
         const body = {revision: editor.revision};
         if (!deleting) {
+            const selectedSourceRef = sourceKind.value === "coordinate"
+                ? (coordinate.value ? "coordinate:" + coordinate.value : null)
+                : sourceKind.value === "zone"
+                    ? (zone.value ? "category-zone:" + zone.value : null)
+                    : (range?.value || null);
             Object.assign(body, {
                 foodItemId: selectedFood(),
+                sourceRef: selectedSourceRef,
                 coordinateId: sourceKind.value === "coordinate" ? coordinate.value || null : null,
                 categoryZoneId: sourceKind.value === "zone" ? zone.value || null : null,
                 foodLevelThreshold: $("auto-eat-threshold").valueAsNumber,
@@ -743,6 +814,7 @@
                         sourceKind: sourceKind.value,
                         coordinateId: coordinate.value,
                         categoryZoneId: zone.value,
+                        rangeRef: range?.value || "",
                         refillCount: refillCount.value
                     }
                 });
@@ -763,7 +835,10 @@
                 intervalSeconds: Number(d.intervalSeconds ?? 60),
                 special: d.special !== false,
                 autoRefill: Boolean(d.autoRefill),
-                coordinateId: d.sourceKind === "zone" ? null : (d.coordinateId || null),
+                sourceRef: d.sourceKind === "range" ? (d.rangeRef || null)
+                    : d.sourceKind === "zone" ? (d.categoryZoneId ? "category-zone:" + d.categoryZoneId : null)
+                    : (d.coordinateId ? "coordinate:" + d.coordinateId : null),
+                coordinateId: d.sourceKind === "coordinate" ? (d.coordinateId || null) : null,
                 categoryZoneId: d.sourceKind === "zone" ? (d.categoryZoneId || null) : null,
                 refillCount: Number(d.refillCount ?? 64)
             });

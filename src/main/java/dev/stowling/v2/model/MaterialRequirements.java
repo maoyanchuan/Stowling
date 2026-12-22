@@ -6,10 +6,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import static dev.stowling.v2.model.ResourceType.CATEGORY_ZONE;
+import static dev.stowling.v2.model.ResourceType.FOLDER;
+import static dev.stowling.v2.model.ResourceType.REGION;
+import static dev.stowling.v2.model.ResourceType.WAREHOUSE;
+
 public final class MaterialRequirements {
     public static final String MODULE = "COLLECT_SCHEMATIC_MATERIALS";
     public static final String SOURCE_ZONE_REF = "sourceZoneRef";
     public static final String SOURCE_ZONE_REFS = "sourceZoneRefs";
+    public static final java.util.Set<ResourceType> MATERIAL_SOURCES =
+            java.util.Set.of(REGION, CATEGORY_ZONE, FOLDER, WAREHOUSE);
 
     public static List<ResourceReference> sources(Map<String, String> parameters) {
         String single = parameters.get(SOURCE_ZONE_REF);
@@ -18,8 +25,8 @@ public final class MaterialRequirements {
         var refs = multiple != null ? ContainerCacheRefresh.readReferences(multiple)
                 : single == null || single.isBlank() ? List.<ResourceReference>of()
                 : List.of(ResourceReference.parse(single));
-        if (refs.stream().anyMatch(ref -> !TaskAreaSelection.AREAS.contains(ref.type()))) {
-            throw new IllegalArgumentException("材料取货来源必须是分类区、普通区域或文件夹");
+        if (refs.stream().anyMatch(ref -> !MATERIAL_SOURCES.contains(ref.type()))) {
+            throw new IllegalArgumentException("材料取货来源必须是分类区、普通区域、仓库或文件夹");
         }
         return refs;
     }
@@ -39,6 +46,12 @@ public final class MaterialRequirements {
     public static final String PARAMETER = "materials";
     public static final String BOXED_DELIVERY = "boxedDelivery";
     public static final String SINGLE_MATERIAL_BOXES = "singleMaterialBoxes";
+
+    public static RegionStorageMode defaultStorageMode(Map<String, String> parameters) {
+        if (!Boolean.parseBoolean(parameters.get(BOXED_DELIVERY))) return RegionStorageMode.NORMAL;
+        return Boolean.parseBoolean(parameters.get(SINGLE_MATERIAL_BOXES))
+                ? RegionStorageMode.BOX_PURE : RegionStorageMode.BOX_MIXED;
+    }
     public static final String ICE_INSTEAD_OF_WATER = "iceInsteadOfWater";
     public static final String SKIP_WATER_BUCKETS = "skipWaterBuckets";
     public static final String SKIP_LAVA = "skipLava";

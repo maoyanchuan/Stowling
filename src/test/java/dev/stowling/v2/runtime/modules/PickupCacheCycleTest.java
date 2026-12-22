@@ -13,10 +13,13 @@ import dev.stowling.automation.DroppedItemObserverPort;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.automation.PlayerInventorySnapshot;
+import dev.stowling.client.automation.PickupRangeWorld;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskFlowTemplates;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,6 +28,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class PickupCacheCycleTest {
     private static final String DISC = "minecraft:music_disc_otherside";
@@ -36,6 +40,11 @@ class PickupCacheCycleTest {
             new BlockPosition(10, 64, 0), "minecraft:chest");
 
     @Test
+    void cacheCycleUsesWarehousePacking(@TempDir Path directory) throws Throwable {
+        PickupRangeWorld.verify("cacheMixed", directory);
+    }
+
+    @Test
     void fillsTheBackpackBeforeUnloadingAndReusesOnePositionScanAcrossBatches() {
         Scenario scenario = new Scenario(11);
 
@@ -43,6 +52,7 @@ class PickupCacheCycleTest {
 
         assertEquals(TaskModuleState.SUCCEEDED, result.state(), result.message());
         assertEquals(List.of(4, 4, 3), scenario.discDeposits());
+        assertEquals(List.of(11), List.copyOf(scenario.workspace.consumeCacheUpdates().values()));
         assertEquals(1, scenario.scans);
         assertEquals(0, scenario.remaining);
         assertEquals(Map.of(DISC, 2, TOOL, 1), scenario.items);
@@ -279,7 +289,7 @@ class PickupCacheCycleTest {
     }
 
     private static final class Scenario
-            implements NavigationPort, DroppedItemObserverPort, ContainerTransferPort {
+            implements NavigationPort, DroppedItemObserverPort, ContainerTransferPort, StorageAutomationPort {
         private final UUID taskId = UUID.randomUUID();
         private final Map<String, Integer> items = new LinkedHashMap<>(Map.of(DISC, 2, TOOL, 1));
         private final Map<ContainerTarget, Integer> capacity = new LinkedHashMap<>();
@@ -299,6 +309,7 @@ class PickupCacheCycleTest {
         private int confirmationRemaining;
         private boolean atPickup;
         private boolean inPlace;
+        private BlockPosition approached;
         private boolean latePickup;
         private boolean open;
         private ContainerTarget opened;
@@ -326,7 +337,7 @@ class PickupCacheCycleTest {
             }, this, ports.containerWithdrawals(), ports.containerInspections(),
                     ports.categoryMarkerCache(), ports.foodConsumption(), ports.categoryZones(),
                     Map.of(point.id(), point), Map.of(region.id(), region), Map.of(), workspace,
-                    inventory);
+                    inventory, this);
             var step = TaskFlowTemplates.pickupToCache("coordinate:" + point.id(),
                     "region:" + region.id(), Map.of()).getFirst();
             cycle = (PickupCacheCycle) ports.create(step, context);
@@ -360,6 +371,14 @@ class PickupCacheCycleTest {
         @Override
         public NavigationStatus start(BlockPosition target) {
             atPickup = target.equals(PICKUP);
+            approached = null;
+            return NavigationStatus.ARRIVED;
+        }
+
+        @Override
+        public NavigationStatus startInteraction(BlockPosition target, AreaBounds area) {
+            approached = target;
+            containerMoves++;
             return NavigationStatus.ARRIVED;
         }
 
@@ -370,7 +389,7 @@ class PickupCacheCycleTest {
 
         @Override
         public boolean isWithinInteractionRange(BlockPosition target) {
-            return inPlace && target.equals(PICKUP);
+            return target.equals(approached) || inPlace && target.equals(PICKUP);
         }
 
         @Override
@@ -423,18 +442,32 @@ class PickupCacheCycleTest {
         }
 
         @Override
-        public ContainerTransferResult startDeposit(ContainerTarget target,
-                Map<String, Integer> cargo) {
-            throw new AssertionError("pickup unloading must allow in-place deposits");
+        public WarehouseModule warehouseManagement(TaskExecutionContext context) {
+            return WarehouseModule.forContext(context, null, null, null, null, ref -> Map.of(), range -> {
+                var bins = List.of(NEAR, FAR);
+                var available = bins.stream().filter(bin -> !targets.contains(bin)
+                        || capacity.getOrDefault(bin, 10000) > 0).toList();
+                return new PickupTestTransfer(context, range, available,
+                        () -> bins.stream().allMatch(bin -> capacity.getOrDefault(bin, 10000) == 0));
+            });
         }
 
         @Override
-        public ContainerTransferResult startPickupCacheDeposit(ContainerTarget target,
+        public TaskModuleExecutor deposit(TaskExecutionContext context, ContainerTarget target, Map<String, Integer> items) {
+            throw new AssertionError("不应绕过仓库");
+        }
+
+        @Override
+        public TaskModuleExecutor cleanup(TaskExecutionContext context) {
+            throw new AssertionError("不应启动额外收尾");
+        }
+
+        @Override
+        public ContainerTransferResult startDeposit(ContainerTarget target,
                 Map<String, Integer> cargo) {
             assertTrue(pending == null, "never reset an unconfirmed batch");
             if (!open || !target.equals(opened)) {
                 opens++;
-                if (!isWithinInteractionRange(target.position())) containerMoves++;
             }
             opened = target;
             open = true;
@@ -465,12 +498,6 @@ class PickupCacheCycleTest {
             return completeDeposit();
         }
 
-        @Override
-        public boolean isPickupCacheFull(ContainerTarget target) {
-            return pending == null && open && target.equals(opened)
-                    && capacity.getOrDefault(target, 10000) == 0;
-        }
-
         private ContainerTransferResult completeDeposit() {
             int space = capacity.getOrDefault(opened, 10000);
             Map<String, Integer> left = new LinkedHashMap<>(pending);
@@ -497,6 +524,12 @@ class PickupCacheCycleTest {
 
         @Override
         public void cancelDeposit() {
+            if (pending != null) return;
+            finishPickupCacheDeposit();
+        }
+
+        @Override
+        public void finishPickupCacheDeposit() {
             assertTrue(pending == null, "cannot close an unconfirmed batch");
             open = false;
             opened = null;

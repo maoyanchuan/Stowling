@@ -9,8 +9,10 @@ import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.backpack.BackpackModule;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.category.UnstackableCategoryRule;
+import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.v2.model.ContainerInteraction.Operation;
+import dev.stowling.v2.model.RegionStorageMode;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
 import java.util.ArrayList;
@@ -121,6 +123,168 @@ public final class WarehouseModule {
     public interface PackedStock {
         List<StoredBox> boxesAt(ContainerTarget source);
         TaskModuleExecutor unpack(ContainerTarget source, String key, Item item, int wanted, ItemUse use);
+
+        default TaskModuleExecutor unpack(ContainerTarget source, String key, List<Item> demand, ItemUse use) {
+            if (demand.size() != 1) throw new UnsupportedOperationException("当前仓库未提供同盒多物品取料");
+            var item = demand.getFirst();
+            return unpack(source, key, item, item.count(), use);
+        }
+    }
+
+    /** Read the declared point, region or warehouse before applying transfer-specific exclusions. */
+    public List<CacheLocations.Location> resolveRange(ResourceReference ref) {
+        return CacheLocations.resolve(context, ref);
+    }
+
+    /** The first occurrence sets the position in the route. All overlapping references still apply. */
+    public List<CacheLocations.Location> resolveRange(List<ResourceReference> refs) {
+        var range = new LinkedHashMap<BlockPosition, CacheLocations.Location>();
+        for (var ref : new LinkedHashSet<>(refs)) {
+            for (var location : resolveRange(ref)) {
+                range.merge(stock.position(location.target()), location, (first, other) -> {
+                    var sources = new LinkedHashMap<>(first.sources());
+                    sources.putAll(other.sources());
+                    return new CacheLocations.Location(first.target(), sources);
+                });
+            }
+        }
+        return List.copyOf(range.values());
+    }
+
+    /** Exact surface keys. A null list requests all eligible cargo, an empty list requests nothing.
+     * A null source uses the backpack alone. Only declared suppliers may lend additional shells.
+     * Carried shells can be used for packing. Only unused cargo shells count as empty deliveries.
+     * Exclusions apply independently to each role. Either entrance excludes the whole container.
+     * Empty-only destinations may contain only this batch's confirmed deposits. Pass the
+     * previous transfer's ownDeposits() for the same batch, never its unpacked cargo totals. */
+    public record RangeDeposit(ResourceReference source, List<ResourceReference> destinations,
+            List<ResourceReference> emptyBoxSources, AreaBounds packingArea, boolean refillExisting,
+            RegionStorageMode defaultMode, boolean includeUnlocked, boolean depositRemainingEmptyBoxes,
+            Map<String, Integer> items, Set<BlockPosition> excludedDestinations,
+            Set<BlockPosition> excludedEmptyBoxSources, boolean requireEmptyContainers,
+            Map<BlockPosition, Map<String, Integer>> priorOwnDeposits) {
+        public RangeDeposit {
+            if (requireEmptyContainers) refillExisting = false;
+            destinations = List.copyOf(destinations);
+            emptyBoxSources = List.copyOf(emptyBoxSources);
+            excludedDestinations = Set.copyOf(excludedDestinations);
+            excludedEmptyBoxSources = Set.copyOf(excludedEmptyBoxSources);
+            var prior = new LinkedHashMap<BlockPosition, Map<String, Integer>>();
+            priorOwnDeposits.forEach((position, counts) -> {
+                var itemsAtPosition = Map.copyOf(counts);
+                if (itemsAtPosition.entrySet().stream().anyMatch(e -> e.getKey().isBlank() || e.getValue() <= 0))
+                    throw new IllegalArgumentException("已存实物记录需要准确的物品标识和正数数量");
+                prior.put(position, itemsAtPosition);
+            });
+            priorOwnDeposits = Map.copyOf(prior);
+            if (items != null) {
+                items = Map.copyOf(items);
+                for (var item : items.entrySet()) {
+                    if (item.getKey().isBlank() || item.getValue() <= 0)
+                        throw new IllegalArgumentException("请提供准确的物品标识和正数数量");
+                    if (!depositRemainingEmptyBoxes && ItemIdentity.isEmptyBox(item.getKey()))
+                        throw new IllegalArgumentException("清单包含空潜影盒，请开启剩余空盒存入");
+                }
+            }
+            if (destinations.isEmpty()) throw new IllegalArgumentException("请选择存货目的地");
+            Objects.requireNonNull(defaultMode);
+            for (var refs : List.of(destinations, emptyBoxSources)) {
+                for (var ref : refs) {
+                    if (ref.type() != ResourceType.REGION && ref.type() != ResourceType.COORDINATE
+                            && ref.type() != ResourceType.WAREHOUSE) {
+                        throw new IllegalArgumentException("存货位置必须是坐标点、区域或仓库");
+                    }
+                }
+            }
+        }
+
+        public RangeDeposit(ResourceReference source, List<ResourceReference> destinations,
+                List<ResourceReference> emptyBoxSources, AreaBounds packingArea, boolean refillExisting,
+                RegionStorageMode defaultMode, boolean includeUnlocked, boolean depositRemainingEmptyBoxes,
+                Map<String, Integer> items, Set<BlockPosition> excludedDestinations,
+                Set<BlockPosition> excludedEmptyBoxSources, boolean requireEmptyContainers) {
+            this(source, destinations, emptyBoxSources, packingArea, refillExisting, defaultMode, includeUnlocked,
+                    depositRemainingEmptyBoxes, items, excludedDestinations, excludedEmptyBoxSources,
+                    requireEmptyContainers, Map.of());
+        }
+
+        public RangeDeposit(ResourceReference source, List<ResourceReference> destinations,
+                List<ResourceReference> emptyBoxSources, AreaBounds packingArea, boolean refillExisting,
+                RegionStorageMode defaultMode, boolean includeUnlocked, boolean depositRemainingEmptyBoxes,
+                Map<String, Integer> items, Set<BlockPosition> excludedDestinations,
+                Set<BlockPosition> excludedEmptyBoxSources) {
+            this(source, destinations, emptyBoxSources, packingArea, refillExisting, defaultMode,
+                    includeUnlocked, depositRemainingEmptyBoxes, items, excludedDestinations, excludedEmptyBoxSources, false);
+        }
+
+        public boolean allowsDestination(ContainerTarget target) {
+            return allows(target, excludedDestinations);
+        }
+
+        public boolean allowsEmptyBoxSource(ContainerTarget target) {
+            return allows(target, excludedEmptyBoxSources);
+        }
+
+        private static boolean allows(ContainerTarget target, Set<BlockPosition> excluded) {
+            return excluded.isEmpty() || target.entrances().stream().noneMatch(excluded::contains);
+        }
+
+        public RangeDeposit(ResourceReference source, List<ResourceReference> destinations,
+                List<ResourceReference> emptyBoxSources, AreaBounds packingArea, boolean refillExisting,
+                RegionStorageMode defaultMode, boolean includeUnlocked, boolean depositRemainingEmptyBoxes,
+                Map<String, Integer> items) {
+            this(source, destinations, emptyBoxSources, packingArea, refillExisting, defaultMode,
+                    includeUnlocked, depositRemainingEmptyBoxes, items, Set.of(), Set.of());
+        }
+
+        public RangeDeposit(ResourceReference source, List<ResourceReference> destinations,
+                List<ResourceReference> emptyBoxSources, AreaBounds packingArea, boolean refillExisting,
+                RegionStorageMode defaultMode, boolean includeUnlocked, boolean depositRemainingEmptyBoxes) {
+            this(source, destinations, emptyBoxSources, packingArea, refillExisting, defaultMode,
+                    includeUnlocked, depositRemainingEmptyBoxes, null);
+        }
+
+        public RangeDeposit(ResourceReference source, List<ResourceReference> destinations,
+                List<ResourceReference> emptyBoxSources, AreaBounds packingArea, boolean refillExisting,
+                RegionStorageMode defaultMode, boolean includeUnlocked) {
+            this(source, destinations, emptyBoxSources, packingArea, refillExisting, defaultMode, includeUnlocked, false);
+        }
+
+        public RangeDeposit(List<ResourceReference> destinations) {
+            this(null, destinations, List.of(), null, true, RegionStorageMode.NORMAL, true);
+        }
+
+        public RangeDeposit(ResourceReference destination) {
+            this(List.of(destination));
+        }
+    }
+
+    /** Snapshots use the original cargo keys. An intact incoming box counts once.
+     * Newly packed contents count only after the destination confirms the recovered box. */
+    public interface RangeTransfer extends TaskModuleExecutor {
+        Quantities quantities();
+        Optional<String> failureReason();
+
+        /** Confirmed cargo by physical destination, using the same units as quantities(). */
+        default Map<BlockPosition, Map<String, Integer>> confirmedByContainer() { return Map.of(); }
+
+        /** Exact surface items by physical destination, counting a delivered box as one.
+         * Empty-only transfers include prior deposits still attributed to the same batch. */
+        default Map<BlockPosition, Map<String, Integer>> ownDeposits() { return Map.of(); }
+
+        /** True only when this delivery confirmed every reachable destination full.
+         * Unchecked bins, stack space in ordinary storage and refillable boxes prevent confirmation. */
+        default boolean rangeFull() { return false; }
+
+        default long confirmedTotal() {
+            return quantities().confirmed().values().stream().mapToLong(Integer::longValue).sum();
+        }
+    }
+
+    /** Creates a lazy delivery. Only starting the returned executor may move or open containers. */
+    public RangeTransfer depositRange(RangeDeposit request) {
+        if (rangeDelivery == null) throw new UnsupportedOperationException("当前环境未提供仓库范围交付");
+        return rangeDelivery.apply(request);
     }
 
     /** Resolve an approved source without opening or moving to any container. */
@@ -292,7 +456,7 @@ public final class WarehouseModule {
         public void cancel() { requestStop(); }
     }
 
-    private record SourceBox(ContainerTarget source, String key) {}
+    private record SourceBox(ContainerTarget source, StoredBox box) {}
 
     private final ItemUse use;
     private final WarehouseStock stock;
@@ -302,11 +466,13 @@ public final class WarehouseModule {
     private final PackedStock packed;
     private final Function<ResourceReference, List<ContainerTarget>> resolveSources;
     private final Function<ResourceReference, Map<String, List<ContainerTarget>>> resolveCategories;
+    private final Function<RangeDeposit, RangeTransfer> rangeDelivery;
 
     private WarehouseModule(TaskExecutionContext context,
             Interaction open, BoxInteraction boxes,
             PackedStock packed, Function<ResourceReference, List<ContainerTarget>> resolveSources,
-            Function<ResourceReference, Map<String, List<ContainerTarget>>> resolveCategories, ItemUse use) {
+            Function<ResourceReference, Map<String, List<ContainerTarget>>> resolveCategories, ItemUse use,
+            Function<RangeDeposit, RangeTransfer> rangeDelivery) {
         this.use = Objects.requireNonNull(use);
         this.stock = context.workspace().warehouse();
         stock.useAreas(new WarehouseCacheAreas(context.warehouses(), context.regions(),
@@ -317,6 +483,7 @@ public final class WarehouseModule {
         this.packed = packed;
         this.resolveSources = resolveSources;
         this.resolveCategories = resolveCategories;
+        this.rangeDelivery = rangeDelivery;
     }
 
     public static WarehouseModule forContext(TaskExecutionContext context,
@@ -342,19 +509,26 @@ public final class WarehouseModule {
     /** For providers that already supply an approved, fixed range of containers. */
     public static WarehouseModule forContext(TaskExecutionContext context, Interaction open,
             BoxInteraction boxes, PackedStock packed, Function<ResourceReference, List<ContainerTarget>> sources) {
-        return new WarehouseModule(context, open, boxes, packed, sources, null, ItemUse.STORAGE);
+        return new WarehouseModule(context, open, boxes, packed, sources, null, ItemUse.STORAGE, null);
     }
 
     public static WarehouseModule forContext(TaskExecutionContext context, Interaction open,
             BoxInteraction boxes, PackedStock packed, Function<ResourceReference, List<ContainerTarget>> sources,
             Function<ResourceReference, Map<String, List<ContainerTarget>>> categories) {
+        return forContext(context, open, boxes, packed, sources, categories, null);
+    }
+
+    public static WarehouseModule forContext(TaskExecutionContext context, Interaction open,
+            BoxInteraction boxes, PackedStock packed, Function<ResourceReference, List<ContainerTarget>> sources,
+            Function<ResourceReference, Map<String, List<ContainerTarget>>> categories,
+            Function<RangeDeposit, RangeTransfer> rangeDelivery) {
         return new WarehouseModule(context, open, boxes, packed, sources,
-                Objects.requireNonNull(categories), ItemUse.STORAGE);
+                Objects.requireNonNull(categories), ItemUse.STORAGE, rangeDelivery);
     }
 
     /** Independent request rules over the same physical inventory. */
     public WarehouseModule forUse(ItemUse use) {
-        return new WarehouseModule(context, open, boxes, packed, resolveSources, resolveCategories, use);
+        return new WarehouseModule(context, open, boxes, packed, resolveSources, resolveCategories, use, rangeDelivery);
     }
 
     public WarehouseVisit withdrawBox(ContainerTarget source, String exactKey) {
@@ -556,11 +730,22 @@ public final class WarehouseModule {
                 int wanted = Math.min(remaining.get(item.itemId()),
                         withdrawalCapacity(contents.get(), item, WithdrawalPlacement.CARGO));
                 if (wanted == 0) return limited(Limit.CAPACITY, "背包没有可用容量");
-                var box = sourceBoxes.removeFirst();
-                target = box.source();
+                var loan = sourceBoxes.removeFirst();
+                target = loan.source();
+                var box = loan.box();
                 dev.stowling.v2.runtime.TaskTrace.event("DECISION", "warehouse.unpack",
                         "散货不足，来源箱=" + target.position() + "，盒子=" + box.key() + "，需求=" + wanted);
-                unpacking = packed.unpack(target, box.key(), item, wanted, use);
+                var demand = new ArrayList<Item>();
+                demand.add(new Item(item.itemId(), wanted, item.stackLimit()));
+                for (int i = itemIndex + 1; i < items.size(); i++) {
+                    var other = items.get(i);
+                    var id = other.itemId();
+                    if (!remaining.containsKey(id) || use.total(box.contents(), id) == 0) continue;
+                    if (!withdrawalRoutes.isEmpty()
+                            && !withdrawalRoutes.getOrDefault(id, Set.of()).contains(stock.position(target))) continue;
+                    demand.add(new Item(id, remaining.get(id), other.stackLimit()));
+                }
+                unpacking = packed.unpack(target, box.key(), List.copyOf(demand), use);
                 return settleBox(unpacking.start());
             }
             target = candidates.get(next++);
@@ -637,8 +822,8 @@ public final class WarehouseModule {
 
                 private TaskModuleResult receive(ContainerTransferResult result) {
                     if (result.state() == ContainerTransferState.PENDING) return TaskModuleResult.waiting(result.message());
-                    recordDeposit(result.transferred(), confirmed);
-                    recordDeposit(result.unconfirmed(), unconfirmed);
+                    recordQuantities(result.transferred(), confirmed);
+                    recordQuantities(result.unconfirmed(), unconfirmed);
                     return result.state() == ContainerTransferState.SUCCEEDED && result.remaining().isEmpty()
                             ? TaskModuleResult.succeeded(result.message()) : TaskModuleResult.failed(result.message());
                 }
@@ -649,7 +834,7 @@ public final class WarehouseModule {
             };
         }
 
-        private void recordDeposit(Map<String, Integer> exactCounts, Map<String, Integer> totals) {
+        private void recordQuantities(Map<String, Integer> exactCounts, Map<String, Integer> totals) {
             exactCounts.forEach((key, count) -> {
                 String id = use.requestId(ItemIdentity.base(key));
                 totals.merge(id, count, Math::addExact);
@@ -717,7 +902,7 @@ public final class WarehouseModule {
                 for (var box : packed.boxesAt(target)) {
                     if (use.total(box.contents(), id) == 0) continue;
                     for (int i = 0; i < box.count(); i++) {
-                        sourceBoxes.addLast(new SourceBox(target, box.key()));
+                        sourceBoxes.addLast(new SourceBox(target, box));
                     }
                 }
             }
@@ -732,11 +917,8 @@ public final class WarehouseModule {
             String id = items.get(itemIndex).itemId();
             if (receipt != null) {
                 context.inventory().recordWithdrawn(context.workspace().inventoryAccount(), receipt.transferred());
-                if (receipt.confirmedCount() > 0) confirmed.merge(id, receipt.confirmedCount(), Math::addExact);
-                if (receipt.unknownCount() > 0) unconfirmed.put(id, receipt.unknownCount());
-                int left = remaining.get(id) - receipt.confirmedCount() - receipt.unknownCount();
-                if (left == 0) remaining.remove(id);
-                else remaining.put(id, left);
+                recordQuantities(receipt.transferred(), confirmed);
+                recordQuantities(receipt.unconfirmed(), unconfirmed);
             }
             // Material uncertainty is already counted under the requested ID. Keep other entries by exact key.
             result.unconfirmed().forEach((key, count) -> {
@@ -756,7 +938,9 @@ public final class WarehouseModule {
         private TaskModuleResult nextItem(String reason) {
             if (reason != null) reasons.add(items.get(itemIndex).itemId() + " " + reason);
             fallback = false;
-            itemIndex++;
+            do {
+                itemIndex++;
+            } while (itemIndex < items.size() && !remaining.containsKey(items.get(itemIndex).itemId()));
             sourceBoxes.clear();
             candidates = null;
             return itemIndex == items.size() ? finish() : TaskModuleResult.running("处理下一种物品");

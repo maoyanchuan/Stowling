@@ -26,6 +26,7 @@ import dev.stowling.v2.model.CoordinateCatalog;
 import dev.stowling.v2.model.TaskFolderDefinition;
 import dev.stowling.v2.model.MaterialRequirements;
 import dev.stowling.v2.model.RegionDefinition;
+import dev.stowling.v2.model.RegionStorageMode;
 import dev.stowling.v2.model.TaskCleanupPolicy;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskInterruptionMode;
@@ -70,6 +71,8 @@ class MaterialCollectionAcceptanceTest {
     private static final RegionDefinition BOX_AREA = new RegionDefinition(UUID.randomUUID(), "空盒仓库",
             14, 64, 0, 15, 64, 0);
     private final MaterialCollectionWorld world = new MaterialCollectionWorld();
+    private RegionDefinition deliveryArea = DELIVERY_AREA;
+    private RegionDefinition sourceArea = AREA;
     private final UUID taskId = UUID.randomUUID();
     @TempDir Path directory;
     private TaskRunManager manager;
@@ -86,6 +89,138 @@ class MaterialCollectionAcceptanceTest {
 
     private static CoordinatePoint point(String name, BlockPosition p) {
         return new CoordinatePoint(UUID.randomUUID(), name, p.x(), p.y(), p.z());
+    }
+
+    private static RegionDefinition storage(RegionDefinition region, boolean enabled, RegionStorageMode mode) {
+        return new RegionDefinition(region.id(), region.name(), region.firstX(), region.firstY(), region.firstZ(),
+                region.secondX(), region.secondY(), region.secondZ(), enabled, mode);
+    }
+
+    private void actions(int boxes, int openings, int pickups, int deposits) {
+        assertEquals(boxes, world.placements, world.visits::toString);
+        assertEquals(boxes, world.recoveries);
+        assertEquals(openings, world.opens.size(), world.opens::toString);
+        assertEquals(pickups, offers(SOURCE, true).size(), world.visits::toString);
+        assertEquals(deposits, offers(DELIVERY, false).size(), world.visits::toString);
+    }
+
+    private void twoMaterials(boolean boxed, boolean pure) {
+        world.chest(SOURCE, glass(8), new ItemStack(Items.STONE, 5));
+        world.chest(SUPPLY, new ItemStack(Items.SHULKER_BOX), new ItemStack(Items.SHULKER_BOX));
+        save("{\"minecraft:glass\":8,\"minecraft:stone\":5}", REGION, Map.of(
+                "targetRef", "region:" + DELIVERY_AREA.id(), "boxedDelivery", Boolean.toString(boxed),
+                "singleMaterialBoxes", Boolean.toString(pure), "deliveryMode", "INDEPENDENT"));
+        run(TaskRunState.SUCCEEDED);
+        var history = manager.materialHistory().forTask(taskId).getFirst();
+        assertEquals(Map.of(GLASS, 8, "minecraft:stone", 5), history.delivered());
+        assertEquals(history.delivered(), history.chests().getFirst().items());
+        assertEquals(Map.of(), history.remaining());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void disabledStorageUsesTaskDefaults(boolean boxed) {
+        deliveryArea = storage(DELIVERY_AREA, false, RegionStorageMode.BOX_PURE);
+        twoMaterials(boxed, false);
+        var history = manager.materialHistory().forTask(taskId).getFirst();
+        assertEquals(boxed ? "混杂盒" : "散装", history.packing());
+        if (boxed) {
+            assertEquals(1, stock(DELIVERY).size());
+            assertEquals(history.delivered(), MinecraftDroppedItemObserver.boxContents(world.containers.get(DELIVERY).getItem(0)));
+        } else assertEquals(history.delivered(), stock(DELIVERY));
+        actions(boxed ? 1 : 0, boxed ? 8 : 4, 2, 1);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void pureStorageOverridesLooseAndMixed(boolean boxed) {
+        deliveryArea = storage(DELIVERY_AREA, true, RegionStorageMode.BOX_PURE);
+        twoMaterials(boxed, false);
+        assertEquals("纯净盒", manager.materialHistory().forTask(taskId).getFirst().packing());
+        assertEquals(java.util.Set.of(Map.of(GLASS, 8), Map.of("minecraft:stone", 5)),
+                world.containers.get(DELIVERY).getItems().stream().filter(s -> !s.isEmpty())
+                        .map(MinecraftDroppedItemObserver::boxContents).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(1, offers(SUPPLY, true).size());
+        actions(2, 10, 2, 2);
+    }
+
+    @Test void normalStorageOverridesBoxed() {
+        deliveryArea = storage(DELIVERY_AREA, true, RegionStorageMode.NORMAL);
+        twoMaterials(true, true);
+        assertEquals("散装", manager.materialHistory().forTask(taskId).getFirst().packing());
+        assertEquals(Map.of(GLASS, 8, "minecraft:stone", 5), stock(DELIVERY));
+        assertTrue(offers(SUPPLY, true).isEmpty());
+        actions(0, 4, 2, 1);
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"TOP_UP", "APPEND", "INDEPENDENT"})
+    void storageUsesExistingHalfOnlyForSharedDeliveries(String mode) {
+        deliveryArea = storage(DELIVERY_AREA, true, RegionStorageMode.BOX_PURE);
+        var half = named(new ItemStack(Items.SHULKER_BOX), "原有半盒");
+        half.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(List.of(glass(3))));
+        world.chest(DELIVERY, half);
+        var second = MaterialCollectionWorld.at(13);
+        world.chest(second);
+        var empty = new ItemStack(Items.DYED_SHULKER_BOX.blue());
+        world.chest(SUPPLY, empty);
+        world.chest(SOURCE, glass(10));
+        save("{\"minecraft:glass\":10}", REGION, Map.of("deliveryMode", mode,
+                "targetRef", "region:" + DELIVERY_AREA.id()));
+        run(TaskRunState.SUCCEEDED);
+        boolean separate = mode.equals("INDEPENDENT");
+        int delivered = mode.equals("TOP_UP") ? 7 : 10;
+        var history = manager.materialHistory().forTask(taskId).getFirst();
+        assertEquals(Map.of(GLASS, delivered), history.delivered());
+        assertEquals(separate ? second : DELIVERY, history.chests().getFirst().position());
+        assertEquals(Map.of(GLASS, delivered), history.chests().getFirst().items());
+        assertBox(DELIVERY, half, separate ? 3 : delivered + 3);
+        if (separate) assertBox(second, empty, 10);
+        else assertTrue(stock(second).isEmpty());
+        assertEquals(separate ? 1 : 0, offers(SUPPLY, true).size());
+        assertEquals(separate ? 0 : 1, offers(DELIVERY, true).size());
+        assertEquals(separate ? 1 : 0, offers(second, false).size());
+        actions(1, separate ? 8 : mode.equals("TOP_UP") ? 7 : 5, 1, separate ? 0 : 1);
+    }
+
+    @Test void savedWarehouseUnpacksTwoMaterialsInOneVisitToTheBox() {
+        sourceArea = storage(AREA, true, RegionStorageMode.BOX_MIXED);
+        var box = new ItemStack(Items.SHULKER_BOX);
+        box.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(List.of(glass(12), new ItemStack(Items.STONE, 5))));
+        world.chest(SOURCE, box);
+        var warehouseId = UUID.randomUUID();
+        var catalog = CoordinateCatalog.EMPTY.editWarehouse(warehouseId, "材料仓库", List.of(REGION, "region:" + BOX_AREA.id()));
+        save("{\"minecraft:glass\":8,\"minecraft:stone\":5}", "warehouse:" + warehouseId, Map.of(), List.of(ZONE), catalog);
+        run(TaskRunState.SUCCEEDED);
+        assertBox(SOURCE, box, 4);
+        assertEquals(Map.of(GLASS, 8, "minecraft:stone", 5), stock(DELIVERY));
+        assertEquals(List.of(Map.of(GLASS, 8, "minecraft:stone", 5)), offers(SITE, true));
+        assertEquals(1, offers(SOURCE, false).size());
+        actions(1, 6, 2, 1);
+    }
+
+    @Test void forcedBoxStorageStopsWhenOutOfShells() {
+        deliveryArea = storage(DELIVERY_AREA, true, RegionStorageMode.BOX_MIXED);
+        world.chest(SOURCE, glass(8));
+        save("{\"minecraft:glass\":8}", REGION, Map.of("targetRef", "region:" + DELIVERY_AREA.id()));
+        reports(run(TaskRunState.INTERRUPTION_FAILED), "缺少可用空盒", "未交 {minecraft:glass=8}");
+        assertTrue(stock(DELIVERY).isEmpty());
+        assertEquals(Map.of(GLASS, 8), counts(world.backpack));
+        actions(0, 4, 1, 0);
+    }
+
+    @Test void fullBoxStorageCannotReceiveLooseItemsDuringCleanup() {
+        deliveryArea = storage(DELIVERY_AREA, true, RegionStorageMode.BOX_PURE);
+        var full = new ItemStack[27];
+        java.util.Arrays.setAll(full, i -> new ItemStack(Items.DIRT, 64));
+        world.chest(DELIVERY, full);
+        world.chest(SOURCE, glass(8));
+        world.chest(SUPPLY, new ItemStack(Items.SHULKER_BOX));
+        var target = "region:" + deliveryArea.id();
+        save("{\"minecraft:glass\":8}", REGION, Map.of("targetRef", target), List.of(ZONE), CoordinateCatalog.EMPTY,
+                new TaskCleanupPolicy(target, TaskResumeMode.RESTART, List.of("coordinate:" + BOXES.id()), null));
+        reports(run(TaskRunState.INTERRUPTION_FAILED), "没有可用空间", "未交 {minecraft:glass=8}");
+        assertEquals(Map.of("minecraft:dirt", 27 * 64), stock(DELIVERY));
+        assertEquals(Map.of(GLASS, 8), counts(world.backpack));
+        assertEquals(List.of(DELIVERY, SOURCE, DELIVERY), world.opens);
+        actions(0, 3, 1, 0);
     }
 
     private void save(String materials, String source, Map<String, String> options) {
@@ -110,7 +245,7 @@ class MaterialCollectionAcceptanceTest {
         var store = new ConfigStore(directory.resolve("tasks.json"));
         var initial = store.loadOrReset();
         store.save(initial.revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
-                List.of(TARGET, BOXES), List.of(task), List.of(AREA, BOX_AREA, DELIVERY_AREA), zones).withCoordinateCatalog(catalog));
+                List.of(TARGET, BOXES), List.of(task), List.of(sourceArea, BOX_AREA, deliveryArea), zones).withCoordinateCatalog(catalog));
         service = new V2ControlServiceImpl(store, manager, List::of);
     }
 
@@ -203,8 +338,14 @@ class MaterialCollectionAcceptanceTest {
     }
 
     private UUID yieldAfterFirstDelivery() {
+        return yieldAfterFirstDelivery(false);
+    }
+
+    private UUID yieldAfterFirstDelivery(boolean boxed) {
         world.chest(SOURCE, glass(12), new ItemStack(Items.STONE, 9));
-        save("{\"minecraft:glass\":12,\"minecraft:stone\":9}", REGION, Map.of("deliveryMode", "INDEPENDENT"));
+        if (boxed) world.chest(SUPPLY, new ItemStack(Items.SHULKER_BOX), new ItemStack(Items.SHULKER_BOX));
+        save("{\"minecraft:glass\":12,\"minecraft:stone\":9}", REGION, Map.of("deliveryMode", "INDEPENDENT",
+                "boxedDelivery", Boolean.toString(boxed)));
         var id = service.runTask(taskId).runId();
         var move = new TaskDefinition(UUID.randomUUID(), "等待任务", List.of(
                 TaskStep.action(UUID.randomUUID(), "MOVE_TO_COORDINATE", Map.of("targetRef", "coordinate:" + TARGET.id()))));
@@ -215,6 +356,22 @@ class MaterialCollectionAcceptanceTest {
         assertEquals(1, stock(DELIVERY).size());
         assertTrue(counts(world.backpack).isEmpty());
         return id;
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void resumeIndependentReusesItsPhysicalChestWithoutRepeatingCredit(boolean boxed) {
+        var id = yieldAfterFirstDelivery(boxed);
+        finish(id, TaskRunState.SUCCEEDED);
+        var entries = manager.materialHistory().forTask(taskId);
+        assertEquals(1, entries.size());
+        var history = entries.getFirst();
+        assertEquals(Map.of(GLASS, 12, "minecraft:stone", 9), history.delivered());
+        assertEquals(Map.of(), history.remaining());
+        assertEquals(1, history.chests().size());
+        assertEquals(history.delivered(), history.chests().getFirst().items());
+        assertEquals(2, stock(DELIVERY).size());
+        assertTrue(stock(SOURCE).isEmpty());
+        actions(boxed ? 2 : 0, boxed ? 14 : 6, 2, 2);
     }
 
     @Test void stagedHandoffWaitsWhenAnUnrelatedItemAppearsInTheOnlyChest() {
@@ -453,6 +610,11 @@ class MaterialCollectionAcceptanceTest {
         for (int i = 0; i < 100 && !world.awaitingCancel; i++) manager.tick();
         assertTrue(world.awaitingCancel, () -> manager.runs().toString());
         service.cancelRun(runId);
+        // An already submitted deposit can receive its server acknowledgement after cancellation.
+        manager.tick();
+        assertEquals(TaskRunState.INTERRUPTING, manager.status().orElseThrow().state());
+        assertTrue(stock(DELIVERY).isEmpty());
+        world.receiptReleased = true;
         var result = finish(runId, TaskRunState.CANCELLED);
         reports(result, "本次已取 {minecraft:glass=10}", "已交 {minecraft:glass=3}", "未交 {minecraft:glass=7}");
         assertEquals(Map.of(GLASS, 3), stock(DELIVERY));
@@ -517,26 +679,43 @@ class MaterialCollectionAcceptanceTest {
         assertTrue(world.reads.isEmpty() && world.visits.isEmpty());
     }
 
-    @Test void noSecondEmptyBoxPreservesTheFirstConfirmedBoxDelivery() {
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void noSecondEmptyBoxPreservesTheFirstConfirmedBoxDelivery(boolean returnRemainder) {
         world.chest(SUPPLY, new ItemStack(Items.SHULKER_BOX));
         world.chest(SOURCE, glass(8), new ItemStack(Items.IRON_INGOT, 5));
         save("{\"minecraft:glass\":8,\"minecraft:iron_ingot\":5}", REGION,
-                Map.of("boxedDelivery", "true", "singleMaterialBoxes", "true"));
-        var result = run(TaskRunState.FAILED);
-        reports(result, "未能取得打包空盒", "已交 {minecraft:glass=8}", "未交 {minecraft:iron_ingot=5}");
-        assertBox(DELIVERY, new ItemStack(Items.SHULKER_BOX), 8);
-        assertEquals(1, offers(DELIVERY, false).size());
+                Map.of("boxedDelivery", "true", "singleMaterialBoxes", "true"), List.of(ZONE), CoordinateCatalog.EMPTY,
+                new TaskCleanupPolicy(returnRemainder ? REGION : null, TaskResumeMode.RESTART,
+                        List.of("coordinate:" + BOXES.id()), null));
+        var result = run(returnRemainder ? TaskRunState.FAILED : TaskRunState.INTERRUPTION_FAILED);
+        var packed = MinecraftDroppedItemObserver.boxContents(world.containers.get(DELIVERY).getItem(0));
+        var remaining = returnRemainder ? stock(SOURCE) : counts(world.backpack);
+        assertEquals(java.util.Set.of(Map.of(GLASS, 8), Map.of("minecraft:iron_ingot", 5)), java.util.Set.of(packed, remaining));
+        reports(result, "缺少可用空盒", "已交 " + packed, "未交 " + remaining);
+        if (returnRemainder) {
+            var history = manager.materialHistory().forTask(taskId).getFirst();
+            assertEquals(packed, history.delivered());
+            assertEquals(remaining, history.remaining());
+            assertTrue(world.backpack.isEmpty());
+        } else assertTrue(stock(SOURCE).isEmpty());
+        assertEquals(1, stock(DELIVERY).size());
+        assertEquals(returnRemainder ? 1 : 0, offers(SOURCE, false).size());
+        actions(1, returnRemainder ? 10 : 9, 2, 1);
     }
 
-    @Test void oneFreeSlotForcesTwoBatchesAndTheSecondTakesOnlySix() {
+    @ParameterizedTest @ValueSource(strings = {"TOP_UP", "INDEPENDENT"})
+    void oneFreeSlotForcesTwoBatchesAndTheSecondTakesOnlySix(String mode) {
         for (int i = 0; i < 35; i++) world.backpack.setItem(i, new ItemStack(Items.STONE, 64));
         world.chest(SOURCE, glass(64), glass(64));
-        glassTask(70, false);
+        save("{\"minecraft:glass\":70}", REGION, Map.of("deliveryMode", mode));
         reports(run(TaskRunState.SUCCEEDED), "已交 {minecraft:glass=70}", "未交 {}");
         assertEquals(List.of(Map.of(GLASS, 64), Map.of(GLASS, 6)), offers(SOURCE, true));
         assertEquals(List.of(Map.of(GLASS, 64), Map.of(GLASS, 6)), offers(DELIVERY, false));
         assertEquals(Map.of(GLASS, 58), stock(SOURCE));
         assertEquals(Map.of(GLASS, 70), stock(DELIVERY));
+        assertEquals(Map.of(GLASS, 70), manager.materialHistory().forTask(taskId).getFirst().delivered());
+        assertEquals(List.of(DELIVERY, SOURCE, DELIVERY, SOURCE, DELIVERY), world.opens);
+        actions(0, 5, 2, 2);
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})

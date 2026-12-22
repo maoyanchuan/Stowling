@@ -12,9 +12,11 @@ import dev.stowling.v2.cache.CategoryMarkerCacheStore;
 import dev.stowling.v2.cache.CategoryMarkerCacheStore.Visibility;
 import dev.stowling.v2.config.ConfigStore;
 import dev.stowling.v2.config.StorageSettingsStore;
+import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
+import dev.stowling.v2.model.RegionDefinition;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -142,28 +144,33 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
 
     private WarehouseInventory read(View view) {
         observeContext();
-        if (minecraft.level == null || minecraft.player == null) {
-            return snapshot("DISCONNECTED", "请先进入世界，库存仅读取当前连接的记忆库。", "",
-                    List.of(), view);
+        boolean connected = minecraft.level != null && minecraft.player != null;
+        String dimension = connected ? minecraft.level.dimension().identifier().toString() : "";
+        var config = configs.read().config();
+        Visibility current = visibility(dimension);
+        var areas = inventoryAreas(config, dimension, view == View.DISPLAY ? current.visible() : Set.of());
+        if (!connected) {
+            return new WarehouseInventory("DISCONNECTED", "请先进入世界，库存仅读取当前连接的记忆库。", "",
+                    Instant.now(), List.of(), areas.entries());
         }
-        String dimension = minecraft.level.dimension().identifier().toString();
         if (activeBank == null) {
-            return snapshot("NO_MEMORY_BANK", "Chest Tracker 尚未加载记忆库，请先打开一个箱子。",
-                    dimension, List.of(), view);
+            return new WarehouseInventory("NO_MEMORY_BANK", "Chest Tracker 尚未加载记忆库，请先打开一个箱子。",
+                    dimension, Instant.now(), List.of(), areas.entries());
         }
         List<WarehouseInventory.Container> containers = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         List<AreaBounds> warehouseAreas = java.util.stream.Stream.concat(
                 storageSettings.overflowRegions().stream(),
                 storageSettings.robotWarehouseRegions(null).stream())
-                .map(region -> new AreaBounds(region.firstX(), region.firstY(), region.firstZ(),
-                        region.secondX(), region.secondY(), region.secondZ())).toList();
+                .map(ChestTrackerInventorySource::bounds).toList();
         for (var bankEntry : activeBank.getAllMemories().entrySet()) {
             var key = bankEntry.getKey();
             if (key.equals(CommonKeys.ENDER_CHEST_KEY) || key.equals(CommonKeys.SHARE_ENDER_CHEST)) {
                 continue;
             }
             String dimensionId = key.toString();
+            var displayStorage = view == View.DISPLAY && dimension.equals(dimensionId)
+                    ? areas.storage() : List.<AreaBounds>of();
             var warehousePoints = new HashSet<>(storageSettings.overflowPositions(dimensionId));
             warehousePoints.addAll(storageSettings.robotWarehousePositions(dimensionId, null));
             for (var entry : bankEntry.getValue().getMemories().entrySet()) {
@@ -174,8 +181,7 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
                 List<BlockPosition> positions = new ArrayList<>();
                 positions.add(position(entry.getKey()));
                 memory.otherPositions().forEach(point -> positions.add(position(point)));
-                if (positions.stream().anyMatch(point -> warehousePoints.contains(point)
-                        || warehouseAreas.stream().anyMatch(area -> area.contains(point)))) {
+                if (excludedFacility(positions, warehousePoints, warehouseAreas, displayStorage)) {
                     continue;
                 }
                 if (positions.stream().anyMatch(point ->
@@ -200,13 +206,6 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
         Set<String> retained = containers.stream().map(WarehouseInventory.Container::id)
                 .collect(java.util.stream.Collectors.toSet());
         cached.keySet().retainAll(retained);
-        return snapshot("READY", "Chest Tracker 最近记录；未打开的容器与外部改动需重新核对。",
-                dimension, containers, view);
-    }
-
-    private WarehouseInventory snapshot(String state, String message, String dimension,
-            List<WarehouseInventory.Container> containers, View view) {
-        var config = configs.read().config();
         var zones = config.categoryZones();
         List<AreaBounds> recognitionAreas = zones.stream().flatMap(zone -> zone.bindings().stream())
                 .map(CategoryBindingDefinition::markerArea).toList();
@@ -214,7 +213,6 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
                 .map(CategoryBindingDefinition::storageArea).toList();
         List<AreaBounds> sampleAreas = view == View.MATERIAL ? markerAreas(zones) : List.of();
         Map<String, Visibility> markersByDimension = new LinkedHashMap<>();
-        Visibility current = visibility(dimension);
         if (view != View.RAW) {
             containers = containers.stream().filter(stock -> {
                 Visibility markers = markersByDimension.computeIfAbsent(stock.dimension(),
@@ -224,18 +222,51 @@ public final class ChestTrackerInventorySource implements Supplier<WarehouseInve
                         recognitionAreas, storageAreas, sampleAreas, markers.known(), allowed);
             }).toList();
         }
-        Set<BlockPosition> allowedMarkers = view == View.DISPLAY ? current.visible() : Set.of();
+        return new WarehouseInventory("READY", "Chest Tracker 最近记录；未打开的容器与外部改动需重新核对。",
+                dimension, Instant.now(), containers, areas.entries());
+    }
+
+    static boolean excludedFacility(List<BlockPosition> positions, Set<BlockPosition> points,
+            List<AreaBounds> facilities, List<AreaBounds> displayStorage) {
+        return (positions.stream().anyMatch(points::contains) || inAreas(positions, facilities))
+                && !inAreas(positions, displayStorage);
+    }
+
+    private static AreaBounds bounds(RegionDefinition region) {
+        return new AreaBounds(region.firstX(), region.firstY(), region.firstZ(),
+                region.secondX(), region.secondY(), region.secondZ());
+    }
+
+    record InventoryAreas(List<WarehouseInventory.Area> entries, List<AreaBounds> storage) {}
+
+    static InventoryAreas inventoryAreas(AppConfig config, String dimension, Set<BlockPosition> allowedMarkers) {
         List<WarehouseInventory.Area> areas = new ArrayList<>();
+        var storage = new HashSet<AreaBounds>();
+        var members = new LinkedHashMap<String, AreaBounds>();
         for (var region : config.regions()) {
-            areas.add(new WarehouseInventory.Area("region:" + region.id(), "区域 · " + region.name(),
-                    dimension, List.of(new AreaBounds(region.firstX(), region.firstY(),
-                            region.firstZ(), region.secondX(), region.secondY(), region.secondZ())),
-                    region.name(), List.of()));
+            String id = "region:" + region.id();
+            var bounds = bounds(region);
+            members.put(id, bounds);
+            if (region.storageEnabled()) storage.add(bounds);
+            areas.add(new WarehouseInventory.Area(id, "区域 · " + region.name(),
+                    dimension, List.of(bounds), region.name(), List.of()));
         }
         for (var zone : config.categoryZones()) {
             areas.add(zoneArea(zone, dimension, allowedMarkers));
         }
-        return new WarehouseInventory(state, message, dimension, Instant.now(), containers, areas);
+        for (var point : config.coordinates()) {
+            if (point.dimension() != null && !point.dimension().equals(dimension)) continue;
+            members.put("coordinate:" + point.id(), new AreaBounds(point.x(), point.y(), point.z(),
+                    point.x(), point.y(), point.z()));
+        }
+        for (var warehouse : config.coordinateCatalog().warehouses()) {
+            var layout = warehouse.members().stream().map(members::get)
+                    .filter(java.util.Objects::nonNull).distinct().toList();
+            storage.addAll(layout);
+            areas.add(new WarehouseInventory.Area("warehouse:" + warehouse.id(), "仓库 · " + warehouse.name(),
+                    dimension, layout, warehouse.name(), List.of()));
+        }
+        return new InventoryAreas(areas, List.copyOf(storage));
     }
 
     static WarehouseInventory.Area zoneArea(CategoryZoneDefinition zone, String dimension,

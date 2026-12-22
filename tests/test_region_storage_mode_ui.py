@@ -33,8 +33,22 @@ process.stdout.write(JSON.stringify(vm.runInThisContext(`(${expression})`)));
     return json.loads(completed.stdout)
 
 
-@pytest.mark.parametrize("mode", ["NORMAL", "BOX_MIXED", "BOX_PURE"])
-def test_coordinate_editor_model_serializes_and_loads_region_storage_mode(mode: str) -> None:
+@pytest.mark.parametrize(
+    ("storage_enabled", "mode", "expected_enabled"),
+    [
+        (False, "NORMAL", False),
+        (True, "NORMAL", True),
+        (True, "BOX_MIXED", True),
+        (True, "BOX_PURE", True),
+        (None, "NORMAL", False),
+        (None, "BOX_MIXED", True),
+        (None, "BOX_PURE", True),
+    ],
+)
+def test_coordinate_editor_model_serializes_and_loads_region_storage_mode(
+    storage_enabled: bool | None, mode: str, expected_enabled: bool
+) -> None:
+    enabled_prop = "" if storage_enabled is None else f"storageEnabled: {json.dumps(storage_enabled)},"
     result = _run_model(f"""(() => {{
         const Model = window.StowlingCoordinateEditorModel;
         const loaded = Model.resources({{
@@ -42,6 +56,7 @@ def test_coordinate_editor_model_serializes_and_loads_region_storage_mode(mode: 
                 id: "r1", name: "溢出大仓",
                 firstX: 0, firstY: 64, firstZ: 0,
                 secondX: 5, secondY: 66, secondZ: 5,
+                {enabled_prop}
                 storageMode: {json.dumps(mode)}
             }}],
             coordinates: [], categoryZones: [], catalog: {{}}
@@ -55,9 +70,23 @@ def test_coordinate_editor_model_serializes_and_loads_region_storage_mode(mode: 
             }}],
             coordinates: [], categoryZones: [], catalog: {{}}
         }})[0];
-        return {{loadedMode: loaded.storageMode, savedMode: saved.storageMode, legacyMode: legacyLoaded.storageMode}};
+        return {{
+            loadedEnabled: loaded.storageEnabled,
+            loadedMode: loaded.storageMode,
+            savedEnabled: saved.storageEnabled,
+            savedMode: saved.storageMode,
+            legacyEnabled: legacyLoaded.storageEnabled,
+            legacyMode: legacyLoaded.storageMode
+        }};
     }})()""")
-    assert result == {"loadedMode": mode, "savedMode": mode, "legacyMode": "NORMAL"}
+    assert result == {
+        "loadedEnabled": expected_enabled,
+        "loadedMode": mode,
+        "savedEnabled": expected_enabled,
+        "savedMode": mode,
+        "legacyEnabled": False,
+        "legacyMode": "NORMAL",
+    }
 
 
 def test_coordinate_page_region_storage_mode_dropdown_round_trip() -> None:
@@ -84,12 +113,20 @@ def test_coordinate_page_region_storage_mode_dropdown_round_trip() -> None:
                 "id": "r1", "name": "溢出大仓",
                 "firstX": 0, "firstY": 64, "firstZ": 0,
                 "secondX": 4, "secondY": 66, "secondZ": 4,
+                "storageEnabled": False,
                 "storageMode": "NORMAL",
             },
         }
         page.route("http://127.0.0.1:41999/**", lambda route: _serve_mock(route, html, state))
         page.goto("http://127.0.0.1:41999/coordinates.html")
         page.locator(".coordinate-item", has_text="溢出大仓").click()
+        toggle = page.locator("#region-storage-enabled")
+        mode_field = page.locator("#region-storage-mode-field")
+        assert not toggle.is_checked()
+        assert mode_field.is_hidden()
+        assert "普通散装" not in page.locator("#editor-subtitle").inner_text()
+        toggle.check()
+        assert mode_field.is_visible()
         trigger = page.locator("#region-storage-mode-trigger")
         assert "普通散装" in trigger.inner_text()
         trigger.click()
@@ -100,8 +137,19 @@ def test_coordinate_page_region_storage_mode_dropdown_round_trip() -> None:
         page.wait_for_function(
             "document.querySelector('#editor-subtitle').textContent.includes('盒装储存 · 纯盒')"
         )
+        assert page.evaluate("window.__savedRegions[0].storageEnabled") is True
         assert page.evaluate("window.__savedRegions[0].storageMode") == "BOX_PURE"
         assert "盒装储存 · 纯盒" in page.locator("#editor-subtitle").inner_text()
+        toggle.uncheck()
+        assert mode_field.is_hidden()
+        page.locator('#coordinate-form button[type="submit"]').click()
+        page.wait_for_function("window.__savedRegions.length === 2")
+        page.wait_for_function(
+            "!document.querySelector('#editor-subtitle').textContent.includes('盒装储存')"
+        )
+        assert page.evaluate("window.__savedRegions[1].storageEnabled") is False
+        assert page.evaluate("window.__savedRegions[1].storageMode") == "BOX_PURE"
+        assert "盒装储存" not in page.locator("#editor-subtitle").inner_text()
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         browser.close()
 
@@ -144,6 +192,7 @@ def _serve_mock(route: Any, html: str, state: dict[str, Any]) -> None:
             "id": "r1", "name": body["name"],
             "firstX": body["firstX"], "firstY": body["firstY"], "firstZ": body["firstZ"],
             "secondX": body["secondX"], "secondY": body["secondY"], "secondZ": body["secondZ"],
+            "storageEnabled": bool(body.get("storageEnabled", False)),
             "storageMode": body.get("storageMode", "NORMAL"),
         }
         route.fulfill(status=200, content_type="application/json", body=json.dumps({

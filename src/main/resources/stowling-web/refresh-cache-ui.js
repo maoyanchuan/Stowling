@@ -625,8 +625,12 @@
             window.StowlingResourcePicker.load()
         ]);
         locations = new Map();
-        for (const {value, label} of window.StowlingResourcePicker.folderOptions?.(resources) || []) {
+        for (const {value, label} of window.StowlingResourcePicker.folderOptions?.(
+                resources, ["category-zone", "region", "warehouse"]) || []) {
             locations.set(value, label);
+        }
+        for (const warehouse of resources.catalog?.warehouses || []) {
+            locations.set("warehouse:" + warehouse.id, "储存区 · " + warehouse.name);
         }
         for (const region of resources.regions || []) {
             locations.set("region:" + region.id, "区域 · " + region.name);

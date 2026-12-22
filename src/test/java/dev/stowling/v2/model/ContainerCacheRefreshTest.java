@@ -12,6 +12,17 @@ import org.junit.jupiter.api.Test;
 
 class ContainerCacheRefreshTest {
     @Test
+    void warehousesAreRefreshTargetsButNotMarkerLayoutsOrStandalonePoints() {
+        String warehouse = "warehouse:" + UUID.randomUUID();
+        var refresh = ContainerCacheRefresh.from(Map.of("targetRef", warehouse));
+        assertEquals(List.of(ResourceReference.parse(warehouse)), refresh.targets());
+        assertThrows(IllegalArgumentException.class, () -> ContainerCacheRefresh.from(
+                Map.of("targetRef", warehouse, "markerOnly", "true")));
+        assertThrows(IllegalArgumentException.class, () -> ContainerCacheRefresh.from(
+                Map.of("targetRef", "coordinate:" + UUID.randomUUID())));
+    }
+
+    @Test
     void orderedTargetsReadLegacySingleAndDeduplicateWithoutReordering() {
         String first = "region:" + UUID.randomUUID();
         String second = "category-zone:" + UUID.randomUUID();

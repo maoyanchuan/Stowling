@@ -4,6 +4,7 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
+import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
@@ -49,6 +50,7 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
     private List<AreaBounds> markers = List.of();
     private String name;
     private String dimension;
+    private boolean warehouseSelection;
     private CompletableFuture<WorldScanResult> scan;
     private WarehouseModule.Stocktake stocktake;
     private int areaTotal;
@@ -115,7 +117,7 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
 
     @Override
     public TaskModuleResult start() {
-        if (!selections.hasNext()) return terminal = TaskModuleResult.failed("未选择需要刷新的区域或分类区");
+        if (!selections.hasNext()) return terminal = TaskModuleResult.failed("未选择需要刷新的区域、仓库或分类区");
         return tick();
     }
 
@@ -163,7 +165,7 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
             if (result == null) return TaskModuleResult.waiting(areaLabel());
             scan = null;
             if (!result.succeeded()) {
-                if (!smart || section.binding() == null) return skipArea(result.error());
+                if (!warehouseSelection && (!smart || section.binding() == null)) return skipArea(result.error());
                 skippedSections++;
                 issues.add("「" + name + "」储存区 " + section.area() + " " + result.error());
             } else {
@@ -191,13 +193,32 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
     private TaskModuleResult select(ResourceReference ref) {
         name = ref.encode();
         dimension = currentDimension;
+        markers = List.of();
+        warehouseSelection = ref.type() == ResourceType.WAREHOUSE;
         if (ref.type() == ResourceType.REGION) {
             var region = context.regions().get(ref.uuid());
             if (region == null) return skipArea("区域不存在");
             name = region.name();
-            markers = List.of();
-            sections.add(new Section(new AreaBounds(region.firstX(), region.firstY(), region.firstZ(),
-                    region.secondX(), region.secondY(), region.secondZ()), null));
+            sections.add(regionSection(region));
+        } else if (warehouseSelection) {
+            var saved = context.warehouses().get(ref.uuid());
+            if (saved == null) return skipArea("仓库不存在");
+            name = saved.name();
+            for (var member : saved.members()) {
+                var location = ResourceReference.parse(member);
+                if (location.type() == ResourceType.REGION) {
+                    var region = context.regions().get(location.uuid());
+                    if (region == null) return skipArea("成员区域不存在：" + member);
+                    sections.add(regionSection(region));
+                } else {
+                    var point = context.coordinates().get(location.uuid());
+                    if (point == null) return skipArea("成员点位不存在：" + member);
+                    if (point.dimension() != null && !point.dimension().equals(currentDimension)) continue;
+                    sections.add(new Section(new AreaBounds(point.x(), point.y(), point.z(),
+                            point.x(), point.y(), point.z()), null));
+                }
+            }
+            if (sections.isEmpty()) return skipArea("当前维度没有仓库成员");
         } else {
             var zone = context.categoryZones().get(ref.uuid());
             if (zone == null) return skipArea("分类区不存在");
@@ -207,6 +228,11 @@ final class ContainerInventoryRefresh implements TaskModuleExecutor.Yieldable {
             for (var binding : zone.bindings()) sections.add(new Section(binding.storageArea(), binding));
         }
         return TaskModuleResult.running(areaLabel());
+    }
+
+    private static Section regionSection(RegionDefinition region) {
+        return new Section(new AreaBounds(region.firstX(), region.firstY(), region.firstZ(),
+                region.secondX(), region.secondY(), region.secondZ()), null);
     }
 
     private void collect(WorldScanResult result, CategoryBindingDefinition binding) {

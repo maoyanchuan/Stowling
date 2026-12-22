@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import static dev.stowling.v2.config.ConfigValidator.AUTO_EAT;
 import static dev.stowling.v2.model.ResourceType.CATEGORY_ZONE;
 import static dev.stowling.v2.model.ResourceType.FOLDER;
 import static dev.stowling.v2.model.ResourceType.REGION;
@@ -19,7 +20,7 @@ import static dev.stowling.v2.model.ResourceType.WAREHOUSE;
 
 /** Resolve saved folder choices once per run, without changing the saved task. */
 public final class TaskAreaSelection {
-    public static final Set<ResourceType> AREAS = Set.of(REGION, CATEGORY_ZONE, FOLDER);
+    public static final Set<ResourceType> AREAS = Set.of(REGION, CATEGORY_ZONE, WAREHOUSE, FOLDER);
     private static final Set<ResourceType> ZONES = Set.of(CATEGORY_ZONE);
     private static final Set<ResourceType> STOCK = Set.of(REGION, CATEGORY_ZONE, WAREHOUSE);
     private final AppConfig directory;
@@ -74,7 +75,7 @@ public final class TaskAreaSelection {
             }
             case TaskDefinition.AUTO_CRAFT_RESTOCK ->
                     CraftRestockConfig.from(step.parameters()).references().toList();
-            case ContainerCacheRefresh.MODULE, AutoClassifyDefinition.CLASSIFICATION_MODULE ->
+            case ContainerCacheRefresh.MODULE, AutoClassifyDefinition.CLASSIFICATION_MODULE, AUTO_EAT ->
                     ContainerCacheRefresh.readTargets(step.parameters());
             case MaterialRequirements.MODULE -> MaterialRequirements.sources(step.parameters());
             default -> List.of();
@@ -111,15 +112,19 @@ public final class TaskAreaSelection {
             return step;
         }
         var params = new LinkedHashMap<>(step.parameters());
-        if (MaterialRequirements.MODULE.equals(step.moduleId())) {
-            var sources = expand(MaterialRequirements.sources(params), AREAS);
+        if (AUTO_EAT.equals(step.moduleId())) {
+            var sources = expand(references(step), STOCK);
+            params.remove(ContainerCacheRefresh.TARGET_REF);
+            params.put(ContainerCacheRefresh.TARGET_REFS, encode(sources, "食物来源（区域、仓库或分类区）"));
+        } else if (MaterialRequirements.MODULE.equals(step.moduleId())) {
+            var sources = expand(MaterialRequirements.sources(params), MaterialRequirements.MATERIAL_SOURCES);
             params.remove(MaterialRequirements.SOURCE_ZONE_REF);
             params.put(MaterialRequirements.SOURCE_ZONE_REFS, encode(sources, "取货区域或分类区"));
         } else {
             boolean refresh = ContainerCacheRefresh.MODULE.equals(step.moduleId());
             var targets = expand(ContainerCacheRefresh.readTargets(params), refresh ? AREAS : ZONES);
             params.remove(ContainerCacheRefresh.TARGET_REF);
-            params.put(ContainerCacheRefresh.TARGET_REFS, encode(targets, refresh ? "区域或分类区" : "目标分类区"));
+            params.put(ContainerCacheRefresh.TARGET_REFS, encode(targets, refresh ? "区域、仓库或分类区" : "目标分类区"));
             if (restock != null) {
                 params.put("sources", stockSources(restock.sources()));
             }

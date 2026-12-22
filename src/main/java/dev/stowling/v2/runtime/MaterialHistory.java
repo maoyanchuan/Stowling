@@ -68,9 +68,12 @@ public final class MaterialHistory {
                 int left = n - existing.getOrDefault(id, 0) - delivered.getOrDefault(id, 0);
                 if (left > 0) remaining.put(id, left);
             });
-            String packing = !Boolean.parseBoolean(params.get(MaterialRequirements.BOXED_DELIVERY))
-                    ? "散装" : Boolean.parseBoolean(params.get(MaterialRequirements.SINGLE_MATERIAL_BOXES))
-                    ? "纯净盒" : "混杂盒";
+            String packing = switch (batch.packing == null
+                    ? MaterialRequirements.defaultStorageMode(params) : batch.packing) {
+                case NORMAL -> "散装";
+                case BOX_MIXED -> "混杂盒";
+                case BOX_PURE -> "纯净盒";
+            };
             var entry = new Entry(batch.id, run.taskId(), batch.scope, batch.dimension, run.updatedAt().toEpochMilli(),
                     run.state(), MaterialRequirements.deliveryMode(params).name(), packing, batch.required,
                     existing, Map.copyOf(delivered), Map.copyOf(remaining), List.copyOf(chests));

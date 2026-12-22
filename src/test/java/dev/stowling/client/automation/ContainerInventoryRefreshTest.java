@@ -10,6 +10,7 @@ import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.NavigationPort;
 import dev.stowling.automation.NavigationStatus;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryPositionDraft;
@@ -17,6 +18,8 @@ import dev.stowling.v2.model.CategoryStandingPlan;
 import dev.stowling.v2.model.CategoryStandingPoint;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.ContainerCacheRefresh;
+import dev.stowling.v2.model.CoordinateCatalog;
+import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.RegionDefinition;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskStep;
@@ -161,6 +164,10 @@ class ContainerInventoryRefreshTest {
     }
 
     private void start(Map<String, String> parameters) {
+        start(parameters, List.of(), CoordinateCatalog.EMPTY);
+    }
+
+    private void start(Map<String, String> parameters, List<CoordinatePoint> points, CoordinateCatalog catalog) {
         var ports = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
         ports.setStorageAutomation(new StorageAutomationPort() {
             public TaskModuleExecutor refreshContainerCache(TaskExecutionContext ctx, TaskStep step) {
@@ -178,13 +185,60 @@ class ContainerInventoryRefreshTest {
         manager = new TaskRunManager(navigation, ports);
         var step = TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE, parameters);
         var task = new TaskDefinition(UUID.randomUUID(), "刷新缓存", List.of(step));
-        runId = manager.start(task, List.of(), regions, zones).runId();
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, points, List.of(task), regions, zones);
+        runId = manager.startOnce(task, config.withCoordinateCatalog(catalog)).runId();
     }
 
     private TaskRunSnapshot finish() {
         for (int i = 0; i < 100 && manager.busy(); i++) manager.tick();
         assertFalse(manager.busy());
         return manager.runs().stream().filter(r -> r.runId().equals(runId)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void warehouseScansAllMembersBeforeOpeningEachPhysicalChestOnceEvenAfterFailures() {
+        var shelf = region("货架", 1, 3);
+        var unloaded = region("未加载", 5, 6);
+        var half = new CoordinatePoint(UUID.randomUUID(), "另一半", 4, 64, 0);
+        var barrel = new CoordinatePoint(UUID.randomUUID(), "木桶", 8, 64, 0, WORLD, 5);
+        var nether = new CoordinatePoint(UUID.randomUUID(), "异维度", 9, 64, 0, "minecraft:the_nether", null);
+        var id = UUID.randomUUID();
+        var catalog = CoordinateCatalog.EMPTY.editWarehouse(id, "材料库", List.of(shelf, unloaded,
+                "coordinate:" + half.id(), "coordinate:" + barrel.id(), "coordinate:" + nether.id()));
+        observe(area(1, 3), chest(1, null), chest(3, 4));
+        observations.put(area(5, 6), WorldScanResult.failure("区块尚未加载"));
+        observe(area(4, 4), chest(4, 3));
+        observe(area(8, 8), single("barrel", 8));
+        unreadable.add(1);
+        start(Map.of("targetRef", "warehouse:" + id), List.of(half, barrel, nether), catalog);
+        var result = finish();
+        assertEquals(TaskRunState.SUCCEEDED, result.state());
+        assertTrue(result.message().contains("已刷新 2 个容器"), result.message());
+        assertTrue(result.message().contains("区块尚未加载"));
+        assertTrue(result.message().contains("打不开"));
+        assertEquals(List.of("scan 1", "scan 5", "scan 4", "scan 8", "open 1", "open 3", "open 8"), events);
+        assertEquals(List.of(at(3), at(4)), opened.get(1).entrances());
+    }
+
+    @Test
+    void folderWarehouseAndOverlappingRegionShareOneSmartRefreshAndReuseCount() {
+        var shelf = region("货架", 1, 2);
+        var half = new CoordinatePoint(UUID.randomUUID(), "另一半", 3, 64, 0);
+        var folder = UUID.randomUUID();
+        var id = UUID.randomUUID();
+        var catalog = CoordinateCatalog.EMPTY.editFolder(folder, "建材")
+                .editWarehouse(id, "石材仓", List.of(shelf, "coordinate:" + half.id()))
+                .move("warehouse:" + id, folder);
+        observe(area(1, 2), chest(1, null), chest(2, 3));
+        observe(area(3, 3), chest(3, 2));
+        start(Map.of("targetRefs", new Gson().toJson(List.of("folder:" + folder, shelf)),
+                "smartRefresh", "true"), List.of(half), catalog);
+        manager.tick();
+        context.workspace().warehouse().observe(new ContainerTarget(at(1), "minecraft:chest"), CacheSnapshot.EMPTY);
+        var result = finish();
+        assertEquals("已刷新 1 个容器，沿用 1 个近期记录", result.message());
+        assertTrue(scanned.contains(area(3, 3)));
+        assertEquals(List.of(at(2)), opened.stream().map(ContainerTarget::physicalPosition).toList());
     }
 
     @Test
@@ -430,7 +484,7 @@ class ContainerInventoryRefreshTest {
         start(Map.of());
         var missing = finish();
         assertEquals(TaskRunState.FAILED, missing.state());
-        assertTrue(missing.message().contains("未选择需要刷新的区域或分类区"), missing.message());
+        assertTrue(missing.message().contains("未选择需要刷新的区域、仓库或分类区"), missing.message());
         var empty = region("空区", 0, 1);
         observe(area(0, 1));
         start(Map.of("targetRef", empty));

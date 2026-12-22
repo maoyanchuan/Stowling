@@ -18,8 +18,16 @@ import net.minecraft.server.packs.VanillaPackResourcesBuilder;
 import net.minecraft.server.packs.repository.PackSource;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import static dev.stowling.client.automation.IndependentClassificationWorld.BIN;
+import static dev.stowling.client.automation.IndependentClassificationWorld.NEXT;
+import static dev.stowling.client.automation.IndependentClassificationWorld.PARTIAL;
+import static dev.stowling.client.automation.MaterialCollectionWorld.SITE;
+import static dev.stowling.v2.model.RegionStorageMode.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CraftRestockRoundTest {
@@ -1962,6 +1970,161 @@ class CraftRestockRoundTest {
         assertTrue(world.ground.isEmpty());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"point", "disabled", "mixed", "pure", "saved", "conflict", "missing", "partial",
+            "uncertain", "source", "unloaded", "carried"})
+    void rangeDelivery(String scenario, @TempDir Path directory) throws Throwable {
+        MinecraftTestBootstrap.initialize();
+        var suite = new MaterialCollectionWorld.GameFixture().loadClass(getClass().getName());
+        var constructor = suite.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        var method = suite.getDeclaredMethod("exerciseRange", String.class, Path.class);
+        method.setAccessible(true);
+        try {
+            method.invoke(constructor.newInstance(), scenario, directory);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause();
+        }
+    }
+
+    private void exerciseRange(String scenario, Path directory) throws ReflectiveOperationException {
+        var slots = new WarehouseRangeDeliveryTest.Scenario(directory);
+        var game = slots.game;
+        var supply = IndependentClassificationWorld.EMPTY;
+        String glass = "minecraft:glass", stone = "minecraft:stone";
+        boolean savedWarehouse = scenario.equals("saved");
+        boolean toSource = scenario.equals("source");
+        boolean carried = scenario.equals("carried");
+        boolean twoKinds = !savedWarehouse && !toSource && !scenario.equals("partial") && !scenario.equals("uncertain");
+        var destination = switch (scenario) {
+            case "point" -> ResourceReference.parse(slots.world.point(BIN));
+            case "disabled" -> slots.region(BIN, false, BOX_PURE);
+            case "pure" -> slots.region(BIN, true, BOX_PURE);
+            case "uncertain" -> {
+                game.fault = new MaterialCollectionWorld.Fault(BIN, false, 2, 3, false);
+                yield slots.region(BIN, true, NORMAL);
+            }
+            case "conflict" -> slots.warehouse(slots.region(BIN, true, BOX_MIXED), slots.region(BIN, true, BOX_PURE));
+            case "saved", "partial" -> {
+                game.chest(BIN, new ItemStack(Items.GLASS, scenario.equals("partial") ? 62 : 63));
+                slots.fillSlots(BIN, 26);
+                game.chest(NEXT);
+                if (scenario.equals("partial"))
+                    yield slots.warehouse(slots.region(BIN, true, NORMAL), slots.region(NEXT, true, BOX_PURE));
+                var contents = new ItemStack[27];
+                Arrays.setAll(contents, i -> new ItemStack(Items.GLASS, i == 26 ? 62 : 64));
+                game.chest(NEXT, slots.box(contents));
+                slots.fillSlots(NEXT, 26);
+                game.chest(PARTIAL, slots.box(new ItemStack(Items.STONE, 4)));
+                yield slots.warehouse(slots.region(IndependentClassificationWorld.LEFT, false, NORMAL),
+                        slots.region(IndependentClassificationWorld.SECOND, false, NORMAL), slots.region(supply, false, NORMAL),
+                        slots.region(BIN, true, NORMAL), slots.region(NEXT, true, BOX_PURE), slots.region(PARTIAL, true, BOX_MIXED));
+            }
+            default -> slots.region(BIN, true, BOX_MIXED);
+        };
+        int shells = switch (scenario) {
+            case "pure" -> 2;
+            case "missing", "partial", "carried" -> 0;
+            default -> 1;
+        };
+        game.chest(supply, Collections.nCopies(shells, slots.box()).toArray(ItemStack[]::new));
+        var work = RestockSourcesTest.rangeWork(slots, destination, toSource, scenario.equals("unloaded"));
+        world.target(glass, TARGET, 1);
+        if (carried) world.box(SOURCE, Map.of(RAW, 2));
+        else world.at(SOURCE).put(RAW, 2);
+        world.book(recipe(RAW, glass, 36, twoKinds ? stone : null));
+        var expected = twoKinds ? Map.of(glass, 8, stone, 2) : Map.of(glass, 8);
+        // Pass the real craft round's exact manifest to the physical warehouse fixture.
+        world.rangeWork = (range, items) -> {
+            assertEquals(toSource ? RestockWork.Range.SOURCES : RestockWork.Range.OVERFLOW, range);
+            assertEquals(expected, items);
+            var cargo = new LinkedHashMap<>(items);
+            if (carried) cargo.put(EMPTY, 1);
+            assertEquals(cargo, world.bag);
+            var stacks = new ArrayList<ItemStack>();
+            items.forEach((key, n) -> stacks.add(new ItemStack(key.equals(glass) ? Items.GLASS : Items.STONE, n)));
+            if (carried) stacks.add(slots.box());
+            slots.carry(stacks.toArray(ItemStack[]::new));
+            world.bag.clear();
+            var context = slots.world.context;
+            context.inventory().recordWithdrawn(context.workspace().inventoryAccount(), MaterialCollectionWorld.counts(game.backpack));
+            world.rangeInventory = work::managedItems;
+            return work.depositRange(range, items);
+        };
+        boolean failed = Set.of("conflict", "unloaded", "missing", "partial", "uncertain").contains(scenario);
+        var round = toSource ? staged(1, false, 1) : round(1);
+        var result = finish(round, failed ? TaskModuleState.FAILED : TaskModuleState.SUCCEEDED);
+        assertEquals(Map.of(glass, 64), result.restockedItems());
+        assertEquals(1, world.crafts);
+        assertEquals(toSource ? List.of() : List.of(expected), world.overflowBatches);
+        assertEquals(carried ? 1 : 0, Collections.frequency(world.events, "place"));
+        assertEquals(carried ? 1 : 0, Collections.frequency(world.events, "recover"));
+        if (scenario.equals("uncertain")) {
+            assertEquals(Map.of(glass, 2), result.surplus().overflow());
+            assertEquals(Map.of(glass, 3), result.surplus().inventory());
+            assertEquals(Map.of(glass, 3), round.tick().unconfirmed());
+            assertTrue(result.summary().contains("溢出区送存待核对"), result::summary);
+            slots.actions(0, 1, BIN);
+            return;
+        }
+        if (failed) {
+            boolean partial = scenario.equals("partial");
+            String reason = switch (scenario) {
+                case "unloaded" -> "区块未完整加载";
+                case "conflict" -> "储存方式冲突";
+                default -> "空盒";
+            };
+            assertTrue(result.summary().contains(reason), result::summary);
+            assertTrue(result.summary().contains("溢出区"), result::summary);
+            assertEquals(partial ? Map.of(glass, 2) : Map.of(), result.surplus().overflow());
+            assertEquals(Map.of(glass, partial ? 6 : 8), result.surplus().inventory());
+            assertEquals(twoKinds ? Map.of(stone, 2) : Map.of(), result.byproducts().inventory());
+            assertTrue(result.byproducts().overflow().isEmpty());
+            assertEquals(slots.world.context.workspace().managedItems(), MaterialCollectionWorld.counts(game.backpack));
+            if (partial) {
+                assertEquals(Map.of(glass, 6), MaterialCollectionWorld.counts(game.backpack));
+                assertEquals(64, slots.stock(BIN).get(glass));
+                assertTrue(slots.stock(NEXT).isEmpty());
+                slots.actions(0, 3, BIN, NEXT, supply);
+            } else {
+                assertEquals(expected, MaterialCollectionWorld.counts(game.backpack));
+                assertTrue(game.containers.get(BIN).isEmpty());
+                if (scenario.equals("conflict") || scenario.equals("unloaded")) slots.actions(0, 0);
+                else slots.actions(0, 2, BIN, supply);
+            }
+            return;
+        }
+        assertEquals(Map.of(glass, 8), toSource ? result.surplus().sources() : result.surplus().overflow());
+        assertEquals(twoKinds ? Map.of(stone, 2) : Map.of(), result.byproducts().overflow());
+        assertTrue(result.surplus().inventory().isEmpty() && result.byproducts().inventory().isEmpty());
+        assertTrue(game.backpack.isEmpty() && slots.world.context.workspace().managedItems().isEmpty());
+        switch (scenario) {
+            case "point", "disabled" -> {
+                assertEquals(expected, slots.stock(BIN));
+                slots.actions(0, 1, BIN);
+            }
+            case "mixed", "source" -> {
+                assertEquals(List.of(expected), slots.boxes(BIN));
+                slots.actions(1, 5, BIN, supply, SITE, BIN);
+            }
+            case "carried" -> {
+                assertTrue(world.emptyReturns.isEmpty());
+                assertEquals(List.of(expected), slots.boxes(BIN));
+                slots.actions(1, 3, BIN, SITE, BIN);
+            }
+            case "pure" -> {
+                assertEquals(Set.of(Map.of(glass, 8), Map.of(stone, 2)), Set.copyOf(slots.boxes(BIN)));
+                slots.actions(2, 7, BIN, supply, SITE, BIN, SITE, BIN);
+            }
+            case "saved" -> {
+                assertEquals(64, slots.stock(BIN).get(glass));
+                assertEquals(List.of(Map.of(glass, 1728)), slots.boxes(NEXT));
+                assertEquals(List.of(Map.of(glass, 5, stone, 4)), slots.boxes(PARTIAL));
+                slots.actions(2, 9, BIN, NEXT, SITE, NEXT, PARTIAL, SITE, PARTIAL);
+            }
+        }
+    }
+
     @Test void missingOverflowLeavesUndeliverableItemsInInventory() {
         mixedSource();
         world.overflow = List.of();
@@ -2528,7 +2691,43 @@ class CraftRestockRoundTest {
         public List<ContainerTarget> sources(List<ContainerTarget> excluded) { return sources; }
         public List<ContainerTarget> sources() { return sources; }
         public List<ContainerTarget> supplies() { return supplies; }
-        public List<ContainerTarget> overflow() { return overflow; }
+        public List<ContainerTarget> fixedSources() { return sources; }
+        java.util.function.Supplier<Map<String,Integer>> rangeInventory;
+        public Map<String,Integer> managedItems() { return rangeInventory == null ? Map.copyOf(bag) : rangeInventory.get(); }
+        final List<Map<String,Integer>> overflowBatches = new ArrayList<>();
+        java.util.function.BiFunction<Range,Map<String,Integer>,Optional<WarehouseModule.RangeTransfer>> rangeWork;
+        public Optional<WarehouseModule.RangeTransfer> depositRange(Range destination, Map<String,Integer> items) {
+            if (destination == Range.OVERFLOW) overflowBatches.add(Map.copyOf(items));
+            if (rangeWork != null) return rangeWork.apply(destination, items);
+            if (destination == Range.SOURCES || overflow.isEmpty()) return Optional.empty();
+            return Optional.of(new WarehouseModule.RangeTransfer() {
+                final Map<String,Integer> remaining = new LinkedHashMap<>(items), confirmed = new LinkedHashMap<>();
+                public WarehouseModule.Quantities quantities() {
+                    return new WarehouseModule.Quantities(confirmed, remaining, Map.of());
+                }
+                public Optional<String> failureReason() { return Optional.empty(); }
+                public TaskModuleResult start() { return TaskModuleResult.waiting("准备送存"); }
+                public TaskModuleResult tick() {
+                    events.add("deposit");
+                    for (var t : overflow) {
+                        if (remaining.isEmpty()) break;
+                        freightStops.add(t);
+                        for (var key : List.copyOf(remaining.keySet())) {
+                            int max = capacity.getOrDefault(t, Map.of()).getOrDefault(key, Integer.MAX_VALUE);
+                            int moved = Math.min(remaining.get(key), max - at(t).getOrDefault(key, 0));
+                            if (moved <= 0) continue;
+                            change(at(t), key, moved);
+                            change(bag, key, -moved);
+                            change(remaining, key, -moved);
+                            change(confirmed, key, moved);
+                        }
+                        observe(t);
+                    }
+                    return TaskModuleResult.succeeded("已送存");
+                }
+                public void cancel() {}
+            });
+        }
         public CraftingModule crafting() { return crafting; }
 
         TaskModuleExecutor action(String name, Runnable commit) {

@@ -113,9 +113,17 @@ public interface V2ControlService {
 
     RegionDefinition region(UUID id);
 
-    RegionListResponse createRegion(RegionRequest request);
+    default RegionListResponse createRegion(RegionRequest request) {
+        return createRegion(request, null);
+    }
 
-    RegionListResponse updateRegion(UUID id, RegionUpdateRequest request);
+    RegionListResponse createRegion(RegionRequest request, Boolean storageEnabled);
+
+    default RegionListResponse updateRegion(UUID id, RegionUpdateRequest request) {
+        return updateRegion(id, request, null);
+    }
+
+    RegionListResponse updateRegion(UUID id, RegionUpdateRequest request, Boolean storageEnabled);
 
     RegionListResponse deleteRegion(UUID id, RevisionRequest request);
 

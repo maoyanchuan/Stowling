@@ -39,6 +39,7 @@ final class WarehouseBoxWithdrawal implements TaskModuleExecutor {
     private final ContainerTarget source;
     private final String key;
     private final ContainerInteraction request;
+    private final Map<String, Integer> demand;
     private final ShulkerOperationsPort shulkers;
     private final Supplier<PlacementConstraints> sites;
     private final BooleanSupplier sameWorld;
@@ -62,11 +63,20 @@ final class WarehouseBoxWithdrawal implements TaskModuleExecutor {
             WarehouseModule.Item item, int wanted, ShulkerOperationsPort shulkers,
             Supplier<PlacementConstraints> sites, BooleanSupplier sameWorld, WarehouseModule.BoxInteraction boxes,
             Function<ContainerTarget, ? extends ContainerTransferVisit> take) {
+        this(context, source, key, Map.of(item.itemId(), wanted), shulkers, sites, sameWorld, boxes, take);
+    }
+
+    WarehouseBoxWithdrawal(TaskExecutionContext context, ContainerTarget source, String key,
+            Map<String, Integer> demand, ShulkerOperationsPort shulkers,
+            Supplier<PlacementConstraints> sites, BooleanSupplier sameWorld, WarehouseModule.BoxInteraction boxes,
+            Function<ContainerTarget, ? extends ContainerTransferVisit> take) {
         this.context = context;
         this.source = source;
         this.key = key;
+        this.demand = Map.copyOf(demand);
         this.request = new ContainerInteraction(ContainerInteraction.Operation.WITHDRAW,
-                ResourceReference.output("storage"), item.itemId(), wanted, WithdrawalPlacement.CARGO);
+                ResourceReference.output("storage"), demand.size() == 1 ? demand.keySet().iterator().next() : "",
+                demand.values().stream().mapToInt(Integer::intValue).sum(), WithdrawalPlacement.CARGO);
         this.shulkers = shulkers;
         this.sites = sites;
         this.sameWorld = sameWorld;
@@ -119,8 +129,10 @@ final class WarehouseBoxWithdrawal implements TaskModuleExecutor {
                 unknown = access.remaining().entrySet().stream().filter(entry -> entry.getValue() > 0)
                         .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
             } else {
-                int atRisk = request.count() - moved.values().stream().mapToInt(Integer::intValue).sum();
-                if (atRisk > 0) unknown = Map.of(request.itemId(), atRisk);
+                var atRisk = new java.util.LinkedHashMap<>(demand);
+                moved.forEach((item, count) -> atRisk.computeIfPresent(dev.stowling.automation.ItemIdentity.base(item),
+                        (id, n) -> n > count ? n - count : null));
+                unknown = Map.copyOf(atRisk);
             }
         }
         return finish(false, message);

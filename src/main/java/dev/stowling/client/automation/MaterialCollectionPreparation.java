@@ -6,6 +6,7 @@ import dev.stowling.client.automation.WarehouseOrder.RegionScan;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.MaterialRequirements;
 import dev.stowling.v2.model.MaterialRequirements.DeliveryMode;
+import dev.stowling.v2.model.RegionStorageMode;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.ResourceType;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
@@ -15,6 +16,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
@@ -39,6 +41,8 @@ final class MaterialCollectionPreparation implements WarehouseOrder.Preparation 
     private WarehouseOrder result;
     private String stopReason;
     private DeliveryMode mode;
+    private ResourceReference destination;
+    private Optional<RegionStorageMode> regionMode = Optional.empty();
     private int waitingTicks;
     public boolean separate() { return MaterialRequirements.deliveryMode(parameters) == DeliveryMode.INDEPENDENT; }
     public String waitMessage() { return WAIT_FOR_SPACE; }
@@ -85,7 +89,8 @@ final class MaterialCollectionPreparation implements WarehouseOrder.Preparation 
             if (required == null) {
                 mode = MaterialRequirements.deliveryMode(parameters);
                 required = requirements(parameters);
-                MaterialBatch.of(context.workspace().progress()).begin(dimension, required);
+                var batch = MaterialBatch.of(context.workspace().progress());
+                batch.begin(dimension, required);
                 if (required.isEmpty()) return finish(new WarehouseDeliveryCheck.Plan(List.of(), Map.of(), Map.of(), Map.of()));
                 sources = MaterialRequirements.sources(parameters);
                 if (sources.isEmpty() || sources.stream().anyMatch(ref -> ref.type() == ResourceType.FOLDER)) {
@@ -93,6 +98,7 @@ final class MaterialCollectionPreparation implements WarehouseOrder.Preparation 
                 }
                 if (dimension == null) return fail("请先进入交付容器所在维度");
                 resolveDestination();
+                batch.packing(regionMode.orElse(MaterialRequirements.defaultStorageMode(parameters)));
             }
             if (scan != null) {
                 if (!scan.isDone()) return TaskModuleResult.waiting("正在扫描交付区域");
@@ -158,9 +164,9 @@ final class MaterialCollectionPreparation implements WarehouseOrder.Preparation 
     private void resolveDestination() {
         var encoded = parameters.get("targetRef");
         if (encoded == null) throw new IllegalArgumentException("请选择材料交付位置");
-        var ref = ResourceReference.parse(encoded);
-        if (ref.type() == ResourceType.COORDINATE) {
-            var point = context.coordinates().get(ref.uuid());
+        destination = ResourceReference.parse(encoded);
+        if (destination.type() == ResourceType.COORDINATE) {
+            var point = context.coordinates().get(destination.uuid());
             if (point == null) throw new IllegalArgumentException("交付坐标不存在");
             if (point.dimension() != null && !point.dimension().equals(dimension)) {
                 throw new IllegalArgumentException("请先进入交付容器所在维度");
@@ -173,9 +179,10 @@ final class MaterialCollectionPreparation implements WarehouseOrder.Preparation 
                 throw new IllegalArgumentException("交付箱与空盒仓库重叠，请更换交付位置");
             }
             destinations = List.of(target);
-        } else if (ref.type() == ResourceType.REGION) {
-            var region = context.regions().get(ref.uuid());
+        } else if (destination.type() == ResourceType.REGION) {
+            var region = context.regions().get(destination.uuid());
             if (region == null) throw new IllegalArgumentException("交付区域不存在");
+            regionMode = region.effectiveStorageMode();
             scan = WarehouseOrder.scanRegion(scanner, dimension, region);
         } else {
             throw new IllegalArgumentException("材料交付位置必须是点位或普通区域");
@@ -194,12 +201,10 @@ final class MaterialCollectionPreparation implements WarehouseOrder.Preparation 
         }
         var existing = deliveryPlan.existing();
         var remaining = deliveryPlan.remaining();
-        boolean boxed = Boolean.parseBoolean(parameters.get(MaterialRequirements.BOXED_DELIVERY));
         MaterialBatch.of(context.workspace().progress()).plan(context.workspace(), destinations,
                 mode == DeliveryMode.TOP_UP ? existing : Map.of());
         result = new WarehouseOrder(sources, deliveryPlan.allowed(), destinations, separate(), required, existing,
-                remaining, boxed, boxed && Boolean.parseBoolean(
-                        parameters.get(MaterialRequirements.SINGLE_MATERIAL_BOXES)));
+                remaining, destination, MaterialRequirements.defaultStorageMode(parameters), regionMode);
         String message = remaining.isEmpty() ? "交付箱已备齐材料，已完成" : "交付箱盘点完成，仍需补齐材料";
         return terminal = TaskModuleResult.succeeded(required.isEmpty() ? "无需收集、已完成" : message);
     }

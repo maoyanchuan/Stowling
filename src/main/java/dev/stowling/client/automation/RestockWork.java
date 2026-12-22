@@ -22,7 +22,11 @@ interface RestockWork {
     Set<WorkstationType> stations();
     List<ContainerTarget> sources(List<ContainerTarget> supplies);
     List<ContainerTarget> supplies();
-    List<ContainerTarget> overflow();
+    /** Category-only sources have no spatial range reference. */
+    List<ContainerTarget> fixedSources();
+    Map<String,Integer> managedItems();
+    enum Range { SOURCES, OVERFLOW }
+    Optional<WarehouseModule.RangeTransfer> depositRange(Range destination, Map<String,Integer> items);
     boolean needsCheck(ContainerTarget target, String item);
     Optional<RestockStock> reusable(ContainerTarget target);
     default void reportCache(List<ContainerTarget> targets, Set<BlockPosition> reused) {}

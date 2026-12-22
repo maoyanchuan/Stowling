@@ -315,11 +315,13 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
 
     @Override
     public TaskModuleExecutor organize(TaskExecutionContext context, List<ContainerTarget> targets,
-            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes) {
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes,
+            ResourceReference overflowRef, ResourceReference emptyBoxRef, boolean allowBorrowEmptyBoxes,
+            Set<BlockPosition> protectedPositions) {
         return new OrganizationModule(context, containerAccess, containerAccess::rearrange, shulkerOperations(context),
                 target -> placementConstraints(context, target, target.storagePolicy().packingArea(),
                         locations.taskStorage(context).fallbackPackingPosition()),
-                targets, overflow, emptyBoxes);
+                targets, overflow, emptyBoxes, overflowRef, emptyBoxRef, allowBorrowEmptyBoxes, protectedPositions);
     }
 
     @Override
@@ -1606,23 +1608,17 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private WarehouseModule warehouse;
         private List<ContainerTarget> sources;
         private final Set<BlockPosition> preferredSources = new LinkedHashSet<>();
-        private boolean firstRegion = true;
         private final Deque<ResourceReference> remainingSources = new ArrayDeque<>();
         private final List<ContainerTarget> candidates = new ArrayList<>();
         private final List<AreaBounds> sampleAreas = new ArrayList<>();
         private List<ContainerTarget> supplies;
         private final Set<BlockPosition> excluded = new LinkedHashSet<>();
-        private CompletableFuture<WorldScanResult> scan;
+        private final Set<BlockPosition> reserved = new LinkedHashSet<>();
         private WarehouseManifest manifest;
-        private final Map<String, Integer> loose = new LinkedHashMap<>();
         private final Map<String, Integer> acquired = new LinkedHashMap<>();
-        private final Map<String, Map<String, Integer>> boxContents;
-        private List<ContainerTarget> deliveryTargets;
-        private final boolean restrictCleanup;
-        private int spaceWait;
-        private Runnable retryDelivery;
+        private final MaterialBatch batch;
+        private final boolean cleanupAtDestination;
         private MaterialDeliveryDemand demand;
-        private ItemStack box = ItemStack.EMPTY;
         private String shortage = "取货范围内材料不足";
         private String stopReason;
         private TaskModuleExecutor action;
@@ -1635,10 +1631,9 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             this.context = context;
             this.preparation = preparation;
             dimension = minecraft.level == null ? null : minecraft.level.dimension().identifier().toString();
-            boxContents = MaterialBatch.of(context.workspace().progress()).boxContents;
-            restrictCleanup = preparation.separate() && destination != null
-                    && destination.equals(context.workspace().cleanupPolicy().destinationRef());
-            if (restrictCleanup) context.workspace().restrictCleanupTo(List.of());
+            batch = MaterialBatch.of(context.workspace().progress());
+            cleanupAtDestination = destination != null && destination.equals(context.workspace().cleanupPolicy().destinationRef());
+            if (cleanupAtDestination && preparation.separate()) context.workspace().restrictCleanupTo(List.of());
             run(preparation, this::prepared);
         }
 
@@ -1659,32 +1654,12 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 if (stopReason != null && (action == null || !started)) {
                     return finish(TaskModuleResult.failed("已停止后续操作"));
                 }
-                if (retryDelivery != null) {
-                    if (--spaceWait > 0) return TaskModuleResult.waiting(preparation.waitMessage());
-                    var resume = retryDelivery;
-                    retryDelivery = null;
-                    deliveryTargets = plan.deliveryArea();
-                    if (restrictCleanup) context.workspace().restrictCleanupTo(deliveryTargets);
-                    resume.run();
-                }
-                if (scan != null) {
-                    if (!scan.isDone()) return TaskModuleResult.waiting("正在扫描取货区域");
-                    var regionBins = WarehouseOrder.containers(scan.join(), excluded);
-                    if (firstRegion) {
-                        for (var target : regionBins) {
-                            preferredSources.add(context.workspace().warehouse().position(target));
-                        }
-                        firstRegion = false;
-                    }
-                    candidates.addAll(regionBins);
-                    scan = null;
-                    resolveNextSource();
-                } else if (!remainingSources.isEmpty()) {
+                if (!remainingSources.isEmpty()) {
                     resolveNextSource();
                 } else if (action != null) {
                     // Stop only between visits, after the warehouse has returned any borrowed box.
                     if (yieldRequested && withdrawal != null && !cancelledTake && withdrawal.safeToStop()
-                            && (!loose.isEmpty() || !withdrawal.quantities().confirmed().isEmpty())) {
+                            && !withdrawal.quantities().confirmed().isEmpty()) {
                         cancelledTake = true;
                         withdrawal.requestStop();
                     }
@@ -1726,15 +1701,19 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             if (manifest.plannedBoxes() > 0) {
                 dev.stowling.v2.runtime.TaskTrace.milestone("整单预计使用 " + manifest.plannedBoxes() + " 个潜影盒");
             }
-            deliveryTargets = plan.destinations();
-            if (restrictCleanup) context.workspace().restrictCleanupTo(deliveryTargets);
+            if (cleanupAtDestination) {
+                // Ordinary cleanup must never put loose leftovers into a box-only destination.
+                if (plan.boxedDelivery()) context.workspace().restrictCleanupTo(List.of());
+                else if (plan.separate()) context.workspace().restrictCleanupTo(plan.destinations());
+            }
             plan.deliveryArea().forEach(target -> {
                 excluded.addAll(target.entrances());
                 demand.begin(context.workspace().warehouse().position(target));
             });
             supplies = locations.emptyBoxSources(context);
-            supplies.forEach(target -> excluded.addAll(target.entrances()));
-            excluded.addAll(locations.taskStorage(context).emptyBoxContainers());
+            supplies.forEach(target -> reserved.addAll(target.entrances()));
+            reserved.addAll(locations.taskStorage(context).emptyBoxContainers());
+            excluded.addAll(reserved);
             remainingSources.addAll(plan.sources());
             resolveNextSource();
         }
@@ -1743,16 +1722,13 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             // Resolve at most one new area per tick, even when every scan is synchronous.
             if (!remainingSources.isEmpty()) {
                 var ref = remainingSources.removeFirst();
-                if (ref.type() == ResourceType.REGION) {
-                    var region = context.regions().get(ref.uuid());
-                    if (region == null) throw new IllegalStateException("取货区域不存在");
-                    scan = WarehouseOrder.scanRegion(
-                            new WorldScanModule(minecraft)::scan, dimension, region);
-                    return;
+                var bins = warehouse.sources(ref, excluded);
+                if (ref.type() == ResourceType.REGION && ref.equals(plan.firstRegion())) {
+                    bins.forEach(target -> preferredSources.add(context.workspace().warehouse().position(target)));
                 }
-                candidates.addAll(warehouse.sources(ref, excluded));
-                var zone = context.categoryZones().get(ref.uuid());
-                if (zone != null) {
+                candidates.addAll(bins);
+                if (ref.type() == ResourceType.CATEGORY_ZONE) {
+                    var zone = context.categoryZones().get(ref.uuid());
                     zone.bindings().forEach(binding -> sampleAreas.add(binding.markerArea()));
                 }
                 if (!remainingSources.isEmpty()) return;
@@ -1769,7 +1745,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 finish(TaskModuleResult.succeeded("材料已备齐"));
                 return;
             }
-            if (yieldRequested && !acquired.isEmpty() && loose.isEmpty() && box.isEmpty()) {
+            if (yieldRequested && !acquired.isEmpty()) {
                 paused = true;
                 return;
             }
@@ -1778,70 +1754,80 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                 return;
             }
             manifest.startLoad(demand.remaining());
-            takeNext();
+            startWithdrawal(false);
         }
 
-        private void emptyBox(Runnable after) {
-            var supply = new WarehouseBoxSupply(context, supplies, MinecraftStorageAutomation.this::inventoryStacks);
-            run(supply, result -> {
-                if (!proceed(result)) return;
-                box = supply.box();
-                after.run();
-            });
-        }
-
-        private void takeNext() {
+        private void startWithdrawal(boolean shellReserved) {
             context.inventory().observe();
             var pack = context.inventory().backpackContents().orElseThrow();
-            switch (manifest.next(pack, loose, !box.isEmpty(), yieldRequested)) {
-                case GET_BOX -> emptyBox(this::takeNext);
-                case PACK -> packLoose();
-                case DELIVER -> deliver(Map.copyOf(loose), () -> { loose.clear(); nextBatch(); });
+            var next = manifest.next(pack, Map.of(), shellReserved, yieldRequested);
+            switch (next) {
+                case GET_BOX -> {
+                    var supply = new WarehouseBoxSupply(context, supplies, MinecraftStorageAutomation.this::inventoryStacks);
+                    run(supply, result -> { if (proceed(result)) startWithdrawal(true); });
+                }
                 case EXHAUSTED -> finish(TaskModuleResult.failed(shortage));
                 case NO_SPACE -> finish(TaskModuleResult.failed("可用背包空间不足，无法开始下一批搬运"));
-                case TAKE -> withdraw(manifest.take());
+                case TAKE -> {
+                    // Submit the manifest together so one borrowed source box can satisfy several items.
+                    var items = new ArrayList<WarehouseModule.Item>();
+                    do {
+                        items.add(manifest.take());
+                    } while (manifest.next(pack, Map.of(), shellReserved, yieldRequested) == WarehouseManifest.Action.TAKE);
+                    withdraw(items);
+                }
+                default -> throw new IllegalStateException("取货前收到无货可交的搬运计划");
             }
         }
 
-        private void withdraw(WarehouseModule.Item item) {
-            var id = item.itemId();
+        private void withdraw(List<WarehouseModule.Item> items) {
             var before = context.workspace().managedItems();
-            var take = warehouse.withdrawPreferred(sources, preferredSources, List.of(item));
+            var take = warehouse.withdrawPreferred(sources, preferredSources, items);
             withdrawal = take;
             run(take, result -> {
                 withdrawal = null;
-                int count = take.quantities().confirmed().getOrDefault(id, 0);
-                if (count > 0) acquired.merge(id, count, Math::addExact);
+                var quantities = take.quantities();
+                var confirmed = quantities.confirmed();
+                confirmed.forEach((id, count) -> acquired.merge(id, count, Math::addExact));
                 if (!result.unconfirmed().isEmpty() || stopReason != null) {
                     finish(result);
                     return;
                 }
-                var limit = take.limit(id);
                 if (!cancelledTake && result.state() != TaskModuleState.SUCCEEDED) {
-                    if (limit.isEmpty()) {
+                    if (quantities.remaining().isEmpty()
+                            || quantities.remaining().keySet().stream().anyMatch(id -> take.limit(id).isEmpty())) {
                         finish(result);
                         return;
                     }
                     shortage = result.message();
                 }
                 context.inventory().observe();
-                manifest.received(id, count, limit,
-                        context.inventory().backpackContents().orElseThrow().cargoFreeSlots() > 0, !loose.isEmpty());
-                int received = 0;
-                for (var entry : context.workspace().managedItems().entrySet()) {
-                    if (!WarehouseModule.ItemUse.MATERIAL.matches(id, entry.getKey())) continue;
-                    int added = entry.getValue() - before.getOrDefault(entry.getKey(), 0);
-                    if (added > 0) {
-                        loose.merge(entry.getKey(), added, Math::addExact);
-                        received = Math.addExact(received, added);
-                    }
+                var pack = context.inventory().backpackContents().orElseThrow();
+                for (var item : items) {
+                    var id = item.itemId();
+                    manifest.received(id, confirmed.getOrDefault(id, 0), take.limit(id),
+                            pack.cargoFreeSlots() > 0, !confirmed.isEmpty());
                 }
-                if (received != count) {
-                    finish(TaskModuleResult.unconfirmed("取料回执与本轮背包记录不一致",
-                            Map.of(id, Math.abs(received - count))));
+                if (confirmed.isEmpty()) {
+                    finish(TaskModuleResult.failed(shortage));
                     return;
                 }
-                takeNext();
+                var cargo = new LinkedHashMap<String, Integer>();
+                var received = new LinkedHashMap<String, Integer>();
+                context.workspace().managedItems().forEach((key, count) -> {
+                    String id = WarehouseModule.ItemUse.MATERIAL.stockId(key);
+                    if (id == null || !confirmed.containsKey(id)) return;
+                    int added = count - before.getOrDefault(key, 0);
+                    if (added > 0) {
+                        cargo.put(key, added);
+                        received.merge(id, added, Math::addExact);
+                    }
+                });
+                if (!received.equals(confirmed)) {
+                    finish(TaskModuleResult.unconfirmed("取料回执与本轮背包记录不一致", confirmed));
+                    return;
+                }
+                deliver(cargo);
             });
         }
 
@@ -1851,114 +1837,22 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
                     .map(item -> item.getDefaultInstance().getMaxStackSize()).orElse(64);
         }
 
-        private void packLoose() {
-            var fits = fittingBoxItems(box, loose);
-            if (fits.isEmpty()) {
-                String key = MinecraftItemIdentity.key(box);
-                if (!boxContents.containsKey(key)) throw new IllegalStateException("打包盒无法接收本批材料");
-                deliver(Map.of(key, 1), () -> {
-                    box = ItemStack.EMPTY;
-                    if (loose.isEmpty()) nextBatch();
-                    else emptyBox(this::packLoose);
-                });
-                return;
-            }
-            var packing = new Session(context) {
-                void initialize() {
-                    var site = placementConstraints(deliveryRoute().getFirst(), null);
-                    placeAt(site, MinecraftItemIdentity.key(box), null, placed -> {
-                        if (stopReason != null) recover(placed, recovered -> {});
-                        else fill(placed, fits);
-                    });
+        private void deliver(Map<String, Integer> cargo) {
+            var request = plan.delivery(context.workspace().cleanupPolicy(), cargo, reserved, batch.ownDeposits());
+            var transfer = warehouse.depositRange(request);
+            run(transfer, result -> {
+                batch.record(context.workspace().progress(), transfer, plan.separate());
+                demand.creditNewDeliveries(demand::credit);
+                if (transfer.confirmedTotal() > 0) {
+                    dev.stowling.v2.runtime.TaskTrace.milestone("本批已交付材料 " + transfer.confirmedTotal() + " 件");
                 }
-
-                private void fill(PlacedBox placed, Map<String, Integer> items) {
-                    transfer(placedTarget(placed), items, false, (contents, moved) -> {
-                        moved.forEach((key, count) -> loose.compute(key, (k, left) ->
-                                left.equals(count) ? null : left - count));
-                        recover(placed, recovered -> {
-                            var expected = materialsInBox(box);
-                            moved.forEach((key, count) -> expected.merge(ItemIdentity.base(key), count, Math::addExact));
-                            box = recoveredStack(recovered);
-                            var actual = materialsInBox(box);
-                            actual.forEach((id, count) -> expected.merge(id, -count, Integer::sum));
-                            expected.values().removeIf(count -> count == 0);
-                            if (!expected.isEmpty()) {
-                                expected.replaceAll((id, count) -> Math.abs(count));
-                                terminal = TaskModuleResult.unconfirmed("回收盒内容与装盒回执不符", expected);
-                                return;
-                            }
-                            recordPackedBox(recovered, box, boxContents);
-                            if (moved.isEmpty()) throw new IllegalStateException("打包盒没有收下材料");
-                        });
-                    });
+                if (!proceed(result)) return;
+                if (!transfer.quantities().remaining().isEmpty()) {
+                    finish(TaskModuleResult.failed("交付位置未收下本批全部材料"));
+                    return;
                 }
-            };
-            run(packing, result -> { if (proceed(result)) packLoose(); });
-        }
-
-        private List<ContainerTarget> deliveryRoute() {
-            return WarehouseRoute.order(context, deliveryTargets, t -> t);
-        }
-
-        private void deliver(Map<String, Integer> items, Runnable after) {
-            var requests = warehouses.storage(context, containerAccess);
-            if (plan.separate()) {
-                var range = new WarehouseDepositRange<>(context.navigation(), deliveryRoute(), items, true,
-                        (target, wanted) -> new CheckedDeposit(minecraft, context.workspace(), requests, target, wanted),
-                        this::observeDelivery);
-                run(range, result -> {
-                    creditDeliveries();
-                    if (!proceed(result)) return;
-                    if (range.remaining().isEmpty()) {
-                        after.run();
-                    } else {
-                        spaceWait = 600;
-                        retryDelivery = () -> deliver(range.remaining(), after);
-                    }
-                });
-            } else if (plan.destinations().size() == 1) {
-                var target = plan.destinations().getFirst();
-                var access = requests.transfer(target, items, false, null);
-                run(new WarehouseVisit(context.navigation(), target, () -> access), result -> {
-                    observeDelivery(access, result);
-                    delivered(result, items, access.transferred(), after);
-                });
-            } else {
-                var range = new WarehouseDepositRange<>(context.navigation(), deliveryRoute(), items, true,
-                        (target, wanted) -> requests.transfer(target, wanted, false, null),
-                        this::observeDelivery);
-                run(range, result -> delivered(result, items, range.confirmed(), after));
-            }
-        }
-
-        private void observeDelivery(MinecraftContainerModule.StorageRequest access, TaskModuleResult result) {
-            var stock = context.workspace().warehouse();
-            if (!result.unconfirmed().isEmpty()) stock.forget(access.target());
-            else if (access.hasFinalObservation()) stock.observe(access.target(), CacheSnapshot.from(access.contents()));
-        }
-
-        private void delivered(TaskModuleResult result, Map<String, Integer> requested,
-                Map<String, Integer> moved, Runnable after) {
-            creditDeliveries();
-            if (!proceed(result)) return;
-            if (!requested.equals(moved)) {
-                finish(TaskModuleResult.failed("交付容器已满或不可用"));
-                return;
-            }
-            after.run();
-        }
-
-        private void creditDeliveries() {
-            long before = demand.remaining().values().stream().mapToLong(Integer::longValue).sum();
-            if (demand.creditNewDeliveries((key, count) -> {
-                var contents = boxContents.get(key);
-                if (contents == null) demand.credit(ItemIdentity.base(key), count);
-                else contents.forEach((id, amount) -> demand.credit(id, Math.multiplyExact(amount, count)));
-            })) {
-                long count = before - demand.remaining().values().stream().mapToLong(Integer::longValue).sum();
-                if (count > 0) dev.stowling.v2.runtime.TaskTrace.milestone("本批已交付材料 " + count + " 件");
-            }
+                nextBatch();
+            });
         }
 
         private boolean proceed(TaskModuleResult result) {
@@ -1973,7 +1867,6 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             String reason = result.message();
             if (stopReason != null) reason = stopReason + "。" + reason;
             if (demand != null) {
-                creditDeliveries();
                 var delivered = new LinkedHashMap<String, Integer>();
                 plan.remaining().forEach((id, initial) -> {
                     int count = initial - demand.remaining().getOrDefault(id, 0);
@@ -1994,8 +1887,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         private void stop(String reason) {
             if (terminal != null || stopReason != null) return;
             stopReason = reason;
-            // A placed delivery box must finish its in-flight transfer and recovery.
-            if (started && action != null && !(action instanceof Session)) action.requestStop();
+            if (started && action != null) action.requestStop();
         }
 
         public void requestStop() { stop("已取消材料收集"); }

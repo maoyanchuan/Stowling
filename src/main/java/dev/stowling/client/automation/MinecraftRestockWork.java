@@ -3,6 +3,7 @@ package dev.stowling.client.automation;
 import dev.stowling.automation.*;
 import dev.stowling.automation.ShulkerOperationsPort.*;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.category.ContainerContentsCategoryRule;
 import dev.stowling.v2.model.*;
 import dev.stowling.v2.runtime.modules.*;
 import dev.stowling.v2.runtime.modules.CraftingExecutionRequest.Station;
@@ -23,6 +24,10 @@ final class MinecraftRestockWork implements RestockWork {
     private final List<CategoryZoneDefinition> zones = new ArrayList<>();
     private final Map<WorkstationType, Station> stations = new EnumMap<>(WorkstationType.class);
     private final Set<BlockPosition> targetPositions = new HashSet<>();
+    private final Set<BlockPosition> supplyPositions = new HashSet<>();
+    private Set<BlockPosition> protectedSupplyPositions = Set.of();
+    private List<ResourceReference> sourceRanges = List.of();
+    private List<ContainerTarget> fixedSources = List.of();
 
     MinecraftRestockWork(Minecraft client, TaskExecutionContext context, CraftRestockConfig config,
             MinecraftContainerModule containers, ShulkerOperationsPort boxes,
@@ -116,24 +121,67 @@ final class MinecraftRestockWork implements RestockWork {
 
     public List<ContainerTarget> sources(List<ContainerTarget> supplies) {
         var refs = config.sources().stream().map(CraftRestockConfig.Source::ref).toList();
-        return RestockSources.resolve(context, refs, zones, supplies).stream()
+        var sources = RestockSources.resolve(context, refs, zones, supplies).stream()
                 .filter(t -> Collections.disjoint(t.entrances(), targetPositions)).toList();
+        sourceRanges = refs.stream().filter(ref -> ref.type() != ResourceType.CATEGORY_ZONE).toList();
+        fixedSources = sourceRanges.size() == refs.size() ? List.of() : sources;
+        return sources;
     }
+
+    public List<ContainerTarget> fixedSources() { return fixedSources; }
+    public Map<String,Integer> managedItems() { return context.workspace().managedItems(); }
 
     public List<ContainerTarget> supplies() {
         config.requireSources();
         var result = CacheLocations.scan(context, config.emptyBoxSource(), TemporaryContainerResolver.TYPES, 1_000_000, true);
         if (!result.succeeded()) throw new IllegalStateException("打包空盒来源：" + result.message());
-        return result.containers();
+        protectedSupplyPositions = protectedPositions(result.containers());
+        var available = result.containers().stream()
+                .filter(t -> Collections.disjoint(t.entrances(), protectedSupplyPositions)).toList();
+        supplyPositions.clear();
+        available.forEach(t -> supplyPositions.addAll(t.entrances()));
+        return available;
     }
 
-    public List<ContainerTarget> overflow() {
-        return config.overflow() == null ? List.of() : routeDestinations(config.overflow());
+    private Set<BlockPosition> protectedPositions(List<ContainerTarget> bins) {
+        var excluded = new HashSet<>(targetPositions);
+        var bounds = new ArrayList<AreaBounds>();
+        zones.forEach(zone -> zone.bindings().forEach(binding -> bounds.add(binding.storageArea())));
+        for (var zone : context.categoryZones().values()) {
+            if (zone.scan() != null && !context.navigation().isInDimension(zone.scan().dimension())) continue;
+            for (var binding : zone.bindings()) {
+                if (ContainerContentsCategoryRule.ID.equals(binding.ruleId())) bounds.add(binding.markerArea());
+                context.categoryMarkerCache().contents(binding.id()).ifPresent(markers -> excluded.addAll(markers.keySet()));
+            }
+        }
+        for (var bin : bins) {
+            if (bin.entrances().stream().anyMatch(p -> bounds.stream().anyMatch(area -> area.contains(p))))
+                excluded.addAll(bin.entrances());
+        }
+        return excluded;
     }
 
-    private List<ContainerTarget> routeDestinations(ResourceReference ref) {
-        var read = CacheLocations.scan(context, ref, TemporaryContainerResolver.TYPES, 1_000_000, true);
-        return read.succeeded() ? read.containers() : List.of();
+    public Optional<WarehouseModule.RangeTransfer> depositRange(Range destination, Map<String,Integer> items) {
+        var refs = destination == Range.SOURCES ? sourceRanges : Optional.ofNullable(config.overflow()).stream().toList();
+        if (refs.isEmpty()) return Optional.empty();
+        var bins = warehouse.resolveRange(refs).stream().map(CacheLocations.Location::target).toList();
+        var excluded = protectedPositions(bins);
+        excluded.addAll(protectedSupplyPositions);
+        var excludedLoans = Set.copyOf(excluded);
+        excluded.addAll(supplyPositions);
+        if (destination == Range.SOURCES) {
+            // A shared chest must never receive loose cargo via its category alias.
+            if (!fixedSources.isEmpty()) {
+                var spatial = new HashSet<BlockPosition>();
+                bins.forEach(t -> spatial.addAll(t.entrances()));
+                fixedSources = fixedSources.stream().filter(t -> Collections.disjoint(t.entrances(), spatial)).toList();
+            }
+            if (bins.stream().allMatch(t -> !Collections.disjoint(t.entrances(), excluded))) return Optional.empty();
+        }
+        var area = area(config.boxPlacementArea() != null ? config.boxPlacementArea() : config.workArea());
+        return Optional.of(warehouse.depositRange(new WarehouseModule.RangeDeposit(null, refs,
+                Optional.ofNullable(config.emptyBoxSource()).stream().toList(), area, true, RegionStorageMode.NORMAL,
+                false, false, items, excluded, excludedLoans)));
     }
 
     public boolean needsCheck(ContainerTarget target, String item) {

@@ -1263,9 +1263,10 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
                     stopReason = "实耗、实产或返还与小批配方不符";
                 }
             }));
-            next("分流本批余料", () -> expand(() -> c.batch().release().forEach((key,n) -> {
-                if (!key.equals(target.item())) release(key,n);
-            })));
+            // The final cycle can send its returns together with the actual undelivered products.
+            if (c != plan.cycles().getLast() && !c.batch().release().isEmpty()) {
+                next("分流本批余料", () -> expand(() -> release(c.batch().release())));
+            }
             if (plan.carryLoose()) continue;
             for (var draw : c.beforePacking()) draw(draw);
             next("装盒 · " + game.displayName(target.item()), () -> expand(() -> pack(c.batch().pack())));
@@ -1832,23 +1833,22 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
             }
             next("拆出未入箱成品", () -> { if (b.held) expand(() -> unpackRemainder(b)); });
         }
-        next("分流超产和副产物", () -> expand(() -> {
-            for (var e : Map.copyOf(cargo.products).entrySet()) route(e.getKey(),e.getValue(),cargo.products,surplus);
-            for (var e : Map.copyOf(cargo.returns).entrySet()) route(e.getKey(),e.getValue(),cargo.returns,byproducts);
-        }));
+        next("分流超产和副产物", () -> expand(() -> route(cargo.products, cargo.returns)));
         returnLooseMaterials();
         boolean another = mayContinueTarget() && delivered > 0 && delivered >= plannedItems;
-        var retiring = new ArrayList<RestockCargo.Box>();
-        boolean keepEmpty = another;
-        for (var b : List.copyOf(cargo.boxes)) {
-            if (another && b.placed != null && b.loan && !b.contents.isEmpty()) continue;
-            if (keepEmpty && b.placed != null && b.contents.isEmpty()) {
-                keepEmpty = false;
-                continue;
+        next("核对送存后的空盒", () -> expand(() -> {
+            var retiring = new ArrayList<RestockCargo.Box>();
+            boolean keepEmpty = another;
+            for (var b : cargo.boxes) {
+                if (another && b.placed != null && b.loan && !b.contents.isEmpty()) continue;
+                if (keepEmpty && b.placed != null && b.contents.isEmpty()) {
+                    keepEmpty = false;
+                    continue;
+                }
+                retiring.add(b);
             }
-            retiring.add(b);
-        }
-        retire(retiring);
+            retire(retiring);
+        }));
         if (changedSource != null) {
             var source = changedSource;
             changedSource = null;
@@ -1914,69 +1914,171 @@ final class WarehouseReplenishment implements TaskModuleExecutor.FoodPausable, T
     }
 
     private void unpackRemainder(RestockCargo.Box b) {
+        if ((!cargo.products.isEmpty() || !cargo.returns.isEmpty())
+                && game.pickupRoom(target.item(), target.limit(), 0) <= 0) {
+            route(cargo.products, cargo.returns);
+        }
         if (direct) place(b);
         else openForHaul(b, gap.rooms().getFirst().target(), true, target.item());
-        int count = b.packed;
-        while (count>0) {
-            int n = Math.min(count,target.limit());
-            count-=n;
-            action("取出" + game.displayName(target.item()) + " × " + n, () -> exact(n,cb -> game.take(b.placed.target(),target.item(),n,cb),moved -> {
-                b.packed-=moved; add(b.contents,target.item(),-moved); add(cargo.products,target.item(),moved);
-            }));
-            route(target.item(),n,cargo.products,surplus);
+        next("核对超产成品可用空间", () -> expand(() -> unpackBatch(b)));
+    }
+
+    private void unpackBatch(RestockCargo.Box box) {
+        int n = Math.min(box.packed, game.pickupRoom(target.item(), target.limit(), 1));
+        if (n <= 0) throw new IllegalStateException("背包没有拆出余货的空间");
+        drawProduct(box, n);
+        if (n == box.packed) {
+            recover(box, direct ? "回收工作区临时盒" : "回收储存区供货盒");
+        } else {
+            next("送存本批余货", () -> expand(() -> route(cargo.products, cargo.returns)));
+            next("继续拆出余货", () -> expand(() -> unpackBatch(box)));
         }
-        recover(b, direct ? "回收工作区临时盒" : "回收储存区供货盒");
     }
 
-    private void release(String key,int n) {
-        int returned = Math.min(n,cargo.returns.getOrDefault(key,0));
-        if (returned>0) route(key,returned,cargo.returns,byproducts);
-        if (n>returned) route(key,n-returned,cargo.products,surplus);
+    private void release(Map<String,Integer> release) {
+        var products = new LinkedHashMap<String,Integer>();
+        var returns = new LinkedHashMap<String,Integer>();
+        release.forEach((key, n) -> {
+            if (key.equals(target.item())) return;
+            int returned = Math.min(n, cargo.returns.getOrDefault(key, 0));
+            add(returns, key, returned);
+            add(products, key, n - returned);
+        });
+        route(products, returns);
     }
 
-    private void route(String key,int n,Map<String,Integer> held,RestockCargo.Routed routed) {
-        int[] left={n};
-        boolean product = routed == surplus && key.equals(target.item()) && !direct;
-        String message = (routed == byproducts ? "归还副产物" : product ? "放置超产成品" : "归还剩余原料")
-                + " · " + game.displayName(key);
-        if (routed == byproducts || product) {
-            for (var e : spareRooms.entrySet()) {
-                action(message, () -> {
-                    int limit = game.stackLimit(key);
-                    int amount = Math.min(left[0], e.getValue().capacity(key, limit));
-                    if (amount == 0) return null;
-                    return game.deposit(List.of(e.getKey()), key, amount, moved -> {
-                        e.getValue().received(key, moved, limit);
-                        left[0] -= moved;
-                        add(held, key, -moved);
-                        add(routed.target, key, moved);
-                    });
+    private void route(Map<String,Integer> products, Map<String,Integer> returns) {
+        if (products.isEmpty() && returns.isEmpty()) return;
+        var extra = new LinkedHashMap<>(products);
+        var returned = new LinkedHashMap<>(returns);
+        if (!direct && extra.containsKey(target.item())) {
+            offerToTargets(target.item(), extra, cargo.products, surplus);
+        }
+        for (var key : returned.keySet()) offerToTargets(key, returned, cargo.returns, byproducts);
+        if (!extra.isEmpty()) {
+            action("送回原料区", () -> {
+                var items = new LinkedHashMap<>(extra);
+                if (!direct && stages == null) items.remove(target.item());
+                return sendRange(RestockWork.Range.SOURCES, items, extra, returned);
+            });
+            // Only category sources without a spatial storage policy still use fixed chests.
+            for (var key : extra.keySet()) {
+                if (!direct && stages == null && key.equals(target.item())) continue;
+                action("归还剩余原料 · " + game.displayName(key), () -> {
+                    int n = extra.getOrDefault(key, 0);
+                    if (n == 0 || game.fixedSources().isEmpty()) return null;
+                    return game.deposit(game.fixedSources(), key, n, moved ->
+                            record(extra, cargo.products, surplus.sources, key, moved));
                 });
             }
         }
-        if (routed != byproducts && (!product || stages != null)) {
-            action(message, () -> left[0] == 0 ? null : game.deposit(sources, key, left[0], moved -> {
-                left[0] -= moved;
-                add(held, key, -moved);
-                add(routed.sources, key, moved);
-                if (moved > 0) log("送回原料区 " + key + " × " + moved);
-            }));
-        }
-        action(message, () -> {
-            if (left[0] == 0) return null;
-            var destinations = game.overflow();
-            if (destinations.isEmpty()) return null;
-            return game.deposit(destinations, key, left[0], moved -> {
-                left[0] -= moved;
-                add(held, key, -moved);
-                add(routed.overflow, key, moved);
+        action("送存溢出物品", () -> {
+            var items = new LinkedHashMap<>(extra);
+            returned.forEach((key, n) -> add(items, key, n));
+            return sendRange(RestockWork.Range.OVERFLOW, items, extra, returned);
+        });
+        next("核对留包余货", () -> {
+            if ((!extra.isEmpty() || !returned.isEmpty()) && (turnDue || foodPause == FoodPause.REQUESTED))
+                throw new IllegalStateException("无法清空背包，请核对余货 " + extra + " " + returned);
+        });
+    }
+
+    private void offerToTargets(String key, Map<String,Integer> pending, Map<String,Integer> held,
+            RestockCargo.Routed routed) {
+        String message = (routed == byproducts ? "归还副产物" : "放置超产成品") + " · " + game.displayName(key);
+        for (var e : spareRooms.entrySet()) {
+            action(message, () -> {
+                int limit = game.stackLimit(key);
+                int amount = Math.min(pending.getOrDefault(key, 0), e.getValue().capacity(key, limit));
+                if (amount == 0) return null;
+                return game.deposit(List.of(e.getKey()), key, amount, moved -> {
+                    e.getValue().received(key, moved, limit);
+                    record(pending, held, routed.target, key, moved);
+                });
             });
+        }
+    }
+
+    private static void record(Map<String,Integer> pending, Map<String,Integer> held,
+            Map<String,Integer> destination, String key, int n) {
+        add(pending, key, -n);
+        add(held, key, -n);
+        add(destination, key, n);
+    }
+
+    private TaskModuleExecutor sendRange(RestockWork.Range destination, Map<String,Integer> items,
+            Map<String,Integer> extra, Map<String,Integer> returned) {
+        if (items.isEmpty()) return null;
+        boolean overflow = destination == RestockWork.Range.OVERFLOW;
+        String label = overflow ? "溢出区" : "原料区";
+        var before = game.managedItems();
+        Optional<WarehouseModule.RangeTransfer> request;
+        try {
+            request = game.depositRange(destination, items);
+        } catch (IllegalStateException | IllegalArgumentException error) {
+            retain(extra, returned);
+            throw new IllegalStateException(label + "送存失败：" + error.getMessage(), error);
+        }
+        if (request.isEmpty()) {
+            if (overflow) retain(extra, returned);
+            return null;
+        }
+        var transfer = request.get();
+        return MinecraftRestockWork.settled(transfer, result -> {
+            var receipt = transfer.quantities();
+            receipt.confirmed().forEach((key, count) -> {
+                int made = Math.min(count, extra.getOrDefault(key, 0));
+                record(extra, cargo.products, overflow ? surplus.overflow : surplus.sources, key, made);
+                record(returned, cargo.returns, byproducts.overflow, key, count - made);
+            });
+            if (!result.unconfirmed().isEmpty() || !receipt.unconfirmed().isEmpty()) {
+                // An uncertain packed box is reported under the original cargo keys in the receipt.
+                receipt.unconfirmed().forEach((key, n) -> {
+                    int made = Math.min(n, extra.getOrDefault(key, 0));
+                    add(extra, key, -made);
+                    add(returned, key, made - n);
+                });
+                retain(extra, returned);
+                return TaskModuleResult.unconfirmed(label + "送存待核对：" + result.message(),
+                        result.unconfirmed().isEmpty() ? receipt.unconfirmed() : result.unconfirmed());
+            }
+            reconcileShells(before, game.managedItems());
+            if (result.state() == TaskModuleState.FAILED && !transfer.rangeFull()) {
+                retain(extra, returned);
+                return TaskModuleResult.failed(label + "送存失败：" + transfer.failureReason().orElse(result.message()));
+            }
+            if (overflow) retain(extra, returned);
+            if (transfer.rangeFull()) log(label + "已满，已存入 " + transfer.confirmedTotal() + " 件"
+                    + transfer.failureReason().map(reason -> "，" + reason).orElse(""));
+            return TaskModuleResult.succeeded(result.message());
         });
-        next("记录留包数量", () -> {
-            add(held,key,-left[0]); add(routed.inventory,key,left[0]);
-            if (left[0] > 0 && (turnDue || foodPause == FoodPause.REQUESTED))
-                throw new IllegalStateException("无法清空背包，请核对 " + key + " × " + left[0]);
-        });
+    }
+
+    private void retain(Map<String,Integer> extra, Map<String,Integer> returned) {
+        extra.forEach((key,n) -> { add(cargo.products,key,-n); add(surplus.inventory,key,n); });
+        returned.forEach((key,n) -> { add(cargo.returns,key,-n); add(byproducts.inventory,key,n); });
+    }
+
+    // A range may use carried shells or leave unused loans after combining a batch.
+    private void reconcileShells(Map<String,Integer> before, Map<String,Integer> after) {
+        var keys = new HashSet<>(before.keySet());
+        keys.addAll(after.keySet());
+        for (var key : keys) {
+            if (!ItemIdentity.isEmptyBox(key)) continue;
+            int change = after.getOrDefault(key, 0) - before.getOrDefault(key, 0);
+            for (var box : cargo.boxes) {
+                if (change >= 0) break;
+                if (box.held && box.contents.isEmpty() && box.key.equals(key)) {
+                    box.held = false;
+                    change++;
+                }
+            }
+            for (int i = 0; i < change; i++) {
+                var box = new RestockCargo.Box(null, key, Map.of(), false);
+                box.held = true;
+                cargo.boxes.add(box);
+            }
+        }
     }
 
     private void received(RestockWork.Target t, int count) {

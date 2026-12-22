@@ -452,7 +452,18 @@
                                 </div>
                                 <p class="coord-paste-hint">每个角点均支持直接粘贴一整组 X Y Z 整数坐标。</p>
                                 <div class="coord-section-card region-storage-card">
-                                    <div class="field-label">
+                                    <div class="category-option-row">
+                                        <span class="category-option-label">作为储存区使用
+                                            <small>开启后按所选储存方式正式收货；关闭时仅为普通功能区（工作区、临时暂存区、空盒仓库等）。</small>
+                                        </span>
+                                        <label class="coordinate-switch" for="region-storage-enabled">
+                                            <input id="region-storage-enabled" type="checkbox" role="switch"
+                                                   aria-label="作为储存区使用"
+                                                   aria-controls="region-storage-mode-field"
+                                                   aria-expanded="false">
+                                        </label>
+                                    </div>
+                                    <div id="region-storage-mode-field" class="field-label" hidden>
                                         <span id="region-storage-mode-label">储存方式</span>
                                         <div id="region-storage-mode-wrap" class="category-select-wrap"
                                              data-category-select="regionStorageMode">
@@ -519,8 +530,9 @@
                                                 </button>
                                             </div>
                                         </div>
+                                        <p class="coord-paste-hint">所有任务向此储存区正式存货时均严格沿用此方式；取货时自动支持拆盒取料。</p>
                                     </div>
-                                    <p class="coord-paste-hint">所有任务向此区域存货时均沿用此方式；取货时自动支持拆盒取料。</p>
+                                    <p id="region-storage-off-hint" class="coord-paste-hint">未启用储存区：不强制散货/装盒方式，由各任务按自身规则处理。</p>
                                 </div>
                             </div>
 

@@ -1,11 +1,13 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ItemIdentity;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
 import dev.stowling.v2.runtime.modules.WarehouseDepositRange;
+import dev.stowling.v2.runtime.modules.WarehouseModule;
 import dev.stowling.v2.runtime.modules.WarehouseVisit;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -13,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import net.minecraft.world.item.ItemStack;
 
 /** Tracks only confirmed pickups from this organization round, grouped by destination. */
@@ -42,19 +45,24 @@ final class OrganizationCargo {
     private final Load goods = new Load();
     private final ArrayDeque<Return> returns = new ArrayDeque<>();
     private final List<String> issues = new ArrayList<>();
+    private final Function<Map<String, Integer>, WarehouseModule.RangeTransfer> depositOverflow;
+    private WarehouseModule.RangeTransfer range;
+    private Map<String, Integer> managedBeforePacking;
     private WarehouseDepositRange<MinecraftContainerModule.StorageRequest> delivery;
     private WarehouseVisit sorting;
     private List<ItemStack> observed;
 
     OrganizationCargo(TaskExecutionContext context, MinecraftContainerModule.Storage storage,
             OrganizationModule.Rearrange rearrange, Set<BlockPosition> fullBoxes,
-            List<ContainerTarget> empties, List<ContainerTarget> overflow) {
+            List<ContainerTarget> empties, List<ContainerTarget> overflow,
+            Function<Map<String, Integer>, WarehouseModule.RangeTransfer> depositOverflow) {
         this.context = context;
         this.storage = storage;
         this.rearrange = rearrange;
         this.fullBoxes = fullBoxes;
         this.empties = empties;
         this.overflow = overflow;
+        this.depositOverflow = depositOverflow;
     }
 
     void collect(OrganizationTransaction.Trip trip, OrganizationTransaction transaction) {
@@ -77,12 +85,13 @@ final class OrganizationCargo {
         if (sorting != null) return finishReturn();
         var restore = returns.peekFirst();
         var load = boxes.items.isEmpty() ? goods : boxes;
+        if (restore == null && load == goods && depositOverflow != null) return flushOverflow();
         if (delivery == null) {
             var items = restore == null ? load.items : restore.items();
-            var targets = restore != null ? List.of(restore.source()) : destinations(load);
             if (!canDeliver(items)) {
                 return TaskModuleResult.failed("待送物品已变化或被锁定，请核对背包");
             }
+            var targets = restore != null ? List.of(restore.source()) : destinations(load);
             delivery = OrganizationTransaction.deliver(context, storage, targets, fullBoxes, items);
         }
         var result = delivery.tick();
@@ -103,6 +112,35 @@ final class OrganizationCargo {
                     }));
             return TaskModuleResult.running("已归还余货，正在整理原箱");
         }
+        return settle(load, left);
+    }
+
+    private TaskModuleResult flushOverflow() {
+        TaskModuleResult result;
+        if (range == null) {
+            if (!canDeliver(goods.items)) return TaskModuleResult.failed("待送物品已变化或被锁定，请核对背包");
+            managedBeforePacking = context.workspace().managedItems();
+            range = depositOverflow.apply(goods.items);
+            result = range.start();
+        } else result = range.tick();
+        if (pending(result) || !result.unconfirmed().isEmpty()) return result;
+        var receipt = range.quantities();
+        if (!receipt.unconfirmed().isEmpty()) {
+            return TaskModuleResult.unconfirmed(result.message(), receipt.unconfirmed());
+        }
+        if (result.state() == TaskModuleState.FAILED) issues.add(range.failureReason().orElse(result.message()));
+        // A pooled loan can outlast a mixed packing batch. Return only new managed shells.
+        context.workspace().managedItems().forEach((item, count) -> {
+            if (!ItemIdentity.isEmptyBox(item)) return;
+            int added = count - managedBeforePacking.getOrDefault(item, 0);
+            if (added > 0) boxes.items.merge(item, added, Math::addExact);
+        });
+        managedBeforePacking = null;
+        range = null;
+        return settle(goods, receipt.remaining());
+    }
+
+    private TaskModuleResult settle(Load load, Map<String, Integer> left) {
         if (!left.isEmpty()) planReturns(load, left);
         load.items.clear();
         load.sources.clear();

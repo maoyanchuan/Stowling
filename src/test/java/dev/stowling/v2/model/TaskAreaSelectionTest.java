@@ -40,6 +40,18 @@ class TaskAreaSelectionTest {
         assertEquals(List.of(b, region, a), targets(selection.resolve(task(ContainerCacheRefresh.MODULE))));
     }
 
+    @Test void refreshKeepsWarehouseFolderOrderAndDeduplicatesTheDirectSelection() {
+        UUID saved = UUID.randomUUID();
+        String warehouse = "warehouse:" + saved;
+        var directory = catalog.editWarehouse(saved, "石材", List.of(region, point))
+                .place(warehouse, id, region, List.of(warehouse));
+        var areas = new TaskAreaSelection(AppConfig.empty().withCoordinateCatalog(directory));
+        var step = TaskStep.action(UUID.randomUUID(), ContainerCacheRefresh.MODULE,
+                Map.of("targetRefs", "[\"" + folder + "\",\"" + warehouse + "\"]"));
+        assertEquals(List.of(b, warehouse, region, a), targets(areas.resolve(step)));
+        assertEquals(List.of(folder, warehouse), targets(step));
+    }
+
     @Test void restockFiltersTargetsAndDeduplicatesSourcesInOrder() {
         var step = TaskStep.action(UUID.randomUUID(), TaskDefinition.AUTO_CRAFT_RESTOCK, Map.of(
                 "targetRefs", "[\"" + folder + "\"]", "workAreaRef", region,

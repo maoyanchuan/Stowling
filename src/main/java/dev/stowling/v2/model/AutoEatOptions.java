@@ -9,8 +9,14 @@ public record AutoEatOptions(
         UUID coordinateId,
         int refillCount,
         UUID categoryZoneId,
-        Boolean special
+        Boolean special,
+        String sourceRef
 ) {
+    public AutoEatOptions(boolean autoRefill, UUID coordinateId, int refillCount, UUID categoryZoneId,
+            Boolean special) {
+        this(autoRefill, coordinateId, refillCount, categoryZoneId, special, null);
+    }
+
     public AutoEatOptions(boolean autoRefill, UUID coordinateId, int refillCount, UUID categoryZoneId) {
         this(autoRefill, coordinateId, refillCount, categoryZoneId, true);
     }
@@ -34,8 +40,22 @@ public record AutoEatOptions(
         if (coordinateId != null && categoryZoneId != null) {
             throw new IllegalArgumentException("食物箱和分类区只能选择一个");
         }
-        if (autoRefill && coordinateId == null && categoryZoneId == null) {
-            throw new IllegalArgumentException("请选择食物箱或分类区");
+        var legacy = coordinateId != null ? ResourceReference.of(ResourceType.COORDINATE, coordinateId)
+                : categoryZoneId != null ? ResourceReference.of(ResourceType.CATEGORY_ZONE, categoryZoneId) : null;
+        var source = sourceRef == null ? legacy : ResourceReference.parse(sourceRef);
+        if (legacy != null && !legacy.equals(source)) {
+            throw new IllegalArgumentException("食物来源与原有食物箱或分类区不一致");
+        }
+        if (source != null) {
+            switch (source.type()) {
+                case COORDINATE -> coordinateId = source.uuid();
+                case CATEGORY_ZONE -> categoryZoneId = source.uuid();
+                case REGION, WAREHOUSE, FOLDER -> { }
+                default -> throw new IllegalArgumentException("食物来源必须是坐标点、区域、仓库、分类区或文件夹");
+            }
+            sourceRef = source.encode();
+        } else if (autoRefill) {
+            throw new IllegalArgumentException("请选择食物来源");
         }
     }
 }

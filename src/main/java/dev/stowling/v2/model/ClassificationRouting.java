@@ -11,41 +11,36 @@ public record ClassificationRouting(List<Target> overflowTargets, Target unclass
     private static final String PARAMETER = "classificationRouting";
     private static final Gson JSON = new Gson();
 
+    /** Only legacy settings force a mode. A null mode leaves each physical bin's policy intact. */
     public record Target(ResourceReference ref, RegionStorageMode mode) {}
 
     public ClassificationRouting {
         overflowTargets = List.copyOf(overflowTargets);
     }
 
-    public static ClassificationRouting resolve(AutoClassifyDefinition definition, Map<UUID, RegionDefinition> regions) {
+    public static ClassificationRouting resolve(AutoClassifyDefinition definition, Map<UUID, RegionDefinition> ignoredRegions) {
         var policy = definition.resolvedRemainderPolicy();
         if (definition.kind() == AutoClassifyDefinition.Kind.COMBINED) {
             var overflow = new ArrayList<Target>();
             if (definition.overflowEnabled()) {
                 overflow.add(target(definition.overflowDestinationRef(), definition.robotWarehouseMixedBoxes()
-                        ? RegionStorageMode.BOX_MIXED : RegionStorageMode.BOX_PURE, regions));
+                        ? RegionStorageMode.BOX_MIXED : RegionStorageMode.BOX_PURE));
             }
             if (policy.overflowEnabled() && (!definition.overflowEnabled()
                     || !definition.overflowDestinationRef().equals(policy.overflowDestinationRef()))) {
-                overflow.add(target(policy.overflowDestinationRef(), RegionStorageMode.NORMAL, regions));
+                overflow.add(target(policy.overflowDestinationRef(), RegionStorageMode.NORMAL));
             }
             return new ClassificationRouting(overflow, policy.unclassifiableEnabled()
-                    ? target(policy.unclassifiableDestinationRef(), RegionStorageMode.NORMAL, regions) : null);
+                    ? target(policy.unclassifiableDestinationRef(), RegionStorageMode.NORMAL) : null);
         }
         var overflow = policy.overflowDestinationRefs().stream()
-                .map(ref -> target(ref, definition.legacyOverflowMode(ref), regions)).toList();
+                .map(ref -> target(ref, definition.legacyOverflowMode(ref))).toList();
         return new ClassificationRouting(overflow, target(policy.unclassifiableDestinationRef(),
-                definition.legacyUnclassifiableMode(), regions));
+                definition.legacyUnclassifiableMode()));
     }
 
-    private static Target target(String value, RegionStorageMode mode, Map<UUID, RegionDefinition> regions) {
-        if (value == null) return null;
-        var ref = ResourceReference.parse(value);
-        if (mode == null) {
-            var region = ref.type() == ResourceType.REGION ? regions.get(ref.uuid()) : null;
-            mode = region == null ? RegionStorageMode.NORMAL : region.storageMode();
-        }
-        return new Target(ref, mode);
+    private static Target target(String value, RegionStorageMode explicitMode) {
+        return value == null ? null : new Target(ResourceReference.parse(value), explicitMode);
     }
 
     public Map<String, String> parameters() {

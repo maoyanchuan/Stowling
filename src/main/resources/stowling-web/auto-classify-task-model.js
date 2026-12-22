@@ -366,17 +366,26 @@
         };
     }
 
-    /** @param {object} resources @returns {Array<{id: string, name: string, storageMode?: string}>} */
+    /** @param {object} resources @returns {Array<{id: string, name: string, storageEnabled?: boolean, storageMode?: string}>} */
     function cacheLocations(resources) {
         return [
             ["coordinates", "coordinate", "点位"],
             ["regions", "region", "区域"],
             ["warehouses", "warehouse", "储存区"]
-        ].flatMap(([key, type, name]) => resourceList(resources, key).map(item => ({
-            id: reference(type, item.id),
-            name: name + " · " + item.name,
-            ...(type === "region" ? {storageMode: item.storageMode || "NORMAL"} : {})
-        })));
+        ].flatMap(([key, type, name]) => resourceList(resources, key).map(item => {
+            if (type !== "region") {
+                return {id: reference(type, item.id), name: name + " · " + item.name};
+            }
+            const storageEnabled = typeof item.storageEnabled === "boolean"
+                ? item.storageEnabled
+                : (item.storageMode === "BOX_MIXED" || item.storageMode === "BOX_PURE");
+            return {
+                id: reference(type, item.id),
+                name: name + " · " + item.name,
+                storageEnabled,
+                ...(storageEnabled ? {storageMode: item.storageMode || "NORMAL"} : {})
+            };
+        }));
     }
 
     /** @param {unknown} resources @returns {Array<{id: string, name: string}>} */

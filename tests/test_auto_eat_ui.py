@@ -78,9 +78,9 @@ def eat_page() -> Iterator[Any]:
                             {id: 'food', name: '主仓食物箱', x: 10, y: 64, z: -20},
                             {id: 'reserve', name: '备用食物箱', x: 90, y: 70, z: 30}
                         ],
-                        regions: [],
+                        regions: [{id: 'food_reg', name: '口粮储存区', storageEnabled: true, storageMode: 'BOX_PURE'}],
                         categoryZones: [{id: 'zone1', name: '农场'}],
-                        catalog: {folders: [], placements: {}}
+                        catalog: {folders: [], placements: {}, warehouses: [{id: 'wh1', name: '大粮仓'}]}
                     };
                     if (path === '/v1/category-zones') return {categoryZones: [{id: 'zone1', name: '农场'}]};
                     if (path === '/v1/coordinates') return {coordinates: [
@@ -93,7 +93,8 @@ def eat_page() -> Iterator[Any]:
                         backend.tasks[0].settings.enabled = path.endsWith('/start');
                     } else if (method === 'PUT') {
                         Object.assign(backend.tasks[0].settings, {
-                            foodItemId: body.foodItemId, coordinateId: body.coordinateId,
+                            foodItemId: body.foodItemId, sourceRef: body.sourceRef,
+                            coordinateId: body.coordinateId,
                             categoryZoneId: body.categoryZoneId,
                             foodLevelThreshold: body.foodLevelThreshold,
                             intervalSeconds: body.intervalSeconds, special: body.special,
@@ -457,3 +458,28 @@ def test_card_displays_recent_run_results_and_interrupting_state(eat_page: Any) 
         )
         assert result.is_visible()
         assert result.inner_text() == expected
+
+
+def test_region_and_warehouse_food_sources_persist_via_source_ref(eat_page: Any) -> None:
+    page = eat_page
+    open_settings(page)
+    select_step(page, "refill")
+    page.locator("#auto-eat-refill").check()
+    settle(page)
+    page.locator("#auto-eat-source + button").click()
+    page.locator(".task-select-menu:not([hidden])").get_by_text("区域 / 仓库 / 文件夹", exact=True).click()
+    assert page.locator("#auto-eat-range-field").is_visible()
+    assert page.locator("#auto-eat-coordinate-field").is_hidden()
+    assert page.locator("#auto-eat-zone-field").is_hidden()
+    page.locator("#auto-eat-range + button").click()
+    page.locator(".coord-inline-drawer:not([hidden])").get_by_text("口粮储存区").click()
+    page.wait_for_function("backend.tasks[0].settings.sourceRef === 'region:food_reg'")
+    assert page.evaluate("backend.tasks[0].settings.coordinateId") is None
+    assert page.evaluate("backend.tasks[0].settings.categoryZoneId") is None
+    page.locator("#refresh-move-tasks").click()
+    select_step(page, "refill")
+    assert page.locator("#auto-eat-source").input_value() == "range"
+    assert page.locator("#auto-eat-range").input_value() == "region:food_reg"
+    page.locator("#auto-eat-range + button").click()
+    page.locator(".coord-inline-drawer:not([hidden])").get_by_text("大粮仓").click()
+    page.wait_for_function("backend.tasks[0].settings.sourceRef === 'warehouse:wh1'")

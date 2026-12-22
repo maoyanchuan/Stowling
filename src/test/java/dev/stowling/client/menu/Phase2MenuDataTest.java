@@ -173,6 +173,26 @@ class Phase2MenuDataTest {
     }
 
     @Test
+    void regionMenuShowsEffectiveModeAndCopiesBothStorageFields() {
+        var service = controls();
+        service.createRegion(new RegionRequest("放盒区", 0, 60, 0, 5, 65, 5, RegionStorageMode.BOX_PURE), false);
+        service.createRegion(new RegionRequest("散装区", 6, 60, 0, 9, 65, 5, RegionStorageMode.NORMAL), true);
+        var directory = service.coordinateDirectory();
+        for (var entry : LocationMenuData.listEntries(directory)) {
+            String label = entry.name().equals("放盒区") ? "普通区域" : "普通散装";
+            assertTrue(entry.summary().endsWith(label), entry.summary());
+            LocationMenuData.copyEntry(service, directory, entry);
+        }
+        var saved = controls().coordinateDirectory().regions();
+        assertEquals(4, saved.size());
+        for (var original : directory.regions()) {
+            var copy = saved.stream().filter(r -> r.name().equals(original.name() + " 副本")).findFirst().orElseThrow();
+            assertEquals(original.storageEnabled(), copy.storageEnabled());
+            assertEquals(original.storageMode(), copy.storageMode());
+        }
+    }
+
+    @Test
     void listsFiltersAndCopiesSavedLocationsAndFolders() {
         var controls = controls();
         var dir = controls.coordinateDirectory();

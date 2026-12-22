@@ -1121,7 +1121,8 @@ class IndependentClassificationAcceptanceTest {
         var all = new ArrayList<>(regions);
         all.add(world.source);
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.copyOf(world.points.values()),
-                List.of(task), all, List.of(world.zone), List.of(), List.of(), List.of(settings));
+                List.of(task), all, List.of(world.zone), List.of(), List.of(), List.of(settings),
+                new CoordinateCatalog(List.of(), List.copyOf(world.warehouses.values()), Map.of()));
         world.manager.startOnce(task, config);
         for (int tick = 0; tick < 600; tick++) {
             world.manager.tick();
@@ -1142,6 +1143,109 @@ class IndependentClassificationAcceptanceTest {
 
     private void routing(ClassificationRouting.Target unclaimed, ClassificationRouting.Target... overflow) {
         world.parameters.putAll(new ClassificationRouting(List.of(overflow), unclaimed).parameters());
+    }
+
+    private void routingActions(int boxes, int openings, BlockPosition... arrivals) {
+        assertEquals(boxes, game.placements, game.visits::toString);
+        assertEquals(boxes, game.recoveries);
+        assertEquals(openings, game.opens.size(), game.opens::toString);
+        assertEquals(List.of(arrivals), world.arrivals);
+        assertEquals(boxes, Collections.frequency(world.arrivals, SITE));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void routingSavedWarehouseKeepsMemberModesForOverflowAndUnmatched(boolean overflow) {
+        world.bind(BIN, (overflow ? Blocks.GLASS : Blocks.STONE).defaultBlockState(), StoragePolicy.DEFAULT);
+        game.chest(BIN, stacks(27));
+        game.chest(LEFT, glass(8));
+        var loose = stacks(27);
+        loose[26] = glass(63);
+        game.chest(NEXT, loose);
+        game.chest(PARTIAL, stacks(27));
+        var half = stacks(27);
+        half[26] = glass(62);
+        game.chest(ROBOT, stacks(26));
+        game.containers.get(ROBOT).setItem(26, box(half));
+        game.chest(OVERFLOW, box(new ItemStack(Items.STONE, 3)));
+        var members = List.of(
+                new RegionDefinition(UUID.randomUUID(), "普通", 11, 64, 0, 11, 64, 0, false, RegionStorageMode.BOX_PURE),
+                new RegionDefinition(UUID.randomUUID(), "散装", 12, 64, 0, 12, 64, 0, true, RegionStorageMode.NORMAL),
+                region(ROBOT, RegionStorageMode.BOX_PURE), region(OVERFLOW, RegionStorageMode.BOX_MIXED));
+        var warehouse = new CoordinateCatalog.Warehouse(UUID.randomUUID(), "多成员仓库",
+                members.stream().map(member -> "region:" + member.id()).toList());
+        world.warehouses.put(warehouse.id(), warehouse);
+        var ref = "warehouse:" + warehouse.id();
+        runSavedRouting(members, overflow ? new ClassificationRemainderPolicy(List.of(ref), null)
+                : new ClassificationRemainderPolicy(List.of(), ref), null, false);
+
+        assertTrue(stock(LEFT).isEmpty());
+        assertEquals(Map.of(GLASS, FULL), stock(NEXT));
+        assertEquals(Map.of(GLASS, FULL), stock(PARTIAL));
+        assertEquals(List.of(Map.of(GLASS, FULL)), boxesAt(ROBOT));
+        assertEquals(List.of(Map.of(GLASS, 5, STONE, 3)), boxesAt(OVERFLOW));
+        if (overflow) routingActions(2, 13, LEFT, BIN, NEXT, PARTIAL, ROBOT, SITE, ROBOT, OVERFLOW, SITE, OVERFLOW);
+        else routingActions(2, 12, LEFT, NEXT, PARTIAL, ROBOT, SITE, ROBOT, OVERFLOW, SITE, OVERFLOW);
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"BOX_PURE", "BOX_MIXED", "disabled", "coordinate"})
+    void routingUnstackableOverflowInheritsLocalStorage(String storage) {
+        boolean pure = storage.equals("BOX_PURE");
+        boolean mixed = storage.equals("BOX_MIXED");
+        var local = new RegionDefinition(UUID.randomUUID(), "工具溢出", NEXT.x(), NEXT.y(), NEXT.z(),
+                NEXT.x(), NEXT.y(), NEXT.z(), mixed || pure, pure ? RegionStorageMode.BOX_PURE : RegionStorageMode.BOX_MIXED);
+        var ref = storage.equals("coordinate") ? world.point(NEXT) : "region:" + local.id();
+        var options = new CategoryZoneOptions("single", "unstackable", "bulk", null, null, false, null,
+                null, false, List.of(), false, false, List.of(), ref);
+        var area = new AreaBounds(BIN.x(), BIN.y(), BIN.z(), BIN.x(), BIN.y(), BIN.z());
+        var binding = new CategoryBindingDefinition(UUID.randomUUID(), area, area, options.ruleId(), List.of());
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "工具", List.of(binding), null, options);
+        world.zones.put(zone.id(), zone);
+        world.parameters.put(ContainerCacheRefresh.TARGET_REFS, "[\"category-zone:" + zone.id() + "\"]");
+        game.chest(LEFT, new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.SHEARS));
+        game.chest(BIN, stacks(27));
+        game.chest(NEXT);
+        if (mixed || pure) game.containers.get(NEXT).setItem(0, box());
+        if (pure) game.containers.get(NEXT).setItem(1, box());
+        game.chest(OVERFLOW);
+        runSavedRouting(List.of(local), new ClassificationRemainderPolicy(List.of(world.point(OVERFLOW)), null), null, false);
+
+        assertTrue(stock(LEFT).isEmpty() && stock(OVERFLOW).isEmpty());
+        var tools = Map.of("minecraft:iron_pickaxe", 1, "minecraft:shears", 1);
+        if (pure) {
+            assertEquals(Set.of(Map.of("minecraft:iron_pickaxe", 1), Map.of("minecraft:shears", 1)), Set.copyOf(boxesAt(NEXT)));
+            routingActions(2, 10, LEFT, BIN, NEXT, SITE, NEXT, SITE, NEXT);
+        } else if (mixed) {
+            assertEquals(List.of(tools), boxesAt(NEXT));
+            routingActions(1, 7, LEFT, BIN, NEXT, SITE, NEXT);
+        } else {
+            assertEquals(tools, stock(NEXT));
+            routingActions(0, 4, LEFT, BIN, NEXT);
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void routingUnmatchedRegionHonorsStorageSwitch(boolean enabled) {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, new ItemStack(Items.STONE, 5));
+        game.chest(NEXT, box(glass(2)));
+        var area = new RegionDefinition(UUID.randomUUID(), "收纳", NEXT.x(), NEXT.y(), NEXT.z(),
+                NEXT.x(), NEXT.y(), NEXT.z(), enabled, RegionStorageMode.BOX_MIXED);
+        runSavedRouting(List.of(area), new ClassificationRemainderPolicy(List.of(), "region:" + area.id()), null, false);
+        assertEquals(enabled ? 0 : 5, game.containers.get(NEXT).countItem(Items.STONE));
+        assertEquals(List.of(enabled ? Map.of(GLASS, 2, STONE, 5) : Map.of(GLASS, 2)), boxesAt(NEXT));
+        if (enabled) routingActions(1, 6, LEFT, NEXT, SITE, NEXT);
+        else routingActions(0, 3, LEFT, NEXT);
+    }
+
+    @Test void routingLegacyPackingOffStillForcesLooseStorage() {
+        glassBin(StoragePolicy.DEFAULT);
+        game.chest(LEFT, new ItemStack(Items.STONE, 5));
+        game.chest(NEXT);
+        var area = region(NEXT, RegionStorageMode.BOX_PURE);
+        runSavedRouting(List.of(area), new ClassificationRemainderPolicy(false, null,
+                true, "region:" + area.id(), false), null, false);
+        assertEquals(Map.of(STONE, 5), stock(NEXT));
+        routingActions(0, 3, LEFT, NEXT);
     }
 
     @Test void routingInSavedOrderFillsPureThenMixedAndSeparatesUnmatched() {
@@ -1260,7 +1364,7 @@ class IndependentClassificationAcceptanceTest {
         anomaly(LEFT, "溢出目的地没有可用空间");
     }
 
-    @Test void routingUnavailableAndNoShellContinueToNextDestination() {
+    @Test void routingSkipsUnavailableButMissingShellStopsBeforeLooseDestination() {
         glassBin(StoragePolicy.DEFAULT);
         game.chest(BIN, stacks(27));
         game.chest(LEFT, glass(8));
@@ -1270,9 +1374,12 @@ class IndependentClassificationAcceptanceTest {
         world.blocked.add(NEXT);
         routing(null, target(NEXT, RegionStorageMode.NORMAL), target(ROBOT, RegionStorageMode.BOX_PURE),
                 target(OVERFLOW, RegionStorageMode.NORMAL));
-        complete(false);
-        assertEquals(Map.of(GLASS, 8), stock(OVERFLOW));
-        anomaly(ROBOT, "没有可用空潜影盒");
+        var result = finish(world.classification(false), TaskModuleState.FAILED);
+        assertTrue(result.message().contains("没有可用空潜影盒"), result::message);
+        assertTrue(stock(LEFT).isEmpty() && stock(ROBOT).isEmpty() && stock(OVERFLOW).isEmpty());
+        assertEquals(Map.of(GLASS, 8), MaterialCollectionWorld.counts(game.backpack));
+        assertEquals(Map.of(GLASS, 8), world.context.workspace().managedItems());
+        routingActions(0, 4, LEFT, BIN, ROBOT);
     }
 
     @Test void routingUsesLaterMixedHalfBeforeOpeningAnEmptyBoxInTheSameRegion() {

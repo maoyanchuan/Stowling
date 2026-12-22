@@ -646,9 +646,10 @@ public final class V2ControlServer implements AutoCloseable {
             } else if ("POST".equals(method)) {
                 JsonObject json = object(body);
                 requireFieldsAny(json,
-                        Set.of("name", "firstX", "firstY", "firstZ", "secondX", "secondY", "secondZ", "storageMode"),
+                        Set.of("name", "firstX", "firstY", "firstZ", "secondX", "secondY", "secondZ",
+                                "storageEnabled", "storageMode"),
                         Set.of("name", "firstX", "firstY", "firstZ", "secondX", "secondY", "secondZ"));
-                sendJson(exchange, 201, service.createRegion(regionRequest(json)));
+                sendJson(exchange, 201, service.createRegion(regionRequest(json), regionStorageEnabled(json)));
             } else {
                 throw methodNotAllowed("GET, POST");
             }
@@ -758,7 +759,7 @@ public final class V2ControlServer implements AutoCloseable {
                 JsonObject json = object(body);
                 requireFieldsAny(json,
                         Set.of("revision", "name", "firstX", "firstY", "firstZ",
-                                "secondX", "secondY", "secondZ", "storageMode"),
+                                "secondX", "secondY", "secondZ", "storageEnabled", "storageMode"),
                         Set.of("revision", "name", "firstX", "firstY", "firstZ", "secondX", "secondY", "secondZ"));
                 sendJson(exchange, 200, service.updateRegion(
                         id,
@@ -772,7 +773,8 @@ public final class V2ControlServer implements AutoCloseable {
                                 integer(json, "secondY"),
                                 integer(json, "secondZ"),
                                 regionStorageMode(json)
-                        )
+                        ),
+                        regionStorageEnabled(json)
                 ));
             } else if ("DELETE".equals(method)) {
                 sendJson(exchange, 200, service.deleteRegion(
@@ -1224,18 +1226,20 @@ public final class V2ControlServer implements AutoCloseable {
                 "intervalSeconds");
         requireFieldsAny(json, Set.of("revision", "name", "foodItemId", "coordinateId",
                 "foodLevelThreshold", "intervalSeconds", "priority", "autoRefill",
-                "refillCount", "categoryZoneId", "special"), required);
+                "refillCount", "categoryZoneId", "special", "sourceRef"), required);
         UUID coordinate = optionalUuid(json, "coordinateId");
         UUID zone = optionalUuid(json, "categoryZoneId");
+        String source = optionalString(json, "sourceRef");
         Boolean autoRefill = optionalBooleanValue(json, "autoRefill");
         Integer refillCount = optionalInteger(json, "refillCount");
         return new AutoEatTask.Settings(optionalString(json, "name"), string(json, "foodItemId"),
                 coordinate, integer(json, "foodLevelThreshold"),
                 integer(json, "intervalSeconds"), false,
-                optionalPriority(json, "priority"), autoRefill == null ? coordinate != null || zone != null
+                optionalPriority(json, "priority"), autoRefill == null ? source != null || coordinate != null || zone != null
                         : autoRefill,
                 refillCount == null
-                        ? dev.stowling.v2.model.AutoEatOptions.DEFAULT_REFILL_COUNT : refillCount, zone, optionalBooleanValue(json, "special"));
+                        ? dev.stowling.v2.model.AutoEatOptions.DEFAULT_REFILL_COUNT : refillCount,
+                zone, optionalBooleanValue(json, "special"), source);
     }
 
     private static AutoClassifyTaskRequest autoClassifyRequest(
@@ -1502,6 +1506,10 @@ public final class V2ControlServer implements AutoCloseable {
                 integer(json, "secondZ"),
                 regionStorageMode(json)
         );
+    }
+
+    private static Boolean regionStorageEnabled(JsonObject json) {
+        return json.has("storageEnabled") ? requiredBoolean(json, "storageEnabled") : null;
     }
 
     private static RegionStorageMode regionStorageMode(JsonObject json) {

@@ -85,7 +85,7 @@ final class LocationMenuData {
             String folder = folderId == null ? "" : folderNames.getOrDefault(folderId, "");
             String summary = formatBounds(region.firstX(), region.firstY(), region.firstZ(),
                     region.secondX(), region.secondY(), region.secondZ())
-                    + " · " + storageModeLabel(region.storageMode());
+                    + " · " + region.effectiveStorageMode().map(LocationMenuData::storageModeLabel).orElse("普通区域");
             int refs = references.getOrDefault(ref, List.of()).size();
             entries.add(new Entry(KindFilter.REGION, region.id(), ref, region.name(),
                     folderId, folder, summary, refs));
@@ -315,7 +315,7 @@ final class LocationMenuData {
                     var res = controls.createRegion(new RegionRequest(
                             copyName, region.firstX(), region.firstY(), region.firstZ(),
                             region.secondX(), region.secondY(), region.secondZ(),
-                            region.storageMode()));
+                            region.storageMode()), region.storageEnabled());
                     placeRegionInFolder(controls, res.revision(),
                             res.regions(), copyName, entry.folderId());
                 }

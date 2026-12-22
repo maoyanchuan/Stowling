@@ -23,6 +23,7 @@ final class RegionEditorScreen extends MenuScreen {
     private final List<TaskFolderDefinition> folders;
     private String name;
     private UUID folderId;
+    private boolean storageEnabled;
     private RegionStorageMode storageMode;
     private String x1;
     private String y1;
@@ -63,8 +64,8 @@ final class RegionEditorScreen extends MenuScreen {
             this.name = editing.name();
             this.folderId = directory.catalog() == null ? null
                     : directory.catalog().placements().get("region:" + editing.id());
-            this.storageMode = editing.storageMode() == null
-                    ? RegionStorageMode.NORMAL : editing.storageMode();
+            this.storageEnabled = editing.storageEnabled();
+            this.storageMode = editing.storageMode();
             this.x1 = Integer.toString(editing.firstX());
             this.y1 = Integer.toString(editing.firstY());
             this.z1 = Integer.toString(editing.firstZ());
@@ -85,10 +86,15 @@ final class RegionEditorScreen extends MenuScreen {
         y += ROW + 2;
 
         folderButton = addButton(folderLabel(), fieldX, y, 136, this::cycleFolder);
-        modeButton = addButton(modeLabel(), fieldX + 140, y, 140, this::cycleMode);
+        addToggle(Component.literal("设为储存区"), fieldX + 140, y, 140, storageEnabled, enabled -> {
+            storageEnabled = enabled;
+            modeButton.active = enabled;
+        });
         y += ROW + 4;
 
         addButton(label("read_litematica"), fieldX, y, 136, this::readLitematica);
+        modeButton = addButton(modeLabel(), fieldX + 140, y, 140, this::cycleMode);
+        modeButton.active = storageEnabled;
         y += ROW + 6;
 
         int col1X = left + 18;
@@ -268,13 +274,14 @@ final class RegionEditorScreen extends MenuScreen {
             return;
         }
         UUID targetFolder = folderId;
+        boolean enabled = storageEnabled;
         var mode = storageMode;
         saving = true;
         setFeedback(label("saving"), false);
         CompletableFuture.runAsync(() -> {
             if (editing == null) {
                 var res = controls.createRegion(new RegionRequest(
-                        trimmedName, px1, py1, pz1, px2, py2, pz2, mode));
+                        trimmedName, px1, py1, pz1, px2, py2, pz2, mode), enabled);
                 if (targetFolder != null) {
                     var created = res.regions().stream()
                             .filter(r -> trimmedName.equals(r.name()))
@@ -286,7 +293,7 @@ final class RegionEditorScreen extends MenuScreen {
                 }
             } else {
                 var res = controls.updateRegion(editing.id(), new RegionUpdateRequest(
-                        directory.revision(), trimmedName, px1, py1, pz1, px2, py2, pz2, mode));
+                        directory.revision(), trimmedName, px1, py1, pz1, px2, py2, pz2, mode), enabled);
                 UUID oldFolder = directory.catalog() == null ? null
                         : directory.catalog().placements().get("region:" + editing.id());
                 if (oldFolder == null ? targetFolder != null : !oldFolder.equals(targetFolder)) {

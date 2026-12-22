@@ -8,7 +8,7 @@ WEB = Path(__file__).resolve().parents[1] / "src" / "main" / "resources" / "stow
 def test_organize_zone_task_scope_and_receivers() -> None:
     html = (WEB / "tasks.html").read_text(encoding="utf-8")
     assert 'src="/organize-zones-ui.js"' in html
-    for field in ["scope", "targets", "mode", "overflow", "empty"]:
+    for field in ["scope", "targets", "mode", "overflow", "empty", "borrow-empty"]:
         assert html.count(f'id="organize-{field}"') == 1
     script = """
 const assert = require("node:assert/strict");
@@ -25,6 +25,10 @@ for (const mode of ["all", "cached"]) {
 }
 assert.deepEqual(parameters(false, ["folder:a", "category-zone:b", "folder:a"], "region:x", "warehouse:y"),
     {targetRefs: JSON.stringify(["folder:a", "category-zone:b"]), cachedOnly: "true", overflowRef: "region:x", emptyBoxRef: "warehouse:y"});
+assert.deepEqual(parameters(true, [], "region:x", "warehouse:y", "cached", true),
+    {allZones: "true", cachedOnly: "true", overflowRef: "region:x", emptyBoxRef: "warehouse:y", allowBorrowEmptyBoxes: "true"});
+assert.deepEqual(parameters(true, [], "region:x", "", "cached", true),
+    {allZones: "true", cachedOnly: "true", overflowRef: "region:x"});
 assert.throws(() => parameters(false, []));
 assert.throws(() => parameters(true, [], "region:x", "region:x"));
 """

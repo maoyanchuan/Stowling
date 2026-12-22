@@ -36,6 +36,7 @@ import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.model.TaskTriggerDefinition;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -77,6 +78,7 @@ class ConfigStoreTest {
         Files.writeString(path, legacy);
         var saved = new ConfigStore(path).loadOrReset().config();
         assertEquals(RegionStorageMode.NORMAL, saved.regions().getFirst().storageMode());
+        assertFalse(saved.regions().getFirst().storageEnabled());
 
         var root = JsonParser.parseString(legacy).getAsJsonObject();
         var region = root.getAsJsonArray("regions").get(0).getAsJsonObject();
@@ -85,6 +87,48 @@ class ConfigStoreTest {
             Files.writeString(path, root.toString());
             var error = assertThrows(V2ValidationException.class, () -> new ConfigStore(path).loadOrReset());
             assertTrue(error.getMessage().contains("storageMode"), error.getMessage());
+        }
+    }
+
+    @Test
+    void migratesOnlyMissingRegionStorageFlagsAndPersistsExplicitChoices() throws Exception {
+        var path = directory.resolve("region-storage.json");
+        var root = JsonParser.parseString("""
+                {"schemaVersion":16,"coordinates":[],"tasks":[],"regions":[]}
+                """).getAsJsonObject();
+        var regions = root.getAsJsonArray("regions");
+        var expectedFlags = new ArrayList<Boolean>();
+        for (var mode : RegionStorageMode.values()) {
+            for (Boolean enabled : new Boolean[] {null, false, true}) {
+                var region = JsonParser.parseString("""
+                        {"id":"%s","name":"Area %d","firstX":0,"firstY":64,"firstZ":0,
+                         "secondX":2,"secondY":64,"secondZ":2}
+                        """.formatted(UUID.randomUUID(), regions.size())).getAsJsonObject();
+                region.addProperty("storageMode", mode.name());
+                if (enabled != null) region.addProperty("storageEnabled", enabled);
+                regions.add(region);
+                expectedFlags.add(enabled != null ? enabled : mode != RegionStorageMode.NORMAL);
+            }
+        }
+        Files.writeString(path, root.toString());
+        var store = new ConfigStore(path);
+        var snapshot = store.loadOrReset();
+        var loaded = snapshot.config().regions();
+        assertEquals(expectedFlags, loaded.stream().map(RegionDefinition::storageEnabled).toList());
+        store.save(snapshot.revision(), snapshot.config());
+        var written = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonArray("regions");
+        for (int i = 0; i < loaded.size(); i++) {
+            var region = written.get(i).getAsJsonObject();
+            assertTrue(region.getAsJsonPrimitive("storageEnabled").isBoolean());
+            assertEquals(loaded.get(i).storageEnabled(), region.get("storageEnabled").getAsBoolean());
+            assertEquals(regions.get(i).getAsJsonObject().get("storageMode"), region.get("storageMode"));
+        }
+        assertEquals(loaded, new ConfigStore(path).loadOrReset().config().regions());
+        for (String invalid : List.of("null", "\"false\"", "1", "{}", "[]")) {
+            regions.get(0).getAsJsonObject().add("storageEnabled", JsonParser.parseString(invalid));
+            Files.writeString(path, root.toString());
+            var error = assertThrows(V2ValidationException.class, () -> new ConfigStore(path).loadOrReset());
+            assertTrue(error.getMessage().contains("storageEnabled"), error.getMessage());
         }
     }
 
@@ -129,6 +173,53 @@ class ConfigStoreTest {
             assertFalse(saved.contains(parameter));
             for (String field : fields) assertFalse(saved.contains(field));
             assertEquals(expected, new ConfigStore(path).read().config());
+        }
+    }
+
+    @Test
+    void autoEatLegacySourceIdsLoadAndSaveWithCanonicalReferences() throws Exception {
+        var path = directory.resolve("meals.json");
+        var point = new CoordinatePoint(UUID.randomUUID(), "食物箱", 1, 64, 1);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "食物区", List.of(
+                new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(3, 65, 7, 5, 65, 7),
+                        new AreaBounds(3, 64, 7, 5, 64, 7), "DIRECT_BLOCK_ID")));
+        for (boolean single : List.of(true, false)) {
+            String ref = single ? "coordinate:" + point.id() : "category-zone:" + zone.id();
+            var options = new AutoEatOptions(true, single ? point.id() : null, 32, single ? null : zone.id(), false);
+            var task = new TaskDefinition(UUID.randomUUID(), "午餐", TaskPriority.URGENT, false,
+                    TaskFlowTemplates.scheduledEating(ref, "minecraft:bread", 15, 32),
+                    null, null, false, false, null, null, options);
+            var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point), List.of(task),
+                    List.of(), List.of(zone));
+            var json = new Gson().toJsonTree(config).getAsJsonObject();
+            var legacy = json.getAsJsonArray("tasks").get(0).getAsJsonObject().getAsJsonObject("autoEatOptions");
+            legacy.remove("sourceRef");
+            var parameters = json.getAsJsonArray("tasks").get(0).getAsJsonObject().getAsJsonArray("steps")
+                    .get(0).getAsJsonObject().getAsJsonObject("parameters");
+            parameters.remove("targetRef");
+            parameters.remove("refillCount");
+            Files.writeString(path, json.toString());
+            var store = new ConfigStore(path);
+            var loaded = store.loadOrReset();
+            assertEquals(ref, loaded.config().tasks().getFirst().autoEatOptions().sourceRef());
+            assertEquals(task.steps(), loaded.config().tasks().getFirst().steps());
+            store.save(loaded.revision(), loaded.config());
+            var saved = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonArray("tasks")
+                    .get(0).getAsJsonObject().getAsJsonObject("autoEatOptions");
+            assertEquals(ref, saved.get("sourceRef").getAsString());
+            assertEquals(legacy.get(single ? "coordinateId" : "categoryZoneId"),
+                    saved.get(single ? "coordinateId" : "categoryZoneId"));
+            assertEquals(options, new ConfigStore(path).read().config().tasks().getFirst().autoEatOptions());
+            parameters.addProperty("targetRef", ref);
+            Files.writeString(path, json.toString());
+            assertEquals(task.steps(), new ConfigStore(path).read().config().tasks().getFirst().steps());
+            parameters.addProperty("targetRef", single ? "category-zone:" + zone.id() : "coordinate:" + point.id());
+            Files.writeString(path, json.toString());
+            assertThrows(V2ValidationException.class, () -> new ConfigStore(path).loadOrReset());
+            parameters.remove("targetRef");
+            legacy.addProperty("sourceRef", 123);
+            Files.writeString(path, json.toString());
+            assertThrows(V2ValidationException.class, () -> new ConfigStore(path).loadOrReset());
         }
     }
 

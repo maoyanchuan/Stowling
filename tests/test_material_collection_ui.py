@@ -128,10 +128,16 @@ globalThis.window = {
     StowlingResourcePicker: {
         load: async () => ({
             coordinates: [],
-            regions: [{id: "delivery", name: "自动收材料"}, {id: "stock", name: "普通仓库"}],
+            regions: [
+                {id: "delivery", name: "自动收材料"},
+                {id: "stock", name: "普通仓库"},
+                {id: "box_store", name: "纯盒成品区", storageEnabled: true, storageMode: "BOX_PURE"},
+                {id: "loose_store", name: "散装储存区", storageEnabled: true, storageMode: "NORMAL"}
+            ],
             categoryZones: [{id: "source", name: "主分类区", bindings:[{
                 storageArea:{firstX:2,secondX:1,firstY:1,secondY:1,firstZ:1,secondZ:1},
-                markerArea:{firstX:0,secondX:0,firstY:0,secondY:0,firstZ:0,secondZ:0}}]}]
+                markerArea:{firstX:0,secondX:0,firstY:0,secondY:0,firstZ:0,secondZ:0}}]}],
+            catalog: {warehouses: [{id: "w1", name: "综合大仓", members: ["region:stock"]}]}
         }),
         folderOptions: () => [{value: "folder:main", label: "文件夹 · 材料库"}],
         group: () => {}
@@ -451,3 +457,34 @@ def test_delivery_history_shows_the_chest_and_does_not_infer_pickup_without_a_ti
     assert "交付后未核对" in lines
     assert "珍珠 × 5" in lines
     assert "珍珠 · 需要 5 · 已交 5 · 未交 0" in lines
+
+
+def test_storage_enabled_region_destination_overrides_boxed_ui_and_warehouse_source_is_available() -> None:
+    result = run_ui("""(async () => {
+        const sourceValues = element('material-source-zone').children.map(option => option.value);
+        const dest = element('material-destination');
+        dest.value = 'region:box_store';
+        element('material-boxed-delivery').checked = false;
+        const supply = element('material-supply');
+        supply.options = supply.children;
+        supply.selectedOptions = supply.children.filter(option => option.value === 'region:stock');
+        supply.emit('input');
+        element('material-task-form').emit('input');
+        await waitForAutosave();
+        const boxNote = element('material-region-storage-note').textContent;
+        const boxOptionsVisible = !element('material-boxed-options').hidden;
+        const boxCleanup = posts.at(-1).payload.cleanupPolicy;
+        dest.value = 'region:loose_store';
+        element('material-task-form').emit('input');
+        await waitForAutosave();
+        const looseNote = element('material-region-storage-note').textContent;
+        const looseBoxSettingsHidden = element('material-boxed-settings').children[0].hidden;
+        return {sourceValues, boxNote, boxOptionsVisible, boxCleanup, looseNote, looseBoxSettingsHidden};
+    })()""", {"boxedDelivery": "false", "materials": json.dumps({"minecraft:pearl": 5})})
+    assert "warehouse:w1" in result["sourceValues"]
+    assert "纯盒" in result["boxNote"]
+    assert result["boxOptionsVisible"] is True
+    assert result["boxCleanup"]["emptyBoxWarehouse"]["enabled"] is True
+    assert result["boxCleanup"]["emptyBoxWarehouse"]["warehouseRef"] == "region:stock"
+    assert "普通散装" in result["looseNote"]
+    assert result["looseBoxSettingsHidden"] is True

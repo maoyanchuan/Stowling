@@ -92,13 +92,22 @@ public final class MinecraftWarehouseManagement {
 
                     public TaskModuleExecutor unpack(ContainerTarget source, String key, WarehouseModule.Item item, int wanted,
                             ItemUse use) {
-                        return new WarehouseBoxWithdrawal(context, source, key, item, wanted, shulkers,
+                        return unpack(source, key, List.of(new WarehouseModule.Item(item.itemId(), wanted, item.stackLimit())), use);
+                    }
+
+                    public TaskModuleExecutor unpack(ContainerTarget source, String key, List<WarehouseModule.Item> items,
+                            ItemUse use) {
+                        var demand = new LinkedHashMap<String, Integer>();
+                        items.forEach(item -> demand.put(item.itemId(), item.count()));
+                        return new WarehouseBoxWithdrawal(context, source, key, demand, shulkers,
                                 () -> sites.apply(source), () -> origin != null && origin == minecraft.level,
                                 boxes, target -> requests.collect(target, stacks ->
-                                        withdrawalPlan(stacks, item.itemId(), wanted, context, use, true),
+                                        withdrawalPlan(stacks, demand, context, use, true),
                                         WithdrawalPlacement.CARGO));
                     }
-                }, sources, ref -> WarehouseLocations.classifiedSources(context, ref));
+                }, sources, ref -> WarehouseLocations.classifiedSources(context, ref),
+                request -> delivery(minecraft, context, WarehouseDelivery.Request.toRange(request),
+                        containers, shulkers, sites));
     }
 
     static List<WarehouseModule.StoredBox> storedBoxes(CacheSnapshot snapshot, Map<String, Integer> counts) {
@@ -119,6 +128,11 @@ public final class MinecraftWarehouseManagement {
 
     static Map<String, Integer> withdrawalPlan(List<ItemStack> contents, String id, int wanted,
             TaskExecutionContext context, ItemUse use, boolean recoverBox) {
+        return withdrawalPlan(contents, Map.of(use.requestId(id), wanted), context, use, recoverBox);
+    }
+
+    private static Map<String, Integer> withdrawalPlan(List<ItemStack> contents, Map<String, Integer> demand,
+            TaskExecutionContext context, ItemUse use, boolean recoverBox) {
         var observation = context.inventory().observe();
         var pack = context.inventory().backpackContents();
         if (observation.isEmpty() || pack.isEmpty()) return Map.of();
@@ -133,17 +147,25 @@ public final class MinecraftWarehouseManagement {
                 .filter(slot -> slot.index() >= (cargo ? 9 : 0) && slot.index() < 36)
                 .filter(slot -> slot.count() > 0 && !locked.contains(slot.index()))
                 .map(slot -> new ShulkerTransferPlanner.Slot(slot.key(), slot.count(), slot.maxCount())).toList();
-        Map<String, Integer> stock = new LinkedHashMap<>();
+        var stock = new LinkedHashMap<String, Map<String, Integer>>();
         Map<String, Integer> limits = new LinkedHashMap<>();
         for (var stack : contents) {
             if (stack.isEmpty()) continue;
             String key = MinecraftItemIdentity.key(stack);
-            if (!use.matches(id, key)) continue;
-            stock.merge(key, stack.getCount(), Math::addExact);
+            var id = use.stockId(key);
+            if (id == null || !demand.containsKey(id)) continue;
+            stock.computeIfAbsent(id, ignored -> new LinkedHashMap<>()).merge(key, stack.getCount(), Math::addExact);
             limits.put(key, stack.getMaxStackSize());
         }
-        var fitting = ShulkerTransferPlanner.fittingInventory(occupied, occupied.size() + free, stock, limits);
-        return limited(fitting, wanted);
+        var offer = new LinkedHashMap<String, Integer>();
+        for (var need : demand.entrySet()) {
+            var variants = stock.get(need.getKey());
+            if (variants == null) continue;
+            var fitting = ShulkerTransferPlanner.fittingInventory(occupied, occupied.size() + free, variants, limits);
+            offer.putAll(limited(fitting, need.getValue()));
+        }
+        // All requested materials share one set of cargo slots and one reserved recovery space.
+        return ShulkerTransferPlanner.fittingInventory(occupied, occupied.size() + free, offer, limits);
     }
 
     private static Map<String, Integer> limited(Map<String, Integer> available, int wanted) {

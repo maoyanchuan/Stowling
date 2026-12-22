@@ -189,6 +189,50 @@ class AutoEatRoundTest {
     }
 
     @Test
+    void folderResolvesAllStockKindsOnceAndSkipsPoints() {
+        var game = new Game(directory);
+        var region = new RegionDefinition(UUID.randomUUID(), "储存区", 3, 64, 7, 5, 65, 7);
+        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "食物区", List.of(
+                new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(5, 65, 7, 5, 65, 7),
+                        new AreaBounds(5, 64, 7, 5, 64, 7), "DIRECT_BLOCK_ID")));
+        UUID folder = UUID.randomUUID(), warehouse = UUID.randomUUID();
+        var catalog = CoordinateCatalog.EMPTY.editFolder(folder, "补给")
+                .editWarehouse(warehouse, "仓库", List.of("region:" + region.id()))
+                .move("coordinate:" + game.chest.id(), folder)
+                .move("region:" + region.id(), folder).move("warehouse:" + warehouse, folder)
+                .move("category-zone:" + zone.id(), folder);
+        game.store.save(game.store.read().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
+                List.of(game.chest), List.of(), List.of(region), List.of(zone)).withCoordinateCatalog(catalog));
+        game.level = 15;
+        game.stock = 70;
+        game.listenSource("folder:" + folder, 70);
+        for (int i = 0; i < 5; i++) game.runs.tick();
+        game.result(TaskRunState.SUCCEEDED, "已补给并进食");
+        assertEquals(List.of("region:" + region.id(), "category-zone:" + zone.id(), "warehouse:" + warehouse),
+                game.resolved);
+        assertEquals(List.of(3, 5), game.foodChests);
+        assertEquals(List.of("移动", "取食64", "移动", "取食6", "锁定"), game.events);
+        assertEquals(69, game.items.get(FOOD));
+        assertEquals("folder:" + folder, game.service.autoEatTasks().items().getFirst().settings().sourceRef());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void folderWithoutStockMembersFailsBeforeMovement(boolean pointOnly) {
+        var game = new Game(directory);
+        UUID folder = UUID.randomUUID();
+        var catalog = CoordinateCatalog.EMPTY.editFolder(folder, "补给");
+        if (pointOnly) catalog = catalog.move("coordinate:" + game.chest.id(), folder);
+        game.store.save(game.store.read().revision(), game.store.read().config().withCoordinateCatalog(catalog));
+        game.listenSource("folder:" + folder, 10);
+        game.runs.tick();
+        var run = game.runs.runs().getFirst();
+        assertEquals(TaskRunState.FAILED, run.state());
+        assertTrue(run.message().contains("文件夹中没有可用的食物来源"), run.message());
+        assertTrue(game.resolved.isEmpty() && game.events.isEmpty() && game.foodChests.isEmpty());
+    }
+
+    @Test
     void choosesConfirmedFoodBeforeAShelfNeedingReview() {
         var game = new Game(directory);
         game.stock = 8;
@@ -295,6 +339,12 @@ class AutoEatRoundTest {
             service.setAutoEatListening(saved.taskId(), new RevisionRequest(saved.revision()), true);
         }
 
+        void listenSource(String ref, int count) {
+            var saved = service.saveAutoEatTask(null, store.read().revision(), new AutoEatTask.Settings(
+                    "午餐", FOOD, null, 15, 1, false, TaskPriority.NORMAL, true, count, null, true, ref));
+            service.setAutoEatListening(saved.taskId(), new RevisionRequest(saved.revision()), true);
+        }
+
         void listenZone(int count) {
             var zone = new CategoryZoneDefinition(UUID.randomUUID(), "食物区", List.of(
                     new CategoryBindingDefinition(UUID.randomUUID(), new AreaBounds(3, 65, 7, 5, 65, 7),
@@ -311,6 +361,7 @@ class AutoEatRoundTest {
 
         boolean reviewFirst;
         final List<Integer> foodChests = new ArrayList<>();
+        final List<String> resolved = new ArrayList<>();
 
         public WarehouseModule warehouseManagement(TaskExecutionContext context) {
             if (reviewFirst) {
@@ -339,9 +390,17 @@ class AutoEatRoundTest {
                     public void cancel() {}
                 };
             }, (target, key, withdraw, placement) -> { throw new AssertionError(); }, null, ref -> {
+                resolved.add(ref.encode());
+                if (ref.type() == ResourceType.REGION || ref.type() == ResourceType.WAREHOUSE) {
+                    assertTrue(ref.type() == ResourceType.REGION ? context.regions().containsKey(ref.uuid())
+                            : context.warehouses().containsKey(ref.uuid()));
+                    return List.of(new ContainerTarget(new BlockPosition(5, 65, 7), "container"),
+                            new ContainerTarget(new BlockPosition(3, 64, 7), "container"));
+                }
                 assertEquals(ResourceType.CATEGORY_ZONE, ref.type());
                 assertTrue(context.categoryZones().containsKey(ref.uuid()));
                 if (!zoneLoaded) throw new IllegalStateException("储存区未完整加载");
+                if (!context.regions().isEmpty()) return List.of(new ContainerTarget(new BlockPosition(5, 64, 7), "container"));
                 return List.of(new ContainerTarget(new BlockPosition(3, 64, 7), "container"),
                         new ContainerTarget(new BlockPosition(5, 64, 7), "container"));
             });

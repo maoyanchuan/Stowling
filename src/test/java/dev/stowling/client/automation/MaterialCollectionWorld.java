@@ -92,6 +92,7 @@ final class MaterialCollectionWorld {
     record Fault(BlockPosition at, boolean withdrawal, int confirmed, int unknown, boolean awaitCancel) {}
     Fault fault;
     boolean awaitingCancel;
+    boolean receiptReleased;
     int placements, recoveries;
     private ItemStack shell;
 
@@ -201,6 +202,9 @@ final class MaterialCollectionWorld {
 
     TaskRunManager manager(Path directory, dev.stowling.v2.runtime.modules.PickupScan scan) {
         var client = client();
+        if (scan != dev.stowling.v2.runtime.modules.PickupScan.UNAVAILABLE) {
+            set(client.player, Entity.class, "position", scan.playerPosition());
+        }
         var regions = new MinecraftContainerRegionScanner(client, new MinecraftClientActionScheduler(client));
         var nav = new NavigationPort() {
             public NavigationStatus start(BlockPosition p) { return NavigationStatus.ARRIVED; }
@@ -400,7 +404,7 @@ final class MaterialCollectionWorld {
             }
             var f = fault != null && fault.at().equals(target.position())
                     && fault.withdrawal() == withdrawal && !offer.isEmpty() ? fault : null;
-            if (f != null && f.awaitCancel() && !stopped) {
+            if (f != null && f.awaitCancel() && !stopped && !receiptReleased) {
                 awaitingCancel = true;
                 return TaskModuleResult.waiting("等待容器回执");
             }

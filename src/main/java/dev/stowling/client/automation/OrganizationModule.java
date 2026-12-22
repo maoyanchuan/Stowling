@@ -5,6 +5,8 @@ import dev.stowling.automation.ShulkerOperationsPort;
 import dev.stowling.automation.ShulkerOperationsPort.PlacementConstraints;
 import dev.stowling.client.automation.OrganizationTransaction.Trip;
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.model.RegionStorageMode;
+import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.runtime.modules.StorageAutomationPort.QuotaDelivery;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
@@ -74,6 +76,14 @@ final class OrganizationModule implements TaskModuleExecutor {
     OrganizationModule(TaskExecutionContext context, MinecraftContainerModule containers, Rearrange rearrange,
             ShulkerOperationsPort boxes, Function<ContainerTarget, PlacementConstraints> sites,
             List<ContainerTarget> targets, List<ContainerTarget> overflow, List<ContainerTarget> empties) {
+        this(context, containers, rearrange, boxes, sites, targets, overflow, empties, null, null, false, Set.of());
+    }
+
+    OrganizationModule(TaskExecutionContext context, MinecraftContainerModule containers, Rearrange rearrange,
+            ShulkerOperationsPort boxes, Function<ContainerTarget, PlacementConstraints> sites,
+            List<ContainerTarget> targets, List<ContainerTarget> overflow, List<ContainerTarget> empties,
+            ResourceReference overflowRef, ResourceReference emptyBoxRef, boolean allowBorrowEmptyBoxes,
+            Set<BlockPosition> protectedPositions) {
         this.context = context;
         this.rearrange = rearrange;
         this.boxes = boxes;
@@ -90,7 +100,16 @@ final class OrganizationModule implements TaskModuleExecutor {
         this.targets = new ArrayDeque<>(unique(targets, seen));
         this.empties = unique(empties, seen);
         this.overflow = unique(overflow, seen);
-        pending = new OrganizationCargo(context, storage, rearrange, fullBoxes, this.empties, this.overflow);
+        var excluded = new HashSet<>(protectedPositions);
+        this.targets.forEach(target -> excluded.addAll(target.entrances()));
+        var excludedSources = Set.copyOf(excluded);
+        this.empties.forEach(target -> excluded.addAll(target.entrances()));
+        var suppliers = allowBorrowEmptyBoxes && emptyBoxRef != null && !this.empties.isEmpty()
+                ? List.of(emptyBoxRef) : List.<ResourceReference>of();
+        pending = new OrganizationCargo(context, storage, rearrange, fullBoxes, this.empties, this.overflow,
+                overflowRef == null ? null : items -> warehouse.depositRange(new WarehouseModule.RangeDeposit(
+                        null, List.of(overflowRef), suppliers, null, true, RegionStorageMode.NORMAL,
+                        false, false, items, excluded, excludedSources)));
     }
 
     private List<ContainerTarget> unique(List<ContainerTarget> inputs, Set<BlockPosition> seen) {

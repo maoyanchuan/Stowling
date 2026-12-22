@@ -1,6 +1,7 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.domain.BlockPosition;
+import dev.stowling.v2.runtime.MaterialBatch;
 import dev.stowling.v2.runtime.modules.TaskProgress;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -23,7 +24,7 @@ final class MaterialDeliveryDemand {
     }
 
     void begin(BlockPosition position) {
-        credited.put(position, progress.deliveredTo(position));
+        credited.put(position, MaterialBatch.of(progress).deliveredTo(progress, position));
     }
 
     void credit(String material, int count) {
@@ -33,7 +34,7 @@ final class MaterialDeliveryDemand {
     boolean creditNewDeliveries(ObjIntConsumer<String> creditExactItem) {
         boolean changed = false;
         for (var entry : credited.entrySet()) {
-            var current = progress.deliveredTo(entry.getKey());
+            var current = MaterialBatch.of(progress).deliveredTo(progress, entry.getKey());
             var previous = entry.getValue();
             if (current.equals(previous)) continue;
             current.forEach((key, count) -> {

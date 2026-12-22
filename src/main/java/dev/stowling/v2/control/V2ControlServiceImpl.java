@@ -614,7 +614,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
     }
 
     @Override
-    public synchronized RegionListResponse createRegion(RegionRequest request) {
+    public synchronized RegionListResponse createRegion(RegionRequest request, Boolean storageEnabled) {
         V2ConfigSnapshot current = configs.read();
         List<RegionDefinition> regions =
                 new ArrayList<>(current.config().regions());
@@ -627,6 +627,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.secondX(),
                 request.secondY(),
                 request.secondZ(),
+                storageEnabled != null ? storageEnabled : RegionDefinition.legacyStorageEnabled(request.storageMode()),
                 request.storageMode()
         ));
         return regionResponse(saveSpatialConfig(current.revision(), new AppConfig(
@@ -645,11 +646,15 @@ public final class V2ControlServiceImpl implements V2ControlService {
     @Override
     public synchronized RegionListResponse updateRegion(
             UUID id,
-            RegionUpdateRequest request
+            RegionUpdateRequest request,
+            Boolean storageEnabled
     ) {
         V2ConfigSnapshot current = configs.read();
         requireRevision(current, request.revision());
-        requireRegion(current.config(), id);
+        var previous = requireRegion(current.config(), id);
+        // A legacy NORMAL update cannot distinguish a functional area from enabled loose storage.
+        boolean enabled = storageEnabled != null ? storageEnabled
+                : previous.storageEnabled() || RegionDefinition.legacyStorageEnabled(request.storageMode());
         List<RegionDefinition> regions = current.config().regions().stream()
                 .map(region -> region.id().equals(id)
                         ? new RegionDefinition(
@@ -661,6 +666,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                                 request.secondX(),
                                 request.secondY(),
                                 request.secondZ(),
+                                enabled,
                                 request.storageMode() == null ? region.storageMode() : request.storageMode()
                         )
                         : region)
@@ -1003,6 +1009,11 @@ public final class V2ControlServiceImpl implements V2ControlService {
         requireRevision(current, revision);
         AppConfig config = current.config();
         AutoEatTask existing = id == null ? null : requireAutoEat(current, id);
+        // Disabled refills retain a draft source without putting it in the executable step.
+        if (!settings.autoRefill() && settings.sourceRef() != null
+                && !config.coordinateBookmarkIds().contains(settings.sourceRef())) {
+            throw new IllegalArgumentException("食物来源不存在，请重新选择");
+        }
         boolean listening = existing != null && existing.settings().enabled();
         String name = settings.name();
         if (name == null) {

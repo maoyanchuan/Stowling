@@ -11,6 +11,47 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RestockSourcesTest {
+    static MinecraftRestockWork rangeWork(WarehouseRangeDeliveryTest.Scenario slots,
+            ResourceReference destination, boolean toSource, boolean unloaded) throws ReflectiveOperationException {
+        var world = slots.world;
+        var supply = ResourceReference.parse(world.point(IndependentClassificationWorld.EMPTY));
+        var area = slots.region(MaterialCollectionWorld.SITE, false, RegionStorageMode.NORMAL);
+        var source = toSource ? destination : slots.region(IndependentClassificationWorld.LEFT, false, RegionStorageMode.NORMAL);
+        world.bindings.add(new CategoryBindingDefinition(UUID.randomUUID(), area(3), area(4),
+                ContainerContentsCategoryRule.ID));
+        world.game.chest(IndependentClassificationWorld.SECOND);
+        world.configure(false);
+        var c = world.context;
+        var target = new ContainerTarget(IndependentClassificationWorld.SECOND, "minecraft:barrel");
+        CategoryZonePort claims = (zone, types, volume) -> CategoryZoneResult.success(Map.of("minecraft:glass", List.of(target)));
+        ContainerRegionPort scanner = (region, types, volume) -> unloaded && region.id().equals(destination.uuid())
+                ? ContainerScanResult.failure("区块未完整加载")
+                : c.containerRegions().scanComplete(region, types, volume);
+        world.context = new TaskExecutionContext(c.navigation(), c.droppedItems(), scanner,
+                c.containerTransfers(), c.containerWithdrawals(), c.containerInspections(), c.categoryMarkerCache(),
+                c.foodConsumption(), claims, c.coordinates(), c.regions(), c.categoryZones(), c.workspace(),
+                c.inventory(), c.storageAutomation(), c.warehouses());
+        var config = new CraftRestockConfig(List.of(ResourceReference.of(ResourceType.CATEGORY_ZONE, world.zone.id())),
+                List.of(new CraftRestockConfig.Source(CraftRestockConfig.SourceKind.REGION, source)),
+                toSource ? area : null, null, null, null, null, toSource ? null : area,
+                1, false, supply, toSource ? null : destination);
+        var client = IndependentClassificationWorld.class.getDeclaredField("view");
+        var containers = IndependentClassificationWorld.class.getDeclaredField("containers");
+        var shulkers = IndependentClassificationWorld.class.getDeclaredField("shulkers");
+        client.setAccessible(true);
+        containers.setAccessible(true);
+        shulkers.setAccessible(true);
+        var work = new MinecraftRestockWork((net.minecraft.client.Minecraft) client.get(world),
+                world.context, config, (MinecraftContainerModule) containers.get(world),
+                ((MinecraftShulkerOperations) shulkers.get(world)).forAccount(world.context),
+                (anchor, bounds) -> { throw new AssertionError("范围送存应由仓库负责放盒"); });
+        assertEquals(1, work.targets().size());
+        var supplies = work.supplies();
+        assertEquals(1, supplies.size());
+        work.sources(supplies);
+        return work;
+    }
+
     private static BlockPosition pos(int x) { return new BlockPosition(x, 64, 0); }
     private static AreaBounds area(int x) { return new AreaBounds(x, 64, 0, x, 64, 0); }
     private static ContainerTarget chest(int x, int partner) {

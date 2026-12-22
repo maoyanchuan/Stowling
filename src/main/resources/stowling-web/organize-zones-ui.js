@@ -7,13 +7,16 @@
     function modeFor(task) {
         return !task || task.steps[0].parameters?.cachedOnly?.toLowerCase() === "true" ? "cached" : "all";
     }
-    function parameters(all, selection, overflow, empty, mode = "cached") {
+    function parameters(all, selection, overflow, empty, mode = "cached", allowBorrowEmptyBoxes = false) {
         if (!all && !selection.length) throw new Error("请选择分类区或文件夹");
         if (overflow && overflow === empty) throw new Error("空盒仓库与溢出区请分别选择");
         const result = all ? {allZones: "true"} : {targetRefs: JSON.stringify([...new Set(selection)])};
         result.cachedOnly = String(mode === "cached");
         if (overflow) result.overflowRef = overflow;
-        if (empty) result.emptyBoxRef = empty;
+        if (empty) {
+            result.emptyBoxRef = empty;
+            if (allowBorrowEmptyBoxes) result.allowBorrowEmptyBoxes = "true";
+        }
         return result;
     }
     globalThis.StowlingOrganizeZonesModel = Object.freeze({isTask, parameters, modeFor});
@@ -38,6 +41,8 @@
     const target = id("organize-targets");
     const overflow = id("organize-overflow");
     const empty = id("organize-empty");
+    const borrowEmpty = id("organize-borrow-empty");
+    const borrowEmptyRow = id("organize-borrow-empty-row");
     const remove = id("delete-organize-task");
     const selects = window.StowlingTaskSelect.create(form);
     const flow = window.StowlingTaskFlow?.create(id("organize-flow-section"), {
@@ -51,6 +56,7 @@
             } else if (key === "extra") {
                 overflow.value = "";
                 empty.value = "";
+                if (borrowEmpty) borrowEmpty.checked = false;
             } else {
                 return;
             }
@@ -96,7 +102,8 @@
     }
 
     function read() {
-        return parameters(scope.value === "all", selected, overflow.value, empty.value, mode.value);
+        return parameters(scope.value === "all", selected, overflow.value, empty.value, mode.value,
+            Boolean(borrowEmpty?.checked));
     }
 
     function options(select, choices, values) {
@@ -115,6 +122,10 @@
         options(target, zones, selected);
         options(overflow, receivers, [params.overflowRef || ""]);
         options(empty, receivers, [params.emptyBoxRef || ""]);
+        if (borrowEmpty) {
+            borrowEmpty.checked = Boolean(params.emptyBoxRef)
+                && String(params.allowBorrowEmptyBoxes).toLowerCase() === "true";
+        }
         const scopeMissing = scope.value !== "all" && (!selected.length || selected.some(ref => !zones.has(ref)));
         flow?.resetView(scopeMissing ? "scope" : "scope");
         page.showMessage(current.task ? "" : "等待自动保存…");
@@ -135,6 +146,12 @@
         remove.hidden = !current?.task || !canEdit();
         remove.disabled = locked || !canEdit() || (!admin && running);
         id("organize-selection").hidden = scope.value === "all";
+        const hasEmptyWarehouse = Boolean(empty.value);
+        if (borrowEmptyRow) borrowEmptyRow.hidden = !hasEmptyWarehouse;
+        if (borrowEmpty) {
+            if (!hasEmptyWarehouse) borrowEmpty.checked = false;
+            borrowEmpty.disabled = locked || !canEdit() || !hasEmptyWarehouse;
+        }
         const note = mode.value === "cached"
             ? "只开缓存里有异常的箱子，不检查纯位置错乱。"
             : "逐箱开箱核对，连摆放错位也会一并排好。";
@@ -156,7 +173,10 @@
                 || Boolean(empty.value && !receivers.has(empty.value));
             const extraParts = [];
             if (overflow.value) extraParts.push("溢出：" + (cleanName(receivers.get(overflow.value)) || "已选位置"));
-            if (empty.value) extraParts.push("空盒：" + (cleanName(receivers.get(empty.value)) || "已选仓库"));
+            if (empty.value) {
+                const emptyLabel = cleanName(receivers.get(empty.value)) || "已选仓库";
+                extraParts.push("空盒：" + emptyLabel + (borrowEmpty?.checked ? "（可借用）" : ""));
+            }
             const hasExtra = extraParts.length > 0;
             flow.render([
                 {
@@ -417,7 +437,8 @@
                     kindLabel: "整理分类区",
                     missingText: issue,
                     data: {scope: scope.value, selected: [...selected], mode: mode.value,
-                        overflow: overflow.value, empty: empty.value}
+                        overflow: overflow.value, empty: empty.value,
+                        allowBorrowEmptyBoxes: Boolean(borrowEmpty?.checked)}
                 });
             }
         }
@@ -438,6 +459,7 @@
             options(target, zones, selected);
             options(overflow, receivers, [d.overflow || ""]);
             options(empty, receivers, [d.empty || ""]);
+            if (borrowEmpty) borrowEmpty.checked = Boolean(d.empty) && Boolean(d.allowBorrowEmptyBoxes);
             page.claim();
             controls();
             count();

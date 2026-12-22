@@ -5,8 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.google.gson.Gson;
-import dev.stowling.v2.config.ConfigValidator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -66,6 +66,26 @@ class ClassificationRemainderPolicyTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new ClassificationRemainderPolicy(List.of(), c).requireSeparateSource(c));
         assertNull(new ClassificationRemainderPolicy(List.of(), " ").unclassifiableDestinationRef());
+    }
+
+    @Test
+    void splitRoutingKeepsOnlyReferencesThroughActionSerialization() {
+        var region = new RegionDefinition(UUID.randomUUID(), "纯盒", 1, 64, 0, 1, 64, 0,
+                true, RegionStorageMode.BOX_PURE);
+        var refs = List.of("region:" + region.id(), reference("warehouse"), reference("coordinate"));
+        for (var unmatched : refs) {
+            var definition = new AutoClassifyDefinition(UUID.randomUUID(), "分类", false, false, true,
+                    null, null, reference("region"), List.of(new AutoClassifyAreaDefinition(reference("category-zone"))),
+                    TaskPriority.NORMAL, false, null, null, null, null, AutoClassifyDefinition.Kind.CLASSIFICATION,
+                    null, null, null, false, new ClassificationRemainderPolicy(refs, unmatched));
+            var routing = ClassificationRouting.resolve(definition, Map.of(region.id(), region));
+            var saved = ClassificationRouting.fromParameters(routing.parameters());
+            assertEquals(routing, saved);
+            assertEquals(refs, saved.overflowTargets().stream().map(t -> t.ref().encode()).toList());
+            saved.overflowTargets().forEach(target -> assertNull(target.mode()));
+            assertEquals(unmatched, saved.unclassifiableTarget().ref().encode());
+            assertNull(saved.unclassifiableTarget().mode());
+        }
     }
 
     @Test

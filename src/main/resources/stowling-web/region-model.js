@@ -15,6 +15,11 @@
      * @returns {object}
      */
     function normalizeRegion(value) {
+        const storageMode = ["NORMAL", "BOX_MIXED", "BOX_PURE"].includes(value?.storageMode)
+            ? value.storageMode : "NORMAL";
+        const storageEnabled = typeof value?.storageEnabled === "boolean"
+            ? value.storageEnabled
+            : (storageMode === "BOX_MIXED" || storageMode === "BOX_PURE");
         return {
             id: String(value?.id || ""),
             name: String(value?.name || "").trim(),
@@ -23,7 +28,9 @@
             firstZ: regionNumber(value?.firstZ),
             secondX: regionNumber(value?.secondX),
             secondY: regionNumber(value?.secondY),
-            secondZ: regionNumber(value?.secondZ)
+            secondZ: regionNumber(value?.secondZ),
+            storageEnabled,
+            storageMode
         };
     }
 

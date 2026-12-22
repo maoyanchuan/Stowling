@@ -107,17 +107,21 @@ final class WarehouseLocations {
 
     List<ContainerTarget> robotWarehouseContainers(TaskExecutionContext context,
             ResourceReference destination) {
-        var scan = CacheLocations.scan(context, destination, TemporaryContainerResolver.TYPES,
-                1_000_000, true);
-        if (!scan.succeeded()) throw new IllegalStateException(scan.message());
-        var reserved = taskStorage(context).emptyBoxContainers();
-        return scan.containers().stream().filter(target ->
-                target.entrances().stream().noneMatch(reserved::contains)).toList();
+        return warehouseRange(context, destination).stream().map(CacheLocations.Location::target).toList();
+    }
+
+    List<CacheLocations.Location> warehouseRange(TaskExecutionContext context, ResourceReference ref) {
+        var range = CacheLocations.resolve(context, ref);
+        var reserved = Set.copyOf(taskStorage(context).emptyBoxContainers());
+        return range.stream().filter(location ->
+                location.target().entrances().stream().noneMatch(reserved::contains)).toList();
     }
 
     List<ContainerTarget> materialSources(TaskExecutionContext context, ResourceReference ref) {
-        if (ref.type() == ResourceType.WAREHOUSE) return robotWarehouseContainers(context, ref);
-        if (ref.type() != ResourceType.CATEGORY_ZONE) throw new IllegalArgumentException("请选择分类区或机器人仓库");
+        if (ref.type() == ResourceType.WAREHOUSE || ref.type() == ResourceType.REGION) {
+            return robotWarehouseContainers(context, ref);
+        }
+        if (ref.type() != ResourceType.CATEGORY_ZONE) throw new IllegalArgumentException("请选择普通区域、仓库或分类区");
         var zone = context.categoryZones().get(ref.uuid());
         if (zone == null) throw new IllegalArgumentException("取货分类区不存在");
         if (zone.scan() != null && !context.navigation().isInDimension(zone.scan().dimension())) {

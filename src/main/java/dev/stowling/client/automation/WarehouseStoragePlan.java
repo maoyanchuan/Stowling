@@ -2,6 +2,7 @@ package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
 import dev.stowling.automation.ItemIdentity;
+import dev.stowling.automation.ShulkerTransferPlanner;
 import dev.stowling.client.automation.WarehouseDepositQuery.Form;
 import dev.stowling.client.automation.WarehouseDepositQuery.Load;
 import dev.stowling.domain.BlockPosition;
@@ -332,6 +333,20 @@ final class WarehouseStoragePlan {
             }
             return left;
         }
+    }
+
+    /** Reserve the actual slots of a single receiver once for all carried materials. */
+    static Map<String, Integer> fittingBatch(CacheSnapshot origin, ClassificationManifest.Entry box,
+            Map<String, Integer> offered, Map<String, Integer> limits) {
+        var slots = new ArrayList<ShulkerTransferPlanner.Slot>();
+        if (box.kind() != ClassificationManifest.Kind.EMPTY_BOX) {
+            var stack = origin.stacks().stream().filter(s -> MinecraftItemIdentity.key(s).equals(box.key()))
+                    .findFirst().orElseThrow(() -> new IllegalStateException("待续装潜影盒已变化"));
+            MinecraftItemIdentity.contents(stack).nonEmptyItemCopyStream().forEach(item ->
+                    slots.add(new ShulkerTransferPlanner.Slot(MinecraftItemIdentity.key(item),
+                            item.getCount(), item.getMaxStackSize())));
+        }
+        return ShulkerTransferPlanner.fitting(slots, StoragePackingPlanner.BOX_SLOTS, offered, limits);
     }
 
     static int room(ClassificationManifest.Entry box, Load load) {

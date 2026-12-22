@@ -1,104 +1,56 @@
 package dev.stowling.v2.runtime.modules;
 
-import dev.stowling.automation.ContainerApproach;
 import dev.stowling.automation.ContainerTarget;
-import dev.stowling.automation.ContainerTransferResult;
-import dev.stowling.automation.ContainerTransferState;
 import dev.stowling.v2.model.ResourceReference;
-import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
-/** One pickup cache scope. Full containers stay excluded across unloads in this run. */
+/** Adapts the cache cycle's lifecycle to one warehouse receipt per unload. */
 final class WarehousePickupDeposit {
     private final TaskExecutionContext context;
     private final ResourceReference cache;
-    private final List<ContainerTarget> containers;
-    private final Set<ContainerTarget> unavailable = new HashSet<>();
-    private final Set<ContainerTarget> fullCaches = new HashSet<>();
-    private ContainerTarget target;
-    private WarehouseAccess transfer;
-    private boolean inFlight;
+    private PickupDeposit active;
+    private boolean full;
 
-    WarehousePickupDeposit(TaskExecutionContext context, ResourceReference cache, List<ContainerTarget> containers) {
+    WarehousePickupDeposit(TaskExecutionContext context, ResourceReference cache, List<ContainerTarget> ignored) {
         this.context = context;
         this.cache = cache;
-        this.containers = containers;
     }
 
     void beginUnload() {
-        unavailable.clear();
-        target = null;
+        full = false;
     }
 
-    boolean allCachesFull() {
-        return !containers.isEmpty() && fullCaches.containsAll(containers);
-    }
+    boolean allCachesFull() { return full; }
 
-    boolean inFlight() {
-        return inFlight;
-    }
+    boolean inFlight() { return active != null; }
 
     boolean cancelApproach() {
-        if (!context.containerTransfers().cancelApproach()) return false;
-        inFlight = false;
-        return true;
-    }
-
-    TaskModuleResult poll() {
-        return confirmDeposit(transfer.pollDeposit("managed"));
+        active.requestStop();
+        // Only the warehouse can confirm when movement and any open transfer have settled.
+        return false;
     }
 
     TaskModuleResult deposit(Map<String, Integer> requested) {
-        if (target == null) {
-            target = containers.stream().filter(candidate -> !unavailable.contains(candidate)
-                            && !fullCaches.contains(candidate))
-                    .min(Comparator.<ContainerTarget>comparingInt(candidate ->
-                            ContainerApproach.inPickupRange(context.navigation(), candidate) ? 0 : 1)
-                            .thenComparing(context.storageAutomation().pickupCacheOrder()))
-                    .orElse(null);
-            if (target == null) {
-                if (allCachesFull()) return TaskModuleResult.failed("所有缓存均已满，已停止继续拾取；未存物品保留在背包");
-                return TaskModuleResult.failed("缓存容量不足或容器不可用，未存物品保留在背包，已停止继续拾取");
-            }
+        if (full) return TaskModuleResult.failed("所有缓存均已满，余物保留在背包");
+        try {
+            active = new PickupDeposit(context, cache, requested);
+        } catch (IllegalArgumentException e) {
+            return TaskModuleResult.failed(e.getMessage());
         }
-        transfer = new WarehouseAccess(context, target);
-        dev.stowling.v2.runtime.TaskTrace.event("DECISION", "pickup.cache.select",
-                "target=" + target.position() + "; standingArea=" + target.standingArea()
-                        + "; knownFull=" + fullCaches.size() + "; unavailable=" + unavailable.size()
-                        + "; requested=" + requested, 0, false);
-        inFlight = true;
-        return confirmDeposit(transfer.startDeposit("managed", requested,
-                WarehouseAccess.DepositMode.PICKUP_CACHE));
+        return poll();
     }
 
-    private TaskModuleResult confirmDeposit(ContainerTransferResult result) {
-        if (result.state() == ContainerTransferState.PENDING) {
-            return TaskModuleResult.waiting(result.message());
-        }
-        inFlight = false;
-        boolean full = context.containerTransfers().isPickupCacheFull(target);
-        if (full) fullCaches.add(target);
-        Map<String, Integer> deposited = result.transferred();
-        dev.stowling.v2.runtime.TaskTrace.event("DECISION", "pickup.cache.result",
-                "target=" + target.position() + "; state=" + result.state()
-                        + "; reason=" + result.message() + "; full=" + full
-                        + "; deposited=" + deposited + "; remaining=" + result.remaining(),
-                0, false);
-        if (!deposited.isEmpty()) {
-            context.workspace().recordCacheUpdate(cache.uuid(),
-                    deposited.values().stream().mapToInt(Integer::intValue).sum());
-        }
-        if (result.state() == ContainerTransferState.FAILED || deposited.isEmpty() || full) {
-            unavailable.add(target);
-            target = null;
-        }
-        if (result.state() == ContainerTransferState.FAILED) {
-            return new TaskModuleResult(TaskModuleState.FAILED, result.message() + "；已停止继续拾取，余物保留在背包", result.unconfirmed());
+    TaskModuleResult poll() {
+        var result = active.tick();
+        if (result.state() == TaskModuleState.RUNNING || result.state() == TaskModuleState.WAITING) return result;
+        full = active.rangeFull();
+        context.workspace().recordCacheUpdate(cache.uuid(), Math.toIntExact(active.confirmed()));
+        active = null;
+        if (result.state() != TaskModuleState.SUCCEEDED || !result.unconfirmed().isEmpty()) {
+            return new TaskModuleResult(TaskModuleState.FAILED, result.message() + "；已停止继续拾取，余物保留在背包",
+                    result.unconfirmed(), result.unreachableTarget());
         }
         return TaskModuleResult.running("本批存入已确认，继续核对新增拾取与剩余未锁定物品");
     }
-
 }

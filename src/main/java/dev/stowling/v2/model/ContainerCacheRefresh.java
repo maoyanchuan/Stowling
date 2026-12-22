@@ -29,11 +29,11 @@ public record ContainerCacheRefresh(List<ResourceReference> targets, boolean che
     public ContainerCacheRefresh {
         targets = List.copyOf(targets).stream().distinct().toList();
         if (targets.isEmpty()) {
-            throw new IllegalArgumentException("未选择需要刷新的区域或分类区");
+            throw new IllegalArgumentException("未选择需要刷新的区域、仓库或分类区");
         }
         if (targets.stream().anyMatch(target ->
                 !TaskAreaSelection.AREAS.contains(target.type()))) {
-            throw new IllegalArgumentException("请选择区域、分类区或文件夹");
+            throw new IllegalArgumentException("请选择区域、仓库、分类区或文件夹");
         }
         if (markerOnly
                 && (targets.size() != 1 || targets.getFirst().type() != ResourceType.CATEGORY_ZONE)) {

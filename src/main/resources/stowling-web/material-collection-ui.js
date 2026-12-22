@@ -25,6 +25,9 @@
     const boxedSettings = Settings.optionalSection("按潜影盒交付",
         "将材料装入潜影盒后交付。", boxedDelivery, boxedOptions);
     byId("material-boxed-settings").replaceChildren(boxedSettings.root);
+    const regionStorageNote = byId("material-region-storage-note");
+    const boxedToggleRow = boxedSettings.root.querySelector(".settings-row");
+    const boxedModeRow = boxedMode.closest(".move-field");
     const iceInsteadOfWater = Settings.switchControl(byId("material-ice-instead-of-water"));
     const skipWater = Settings.switchControl(byId("material-skip-water"));
     const skipLava = Settings.switchControl(byId("material-skip-lava"));
@@ -63,13 +66,70 @@
         for (const option of supply.options) option.selected = supplySelection.includes(option.value);
     });
 
+    /** @param {object|null|undefined} region @returns {boolean} */
+    function regionStorageEnabled(region) {
+        if (!region) return false;
+        return typeof region.storageEnabled === "boolean"
+            ? region.storageEnabled
+            : (region.storageMode === "BOX_MIXED" || region.storageMode === "BOX_PURE");
+    }
+
+    /** @returns {"NORMAL" | "BOX_MIXED" | "BOX_PURE" | null} */
+    function destinationStorageMode() {
+        const ref = String(destination.value || "");
+        if (!ref.startsWith("region:")) return null;
+        const id = ref.slice("region:".length);
+        const region = (directory.regions || []).find(item => String(item.id) === id);
+        if (!regionStorageEnabled(region)) return null;
+        return region.storageMode || "NORMAL";
+    }
+
+    /** @returns {boolean} */
+    function effectiveBoxedDelivery() {
+        const regionMode = destinationStorageMode();
+        if (regionMode === "NORMAL") return false;
+        if (regionMode === "BOX_MIXED" || regionMode === "BOX_PURE") return true;
+        return boxedDelivery.checked;
+    }
+
+    /** @returns {void} */
+    function syncDestinationBoxedUi() {
+        const regionMode = destinationStorageMode();
+        if (!regionMode) {
+            if (regionStorageNote) regionStorageNote.hidden = true;
+            boxedSettings.root.hidden = false;
+            if (boxedToggleRow) boxedToggleRow.hidden = false;
+            if (boxedModeRow) boxedModeRow.hidden = false;
+            boxedSettings.refresh();
+            return;
+        }
+        if (regionMode === "NORMAL") {
+            if (regionStorageNote) {
+                regionStorageNote.textContent = "当前交付目标已设为「普通散装」储存区，本次交付将严格按散货存入，不启用装盒设置。";
+                regionStorageNote.hidden = false;
+            }
+            boxedSettings.root.hidden = true;
+            return;
+        }
+        const label = regionMode === "BOX_PURE" ? "盒装储存 · 纯盒（单装一种）" : "盒装储存 · 杂盒（允许混装）";
+        if (regionStorageNote) {
+            regionStorageNote.textContent = `当前交付目标已设为「${label}」储存区，将严格按区域储存方式装盒交付；下方可指定空盒仓库。`;
+            regionStorageNote.hidden = false;
+        }
+        boxedSettings.root.hidden = false;
+        if (boxedToggleRow) boxedToggleRow.hidden = true;
+        if (boxedModeRow) boxedModeRow.hidden = true;
+        boxedOptions.hidden = false;
+        boxedOptions.inert = false;
+    }
+
     function cleanupSettings() {
         const settings = facilities.read();
         settings.yieldMode = byId("material-yield").value;
         const region = supplySelection.find(ref => ref.startsWith("region:"));
         settings.emptyBoxRefs = region ? [] : supplySelection;
         if (region) settings.emptyBoxWarehouse = {
-            enabled: boxedDelivery.checked, warehouseRef: region, retainInCache: false, cacheLimit: 0
+            enabled: effectiveBoxedDelivery(), warehouseRef: region, retainInCache: false, cacheLimit: 0
         };
         return settings;
     }
@@ -104,6 +164,7 @@
                 renderPreview();
                 markDirty();
             } else if (stepKey === "boxed") {
+                if (destinationStorageMode()) return;
                 boxedDelivery.checked = false;
                 boxedSettings.refresh();
                 markDirty();
@@ -163,7 +224,7 @@
         if (!hasList()) return "请添加材料或上传投影，空清单不会覆盖已保存任务";
         if (Object.keys(requestedMaterials()).length && !sourceSelection.length) return "请选择取货分类区或区域";
         if (!destination.value) return "请选择交付容器或区域";
-        if (boxedDelivery.checked && supplySelection.includes(destination.value)) return "交付位置与空盒仓库不能相同";
+        if (effectiveBoxedDelivery() && supplySelection.includes(destination.value)) return "交付位置与空盒仓库不能相同";
         return "";
     }
 
@@ -172,7 +233,7 @@
         if (!hasList()) return "materials";
         if (Object.keys(requestedMaterials()).length && !sourceSelection.length) return "source";
         if (!destination.value) return "delivery";
-        if (boxedDelivery.checked && supplySelection.includes(destination.value)) return "boxed";
+        if (effectiveBoxedDelivery() && supplySelection.includes(destination.value)) return "boxed";
         return null;
     }
 
@@ -445,7 +506,12 @@
                 APPEND: "按完整清单交付，允许与原物品混放。"
             })[mode.value];
         }
-        const method = deliveryMethod(boxedDelivery.checked, boxedMode.value === "pure");
+        syncDestinationBoxedUi();
+        const regionMode = destinationStorageMode();
+        const method = regionMode === "NORMAL" ? "沿用区域 · 普通散装"
+            : regionMode === "BOX_PURE" ? "沿用区域 · 纯盒"
+            : regionMode === "BOX_MIXED" ? "沿用区域 · 杂盒"
+            : deliveryMethod(boxedDelivery.checked, boxedMode.value === "pure");
         const deliveryDesc = byId("material-delivery-description");
         if (deliveryDesc) deliveryDesc.textContent = `${target} · ${method}`;
         const rules = [];
@@ -471,14 +537,19 @@
         const deliveryVal = deliveryMissing
             ? "尚未选择交付位置"
             : `${target} · ${modeLabels[mode.value] || "补齐交付"}`;
-        const boxedConflict = boxedDelivery.checked && Boolean(destination.value)
+        const boxedConflict = effectiveBoxedDelivery() && Boolean(destination.value)
             && supplySelection.includes(destination.value);
-        const boxedActive = boxedDelivery.checked;
+        const boxedActive = effectiveBoxedDelivery();
+        const boxedRegionManaged = Boolean(regionMode);
         const boxedVal = boxedConflict
             ? "空盒仓库与交付位置冲突"
-            : boxedActive
-                ? `${method}${supplySelection.length ? ` · ${supplySelection.length} 处空盒` : ""}`
-                : "散装交付";
+            : regionMode === "NORMAL"
+                ? "沿用区域 · 普通散装"
+                : regionMode === "BOX_PURE" || regionMode === "BOX_MIXED"
+                    ? `${method}${supplySelection.length ? ` · ${supplySelection.length} 处空盒` : ""}`
+                    : boxedActive
+                        ? `${method}${supplySelection.length ? ` · ${supplySelection.length} 处空盒` : ""}`
+                        : "散装交付";
         const cleanup = facilities.read();
         const yieldValue = byId("material-yield")?.value || "STAGE";
         const cleanupCustom = yieldValue !== "STAGE" || Boolean(cleanup.destinationRef)
@@ -519,12 +590,15 @@
             },
             {
                 key: "boxed", idx: "05", name: "潜影盒交付", row: 2,
-                optional: true, dashedIncoming: !boxedActive && !boxedConflict,
-                state: boxedConflict ? "missing" : (boxedActive ? "active" : "skip"),
-                tag: boxedConflict ? "冲突" : (boxedActive ? "装盒" : "散装"),
-                tagClass: boxedConflict ? "is-miss" : (boxedActive ? "is-req" : "is-skip"),
+                optional: !boxedRegionManaged, dashedIncoming: !boxedActive && !boxedConflict && !boxedRegionManaged,
+                state: boxedConflict ? "missing" : (boxedActive || boxedRegionManaged ? "active" : "skip"),
+                tag: boxedConflict ? "冲突"
+                    : regionMode === "NORMAL" ? "区域散装"
+                    : boxedRegionManaged ? "区域装盒"
+                    : (boxedActive ? "装盒" : "散装"),
+                tagClass: boxedConflict ? "is-miss" : (boxedActive || boxedRegionManaged ? "is-req" : "is-skip"),
                 val: boxedVal,
-                canReset: boxedActive, resetLabel: "恢复散装"
+                canReset: !boxedRegionManaged && boxedActive, resetLabel: "恢复散装"
             },
             {
                 key: "cleanup", idx: "06", name: "中断收尾", row: 2,
@@ -657,7 +731,11 @@
         for (const [ref, folder] of Object.entries(directory.catalog?.placements || {})) {
             if (selected.has("folder:" + folder)) selected.add(ref);
         }
-        const areas = [], excluded = [];
+        for (const warehouse of directory.catalog?.warehouses || []) {
+            if (!selected.has("warehouse:" + warehouse.id)) continue;
+            for (const member of warehouse.members || []) selected.add(member);
+        }
+        const areas = [], excluded = [], includedPoints = [];
         const cleanup = cleanupSettings();
         const blocked = new Set([destination.value, ...(cleanup.emptyBoxRefs || []),
             cleanup.emptyBoxWarehouse?.enabled ? cleanup.emptyBoxWarehouse.warehouseRef : null]);
@@ -665,6 +743,12 @@
             const ref = "region:" + region.id;
             if (selected.has(ref)) areas.push(region);
             if (blocked.has(ref)) excluded.push(region);
+        }
+        for (const point of directory.coordinates || []) {
+            const ref = "coordinate:" + point.id;
+            if (selected.has(ref) && (!point.dimension || point.dimension === inventory.currentDimension)) {
+                includedPoints.push(point);
+            }
         }
         for (const zone of directory.categoryZones || []) {
             const include = selected.has("category-zone:" + zone.id);
@@ -681,7 +765,9 @@
         let known = 0;
         for (const box of inventory.containers) {
             if (box.dimension !== inventory.currentDimension) continue;
-            if (sourceSelection.length && !box.positions.some(p => areas.some(area => contains(area, p)))) continue;
+            if (sourceSelection.length && !box.positions.some(p =>
+                    areas.some(area => contains(area, p))
+                    || includedPoints.some(q => p.x === q.x && p.y === q.y && p.z === q.z))) continue;
             if (box.positions.some(p => excluded.some(area => contains(area, p))
                     || points.some(q => p.x === q.x && p.y === q.y && p.z === q.z))) continue;
             known++;
@@ -845,6 +931,7 @@
         skipMinecarts.checked = saved ? Boolean(saved.skipMinecarts)
             : params?.collectMinecarts?.toLowerCase() === "false";
         boxedSettings.refresh();
+        syncDestinationBoxedUi();
         previewStatus.textContent = task ? "换投影会保留手动添加的材料"
             : "可选，支持单独手动添加";
         page.showMessage(task ? "" : "添加材料、选择取货来源和交付位置后自动保存");
@@ -1060,7 +1147,8 @@
                 locations.set(`region:${region.id}`, `区域 · ${region.name}`);
             }
             sourceLocations = new Map();
-            for (const {value, label} of Picker.folderOptions?.(resources) || []) {
+            for (const {value, label} of Picker.folderOptions?.(
+                    resources, ["category-zone", "region", "warehouse"]) || []) {
                 sourceLocations.set(value, label);
             }
             for (const zone of categoryZones) {
@@ -1068,6 +1156,9 @@
             }
             for (const region of regions) {
                 sourceLocations.set(`region:${region.id}`, `区域 · ${region.name}`);
+            }
+            for (const warehouse of resources.catalog?.warehouses || []) {
+                sourceLocations.set(`warehouse:${warehouse.id}`, `储存区 · ${warehouse.name}`);
             }
             facilities.resources(coordinates, regions);
             renderSupply(supplySelection);

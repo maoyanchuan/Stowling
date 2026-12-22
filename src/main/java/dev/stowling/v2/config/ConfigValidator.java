@@ -12,6 +12,7 @@ import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.AutoClassifyAreaDefinition;
 import dev.stowling.v2.model.AutoClassifyDefinition;
 import dev.stowling.v2.model.AutoClassifyDefinition.Kind;
+import dev.stowling.v2.model.AutoEatOptions;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryContainerOverrideDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
@@ -504,6 +505,14 @@ public final class ConfigValidator {
         });
         for (var task : config.tasks()) {
             requireWarehouseReference(task.cleanupPolicy().destinationRef(), warehouses);
+            var meal = task.autoEatOptions();
+            if (meal != null && AutoEatOptions.isRound(task.steps())) {
+                var target = task.steps().getFirst().parameters().get(TARGET_REF);
+                if (meal.autoRefill() != (target != null)
+                        || target != null && !ResourceReference.parse(target).encode().equals(meal.sourceRef())) {
+                    throw new V2ValidationException("自动进食的补给设置与执行步骤中的食物来源不一致");
+                }
+            }
             requireStepResources(task.steps(), warehouses, folders);
         }
         for (var task : config.autoClassifyTasks()) {
@@ -870,7 +879,8 @@ public final class ConfigValidator {
         switch (step.moduleId()) {
             case TaskDefinition.ORGANIZE_ZONES -> {
                 requireParameters(step, Set.of("allZones", "targetRefs", "overflowRef", "emptyBoxRef",
-                        "cachedOnly"), Set.of());
+                        "cachedOnly", "allowBorrowEmptyBoxes"), Set.of());
+                requireOptionalBoolean(step, "allowBorrowEmptyBoxes");
                 requireOptionalBoolean(step, "cachedOnly");
                 requireOptionalBoolean(step, "allZones");
                 boolean all = Boolean.parseBoolean(step.parameters().get("allZones"));
@@ -976,7 +986,7 @@ public final class ConfigValidator {
                 requireParameters(step, fields, Set.of());
                 if (!step.parameters().containsKey(TARGET_REF) && !step.parameters().containsKey(
                         dev.stowling.v2.model.ContainerCacheRefresh.TARGET_REFS)) {
-                    throw new V2ValidationException("未选择需要刷新的区域或分类区");
+                    throw new V2ValidationException("未选择需要刷新的区域、仓库或分类区");
                 }
                 var refresh = dev.stowling.v2.model.ContainerCacheRefresh.from(step.parameters());
                 // An ordinary refresh reports stale selections individually at run time.
@@ -1019,6 +1029,11 @@ public final class ConfigValidator {
                 }
                 for (var source : MaterialRequirements.sources(step.parameters())) {
                     if (source.type() != ResourceType.FOLDER) {
+                        if (source.type() == ResourceType.WAREHOUSE) {
+                            // Warehouse references are valid only for material collection sources.
+                            // The shared resource pass below still verifies that the warehouse exists.
+                            continue;
+                        }
                         requireInteractionResource(source.encode(), coordinates, regions, categoryZones);
                     }
                 }
@@ -1125,13 +1140,24 @@ public final class ConfigValidator {
                         Set.of(FOOD_ITEM_ID, FOOD_LEVEL_THRESHOLD));
                 requireFoodItemId(step);
                 requireOptionalInteger(step, FOOD_LEVEL_THRESHOLD, 0, 19);
-                requireOptionalInteger(step, REFILL_COUNT, 1, dev.stowling.v2.model.AutoEatOptions.MAX_REFILL_COUNT);
+                requireOptionalInteger(step, REFILL_COUNT, 1, AutoEatOptions.MAX_REFILL_COUNT);
                 if (step.parameters().containsKey(TARGET_REF)) {
-                    var target = ResourceReference.parse(step.parameters().get(TARGET_REF));
-                    if (target.type() == ResourceType.CATEGORY_ZONE) {
-                        if (!categoryZones.containsKey(target.uuid())) throw new V2ValidationException("食物分类区不存在");
-                    } else {
-                        requireCoordinateReference(step, coordinates);
+                    ResourceReference target;
+                    try {
+                        target = ResourceReference.parse(step.parameters().get(TARGET_REF));
+                    } catch (IllegalArgumentException invalid) {
+                        throw new V2ValidationException("食物来源引用无效", invalid);
+                    }
+                    switch (target.type()) {
+                        case COORDINATE -> requireCoordinateReference(step, coordinates);
+                        case CATEGORY_ZONE -> {
+                            if (!categoryZones.containsKey(target.uuid())) throw new V2ValidationException("食物分类区不存在");
+                        }
+                        case REGION -> {
+                            if (!regions.containsKey(target.uuid())) throw new V2ValidationException("食物区域不存在");
+                        }
+                        case WAREHOUSE, FOLDER -> { } // Checked by requireStepResources against the catalog.
+                        default -> throw new V2ValidationException("食物来源类型无效");
                     }
                 }
             }

@@ -1,6 +1,7 @@
 package dev.stowling.v2.model;
 
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 public record RegionDefinition(
@@ -12,6 +13,7 @@ public record RegionDefinition(
         int secondX,
         int secondY,
         int secondZ,
+        boolean storageEnabled,
         RegionStorageMode storageMode
 ) {
     public RegionDefinition {
@@ -22,7 +24,21 @@ public record RegionDefinition(
 
     public RegionDefinition(UUID id, String name, int firstX, int firstY, int firstZ,
             int secondX, int secondY, int secondZ) {
-        this(id, name, firstX, firstY, firstZ, secondX, secondY, secondZ, RegionStorageMode.NORMAL);
+        this(id, name, firstX, firstY, firstZ, secondX, secondY, secondZ, false, RegionStorageMode.NORMAL);
+    }
+
+    public RegionDefinition(UUID id, String name, int firstX, int firstY, int firstZ,
+            int secondX, int secondY, int secondZ, RegionStorageMode storageMode) {
+        this(id, name, firstX, firstY, firstZ, secondX, secondY, secondZ,
+                legacyStorageEnabled(storageMode), storageMode);
+    }
+
+    public static boolean legacyStorageEnabled(RegionStorageMode mode) {
+        return mode == RegionStorageMode.BOX_MIXED || mode == RegionStorageMode.BOX_PURE;
+    }
+
+    public Optional<RegionStorageMode> effectiveStorageMode() {
+        return storageEnabled ? Optional.of(storageMode) : Optional.empty();
     }
 
     private static String requireName(String value) {

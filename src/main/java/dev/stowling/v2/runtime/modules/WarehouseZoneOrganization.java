@@ -28,7 +28,7 @@ final class WarehouseZoneOrganization implements TaskModuleExecutor {
 
     private final TaskExecutionContext context;
     record Request(List<ResourceReference> zones, boolean anomaliesOnly, ResourceReference shells,
-                   ResourceReference overflow, double detour) {
+                   ResourceReference overflow, boolean allowBorrowEmptyBoxes, double detour) {
         Request { zones = List.copyOf(zones); }
     }
     private final Request request;
@@ -43,7 +43,7 @@ final class WarehouseZoneOrganization implements TaskModuleExecutor {
     private int unknown;
     private int normal;
     private String summary = "";
-    private final Set<BlockPosition> reserved = new HashSet<>();
+    private final Set<BlockPosition> protectedPositions = new HashSet<>();
     private final List<String> issues = new ArrayList<>();
     private CategoryZoneDefinition zone;
     private int index;
@@ -151,7 +151,7 @@ final class WarehouseZoneOrganization implements TaskModuleExecutor {
         }
     }
 
-    private List<ContainerTarget> receivers(ResourceReference value, String label) {
+    private List<ContainerTarget> receivers(ResourceReference value, String label, Set<BlockPosition> reserved) {
         if (value == null) return List.of();
         var scan = CacheLocations.scan(context, value,
                 ContainerContentsCategoryRule.CONTAINER_TYPES, 262144, true);
@@ -159,11 +159,15 @@ final class WarehouseZoneOrganization implements TaskModuleExecutor {
             issues.add(label + "不可用，" + scan.message());
             return List.of();
         }
-        var available = scan.containers().stream().filter(this::isStorage)
-                .filter(t -> t.entrances().stream().noneMatch(reserved::contains)).toList();
-        available.forEach(t -> reserved.addAll(t.entrances()));
+        var available = new ArrayList<ContainerTarget>();
+        for (var target : scan.containers()) {
+            if (!isStorage(target)) protectedPositions.addAll(target.entrances());
+            else if (target.entrances().stream().noneMatch(p -> protectedPositions.contains(p) || reserved.contains(p))) {
+                available.add(target);
+            }
+        }
         if (available.isEmpty()) issues.add(label + "没有独立可用的接收箱");
-        return available;
+        return List.copyOf(available);
     }
 
     private TaskModuleResult beginOrganization() {
@@ -201,13 +205,16 @@ final class WarehouseZoneOrganization implements TaskModuleExecutor {
         }
         dev.stowling.v2.runtime.TaskTrace.milestone("筛选完成，待整理 " + selected.size() + " 个箱子");
         // Even skipped storage boxes cannot be used to receive surplus or empty shells.
-        targets.values().forEach(t -> reserved.addAll(t.entrances()));
-        var empty = receivers(request.shells(), "空盒仓库");
-        var overflow = receivers(request.overflow(), "溢出区");
+        targets.values().forEach(t -> protectedPositions.addAll(t.entrances()));
+        var empty = receivers(request.shells(), "空盒仓库", Set.of());
+        var reserved = new HashSet<BlockPosition>();
+        empty.forEach(t -> reserved.addAll(t.entrances()));
+        var overflow = receivers(request.overflow(), "溢出区", reserved);
         var ordered = WarehouseRoute.withChecks(context, selected, checks, request.detour());
         int extra = ordered.size() - selected.size();
         if (extra > 0) summary += "顺路核对 " + extra + " 箱，";
-        organization = context.storageAutomation().organize(context, List.copyOf(ordered), overflow, empty);
+        organization = context.storageAutomation().organize(context, List.copyOf(ordered), overflow, empty,
+                request.overflow(), request.shells(), request.allowBorrowEmptyBoxes(), Set.copyOf(protectedPositions));
         return report(organization.start());
     }
 

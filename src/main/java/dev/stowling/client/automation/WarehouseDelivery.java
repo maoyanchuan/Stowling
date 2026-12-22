@@ -1,6 +1,7 @@
 package dev.stowling.client.automation;
 
 import dev.stowling.automation.ContainerTarget;
+import dev.stowling.automation.ItemIdentity;
 import dev.stowling.automation.ShulkerOperationsPort;
 import dev.stowling.automation.TemporaryContainerResolver;
 import dev.stowling.domain.BlockPosition;
@@ -10,15 +11,24 @@ import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 
 /** One managed delivery, from source survey through the last confirmed deposit or safe stop. */
-final class WarehouseDelivery implements TaskModuleExecutor {
+final class WarehouseDelivery implements WarehouseModule.RangeTransfer {
     enum Resume { EXCLUSIVE_PAUSE, SHARED_TURN }
     enum FailurePolicy { STOP, SKIP_UNREADABLE }
     record Request(ResourceReference source, List<ResourceReference> zones, FailurePolicy failures,
             boolean preprocessSourceBoxes, WarehouseDeliveryPolicy policy) {
+        static Request toRange(WarehouseModule.RangeDeposit range) {
+            var policy = new WarehouseDeliveryPolicy(List.of(), List.of(), null, range.includeUnlocked(),
+                    WarehouseDeliveryPolicy.Priority.ROUTE_COST, WarehouseDeliveryPolicy.LocalFallback.DISABLED,
+                    new WarehouseDeliveryPolicy.Pause(null, false, false),
+                    new WarehouseDeliveryPolicy.Labels("存货", "货源", "已存入", "目的地"), range);
+            return new Request(range.source(), List.of(), FailurePolicy.STOP, false, policy);
+        }
+
         Request {
             zones = List.copyOf(zones);
             java.util.Objects.requireNonNull(failures);
@@ -44,6 +54,7 @@ final class WarehouseDelivery implements TaskModuleExecutor {
     private WarehouseCatalog catalog;
     private Map<ContainerTarget, ClassificationManifest> source;
     private List<ContainerTarget> candidates;
+    private List<CacheLocations.Location> destinations = List.of();
     private Set<ContainerTarget> deferredReads;
     private WarehouseModule.Stocktake stocktake;
     private boolean stopping;
@@ -53,6 +64,38 @@ final class WarehouseDelivery implements TaskModuleExecutor {
     private final Set<BlockPosition> skipped = new LinkedHashSet<>();
     private TaskModuleResult terminal;
     private WarehouseDistribution round;
+    private Map<String, Integer> preparingCargo = Map.of();
+
+    @Override
+    public WarehouseModule.Quantities quantities() {
+        if (round != null) return round.quantities();
+        var range = request.policy().range();
+        var items = range == null || range.items() == null ? preparingCargo : range.items();
+        return new WarehouseModule.Quantities(Map.of(), items, Map.of());
+    }
+
+    @Override
+    public Map<BlockPosition, Map<String, Integer>> confirmedByContainer() {
+        return round == null ? Map.of() : round.confirmedByContainer();
+    }
+
+    @Override
+    public Map<BlockPosition, Map<String, Integer>> ownDeposits() {
+        if (round != null) return round.ownDeposits();
+        var range = request.policy().range();
+        return range != null && range.requireEmptyContainers() ? range.priorOwnDeposits() : Map.of();
+    }
+
+    @Override
+    public Optional<String> failureReason() {
+        return terminal != null && terminal.state() == TaskModuleState.FAILED
+                ? Optional.of(terminal.message()) : Optional.empty();
+    }
+
+    @Override
+    public boolean rangeFull() {
+        return round != null && round.rangeFull();
+    }
 
     void requestYield() {
         if (round != null && !refreshingSources) round.requestYield();
@@ -109,6 +152,9 @@ final class WarehouseDelivery implements TaskModuleExecutor {
     }
 
     private TaskModuleResult advance() {
+        var range = request.policy().range();
+        if (range != null && range.items() != null && range.items().isEmpty())
+            return terminal = TaskModuleResult.succeeded("存货清单为空");
         if (round != null && !refreshingSources) {
             if (!context.navigation().isInDimension(dimension)) {
                 return terminal = round.finish("已离开" + labels.operation() + "任务所在维度", Map.of(), true);
@@ -123,8 +169,22 @@ final class WarehouseDelivery implements TaskModuleExecutor {
             return terminal = preparationFailed(TaskModuleResult.failed("已离开" + labels.operation() + "任务所在维度"));
         }
         if (candidates == null) {
+            if (range != null && range.items() == null) {
+                // A missing destination can end the request before the first stocktake.
+                var batch = ClassificationBatch.inspect(context);
+                preparingCargo = new LinkedHashMap<>(range.includeUnlocked() ? batch.items()
+                        : context.inventory().backpackContents().orElseThrow().availableFrom(context.workspace().managedItems()));
+                if (!range.depositRemainingEmptyBoxes()) preparingCargo.keySet().removeIf(ItemIdentity::isEmptyBox);
+            }
             candidates = ContainerTarget.distinct(sourceContainers());
             var warehouse = context.storageAutomation().warehouseManagement(context);
+            if (range != null) {
+                destinations = warehouse.resolveRange(range.destinations()).stream()
+                        .filter(bin -> range.allowsDestination(bin.target()))
+                        .filter(bin -> candidates.stream().noneMatch(source ->
+                                source.physicalPosition().equals(bin.target().physicalPosition()))).toList();
+                if (destinations.isEmpty()) return terminal = preparationFailed(TaskModuleResult.failed("没有可用的存货目的箱"));
+            }
             deferredReads = new LinkedHashSet<>();
             if (request.failures() == FailurePolicy.STOP) {
                 stocktake = warehouse.stocktake(candidates);
@@ -175,7 +235,7 @@ final class WarehouseDelivery implements TaskModuleExecutor {
         }
         var backpack = ClassificationBatch.inspect(context);
         var plan = new WarehouseDistribution.Order(java.util.Collections.unmodifiableMap(source), backpack,
-                catalog, request.preprocessSourceBoxes(), Set.copyOf(deferredReads));
+                catalog, request.preprocessSourceBoxes(), Set.copyOf(deferredReads), destinations);
         if (refreshingSources) {
             round.applyStocktake(plan, skipped);
             refreshingSources = false;

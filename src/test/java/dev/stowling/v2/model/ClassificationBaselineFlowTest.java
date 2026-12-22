@@ -31,6 +31,21 @@ class ClassificationBaselineFlowTest {
     }
 
     @Test
+    void sourcePreprocessingChangesOnlyTheOrderParameter() {
+        var original = definition(AutoClassifyDefinition.Kind.CLASSIFICATION);
+        var enabled = new AutoClassifyDefinition(original.id(), original.name(), false, false, true,
+                null, null, original.cacheLocationRef(), original.classificationAreas(), TaskPriority.NORMAL,
+                false, null, null, null, null, original.kind(), null, null, null, null, null, null, false, true);
+        var baseline = AutoClassifyTaskFactory.tasks(original, List.of()).getFirst().steps();
+        var steps = AutoClassifyTaskFactory.tasks(enabled, List.of()).getFirst().steps();
+        assertEquals(1, flatten(steps).size());
+        assertTrue(AutoClassifyDefinition.isClassificationRound(steps));
+        var expected = new java.util.HashMap<>(baseline.getFirst().parameters());
+        expected.put("sourceBoxPreprocessingEnabled", "true");
+        assertEquals(expected, steps.getFirst().parameters());
+    }
+
+    @Test
     void ordinarySortingDoesNotInheritTheIndependentClassificationHandoff() {
         var source = "region:" + UUID.randomUUID();
         var zone = "category-zone:" + UUID.randomUUID();

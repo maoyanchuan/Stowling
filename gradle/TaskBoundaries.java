@@ -29,7 +29,8 @@ public final class TaskBoundaries {
             "shulkerOperations", "placementConstraints", "storagePolicy", "packingArea", "taskStorage",
             "fallbackPackingPosition", "maxBoxes", "totalBoxes", "continuous", "boxStages", "refreshOnStart",
             "nanoTime", "overflowTargets", "unclassifiableTarget", "target", "ref", "mode", "stream", "map",
-            "toList", "delivery", "create", "requireNonNull", "start", "tick", "requestStop", "safeToStop",
+            "toList", "delivery", "create", "requireNonNull", "selectOrganization", "organizationInspector",
+            "organize", "start", "tick", "requestStop", "safeToStop",
             "cancel", "requestYield", "yielded", "resume", "resumeTurn", "resumeAfterFood", "delayTicks",
             "restartOnResume", "requestFoodPause", "pausedForFood", "needsSiteCheck");
     private static final Set<String> constructors = Set.of(

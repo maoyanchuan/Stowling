@@ -76,12 +76,13 @@ final class OrganizationModule implements TaskModuleExecutor {
     OrganizationModule(TaskExecutionContext context, MinecraftContainerModule containers, Rearrange rearrange,
             ShulkerOperationsPort boxes, Function<ContainerTarget, PlacementConstraints> sites,
             List<ContainerTarget> targets, List<ContainerTarget> overflow, List<ContainerTarget> empties) {
-        this(context, containers, rearrange, boxes, sites, targets, overflow, empties, null, null, false, Set.of());
+        this(context, containers, rearrange, boxes, sites, targets, overflow, empties,
+                null, null, false, Set.of());
     }
 
     OrganizationModule(TaskExecutionContext context, MinecraftContainerModule containers, Rearrange rearrange,
             ShulkerOperationsPort boxes, Function<ContainerTarget, PlacementConstraints> sites,
-            List<ContainerTarget> targets, List<ContainerTarget> overflow, List<ContainerTarget> empties,
+            List<ContainerTarget> route, List<ContainerTarget> overflow, List<ContainerTarget> empties,
             ResourceReference overflowRef, ResourceReference emptyBoxRef, boolean allowBorrowEmptyBoxes,
             Set<BlockPosition> protectedPositions) {
         this.context = context;
@@ -97,7 +98,7 @@ final class OrganizationModule implements TaskModuleExecutor {
             };
         });
         var seen = new HashSet<BlockPosition>();
-        this.targets = new ArrayDeque<>(unique(targets, seen));
+        this.targets = new ArrayDeque<>(unique(route, seen));
         this.empties = unique(empties, seen);
         this.overflow = unique(overflow, seen);
         var excluded = new HashSet<>(protectedPositions);

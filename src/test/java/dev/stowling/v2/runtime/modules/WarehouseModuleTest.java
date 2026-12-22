@@ -65,6 +65,37 @@ class WarehouseModuleTest {
         assertTrue(report.contains("上次读数异常=1") && report.contains("首次核对=1"), report);
     }
 
+    @Test void organizationSelectionDeduplicatesAndKeepsUnknownOutOfAnomalyTargets() {
+        var game = new Game();
+        var result = game.warehouse(target -> target.equals(A) ? WarehouseModule.OrganizationStatus.NEEDS_WORK
+                : target.equals(B) ? WarehouseModule.OrganizationStatus.NORMAL
+                : WarehouseModule.OrganizationStatus.UNKNOWN).selectOrganization(
+                new WarehouseModule.OrganizationSelectionRequest(List.of(A, A, B, C), true, List.of(), null, null));
+
+        assertEquals(List.of(A), result.targets());
+        assertEquals(List.of(A), result.route());
+        assertEquals(3, result.discovered());
+        assertEquals(1, result.selected());
+        assertEquals(1, result.normal());
+        assertEquals(1, result.unknown());
+        assertTrue(result.protectedPositions().contains(A.position()));
+        assertTrue(result.protectedPositions().contains(B.position()));
+        assertTrue(result.protectedPositions().contains(C.position()));
+    }
+
+    @Test void organizationSelectionAllModeUsesAllDistinctCandidatesWithoutInspection() {
+        var game = new Game();
+        var result = game.warehouse().selectOrganization(new WarehouseModule.OrganizationSelectionRequest(
+                List.of(C, B, C), false, List.of(), null, null));
+
+        assertEquals(List.of(C, B), result.targets());
+        assertEquals(List.of(C, B), result.route());
+        assertEquals(2, result.discovered());
+        assertEquals(2, result.selected());
+        assertEquals(0, result.normal());
+        assertEquals(0, result.unknown());
+    }
+
     private static class Game implements NavigationPort, ContainerTransferPort {
         final TaskRunWorkspace workspace = new TaskRunWorkspace();
         final WarehouseStock stock = workspace.warehouse();
@@ -92,7 +123,15 @@ class WarehouseModuleTest {
             return warehouse((target, key, withdraw, placement) -> { throw new AssertionError(); });
         }
 
+        WarehouseModule warehouse(WarehouseModule.OrganizationInspector inspector) {
+            return warehouse((target, key, withdraw, placement) -> { throw new AssertionError(); }, inspector);
+        }
+
         WarehouseModule warehouse(WarehouseModule.BoxInteraction boxes) {
+            return warehouse(boxes, null);
+        }
+
+        WarehouseModule warehouse(WarehouseModule.BoxInteraction boxes, WarehouseModule.OrganizationInspector inspector) {
             var inventory = new PlayerInventoryManager(() -> Optional.of(backpack != null ? backpack : slots.snapshot(
                     carried == 0 ? Map.of() : Map.of(exactItem, carried))));
             inventory.configureProtection(PlayerInventorySnapshot.locks(locks), ignored -> {});
@@ -102,7 +141,8 @@ class WarehouseModuleTest {
                     ports.categoryMarkerCache(), ports.foodConsumption(), ports.categoryZones(),
                     Map.of(), Map.of(), Map.of(), workspace, inventory, StorageAutomationPort.UNAVAILABLE,
                     Map.of(), workspace.shulkerPolicy(), scan);
-            return WarehouseModule.forContext(context, this::open, boxes);
+            return inspector == null ? WarehouseModule.forContext(context, this::open, boxes)
+                    : WarehouseModule.forContext(context, this::open, boxes, inspector);
         }
 
         public ContainerTransferResult startDeposit(ContainerTarget target, Map<String, Integer> items) {

@@ -85,7 +85,16 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
         return warehouses.requests(context, containerAccess, shulkerOperations(context), target ->
                 placementConstraints(context, target, target.storagePolicy().packingArea(),
                         locations.taskStorage(context).fallbackPackingPosition()),
-                ref -> locations.materialSources(context, ref));
+                ref -> locations.materialSources(context, ref), organizationInspector(context));
+    }
+
+    @Override
+    public WarehouseModule.OrganizationInspector organizationInspector(TaskExecutionContext context) {
+        return target -> switch (CategoryOrganizationCheck.inspect(context.workspace().warehouse(), target)) {
+            case UNKNOWN -> WarehouseModule.OrganizationStatus.UNKNOWN;
+            case NORMAL -> WarehouseModule.OrganizationStatus.NORMAL;
+            case NEEDS_WORK -> WarehouseModule.OrganizationStatus.NEEDS_WORK;
+        };
     }
 
     private PlacementConstraints placementConstraints(TaskExecutionContext context, ContainerTarget target,
@@ -318,10 +327,18 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
             List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes,
             ResourceReference overflowRef, ResourceReference emptyBoxRef, boolean allowBorrowEmptyBoxes,
             Set<BlockPosition> protectedPositions) {
+        return organize(context, new StorageAutomationPort.OrganizationRequest(targets, overflow,
+                emptyBoxes, overflowRef, emptyBoxRef, allowBorrowEmptyBoxes, protectedPositions));
+    }
+
+    @Override
+    public TaskModuleExecutor organize(TaskExecutionContext context, StorageAutomationPort.OrganizationRequest request) {
         return new OrganizationModule(context, containerAccess, containerAccess::rearrange, shulkerOperations(context),
                 target -> placementConstraints(context, target, target.storagePolicy().packingArea(),
                         locations.taskStorage(context).fallbackPackingPosition()),
-                targets, overflow, emptyBoxes, overflowRef, emptyBoxRef, allowBorrowEmptyBoxes, protectedPositions);
+                request.route(), request.overflow(), request.emptyBoxes(),
+                request.overflowRef(), request.emptyBoxRef(), request.allowBorrowEmptyBoxes(),
+                request.protectedPositions());
     }
 
     @Override

@@ -283,7 +283,7 @@ public final class TaskModuleCatalog {
                             reference(ConfigValidator.TASK_REF, "后续整理任务", "task-reference", false),
                             integer(ConfigValidator.CREATE_DELAY_SECONDS, "整理任务延时（秒）", false, 0, 86400, null))),
             action(dev.stowling.v2.model.TaskDefinition.ORGANIZE_ZONES, "整理分类区",
-                    "按分类区已有的储存策略完整整理储存箱。", List.of(
+                    "提交整理范围和策略，由仓库模块选箱、全局路线规划安排访问顺序、整理模块按现场状态完成整理。", List.of(
                             booleanParameter("allZones", "全部分类区", false),
                             booleanParameter("cachedOnly", "仅整理缓存异常箱子", false),
                             text("targetRefs", "分类区和文件夹", false),

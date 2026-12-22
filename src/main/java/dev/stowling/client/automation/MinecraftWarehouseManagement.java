@@ -67,6 +67,13 @@ public final class MinecraftWarehouseManagement {
     WarehouseModule requests(TaskExecutionContext context, MinecraftContainerModule containers,
             ShulkerOperationsPort shulkers, Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> sites,
             Function<ResourceReference, List<ContainerTarget>> sources) {
+        return requests(context, containers, shulkers, sites, sources, null);
+    }
+
+    WarehouseModule requests(TaskExecutionContext context, MinecraftContainerModule containers,
+            ShulkerOperationsPort shulkers, Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> sites,
+            Function<ResourceReference, List<ContainerTarget>> sources,
+            WarehouseModule.OrganizationInspector organizationInspector) {
         var stock = context.workspace().warehouse();
         var origin = minecraft.level;
         WarehouseModule.BoxInteraction boxes = (target, key, withdraw, placement) -> {
@@ -107,7 +114,7 @@ public final class MinecraftWarehouseManagement {
                     }
                 }, sources, ref -> WarehouseLocations.classifiedSources(context, ref),
                 request -> delivery(minecraft, context, WarehouseDelivery.Request.toRange(request),
-                        containers, shulkers, sites));
+                        containers, shulkers, sites), organizationInspector);
     }
 
     static List<WarehouseModule.StoredBox> storedBoxes(CacheSnapshot snapshot, Map<String, Integer> counts) {

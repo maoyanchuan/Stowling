@@ -10,6 +10,8 @@ import java.util.function.Function;
 
 /** Read-only ordering of independent visits. Callers choose each priority group. */
 public final class WarehouseRoute {
+    private static final double DEFAULT_CHECK_DETOUR = 2.0;
+
     private WarehouseRoute() {}
 
     // Half-block units keep the exact centre of even-width standing areas.
@@ -71,8 +73,16 @@ public final class WarehouseRoute {
                 feet.minY(), (int) Math.floorDiv((long) feet.minZ() + feet.maxZ(), 2));
     }
 
-    static List<ContainerTarget> withChecks(TaskExecutionContext context, List<ContainerTarget> selected,
+    /** Order required visits and include optional checks within the shared detour budget. */
+    public static List<ContainerTarget> withChecks(TaskExecutionContext context,
+            List<ContainerTarget> selected, List<ContainerTarget> checks) {
+        return withChecks(context, selected, checks, DEFAULT_CHECK_DETOUR);
+    }
+
+    /** Order required visits and include optional checks without moving or opening containers. */
+    public static List<ContainerTarget> withChecks(TaskExecutionContext context, List<ContainerTarget> selected,
             List<ContainerTarget> checks, double detour) {
+        if (selected.isEmpty()) return List.of();
         var start = station(selected.getFirst());
         try {
             var player = context.pickupScan().playerPosition();

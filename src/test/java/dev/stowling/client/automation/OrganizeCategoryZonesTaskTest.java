@@ -37,6 +37,7 @@ import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
 import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
 import dev.stowling.v2.runtime.modules.WarehouseStock;
+import dev.stowling.v2.runtime.modules.WarehouseModule;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -130,6 +131,18 @@ class OrganizeCategoryZonesTaskTest {
         });
         registry.setStorageAutomation(new StorageAutomationPort() {
             public WarehouseStock warehouse(TaskRunWorkspace workspace) { return stock; }
+            public WarehouseModule warehouseManagement(TaskExecutionContext context) {
+                return WarehouseModule.forContext(context, (target, request, use) -> {
+                    throw new AssertionError("整理选择阶段不应打开箱子");
+                }, (target, key, withdraw, placement) -> {
+                    throw new AssertionError("整理选择阶段不应借盒");
+                }, null, ref -> List.of(), ref -> Map.of(), null,
+                        target -> switch (CategoryOrganizationCheck.inspect(stock, target)) {
+                    case UNKNOWN -> WarehouseModule.OrganizationStatus.UNKNOWN;
+                    case NORMAL -> WarehouseModule.OrganizationStatus.NORMAL;
+                    case NEEDS_WORK -> WarehouseModule.OrganizationStatus.NEEDS_WORK;
+                });
+            }
             public TaskModuleExecutor organize(TaskExecutionContext context, List<ContainerTarget> targets,
                     List<ContainerTarget> excess, List<ContainerTarget> shells,
                     ResourceReference overflowRef, ResourceReference emptyBoxRef, boolean allowBorrowEmptyBoxes,

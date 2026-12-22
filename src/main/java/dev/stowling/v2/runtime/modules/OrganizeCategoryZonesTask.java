@@ -13,7 +13,7 @@ final class OrganizeCategoryZonesTask extends GoalExecution {
         var settings = step.parameters();
         return new WarehouseZoneOrganization.Request(ContainerCacheRefresh.readTargets(settings),
                 Boolean.parseBoolean(settings.get("cachedOnly")), location(settings.get("emptyBoxRef")),
-                location(settings.get("overflowRef")), Boolean.parseBoolean(settings.get("allowBorrowEmptyBoxes")), 2.0);
+                location(settings.get("overflowRef")), Boolean.parseBoolean(settings.get("allowBorrowEmptyBoxes")));
     }
 
     private static ResourceReference location(String value) {

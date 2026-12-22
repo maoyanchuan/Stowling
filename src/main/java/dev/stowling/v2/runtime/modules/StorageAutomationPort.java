@@ -189,6 +189,31 @@ public interface StorageAutomationPort {
         throw new UnsupportedOperationException("当前环境未提供仓库存取");
     }
 
+    /** Supplies the generic storage-policy inspection used while selecting organization targets. */
+    default WarehouseModule.OrganizationInspector organizationInspector(TaskExecutionContext context) {
+        throw new UnsupportedOperationException("当前环境未提供整理状态检查");
+    }
+
+    /** A read-only warehouse selection passed to the generic organization business module. */
+    record OrganizationRequest(List<ContainerTarget> route,
+            List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes,
+            ResourceReference overflowRef, ResourceReference emptyBoxRef, boolean allowBorrowEmptyBoxes,
+            Set<dev.stowling.domain.BlockPosition> protectedPositions) {
+        public OrganizationRequest {
+            route = List.copyOf(route);
+            overflow = List.copyOf(overflow);
+            emptyBoxes = List.copyOf(emptyBoxes);
+            protectedPositions = Set.copyOf(protectedPositions);
+        }
+    }
+
+    default TaskModuleExecutor organize(TaskExecutionContext context, OrganizationRequest request) {
+        return organize(context, request.route(), request.overflow(), request.emptyBoxes(),
+                request.overflowRef(), request.emptyBoxRef(), request.allowBorrowEmptyBoxes(),
+                request.protectedPositions());
+    }
+
+    /** Compatibility entry point for storage automation implementations that predate route checks. */
     default TaskModuleExecutor organize(TaskExecutionContext context, List<ContainerTarget> targets,
             List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes,
             ResourceReference overflowRef, ResourceReference emptyBoxRef, boolean allowBorrowEmptyBoxes,

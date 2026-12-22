@@ -9,6 +9,7 @@ import dev.stowling.automation.WithdrawalPlacement;
 import dev.stowling.backpack.BackpackModule;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.category.UnstackableCategoryRule;
+import dev.stowling.v2.category.ContainerContentsCategoryRule;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.ContainerInteraction;
 import dev.stowling.v2.model.ContainerInteraction.Operation;
@@ -94,6 +95,52 @@ public final class WarehouseModule {
     public record Candidate(ContainerTarget target, OptionalInt recordedCount,
             Optional<WarehouseStock.Capacity> recordedCapacity) {}
 
+    /** Read-only status supplied by the storage policy that owns a candidate range. */
+    public enum OrganizationStatus { UNKNOWN, NORMAL, NEEDS_WORK }
+
+    @FunctionalInterface
+    public interface OrganizationInspector {
+        OrganizationStatus inspect(ContainerTarget target);
+    }
+
+    /** A generic warehouse selection request. It never moves or opens a container. */
+    public record OrganizationSelectionRequest(List<ContainerTarget> candidates, boolean anomaliesOnly,
+            List<AreaBounds> excludedReceiverAreas,
+            ResourceReference emptyBoxRef, ResourceReference overflowRef,
+            Set<BlockPosition> protectedPositions) {
+        public OrganizationSelectionRequest {
+            candidates = List.copyOf(candidates);
+            excludedReceiverAreas = List.copyOf(excludedReceiverAreas);
+            protectedPositions = Set.copyOf(protectedPositions);
+        }
+
+        public OrganizationSelectionRequest(List<ContainerTarget> candidates, boolean anomaliesOnly,
+                List<AreaBounds> excludedReceiverAreas,
+                ResourceReference emptyBoxRef, ResourceReference overflowRef) {
+            this(candidates, anomaliesOnly, excludedReceiverAreas, emptyBoxRef, overflowRef, Set.of());
+        }
+    }
+
+    public enum OrganizationReceiver { EMPTY_BOXES, OVERFLOW }
+
+    public record OrganizationIssue(OrganizationReceiver receiver, String message) {}
+
+    /** Results are physical, de-duplicated containers. Route is produced by global route planning. */
+    public record OrganizationSelection(List<ContainerTarget> targets, List<ContainerTarget> checks,
+            List<ContainerTarget> route, List<ContainerTarget> overflow, List<ContainerTarget> emptyBoxes,
+            Set<BlockPosition> protectedPositions, int discovered, int selected,
+            int normal, int unknown, List<OrganizationIssue> issues) {
+        public OrganizationSelection {
+            targets = List.copyOf(targets);
+            checks = List.copyOf(checks);
+            route = List.copyOf(route);
+            overflow = List.copyOf(overflow);
+            emptyBoxes = List.copyOf(emptyBoxes);
+            protectedPositions = Set.copyOf(protectedPositions);
+            issues = List.copyOf(issues);
+        }
+    }
+
     public record Quantities(Map<String, Integer> confirmed, Map<String, Integer> remaining,
             Map<String, Integer> unconfirmed) {
         public Quantities {
@@ -149,6 +196,76 @@ public final class WarehouseModule {
             }
         }
         return List.copyOf(range.values());
+    }
+
+    /**
+     * Selects physical organization targets and receiver containers from an approved range.
+     * This is a read-only warehouse decision and never moves or opens a container.
+     */
+    public OrganizationSelection selectOrganization(OrganizationSelectionRequest request) {
+        var candidates = distinctTargets(request.candidates());
+        var selected = new ArrayList<ContainerTarget>();
+        var checks = new ArrayList<ContainerTarget>();
+        var protectedPositions = new HashSet<BlockPosition>(request.protectedPositions());
+        candidates.forEach(target -> protectedPositions.addAll(target.entrances()));
+        int normal = 0;
+        int unknown = 0;
+        if (request.anomaliesOnly()) {
+            for (var target : candidates) {
+                var status = Objects.requireNonNull(organizationInspector.inspect(target), "仓库检查器未返回状态");
+                switch (status) {
+                    case UNKNOWN -> unknown++;
+                    case NORMAL -> {
+                        normal++;
+                        if (stock.advice(target).checkBeforeRelying()) checks.add(target);
+                    }
+                    case NEEDS_WORK -> selected.add(target);
+                }
+            }
+        } else {
+            selected.addAll(candidates);
+        }
+        if (selected.isEmpty()) {
+            return new OrganizationSelection(selected, checks, List.of(), List.of(), List.of(), protectedPositions,
+                    candidates.size(), 0, normal, unknown, List.of());
+        }
+
+        var issues = new ArrayList<OrganizationIssue>();
+        var empty = receivers(request.emptyBoxRef(), OrganizationReceiver.EMPTY_BOXES,
+                protectedPositions, Set.of(), request.excludedReceiverAreas(), issues);
+        var reserved = new HashSet<BlockPosition>();
+        empty.forEach(target -> reserved.addAll(target.entrances()));
+        var overflow = receivers(request.overflowRef(), OrganizationReceiver.OVERFLOW,
+                protectedPositions, reserved, request.excludedReceiverAreas(), issues);
+        var route = WarehouseRoute.withChecks(context, selected, checks);
+        return new OrganizationSelection(selected, checks, route, overflow, empty, protectedPositions,
+                candidates.size(), selected.size(), normal, unknown, issues);
+    }
+
+    private List<ContainerTarget> receivers(ResourceReference reference, OrganizationReceiver role,
+            Set<BlockPosition> protectedPositions, Set<BlockPosition> reserved,
+            List<AreaBounds> excludedAreas, List<OrganizationIssue> issues) {
+        if (reference == null) return List.of();
+        var scan = CacheLocations.scan(context, reference,
+                ContainerContentsCategoryRule.CONTAINER_TYPES, 262144, true);
+        if (!scan.succeeded()) {
+            issues.add(new OrganizationIssue(role, scan.message()));
+            return List.of();
+        }
+        var available = new ArrayList<ContainerTarget>();
+        for (var target : scan.containers()) {
+            boolean storage = ContainerContentsCategoryRule.CONTAINER_TYPES.contains(target.type())
+                    && target.entrances().stream().noneMatch(p -> excludedAreas.stream().anyMatch(area -> area.contains(p)));
+            if (!storage) {
+                protectedPositions.addAll(target.entrances());
+            } else if (target.entrances().stream().noneMatch(p -> protectedPositions.contains(p) || reserved.contains(p))) {
+                available.add(target);
+            }
+        }
+        if (available.isEmpty()) {
+            issues.add(new OrganizationIssue(role, "没有独立可用的接收箱"));
+        }
+        return List.copyOf(available);
     }
 
     /** Exact surface keys. A null list requests all eligible cargo, an empty list requests nothing.
@@ -467,12 +584,13 @@ public final class WarehouseModule {
     private final Function<ResourceReference, List<ContainerTarget>> resolveSources;
     private final Function<ResourceReference, Map<String, List<ContainerTarget>>> resolveCategories;
     private final Function<RangeDeposit, RangeTransfer> rangeDelivery;
+    private final OrganizationInspector organizationInspector;
 
     private WarehouseModule(TaskExecutionContext context,
             Interaction open, BoxInteraction boxes,
             PackedStock packed, Function<ResourceReference, List<ContainerTarget>> resolveSources,
             Function<ResourceReference, Map<String, List<ContainerTarget>>> resolveCategories, ItemUse use,
-            Function<RangeDeposit, RangeTransfer> rangeDelivery) {
+            Function<RangeDeposit, RangeTransfer> rangeDelivery, OrganizationInspector organizationInspector) {
         this.use = Objects.requireNonNull(use);
         this.stock = context.workspace().warehouse();
         stock.useAreas(new WarehouseCacheAreas(context.warehouses(), context.regions(),
@@ -484,6 +602,8 @@ public final class WarehouseModule {
         this.resolveSources = resolveSources;
         this.resolveCategories = resolveCategories;
         this.rangeDelivery = rangeDelivery;
+        this.organizationInspector = organizationInspector == null
+                ? target -> OrganizationStatus.UNKNOWN : organizationInspector;
     }
 
     public static WarehouseModule forContext(TaskExecutionContext context,
@@ -495,7 +615,14 @@ public final class WarehouseModule {
 
     public static WarehouseModule forContext(TaskExecutionContext context,
             Interaction open, BoxInteraction boxes) {
-        return forContext(context, open, boxes, null);
+        return forContext(context, open, boxes, (PackedStock) null);
+    }
+
+    public static WarehouseModule forContext(TaskExecutionContext context,
+            Interaction open, BoxInteraction boxes, OrganizationInspector inspector) {
+        return new WarehouseModule(context, open, boxes, null,
+                ref -> { throw new UnsupportedOperationException("当前环境未提供仓库范围解析"); },
+                null, ItemUse.STORAGE, null, inspector);
     }
 
     public static WarehouseModule forContext(TaskExecutionContext context,
@@ -509,7 +636,7 @@ public final class WarehouseModule {
     /** For providers that already supply an approved, fixed range of containers. */
     public static WarehouseModule forContext(TaskExecutionContext context, Interaction open,
             BoxInteraction boxes, PackedStock packed, Function<ResourceReference, List<ContainerTarget>> sources) {
-        return new WarehouseModule(context, open, boxes, packed, sources, null, ItemUse.STORAGE, null);
+        return new WarehouseModule(context, open, boxes, packed, sources, null, ItemUse.STORAGE, null, null);
     }
 
     public static WarehouseModule forContext(TaskExecutionContext context, Interaction open,
@@ -523,12 +650,26 @@ public final class WarehouseModule {
             Function<ResourceReference, Map<String, List<ContainerTarget>>> categories,
             Function<RangeDeposit, RangeTransfer> rangeDelivery) {
         return new WarehouseModule(context, open, boxes, packed, sources,
-                Objects.requireNonNull(categories), ItemUse.STORAGE, rangeDelivery);
+                Objects.requireNonNull(categories), ItemUse.STORAGE, rangeDelivery, null);
+    }
+
+    public static WarehouseModule forContext(TaskExecutionContext context, Interaction open,
+            BoxInteraction boxes, PackedStock packed, Function<ResourceReference, List<ContainerTarget>> sources,
+            Function<ResourceReference, Map<String, List<ContainerTarget>>> categories,
+            Function<RangeDeposit, RangeTransfer> rangeDelivery, OrganizationInspector inspector) {
+        return new WarehouseModule(context, open, boxes, packed, sources,
+                Objects.requireNonNull(categories), ItemUse.STORAGE, rangeDelivery, inspector);
     }
 
     /** Independent request rules over the same physical inventory. */
     public WarehouseModule forUse(ItemUse use) {
-        return new WarehouseModule(context, open, boxes, packed, resolveSources, resolveCategories, use, rangeDelivery);
+        return new WarehouseModule(context, open, boxes, packed, resolveSources, resolveCategories, use,
+                rangeDelivery, organizationInspector);
+    }
+
+    /** Read-only storage-policy inspection used by organization selection. */
+    public OrganizationInspector organizationInspector() {
+        return organizationInspector;
     }
 
     public WarehouseVisit withdrawBox(ContainerTarget source, String exactKey) {
